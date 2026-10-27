@@ -137,4 +137,19 @@ describe('FileSystem autosave / file navigation', () => {
         expect(files['README.md']).toMatch(/Readme edited/)
         expect(files['test.md']).toBe('# Test\n') // untouched
     })
+
+    it('writes a note read with CRLF line endings back with CRLF, and one read with LF with LF', async () => {
+        const { fs, files } = makeMockFs({ 'crlf.md': '# Title\r\n\r\nOne.\r\n\r\nTwo.', 'lf.md': '# Title\n\nOne.' })
+        ;({ editor, el } = makeEditor(fs, 'crlf.md', true))
+        await tick(150)
+        // The editor holds LF, as markdown-it reads it.
+        expect((editor!.storage as any).markdown.getMarkdown()).toBe('# Title\n\nOne.\n\nTwo.')
+        editor!.commands.insertContentAt(editor!.state.doc.content.size - 1, ' More.')
+        await tick(700)
+        expect(files['crlf.md']).toBe('# Title\r\n\r\nOne.\r\n\r\nTwo. More.')
+        await (editor!.storage as any).persistence.loadFile('lf.md')
+        editor!.commands.insertContentAt(editor!.state.doc.content.size - 1, ' More.')
+        await tick(700)
+        expect(files['lf.md']).toBe('# Title\n\nOne. More.')
+    })
 })

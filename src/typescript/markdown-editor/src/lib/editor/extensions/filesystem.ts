@@ -272,8 +272,25 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // Live mode's say over writes (live/live.ts), taken now: a save that
         // lands as the editor is destroyed finds the editor's storage gone.
         const liveMode = (editor.storage as unknown as Record<string, { canSave?: () => boolean; unsavable?: () => string | null } | undefined>).liveSession
-        const save = (fs: VfsInterface, path: string, content: string) =>
+        // ==============================================================
+        // Line endings
+        // ==============================================================
+        //
+        // markdown-it's `normalize` turns every CRLF into LF on parse, so a
+        // note read with CRLF line endings was written back with LF, every
+        // line of it changed. The editor works in LF; the file keeps what
+        // it was read with: a note read with a CRLF in it (each read of a
+        // prose file goes through `readNote`) is written with CRLF. Kept
+        // here, not in the serializer, since only the file has line
+        // endings: the document, a copy, an edit's offsets are all LF.
+        // A file of mixed endings is written all CRLF.
+        const crlf = new Set<string>()
+        const withEndings = (path: string, content: string) =>
+            crlf.has(normalizePath(path)) ? content.replace(/\r?\n/g, '\r\n') : content
+
+        const save = (fs: VfsInterface, path: string, unended: string) =>
             (writing = writing.then(async () => {
+                const content = withEndings(path, unended)
                 // A live note holding a newer schema's content (a peer's block
                 // or mark this editor does not know) would lose it as
                 // Markdown: not written (live/sync-plugin.ts, `canSave`).
@@ -288,7 +305,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 try {
                     if (versions) {
                         const result = await versions.put(path, storage.version, content)
-                        if (result.ok === false) return conflicted(fs, path, content, result.conflict.path)
+                        if (result.ok === false) return conflicted(fs, path, unended, result.conflict.path)
                         storage.version = result.version.id
                     } else {
                         await fs.writeFile(path, content)
@@ -331,10 +348,19 @@ export const FileSystem = Extension.create<FileSystemOptions>({
          *  a version log. */
         const readNote = async (fs: VfsInterface, path: string): Promise<{ content: string; version: string | null }> => {
             const versions = storage.options.versions
-            if (!versions) return { content: await fs.readFile(path), version: null }
-            const head = await versions.head(path)
-            if (!head) throw Object.assign(new Error(`ENOENT: no such file or directory, '${path}'`), { code: 'ENOENT' })
-            return { content: new TextDecoder().decode(await versions.read(head)), version: head.id }
+            const note = async () => {
+                if (!versions) return { content: await fs.readFile(path), version: null }
+                const head = await versions.head(path)
+                if (!head) throw Object.assign(new Error(`ENOENT: no such file or directory, '${path}'`), { code: 'ENOENT' })
+                return { content: new TextDecoder().decode(await versions.read(head)), version: head.id }
+            }
+            const read = await note()
+            // Its line endings noted for the writes (above), and the text
+            // given as the editor holds it, so comparing it with the
+            // document (`takeExternal`) compares the words.
+            if (read.content.includes('\r\n')) crlf.add(normalizePath(path))
+            else crlf.delete(normalizePath(path))
+            return { ...read, content: read.content.replace(/\r\n?/g, '\n') }
         }
 
         /** Show `note` (read from the open file) in place of what is shown,

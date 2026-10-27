@@ -132,10 +132,10 @@ Incidental findings, deferred (see AGENTS.md).
   does not take Tab (a list item indents instead); a key of its own
   (or ↑ only) may be wanted. ← at the body's start does not enter the
   YAML (the caret plugin sends an unasked caret back to the body).
-- A note written with CRLF line endings comes back LF: markdown-it's
-  `normalize` rewrites the whole note's line endings on parse (front
-  matter included), so a CRLF file is not round-tripped byte for byte.
-  Pre-existing.
+- (fixed in the persistence layer, `filesystem.ts`: a note read with
+  CRLF is written with CRLF. `setContent`/`getMarkdown` stay LF, so a
+  host that reads and writes files itself still gets LF. Conflict
+  copies are written LF.)
 
 ## terminal (stream C)
 
