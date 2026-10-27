@@ -340,8 +340,13 @@ In this order, each one finished before the next:
 - eznote's `link_preview` command was never invoked through a window
   (display :1 was the terminal stream's while E built); the terminal
   was.
-- `cargo check --workspace --all-targets`: see below (a run on the final
-  branch is recorded there); ten members fail in a fresh target
-  directory for reasons older than the branch, per A4's finding.
+- `cargo check --workspace --all-targets` on the branch (404698a and
+  after) stops at `cel-cxx-ffi 0.2.4`'s build script: it runs Bazel,
+  whose sandbox execs `/bin/bash`, which this NixOS image does not have
+  (`execvp(/bin/bash, ...)`: No such file or directory). Environmental
+  and older than the branch; the members that build were checked by
+  their own gates (eznote's src-tauri, iroh-web, and `cargo fmt --all
+  --check` across the workspace). CI's own jobs check witmproxy and
+  icanhaz on their images.
 - `@joinezco/iroh-web`'s browser suite needs a relay: it ran here with
   the proxy variables unset and skips with a warning where none answers.
