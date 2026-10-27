@@ -662,6 +662,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let shadow: string | null = null;
             const syncFileAttrs = (update: ViewUpdate) => {
                 if (updating) return;
+                // In live mode the block opened no file (below): its name
+                // and lines stay the note's, never the field's.
+                if (live) return;
                 const next = update.state.field(currentFileField, false);
                 if (!next || next.loading) return;
                 // A stand-in is the fence's for language services only: the
@@ -848,6 +851,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // file references seeded into the same filesystem), otherwise fall back
             // to a standalone worker.
             const editorFs = persistenceOf(editor)?.options.fs;
+            // A live session runs (`live/sync-plugin.ts`): the CRDT is the
+            // note's source of truth, so a fence named by a file neither
+            // reads it nor writes it (each replica re-reading it would be an
+            // edit by everyone who opens the note), and an unnamed one gets
+            // no stand-in. The block shows its body as the note has it.
+            // TODO: one owning replica writing the file back (the UI slice).
+            const live = !!(editor.storage as any).liveSession?.live;
             // And its version log, when the host gave one: a file's lines are
             // saved on the version they were read as.
             const versions: FileVersions | undefined = editorFs ? persistenceOf(editor)?.options.versions : undefined;
@@ -863,7 +873,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 // file beside the note, written from the fence (the note is the
                 // source of truth) before the fence opens it.
                 const at = getPos();
-                shadow = this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
+                shadow = !live && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
                 if (shadow) {
                     try {
                         await fs.writeFile(shadow, node.textContent);
@@ -898,9 +908,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             content: node.textContent,
                             fs: fsWorker,
                             language: node.attrs.language,
-                            filepath: shadow ?? node.attrs.file,
+                            filepath: live ? undefined : shadow ?? node.attrs.file,
                             anonymous: shadow !== null,
-                            range: node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
+                            range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
                             versions: shadow ? undefined : versions,
                             search,

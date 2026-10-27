@@ -1,0 +1,762 @@
+import { Extension } from '@tiptap/core'
+import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
+import * as A from '@automerge/automerge/slim'
+import type { SchemaAdapter } from '@automerge/prosemirror'
+import type { Signer } from '@joinezco/storage'
+import { fileReadMeta } from '../extensions/filesystem'
+import { AutomergeSchema, UNKNOWN_BLOCK, automergeAdapter } from './automerge-adapter'
+import { amIndex, applyPatches, collect, diffOps, fromSpans, patchWindow, toSpans, topLevelRegion, unitSchema, type Op, type UnitSchema } from './index-map'
+
+// ==============================================================================
+// A live session: one note, an Automerge document, signed changes, peers
+// ==============================================================================
+//
+// The editor's side of RFC §3.2. A session binds an editor to an Automerge
+// rich-text document (the schema through `automerge-adapter.ts`), turns
+// what is typed into one Automerge change per editing pause, signs each
+// change with the writer's device key (`Signer`, storage's interface),
+// keeps the signatures in a table keyed by change hash beside the
+// document, exchanges changes and signatures with peers over ports
+// (`MessagePort`'s shape), and applies a peer's change only once its
+// signature verifies under the author its actor is bound to, forwarding it
+// then and only then.
+//
+// The per-keystroke path never asks Automerge for the whole text (the
+// published binding's `spans` per transaction cost 30 to 126 ms on 258 to
+// 1005 lines): `index-map.ts` computes Automerge indexes from the
+// ProseMirror document and turns the difference between two documents
+// into operations, which wait for the pause. The first load reuses the
+// binding's own conversion (`pmDocFromSpans`, through `fromSpans`), and so
+// does reading a peer's change back, over the few top-level blocks it
+// touched.
+//
+// The host initializes Automerge's wasm before making a session
+// (`initializeBase64Wasm` from `@automerge/automerge/slim`, or `initLive`
+// here); a session made before that throws saying so.
+
+/** A change as it is stored and sent: Automerge's bytes and the author's
+ *  signature over the change's hash (`null` while it is being signed). */
+export interface SignedChange {
+    bytes: Uint8Array
+    signature: Uint8Array | null
+}
+
+/** Where a session meets a peer: a `MessagePort`, or anything shaped like
+ *  one. Several sessions (one per live note) may share a port: every
+ *  message names its note (`LiveSessionOptions.id`). */
+export interface LivePort {
+    postMessage(message: unknown): void
+    addEventListener(type: 'message', listener: (event: MessageEvent) => void): void
+    removeEventListener?(type: 'message', listener: (event: MessageEvent) => void): void
+    start?(): void
+}
+
+/**
+ * Whether `signature` is `author`'s (a hex Ed25519 public key) over
+ * `hash`. The decoded change comes too (its deps, message and time), so a
+ * verifier can judge the change at its causal position against an auth
+ * log (§3.2) as well as check the key.
+ */
+export type Verify = (author: string, hash: Uint8Array, signature: Uint8Array, change: A.DecodedChange) => Promise<boolean>
+
+export interface LiveSessionOptions {
+    /** The writer: its `id` is the author of every change made here (a hex
+     *  Ed25519 public key, as Automerge's `author` must be hex). */
+    signer: Signer
+    /** The note's id, carried by every message so sessions can share a
+     *  port (§3's `id:`); `'note'` when not given. */
+    id?: string
+    /** Start from these (the sidecar a previous session saved); verified
+     *  like a peer's. Without them and without `join`, the session makes
+     *  the document from the note the editor has open. */
+    changes?: SignedChange[]
+    /** Start empty and take the document from the first peer (the editor
+     *  is read-only until it arrives). */
+    join?: boolean
+    /** Peers to sync with from the start; more with `connect`. */
+    ports?: LivePort[]
+    /** The pause after which what was typed becomes a change (ms). A
+     *  selection moved without an edit, or the focus leaving, ends a pause
+     *  sooner. */
+    pause?: number
+    verify?: Verify
+    /** Each change's message: §3.2 puts the auth-log head the author saw here. */
+    message?: () => string | undefined
+    /** A peer's changes held at most (awaiting their author's first change
+     *  or their dependencies); past it the oldest are dropped. */
+    maxHeld?: number
+    /** The most change bytes in one message; a reply is sent in parts. */
+    chunkBytes?: number
+}
+
+/** Who wrote a character: the change that inserted it, its author, when. */
+export interface Authorship {
+    hash: string
+    author: string | null
+    /** Seconds since the epoch, as the change says (advisory). */
+    time: number
+}
+
+/** A run of characters by one change: `authorsBetween`'s answer, for a tint. */
+export interface AuthorRun extends Authorship {
+    from: number
+    to: number
+}
+
+/** A peer's change refused: never applied, never forwarded. */
+export interface Rejection {
+    hash: string
+    author: string | null
+    reason: string
+}
+
+type Body =
+    | { t: 'heads'; heads: string[] }
+    | { t: 'need'; heads: string[]; hashes: string[] }
+    | { t: 'changes'; changes: SignedChange[] }
+/** Every message: a version, the note it is about, a body. */
+type Envelope = { v: 1; doc: string } & Body
+
+const PATH = ['text']
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+const unhex = (text: string) => new Uint8Array((text.match(/../g) ?? []).map((pair) => parseInt(pair, 16)))
+const message = (error: unknown) => String((error as Error)?.message ?? error)
+
+/** Automerge's wasm, from the base64 its package ships (for a host whose
+ *  bundler does not load `.wasm`). */
+export async function initLive(): Promise<void> {
+    if (A.isWasmInitialized()) return
+    const { automergeWasmBase64 } = await import('@automerge/automerge/automerge.wasm.base64')
+    await A.initializeBase64Wasm(automergeWasmBase64)
+}
+
+// ------------------------------------------------------------------------------
+// Keys: Ed25519 through WebCrypto
+// ------------------------------------------------------------------------------
+
+/** A fresh device key as a `Signer` (its `id` the raw public key in hex). */
+export async function ed25519Signer(): Promise<Signer> {
+    const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair
+    const id = hex(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey)))
+    return { id, sign: async (bytes) => new Uint8Array(await crypto.subtle.sign('Ed25519', keys.privateKey, bytes as BufferSource)) }
+}
+
+const publicKeys = new Map<string, Promise<CryptoKey>>()
+
+/** The default `Verify`: WebCrypto's Ed25519; anything malformed is false. */
+export const verifyEd25519: Verify = async (author, hash, signature) => {
+    try {
+        if (!/^[0-9a-f]{64}$/.test(author)) return false
+        let key = publicKeys.get(author)
+        if (!key) publicKeys.set(author, (key = crypto.subtle.importKey('raw', unhex(author) as BufferSource, { name: 'Ed25519' }, false, ['verify'])))
+        return await crypto.subtle.verify('Ed25519', await key, signature as BufferSource, hash as BufferSource)
+    } catch {
+        return false
+    }
+}
+
+// ------------------------------------------------------------------------------
+// Live mode, as the rest of the editor sees it
+// ------------------------------------------------------------------------------
+
+/** What `editor.storage.liveSession` holds. */
+export interface LiveModeStorage {
+    /** A live session runs: the CRDT is the note's source of truth, so a
+     *  fence named by a file neither reads nor writes it (codeblock.ts). */
+    live: boolean
+    /** Whether the note can be written as Markdown without losing a peer's
+     *  content this schema does not know (filesystem.ts refuses a save). */
+    canSave: () => boolean
+}
+
+/**
+ * Live mode without a session: the editor behaves as it does in one (no
+ * fence reads or writes its file). For a comparison editor in a test, or
+ * a host showing a live note read-only.
+ */
+export const LiveMode = Extension.create<object, LiveModeStorage>({
+    name: 'liveSession',
+    addStorage: () => ({ live: true, canSave: () => true }),
+})
+
+/** Whether the editor's note has content of a newer schema (unknown
+ *  blocks, leaves, marks or attrs), which Markdown would lose. */
+export function unknownContent(doc: PMNode): number {
+    let count = 0
+    doc.descendants((node) => {
+        if (node.type.name === UNKNOWN_BLOCK || node.type.name === 'unknownLeaf' || node.attrs.unknownAttrs) count++
+        for (const mark of node.marks) if (mark.type.name === 'unknownMark') count++
+        return true
+    })
+    return count
+}
+
+// ------------------------------------------------------------------------------
+// The session
+// ------------------------------------------------------------------------------
+
+export const liveSessionKey = new PluginKey('liveSession')
+
+export class LiveSession {
+    /** The Tiptap extension an editor takes (it brings `AutomergeSchema`). */
+    readonly extension: Extension
+    /** Signatures by change hash: the table §3.2 keeps beside the document. */
+    readonly signatures = new Map<string, Uint8Array>()
+    /** A peer's changes refused, with why. */
+    readonly rejected: Rejection[] = []
+    /** Whether the editor shows the document (false while joining). */
+    ready = false
+    /** Transactions that read a fence's file while live (none should). */
+    fileReads = 0
+    /** Where a peer's change spends its time (ms, the last one's): for
+     *  the bake-off's measurements. */
+    readonly timings = { verify: 0, apply: 0, editor: 0, read: 0, dispatch: 0, regionUnits: 0 }
+
+    private doc: A.Doc<any>
+    private view: EditorView | null = null
+    private schema: Schema | null = null
+    private adapter: SchemaAdapter | null = null
+    private units: UnitSchema | null = null
+    /** The document the Automerge text (with the waiting operations) mirrors. */
+    private baseline: PMNode | null = null
+    private ops: Op[] = []
+    private timer: ReturnType<typeof setTimeout> | undefined
+    private readonly ports = new Map<LivePort, (event: MessageEvent) => void>()
+    /** Per Automerge index, the hash of the change that inserted the unit. */
+    private who: string[] = []
+    /** Each applied change's author and time, by hash (`authorAt`'s index). */
+    private readonly changesByHash = new Map<string, { author: string | null; time: number }>()
+    /** Authors by actor: Automerge writes `author` on an actor's first
+     *  change only, and that change binds the actor to it. */
+    private readonly actors = new Map<string, string>()
+    /** A peer's changes not yet applied: awaiting their author or their
+     *  dependencies, oldest first. */
+    private readonly inbox = new Map<string, { change: SignedChange; decoded: A.DecodedChange; from: LivePort | null; verified: boolean }>()
+    private work: Promise<void> = Promise.resolve()
+    private readonly id: string
+    private readonly verify: Verify
+    private readonly pauseMs: number
+    private readonly maxHeld: number
+    private readonly chunkBytes: number
+    private readonly onBlur = () => void this.flush()
+
+    constructor(private readonly options: LiveSessionOptions) {
+        if (!A.isWasmInitialized()) throw new Error('liveSession: Automerge is not initialized; await initLive() (or initializeBase64Wasm) first')
+        this.id = options.id ?? 'note'
+        this.verify = options.verify ?? verifyEd25519
+        this.pauseMs = options.pause ?? 750
+        this.maxHeld = options.maxHeld ?? 1000
+        this.chunkBytes = options.chunkBytes ?? 256 * 1024
+        this.doc = A.init({ author: options.signer.id } as any)
+        // A change of this replica's own actor is by the signer.
+        this.actors.set(A.getActorId(this.doc), options.signer.id)
+        if (options.changes?.length) this.receive({ v: 1, doc: this.id, t: 'changes', changes: options.changes }, null)
+        for (const port of options.ports ?? []) this.connect(port)
+
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const session = this
+        this.extension = LiveMode.extend({
+            addStorage: () => ({ live: true, canSave: () => !session.view || unknownContent(session.view.state.doc) === 0 }),
+            addExtensions: () => [AutomergeSchema],
+            addProseMirrorPlugins: () => [
+                new Plugin({
+                    key: liveSessionKey,
+                    props: { editable: () => session.ready },
+                    filterTransaction: (tr) => {
+                        if (tr.getMeta(fileReadMeta)) session.fileReads++
+                        return true
+                    },
+                    view: (view) => {
+                        session.attach(view)
+                        return {
+                            update: (updated, previous) => session.update(updated, previous.selection.eq(updated.state.selection)),
+                            destroy: () => session.detach(),
+                        }
+                    },
+                }),
+            ],
+        })
+    }
+
+    /** Work in order, a failure recorded and the queue carried on. */
+    private enqueue(fn: () => void | Promise<void>): Promise<void> {
+        this.work = this.work.then(fn).catch((error) => console.error('liveSession:', error))
+        return this.work
+    }
+
+    // --------------------------------------------------------------------------
+    // The editor
+    // --------------------------------------------------------------------------
+
+    private attach(view: EditorView): void {
+        this.view = view
+        this.schema = view.state.schema
+        this.adapter = automergeAdapter(this.schema)
+        this.units = unitSchema(this.schema)
+        view.dom.addEventListener('focusout', this.onBlur)
+        // After the editor has mounted: a transaction from inside the view's
+        // constructor reaches a Tiptap editor that is not there yet.
+        setTimeout(() => {
+            if (this.view !== view) return
+            if (this.options.join || this.options.changes?.length) void this.enqueue(() => this.showIfLoaded())
+            else this.create()
+        })
+    }
+
+    private detach(): void {
+        clearTimeout(this.timer)
+        this.view?.dom.removeEventListener('focusout', this.onBlur)
+        this.view = null
+    }
+
+    /**
+     * The first opener: the document made from the note, as one change.
+     * Two first openers make two roots for one key; Automerge keeps one of
+     * them on every replica (the put with the greater op id), and the other
+     * opener's editor adopts it when the winner's change arrives (a root
+     * put re-reads the whole note: `patchEditor`).
+     */
+    private create(): void {
+        const view = this.view!
+        const units = this.units!
+        const spans = toSpans(collect(view.state.doc, 0, view.state.doc.content.size))
+        const config = { defaultExpand: 'after' as const, perMarkExpand: Object.fromEntries(Object.keys(this.schema!.marks).map((name) => [name, units.expand(name)])) }
+        this.commit((doc: any) => {
+            doc.text = ''
+            A.updateSpans(doc, PATH, spans, config)
+        })
+        this.baseline = view.state.doc
+        this.ready = true
+        view.dispatch(view.state.tr.setMeta(liveSessionKey, 'ready'))
+    }
+
+    /** Once the document has arrived (joining, or from saved changes): shown. */
+    private showIfLoaded(): void {
+        if (this.ready || !this.view || !this.doc.text) return
+        this.reload()
+        this.ready = true
+    }
+
+    /** The whole note read again from the CRDT into the editor. */
+    private reload(): void {
+        const view = this.view
+        if (!view || !this.doc.text) return
+        const doc = fromSpans(this.adapter!, A.spans(this.doc, PATH), this.schema!)
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
+        this.baseline = tr.doc
+        view.dispatch(tr)
+    }
+
+    /** Every state the editor takes: an edit becomes operations for the pause. */
+    private update(view: EditorView, sameSelection: boolean): void {
+        if (!this.ready || !this.baseline) return
+        const doc = view.state.doc
+        if (doc !== this.baseline) {
+            this.ops.push(...diffOps(this.baseline, doc, this.units!))
+            this.baseline = doc
+            clearTimeout(this.timer)
+            this.timer = setTimeout(() => void this.flush(), this.pauseMs)
+        } else if (!sameSelection && this.ops.length > 0) {
+            void this.flush()
+        }
+    }
+
+    // --------------------------------------------------------------------------
+    // Local changes: one per pause, signed, sent
+    // --------------------------------------------------------------------------
+
+    /**
+     * Ends the pause: what was typed since the last one becomes a change
+     * (synchronously), which is then signed and sent. The promise is the
+     * signature's.
+     */
+    flush(): Promise<void> {
+        clearTimeout(this.timer)
+        if (this.ops.length === 0) return this.work
+        const ops = this.ops
+        this.ops = []
+        try {
+            this.commit((doc) => {
+                for (const op of ops) op(doc)
+            })
+        } catch (error) {
+            // Operations that no longer fit the text (they never should):
+            // the editor is read again from the CRDT rather than left apart.
+            console.error('liveSession: an edit could not be written to the CRDT; the note is read again', error)
+            this.reload()
+        }
+        return this.work
+    }
+
+    private commit(fn: (doc: any) => void): void {
+        const before = this.doc
+        const after = A.change(before, { message: this.options.message?.(), time: Math.floor(Date.now() / 1000) }, fn)
+        const headsBefore = A.getHeads(before)
+        const headsAfter = A.getHeads(after)
+        if (headsAfter.length === headsBefore.length && headsAfter.every((head) => headsBefore.includes(head))) return
+        this.doc = after
+        const bytes = A.getLastLocalChange(after)!
+        const { hash, time } = A.decodeChange(bytes)
+        this.changesByHash.set(hash, { author: this.options.signer.id, time })
+        this.attribute(A.diff(after, headsBefore, headsAfter), hash)
+        void this.enqueue(async () => {
+            const signature = await this.options.signer.sign(unhex(hash))
+            this.signatures.set(hash, signature)
+            this.broadcast({ t: 'changes', changes: [{ bytes, signature }] }, null)
+        })
+    }
+
+    // --------------------------------------------------------------------------
+    // Peers: heads, needs, changes in parts
+    // --------------------------------------------------------------------------
+
+    /** Sync with a peer: heads exchanged, then each side sends what the other lacks. */
+    connect(port: LivePort): void {
+        const listener = (event: MessageEvent) => this.receive(event.data as Envelope, port)
+        this.ports.set(port, listener)
+        port.addEventListener('message', listener)
+        port.start?.()
+        this.send(port, { t: 'heads', heads: A.getHeads(this.doc) })
+    }
+
+    disconnect(port: LivePort): void {
+        const listener = this.ports.get(port)
+        if (listener) port.removeEventListener?.('message', listener)
+        this.ports.delete(port)
+    }
+
+    /** Heads to every peer again: whatever either side lacks is sent (a
+     *  change lost on the way, a peer back from away). */
+    resync(): void {
+        for (const port of this.ports.keys()) this.send(port, { t: 'heads', heads: A.getHeads(this.doc) })
+    }
+
+    private send(port: LivePort, body: Body): void {
+        port.postMessage({ v: 1, doc: this.id, ...body } satisfies Envelope)
+    }
+
+    private broadcast(body: Body, except: LivePort | null): void {
+        for (const port of this.ports.keys()) if (port !== except) this.send(port, body)
+    }
+
+    /** Every signed change a peer at `heads` lacks, in messages of at most
+     *  `chunkBytes` of changes. */
+    private sendSince(port: LivePort, heads: string[]): void {
+        const missing = new Set(A.getMissingDeps(this.doc, heads))
+        const known = heads.filter((head) => !missing.has(head))
+        const changes = (known.length > 0 ? A.getChangesSince(this.doc, known) : A.getAllChanges(this.doc))
+            .map((bytes) => ({ bytes, signature: this.signatures.get(A.decodeChange(bytes).hash) ?? null }))
+            .filter((change) => change.signature)
+        let part: SignedChange[] = []
+        let size = 0
+        for (const change of changes) {
+            if (part.length > 0 && size + change.bytes.byteLength > this.chunkBytes) {
+                this.send(port, { t: 'changes', changes: part })
+                part = []
+                size = 0
+            }
+            part.push(change)
+            size += change.bytes.byteLength
+        }
+        if (part.length > 0) this.send(port, { t: 'changes', changes: part })
+    }
+
+    private receive(envelope: Envelope, from: LivePort | null): void {
+        if (envelope?.v !== 1 || envelope.doc !== this.id) return
+        if (envelope.t === 'heads' || envelope.t === 'need') {
+            if (!from) return
+            // A change being signed is not sent: it goes out with its signature.
+            this.sendSince(from, envelope.heads)
+            // And what we lack of theirs, asked for (heads answer heads).
+            if (envelope.t === 'heads') {
+                const lacking = A.getMissingDeps(this.doc, envelope.heads)
+                if (lacking.length > 0) this.send(from, { t: 'need', heads: A.getHeads(this.doc), hashes: lacking })
+            }
+            return
+        }
+        if (envelope.t !== 'changes') return
+        for (const change of envelope.changes) {
+            let decoded: A.DecodedChange
+            try {
+                decoded = A.decodeChange(change.bytes)
+            } catch {
+                this.rejected.push({ hash: '?', author: null, reason: 'not a change' })
+                continue
+            }
+            if (this.inbox.has(decoded.hash) || this.has(decoded.hash)) continue
+            if (this.inbox.size >= this.maxHeld) {
+                const [oldest, entry] = this.inbox.entries().next().value!
+                this.inbox.delete(oldest)
+                this.rejected.push({ hash: oldest, author: entry.decoded.author ?? null, reason: `dropped: more than ${this.maxHeld} changes held` })
+            }
+            this.inbox.set(decoded.hash, { change, decoded, from, verified: false })
+        }
+        void this.enqueue(() => this.integrate())
+    }
+
+    private has(hash: string): boolean {
+        return A.getMissingDeps(this.doc, [hash]).length === 0
+    }
+
+    private refuse(hash: string, author: string | null, reason: string): void {
+        this.inbox.delete(hash)
+        this.rejected.push({ hash, author, reason })
+    }
+
+    /**
+     * The inbox worked through until nothing moves. A change's author is
+     * its actor's: the actor's first change binds it (seq 1, `author` on
+     * it), and a later change of a bound actor names that author or none.
+     * A change is verified once its author is known, applied once its
+     * dependencies are in the document, then forwarded. A change whose
+     * signature fails, whose author contradicts its actor's, or that does
+     * not apply is refused; one depending on it waits (held, never applied,
+     * never forwarded), as §3.2 has it. What is still missing is asked for.
+     */
+    private async integrate(): Promise<void> {
+        for (let moved = true; moved; ) {
+            moved = false
+            for (const [hash, entry] of [...this.inbox]) {
+                if (entry.verified) continue
+                const { decoded } = entry
+                const bound = this.actors.get(decoded.actor)
+                let author: string
+                if (bound) {
+                    if (decoded.author && decoded.author !== bound) {
+                        this.refuse(hash, decoded.author, 'its author is not the one its actor is bound to')
+                        continue
+                    }
+                    author = bound
+                } else if (decoded.seq === 1) {
+                    if (!decoded.author) {
+                        this.refuse(hash, null, 'an actor\'s first change names no author')
+                        continue
+                    }
+                    author = decoded.author
+                } else {
+                    continue // the actor's first change has not come yet
+                }
+                const signature = entry.change.signature
+                const started = performance.now()
+                const valid = signature ? await this.verify(author, unhex(hash), signature, decoded) : false
+                this.timings.verify = performance.now() - started
+                if (!valid) {
+                    this.refuse(hash, author, signature ? 'signature does not verify' : 'unsigned')
+                    continue
+                }
+                if (!this.actors.has(decoded.actor)) this.actors.set(decoded.actor, author)
+                entry.verified = true
+                moved = true
+            }
+            for (const [hash, entry] of [...this.inbox]) {
+                if (!entry.verified || A.getMissingDeps(this.doc, entry.decoded.deps).length > 0) continue
+                this.inbox.delete(hash)
+                if (this.apply(entry.change, entry.decoded)) this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
+                moved = true
+            }
+        }
+        this.showIfLoaded()
+        this.askForMissing()
+    }
+
+    /** The dependencies held changes wait for, asked of whoever sent them. */
+    private askForMissing(): void {
+        const wanted = new Map<LivePort, Set<string>>()
+        for (const entry of this.inbox.values()) {
+            if (!entry.from) continue
+            const missing = A.getMissingDeps(this.doc, entry.decoded.deps).filter((hash) => !this.inbox.has(hash))
+            if (missing.length === 0) continue
+            const set = wanted.get(entry.from) ?? new Set<string>()
+            for (const hash of missing) set.add(hash)
+            wanted.set(entry.from, set)
+        }
+        for (const [port, hashes] of wanted) this.send(port, { t: 'need', heads: A.getHeads(this.doc), hashes: [...hashes] })
+    }
+
+    /** A verified change into the document, and into the editor. False
+     *  (and refused) when Automerge will not take it. */
+    private apply(change: SignedChange, decoded: A.DecodedChange): boolean {
+        const hash = decoded.hash
+        // What was typed meanwhile becomes a change first: the patches below
+        // are relative to a text that holds it.
+        if (this.ops.length > 0) this.flush()
+        const started = performance.now()
+        const before = this.doc
+        let after: A.Doc<any>
+        try {
+            ;[after] = A.applyChanges(before, [change.bytes])
+        } catch (error) {
+            this.rejected.push({ hash, author: this.actors.get(decoded.actor) ?? decoded.author ?? null, reason: `does not apply: ${message(error)}` })
+            return false
+        }
+        this.doc = after
+        this.signatures.set(hash, change.signature!)
+        this.changesByHash.set(hash, { author: this.actors.get(decoded.actor) ?? decoded.author ?? null, time: decoded.time })
+        const patches = A.diff(after, A.getHeads(before), A.getHeads(after))
+        this.attribute(patches, hash)
+        const applied = performance.now()
+        this.timings.apply = applied - started
+        if (this.ready) {
+            try {
+                this.patchEditor(patches)
+            } catch (error) {
+                console.warn('liveSession: a change could not be shown in place; the note is read again', error)
+                this.reload()
+            }
+        }
+        this.timings.editor = performance.now() - applied
+        return true
+    }
+
+    /**
+     * A peer's patches as a transaction: the top-level blocks they touch
+     * (`topLevelRegion`), their units with the patches applied, read back
+     * with the binding's `pmDocFromSpans`, and only what differs replaced,
+     * so the blocks around the edit (and their node views) stay as they are.
+     * A change of the root (another opener's document winning) re-reads
+     * the whole note.
+     */
+    private patchEditor(patches: A.Patch[]): void {
+        const view = this.view
+        if (!view) return
+        if (patches.some((patch) => patch.path.length === 1 && patch.path[0] === PATH[0] && patch.action === 'put')) return this.reload()
+        const doc = view.state.doc
+        const window = patchWindow(patches)
+        if (!window) return
+        const t0 = performance.now()
+        const region = topLevelRegion(doc, window)
+        const units = applyPatches(collect(doc, region.from, region.to), patches, region.amFrom)
+        const next = units.length > 0 ? fromSpans(this.adapter!, toSpans(units), this.schema!) : null
+        const old = doc.slice(region.from, region.to).content
+        const fresh = next ? next.content : Fragment.empty
+        const start = old.findDiffStart(fresh)
+        if (start == null) return
+        let { a: endA, b: endB } = old.findDiffEnd(fresh)!
+        const overlap = start - Math.min(endA, endB)
+        if (overlap > 0) {
+            endA += overlap
+            endB += overlap
+        }
+        this.timings.read = performance.now() - t0
+        this.timings.regionUnits = units.length
+        const tr = view.state.tr.replace(region.from + start, region.from + endA, next ? next.slice(start, endB) : Slice.empty)
+        tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
+        this.baseline = tr.doc
+        const t1 = performance.now()
+        view.dispatch(tr)
+        this.timings.dispatch = performance.now() - t1
+    }
+
+    // --------------------------------------------------------------------------
+    // Authorship
+    // --------------------------------------------------------------------------
+
+    /**
+     * The units a change inserted, attributed to it. A root put (another
+     * opener's document winning, or losing) makes the index replay the
+     * history: the patches alone do not say which root is shown.
+     */
+    private attribute(patches: A.Patch[], hash: string): void {
+        if (patches.some((patch) => patch.path.length === 1 && patch.path[0] === PATH[0] && patch.action === 'put')) return this.replayAuthorship()
+        this.attributeTo(this.who, patches, hash)
+    }
+
+    private attributeTo(who: string[], patches: A.Patch[], hash: string): void {
+        for (const patch of patches) {
+            if (patch.path[0] !== PATH[0]) continue
+            if (patch.path.length === 1 && patch.action === 'put') who.length = 0
+            if (patch.path.length !== 2) continue
+            const index = patch.path[1] as number
+            if (patch.action === 'splice') who.splice(index, 0, ...new Array<string>((patch as any).value.length).fill(hash))
+            else if (patch.action === 'insert') who.splice(index, 0, ...new Array<string>((patch as any).values.length).fill(hash))
+            else if (patch.action === 'del') who.splice(index, (patch as any).length ?? 1)
+        }
+    }
+
+    private replayAuthorship(): void {
+        let doc = A.init<any>()
+        const who: string[] = []
+        for (const bytes of A.getAllChanges(this.doc)) {
+            const before = doc
+            ;[doc] = A.applyChanges(doc, [bytes])
+            this.attributeTo(who, A.diff(doc, A.getHeads(before), A.getHeads(doc)), A.decodeChange(bytes).hash)
+        }
+        this.who = who
+    }
+
+    private authorship(hash: string | undefined): Authorship | null {
+        if (!hash) return null
+        const known = this.changesByHash.get(hash)
+        return { hash, author: known?.author ?? null, time: known?.time ?? 0 }
+    }
+
+    /** Who wrote the character at `pos` (a position before it) of the editor's note. */
+    authorAt(pos: number): Authorship | null {
+        if (!this.view) return null
+        if (this.ops.length > 0) this.flush()
+        return this.authorship(this.who[amIndex(this.view.state.doc, pos)])
+    }
+
+    /** Who wrote `[from, to)` of the editor's note: runs of characters by
+     *  one change (the authorship tint's input). */
+    authorsBetween(from: number, to: number): AuthorRun[] {
+        if (!this.view) return []
+        if (this.ops.length > 0) this.flush()
+        const doc = this.view.state.doc
+        const runs: AuthorRun[] = []
+        doc.nodesBetween(from, to, (node, pos) => {
+            if (!node.isText) return true
+            const start = Math.max(from, pos)
+            const end = Math.min(to, pos + node.nodeSize)
+            const base = amIndex(doc, start)
+            for (let p = start; p < end; p++) {
+                const hash = this.who[base + (p - start)]
+                const last = runs[runs.length - 1]
+                if (last && last.hash === hash && last.to === p) last.to = p + 1
+                else if (hash) runs.push({ from: p, to: p + 1, ...this.authorship(hash)! })
+            }
+            return false
+        })
+        return runs
+    }
+
+    // --------------------------------------------------------------------------
+    // What a host and a test read
+    // --------------------------------------------------------------------------
+
+    /** The changes with their signatures: what a sidecar keeps. */
+    save(): SignedChange[] {
+        return A.getAllChanges(this.doc).map((bytes) => ({ bytes, signature: this.signatures.get(A.decodeChange(bytes).hash) ?? null }))
+    }
+
+    /** The document as Automerge holds it, read afresh (the whole text: not for every keystroke). */
+    read(): PMNode | null {
+        if (!this.doc.text || !this.adapter) return null
+        return fromSpans(this.adapter, A.spans(this.doc, PATH), this.schema!)
+    }
+
+    heads(): string[] {
+        return A.getHeads(this.doc)
+    }
+
+    /** Whatever is being signed, verified or applied, done. */
+    settled(): Promise<void> {
+        return this.work
+    }
+
+    destroy(): void {
+        this.detach()
+        for (const port of [...this.ports.keys()]) this.disconnect(port)
+    }
+}
+
+/**
+ * A live session for an editor: `extensions: [session.extension]`. The
+ * host initializes Automerge's wasm first (`await initLive()`).
+ */
+export function liveSession(options: LiveSessionOptions): LiveSession {
+    return new LiveSession(options)
+}

@@ -57,6 +57,50 @@ Incidental findings, deferred (see AGENTS.md).
   spaces under `1.` is written back with three. Lists "round-trip as
   written" for their markers; not for that indent.
 
+- Documents the editor does not write back as read, each an `it.fails`
+  in `src/lib/editor/corpus-known-failures.test.ts` (the live-mode corpus
+  avoids them), with causes where known:
+  - a table's alignment row (`:---:`, `---:`) is written `---`: meaning
+    lost. `table.ts` writes every separator cell as `---`; the cells
+    carry `align`. The worst of these.
+  - a fence with no info string gains `markdown`: `codeblock.ts`
+    defaults the `language` attribute to `'markdown'`.
+  - a table's cell padding (`| Cell 1   |`) is dropped (`table.ts`
+    writes `| cell |`).
+  - (fixed upstream by afe1e9c: a bare URL is now written bare; the case
+    is a plain test.)
+  - two adjacent lists of different markers (`*` then `-`, task lists
+    too) get two blank lines between them (the list serializer's
+    separation of adjacent lists).
+  - `***` is written `---` (the divider's serializer).
+  - `> Outer\n> > Inner` gains a `>` line (blocks inside a quote are
+    separated by a blank quoted line).
+  - a leading blank line is dropped; an empty numbered item `2. ` gains a
+    non-breaking space (the demo's own note, `src/example.ts`, has both,
+    and loses its cells' padding and a double blank line).
+- README says an extra blank line is "written as `&nbsp;`"; the editor
+  writes U+00A0 itself (and reads `&nbsp;` as it).
+- A fence named by a file (```` ```src/app.ts ````) in an editor with no
+  filesystem empties its body after mounting (the file is the source of
+  truth, and there is none). Surprising in a test; maybe right.
+- Live mode: every binding drops marks on inline leaves
+  (`**[[bold link]]**` comes back `[[bold link]]`); under Loro the span
+  mark's `attributes` come back with their keys sorted, so `span.ts`
+  writes `{key=v k2=v}` as `{k2=v key=v}` (its "as written" check is
+  order-sensitive). See docs/agent-2026-10-26/a-bakeoff.md.
+- Automerge 3.5.0's `load` ignores the `author` option (only `init` and
+  `clone` read it).
+- `code-tabs.test.ts`'s "keeps the caret out of a hidden nested block"
+  failed once under the whole suite's load (2026-10-27, the live-mode
+  branch) and passes alone every time, like `region-fence.test.ts`'s
+  file-search case.
+- After a change to `vitest.config.ts` (or a cold `node_modules/.vite`),
+  the first whole-suite run re-optimizes dependencies at its start and
+  the terminal tests can fail with "Failed to fetch dynamically imported
+  module … @xterm_xterm.js" (plus a `visible`, `settings` and
+  `rich-embeds` case or two under the same load); a second run is green.
+  `@xterm/xterm` and `@xterm/addon-fit` are now in `optimizeDeps.include`.
+
 ## codeblock
 
 - The light syntax palette lives in codeblock's VS Code theme

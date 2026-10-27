@@ -271,6 +271,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         let writing: Promise<void> = Promise.resolve()
         const save = (fs: VfsInterface, path: string, content: string) =>
             (writing = writing.then(async () => {
+                // A live note holding a newer schema's content (a peer's block
+                // or mark this editor does not know) would lose it as
+                // Markdown: not written (live/sync-plugin.ts, `canSave`).
+                const live = (editor.storage as unknown as Record<string, { canSave?: () => boolean } | undefined>).liveSession
+                if (path === storage.options.filepath && live?.canSave && !live.canSave()) {
+                    console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
+                    return
+                }
                 const versions = storage.options.versions
                 try {
                     if (versions) {

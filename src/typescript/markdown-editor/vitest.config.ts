@@ -3,6 +3,9 @@ import { playwright } from '@vitest/browser-playwright'
 import path from 'path'
 
 export default defineConfig({
+    // `BAKEOFF_MEASURE=1` runs the live-mode bake-off's measurements
+    // (src/lib/editor/live/bakeoff-measure.test.ts), skipped otherwise.
+    define: { __BAKEOFF_MEASURE__: JSON.stringify(process.env.BAKEOFF_MEASURE === '1') },
     test: {
         // Enable browser testing
         browser: {
@@ -56,9 +59,16 @@ export default defineConfig({
         // and an extension made by another copy of @codemirror/state is not
         // recognised by the editor's.
         dedupe: ['@codemirror/state', '@codemirror/view', '@codemirror/language', '@codemirror/lint', '@codemirror/autocomplete', '@lezer/common', '@lezer/highlight'],
-        alias: {
-            '@': path.resolve(__dirname, './src'),
-            '@/lib': path.resolve(__dirname, './src/lib'),
+        alias: [
+            // Loro's default (bundler) build imports its `.wasm` as an ES
+            // module, which Vite does not do without `vite-plugin-wasm`; the
+            // base64 build inlines the same wasm and instantiates it itself.
+            // Only the live-mode bake-off (`src/lib/editor/live`) loads Loro,
+            // and `loro-prosemirror` must see the same module (it checks
+            // `instanceof LoroMap`), hence an alias rather than an import.
+            { find: /^loro-crdt$/, replacement: path.resolve(__dirname, './node_modules/loro-crdt/base64/index.js') },
+            { find: '@', replacement: path.resolve(__dirname, './src') },
+            { find: '@/lib', replacement: path.resolve(__dirname, './src/lib') },
             // The emoji picker lazy-loads the ~550KB `emojibase-data` dataset via a
             // dynamic import. In Vite's browser-test mode, discovering that
             // node_modules dep while crawling the test files mid-run triggers a
@@ -67,8 +77,8 @@ export default defineConfig({
             // small local fixture: a local file is never an "optimized dep", so
             // there's nothing to re-bundle, and the heavy dataset stays out of the
             // test graph. The fixture mirrors the real shape so the picker still works.
-            'emojibase-data/en/compact.json': path.resolve(__dirname, './src/test/fixtures/emoji-stub.json'),
-        },
+            { find: 'emojibase-data/en/compact.json', replacement: path.resolve(__dirname, './src/test/fixtures/emoji-stub.json') },
+        ],
     },
     // @joinezco/codeblock is a workspace link — exclude it from optimization so
     // Vite serves its source directly. Its transitive deps must be listed with
@@ -143,6 +153,19 @@ export default defineConfig({
             // test to need either does not trigger a re-optimize mid-run.
             'katex',
             'yaml',
+            // The terminal block's xterm, imported when the first terminal
+            // mounts: listed so that file does not discover it mid-run.
+            '@xterm/xterm',
+            '@xterm/addon-fit',
+            // The live-mode bake-off's CRDTs and their ProseMirror bindings
+            // (`src/lib/editor/live/bakeoff.test.ts`): listed so that file
+            // does not trigger a re-optimize and reload mid-run.
+            '@automerge/automerge/slim',
+            '@automerge/automerge/automerge.wasm.base64',
+            '@automerge/prosemirror',
+            'loro-prosemirror',
+            'yjs',
+            'y-prosemirror',
         ],
     },
     // Server configuration for tests
