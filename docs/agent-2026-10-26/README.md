@@ -13,6 +13,7 @@ this directory; screenshots are under `shots/`.
 | b162ee9 | The two front matter design proposals (notes and shots) | B's design round | read [b-proposal-1.md](b-proposal-1.md), [b-proposal-2.md](b-proposal-2.md) | landed (docs) |
 | 582b0a5 | Front matter edited as the note's own text: no node view, a values line at rest, settings `frontMatter.summary`/`quiet` | B | demo: ↑ from the title into the YAML; `summary` in the settings | landed, gates green (517 editor, 90 vault) |
 | 7b7bd4f | A terminal in a note as a code window; eznote's PTY plugin; the `terminal` host option; icanhaz-web on the editor's block | C | eznote: `/term` Enter; the demo refuses | landed, gates green (528 editor, 114 codeblock, cargo fmt/clippy/test, eznote build, icanhaz-web typecheck); not run on macOS |
+| afe1e9c | Vault video/audio/PDF played in a note; provider players (YouTube, Vimeo, SoundCloud, Bandcamp, CodePen) as click-to-load sandboxed cards; the own-line seam; bare URLs round-trip | D | demo: the "Embeds" note | landed, gates green (574 editor) |
 | 24acc80 | Code block windows and tabs at any depth (list items, quotes, callouts); stand-ins numbered over nested fences; focus follows a tab press | mission 1; two bugs found on the way | demo: a fence inside a list item; two adjacent ones there | landed, gates green |
 
 ## Baseline (main at e32d76e, 2026-10-27, 12 vCPU / 32 GiB, NixOS VM)
@@ -60,7 +61,7 @@ Not mine, found at the baseline:
 | A. Peer-to-peer | [a-p2p.md](a-p2p.md) | | | not started |
 | B. Front matter | [b-front-matter.md](b-front-matter.md) | Opus (B2's author) | Opus (B1's author) | landed (582b0a5) |
 | C. Terminal in eznote | [c-terminal.md](c-terminal.md) | Opus | Opus (fresh) | landed (7b7bd4f) |
-| D. Rich embeds | [d-embeds.md](d-embeds.md) | | | not started |
+| D. Rich embeds | [d-embeds.md](d-embeds.md) | Opus | Opus (fresh) | landed (afe1e9c) |
 | E. Open Graph previews | [e-link-previews.md](e-link-previews.md) | | | not started |
 
 ## Critiques and what changed because of them
