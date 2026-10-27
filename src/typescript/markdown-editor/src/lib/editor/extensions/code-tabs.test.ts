@@ -62,8 +62,12 @@ describe('Code tabs', () => {
         await waitFor(() => EditorView.findFromDOM(blocks(container)[0])!.hasFocus, 2000)
         expect(shown(container)).toEqual([blocks(container)[0]])
         // A tab chosen while the caret is in the group: the caret goes to the block shown.
-        // (The note's selection follows the code editor's focus a tick later.)
-        await waitFor(() => editor.state.selection.$from.parent.type.name === 'ezcodeBlock', 2000)
+        // (The note's selection is on the block, or in it once the code
+        // editor's focus has been forwarded.)
+        await waitFor(() => {
+            const sel = editor.state.selection
+            return sel instanceof NodeSelection ? sel.node.type.name === 'ezcodeBlock' : sel.$from.parent.type.name === 'ezcodeBlock'
+        }, 2000)
         ;(shown(container)[0].querySelector('.cm-toolbar-tabs-after .cm-toolbar-tab') as HTMLElement).click()
         await waitFor(() => shown(container)[0] === blocks(container)[1], 2000)
         const $from = editor.state.selection.$from
