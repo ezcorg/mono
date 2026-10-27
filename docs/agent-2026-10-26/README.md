@@ -269,14 +269,79 @@ padding dropped; `&nbsp;` written as U+00A0; a bare URL written as
 
 ## What I would do next
 
-(to come)
+In this order, each one finished before the next:
+
+1. **Fix the editor's own round-trip bugs** the corpus exposed
+   (`corpus-known-failures.test.ts`, ten `it.fails` cases): the table
+   alignment row written as `---` and a plain fence written as
+   ```` ```markdown ```` first, since both change meaning; then cell
+   padding, `&nbsp;`, `***`, adjacent lists, `> >`, CRLF. The invariant
+   above everything is "every syntax serializes back to the text it was
+   parsed from", and these predate the branch.
+2. **Run eznote end to end on macOS**: the terminal plugin, the link
+   preview command (never invoked through a window here) and the
+   front matter in WebKit; the demo's provider players in Safari
+   (`credentialless` is Chromium's).
+3. **The notes page** (§3.1: a static page that opens a share from its
+   fragment or makes one from the browser's vault) over `iroh-web` and
+   the share UI, which is what makes a share link something a person
+   without eznote can open.
+4. **Live mode's remaining edges**: marks around inline atoms, both
+   peers splitting one block, undo across a peer's edit, revocation
+   records in the auth log with `keep`/`drop`, the daemon as a replica
+   (a relay mode and the sync protocol served; a Rust `serveSync` is a
+   substantial port, so run the TypeScript under Node beside the daemon
+   first).
+5. **Attachment blobs** (an object travels in 1 MiB chunks today but is
+   held whole in memory on both sides) and a purge for old tombstones.
+6. From SESSION.md's markdown-editor list: a caret on a fold's cut line
+   opening the fold; a summary line for a folded image; the tab strip's
+   double reveal.
 
 ## Questions for the maintainer
 
 - Front matter at rest: the values on one muted line above the title
   (chosen), a count, or nothing at all? `frontMatter.summary` offers all
-  three; the default is the question.
+  three; the default is the question. Should `id` be protected from
+  editing (it is drawn faint, still editable)?
+- Terminal: should the PTY's `cwd` be restricted to the notes folder on
+  the Rust side (the page chooses it today; the shell can `cd` anywhere
+  regardless)? Keyboard exit from a terminal, a restart of an exited
+  shell and a resizable height are not built.
+- Embeds: players start playing when pressed (the press is the consent);
+  a Bandcamp album page stays a link since the compact player needs an
+  album number the page URL lacks. Both as decided; say if otherwise.
+- Link previews: card images load from the image's own host (no
+  referrer, lazily); an optional `linkPreview.image` through the host
+  would end that and is a TODO. Should eznote's command honour a
+  configured proxy (the private-address check would move there)?
+- Shares: a share replicates only the files it was made from, so a note
+  a collaborator adds stays on their replica; should an admin record
+  grow the share's paths? Should a contributor's move of a comment
+  vouch for the commenter's earlier versions there? The admin secret is
+  behind a `KeyStore` with a file fallback at `.vault/keys/`: which
+  store on macOS?
+- Live mode: one Automerge change per editing pause (about 750 ms), one
+  signature per change, as decided; inline math carried as one embed in
+  live mode (an edit inside a formula replaces it whole). The vault's
+  device ids are base64url and iroh's hex: the conversion lives in the
+  vault's grant check. Should a CI job build `@joinezco/iroh-web` (it
+  needs cargo, clang and, for its tests, a relay)?
+- The proxy: Chromium here reads `HTTPS_PROXY` and the proxy re-signs
+  TLS, so relay tests run with the variables unset (the brief said only
+  processes speaking QUIC themselves needed that).
 
 ## Gates not run here
 
-(none yet)
+- Nothing was built or run on macOS: eznote's Tauri side (the terminal
+  plugin, the link preview command) passes `cargo check`, clippy and
+  its tests on Linux only, and the editor's players and previews were
+  looked at in Chromium only.
+- eznote's `link_preview` command was never invoked through a window
+  (display :1 was the terminal stream's while E built); the terminal
+  was.
+- `cargo check --workspace --all-targets`: see below (a run on the final
+  branch is recorded there); ten members fail in a fresh target
+  directory for reasons older than the branch, per A4's finding.
+- `@joinezco/iroh-web`'s browser suite needs a relay: it ran here with
+  the proxy variables unset and skips with a warning where none answers.
