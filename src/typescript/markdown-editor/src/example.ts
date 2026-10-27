@@ -147,3 +147,16 @@ https://codepen.io/team/codepen/pen/PNaGbb
 
 A URL with text around it, like https://youtu.be/aqz-KE-bpKQ here, stays a link.
 `
+
+/** The note the demo opens with sharing (`?peer`, `?iroh`): the flow in
+ *  three lines. Its id names its live document. */
+export const sharingNote = `---
+id: demo-sharing
+---
+
+# Sharing a note, live
+
+1. **Share it**: in the palette (⇧⌘P), *Share this note…*, choose *Can edit*, Enter: the link is selected; copy it.
+2. **Open the link in the peer**: in the Peer pane (\`?peer\`, or the palette's *Open a peer pane*) or another window with \`?iroh\`, the palette's *Open share link…*, paste, Enter.
+3. **Edit live** in both (the palette's *Edit live*): each one's caret shows in the other, and *Show who wrote what* tints each writer's text.
+`

@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "build:wasm": "bash scripts/build-wasm.sh",
-    "build": "bash scripts/build-wasm.sh && tsc -p tsconfig.build.json && rm -rf dist/wasm && cp -r src/wasm dist/wasm",
+    "build": "bash scripts/build.sh",
     "typecheck": "bash scripts/build-wasm.sh && tsc --noEmit",
     "test": "bash scripts/build-wasm.sh && vitest",
     "test:run": "bash scripts/build-wasm.sh && vitest run"

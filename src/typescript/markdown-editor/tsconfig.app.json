@@ -21,7 +21,12 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true
+    "noUncheckedSideEffectImports": true,
+    /* The demo's iroh-web, typed locally (src/demo/iroh-web.d.ts): the
+       package's types exist only once its wasm is built. */
+    "paths": {
+      "@joinezco/iroh-web": ["./src/demo/iroh-web.d.ts"]
+    }
   },
   "include": [
     "src"

@@ -255,3 +255,31 @@ Incidental findings, deferred (see AGENTS.md).
   reference `llvmPackages.clang-unwrapped` and `bintools-unwrapped`, so
   both are now in every dev shell's closure (a download on a fresh
   machine), though not on `PATH`.
+
+## Demo sharing (a6 stream)
+
+- The demo opens `test.md` scrolled about 2900 px down (in a fresh
+  browser, before this stream too): something scrolls the note on load.
+- The demo's header (`.dev-title code`) is not themed: near-black on the
+  dark page.
+- The share dialog is wider than a half-page pane: beside the peer at
+  1400 it overhangs the left window's edge.
+- The peer's titlebar search sometimes shows no file name after a share is
+  opened in it (the toolbar's filepath is not updated by `share.open`
+  every time).
+- Two writers' keys can hash to the same one of the six tint hues
+  (`hueOf`): their text and carets are then indistinguishable.
+- Live mode's `connectPeers` adds a link's non-`memory:` peer addresses
+  to the set of keys it compares and connects by; with iroh those are
+  `iroh:…` addresses mixed with device keys (harmless now, as a grant
+  names the same peer by key, but the `<=` ordering is meaningless for
+  them).
+- A holder's transport address is in no grant or hello, so a peer known
+  only by key may be unreachable on iroh (`deviceTransport` guesses its
+  relay).
+- The demo types `@joinezco/iroh-web` from a hand-kept local interface
+  (`src/demo/iroh-web.d.ts`), which can drift from the package.
+- The flake has no `wasm-bindgen-cli` (iroh-web's build needs 0.2.114,
+  here from `~/.cargo/bin`), so no CI job can build `@joinezco/iroh-web`,
+  with its wasm: its `build` emits the TypeScript only there, so nothing
+  that uses iroh (eznote with iroh) can work from a CI build.

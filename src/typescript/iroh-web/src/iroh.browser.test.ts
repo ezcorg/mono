@@ -5,7 +5,7 @@
  * is skipped, not failed, with the reason (no CI job runs it).
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import { irohEndpoint, irohTransport, type IrohTransport } from './index.js'
+import { deviceTransport, irohEndpoint, irohTransport, type IrohTransport } from './index.js'
 import { ed25519 } from '@noble/curves/ed25519'
 import { bytesToHex } from '@noble/hashes/utils'
 import { memoryVfs, replicate, VersionLog, type Connection } from '@joinezco/storage'
@@ -189,6 +189,33 @@ describe.skipIf(!!unreachable)('irohTransport, two workers through a public rela
             expect(got).toBe(total)
         } finally {
             await Promise.all([reader.close(), writer.close()])
+        }
+    })
+
+    it('is named by the device key (deviceTransport), and reached back by the key alone', async () => {
+        // Bob connects by Carol's address; Carol, who never saw Bob's
+        // address, connects back by his device key: iroh holds his path
+        // from his connection, or he is homed on her relay.
+        const carol = deviceTransport(await irohTransport())
+        const dave = deviceTransport(await irohTransport())
+        try {
+            const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+            expect(carol.identity).toBe(base64url(ed25519.getPublicKey(carol.iroh.secret)))
+            const incoming = carol.accept('keyed')[Symbol.asyncIterator]()
+            const back = dave.accept('keyed-back')[Symbol.asyncIterator]()
+            const toCarol = await dave.connect(carol.address, 'keyed')
+            const fromDave = (await incoming.next()).value!
+            expect(toCarol.remote).toBe(carol.identity)
+            expect(fromDave.remote).toBe(dave.identity)
+            const toDave = await carol.connect(fromDave.remote, 'keyed-back')
+            const fromCarol = (await back.next()).value!
+            expect(fromCarol.remote).toBe(carol.identity)
+            const heard = nextMessage(fromCarol)
+            toDave.postMessage({ hello: 'dave' })
+            expect(await heard).toEqual({ hello: 'dave' })
+            await Promise.all([incoming.return?.(), back.return?.()])
+        } finally {
+            await Promise.all([carol.close(), dave.close()])
         }
     })
 

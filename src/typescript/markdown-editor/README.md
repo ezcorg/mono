@@ -523,5 +523,18 @@ pnpm typecheck
 pnpm build        # dist/, which dependents consume
 ```
 
+Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
+
+- `?peer`: a second editor (the peer) beside the first, each with its own
+  vault and device key, joined in memory. *Share this note…* in the left,
+  *Open share link…* in the peer, *Edit live* in both (the note
+  `sharing.md` says so).
+- `?iroh`: the page on iroh through n0's public relays, so two windows or
+  two machines sync (each tab is its own device). Needs
+  `@joinezco/iroh-web` built (`pnpm --dir ../iroh-web build`, a Rust
+  toolchain) and a direct route to the relays.
+- `window.demo` drives it from the console or `pnpm shot --eval`:
+  `await demo.all()` shares, joins and goes live.
+
 Browser suites can fail cold and pass warm when Vite re-optimizes
 dependencies; run again before believing a failure.

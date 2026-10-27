@@ -1,15 +1,69 @@
 import { useEffect, useRef, useState } from 'react';
-import { createEditor, MarkdownEditor } from './lib/editor';
+import { createEditor, defaultSlashCommands, MarkdownEditor } from './lib/editor';
 import { browserVfs } from '@joinezco/storage/browser';
-import { Vault } from '@joinezco/vault';
+import { memoryNetwork, type Transport } from '@joinezco/storage';
+import { Vault, type DeviceKey } from '@joinezco/vault';
+import { liveOf } from './lib/editor/live/live';
+import { shareOf } from './lib/editor/live/share';
+import { IROH_NOT_BUILT, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
-import { embedsNote, file } from './example';
+import { embedsNote, file, sharingNote } from './example';
 import { enableComments } from './lib/editor/extensions/comments-feature';
 
 // The comments work is off until it ships (comments-feature.ts): the demo
 // shows it with `?comments` in its URL (`pnpm shot … --url 'http://127.0.0.1:5173/?comments'`).
 if (new URLSearchParams(window.location.search).has('comments')) enableComments();
+
+// ==============================================================================
+// Sharing, when the URL asks for it (demo/sharing.ts)
+// ==============================================================================
+//
+// `?peer` opens a second editor beside the first, joined to it in memory;
+// `?iroh` puts the page's editors on iroh, so two windows sync. Without
+// either the page is the plain demo: no share option, no peer, no new command.
+const SHARING = sharingMode(window.location.search);
+
+/** One side of the sharing (the page's editor, or the peer): its device,
+ *  how it is reached, and where its shares are kept. Made once per page
+ *  load, so React's second mount in development finds the same transport
+ *  (a memory network refuses an identity twice) and live mode's one reader
+ *  per transport and channel holds across a peer pane closed and reopened. */
+interface Side {
+  device: DeviceKey;
+  transport: Transport | undefined;
+  /** What the header says of how this side is reached. */
+  status: string;
+}
+
+const network = memoryNetwork();
+const sides = new Map<string, Promise<Side>>();
+
+/** The side kept under `name`. Each tab is its own device with `?iroh`
+ *  (sessionStorage, so two tabs of this origin are two peers), and the
+ *  page's own with the in-page peer alone (localStorage). */
+function sideOf(name: 'ezco-demo-device' | 'ezco-demo-peer-device'): Promise<Side> {
+  if (!sides.has(name)) {
+    sides.set(name, (async () => {
+      const device = keptDevice(SHARING?.iroh ? sessionStorage : localStorage, name);
+      if (!SHARING?.iroh) return { device, transport: network.transport(device.id), status: 'in-page peer' };
+      try {
+        // Vite fails this import when the package has no `dist/` at all.
+        const { irohFor } = await import('./demo/iroh').catch((error) => {
+          throw new Error(IROH_NOT_BUILT, { cause: error });
+        });
+        const transport = await irohFor(device);
+        const relay = /;relay=(.*)$/.exec(transport.address)?.[1] ?? 'no relay';
+        return { device, transport, status: `iroh ${device.id.slice(0, 8)} via ${relay.replace(/^https?:\/\//, '').replace(/\/$/, '')}` };
+      } catch (error) {
+        // A share is still made and its link shown; nothing replicates.
+        console.warn('iroh:', error);
+        return { device, transport: undefined, status: `iroh: ${(error as Error).message}` };
+      }
+    })());
+  }
+  return sides.get(name)!;
+}
 
 /** Where the window's width is kept between reloads. */
 const WIDTH_KEY = 'ezco-demo-window-width';
@@ -66,11 +120,13 @@ function MacWindow({
   toolbarMountRef,
   titlebarExtra,
   size,
+  className,
   children,
 }: {
   toolbarMountRef: React.Ref<HTMLDivElement>;
   titlebarExtra?: React.ReactNode;
   size: ReturnType<typeof useResizableWidth>;
+  className?: string;
   children: React.ReactNode;
 }) {
   const edge = (side: 'left' | 'right') => (
@@ -86,7 +142,7 @@ function MacWindow({
   );
   return (
     <div
-      className="mac-window"
+      className={`mac-window${className ? ` ${className}` : ''}`}
       style={size.width === null ? undefined : ({ '--mac-window-width': `${size.width}px` } as React.CSSProperties)}
     >
       {edge('left')}
@@ -181,7 +237,14 @@ function hashOf(text: string): string {
 
 function App() {
   const [markdownContent, setMarkdownContent] = useState('');
+  // The peer pane (`?peer`, or the palette's "Open a peer pane").
+  const [peerOpen, setPeerOpen] = useState(!!SHARING?.peer);
+  const [sharingStatus, setSharingStatus] = useState<string | null>(null);
+  const peerBodyRef = useRef<HTMLDivElement>(null);
+  const peerToolbarRef = useRef<HTMLDivElement>(null);
+  const peerRef = useRef<MarkdownEditor | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+  const themeModeRef = useRef<ThemeMode>('system');
   const size = useResizableWidth();
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MarkdownEditor | null>(null);
@@ -189,8 +252,12 @@ function App() {
 
   // The demo's files (the package's own source, as a snapshot) as a vault:
   // one index behind the palette's search, wikilinks, backlinks and renames.
-  async function loadVault() {
-    return new Vault(await browserVfs('codeblock', { snapshot: '/snapshot.bin' }), { identity: 'theo' });
+  // Sharing, its log signs as the device: a share takes only signed versions.
+  async function loadVault(device?: DeviceKey) {
+    return new Vault(await browserVfs('codeblock', { snapshot: '/snapshot.bin' }), {
+      identity: 'theo',
+      ...(device ? { versions: { signer: device.signer } } : {}),
+    });
   }
 
   // Create the editor once.
@@ -198,7 +265,11 @@ function App() {
     let cancelled = false;
     let ed: MarkdownEditor | null = null;
 
-    loadVault().then(async (vault) => {
+    (async () => {
+      const side = SHARING ? await sideOf('ezco-demo-device') : null;
+      if (side) setSharingStatus(side.status);
+      return { side, vault: await loadVault(side?.device) };
+    })().then(async ({ side, vault }) => {
       if (cancelled || !editorBodyRef.current) return;
       const { fs } = vault;
       // The demo's own files: the note, a comment on it (a document
@@ -214,6 +285,8 @@ function App() {
         ['example.ts', exampleTs],
         // Video, audio, a PDF and providers' players (rich-embeds.ts).
         ['embeds.md', embedsNote],
+        // How to try sharing (`?peer`, `?iroh`).
+        ['sharing.md', sharingNote],
       ];
       const stamp = hashOf(seeds.map(([path, content]) => `${path}\0${content}`).join('\n'));
       if (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md'))) {
@@ -223,9 +296,11 @@ function App() {
       }
       if (cancelled) return;
 
+      // With sharing, the page opens on the note that says how to try it.
+      const filepath = side ? 'sharing.md' : 'test.md';
       ed = createEditor({
         element: editorBodyRef.current,
-        fs: { fs, filepath: 'test.md', autoSave: true },
+        fs: { fs, filepath, autoSave: true },
         links: { resolver: vault.links, index: vault.links },
         search: vault.search,
         files: vault.files,
@@ -234,15 +309,30 @@ function App() {
         // floating auto-hiding pill. `.mac-titlebar-search` retheme lives in
         // App.css.
         toolbar: {
-          filepath: 'test.md',
+          filepath,
           mount: () => toolbarMountRef.current,
           autoHide: false,
           className: 'mac-titlebar-search',
+          // The palette's one demo command, with sharing: the peer pane.
+          // (The editor's own sharing commands come with `share`.)
+          ...(side
+            ? {
+                commands: [
+                  ...defaultSlashCommands,
+                  {
+                    title: 'Open a peer pane',
+                    description: 'A second editor beside this one, with its own vault and device, to open a share link in',
+                    command: () => setPeerOpen(true),
+                  },
+                ],
+              }
+            : {}),
         },
         // The vault's files and the document's outline, in the editor's own
         // column beside the note (the rail), so they sit against the text.
-        fileTree: {},
-        sidebar: { title: 'Document' },
+        // Beside the peer (`?peer`), the two panes are alike and the note
+        // has their width: no rail.
+        ...(SHARING?.peer ? {} : { fileTree: {}, sidebar: { title: 'Document' } }),
         // Unnamed fences get a stand-in file in the demo's own vault.
         codeblock: { standIns: true },
         // Threads in the note, and in other notes of the vault, in the margin.
@@ -261,10 +351,12 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
+        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`) }) : {}),
       });
       editorRef.current = ed;
       // Expose for manual debugging / inspection in the dev preview.
       (window as unknown as { editor?: MarkdownEditor }).editor = ed;
+      if (side) (window as unknown as { demo?: unknown }).demo = demoDriver(() => editorRef.current, () => peerRef.current);
     });
 
     return () => {
@@ -273,6 +365,41 @@ function App() {
       editorRef.current = null;
     };
   }, []);
+
+  // The peer pane's editor: made when the pane opens, gone when it closes
+  // (its device and transport stay for the page: `sideOf`).
+  useEffect(() => {
+    if (!SHARING || !peerOpen) return;
+    let cancelled = false;
+    let ed: MarkdownEditor | null = null;
+    sideOf('ezco-demo-peer-device').then(async (side) => {
+      if (cancelled || !peerBodyRef.current) return;
+      const made = await openPeer({
+        element: peerBodyRef.current,
+        device: side.device,
+        transport: side.transport,
+        store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
+        toolbarMount: () => peerToolbarRef.current,
+      });
+      if (cancelled) {
+        made.editor.destroy();
+        return;
+      }
+      ed = made.editor;
+      peerRef.current = ed;
+      ed.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
+      (window as unknown as { peer?: MarkdownEditor }).peer = ed;
+    });
+    return () => {
+      cancelled = true;
+      if (ed) {
+        liveOf(ed)?.session?.destroy();
+        shareOf(ed)?.close();
+        ed.destroy();
+      }
+      peerRef.current = null;
+    };
+  }, [peerOpen]);
 
   // Drive the editor's light/dark theme from the titlebar toggle. A
   // `data-theme` on the root element flips the markdown-editor's CSS
@@ -284,6 +411,8 @@ function App() {
     if (themeMode === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeMode);
     editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    peerRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    themeModeRef.current = themeMode;
   }, [themeMode]);
 
   return (
@@ -292,9 +421,11 @@ function App() {
         <div className="dev-title">
           <code>@joinezco/markdown-editor</code>
           <span className="dev-subtitle">live preview</span>
+          {sharingStatus && <span className="dev-subtitle dev-sharing">sharing · {sharingStatus}</span>}
         </div>
       </header>
 
+      <div className={peerOpen ? 'dev-panes' : 'dev-single'}>
       <MacWindow
         toolbarMountRef={toolbarMountRef}
         titlebarExtra={<ThemeToggle mode={themeMode} onChange={setThemeMode} />}
@@ -310,6 +441,26 @@ function App() {
           <div className="mac-editor" ref={editorBodyRef} />
         </div>
       </MacWindow>
+
+      {/* The peer: another vault, device and editor on the same page, to
+          open the left one's share link in ("Open share link…"). */}
+      {peerOpen && (
+        <MacWindow
+          className="mac-window--peer"
+          toolbarMountRef={peerToolbarRef}
+          titlebarExtra={
+            <button type="button" className="dev-peer-close" aria-label="Close the peer pane" title="Close the peer pane" onClick={() => setPeerOpen(false)}>
+              Peer ×
+            </button>
+          }
+          size={size}
+        >
+          <div className="mac-body">
+            <div className="mac-editor" ref={peerBodyRef} />
+          </div>
+        </MacWindow>
+      )}
+      </div>
 
       <details className="dev-output">
         <summary>Live Markdown output</summary>

@@ -1,0 +1,151 @@
+import { memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
+import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, type DeviceKey } from '@joinezco/vault'
+import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../lib/editor'
+import { shareOf } from '../lib/editor/live/share'
+import { liveOf } from '../lib/editor/live/live'
+import { openShareDialog } from '../lib/editor/live/share-dialog'
+import { settingsOf } from '../lib/editor/settings'
+
+// ==============================================================================
+// The demo's sharing: two contexts, one note (RFC §3.1)
+// ==============================================================================
+//
+// What the demo page gives the editor's `share` option, so a person can see a
+// note shared, joined and edited live without eznote. Nothing here runs unless
+// the page's URL asks for it (`?peer`, `?iroh`): the demo's default page is
+// the one it always was.
+//
+// - `?peer`: a second editor, the *peer*, in a pane beside the first, with a
+//   vault, a device key and a store of its own; the two are joined by a
+//   network in memory (`memoryNetwork`, each connection a `MessageChannel`),
+//   so both contexts are on one screen.
+// - `?iroh`: the page's editor (and the peer's, with both flags) on iroh
+//   through n0's public relays (`@joinezco/iroh-web`), so two windows, or
+//   two machines, sync. Loaded only then (`iroh.ts`): its wasm is built by
+//   the Rust toolchain, which the default demo should not need.
+//
+// The test (`sharing.test.ts`) mounts this wiring with stores in memory.
+
+/** What the page says when `?iroh` finds iroh-web's worker and wasm
+ *  missing (its build needs a Rust toolchain). */
+export const IROH_NOT_BUILT = 'iroh-web is not built: run `pnpm --dir src/typescript/iroh-web build`'
+
+/** What the URL asks for, or null for the plain demo. */
+export function sharingMode(search: string): { peer: boolean; iroh: boolean } | null {
+    const params = new URLSearchParams(search)
+    const mode = { peer: params.has('peer'), iroh: params.has('iroh') }
+    return mode.peer || mode.iroh ? mode : null
+}
+
+/**
+ * A device key kept in `storage` under `name`: its 32-byte seed, base64url,
+ * made on first use. The same seed is the iroh endpoint's secret, so the
+ * endpoint id is the device key (in hex).
+ */
+export function keptDevice(storage: Storage, name: string): DeviceKey {
+    const kept = storage.getItem(name)
+    if (kept) {
+        try {
+            const seed = decodeKey(kept)
+            if (seed.length === 32) return deviceKey(seed)
+        } catch {
+            // Not a seed (an older value): a new key replaces it.
+        }
+    }
+    const device = deviceKey()
+    storage.setItem(name, encodeKey(device.seed))
+    return device
+}
+
+/** A store per share, opened once (`open` is `browserVfs` on the page). */
+export function storesBy(open: (name: string) => VfsInterface | Promise<VfsInterface>, prefix: string): (id: string) => Promise<VfsInterface> {
+    const stores = new Map<string, Promise<VfsInterface>>()
+    return (id) => {
+        if (!stores.has(id)) stores.set(id, Promise.resolve(open(`${prefix}${id}`)))
+        return stores.get(id)!
+    }
+}
+
+export interface SharingSide {
+    vault: Vault
+    device: DeviceKey
+    transport: Transport | undefined
+    store: (id: string) => Promise<VfsInterface>
+}
+
+/**
+ * The options that make an editor share: its vault's log signing as the
+ * device (so the vault's own edits reach the share it follows), the share
+ * host, a note id assigned where the note has none (live mode's document is
+ * named by it), and live mode with presence and the authors' tint offered.
+ */
+export function sharingOptions(side: SharingSide): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
+    return {
+        versions: side.vault.versions,
+        share: { vault: side.vault, store: side.store, device: side.device, transport: side.transport },
+        frontMatter: { assignId: () => newNoteId() },
+        live: { pause: 400 },
+    }
+}
+
+/** The peer: an empty vault in memory (what it holds comes by the link),
+ *  its device, its transport, and an editor in `element`. */
+export async function openPeer(options: {
+    element: HTMLElement
+    device: DeviceKey
+    transport: Transport | undefined
+    store: (id: string) => Promise<VfsInterface>
+    toolbarMount?: () => HTMLElement | null
+}): Promise<{ editor: MarkdownEditor; vault: Vault }> {
+    const vault = await Vault.open(memoryVfs({}), { versions: { signer: options.device.signer } })
+    const editor = createEditor({
+        element: options.element,
+        fs: { fs: vault.fs, autoSave: true },
+        links: { resolver: vault.links, index: vault.links },
+        files: vault.files,
+        toolbar: options.toolbarMount
+            ? { mount: options.toolbarMount, autoHide: false, className: 'mac-titlebar-search' }
+            : undefined,
+        ...sharingOptions({ vault, device: options.device, transport: options.transport, store: options.store }),
+    }) as MarkdownEditor
+    return { editor, vault }
+}
+
+/** What the page puts on `window.demo`, for a person at the console and for
+ *  `shot.mjs --eval`: share the open note, join from a link, go live. With
+ *  no peer pane (two windows on `?iroh`) the page's own editor joins. */
+export function demoDriver(left: () => MarkdownEditor | null, right: () => MarkdownEditor | null) {
+    const page = () => {
+        const editor = left()
+        if (!editor) throw new Error('No editor yet')
+        return editor
+    }
+    const joiner = () => right() ?? page()
+    const editors = () => [left(), right()].filter((editor): editor is MarkdownEditor => !!editor)
+    const share = (rights: 'read' | 'comment' | 'edit' = 'edit') => shareOf(page())!.make({ scope: 'note', rights })
+    const join = (link: string) => shareOf(joiner())!.open(link)
+    const live = async () => {
+        for (const editor of editors()) await liveOf(editor)!.start()
+    }
+    return {
+        /** Share the page's note; the link. */
+        share,
+        /** Open `link` in the peer (or, without one, in the page's editor). */
+        join,
+        /** Every editor on the page live. */
+        live,
+        /** The page's "Share this note…" dialog, as the palette opens it. */
+        dialog: () => openShareDialog(page()),
+        /** "Show who wrote what" on (or off) in every editor. */
+        tint: async (on = true) => {
+            for (const editor of editors()) await settingsOf(editor)?.set('live.showAuthors', on)
+        },
+        /** Share, open the link in the peer, go live: the flow in one call. */
+        all: async () => {
+            const link = await share()
+            await join(link)
+            await live()
+            return link
+        },
+    }
+}

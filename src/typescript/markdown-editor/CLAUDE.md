@@ -402,3 +402,9 @@ demo. So, for any change that shows:
   adds attrs and nodes), so `share`/`live` add it at creation; "Edit live"
   only registers the session's plugin and redraws the code blocks
   (their views read `liveSession.live` when made).
+- The demo's sharing (`src/demo/`, `?peer`, `?iroh`): an iroh transport's
+  identity is the key in hex, a vault device key the same key in
+  base64url, and `replicateShare` refuses a transport whose identity is
+  not the device key: wrap it in iroh-web's `deviceTransport`. `?iroh` in
+  this VM needs the proxy variables unset for the browser (as iroh-web's
+  tests). Live mode's storage is `editor.storage.liveSession` (`liveOf`).

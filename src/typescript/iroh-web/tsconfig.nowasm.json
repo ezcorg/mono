@@ -1,0 +1,4 @@
+{
+    "extends": "./tsconfig.build.json",
+    "exclude": ["src/**/*.test.ts", "src/endpoint.worker.ts"]
+}

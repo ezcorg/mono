@@ -76,6 +76,11 @@ built inside the dev shell (`dev pnpm …`), with:
   (`cargo install wasm-bindgen-cli --version 0.2.114 --locked`); the
   script checks this.
 
+Without `cargo` or `wasm-bindgen` on PATH, or with `IROH_WEB_SKIP_WASM=1`,
+`build` skips the wasm, says so, and emits the TypeScript only (no worker,
+no wasm: `irohTransport` rejects), so a workspace build that includes this
+package (the editor's demo depends on it) passes without Rust.
+
 The first build takes about a minute. After that, cargo has nothing to do
 and the step takes under a second.
 

@@ -325,3 +325,43 @@
   max-height: 280px;
   overflow: auto;
 }
+
+/* ── Sharing (`?peer`): the page's window and the peer's, side by side ── */
+.dev-panes {
+  display: flex;
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* Side by side the two share the page's width; the dragged width is the
+   single window's. */
+.dev-panes > .mac-window {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.dev-panes .mac-resize {
+  display: none;
+}
+
+.dev-peer-close {
+  margin-left: auto;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  opacity: 0.6;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.dev-peer-close:hover,
+.dev-peer-close:focus-visible {
+  opacity: 1;
+}
+
+.dev-sharing {
+  text-transform: none;
+  letter-spacing: 0;
+}

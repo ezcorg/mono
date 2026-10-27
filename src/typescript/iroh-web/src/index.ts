@@ -7,3 +7,4 @@ export {
     type IrohTransport,
     type IrohTransportOptions,
 } from './transport.js'
+export { deviceTransport, endpointOfKey, keyOfEndpoint, type DeviceTransport } from './device.js'
