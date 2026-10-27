@@ -177,6 +177,29 @@ rebinding window and missing private ranges; Tab on an uncached inline
 link falling through. And E's own-line rule and keyboard model differed
 from D's: to be unified on D's seam once D lands.
 
+### A2/A3. Sync and shares, reviewed
+
+A fresh reviewer reproduced two blockers with scratch tests. The
+tie-break the builder designed (closing records each replica derives
+for itself over every live version) depends on arrival order: with
+Alice's `a1` closed by Bob's lower `b1` and Alice saving `a2` on top,
+Bob receiving `a1` and `a2` in one batch resurrects `a1`; replicas
+diverged in 15 of 40 random orders and stayed so. The RFC's per-fork
+rule (at each parent the lowest-id child branch wins, then descend) is
+a pure function of the graph and is what lands. Second: a peer could
+write outside the receiver's scope, `.vault/` included, and an
+edit-link holder could overwrite `.vault/share.json` on every replica.
+Third: serving was never gated on the remote's grant, so anyone who
+reached a peer pulled the whole share. Also: conflict copy names differ
+between replicas (local time, `exists` probes: now UTC and the loser's
+id); `head()` recorded a tombstone for any file found missing (a
+delete-then-rename save propagated a delete); a signature with no
+verifier passed; `move` admitted after moving; an O(n²) framing buffer
+with no backpressure; a child of a refused parent accepted in a later
+batch. Accepted: `apply` through the same rules as a local write, the
+transport shape, `offer`, keys, link, moves as versions, follow signing
+as the share's device.
+
 ## Unfinished or known broken
 
 Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
