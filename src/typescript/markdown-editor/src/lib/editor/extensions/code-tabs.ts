@@ -121,6 +121,8 @@ export const CodeTabs = Extension.create({
                         const wasIn = blockOfSelection(state.selection)
                         if (wasIn !== null && wasIn >= run.from && wasIn < run.to && wasIn !== block.pos) {
                             requestAnimationFrame(() => {
+                                // (The editor may be gone by then.)
+                                if (view.isDestroyed) return
                                 const dom = view.nodeDOM(block.pos)
                                 const cm = dom instanceof HTMLElement ? CodeMirrorView.findFromDOM(dom) : null
                                 if (cm && !cm.hasFocus) cm.focus()

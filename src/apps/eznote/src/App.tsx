@@ -9,6 +9,7 @@ import {
   newScratchPath,
 } from "./lib/tauri-vfs";
 import { localHandle } from "./lib/identity";
+import { tauriTerminal } from "./lib/terminal";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
 import "./App.css";
@@ -142,6 +143,9 @@ function App() {
       // An unnamed \`\`\`ts fence gets a hidden stand-in file beside the note,
       // so its language services work.
       codeblock: { standIns: true },
+      // ```terminal fences are live shells: the login shell in a PTY on
+      // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
+      terminal: tauriTerminal(base),
       // The notes folder as a tree, and the note's outline, in the editor's
       // left column (⌘⌥B folds it away).
       fileTree: {},

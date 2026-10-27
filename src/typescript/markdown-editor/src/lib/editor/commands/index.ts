@@ -1,6 +1,7 @@
 import { SlashCommand } from '../extensions/slash-commands'
 import type { Transaction } from '@tiptap/pm/state'
 import { keepApartFromCodeAbove } from '../extensions/code-tabs'
+import { TERMINAL_LANGUAGE } from '../extensions/terminal'
 
 /**
  * Default slash-command palette for the markdown editor.
@@ -65,6 +66,25 @@ export const defaultSlashCommands: SlashCommand[] = [
                 .focus()
                 .deleteRange(range)
                 .insertContent({ type: 'ezcodeBlock', attrs: { language: '' } })
+                .command(({ tr }: { tr: Transaction }) => {
+                    keepApartFromCodeAbove(tr)
+                    return true
+                })
+                .run(),
+    },
+    {
+        title: 'Terminal',
+        description: 'A shell in the note, in a code window',
+        icon: '>_',
+        // A ```terminal fence (extensions/terminal.ts): a code block like
+        // the one above, its window drawing a shell. Kept apart from a
+        // group above it, as a fence is.
+        command: ({ editor, range }) =>
+            editor
+                .chain()
+                .focus()
+                .deleteRange(range)
+                .insertContent({ type: 'ezcodeBlock', attrs: { language: TERMINAL_LANGUAGE } })
                 .command(({ tr }: { tr: Transaction }) => {
                     keepApartFromCodeAbove(tr)
                     return true

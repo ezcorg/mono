@@ -1,4 +1,4 @@
-import type { ToolbarTab } from "./panels/toolbar-core";
+import type { HostCommand, ToolbarTab } from "./panels/toolbar-core";
 import { Compartment, EditorState, Extension, Facet, StateEffect, StateField, Transaction, TransactionSpec } from "@codemirror/state";
 import { EditorView, ViewPlugin, ViewUpdate, keymap, KeyBinding, showPanel, tooltips, lineNumbers, highlightActiveLineGutter, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine } from "@codemirror/view";
 import { debounce } from "lodash";
@@ -157,6 +157,13 @@ export type CodeblockConfig = {
     activateTab?: (id: string) => void;
     closeTab?: (id: string) => void;
     addTab?: () => void;
+    /** Commands the host offers in the field's dropdown, matched against
+     *  the query (`ToolbarHost.commands`): the markdown editor's "Terminal"
+     *  for an empty fence. */
+    commands?: (query: string) => HostCommand[];
+    /** The block holds no file (`ToolbarHost.fileless`): the markdown
+     *  editor's terminal. */
+    fileless?: boolean;
 };
 export type CreateCodeblockArgs = CodeblockConfig & {
     parent: HTMLElement;
@@ -392,7 +399,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -403,7 +410,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,

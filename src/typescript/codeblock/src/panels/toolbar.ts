@@ -274,6 +274,10 @@ export const toolbarPanel = (view: EditorView): Panel => {
             closeTab: view.state.facet(CodeblockFacet).closeTab,
             addTab: view.state.facet(CodeblockFacet).addTab,
         } : {}),
+        // A block that holds no file (a terminal): no file commands.
+        ...(view.state.facet(CodeblockFacet).fileless ? { fileless: true } : {}),
+        // The host's commands for this block, when it has any.
+        ...(view.state.facet(CodeblockFacet).commands ? { commands: view.state.facet(CodeblockFacet).commands } : {}),
         fileActions: fileActionRegistry.map(fa => ({
             extensions: fa.extensions,
             label: fa.label,

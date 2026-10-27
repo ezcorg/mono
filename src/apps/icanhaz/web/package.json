@@ -7,8 +7,7 @@
   "main": "src/lib.ts",
   "exports": {
     ".": "./src/lib.ts",
-    "./terminal-block": "./src/terminal-block.ts",
-    "./xterm-view": "./src/xterm-view.ts"
+    "./terminal-host": "./src/terminal-host.ts"
   },
   "scripts": {
     "dev": "vite",
@@ -20,9 +19,7 @@
     "@joinezco/codeblock": "workspace:*",
     "@joinezco/markdown-editor": "workspace:*",
     "@joinezco/storage": "workspace:*",
-    "@joinezco/vault": "workspace:*",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0"
+    "@joinezco/vault": "workspace:*"
   },
   "peerDependencies": {
     "@tiptap/core": "^3.0.0"

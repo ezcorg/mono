@@ -4,6 +4,7 @@ import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
 import { fileReadMeta, persistenceOf } from './filesystem';
 import { basicSetup, codeblock, currentFileField, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
+import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { basename, dirname, joinPath, type FileOperations, type FileSearch, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
 import { EditorView, ViewUpdate, KeyBinding, keymap } from '@codemirror/view';
@@ -242,6 +243,9 @@ export interface ExtendedCodeblockOptions {
     search?: FileSearch;
     /** Creates, moves and deletes files for each codeblock's toolbar. */
     files?: FileOperations;
+    /** Opens the shells of ```` ```terminal ```` fences (terminal.ts).
+     *  Without it, they show "No terminal here". */
+    terminal?: TerminalHost;
 }
 
 /** Backticks for a fence around `code`: three, or one more than the
@@ -736,6 +740,25 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // rewrites the element's class, never this attribute.
             dom.setAttribute('data-fence', '');
 
+            // A ```terminal fence (terminal.ts): the same window, a shell
+            // where the code would be. The code (the fence's body, kept
+            // as it was read) stays in CodeMirror, hidden; the terminal's
+            // box goes after the scroller, in the editor's element, which
+            // CodeMirror leaves alone (it observes only its content).
+            const terminalBlock = isTerminal(node.attrs);
+            let terminal: MountedTerminal | null = null;
+            let terminalBox: HTMLElement | null = null;
+            if (terminalBlock) {
+                dom.setAttribute('data-terminal', '');
+                terminalBox = document.createElement('div');
+                terminalBox.className = 'ezco-mde-terminal';
+                dom.appendChild(terminalBox);
+                // The hidden code never holds the focus: whatever sends it
+                // there (the toolbar's ArrowDown, a caret arrowed in) means
+                // the terminal.
+                cm.contentDOM.addEventListener('focus', () => terminal?.focus());
+            }
+
             // Reassign z-indexes for all codeblocks whenever a new one is created
             // This ensures proper stacking order based on DOM position
             reassignZIndexes();
@@ -866,6 +889,11 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         basicSetup,
                         EditorView.updateListener.of((update) => forwardUpdate(cm, update)),
                         EditorView.updateListener.of(syncFileAttrs),
+                        // The theme switched: the terminal's colours read
+                        // again once CodeMirror's theme class has changed.
+                        ...(terminalBlock ? [EditorView.updateListener.of((update) => {
+                            if (update.transactions.some((t) => t.effects.some((e) => e.is(setThemeEffect)))) requestAnimationFrame(() => terminal?.retheme());
+                        })] : []),
                         codeblock({
                             content: node.textContent,
                             fs: fsWorker,
@@ -896,6 +924,36 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                                 const pos = getPos();
                                 if (pos !== undefined) editor.commands.addCodeTab(pos);
                             },
+                            // A terminal holds no file: its field offers none.
+                            fileless: terminalBlock,
+                            // An empty fence may become a terminal instead
+                            // (its field's dropdown, "Terminal"): the block
+                            // is drawn again as one.
+                            commands: (query: string) => {
+                                if (terminalBlock || editor.options.editable === false) return [];
+                                const pos = getPos();
+                                const current = pos === undefined ? null : view.state.doc.nodeAt(pos);
+                                if (!current || current.type !== node.type || current.textContent || current.attrs.file) return [];
+                                const q = query.trim().toLowerCase();
+                                if (q && !['terminal', 'shell', 'console'].some((word) => word.startsWith(q))) return [];
+                                return [{
+                                    id: 'Terminal',
+                                    icon: TERMINAL_ICON,
+                                    keywords: ['shell', 'console'],
+                                    lead: true,
+                                    run: () => {
+                                        const at = getPos();
+                                        const block = at === undefined ? null : view.state.doc.nodeAt(at);
+                                        if (at === undefined || !block || block.type !== node.type) return;
+                                        const tr = view.state.tr.setNodeMarkup(at, undefined, { ...block.attrs, language: TERMINAL_LANGUAGE, file: null, lines: null });
+                                        // The caret inside, so the terminal drawn takes the focus.
+                                        tr.setSelection(TextSelection.create(tr.doc, at + 1));
+                                        const made = tr.doc.nodeAt(at);
+                                        if (made) focusOnMount.add(made);
+                                        view.dispatch(tr);
+                                    },
+                                }];
+                            },
                             // Match the editor's light/dark mode rather
                             // than forcing dark; respects an explicit
                             // `data-theme`, else follows the OS.
@@ -908,8 +966,22 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 }));
 
                 ready = true;
-                // If created via input rule (empty), focus toolbar and open dropdown
-                if (wasCreatedEmpty) {
+                if (terminalBlock && terminalBox) {
+                    // The note's folder, as a path in the editor's filesystem.
+                    const note = persistenceOf(editor)?.options.filepath;
+                    terminal = mountTerminal(terminalBox, editor.options.editable === false ? undefined : this.options.terminal, {
+                        font: cm.contentDOM,
+                        cwd: note ? dirname(note) || '/' : undefined,
+                    });
+                    // Made with the caret in it (the slash command, the
+                    // dropdown's "Terminal"): typing goes to the shell. A
+                    // note opened with terminals in it takes no focus.
+                    const at = getPos();
+                    const { from } = view.state.selection;
+                    if (focusOnMount.has(node) || (at !== undefined && from > at && from < at + node.nodeSize && view.hasFocus())) terminal.focus();
+                    focusOnMount.delete(node);
+                } else if (wasCreatedEmpty) {
+                    // If created via input rule (empty), focus toolbar and open dropdown
                     requestAnimationFrame(() => {
                         const toolbarInput = cm.dom.querySelector<HTMLInputElement>('.cm-toolbar-input');
                         if (toolbarInput) {
@@ -934,6 +1006,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             return {
                 dom,
                 setSelection(anchor, head) {
+                    // A terminal's text is not for editing: the caret
+                    // arriving means the shell.
+                    if (terminalBlock) {
+                        terminal?.focus();
+                        return;
+                    }
                     // If the codeblock wasn't focused (entering from outside),
                     // direct to the toolbar input for keyboard navigation —
                     // EXCEPT when the user is selecting text inside a hover or
@@ -965,12 +1043,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 },
                 destroy() {
                     destroyed = true;
+                    terminal?.destroy();
                     // Unregister before destroying
                     codeblockRegistry.unregister(cm);
                     cm.destroy();
                     requestAnimationFrame(reassignZIndexes);
                 },
-                selectNode() { cm.focus() },
+                selectNode() { if (terminal) terminal.focus(); else cm.focus() },
                 stopEvent() { return true },
                 update(updated, decorations) {
                     if (updated.type != node.type) return false
@@ -1062,6 +1141,9 @@ const standInCleanups = new WeakMap<object, () => void>();
 /** Blocks whose view is being built again to take a stand-in file (see
  *  `syncFileAttrs`): the new view focuses the code, not the toolbar. */
 const adoptingStandIn = new WeakSet<PMNode>();
+/** Terminals just made from a fence's dropdown, whose new view takes the
+ *  focus (the field that had it is gone with the old view). */
+const focusOnMount = new WeakSet<PMNode>();
 
 declare module '@tiptap/core' {
     interface Commands<ReturnType> {

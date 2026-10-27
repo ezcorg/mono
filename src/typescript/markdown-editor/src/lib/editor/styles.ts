@@ -1011,7 +1011,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'none',
     },
     // (`!important`: CodeMirror's own base theme makes the scroller a flex box with one.)
-    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller': {
+    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller, .ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-terminal': {
         display: 'none !important',
     },
     '.ezco-mde-body .tableWrapper[data-fold="head"] tr + tr': {
@@ -1127,6 +1127,35 @@ export const styleModule: StyleModule = new StyleModule({
         border: '1px solid var(--ezco-mde-cb-tab-border)',
         'border-radius': '0 8px 8px 8px',
         padding: '6px 0 7px',
+    },
+    // A terminal (extensions/terminal.ts): the code area's surface and
+    // edges, the shell in it in place of the code, which is hidden (the
+    // fence's body, kept, never shown). xterm.js draws on the surface in
+    // the colours terminal.ts reads from these same variables.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-terminal] > .cm-scroller': {
+        display: 'none !important',
+    },
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal': {
+        background: 'var(--cm-background)',
+        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-radius': '0 8px 8px 8px',
+        padding: '6px 8px 7px',
+        'min-width': '0',
+        overflow: 'hidden',
+    },
+    // xterm's own surfaces stand on the block's (its viewport would paint
+    // its theme's background over the padding's edge otherwise).
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal .xterm-viewport': {
+        'background-color': 'transparent !important',
+    },
+    // Where there is no shell to open (no `terminal` option, a note only
+    // shown, a refusal): one quiet line in the chrome's type.
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal-notice': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': '20px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'user-select': 'none',
     },
     // The icon column over the active tab's left end: the fixed column, not
     // the gutter's width the base rules give it.

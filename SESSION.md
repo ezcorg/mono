@@ -58,3 +58,43 @@ Incidental findings, deferred (see AGENTS.md).
   `normalize` rewrites the whole note's line endings on parse (front
   matter included), so a CRLF file is not round-tripped byte for byte.
   Pre-existing.
+
+## terminal (stream C)
+
+- `code-tabs.test.ts` logs "ResizeObserver loop completed with undelivered
+  notifications" as an unhandled error (before the terminal work too);
+  vitest still passes the file.
+- Its "keeps the caret out of a hidden nested block" case failed once under
+  the whole suite and passes alone: likely load-dependent timing.
+- `activateCodeTab`'s focus frame ran after the editor was destroyed
+  (`nodeDOM` of a null `docView`); guarded with `view.isDestroyed`.
+- `wasCreatedEmpty` in codeblock.ts is true for any empty unnamed fence
+  read from a file (```` ```ts\n``` ````), so loading such a note focuses
+  that fence's toolbar and opens its dropdown.
+- icanhaz-web's `terminal-demo.html` imported `openTerminal` from
+  `wrpc.ts`, which does not export it (fixed in passing).
+- eznote under Xvfb here needs `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1`, `LIBGL_ALWAYS_SOFTWARE=1` and
+  `__EGL_VENDOR_LIBRARY_FILENAMES` pointing at Mesa's `50_mesa.json`
+  (else WebKit aborts on EGL), and `~/.config/user-dirs.dirs` naming
+  `XDG_DOCUMENTS_DIR` (else `documentDir()` fails and the window stays
+  blank, with nothing in the log).
+- (Corrected.) The terminal's prompt showed literal `\[`/`\]`: not the
+  environment but eznote's choice of shell. portable-pty's default program
+  prefers `$SHELL`, which under `dev` is the Nix dev shell's bash, built
+  without readline (no line editing, arrows printing `^[[A`). It now runs
+  the passwd entry's shell (`getpwuid` through `nix`), `$SHELL` only as a
+  fallback when `/etc/shells` lists it (here even the dev shell's bash is
+  listed, so the list alone would not have caught it).
+- `@tauri-apps/api` 2.11 against the `tauri` 2.10 crate: `tauri dev` warns
+  of mismatched versions (the pin in Cargo.toml).
+- The terminal's ANSI palette is xterm's default; its blue is dim on the
+  dark surface.
+- `front-matter.test.ts`'s "is a header until the caret goes in" case
+  failed once under the whole suite (opacity 0.63, mid-transition, against
+  < 0.6) and passes alone: the same load-dependent timing.
+- Fence round-trip losses, for every fence (not the terminal's doing):
+  words after the info string's first are dropped (```` ```terminal zsh ````
+  → ```` ```terminal ````, ```` ```ts title ```` → ```` ```ts ````); an empty
+  fence in a list item or a quote gains a blank line; `~~~` fences are
+  written as ```` ``` ````.

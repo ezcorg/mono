@@ -26,6 +26,8 @@ export interface CommandResult {
     query: string;
     requiresInput?: boolean;
     action?: () => void;
+    /** A host command's `lead` (`HostCommand.lead`). */
+    lead?: boolean;
 }
 
 export interface FileActionEntry {
@@ -61,6 +63,11 @@ export interface HostCommand {
     icon?: string;
     /** Extra words it is found by. */
     keywords?: string[];
+    /** Listed first, above the files and the file commands, when the query
+     *  begins its name (`term` for "Terminal"): typed for, it is what Enter
+     *  should take. Off by default, so a palette's commands keep below the
+     *  files they share letters with. */
+    lead?: boolean;
     run(): void;
 }
 
@@ -161,6 +168,11 @@ export interface ToolbarHost {
     setLanguage?(language: string): void;
     /** Commands the host offers, matched against the query. */
     commands?(query: string): HostCommand[];
+    /** The block holds no file (the markdown editor's terminal): no file
+     *  is searched for, and no file command (save, create, rename, open,
+     *  import, delete) is offered; the host's commands and the settings
+     *  are. */
+    fileless?: boolean;
     /** The tabs of the group the block stands in, in order, this block's
      *  `active`. Given, the field is drawn as a tab among them, with "+"
      *  after the last; the host calls `refreshTabs()` when they change. */
@@ -207,10 +219,19 @@ export interface ToolbarHost {
 // ---------------------------------------------------------------------------
 const FALLBACK_ICON: NerdIcon = { value: '\ue64e', hexCode: 0xe64e };
 
+/** Icons for the kinds of block Seti has none for, by the extension a
+ *  language's icon is looked up as (`file.terminal`): the markdown
+ *  editor's terminal. */
+const EXTRA_ICONS: Record<string, NerdIcon> = {
+    '.terminal': { value: '\uf120', hexCode: 0xf120 },
+};
+
 export function setiIconForPath(filePath: string): NerdIcon {
     const base = filePath.split('/').pop() || filePath;
     const byBase = Seti.byBaseSeti.get(base);
     if (byBase) return byBase;
+    const extra = EXTRA_ICONS[base.slice(base.lastIndexOf('.'))];
+    if (extra && base.includes('.')) return extra;
     let dot = base.indexOf('.');
     if (dot < 0) return FALLBACK_ICON;
     let ext = base.slice(dot);
@@ -907,6 +928,9 @@ export class ToolbarCore {
         // "Create new file 'X'" / "Rename to 'X'" entries when X is
         // already open.
         const hasExactFileMatch = this.queryMatchesExistingFile(query, searchResults);
+        // No file here: none of the file's commands, nor its history; the
+        // host's commands and the settings only.
+        if (this.host.fileless) return this.hostAndSettingsCommands(query, commands);
 
         // Save as
         if (hasContent || hasValidFile) {
@@ -974,16 +998,18 @@ export class ToolbarCore {
             commands.push({ id: 'Go forward', type: 'file-action', icon: '\uf061', query: '', action: () => this.host.goForward?.() });
         }
 
-        // The host's own commands, matched against the query.
-        for (const command of this.host.commands?.(query) ?? []) {
-            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? '\uf120', query, action: () => command.run() });
-        }
+        return this.hostAndSettingsCommands(query, commands);
+    }
 
-        // Settings, last: not about the file or the note, and wanted least often.
+    /** `commands`, then the host's own (matched against the query), then
+     *  Settings, last: not about the file or the note, and wanted least often. */
+    private hostAndSettingsCommands(query: string, commands: CommandResult[]): CommandResult[] {
+        for (const command of this.host.commands?.(query) ?? []) {
+            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? '\uf120', query, lead: command.lead, action: () => command.run() });
+        }
         if (this.host.buildSettingsEntries) {
             commands.push({ id: 'Settings', type: 'settings', icon: COG_ICON, query: '' });
         }
-
         return commands;
     }
 
@@ -1073,9 +1099,24 @@ export class ToolbarCore {
     /**
      * Reorder results based on detected intent. Commands matching the
      * intent are promoted above other commands; for some intents,
-     * commands are promoted above file results entirely.
+     * commands are promoted above file results entirely. A host command
+     * that asks to lead (`HostCommand.lead`) and that the query names
+     * (`term` for "Terminal") comes before everything.
      */
     private prioritizeResults(
+        fileResults: SearchResult[],
+        commands: CommandResult[],
+        intent: ToolbarIntent,
+    ): SearchResult[] {
+        const named = commands.filter((c) => {
+            const q = c.query.trim().toLowerCase();
+            return c.type === 'host-command' && c.lead === true && q.length > 0 && c.id.toLowerCase().startsWith(q);
+        });
+        if (!named.length) return this.prioritizeByIntent(fileResults, commands, intent);
+        return [...named, ...this.prioritizeByIntent(fileResults, commands.filter((c) => !named.includes(c)), intent)];
+    }
+
+    private prioritizeByIntent(
         fileResults: SearchResult[],
         commands: CommandResult[],
         intent: ToolbarIntent,
@@ -1802,7 +1843,7 @@ export class ToolbarCore {
 
     /** Files matching `query`, from the host's search. */
     private async searchFiles(query: string, limit: number): Promise<FileResult[]> {
-        if (!this.host.search || !query.trim()) return [];
+        if (!this.host.search || !query.trim() || this.host.fileless) return [];
         const hits = await this.host.search.search(query, { limit }).catch(() => []);
         return hits.map((hit) => ({ ...hit, id: hit.path }));
     }

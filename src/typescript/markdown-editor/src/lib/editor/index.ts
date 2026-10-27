@@ -11,6 +11,7 @@ import { FileSystem, FileSystemOptions, persistenceOf, type FileSystemStorage } 
 import { ConflictNotice } from './extensions/conflict-notice';
 import { ProseAI } from './extensions/prose-ai';
 import type { FileVersions } from '@joinezco/codeblock';
+import type { TerminalHost } from './extensions/terminal';
 import { styleModule } from './styles';
 import { el } from './ui/dom';
 import { ExtendedLink } from './extensions/link';
@@ -118,6 +119,18 @@ export type MarkdownSetupOptions = {
          *  filesystem, so off unless the host asks. */
         standIns?: boolean;
     } | false;
+    /**
+     * Opens the shells of terminal blocks (```` ```terminal ```` fences,
+     * the "Terminal" slash command, "Terminal" in an empty fence's
+     * dropdown). `open({ cols, rows, cwd })` resolves to a
+     * `TerminalHandle`: `onOutput(cb)` takes the shell's bytes, `write`
+     * sends keystrokes, `resize(cols, rows)` the new size, `onExit(cb)`
+     * hears the exit code, `close()` ends the session when the block goes.
+     * `cwd` is the note's folder in the editor's filesystem. Without it a
+     * terminal block says "No terminal here", and its fence is kept as
+     * written. Never used by an editor that only shows (`editable: false`).
+     */
+    terminal?: TerminalHost;
     /** Slash-command menu. Pass a custom command list, or `false` to omit it. */
     slashCommands?: SlashCommand[] | false;
     /** `:`-triggered emoji picker (dataset lazy-loaded on first use). `false` omits it. */
@@ -460,6 +473,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 standIns: options.codeblock?.standIns ?? false,
                 search: services.search,
                 files: services.files,
+                terminal: options.terminal,
             })]
             : []),
         TaskList,
@@ -704,6 +718,7 @@ export type { LinksPanelOptions } from './extensions/links-panel';
 export type { WikilinkOptions, WikilinkStorage } from './extensions/wikilink';
 export { findFragment, revealFragment } from './extensions/fragment';
 export { ExtendedCodeblock, codeblockRegistry } from './extensions/codeblock';
+export { mountTerminal, isTerminal, TERMINAL_LANGUAGE, TERMINAL_ROWS, type TerminalHandle, type TerminalHost, type MountedTerminal } from './extensions/terminal';
 export type { ExtendedCodeblockOptions } from './extensions/codeblock';
 export { ExtendedTaskItem } from './extensions/taskitem';
 export type { ExtendedTaskItemOptions } from './extensions/taskitem';

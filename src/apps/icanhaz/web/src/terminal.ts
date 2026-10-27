@@ -9,16 +9,12 @@ import type { Transport } from "./wrpc";
 import { requestTerminalGrant } from "./wrpc";
 import { open, terminalAttach } from "./generated/terminal";
 import { drop } from "./generated/resources";
+import type { TerminalHandle } from "@joinezco/markdown-editor";
 
-/** A live terminal session (matches what the xterm renderer expects). */
-export interface TerminalHandle {
-    onOutput(cb: (bytes: Uint8Array) => void): void;
-    write(data: string): void;
-    /** Tell the PTY its new window size (a control frame `[cols u16 BE][rows u16 BE]`). */
-    resize(cols: number, rows: number): void;
-    onExit(cb: (code: number) => void): void;
-    close(): void;
-}
+/** A live terminal session: the editor's interface (its `terminal`
+ *  option's handle), which the block draws with xterm.js. Resizes go to the
+ *  daemon as a control frame `[cols u16 BE][rows u16 BE]`. */
+export type { TerminalHandle };
 
 /** Open an interactive terminal (your login shell) over a [`Transport`]. */
 export async function openTerminal(

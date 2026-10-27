@@ -245,6 +245,41 @@ describe('The list, in sections', () => {
         core.dom.remove();
     });
 
+    it('puts a host command that asks to lead first once the query begins its name, and only then', async () => {
+        const core = new ToolbarCore({
+            fs: memoryVfs({}),
+            openFile() {},
+            getDocContent: () => '',
+            focusEditor() {},
+            persist: async () => {},
+            closeFile() {},
+            commands: (query) => ['Terminal', 'Toggle sidebar']
+                .filter((id) => !query.trim() || id.toLowerCase().startsWith(query.trim().toLowerCase()))
+                .map((id) => ({ id, lead: id === 'Terminal', run() {} })),
+        });
+        document.body.append(core.dom);
+        const type = async (text: string) => {
+            core.input.focus();
+            core.input.value = text;
+            core.input.dispatchEvent(new Event('input', { bubbles: true }));
+            await settle();
+        };
+        // Untyped: among the host's commands, after the file's.
+        core.input.focus();
+        core.input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await settle();
+        expect(labels(core).indexOf('Terminal')).toBeGreaterThan(labels(core).indexOf('Create new file'));
+        // Typed for: first, so Enter takes it.
+        await type('term');
+        expect(labels(core)[0]).toBe('Terminal');
+        expect(core.dom.querySelector('.cm-search-result.selected .cm-search-result-label')!.textContent).toBe('Terminal');
+        // A command that does not ask to lead stays where it was.
+        await type('tog');
+        expect(labels(core)[0]).not.toBe('Toggle sidebar');
+        core.destroy();
+        core.dom.remove();
+    });
+
     it('keeps the selection on the row "Show more" stood on, which is the first file it hid', async () => {
         const hits = ['notes/one.md', 'notes/two.md', 'notes/three.md', 'notes/four.md', 'notes/five.md'].map(hit);
         const core = new ToolbarCore({

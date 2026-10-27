@@ -321,3 +321,21 @@ demo. So, for any change that shows:
   still hold the focus right after the press; its CodeMirror's forwarded
   selection must not move the note's caret, and `activateCodeTab` moves
   the focus to the block shown a frame later.
+- A terminal (`extensions/terminal.ts`) is a code block of language
+  `terminal`, not a node of its own: its window, tabs and Markdown are the
+  fence's. Its xterm.js box is appended to the `.cm-editor` after the
+  (hidden) scroller: CodeMirror observes only its content, so a child of
+  its outer element stays. The hidden content must never keep the focus
+  (it forwards to xterm), or keys typed go into the fence's body.
+- xterm.js takes colours, not `var()` or `color-mix()`: the theme is read
+  through a probe element's computed `color`. A `ResizeObserver` that
+  resizes the terminal in its callback reports a loop; resize a frame later.
+- A language with no CodeMirror support (`terminal`, `mermaid`) used to
+  log "loader is not a function" from codeblock's `getLanguageSupport`;
+  it now returns null.
+- `ToolbarHost.commands` reached only the editor's palette; a code block's
+  dropdown gets host commands through `CodeblockConfig.commands`. A host
+  command is listed after the file commands unless it sets `lead` and the
+  query begins its name.
+  A terminal's toolbar is `fileless` (`ToolbarHost.fileless`): no file
+  search and no file commands, only the host's and Settings.

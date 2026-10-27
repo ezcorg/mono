@@ -14,7 +14,10 @@
       input { font: inherit; padding: .3rem .5rem; border-radius: 6px; border: 1px solid #8886; min-width: 20rem; }
       button { font: inherit; padding: .3rem .8rem; border-radius: 6px; border: 1px solid #8886; cursor: pointer; background: #8881; }
       button:hover { background: #8883; }
-      #term { height: 58vh; margin-top: .6rem; border: 1px solid #8884; border-radius: 8px; padding: 6px; background: #1e1e1e; }
+      /* The editor's terminal reads its colours from these (it draws in a
+         note's code window otherwise). */
+      #term { margin-top: .6rem; border: 1px solid #8884; border-radius: 8px; padding: 6px; background: #1e1e1e;
+              --cm-background: #1e1e1e; --ezco-mde-fg: #d4d4d4; --cm-caret: #c6c6c6; --cm-selection: #264f78; }
       .dim { opacity: .6; }
     </style>
   </head>
@@ -37,8 +40,9 @@
     <div id="term"></div>
 
     <script type="module">
-      import { connect, openTerminal } from './src/wrpc.ts';
-      import { mountXterm } from './src/xterm-view.ts';
+      import { connect } from './src/wrpc.ts';
+      import { openTerminal } from './src/terminal.ts';
+      import { mountTerminal } from '@joinezco/markdown-editor';
       const $ = (id) => document.getElementById(id);
       let cleanup = null;
 
@@ -61,7 +65,8 @@
           });
           const handle = await openTerminal(t, { cols: 80, rows: 24 });
           handle.onExit(() => { $('status').textContent = 'session ended'; });
-          cleanup = mountXterm($('term'), handle);
+          const mounted = mountTerminal($('term'), { open: async () => handle }, { font: $('term') });
+          cleanup = () => mounted.destroy();
           $('status').textContent = `connected via ${t.kind}`;
         } catch (e) {
           $('status').textContent = 'failed: ' + e;

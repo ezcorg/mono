@@ -141,7 +141,10 @@ export const getLanguageSupport = async (language: keyof typeof languageSupportM
         return languageSupportCache[language];
     }
 
+    // A language with no support (a ```terminal fence, ```mermaid) is
+    // plain text, not an error.
     const loader = languageSupportMap[language];
+    if (typeof loader !== 'function') return null;
     const support = await loader();
     languageSupportCache[language] = support;
     return support;

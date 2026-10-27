@@ -27,6 +27,7 @@
     "fs:allow-remove",
     "fs:allow-watch",
     "fs:allow-unwatch",
+    "terminal:default",
     {
       "identifier": "fs:scope",
       "allow": [

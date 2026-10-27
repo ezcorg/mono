@@ -1,3 +1,7 @@
+// The terminal's PTY is desktop-only (portable-pty has no mobile backend).
+#[cfg(desktop)]
+mod terminal;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -10,6 +14,8 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+        // The login shell in a PTY, for the editor's terminal blocks.
+        builder = builder.plugin(terminal::init());
     }
 
     builder

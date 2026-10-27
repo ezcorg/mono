@@ -12,6 +12,22 @@ resolve and create notes, what links to a note is listed under it, renaming
 a note rewrites every link to it, and each note is given a stable `id:` in
 its front matter the first time it is opened.
 
+## Terminal
+
+A ```` ```terminal ```` fence in a note is a live shell (the "Terminal"
+slash command, or "Terminal" in an empty fence's dropdown, makes one): your
+login shell (your passwd entry's, not `$SHELL`) in a PTY, started in the
+note's folder, as you, with the app's environment and
+`TERM=xterm-256color`. The PTY is the `terminal` plugin in
+`src-tauri/src/terminal.rs` (`portable-pty`; output over a Tauri channel,
+keystrokes, resize and close as commands), reached from
+`src/lib/terminal.ts`. Its commands are allowed by `terminal:default` in
+`src-tauri/capabilities/default.json`; take that line out and the blocks
+show the refusal instead. Each block's shell starts when the block is drawn
+and is killed when it goes, when the page starts loading again (a reload),
+when the window is destroyed, or when the app quits;
+nothing of a session is kept in the note.
+
 ## Develop
 
 ```sh

@@ -204,6 +204,7 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | CommonMark + GFM | headings, lists (the marker kept: `-` or `*`, `1.` or `1)`), task lists (their marker and tightness kept too), tables (a cell's blocks on one line, a table without a header row under an empty one: never a marker in place of the table), quotes, code fences (CodeMirror, real LSP; a fence named by a file writes through to it). `<` and `>` are text, escaped only where `<` would open an autolink |
 | Lettered lists `a.`, `a)` | Pandoc's fancy lists: `a.` or `a)` (and `A)`, or `A.` with two spaces after it, so an initial is not a list), kept as written, numbered on from the letter typed. Lists of one kind nest in another; a marker typed at the start of an item (`1. `, `a) `, `- `, `* `, `- [ ] `) makes the item one of that kind, in a list of its own |
 | Fenced code | an embedded code editor drawn as a window with tabs, the code at 16px unless `codeblock.settings.fontSize` says otherwise, the toolbar's type 3px under it. Fences standing next to each other (nothing between them, in the same parent: the note, a list item, a quote, a callout) are one window: a tab per fence (its icon and name, a × that deletes the fence), one shown at a time, a press on a tab showing its fence, "+" after the last adding an empty fence to the group with its field open to choose a file. The shown tab's name is the toolbar's field (a press on it opens the dropdown, which hangs from the tab's own edges as the tab opened); the search glyph stands in for the file's icon only while the field itself is used or pointed at. The first tab's glyph stands on the line numbers' column and its text on the code's, whichever tab is shown; the tabs after it keep their own, tighter column. Tabs that outgrow the bar scroll sideways (the wheel scrolls them), and the shown tab is brought into view. The caret never lands in a hidden fence: down out of the shown one leaves the group, up into the group enters the shown one. A fence typed or asked for by the slash command right after a group gets an empty paragraph before it (written as a non-breaking space), so only "+" joins a group; the same paragraph, typed, keeps two fences apart. A fence inside a list item, a quote or a callout is the same window, and its neighbours there the same group; a fence in an item and one after the list are not neighbours A group folds, is copied (its fences as written) and is commented on as one (its icon the file's own at rest, the search glyph while the field is used or pointed at, on the line numbers' column either way), the code beneath, the field's dropdown a menu hung from the pill, its rows one line each. The light palette is a quiet one (names in the text's ink, keywords deep blue, control flow red, types rust, calls violet, strings navy); the dark one is VS Code's |
+| Terminal ```` ```terminal ```` | a live shell in a code window: the same bar, a tab with the terminal's icon reading "terminal", its × and "+", in a group with the fences beside it, and xterm.js where the code would be, in the code's font and the code window's colours (light and dark). Made by the "Terminal" slash command, or "Terminal" in an empty fence's dropdown (first once `term` is typed). The shell is the host's (`terminal` below); without it the window says "No terminal here". Its field offers no file commands (it holds no file). The fence is kept as written, its body too (never shown) |
 | Unnamed fences ```` ```ts ```` | with `codeblock: { standIns: true }` (off by default: it writes into the host's filesystem), a fence of a language with language services (`ts`, `js`, `py`, `rs`, `go`) is opened as a hidden stand-in file beside the note (`.plan.1.ts` for the first `ts` fence of `plan.md`), so completions and diagnostics work without naming a file; the note stays as written, and the block's toolbar names the language, not the file |
 | File regions ```` ```src/lib.rs#L40-L80 ```` | some lines of a file, numbered as the file numbers them. A block's toolbar takes `path#L2-L3` to open those lines; its menu has "Show only these lines", "Show the whole file" and "Copy link to lines" (the `path#L…` a fence or an embed takes). The file is the source of truth: the fence's body is the lines as last seen, taken from the file when the note opens (found where they moved to, if they did); an edit goes back into the file where the lines are then, and the range follows the lines it holds. A save whose lines changed in the file meanwhile is kept as a conflict copy |
 | Wikilinks `[[note]]`, `[[note\|text]]`, `[[note#heading]]`, `[[#heading]]` | resolved by the host; a dangling link is dimmed and creates its note when followed; `[[` offers the vault's notes |
@@ -244,6 +245,39 @@ block's (what it can become), the list's (its depth), the rest.
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.
 
+## Terminal
+
+A ```` ```terminal ```` fence is a terminal, its shell the host's. The
+host gives the editor what opens one:
+
+```ts
+createEditor({
+    element,
+    terminal: {
+        // The terminal's size in cells, and the note's folder (a path in
+        // the editor's filesystem, `/` at the top): map it, or ignore it.
+        async open({ cols, rows, cwd }): Promise<TerminalHandle> { … },
+    },
+})
+
+interface TerminalHandle {
+    onOutput(cb: (bytes: Uint8Array) => void): void // the shell's bytes; keep any sent before this is called
+    write(data: string): void // keystrokes and pastes, as xterm.js gives them
+    resize(cols: number, rows: number): void
+    onExit(cb: (code: number) => void): void
+    close(): void // the block went: end the session
+}
+```
+
+eznote opens a PTY on its Tauri side (its `terminal` plugin), icanhaz-web
+a session on the daemon's consent-gated terminal capability
+(`icanhazTerminal`). Each block opens its own session when it is drawn
+and closes it when it goes (the session does not outlive the block: a
+note opened again starts a fresh shell). A refusal (`open` rejects) is
+shown in the block. An editor that only shows (`editable: false`, an
+embedded note, a comment) never opens one. `mountTerminal` draws the same
+terminal outside a note.
+
 ## Models
 
 Given `inference` (the editor's `Inference` interface, a streamed
@@ -257,6 +291,9 @@ in only when accepted.
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by
   text, opening at the match); ⇧⌘P, or `>` first: the editor's commands.
 - `/`: slash commands; `:` then two letters: emoji; `[[`: link to a note.
+- In a terminal every key is the shell's (arrows, Escape, Ctrl+C); the
+  caret arriving in one by the arrows or a click puts the keys there, and
+  a click outside takes them back to the note.
 - `---` on a note's first line: front matter, or a divider (it asks);
   anywhere else a divider at once.
 - A path after a backtick (`` `./src/li ``, `~/`, `../`, `/`, or bare,

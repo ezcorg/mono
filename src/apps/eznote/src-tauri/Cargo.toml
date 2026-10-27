@@ -34,7 +34,13 @@ serde_json = "1"
 tauri-runtime = "=2.10.1"
 wry = { version = "=0.54.0", default-features = false }
 
-# Desktop-only: global shortcuts aren't available on mobile targets.
+# Desktop-only: global shortcuts, and the terminal's PTY (src/terminal.rs),
+# are not available on mobile targets.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+portable-pty = "0.9.0"
 tauri-plugin-global-shortcut = "2"
+
+# The user's login shell from the passwd database (src/terminal.rs).
+[target."cfg(unix)".dependencies]
+nix = { version = "0.28", features = ["user"] }
 
