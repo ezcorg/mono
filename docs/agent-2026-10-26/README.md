@@ -256,6 +256,27 @@ any grant check; the adapter's transferred-buffer hang traced to
 `framing.ts` reading a frame's length after the write; the branch not
 rebased; a kept-secret test binding a second endpoint with a live key.
 
+### A5. The editor's sharing and live mode, reviewed
+
+A fresh reviewer ran the live suite (126 tests) and scratch cases
+through the editor options. The signing and verdict plumbing, held
+suggestions entering when accepted with the commenter's authorship
+kept, concurrent acceptance converging, the save gate, the dialog and
+the settings were fine. Found and sent back: re-entering live mode
+after a plain edit started from the sidecar and the owner wrote the
+stale render over the file (the file's head is now kept with the
+sidecar and a differing file imported by diff, as §3.2 says); no
+single writer once the sharer left (ownership ignored roles, peers in
+a star never crossed, a closed connection without a goodbye still
+counted as live); expiry defeated by an author backdating a change
+(the receiver's clock now rules, and the causal position is the
+joiner's grant naming the head it joined at); a read-link holder's
+live editor stayed editable with its text going nowhere; one accept
+loop per transport rather than per channel. The reviewer's sentence
+for the maintainer: "judged at the causal position" was, as first
+built, "the best role ever granted"; the fix round makes it causal
+where the vault change fits, and the docs say exactly what holds.
+
 ## Unfinished or known broken
 
 Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
