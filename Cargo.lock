@@ -4914,6 +4914,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "iroh-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "js-sys",
+ "n0-future",
+ "tokio",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-tracing",
+]
+
+[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11683,6 +11698,17 @@ dependencies = [
  "tokio-util",
  "tracing",
  "utf8-tokio",
+]
+
+[[package]]
+name = "wasm-tracing"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11ab253baf6d3772bbdb37a0966b67d37ab80657ccd1a084b4d7b3de3232375d"
+dependencies = [
+ "tracing",
+ "tracing-subscriber",
+ "wasm-bindgen",
 ]
 
 [[package]]

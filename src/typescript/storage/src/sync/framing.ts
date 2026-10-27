@@ -21,6 +21,8 @@ import type { PortLike } from '../remote.js'
 
 /** A bidirectional byte stream, as a transport's connection gives one. */
 export interface ByteStream {
+    /** May take `chunk` (transfer its buffer): `framedPort` never touches a
+     *  frame once written. */
     write(chunk: Uint8Array): void | Promise<void>
     readonly readable: AsyncIterable<Uint8Array>
     close(): void
@@ -122,13 +124,16 @@ export function framedPort(stream: ByteStream): PortLike {
             const frame = new Uint8Array(4 + body.length)
             new DataView(frame.buffer).setUint32(0, body.length)
             frame.set(body, 4)
-            queued += frame.length
+            // The length is taken now: a stream may transfer the frame's
+            // buffer (a worker's port does), after which it reads 0.
+            const size = frame.length
+            queued += size
             // Writes in the order posted, each after the one before.
             writing = writing
                 .then(() => stream.write(frame))
                 .then(
                     () => {
-                        queued -= frame.length
+                        queued -= size
                         if (queued <= HIGH_WATER) {
                             for (const wake of drained) wake()
                             drained = []

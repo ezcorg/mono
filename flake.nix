@@ -61,6 +61,12 @@
               export CARGO_NET_GIT_FETCH_WITH_CLI=true
               # Tools the scripts `cargo install` on demand (wasmsign2).
               export PATH="$HOME/.cargo/bin:$PATH"
+              # iroh-web (src/rust/iroh-web) builds `ring` for wasm32-unknown-unknown,
+              # whose C only clang can target; gcc cannot. Unwrapped, so Nix's
+              # cc-wrapper adds no host flags to a wasm compile, and only the wasm
+              # target is pointed at it: host builds keep `cc`, and nothing joins PATH.
+              export CC_wasm32_unknown_unknown=${pkgs.llvmPackages.clang-unwrapped}/bin/clang
+              export AR_wasm32_unknown_unknown=${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar
             '';
           };
         });

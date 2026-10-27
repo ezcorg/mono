@@ -1,0 +1,40 @@
+{
+  "name": "@joinezco/iroh-web",
+  "version": "0.0.1",
+  "description": "An iroh endpoint in a browser worker (the iroh-web crate, wasm, relay-only) as the sync layer's Transport: identity, address, connect and accept on `ezco/sync/0/<channel>`, each connection a framed port.",
+  "type": "module",
+  "sideEffects": [
+    "./dist/endpoint.worker.js"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "build": "bash scripts/build-wasm.sh && tsc -p tsconfig.build.json && rm -rf dist/wasm && cp -r src/wasm dist/wasm",
+    "typecheck": "bash scripts/build-wasm.sh && tsc --noEmit",
+    "test": "bash scripts/build-wasm.sh && vitest",
+    "test:run": "bash scripts/build-wasm.sh && vitest run"
+  },
+  "devDependencies": {
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.0",
+    "@vitest/browser-playwright": "^4.1.11",
+    "playwright": "^1.63.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.11"
+  },
+  "dependencies": {
+    "@joinezco/storage": "workspace:*"
+  }
+}

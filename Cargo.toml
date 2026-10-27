@@ -17,6 +17,7 @@ members = [
     "src/rust/ezcap",
     "src/rust/ezdb",
     "src/rust/wrpc-transport-iroh",
+    "src/rust/iroh-web",
 ]
 exclude = [
     # Vendored upstream workspace (bytecodealliance/wrpc). It defines its own

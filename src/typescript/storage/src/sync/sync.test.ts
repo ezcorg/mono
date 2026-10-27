@@ -446,6 +446,27 @@ function bytePair(split = 7): [ByteStream, ByteStream] {
 }
 
 describe('Transports', () => {
+    it('drain a stream that takes its frames (transfers their buffers)', async () => {
+        const [x, y] = bytePair(64 * 1024)
+        // A worker port's `write`: the frame's buffer moves, and the
+        // caller's array is left empty.
+        const taking: ByteStream = {
+            ...x,
+            write(chunk) {
+                const moved = structuredClone(chunk, { transfer: [chunk.buffer as ArrayBuffer] })
+                return Promise.resolve(x.write(moved))
+            },
+        }
+        const sender = framedPort(taking)
+        const receiver = framedPort(y)
+        const heard = new Promise((resolve) => receiver.addEventListener('message', (event) => resolve(event.data)))
+        sender.postMessage({ bytes: new Uint8Array(2 * 1024 * 1024) })
+        // Over the high water mark: `ready()` waits for the write, and
+        // resolves once it is done whatever the stream did with the frame.
+        await sender.ready!()
+        expect(((await heard) as { bytes: Uint8Array }).bytes.length).toBe(2 * 1024 * 1024)
+    })
+
     it('sync over a byte stream, framed as CBOR', async () => {
         const a = replica('alice', { 'a.md': 'A', 'img.bin': '' })
         await a.fs.writeBytes('img.bin', new Uint8Array([0, 255, 1, 254]))

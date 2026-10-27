@@ -213,3 +213,29 @@ Incidental findings, deferred (see AGENTS.md).
   collaborator adds is not shared.
 - `Vault.files.remove` now leaves a tombstone (the log's `remove`), so a
   removed file's versions stay on disk; nothing purges them yet.
+
+## iroh-web (a4 stream)
+
+- Chromium in the rig VM reads `HTTPS_PROXY` from the environment, and
+  the proxy intercepts TLS with a CA Chromium does not trust, so every
+  HTTPS and WSS request from a browser test fails with
+  `ERR_CERT_AUTHORITY_INVALID`. iroh-web's relay tests need the proxy
+  variables unset (the NIC reaches the relays directly).
+- `dev` always enters `/work/mono`'s flake (`PROJECT_DIR`), so a
+  `flake.nix` change in a worktree only applies with
+  `PROJECT_DIR=<worktree> dev …`.
+- `cargo check --workspace` cannot finish in a fresh target dir here:
+  `cel-cxx-ffi` builds cel-cpp with Bazel, whose sandbox `execvp`s
+  `/bin/bash` (missing on NixOS; `BAZEL_SH` did not help), and
+  `wasm-test-component` / `witmproxy-plugin-noop` `include_bytes!` a
+  `key.public` that is not checked in.
+- The workspace lints deny `expect_used`, while AGENTS.md says to prefer
+  `expect()` over `unwrap()`. The two contradict each other in every
+  workspace crate.
+- Vault device ids are base64url (`encodeKey`) and iroh ids are hex for
+  the same Ed25519 key, so the vault needs a conversion to check a grant
+  against `connection.remote`.
+- The flake's `CC_wasm32_unknown_unknown`/`AR_wasm32_unknown_unknown`
+  reference `llvmPackages.clang-unwrapped` and `bintools-unwrapped`, so
+  both are now in every dev shell's closure (a download on a fresh
+  machine), though not on `PATH`.

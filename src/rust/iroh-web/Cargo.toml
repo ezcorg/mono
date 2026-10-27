@@ -1,0 +1,39 @@
+[package]
+name = "iroh-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "An iroh endpoint for the browser (wasm32-unknown-unknown, relay-only), exposed to JS through wasm-bindgen: the `ezco/sync/0` ALPN family, one bidirectional stream per connection."
+
+[lib]
+# cdylib: the wasm module wasm-bindgen post-processes; rlib: the native tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+# No default features: `metrics` and `portmapper` (UPnP/NAT-PMP over UDP) are
+# dead weight in a browser, `fast-apple-datapath` is macOS-only. `tls-ring`
+# gives the `N0` and `Minimal` presets their crypto provider; iroh itself
+# switches to its browser build (relay-only, no UDP sockets, DNS over HTTPS
+# through the pkarr relay, `getrandom`'s `wasm_js`, `wasm-bindgen-futures`)
+# on `wasm32-unknown-unknown` without a feature.
+iroh = { version = "1.0.2", default-features = false, features = ["tls-ring"] }
+n0-future = "0.3"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+tracing = "0.1"
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+# Pinned to the versions already in Cargo.lock, so adding this crate moves no
+# other member's wasm-bindgen. wasm-bindgen-cli must match the locked
+# version exactly; the JS package's build script checks.
+js-sys = "0.3.91"
+wasm-bindgen = "0.2.114"
+wasm-bindgen-futures = "0.4.64"
+wasm-tracing = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true
