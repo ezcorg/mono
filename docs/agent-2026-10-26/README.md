@@ -144,6 +144,39 @@ can throw; mark attrs stringified in key order; node-mark steps skipped
 silently; no guard for a new inline node). The reviewer's and the
 lead's recommendation agree: Automerge, our own sync plugin.
 
+### D. Embeds, reviewed
+
+A fresh reviewer probed every link form and the cards: the syntaxes,
+the vault media, the card design, keyboard reach and the settings
+plumbing were fine; not ready to land as built. Two high findings: the
+new bare-URL form was kept even when the text beside it changed
+(typing after a bare URL saved `https://x.comabc`, a different target;
+deleting the space before it dropped the link: a regression against
+the old `<url>` form, fixed by a boundary check), and a web PDF provider
+framed any `https://…/*.pdf` without a sandbox (a server can answer
+HTML): web PDFs stay links. Medium: the seam for E could not be used (an
+early return with no providers, only `player` kinds drawn, a synchronous
+hook): reshaped into a widget-returning hook; flaky hit-count reads
+before the frame loaded; a phantom line under each card. Low: Bandcamp's
+hardcoded white colours and the whole-page frame for album pages (now a
+link), percent-encoded and IDN URLs rewritten as `[decoded](encoded)`
+(pre-existing, same class), the setting renamed `embeds.players`,
+`allow-same-origin` dropped for a same-origin provider.
+
+### E. Link previews, reviewed
+
+A fresh reviewer re-ran the suites and timed the Rust parser: the host
+boundary, the fetch posture, the capability file, the cache's place and
+the span marker were fine; not ready as built. Blocker: the Rust meta
+scanner was quadratic (a `</head` check scanning to the end for every
+closing tag: 128 KB in 5.3 s, 512 KB in about 85 s) on a tokio worker.
+Also: errors cached as "no preview" for a day (a note opened offline
+showed nothing until tomorrow); front matter `previews: true` overriding
+a reader's explicit off; no concurrency limit on fetches; the DNS
+rebinding window and missing private ranges; Tab on an uncached inline
+link falling through. And E's own-line rule and keyboard model differed
+from D's: to be unified on D's seam once D lands.
+
 ## Unfinished or known broken
 
 Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
