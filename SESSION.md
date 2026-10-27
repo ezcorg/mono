@@ -141,9 +141,11 @@ Incidental findings, deferred (see AGENTS.md).
   (or ↑ only) may be wanted. ← at the body's start does not enter the
   YAML (the caret plugin sends an unasked caret back to the body).
 - (fixed in the persistence layer, `filesystem.ts`: a note read with
-  CRLF is written with CRLF. `setContent`/`getMarkdown` stay LF, so a
-  host that reads and writes files itself still gets LF. Conflict
-  copies are written LF.)
+  CRLF is written with CRLF, and one read ending with newlines ends with
+  them again. `setContent`/`getMarkdown` stay LF without a final
+  newline, so a host that reads and writes files itself still sees the
+  old behaviour. Conflict copies are written LF. A file of lone `\r`
+  endings is written LF.)
 
 ## terminal (stream C)
 

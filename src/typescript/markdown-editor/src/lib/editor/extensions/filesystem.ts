@@ -273,20 +273,29 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // lands as the editor is destroyed finds the editor's storage gone.
         const liveMode = (editor.storage as unknown as Record<string, { canSave?: () => boolean; unsavable?: () => string | null } | undefined>).liveSession
         // ==============================================================
-        // Line endings
+        // Line endings, and the newline a file ends with
         // ==============================================================
         //
         // markdown-it's `normalize` turns every CRLF into LF on parse, so a
         // note read with CRLF line endings was written back with LF, every
-        // line of it changed. The editor works in LF; the file keeps what
-        // it was read with: a note read with a CRLF in it (each read of a
-        // prose file goes through `readNote`) is written with CRLF. Kept
-        // here, not in the serializer, since only the file has line
-        // endings: the document, a copy, an edit's offsets are all LF.
-        // A file of mixed endings is written all CRLF.
-        const crlf = new Set<string>()
-        const withEndings = (path: string, content: string) =>
-            crlf.has(normalizePath(path)) ? content.replace(/\r?\n/g, '\r\n') : content
+        // line of it changed; and the serializer writes no newline after
+        // the last block, so a note that ended with one (most files do)
+        // lost it on its first save, an edit undone included. The editor
+        // works in LF without a final newline; the file keeps what it was
+        // read with (each read of a prose file goes through `readNote`): a
+        // note read with a CRLF in it is written with CRLF, and one read
+        // ending with newlines ends with them again. Kept here, not in the
+        // serializer, since only the file has these: the document, a copy,
+        // an edit's offsets are all LF without the ending.
+        // A file of mixed endings is written all CRLF; one with only lone
+        // `\r` endings (old Mac) is read as LF and written LF.
+        const endings = new Map<string, { crlf: boolean; tail: string }>()
+        const withEndings = (path: string, content: string) => {
+            const read = endings.get(normalizePath(path))
+            if (!read) return content
+            const ended = read.tail && !content.endsWith('\n') ? content + read.tail : content
+            return read.crlf ? ended.replace(/\r?\n/g, '\r\n') : ended
+        }
 
         const save = (fs: VfsInterface, path: string, unended: string) =>
             (writing = writing.then(async () => {
@@ -355,12 +364,13 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 return { content: new TextDecoder().decode(await versions.read(head)), version: head.id }
             }
             const read = await note()
-            // Its line endings noted for the writes (above), and the text
-            // given as the editor holds it, so comparing it with the
-            // document (`takeExternal`) compares the words.
-            if (read.content.includes('\r\n')) crlf.add(normalizePath(path))
-            else crlf.delete(normalizePath(path))
-            return { ...read, content: read.content.replace(/\r\n?/g, '\n') }
+            // Its line endings and final newlines noted for the writes
+            // (above), and the text given as the editor holds it, so
+            // comparing it with the document (`takeExternal`) compares the
+            // words.
+            const content = read.content.replace(/\r\n?/g, '\n')
+            endings.set(normalizePath(path), { crlf: read.content.includes('\r\n'), tail: /\n*$/.exec(content)![0] })
+            return { ...read, content }
         }
 
         /** Show `note` (read from the open file) in place of what is shown,

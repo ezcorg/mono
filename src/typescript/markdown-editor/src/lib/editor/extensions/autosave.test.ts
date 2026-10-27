@@ -152,4 +152,27 @@ describe('FileSystem autosave / file navigation', () => {
         await tick(700)
         expect(files['lf.md']).toBe('# Title\n\nOne. More.')
     })
+
+    it('keeps the newline a note ended with, through an edit undone', async () => {
+        const { fs, files } = makeMockFs({ 'end.md': '# Title\n\nOne.\n', 'crlf.md': 'One.\r\n' })
+        ;({ editor, el } = makeEditor(fs, 'end.md', true))
+        await tick(150)
+        editor!.commands.insertContentAt(editor!.state.doc.content.size - 1, ' More.')
+        editor!.commands.undo()
+        await tick(700)
+        expect(files['end.md']).toBe('# Title\n\nOne.\n')
+        await (editor!.storage as any).persistence.loadFile('crlf.md')
+        editor!.commands.insertContentAt(editor!.state.doc.content.size - 1, ' More.')
+        await tick(700)
+        expect(files['crlf.md']).toBe('One. More.\r\n')
+    })
+
+    it('writes a note with only lone CR endings with LF', async () => {
+        const { fs, files } = makeMockFs({ 'mac.md': 'One.\r\rTwo.' })
+        ;({ editor, el } = makeEditor(fs, 'mac.md', true))
+        await tick(150)
+        editor!.commands.insertContentAt(editor!.state.doc.content.size - 1, ' More.')
+        await tick(700)
+        expect(files['mac.md']).toBe('One.\n\nTwo. More.')
+    })
 })
