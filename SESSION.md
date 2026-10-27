@@ -68,6 +68,14 @@ Incidental findings, deferred (see AGENTS.md).
     defaults to `''`. Such a block now shows as plain text, not
     Markdown, and Escape in its field gives it up when it is empty, as
     for a typed one.)
+  - A plain fence's tab now shows an empty field with the search glyph
+    (it read "markdown"), which looks like a fence still waiting for a
+    file; a label of its own ("text"?) without writing it is a design
+    call (see `tmp/rt.png` in the rt-fixes worktree).
+  - Not in the rt-fixes slice, still `it.fails`: a leading blank line
+    (whitespace outside any block: no node to keep it on) and an empty
+    item `2. ` written with an NBSP (dropping it would rewrite notes
+    the editor saved with one).
   - (fixed upstream by afe1e9c: a bare URL is now written bare; the case
     is a plain test.)
   - (fixed: two adjacent bullet or task lists of different markers keep
