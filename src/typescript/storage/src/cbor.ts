@@ -191,7 +191,9 @@ export function decodeCbor(data: Uint8Array): unknown {
                 for (let i = 0; i < n; i++) {
                     const key = read()
                     if (key === BREAK) break
-                    out[String(key)] = read()
+                    // Defined, not assigned: a `__proto__` key from a peer
+                    // must stay a key and never become the prototype.
+                    Object.defineProperty(out, String(key), { value: read(), enumerable: true, writable: true, configurable: true })
                 }
                 return out
             }

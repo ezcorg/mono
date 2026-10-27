@@ -319,15 +319,10 @@ export class Vault {
 
         const parent = dirname(to)
         if (parent && !(await this.store.exists(parent))) await this.store.mkdir(parent, { recursive: true })
-        // The log moves first: a log that cannot move leaves the file where
-        // it is, and a file the store cannot move gets its log back.
-        await this.versions.move(from, to)
-        try {
-            await this.store.rename(from, to)
-        } catch (error) {
-            await this.versions.move(to, from).catch(() => {})
-            throw error
-        }
+        // The file moves inside the log's move, while it holds both paths: a
+        // file the store cannot move leaves the log as it was, and nothing
+        // reads either path between the two.
+        await this.versions.move(from, to, { rename: () => this.store.rename(from, to) })
         for (const [a, b] of moved) {
             const refs = this.refs.get(a)
             this.refs.delete(a)

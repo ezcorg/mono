@@ -7,7 +7,8 @@ Markdown (that is [`@joinezco/vault`](../vault)), and no DOM outside
 `/browser`: the editor, the code block, the vault and every host depend on
 it.
 
-The files are the truth. Nothing here is synced.
+The files are the truth. Their version log replicates between stores
+(`sync`, `replicate`); the files follow it.
 
 ## The contracts
 
@@ -76,7 +77,8 @@ if (!result.ok) result.conflict.path // the bytes, kept beside the file
 ```
 
 A stale write changes nothing at the path; its bytes become a conflict
-copy (`plan (conflict, 2026-09-23 12.04).md`, `conflictCopyPath`). A change
+copy (`plan (theo, 2026-09-23 12.04 a1b2c3).md`: who, when in UTC, and
+the losing version's id; `conflictCopyName`). A change
 made by anything else becomes a version on the head it replaced when the
 log next looks. `history`, `read`, `move` and `remove` complete it;
 versions are signed when the log is given a `Signer`. A vault moves a
@@ -84,6 +86,49 @@ file's log with the file (`vault.versions`).
 
 `Locks` runs operations on a key one after another; the version log, the
 OPFS store and the vault's comment writes keep one per path.
+
+## Replication
+
+A version log is exchanged between any two replicas, symmetrically: each
+side's versions of each path become the union of both, applied with the
+receiving log's own rules (`apply`: id, bytes, signature and `admit`
+checked, then the path settled), never written around it.
+
+```ts
+serveSync(theirLog, port2) // the other end
+const report = await sync(myLog, port1) // one exchange both ways, then the port closes
+const live = replicate(myLog, transport, { peers: ['memory:alice'] }) // keep syncing
+```
+
+- A delete is a tombstone (`deleted`), a move a move record (`from` at the
+  new path, `movedTo` on the old path's tombstone), so a peer deletes and
+  moves rather than guessing.
+- The tie-break (`settleVersions`), a pure function of a path's versions:
+  from the roots down, at each fork the lowest-id child whose branch ends
+  in a live version wins; every other branch ending in other bytes is a
+  conflict copy, `plan (conflict a1b2c3).md`, the same on every replica
+  whatever order the versions came in. An edit beats a concurrent delete.
+- A missing file is not a delete: only `remove` records one (and
+  `replicate`, for a delete its watch saw stay). Hidden paths (`.vault/`,
+  any dot-folder) are never logged, written or applied.
+- `VersionLogOptions`: `verifier` checks every signed version a replica
+  sends (a forged one is refused and reported, never applied, never
+  forwarded), `requireSignatures`, and `admit(version, at)`, a policy asked
+  of every version, this replica's own writes included (which throw
+  `RefusedError`).
+- `Transport` (`identity`, `address`, `connect`, `accept`, `close`) hands
+  out connections that are `PortLike`s knowing the remote's identity;
+  `memoryNetwork()` and `messageChannelTransport()` join stores in one
+  page, `framedPort(stream)` runs the protocol over any byte stream (CBOR
+  frames), which is how an iroh or WebRTC adapter fits.
+- `SyncOptions`: `paths` (a scope each side enforces), `offer` (versions
+  the other side may see), `handlers` and `beforeSync` (more request kinds
+  on the same port), `authorize(remote)` and `open` (a gate on everything
+  but the open kinds): the vault's shares use them. Connections carry a
+  `channel`, so one endpoint serves several shares.
+
+The request kinds and the design are in
+`docs/agent-2026-10-26/a-sync.md`.
 
 ## Test
 

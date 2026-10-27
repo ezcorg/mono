@@ -128,3 +128,44 @@ Incidental findings, deferred (see AGENTS.md).
 - A card's image is fetched by the page/webview itself; a host-side image
   proxy (data URL in the preview) would make the host the only thing
   that talks to third parties.
+
+
+## storage (a-sync stream)
+
+- The CBOR decoder assigned map keys with `out[key] = …`, so a peer's
+  `__proto__` key set the prototype. Fixed (defineProperty) since CBOR
+  now crosses the network.
+- `memoryVfs().writeBytes` needs the parent folder; `VersionLog.put` did
+  not make it (now it does). Other stores may differ.
+- `sync.summary` answers "nothing changed" with 16 child digests each way
+  (~2.5 KB); a root digest first would be a few hundred bytes.
+- Objects travel in 1 MiB chunks but are held whole in memory on both
+  sides; big attachments want the blob slice.
+- `conflictCopyPath` without an id (codeblock's use) now stamps UTC, not
+  local time; its tests only match `(conflict, …)`.
+- A version's `author` and `time` are outside its id: two replicas that
+  make the same version hold one id with different authors, and whichever
+  a third replica hears first is the one it keeps.
+- `LogIndex` (sync/protocol.ts) hears only its own `VersionLog`'s
+  changes, not another instance's over the same store.
+- codeblock has no `typecheck` script, so its use of `VersionLog` is
+  only checked by its tests.
+
+- The editor's `vite.config.ts` and `vitest.config.ts` now pre-bundle the
+  vault's `@noble/curves/ed25519` and `@noble/hashes`: without them Vite
+  found the new dependency mid-run and reloaded the page, failing every
+  suite still importing.
+- Under load (several streams' suites at once) the editor's full run
+  failed one keyboard test a time, a different one each run
+  (`rich-embeds` "Pressing a card", `code-tabs` "keeps the caret out of
+  hidden blocks"); each passes alone, and the third full run was green.
+
+## vault (a-sync stream)
+
+- `fileKeyStore` keeps a share's admin secret in the clear under
+  `.vault/keys/`; a host key store (keychain, non-extractable WebCrypto)
+  should replace it.
+- A share replicates only the paths in its metadata, so a note a
+  collaborator adds is not shared.
+- `Vault.files.remove` now leaves a tombstone (the log's `remove`), so a
+  removed file's versions stay on disk; nothing purges them yet.

@@ -25,7 +25,10 @@ export interface TakeSnapshotOptions {
 
 /** `path` of `fs` (every file under it, as bytes), encoded and gzipped. */
 export async function takeSnapshot(fs: VfsInterface, options: TakeSnapshotOptions = {}): Promise<Uint8Array> {
-    const { filter } = options
+    const given = options.filter
+    // The secrets a store keeps (`.vault/keys/`, a vault's share keys when
+    // there is no key store of the host's) are never in a snapshot.
+    const filter = async (path: string, type: FileType) => !isSecret(path) && (!given || (await given(path, type)))
     const folder = async (dir: string): Promise<SnapshotNode> => {
         const entries: Record<string, SnapshotNode> = {}
         for (const [name, type] of (await fs.readDir(dir || '/')).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -37,6 +40,11 @@ export async function takeSnapshot(fs: VfsInterface, options: TakeSnapshotOption
         return [0, {}, entries]
     }
     return gzip(encodeCbor(await folder(normalizePath(options.path ?? ''))))
+}
+
+function isSecret(path: string): boolean {
+    const clean = normalizePath(path)
+    return clean === '.vault/keys' || clean.startsWith('.vault/keys/')
 }
 
 /**

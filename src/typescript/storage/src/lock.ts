@@ -21,4 +21,12 @@ export class Locks {
         })
         return result
     }
+
+    /** Run `fn` holding every key in `keys`. They are taken in sorted order,
+     *  so two operations on overlapping keys can never wait on each other. */
+    runAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
+        const sorted = [...new Set(keys)].sort()
+        const take = (i: number): Promise<T> => (i === sorted.length ? fn() : this.run(sorted[i], () => take(i + 1)))
+        return take(0)
+    }
 }

@@ -48,7 +48,7 @@ describe('A file’s version log', () => {
         const stale = await log.put('notes/plan.md', v1.id, 'v2, written elsewhere')
         if (stale.ok || !v2.ok) throw new Error('expected a refusal after a write')
         expect(stale.head?.id).toBe(v2.version.id)
-        expect(stale.conflict.path).toMatch(/^notes\/plan \(conflict, \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\)\.md$/)
+        expect(stale.conflict.path).toMatch(/^notes\/plan \(conflict, \d{4}-\d{2}-\d{2} \d{2}\.\d{2} [0-9a-f]{6}\)\.md$/)
         expect(await fs.readFile(stale.conflict.path)).toBe('v2, written elsewhere')
         expect(stale.conflict.version.parents).toEqual([v1.id])
         // The file itself is the winner's.
@@ -61,12 +61,15 @@ describe('A file’s version log', () => {
 
     it('names a conflict copy the same way for anything that keeps one, with a log or without', async () => {
         const fs = memoryVfs({ 'src/lib.rs': 'fn main() {}' })
-        const when = new Date(2026, 8, 23, 12, 4).getTime()
+        // UTC, so two replicas in different time zones agree.
+        const when = Date.UTC(2026, 8, 23, 12, 4)
         const first = await conflictCopyPath(fs, 'src/lib.rs', { when })
         expect(first).toBe('src/lib (conflict, 2026-09-23 12.04).rs')
         await fs.writeFile(first, 'lost')
         expect(await conflictCopyPath(fs, 'src/lib.rs', { when })).toBe('src/lib (conflict, 2026-09-23 12.04 2).rs')
         expect(await conflictCopyPath(fs, 'Makefile', { when, who: 'laptop' })).toBe('Makefile (laptop, 2026-09-23 12.04)')
+        // Named by a losing version, nothing is probed: the name is the version's.
+        expect(await conflictCopyPath(fs, 'src/lib.rs', { when, id: 'a1b2c3d4e5' })).toBe('src/lib (conflict, 2026-09-23 12.04 a1b2c3).rs')
     })
 
     it('takes a change made outside it (an editor, git) for a version on the one before', async () => {
@@ -166,9 +169,10 @@ describe.each(stores)('A file’s history goes with the file (%s)', (_, make) =>
         expect(await fs.exists('.vault/versions/a.md/HEAD')).toBe(false)
         // The bytes are b.md's too.
         expect(text(await log.read(a))).toBe('same')
-        // A new file at the name starts a history of its own.
+        // A new file at the name follows the delete.
         await fs.writeFile('a.md', 'new')
-        expect((await log.head('a.md'))!.parents).toEqual([])
+        const tombstone = (await log.versions('a.md')).find((v) => v.deleted)!
+        expect((await log.head('a.md'))!.parents).toEqual([tombstone.id])
     })
 
     it('is removed with a folder, every file’s under it', async () => {

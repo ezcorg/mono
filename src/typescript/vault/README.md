@@ -7,7 +7,7 @@ reactions, note ids, and the `Vault` that keeps every index current. No
 DOM, no ProseMirror: the editor takes these as interfaces from its host.
 
 The files are the truth. Everything here is rebuilt from them and kept
-current as they change; nothing is synced.
+current as they change. What syncs is a share's version log (below).
 
 ## One parse
 
@@ -111,6 +111,44 @@ else its name.
 `isNote(path)` says what is parsed as prose (`md`, `markdown`, `mdx`).
 `newNoteId()` makes ULIDs for a note's `id:`; `noteIdOf(text)` reads it;
 `frontMatterOf(text)` is the YAML between the fences.
+
+## Shares
+
+A share is a snapshot of chosen files with a link, never the vault (RFC
+§3.1): the entry note, what it embeds and the comments about it, linked
+notes and history only when asked, forked into a store of its own with
+its own version log.
+
+```ts
+const device = deviceKey() // the writer's Ed25519 key; the vault's log should sign as it
+const share = await createShare(vault, { entry: 'notes/plan.md', store: memoryVfs(), device })
+const link = await shareLink(share, { rights: 'comment', peers: [transport.address] })
+replicateShare(share, transport) // serve the holders
+// elsewhere
+const theirs = await joinShare(link, { store, device: deviceKey(), transport })
+replicateShare(theirs, transport, { peers: parseShareLink(link)!.peers })
+await importShare(myVault, theirs) // copy out; again later to merge
+```
+
+- The share key's public half is its id; from its secret a contribute,
+  then a comment, then a read secret are derived (`deriveSecrets`), each
+  a key whose public half the signed metadata (`.vault/share.json`)
+  lists. A link carries one (`r=`, `c=`, `w=`); its holder issues
+  themselves a grant signed by it (`.vault/auth/`), which any replica
+  verifies from the metadata.
+- The share's log admits a version only by a device whose grant covers
+  the path (`comment`: under `comments/`; `contribute`: anything), at
+  home and on every replica, and nothing after the expiry.
+- A replica answers a connection only once the key at its other end has
+  presented a grant it verifies (`share.hello`): a link is what lets
+  anyone read. Shares replicate on their own channel, and only their own
+  paths.
+- The admin secret is kept in a `KeyStore` (the host's, else
+  `fileKeyStore`, `.vault/keys/`, never in a snapshot).
+- `followShare` (on by default for the sharer) mirrors the vault's copies
+  through the same replication over an in-page port.
+
+Details: `docs/agent-2026-10-26/a-sync.md`.
 
 ## Test
 

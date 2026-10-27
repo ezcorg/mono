@@ -4,6 +4,31 @@ export { memoryVfs } from './memory.js'
 export { Locks } from './lock.js'
 export { fileOperations, pathTaken, type FileOperations, type CreateOptions } from './files.js'
 export type { FileSearch, SearchHit, SearchOptions } from './search.js'
-export { VersionLog, conflictCopyPath, type FileVersion, type PutResult, type Signer, type VersionLogOptions } from './versions.js'
+export {
+    VersionLog,
+    RefusedError,
+    conflictCopyPath,
+    conflictCopyName,
+    settleVersions,
+    type Settled,
+    versionId,
+    HEX64,
+    toBase64,
+    fromBase64,
+    type Admit,
+    type ApplyResult,
+    type FileVersion,
+    type PutResult,
+    type Refusal,
+    type Signer,
+    type Verifier,
+    type VersionLogOptions,
+} from './versions.js'
 export { serveVfs, remoteVfs, vfsPort, DISCONNECTED, type RemoteVfs, type PortLike } from './remote.js'
 export { takeSnapshot, restoreSnapshot, type SnapshotNode, type TakeSnapshotOptions } from './snapshot.js'
+export { peer, streaming, type Peer } from './remote.js'
+export { encodeCbor, decodeCbor } from './cbor.js'
+export { memoryNetwork, messageChannelTransport, type Connection, type MemoryNetwork, type Transport } from './sync/transport.js'
+export { framedPort, type ByteStream } from './sync/framing.js'
+export { serveSync, sync, type PullReport, type SyncOptions, type SyncReport, type SyncSession } from './sync/protocol.js'
+export { replicate, type ReplicateOptions, type Replication } from './sync/replicate.js'

@@ -23,6 +23,10 @@ export interface PortLike {
     removeEventListener(type: 'message' | 'close', listener: (event: MessageEvent) => void): void
     start?(): void
     close?(): void
+    /** Resolves when the port can take more without buffering without
+     *  bound (a byte stream's write queue below its mark). A stream's
+     *  handler waits for it between values; a `MessagePort` has none. */
+    ready?(): Promise<void>
 }
 
 type Request = { id: number; method: string; args: unknown[] }
@@ -43,7 +47,7 @@ interface WireError {
  *  reject with it and watches end with it. */
 export const DISCONNECTED = 'ECONNRESET'
 
-type Handler = (...args: any[]) => unknown
+export type Handler = (...args: any[]) => unknown
 
 const STREAM = Symbol('stream')
 
@@ -53,6 +57,11 @@ export function streaming<A extends unknown[]>(
     fn: (signal: AbortSignal, ...args: A) => AsyncIterable<unknown>,
 ): Handler {
     return Object.assign((...args: any[]) => (fn as Handler)(...args), { [STREAM]: true })
+}
+
+/** Whether a handler answers with a stream. */
+export function isStreaming(handler: Handler): boolean {
+    return STREAM in handler
 }
 
 /** Calls and streams to the other end of a port. */
@@ -101,6 +110,7 @@ export function peer(port: PortLike, handlers: Record<string, Handler> = {}): Pe
             for await (const value of handler(controller.signal, ...args) as AsyncIterable<unknown>) {
                 if (controller.signal.aborted) break
                 send({ id, event: value }, transferablesOf(value))
+                await port.ready?.()
             }
             send({ id, end: true })
         } catch (error) {
