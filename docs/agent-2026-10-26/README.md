@@ -83,9 +83,74 @@ monospace face at the chrome size, the values line at rest behind
 offered; the default is a question for the maintainer), no table, no
 source view. B2's author builds it; B1's author reviews the diff.
 
+### B. The build, reviewed
+
+B1's author reviewed the built hybrid (513 tests green): ready to land
+after two fixes it found by driving the demo with real keys: the fold
+switch did nothing in an editor made with `settings: false` (the view
+read the setting and never `storage.autoCollapse`), and Enter after a
+bare `key:` wrote `  - `, turning a map someone was about to type into
+a list of maps. Also: the values line at 1000 wide hid the links past
+its ellipsis (the full text now in its `title`, links first), a doc
+comment displaced in `suggestion-menu.ts`, and tests to add (`settings:
+false`, settings arriving late, an `id`-only block, the long line). The
+reviewer would default `frontMatter.summary` to `count`; the lead kept
+`properties` and recorded the question.
+
+### C. Terminal: the critique found a leak
+
+A fresh reviewer read `terminal.rs` and counted the running app's
+children: about 270 live shells for two terminals on screen, one burst
+per Vite HMR storm. The builder's comment claimed a page reload makes
+`Channel::send` fail and so kills the session; in tauri 2.10.3 `send`
+fails only when `webview.eval` fails, and a reloaded webview still
+exists. The fix asked for: sessions keyed by webview label, killed on
+the plugin's `on_page_load` and on window destroy, and closed from the
+page on unload; a Rust test of the session table. Second finding: the
+prompt's `\[` `\]` drawn literally was not the environment but
+`$SHELL`, which under the dev shell names a bash built without readline;
+the passwd shell is to be preferred. Third: a blocking `write_all`
+inside an async command (`spawn_blocking`). Also asked: resize and exit
+asserted in the tests, `portable-pty` under the desktop `cfg`, the
+terminal's field without file actions. Accepted as is: the terminal as
+a code block with its own tab, the `Channel`, the permissions, the
+chrome, the refusal line, the icanhaz-web cleanup. Pre-existing fence
+round-trip losses the reviewer found (words after the info string
+dropped; an empty fence in a list item gaining a blank line; `~~~`
+rewritten) go to SESSION.md.
+
+### A1. The bake-off, reviewed
+
+A fresh reviewer re-ran the suite (45 tests, 3 s), probed Automerge
+directly and read the published plugin: the method is sound (the
+sidecar path, fair comparisons), the `spans` diagnosis is measured and
+matches the code (four calls per one-step transaction, no cheaper mode
+upstream; `spans` is linear, about 37 ms per call at 857 lines, so any
+per-keystroke design that calls it fails the gate: the index-map plugin
+is the plan, not a fallback). Corrections asked: Automerge's `author`
+is set only on an actor's first change, so a verifier needs that change
+and `author` is a claim the signature authenticates; `receiveSyncMessage`
+applies at once, so signatures travel on their own and changes are
+verified before `applyChanges`; Automerge 3.5's experimental
+`addCommits`/`addFragments` to be read before designing our own layer.
+Hygiene: the six CRDT packages were runtime dependencies (only Automerge
+stays; the rest devDependencies behind an env-flagged measurement
+file); fixtures edited around editor round-trip bugs are restored as
+known-failing tests. Adapter nits (`JSON.parse` on a peer's mark value
+can throw; mark attrs stringified in key order; node-mark steps skipped
+silently; no guard for a new inline node). The reviewer's and the
+lead's recommendation agree: Automerge, our own sync plugin.
+
 ## Unfinished or known broken
 
-(none yet)
+Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
+this branch's; each in SESSION.md; the worst two are candidates for the
+lead once the streams land): a table's alignment row `:---:` written
+back as `---` (meaning lost); a fence with no info string written as
+```` ```markdown ```` (`codeblock.ts` defaults the language); table cell
+padding dropped; `&nbsp;` written as U+00A0; a bare URL written as
+`<…>`; adjacent lists of different markers separated by two blank lines;
+`***` as `---`; `> > ` gaining a `>` line; CRLF notes normalised to LF.
 
 ## What I would do next
 
