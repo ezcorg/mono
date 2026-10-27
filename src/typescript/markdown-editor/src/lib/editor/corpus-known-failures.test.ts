@@ -13,22 +13,10 @@ const { make } = trackEditors()
 const roundTrip = (text: string) => getMarkdownContent(make(text).editor)
 
 describe('Known round-trip failures', () => {
-    // The worst: the alignment is meaning, and it is gone (table.ts writes
-    // every separator cell as `---`, though cells carry `align`).
-    it.fails('a table\'s alignment row keeps its colons', () => {
-        const text = '| Left | Centre | Right |\n| :--- | :---: | ---: |\n| a | b | c |'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     // codeblock.ts defaults `language` to 'markdown', so a fence with no
     // info string is written as ```` ```markdown ````.
     it.fails('a fence with no info string stays without one', () => {
         const text = '```\nplain\n```'
-        expect(roundTrip(text)).toBe(text)
-    })
-
-    it.fails('a table\'s cell padding is kept', () => {
-        const text = '| Header 1 | Header 2 |\n|----------|----------|\n| Cell 1   | Cell 2   |'
         expect(roundTrip(text)).toBe(text)
     })
 

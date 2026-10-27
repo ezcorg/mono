@@ -14,8 +14,7 @@ Incidental findings, deferred (see AGENTS.md).
 - `![](https://example.com/page)` (a non-image URL in image syntax) is
   still an `<img>` that fails: a quiet link card would be kinder.
 - Round trips that still rewrite a note (seen in review, not this
-  stream's): a table's delimiter row `| - |` comes back `| --- |`, and a
-  hard break written as two trailing spaces comes back as `\` + newline.
+  stream's): a hard break written as two trailing spaces comes back as `\` + newline.
 - Link previews (stream E) draw their own card between blocks with their
   own own-line rule; rich-embeds' `addOwnLineCase` is the shared seam
   (one rule, no provider URL with both cards, kept across edits above).
@@ -60,13 +59,12 @@ Incidental findings, deferred (see AGENTS.md).
 - Documents the editor does not write back as read, each an `it.fails`
   in `src/lib/editor/corpus-known-failures.test.ts` (the live-mode corpus
   avoids them), with causes where known:
-  - a table's alignment row (`:---:`, `---:`) is written `---`: meaning
-    lost. `table.ts` writes every separator cell as `---`; the cells
-    carry `align`. The worst of these.
+  - (fixed in `table.ts`: a table's alignment row, its cells' padding and
+    a `| - |` delimiter are kept; rows keep the line they were read from.
+    A row's cell escaped on write (`| - |` as a body cell, `\-`) still
+    rewrites that row.)
   - a fence with no info string gains `markdown`: `codeblock.ts`
     defaults the `language` attribute to `'markdown'`.
-  - a table's cell padding (`| Cell 1   |`) is dropped (`table.ts`
-    writes `| cell |`).
   - (fixed upstream by afe1e9c: a bare URL is now written bare; the case
     is a plain test.)
   - two adjacent lists of different markers (`*` then `-`, task lists

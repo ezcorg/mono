@@ -1,7 +1,7 @@
 import { AnyExtension, Editor, EditorOptions, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table'
-import { MarkdownTable } from './extensions/table'
+import { MarkdownTable, MarkdownTableRow } from './extensions/table'
 import { Markdown, MarkdownStorage } from 'tiptap-markdown';
 import { StyleModule } from 'style-mod';
 
@@ -537,7 +537,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             : []),
         TaskList,
         ExtendedTaskItem.configure({ nested: true }),
-        TableKit.configure({ table: false }),
+        TableKit.configure({ table: false, tableRow: false }),
+        MarkdownTableRow,
         // Columns are not resizable: Markdown keeps no widths, and the
         // resizing plugin's own table node view makes Tiptap build every
         // node view (each fence's CodeMirror) a second time when it adds
