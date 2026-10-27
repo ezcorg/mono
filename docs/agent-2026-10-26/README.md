@@ -16,6 +16,7 @@ this directory; screenshots are under `shots/`.
 | afe1e9c | Vault video/audio/PDF played in a note; provider players (YouTube, Vimeo, SoundCloud, Bandcamp, CodePen) as click-to-load sandboxed cards; the own-line seam; bare URLs round-trip | D | demo: the "Embeds" note | landed, gates green (574 editor) |
 | 7d4d66c | Open Graph link previews: the `linkPreview` host interface, cache, own-line card on D's seam, hover card, `{.nopreview}`, eznote's command, the demo route | E | demo: a URL on its own line | landed, gates green (622 editor + 5 node, cargo test 13, eznote build, icanhaz-web); eznote's command not invoked in a window |
 | a63ec32 | The code-tabs caret test accepts a node selection | a load flake seen by three streams | | landed |
+| 115d647 | Storage: the transport interface, `MessageChannel`/memory adapters, `framedPort`, log replication, tombstones/moves/graph-pure tie-break, signed-version verification. Vault: share keys and tiers, `createShare`/`joinShare`/`shareLink`, grants, grant-gated serving, follow and import | A2/A3 | storage `sync.test.ts`, vault `share.test.ts` | landed, gates green (storage 151, vault 111, editor 622); two review rounds |
 | 24acc80 | Code block windows and tabs at any depth (list items, quotes, callouts); stand-ins numbered over nested fences; focus follows a tab press | mission 1; two bugs found on the way | demo: a fence inside a list item; two adjacent ones there | landed, gates green |
 
 ## Baseline (main at e32d76e, 2026-10-27, 12 vCPU / 32 GiB, NixOS VM)
@@ -60,7 +61,7 @@ Not mine, found at the baseline:
 | Stream | Note | Built by | Reviewed by | Status |
 |---|---|---|---|---|
 | 1. Code tabs nested in lists | [code-tabs-nested.md](code-tabs-nested.md) | lead | (none: the loop's proof) | landed (24acc80) |
-| A. Peer-to-peer | [a-p2p.md](a-p2p.md) | | | not started |
+| A. Peer-to-peer | [a-bakeoff.md](a-bakeoff.md) (A1 + the sync plugin), [a-sync.md](a-sync.md) (A2/A3), [a4-iroh-web.md](a4-iroh-web.md) (A4) | Opus ×3 | Opus (fresh) each | A2/A3 landed (115d647); A1's bake-off decided; the sync plugin in its fix round; A4 building; A5 (editor live UI) next |
 | B. Front matter | [b-front-matter.md](b-front-matter.md) | Opus (B2's author) | Opus (B1's author) | landed (582b0a5) |
 | C. Terminal in eznote | [c-terminal.md](c-terminal.md) | Opus | Opus (fresh) | landed (7b7bd4f) |
 | D. Rich embeds | [d-embeds.md](d-embeds.md) | Opus | Opus (fresh) | landed (afe1e9c) |
