@@ -203,6 +203,39 @@ batch. Accepted: `apply` through the same rules as a local write, the
 transport shape, `offer`, keys, link, moves as versions, follow signing
 as the share's device.
 
+### A5-prelude. The sync plugin, reviewed
+
+The bake-off's builder wrote a sync plugin of our own over its
+Automerge adapter: an index map from the document itself (every node a
+block) instead of Automerge's `spans`, a minimal diff per transaction,
+one signed change per pause, verify → apply → forward in messages of
+our own. It cleared the gate: 0.45–0.75 ms per keystroke at 258/507/1005
+lines (the published binding: 30–126 ms), a pause under 1.5 ms, a peer's
+change applied to the blocks it touches. A fresh reviewer ran eleven
+scratch tests: concurrent split/bold/indent/join against typing
+converged with every character attributed; undo across a peer's edit
+held. Found and sent back: a change that verifies but throws in
+`applyChanges` wedged the session's queue for good (one forged message
+stops a replica); the author was taken from the change rather than the
+known actor; a root `text` put desynced the editor; file-named fences
+re-read their file on every replica in live mode and duplicated text;
+`authorAt` decoded every change per call (178 ms after 200 changes); an
+unbounded inbox and a one-shot heads exchange (a lost change never
+re-requested, a join one 625 KB message); `Verify` not given the
+decoded change the auth log will need. The reviewer's "verified means
+self-signed until the auth log exists" is recorded for the UI slice.
+
+### A2/A3. The fixes, re-reviewed
+
+The reviewer re-ran its probes on the rebased tree: the graph-pure
+tie-break converged in 200 of 200 random orders, the scope and the
+grant-gated serving held, the copy-name argument (a replicated copy
+named by the losing id alone, since author and time are not in the id)
+is sound. Two new holes the fixes opened, both reproduced without a
+grant: a peer's refused version id used as a path (`../../notes/plan.md`
+overwrote a note with refusal JSON), and a hidden `movedTo` moving a
+note into `.vault/auth/`. Sent back as the last round.
+
 ## Unfinished or known broken
 
 Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
