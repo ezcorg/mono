@@ -311,6 +311,16 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-danger': '#d33',
         '--ezco-mde-warning': '#ff9100',
         '--ezco-mde-comment-color': '#f5b400',
+        // Writers in a live note (live/live.ts): a tint each, from the
+        // theme's own colours, so they follow it.
+        // Not the comments' colour nor the danger colour: a suggestion's
+        // insertion and deletion are drawn in those.
+        '--ezco-mde-author-0': 'var(--ezco-mde-accent)',
+        '--ezco-mde-author-1': 'var(--ezco-mde-warning)',
+        '--ezco-mde-author-2': 'color-mix(in srgb, var(--ezco-mde-accent) 50%, var(--ezco-mde-warning))',
+        '--ezco-mde-author-3': 'color-mix(in srgb, var(--ezco-mde-accent) 55%, var(--ezco-mde-fg))',
+        '--ezco-mde-author-4': 'color-mix(in srgb, var(--ezco-mde-warning) 55%, var(--ezco-mde-fg))',
+        '--ezco-mde-author-5': 'color-mix(in srgb, color-mix(in srgb, var(--ezco-mde-accent) 30%, var(--ezco-mde-warning)) 65%, var(--ezco-mde-fg))',
         // List decoration gutter — the shared column every list item reserves
         // on its left for its marker/checkbox; text starts after it. Sized to
         // fit the checkbox with a small gap, kept tight to avoid excess space.
@@ -4093,5 +4103,177 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-code-host .cm-editor': {
         'max-width': '100%',
+    },
+
+    // ── Sharing and live mode (live/) ────────────────────────────────────
+    // The share dialog: the context menu's surface, its rows and checks, a
+    // muted heading over each group of choices.
+    '.ezco-mde-share-dialog': {
+        'min-width': '300px',
+        'font-size': '13px',
+        gap: '2px',
+    },
+    '.ezco-mde-share-title': {
+        padding: '6px 10px 4px',
+        'font-weight': 600,
+    },
+    '.ezco-mde-share-group': {
+        display: 'flex',
+        'flex-direction': 'column',
+        'padding-bottom': '4px',
+    },
+    '.ezco-mde-share-group + .ezco-mde-share-group': {
+        'border-top': '1px solid var(--ezco-mde-context-menu-border)',
+        'padding-top': '4px',
+    },
+    '.ezco-mde-share-heading': {
+        padding: '4px 10px 2px',
+        'font-size': '11px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-share-dialog .ezco-mde-context-menu-item[role="radio"][aria-checked="true"] > .ezco-mde-context-menu-check': {
+        opacity: 1,
+    },
+    '.ezco-mde-share-link': {
+        margin: '4px 6px',
+        padding: '6px 8px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-color)',
+        background: 'transparent',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '4px',
+        outline: 'none',
+        'min-width': '380px',
+    },
+    '.ezco-mde-share-link:focus': {
+        'border-color': 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-share-hint': {
+        padding: '4px 10px 6px',
+        'font-size': '11px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // The sync status line, at the note's foot in the chrome's face.
+    '.ezco-mde-sync-status': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        padding: '12px 0 4px',
+        'user-select': 'none',
+    },
+    '.ezco-mde-sync-status[hidden]': {
+        display: 'none',
+    },
+    // Who wrote what: a tint per writer, behind their text.
+    '.ezco-mde-author': {
+        'border-radius': '2px',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-author[data-author-hue="${k}"]`,
+        { background: `color-mix(in srgb, var(--ezco-mde-author-${k}) 22%, transparent)` },
+    ])),
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-author-card-name[data-author-hue="${k}"]::before`,
+        { background: `var(--ezco-mde-author-${k})` },
+    ])),
+    '.ezco-mde-author-card': {
+        'min-width': '0',
+        padding: '6px 10px',
+        'font-size': '13px',
+        gap: '2px',
+    },
+    '.ezco-mde-author-card-name::before': {
+        content: '""',
+        display: 'inline-block',
+        width: '8px',
+        height: '8px',
+        'border-radius': '50%',
+        'margin-right': '6px',
+    },
+    // A suggestion shown as a workspace (live/workspace.ts): what it would
+    // delete struck in the danger colour, what it would insert tinted in the
+    // comments' colour, its bar of buttons in the chrome's face.
+    '.ezco-mde-suggestion-del': {
+        'text-decoration': 'line-through',
+        'text-decoration-color': 'var(--ezco-mde-danger)',
+        background: 'color-mix(in srgb, var(--ezco-mde-danger) 12%, transparent)',
+    },
+    '.ezco-mde-suggestion-ins': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 24%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+    },
+    '.ezco-mde-suggestion-pending': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 18%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+    },
+    '.ezco-mde-suggestion-bar': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '4px',
+        'margin-left': '6px',
+        padding: '1px 4px 1px 8px',
+        'vertical-align': 'baseline',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.4,
+        color: 'var(--ezco-mde-context-menu-color)',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'user-select': 'none',
+    },
+    '.ezco-mde-suggestion-who': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'margin-right': '4px',
+    },
+    '.ezco-mde-suggestion-button': {
+        'font-family': 'inherit',
+        'font-size': '13px',
+        padding: '1px 8px',
+        color: 'inherit',
+        background: 'transparent',
+        border: 'none',
+        'border-radius': '4px',
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    '.ezco-mde-suggestion-button:hover, .ezco-mde-suggestion-button:focus-visible, .ezco-mde-suggestion-button:focus': {
+        background: 'var(--ezco-mde-accent)',
+        color: 'var(--ezco-mde-accent-fg)',
+    },
+    // A peer's caret: a thin bar in its writer's hue, the name above it.
+    '.ezco-mde-presence': {
+        position: 'relative',
+        display: 'inline-block',
+        width: '0',
+        height: '1.2em',
+        'vertical-align': 'text-bottom',
+        'border-left': '2px solid var(--ezco-mde-presence-color, var(--ezco-mde-accent))',
+        'margin-left': '-1px',
+        'margin-right': '-1px',
+        'pointer-events': 'none',
+    },
+    '.ezco-mde-presence-name': {
+        position: 'absolute',
+        bottom: '100%',
+        left: '-2px',
+        padding: '0 4px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '11px',
+        'line-height': 1.4,
+        'white-space': 'nowrap',
+        color: 'var(--ezco-mde-accent-fg)',
+        background: 'var(--ezco-mde-presence-color, var(--ezco-mde-accent))',
+        'border-radius': '3px 3px 3px 0',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-presence[data-author-hue="${k}"]`,
+        { '--ezco-mde-presence-color': `var(--ezco-mde-author-${k})` },
+    ])),
+    '.ezco-mde-author-card-time': {
+        'font-size': '11px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
 })

@@ -5,7 +5,9 @@ import path from 'path'
 export default defineConfig({
     // `BAKEOFF_MEASURE=1` runs the live-mode bake-off's measurements
     // (src/lib/editor/live/bakeoff-measure.test.ts), skipped otherwise.
-    define: { __BAKEOFF_MEASURE__: JSON.stringify(process.env.BAKEOFF_MEASURE === '1') },
+    // `A5_SHOTS=1` takes the live mode's screenshots for the review
+    // (src/lib/editor/live/shots.test.ts), skipped otherwise.
+    define: { __BAKEOFF_MEASURE__: JSON.stringify(process.env.BAKEOFF_MEASURE === '1'), __A5_SHOTS__: JSON.stringify(process.env.A5_SHOTS === '1') },
     test: {
         // Enable browser testing
         browser: {

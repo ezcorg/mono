@@ -174,6 +174,37 @@ export function amIndex(doc: PMNode, pos: number): number {
     return index + $pos.textOffset
 }
 
+/**
+ * The ProseMirror position of the unit at Automerge index `index`: before
+ * the character, or before the node whose marker it is (`amIndex`'s
+ * inverse). Past the end, the end of the document.
+ */
+export function pmPosition(doc: PMNode, index: number): number {
+    let node = doc
+    let start = 0 // where `node`'s content starts
+    let left = index
+    for (;;) {
+        let pos = start
+        let descended = false
+        for (let i = 0; i < node.childCount; i++) {
+            const child = node.child(i)
+            const size = amSize(child)
+            if (left < size) {
+                if (child.isText) return pos + left
+                if (left === 0 || child.isLeaf || embedsText(child)) return pos
+                node = child
+                start = pos + 1
+                left -= 1
+                descended = true
+                break
+            }
+            left -= size
+            pos += child.nodeSize
+        }
+        if (!descended) return start + node.content.size
+    }
+}
+
 /** The units of `[from, to)`: a marker for every node opening in it,
  *  every character in it, each marker naming its ancestors. */
 export function collect(doc: PMNode, from: number, to: number): Unit[] {

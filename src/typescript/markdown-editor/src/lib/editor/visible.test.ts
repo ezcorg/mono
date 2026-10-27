@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { frames, trackEditors, waitFor } from '../../test/utils'
 import cardImage from './link-preview/__fixtures__/card.svg?no-inline'
+import { shareLink } from '@joinezco/vault'
+import { harnessFor } from '../../test/live/people'
+import { openShareDialog } from './live/share-dialog'
+import { shareOf } from './live/share'
+import { liveOf } from './live/live'
+import { initLive } from './live/sync-plugin'
+import { settingsOf } from './settings'
 
 /**
  * What the editor draws is there to be seen: every block's glyph in the
@@ -15,6 +22,7 @@ import cardImage from './link-preview/__fixtures__/card.svg?no-inline'
  * caught here rather than by eye.
  */
 const { openVault, make } = trackEditors()
+const live = harnessFor()
 
 const NOTE = [
     '---',
@@ -183,4 +191,43 @@ describe('What the editor draws can be seen', () => {
         const hide = blank(card.querySelector('.ezco-mde-link-card-hide'), 'the card’s ×')
         expect([...problems, hide].filter(Boolean)).toEqual([])
     })
+
+    it('sharing and live mode: the share dialog, the status line, a writer’s tint and card, a peer’s caret, a suggestion’s bar', async () => {
+        await initLive()
+        const { alice } = await live.shared()
+        openShareDialog(alice.editor)
+        await waitFor(() => !!document.querySelector('.ezco-mde-share-dialog'), 2000)
+        const problems = [
+            blank(document.querySelector('.ezco-mde-share-dialog'), 'the share dialog'),
+            blank(document.querySelector('.ezco-mde-share-dialog [aria-checked="true"]'), 'a chosen row of the dialog'),
+        ]
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        ;(document.querySelector('.ezco-mde-share-dialog') as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        const share = shareOf(alice.editor)!.state!.share
+        const bob = await live.join('bob', await shareLink(share, { rights: 'comment', peers: [alice.transport.address], open: 'notes/plan.md' }))
+        await liveOf(alice.editor)!.start()
+        await liveOf(bob.editor)!.start()
+        await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
+        problems.push(blank(alice.container.querySelector('.ezco-mde-sync-status'), 'the status line'))
+        live.insert(bob, ' A suggestion.', 'First paragraph.')
+        bob.editor.commands.setTextSelection(1)
+        await live.until([alice, bob], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar') && !!alice.editor.view.dom.querySelector('.ezco-mde-presence'))
+        problems.push(
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'), 'a suggestion’s bar'),
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins'), 'a suggestion’s insertion'),
+            unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence'), 'a peer’s caret'),
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-presence-name'), 'a peer’s name tag'),
+        )
+        await settingsOf(alice.editor)!.set('live.showAuthors', true)
+        await waitFor(() => !!alice.editor.view.dom.querySelector('.ezco-mde-author'), 3000)
+        // One in the note's text (the front matter's, hidden at rest, has no box).
+        const tinted = [...alice.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-author')].find((span) => span.textContent?.includes('First'))!
+        problems.push(blank(tinted, 'a writer’s tint'))
+        tinted.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+        await waitFor(() => !!document.querySelector('.ezco-mde-author-card'), 2000)
+        problems.push(blank(document.querySelector('.ezco-mde-author-card-name'), 'the writer’s card'))
+        await settingsOf(alice.editor)!.set('live.showAuthors', false)
+        expect(problems.filter(Boolean)).toEqual([])
+    })
 })
+

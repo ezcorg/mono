@@ -7,7 +7,7 @@ import type { SchemaAdapter } from '@automerge/prosemirror'
 import type { Signer } from '@joinezco/storage'
 import { fileReadMeta } from '../extensions/filesystem'
 import { AutomergeSchema, UNKNOWN_BLOCK, automergeAdapter } from './automerge-adapter'
-import { amIndex, applyPatches, collect, diffOps, fromSpans, patchWindow, toSpans, topLevelRegion, unitSchema, type Op, type UnitSchema } from './index-map'
+import { amIndex, applyPatches, collect, diffOps, fromSpans, patchWindow, pmPosition, toSpans, topLevelRegion, unitSchema, type Op, type UnitSchema } from './index-map'
 
 // ==============================================================================
 // A live session: one note, an Automerge document, signed changes, peers
@@ -55,11 +55,30 @@ export interface LivePort {
 
 /**
  * Whether `signature` is `author`'s (a hex Ed25519 public key) over
- * `hash`. The decoded change comes too (its deps, message and time), so a
- * verifier can judge the change at its causal position against an auth
- * log (§3.2) as well as check the key.
+ * `hash`, and what the change may do. The decoded change comes too (its
+ * deps, message and time), so a verifier can judge it at its causal
+ * position against an auth log (§3.2) as well as check the key:
+ *
+ * - `true`: applied (a contributor's);
+ * - `'suggestion'`: verified, kept beside the document and not in it (a
+ *   commenter's): it is in the document once a change applied depends on
+ *   it (`acceptSuggestion`, or a contributor's elsewhere);
+ * - `'wait'`: not judged yet (the auth record it names has not arrived):
+ *   held, and judged again on `retry()`;
+ * - `false`: refused, never applied, never forwarded.
  */
-export type Verify = (author: string, hash: Uint8Array, signature: Uint8Array, change: A.DecodedChange) => Promise<boolean>
+export type Verify = (author: string, hash: Uint8Array, signature: Uint8Array, change: A.DecodedChange) => Promise<Verdict>
+export type Verdict = boolean | 'suggestion' | 'wait'
+
+/** A commenter's change held beside the document. */
+export interface Suggestion {
+    hash: string
+    author: string | null
+    time: number
+    change: SignedChange
+    /** Whether this replica dropped it (`rejectSuggestion`): kept, not shown. */
+    dropped: boolean
+}
 
 export interface LiveSessionOptions {
     /** The writer: its `id` is the author of every change made here (a hex
@@ -89,6 +108,30 @@ export interface LiveSessionOptions {
     maxHeld?: number
     /** The most change bytes in one message; a reply is sent in parts. */
     chunkBytes?: number
+    /** Every change this replica holds, as it comes to hold it (made here
+     *  and signed, or a peer's applied, or a suggestion kept): for a
+     *  sidecar written as it grows. */
+    onChange?: (change: SignedChange, kind: 'local' | 'remote' | 'suggestion') => void
+    /** The session's state moved (a change applied, a peer, a suggestion,
+     *  a refusal): for a status line. */
+    onUpdate?: () => void
+    /** A peer's ephemeral message on the live channel (presence): `t`
+     *  other than the session's own kinds. */
+    onEphemeral?: (body: Record<string, unknown>, from: LivePort) => void
+    /** The editor shows the document now (made, loaded, or joined). */
+    onReady?: () => void
+    /** A suggestion dropped here (`rejectSuggestion`): for the sidecar. */
+    onDropped?: (hash: string) => void
+    /** The editor takes no typing (a reader's): the session still syncs. */
+    readOnly?: () => boolean
+    /** How often the heads go to every peer again (ms, 10 s): a heartbeat
+     *  that also asks again for anything lost. 0 for none. */
+    heartbeat?: number
+    /** A peer heard from in this long counts as live (ms, 30 s). */
+    liveFor?: number
+    /** Changes held from one actor at most (200): a flood from one key
+     *  cannot crowd out the others'. */
+    maxHeldPerActor?: number
 }
 
 /** Who wrote a character: the change that inserted it, its author, when. */
@@ -235,6 +278,11 @@ export class LiveSession {
     /** A peer's changes not yet applied: awaiting their author or their
      *  dependencies, oldest first. */
     private readonly inbox = new Map<string, { change: SignedChange; decoded: A.DecodedChange; from: LivePort | null; verified: boolean }>()
+    /** Commenters' changes kept beside the document, by hash. */
+    private readonly held = new Map<string, Suggestion & { decoded: A.DecodedChange }>()
+    /** The ProseMirror plugin (for an editor that has `AutomergeSchema`
+     *  already: `editor.registerPlugin(session.plugin)`). */
+    readonly plugin: Plugin
     private work: Promise<void> = Promise.resolve()
     private readonly id: string
     private readonly verify: Verify
@@ -243,7 +291,11 @@ export class LiveSession {
     private readonly chunkBytes: number
     private readonly onBlur = () => void this.flush()
 
-    constructor(private readonly options: LiveSessionOptions) {
+    /** When each peer was last heard from (any message on its port). */
+    private readonly heard = new Map<LivePort, number>()
+    private beat: ReturnType<typeof setInterval> | undefined
+
+    constructor(readonly options: LiveSessionOptions) {
         if (!A.isWasmInitialized()) throw new Error('liveSession: Automerge is not initialized; await initLive() (or initializeBase64Wasm) first')
         this.id = options.id ?? 'note'
         this.verify = options.verify ?? verifyEd25519
@@ -258,27 +310,151 @@ export class LiveSession {
 
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const session = this
+        this.plugin = new Plugin({
+            key: liveSessionKey,
+            props: { editable: () => session.ready && !session.options.readOnly?.() },
+            filterTransaction: (tr) => {
+                if (tr.getMeta(fileReadMeta)) session.fileReads++
+                return true
+            },
+            view: (view) => {
+                session.attach(view)
+                return {
+                    update: (updated, previous) => session.update(updated, previous.selection.eq(updated.state.selection)),
+                    destroy: () => session.detach(),
+                }
+            },
+        })
         this.extension = LiveMode.extend({
             addStorage: () => ({ live: true, canSave: () => !session.view || unknownContent(session.view.state.doc) === 0 }),
             addExtensions: () => [AutomergeSchema],
-            addProseMirrorPlugins: () => [
-                new Plugin({
-                    key: liveSessionKey,
-                    props: { editable: () => session.ready },
-                    filterTransaction: (tr) => {
-                        if (tr.getMeta(fileReadMeta)) session.fileReads++
-                        return true
-                    },
-                    view: (view) => {
-                        session.attach(view)
-                        return {
-                            update: (updated, previous) => session.update(updated, previous.selection.eq(updated.state.selection)),
-                            destroy: () => session.detach(),
-                        }
-                    },
-                }),
-            ],
+            addProseMirrorPlugins: () => [session.plugin],
         })
+    }
+
+    private changed(): void {
+        try {
+            this.options.onUpdate?.()
+        } catch (error) {
+            console.error('liveSession: onUpdate', error)
+        }
+    }
+
+    /** Judge held changes again (an auth record they wait for may have come). */
+    retry(): Promise<void> {
+        return this.enqueue(() => this.integrate())
+    }
+
+    /** A small message to every peer on the live channel, beside the
+     *  session's own (presence). Its `t` must not be one of the session's. */
+    sendEphemeral(body: Record<string, unknown>): void {
+        if (['heads', 'need', 'changes'].includes(String(body.t))) throw new Error(`sendEphemeral: '${String(body.t)}' is the session's`)
+        for (const port of this.ports.keys()) port.postMessage({ v: 1, doc: this.id, ...body })
+    }
+
+    /**
+     * A position of the editor's note as an Automerge cursor (stable as the
+     * text changes, the same on every replica): the character before it,
+     * which the position follows. Null before the document has arrived.
+     */
+    cursorAt(pos: number): string | null {
+        // While typing is waiting for its pause the CRDT is behind the
+        // note: no cursor until the pause has written it (a caret is sent
+        // again then, on the session's update).
+        if (!this.view || !this.doc.text || this.ops.length > 0) return null
+        const index = amIndex(this.view.state.doc, pos)
+        if (index === 0) return 'start'
+        try {
+            return A.getCursor(this.doc, PATH, index - 1)
+        } catch {
+            return null
+        }
+    }
+
+    /** A cursor (`cursorAt`'s) as a position of the editor's note now. */
+    positionOf(cursor: string): number | null {
+        if (!this.view || !this.doc.text) return null
+        if (cursor === 'start') return 0
+        try {
+            const index = A.getCursorPosition(this.doc, PATH, cursor)
+            const doc = this.view.state.doc
+            return Math.min(doc.content.size, pmPosition(doc, index) + 1)
+        } catch {
+            return null
+        }
+    }
+
+    /** Which change inserted the unit at a position (its hash), for a host
+     *  marking runs by their change (suggestions pending). */
+    hashAt(pos: number): string | null {
+        if (!this.view) return null
+        return this.who[amIndex(this.view.state.doc, pos)] ?? null
+    }
+
+    /** Every change in the document that `hash` builds on (its ancestors). */
+    ancestorsOf(hashes: string[]): Set<string> {
+        const deps = new Map(A.getAllChanges(this.doc).map((bytes) => {
+            const decoded = A.decodeChange(bytes)
+            return [decoded.hash, decoded.deps] as const
+        }))
+        const out = new Set<string>()
+        const stack = [...hashes]
+        while (stack.length) {
+            const next = stack.pop()!
+            for (const dep of deps.get(next) ?? []) {
+                if (out.has(dep)) continue
+                out.add(dep)
+                stack.push(dep)
+            }
+        }
+        return out
+    }
+
+    /**
+     * This replica's own changes no one else's builds on yet: a commenter's
+     * suggestions still pending (a contributor's change depending on one
+     * is its acceptance).
+     */
+    pendingOwn(): Set<string> {
+        const own: string[] = []
+        const others: string[] = []
+        for (const [hash, { author }] of this.changesByHash) (author === this.options.signer.id ? own : others).push(hash)
+        const accepted = this.ancestorsOf(others)
+        return new Set(own.filter((hash) => !accepted.has(hash)))
+    }
+
+    /**
+     * The peers heard from lately (a heads, a change, a heartbeat within
+     * `liveFor`): live, as a peer only connected (its port open, nobody at
+     * the other end) is not.
+     */
+    livePeers(): LivePort[] {
+        const cutoff = Date.now() - (this.options.liveFor ?? 30_000)
+        return this.peers().filter((port) => (this.heard.get(port) ?? 0) >= cutoff)
+    }
+
+    /** Changes held waiting for their author's grant or dependencies. */
+    waiting(): number {
+        return this.inbox.size
+    }
+
+    /**
+     * The note as `doc` says, written as one change of this replica's with
+     * `message` (an edit that came through the file: §3.2's import, the
+     * importing device its author, the version it came from in the message).
+     */
+    importDoc(doc: PMNode, message: string): void {
+        const view = this.view
+        if (!view || !this.ready) return
+        if (this.ops.length > 0) this.flush()
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false)
+        view.dispatch(tr)
+        void this.flush(message)
+    }
+
+    /** The peers connected now. */
+    peers(): LivePort[] {
+        return [...this.ports.keys()]
     }
 
     /** Work in order, a failure recorded and the queue carried on. */
@@ -293,6 +469,10 @@ export class LiveSession {
 
     private attach(view: EditorView): void {
         this.view = view
+        // The heartbeat runs while an editor shows the session.
+        const every = this.options.heartbeat ?? 10_000
+        clearInterval(this.beat)
+        if (every > 0) this.beat = setInterval(() => this.resync(), every)
         this.schema = view.state.schema
         this.adapter = automergeAdapter(this.schema)
         this.units = unitSchema(this.schema)
@@ -308,6 +488,7 @@ export class LiveSession {
 
     private detach(): void {
         clearTimeout(this.timer)
+        clearInterval(this.beat)
         this.view?.dom.removeEventListener('focusout', this.onBlur)
         this.view = null
     }
@@ -331,6 +512,7 @@ export class LiveSession {
         this.baseline = view.state.doc
         this.ready = true
         view.dispatch(view.state.tr.setMeta(liveSessionKey, 'ready'))
+        this.options.onReady?.()
     }
 
     /** Once the document has arrived (joining, or from saved changes): shown. */
@@ -338,6 +520,7 @@ export class LiveSession {
         if (this.ready || !this.view || !this.doc.text) return
         this.reload()
         this.ready = true
+        this.options.onReady?.()
     }
 
     /** The whole note read again from the CRDT into the editor. */
@@ -373,7 +556,7 @@ export class LiveSession {
      * (synchronously), which is then signed and sent. The promise is the
      * signature's.
      */
-    flush(): Promise<void> {
+    flush(message?: string): Promise<void> {
         clearTimeout(this.timer)
         if (this.ops.length === 0) return this.work
         const ops = this.ops
@@ -381,7 +564,7 @@ export class LiveSession {
         try {
             this.commit((doc) => {
                 for (const op of ops) op(doc)
-            })
+            }, message)
         } catch (error) {
             // Operations that no longer fit the text (they never should):
             // the editor is read again from the CRDT rather than left apart.
@@ -391,9 +574,10 @@ export class LiveSession {
         return this.work
     }
 
-    private commit(fn: (doc: any) => void): void {
+    private commit(fn: (doc: any) => void, extra?: string): void {
         const before = this.doc
-        const after = A.change(before, { message: this.options.message?.(), time: Math.floor(Date.now() / 1000) }, fn)
+        const message = [this.options.message?.(), extra].filter(Boolean).join(' ') || undefined
+        const after = A.change(before, { message, time: Math.floor(Date.now() / 1000) }, fn)
         const headsBefore = A.getHeads(before)
         const headsAfter = A.getHeads(after)
         if (headsAfter.length === headsBefore.length && headsAfter.every((head) => headsBefore.includes(head))) return
@@ -406,6 +590,8 @@ export class LiveSession {
             const signature = await this.options.signer.sign(unhex(hash))
             this.signatures.set(hash, signature)
             this.broadcast({ t: 'changes', changes: [{ bytes, signature }] }, null)
+            this.options.onChange?.({ bytes, signature }, 'local')
+            this.changed()
         })
     }
 
@@ -420,12 +606,15 @@ export class LiveSession {
         port.addEventListener('message', listener)
         port.start?.()
         this.send(port, { t: 'heads', heads: A.getHeads(this.doc) })
+        this.changed()
     }
 
     disconnect(port: LivePort): void {
         const listener = this.ports.get(port)
         if (listener) port.removeEventListener?.('message', listener)
         this.ports.delete(port)
+        this.heard.delete(port)
+        this.changed()
     }
 
     /** Heads to every peer again: whatever either side lacks is sent (a
@@ -450,6 +639,9 @@ export class LiveSession {
         const changes = (known.length > 0 ? A.getChangesSince(this.doc, known) : A.getAllChanges(this.doc))
             .map((bytes) => ({ bytes, signature: this.signatures.get(A.decodeChange(bytes).hash) ?? null }))
             .filter((change) => change.signature)
+        // And the suggestions held here, which are no part of the document
+        // but travel to whoever may accept them.
+        for (const suggestion of this.held.values()) changes.push(suggestion.change)
         let part: SignedChange[] = []
         let size = 0
         for (const change of changes) {
@@ -466,6 +658,11 @@ export class LiveSession {
 
     private receive(envelope: Envelope, from: LivePort | null): void {
         if (envelope?.v !== 1 || envelope.doc !== this.id) return
+        if (from) {
+            const first = !this.heard.has(from)
+            this.heard.set(from, Date.now())
+            if (first) this.changed()
+        }
         if (envelope.t === 'heads' || envelope.t === 'need') {
             if (!from) return
             // A change being signed is not sent: it goes out with its signature.
@@ -477,7 +674,10 @@ export class LiveSession {
             }
             return
         }
-        if (envelope.t !== 'changes') return
+        if (envelope.t !== 'changes') {
+            if (from && typeof (envelope as { t?: unknown }).t === 'string') this.options.onEphemeral?.(envelope as unknown as Record<string, unknown>, from as LivePort)
+            return
+        }
         for (const change of envelope.changes) {
             let decoded: A.DecodedChange
             try {
@@ -486,7 +686,14 @@ export class LiveSession {
                 this.rejected.push({ hash: '?', author: null, reason: 'not a change' })
                 continue
             }
-            if (this.inbox.has(decoded.hash) || this.has(decoded.hash)) continue
+            if (this.inbox.has(decoded.hash) || this.held.has(decoded.hash) || this.has(decoded.hash)) continue
+            // At most so many from one actor: the oldest of theirs goes.
+            const mine = [...this.inbox.values()].filter((entry) => entry.decoded.actor === decoded.actor)
+            if (mine.length >= (this.options.maxHeldPerActor ?? 200)) {
+                const oldest = mine[0].decoded
+                this.inbox.delete(oldest.hash)
+                this.rejected.push({ hash: oldest.hash, author: oldest.author ?? null, reason: 'dropped: too many changes held from one writer' })
+            }
             if (this.inbox.size >= this.maxHeld) {
                 const [oldest, entry] = this.inbox.entries().next().value!
                 this.inbox.delete(oldest)
@@ -541,18 +748,40 @@ export class LiveSession {
                 }
                 const signature = entry.change.signature
                 const started = performance.now()
-                const valid = signature ? await this.verify(author, unhex(hash), signature, decoded) : false
+                let verdict: Verdict = false
+                try {
+                    verdict = signature ? await this.verify(author, unhex(hash), signature, decoded) : false
+                } catch (error) {
+                    console.error('liveSession: verify', error)
+                }
                 this.timings.verify = performance.now() - started
-                if (!valid) {
-                    this.refuse(hash, author, signature ? 'signature does not verify' : 'unsigned')
+                if (verdict === 'wait') continue
+                if (!verdict) {
+                    this.refuse(hash, author, signature ? 'not verified: its signature, or its author\'s rights' : 'unsigned')
                     continue
                 }
                 if (!this.actors.has(decoded.actor)) this.actors.set(decoded.actor, author)
+                if (verdict === 'suggestion') {
+                    // Beside the document, not in it; forwarded, so whoever
+                    // may accept it sees it.
+                    this.inbox.delete(hash)
+                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: false, decoded })
+                    this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
+                    this.options.onChange?.(entry.change, 'suggestion')
+                    this.changed()
+                    moved = true
+                    continue
+                }
                 entry.verified = true
                 moved = true
             }
             for (const [hash, entry] of [...this.inbox]) {
-                if (!entry.verified || A.getMissingDeps(this.doc, entry.decoded.deps).length > 0) continue
+                if (!entry.verified) continue
+                // A change applied that depends on a held suggestion accepts
+                // it: the suggestion (and what it builds on) goes in first.
+                const missing = A.getMissingDeps(this.doc, entry.decoded.deps)
+                if (missing.length > 0 && missing.every((dep) => this.held.has(dep))) for (const dep of missing) this.applyHeld(dep)
+                if (A.getMissingDeps(this.doc, entry.decoded.deps).length > 0) continue
                 this.inbox.delete(hash)
                 if (this.apply(entry.change, entry.decoded)) this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
                 moved = true
@@ -560,6 +789,87 @@ export class LiveSession {
         }
         this.showIfLoaded()
         this.askForMissing()
+        this.changed()
+    }
+
+    /** A held suggestion into the document, its own held dependencies first. */
+    private applyHeld(hash: string): void {
+        const suggestion = this.held.get(hash)
+        if (!suggestion) return
+        for (const dep of A.getMissingDeps(this.doc, suggestion.decoded.deps)) if (this.held.has(dep)) this.applyHeld(dep)
+        this.held.delete(hash)
+        this.apply(suggestion.change, suggestion.decoded)
+    }
+
+    // --------------------------------------------------------------------------
+    // Suggestions
+    // --------------------------------------------------------------------------
+
+    /** The commenters' changes held beside the document, oldest first. */
+    suggestions(): Suggestion[] {
+        return [...this.held.values()].map(({ decoded: _decoded, ...rest }) => rest)
+    }
+
+    /**
+     * What a suggestion would do to the note: the note's text as it would
+     * be, read from a fork of the document with the suggestion applied
+     * (and what it builds on), for showing it as a workspace.
+     */
+    suggested(hash: string): PMNode | null {
+        const suggestion = this.held.get(hash)
+        if (!suggestion || !this.adapter || !this.schema) return null
+        const chain: Uint8Array[] = []
+        const take = (h: string) => {
+            const held = this.held.get(h)
+            if (!held) return
+            for (const dep of held.decoded.deps) take(dep)
+            if (!chain.includes(held.change.bytes)) chain.push(held.change.bytes)
+        }
+        take(hash)
+        try {
+            const [fork] = A.applyChanges(A.clone(this.doc), chain)
+            return fork.text ? fromSpans(this.adapter, A.spans(fork, PATH), this.schema) : null
+        } catch {
+            return null
+        }
+    }
+
+    /**
+     * Accept a suggestion: it goes into the document, then a change of this
+     * replica's depending on it (its heads) says so, so every replica that
+     * takes the acceptance takes the suggestion with it, and the suggester's
+     * characters stay the suggester's. Only a contributor's acceptance is
+     * taken by others (their `verify` judges it).
+     */
+    acceptSuggestion(hash: string): boolean {
+        if (!this.held.has(hash)) return false
+        if (this.ops.length > 0) this.flush()
+        this.applyHeld(hash)
+        const before = this.doc
+        const after = A.emptyChange(before, { message: this.options.message?.() ?? `accept:${hash}`, time: Math.floor(Date.now() / 1000) })
+        this.doc = after
+        const bytes = A.getLastLocalChange(after)!
+        const decoded = A.decodeChange(bytes)
+        this.changesByHash.set(decoded.hash, { author: this.options.signer.id, time: decoded.time })
+        void this.enqueue(async () => {
+            const signature = await this.options.signer.sign(unhex(decoded.hash))
+            this.signatures.set(decoded.hash, signature)
+            this.broadcast({ t: 'changes', changes: [{ bytes, signature }] }, null)
+            this.options.onChange?.({ bytes, signature }, 'local')
+        })
+        this.changed()
+        return true
+    }
+
+    /** Drop a suggestion here: kept (a later acceptance elsewhere still
+     *  brings it in), no longer offered as pending. */
+    rejectSuggestion(hash: string): boolean {
+        const suggestion = this.held.get(hash)
+        if (!suggestion) return false
+        suggestion.dropped = true
+        this.options.onDropped?.(hash)
+        this.changed()
+        return true
     }
 
     /** The dependencies held changes wait for, asked of whoever sent them. */
@@ -594,6 +904,7 @@ export class LiveSession {
         }
         this.doc = after
         this.signatures.set(hash, change.signature!)
+        this.options.onChange?.(change, 'remote')
         this.changesByHash.set(hash, { author: this.actors.get(decoded.actor) ?? decoded.author ?? null, time: decoded.time })
         const patches = A.diff(after, A.getHeads(before), A.getHeads(after))
         this.attribute(patches, hash)
@@ -729,7 +1040,11 @@ export class LiveSession {
 
     /** The changes with their signatures: what a sidecar keeps. */
     save(): SignedChange[] {
-        return A.getAllChanges(this.doc).map((bytes) => ({ bytes, signature: this.signatures.get(A.decodeChange(bytes).hash) ?? null }))
+        return [
+            ...A.getAllChanges(this.doc).map((bytes) => ({ bytes, signature: this.signatures.get(A.decodeChange(bytes).hash) ?? null })),
+            // The suggestions held beside it: kept with the sidecar too.
+            ...[...this.held.values()].map((suggestion) => suggestion.change),
+        ]
     }
 
     /** The document as Automerge holds it, read afresh (the whole text: not for every keystroke). */
@@ -748,6 +1063,7 @@ export class LiveSession {
     }
 
     destroy(): void {
+        clearInterval(this.beat)
         this.detach()
         for (const port of [...this.ports.keys()]) this.disconnect(port)
     }

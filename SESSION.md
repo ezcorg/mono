@@ -101,6 +101,22 @@ Incidental findings, deferred (see AGENTS.md).
   `rich-embeds` case or two under the same load); a second run is green.
   `@xterm/xterm` and `@xterm/addon-fit` are now in `optimizeDeps.include`.
 
+- Live mode (A5): the vault's auth log has a root per holder (a joiner's
+  self-issued grant names `prev: null`), so "the auth head a change names"
+  is not on the author's own chain and cannot be walked to judge it. The
+  editor judges by "the verifier has the head and the author's grant", then
+  by grant times; a joiner's grant naming the head it joined at would make
+  the log one chain and the judgement causal.
+- `replicate` keeps a session per accepted connection until its `done`
+  resolves, which needs a `close` event a `MessagePort` does not send in
+  Chromium: `joinShare`'s metadata connection stays among the sharer's
+  sessions. The status line counts remotes instead.
+- A joiner's live session waits for a peer whose session is live; a share
+  whose sharer is not live leaves joiners read-only ("waiting for a peer").
+- Suggestions are shown as one range (findDiffStart/End against the
+  suggested fork): a suggestion touching two places shows as one span over
+  both.
+
 ## codeblock
 
 - The light syntax palette lives in codeblock's VS Code theme

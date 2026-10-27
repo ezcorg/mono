@@ -269,14 +269,19 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // save never lands before an earlier one), announced when it lands,
         // and awaitable as a whole by `flushPendingSave`.
         let writing: Promise<void> = Promise.resolve()
+        // Live mode's say over writes (live/live.ts), taken now: a save that
+        // lands as the editor is destroyed finds the editor's storage gone.
+        const liveMode = (editor.storage as unknown as Record<string, { canSave?: () => boolean; unsavable?: () => string | null } | undefined>).liveSession
         const save = (fs: VfsInterface, path: string, content: string) =>
             (writing = writing.then(async () => {
                 // A live note holding a newer schema's content (a peer's block
                 // or mark this editor does not know) would lose it as
                 // Markdown: not written (live/sync-plugin.ts, `canSave`).
-                const live = (editor.storage as unknown as Record<string, { canSave?: () => boolean } | undefined>).liveSession
-                if (path === storage.options.filepath && live?.canSave && !live.canSave()) {
-                    console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
+                if (liveMode?.canSave && !liveMode.canSave()) {
+                    // Another replica writes a live note, and a reader or a
+                    // commenter writes none: nothing to say. Content of a
+                    // newer schema would be lost: that is said.
+                    if (liveMode.unsavable?.() === 'schema') console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
                     return
                 }
                 const versions = storage.options.versions
@@ -298,6 +303,9 @@ export const FileSystem = Extension.create<FileSystemOptions>({
          *  The edits are in the conflict copy (the latest of them, if typing
          *  went on) and the note takes the file as it now is. */
         const conflicted = async (fs: VfsInterface, path: string, saved: string, copy: string) => {
+            // An editor gone meanwhile (a save landing after it was closed)
+            // has no note to show the conflict in; the copy is the log's.
+            if (editor.isDestroyed) return
             const open = storage.options.filepath === path && !storage.codeView
             let latest = open ? getMarkdown(editor) : saved
             if (latest !== saved) await fs.writeFile(copy, latest).catch((e) => console.error(e))
@@ -541,6 +549,9 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             (writing = writing.then(async () => {
                 const { fs, filepath } = storage.options
                 if (!fs || !filepath || storage.codeView || storage.dirty || storage.saveTimeout !== null) return
+                // A live note's text comes from the CRDT (live/live.ts): the
+                // file one replica writes back is not taken back in as an edit.
+                if ((editor.storage as unknown as Record<string, { live?: boolean } | undefined>).liveSession?.live) return
                 const ticket = latestLoad
                 const note = await readNote(fs, filepath).catch(() => null)
                 // Moved on, or edited, meanwhile: the newer state stands.

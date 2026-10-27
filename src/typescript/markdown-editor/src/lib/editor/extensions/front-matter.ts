@@ -407,7 +407,7 @@ function bodyStart(state: EditorState): Selection {
 }
 
 /** Give the document an `id:` if its front matter has none (or has none at all). */
-function ensureId(editor: Editor, type: PMNode['type'], assignId: () => string) {
+export function ensureId(editor: Editor, type: PMNode['type'], assignId: () => string) {
     const { state } = editor
     const first = state.doc.firstChild
     const tr = state.tr

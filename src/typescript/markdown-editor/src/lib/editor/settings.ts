@@ -59,6 +59,13 @@ export const EditorSettingsSchema = z.object({
             hover: z.boolean().default(true).describe('Show a link’s card floating by it when the pointer rests on it.'),
         })
         .meta({ title: 'Link previews' }),
+    // Read only where the host gave `live` or `share` (live/live.ts).
+    live: z
+        .object({
+            showAuthors: z.boolean().default(false).describe('In a note edited live, tint each writer’s text in a colour of their own (and name them on hover).'),
+            presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
+        })
+        .meta({ title: 'Live editing' }),
 })
 
 export type EditorSettings = z.infer<typeof EditorSettingsSchema>
@@ -118,6 +125,8 @@ export type SettingPath =
     | 'frontMatter.quiet'
     | 'linkPreviews.cards'
     | 'linkPreviews.hover'
+    | 'live.showAuthors'
+    | 'live.presence'
 
 type At<P extends string> = P extends `${infer H}.${infer R}` ? (H extends keyof EditorSettings ? At2<EditorSettings[H], R> : never) : never
 type At2<O, R extends string> = R extends keyof O ? O[R] : never
@@ -224,7 +233,8 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
         // The `Comments` group only while the comments work is on, `Link
         // previews` only when the host fetches them.
         const hasPreviews = this.editor.extensionManager.extensions.some((e) => e.name === 'linkPreviews')
-        storage.schema = schemaWithout([...(commentsEnabled() ? [] : ['comments']), ...(hasPreviews ? [] : ['linkPreviews'])])
+        const hasLive = this.editor.extensionManager.extensions.some((e) => e.name === 'liveSession')
+        storage.schema = schemaWithout([...(commentsEnabled() ? [] : ['comments']), ...(hasPreviews ? [] : ['linkPreviews']), ...(hasLive ? [] : ['live'])])
         const fs = options.fs ?? (persistenceOf(this.editor)?.options.fs as ConfigFiles | undefined)
         const notify = () => (storage as SettingsStorage & { notify(): void }).notify()
         storage.ready = (async () => {

@@ -305,7 +305,7 @@ describe('A change without a valid signature', () => {
 
         await until([a.session, b.session, c.session], () => markdown(c.editor).includes('Real.') && b.session.rejected.length === 3)
         expect(b.session.rejected.map((r) => r.hash).sort()).toEqual([wrongKey.hash, impersonated.hash, unsigned.hash].sort())
-        expect(b.session.rejected.map((r) => r.reason).sort()).toEqual(['signature does not verify', 'signature does not verify', 'unsigned'])
+        expect(b.session.rejected.map((r) => r.reason).sort()).toEqual(['not verified: its signature, or its author\'s rights', 'not verified: its signature, or its author\'s rights', 'unsigned'])
         for (const session of [b, c]) {
             expect(markdown(session.editor)).toBe('A note to forge. Real.')
             expect(session.session.save().map((change) => A.decodeChange(change.bytes).hash)).not.toContain(wrongKey.hash)

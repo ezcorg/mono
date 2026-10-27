@@ -388,6 +388,54 @@ in memory otherwise (`linkPreview.cacheFile` names another file, or
 
 They are on otherwise.
 
+## Sharing
+
+Given `share` (`{ vault, store, device, transport?, keys?, status?, open? }`:
+the note's vault, whose log signs as `device`; where a share is kept,
+`store(id)`; this device's key from `@joinezco/vault`'s `deviceKey`; the
+transport peers are reached by, whose identity is that key), the palette
+offers **Share this note…**: a small dialog, keyboard first (↑/↓ choose,
+Tab goes from one group to the next, Enter makes the share, Esc closes):
+what to share (this note, with the notes it links to, the whole vault) and
+who may do what with the link (read, comment and suggest, edit). Enter
+makes the share through the vault's `createShare` (the note, what it
+embeds, its comments; the vault follows it), shows the link selected for
+copying (this device the peer, `open=` the note), and starts replicating
+it. **Open share link…** (or `editor.storage.share.open(link)`) joins a
+share from its link into `store(id)` and opens its note there.
+
+While a share is open, one quiet line under the note says how it is
+synced: "waiting for a peer", "synced with 2 peers · 12 s ago" (and, live,
+what it is verified to). Nothing shows otherwise (`status: true` shows it
+always). Comments are written as the device key's start when the host
+names no author.
+
+## Live mode
+
+**Edit live** (in the palette, with `share` or `live`) edits the note with
+the share's other holders at the same time: the note becomes an Automerge
+document (`live/sync-plugin.ts`), every pause in typing one change, signed
+by this device and judged by every other replica against the share's auth
+log: once it has both the auth head and the grant the change names, by the
+best role it has seen granted the author (expiry by its own clock). A
+contributor's change is applied;
+a commenter's is held as a suggestion, shown in the note as a proposed
+insertion (tinted) or deletion (struck) with Accept and Reject for a
+contributor (↓ from the end of its paragraph reaches them), and pending to
+its author; a change by a key with no grant is refused and never
+forwarded, and the status line says "provenance broken". Each peer's caret
+shows with its name (`live.presence`). **Show who wrote what** tints each
+writer's text in a colour of their own (`live.showAuthors`), and names them
+and when on hover. The history is kept beside the note (`.vault/live/<id>/`
+in the share's store), so **Stop editing live** and Edit live again go on
+from it; an edit made to the file meanwhile comes in on re-entry as a
+change of the importing device. One replica writes the file (among the
+contributors heard from in the last 30 s: the sharer if it is one, else the
+lowest device key), so the file stays the note's render and no replica's
+write comes back as an edit. A read link's holder sees the live note and
+cannot type in it ("read only"). A fence named by a file reads and writes no
+file while live: the document is the source of truth.
+
 ## Keys
 
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by

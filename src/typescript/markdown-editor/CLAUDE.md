@@ -383,3 +383,22 @@ demo. So, for any change that shows:
   makes (the in-memory files are localStorage's, wiped only after the
   test): unset a choice (`config.unset(path, scope)`)
   rather than setting it back to the default, which leaves it `chosen`.
+- Live mode (`live/`): a `MessagePort`'s `close` is not delivered in
+  Chromium, so a session leaving says so (`{ t: 'bye' }` on the live
+  channel) and a share's peers are counted by distinct `remote`, not by
+  sync sessions (a joiner's metadata connection lingers among them).
+- Automerge's `author` must be hex; a vault device key is base64url
+  (`authorOf`/`keyOf` in `live/live.ts` convert). A change's message is
+  `auth:<head> grant:<id>`: the verifier waits until it has both records,
+  since the share's sync (which carries grants) lags the live channel.
+- `liveSession.cursorAt` returns null while typing waits for its pause
+  (the CRDT is behind the note then); presence sends again on the session's
+  update. Never flush from a selection handler: it would make one change
+  per keystroke.
+- `editor.view` throws before Tiptap's mount and after destruction: code
+  run from a timer, a frame or a sync callback reads it through `viewOf`
+  (`live/share.ts`).
+- Live mode's `AutomergeSchema` must be in the schema from the start (it
+  adds attrs and nodes), so `share`/`live` add it at creation; "Edit live"
+  only registers the session's plugin and redraws the code blocks
+  (their views read `liveSession.live` when made).

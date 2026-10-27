@@ -1,0 +1,40 @@
+import type { Editor } from '@tiptap/core'
+import type { SlashCommand } from '../extensions/slash-commands'
+import { settingsOf } from '../settings'
+import { liveOf } from './live'
+import { openShareDialog, openShareLinkDialog } from './share-dialog'
+
+/**
+ * The palette's sharing and live-mode commands (the toolbar's editor
+ * commands, ⇧⌘P), offered when the host gave `share` or `live`. They are
+ * the palette's only: none is in the slash menu, as none writes into the
+ * note.
+ */
+export function liveCommands(given: { share: boolean; live: boolean }): SlashCommand[] {
+    const commands: SlashCommand[] = []
+    if (given.share) {
+        commands.push(
+            { title: 'Share this note…', description: 'Make a link to this note: what to share, who may read, comment or edit', command: ({ editor }) => openShareDialog(editor as Editor) },
+            { title: 'Open share link…', description: 'Join a shared note from its link', command: ({ editor }) => openShareLinkDialog(editor as Editor) },
+        )
+    }
+    if (given.live) {
+        commands.push(
+            {
+                title: 'Edit live',
+                description: 'Edit this note with others at the same time, every change signed',
+                command: ({ editor }) => void liveOf(editor as Editor)?.start().catch((error) => console.warn('Edit live:', error)),
+            },
+            { title: 'Stop editing live', description: 'Leave live editing; the history is kept', command: ({ editor }) => void liveOf(editor as Editor)?.stop() },
+            {
+                title: 'Show who wrote what',
+                description: 'Tint each writer’s text in a live note (or stop)',
+                command: ({ editor }) => {
+                    const settings = settingsOf(editor as Editor)
+                    if (settings) void settings.set('live.showAuthors', !settings.get('live.showAuthors'))
+                },
+            },
+        )
+    }
+    return commands
+}

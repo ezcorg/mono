@@ -53,6 +53,11 @@ import { fileOperations, normalizePath, type FileOperations, type FileSearch, ty
 import { Vault, type CommentIndex, type LinkIndex, type LinkResolution, type LinkResolver, type Reactions } from '@joinezco/vault';
 import type { Inference } from './inference';
 import { defaultSlashCommands } from './commands';
+import { ShareFeature, type ShareHostOptions } from './live/share';
+import { Live, shortKey, type LiveHostOptions } from './live/live';
+import { SyncStatus } from './live/status';
+import { AutomergeSchema } from './live/automerge-adapter';
+import { liveCommands } from './live/commands';
 
 // Override native caret blink speed on browsers that support caret-animation (Firefox 130+/Zen)
 let caretBlinkInjected = false;
@@ -211,6 +216,29 @@ export type MarkdownSetupOptions = {
     /** The notice over the note when a save was refused for a conflict
      *  (default on). `false` for an editor that only shows a document. */
     conflictNotice?: boolean;
+    /**
+     * Sharing (RFC §3.1): the palette's "Share this note…" (what, who may
+     * do what, Enter for the link) and "Open share link…" (or
+     * `editor.storage.share.open(link)`), and the sync status line while a
+     * share is open. `vault` is the note's vault (its log signing as
+     * `device`), `store(id)` keeps a share (a store of its own), `device`
+     * is this device's key (the transport's identity), `transport` reaches
+     * the peers (nothing replicates without one), `keys` keeps the admin
+     * secret (the vault's `fileKeyStore` by default), `status: true` shows
+     * the status line always, `open(share, path)` opens a joined share's
+     * note elsewhere. The comments' author defaults to the device key's
+     * start. See `live/share.ts`.
+     */
+    share?: ShareHostOptions;
+    /**
+     * Live mode (RFC §3.2): the palette's "Edit live" and "Stop editing
+     * live", the note as an Automerge document synced with the share's
+     * peers, every change signed and judged by the share's auth log, who
+     * wrote what as a tint ("Show who wrote what", `live.showAuthors`).
+     * `signer` and `verify` default from `share`; `true` takes every
+     * default. Implied by `share`. See `live/live.ts`.
+     */
+    live?: LiveHostOptions | true;
 }
 
 export interface EmbedsOptions {
@@ -380,6 +408,12 @@ function keepingOpenNote(files: FileOperations | undefined, open: () => FileSyst
  * `MarkdownBlockPaste` must precede `Markdown`); preserve it when customizing.
  */
 export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[] {
+    // A device's key, given for sharing, is who comments are written as
+    // when the host names nobody.
+    if (options.share?.device && options.comments !== false && !options.comments?.author) {
+        options = { ...options, comments: { ...options.comments, author: shortKey(options.share.device.id) } };
+    }
+    const liveHost: LiveHostOptions | null = options.live === true ? {} : options.live ?? (options.share ? {} : null);
     const { toolbar, blockActions, sidebar } = options;
     let persistence: FileSystemStorage | undefined;
     const given = vaultServices(options);
@@ -524,7 +558,11 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 fs: toolbar?.fs ?? services.fs,
                 search: toolbar?.search ?? services.search,
                 files: toolbar?.files ?? services.files,
-                commands: toolbar?.commands ?? (options.slashCommands !== false ? commands : []),
+                commands: [
+                    ...(toolbar?.commands ?? (options.slashCommands !== false ? commands : [])),
+                    // The palette's own: sharing and live mode, when the host asked.
+                    ...liveCommands({ share: !!options.share, live: !!liveHost }),
+                ],
                 filepath: toolbar?.filepath ?? options.fs?.filepath,
                 mount: toolbar?.mount,
                 className: toolbar?.className,
@@ -535,6 +573,9 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             ? [BlockActions.configure({ mount: blockActions?.mount }), Folding]
             : []),
         ...(options.selectionMenu !== false ? [SelectionMenu] : []),
+        // Sharing and live mode (live/), when the host gave them.
+        ...(options.share ? [ShareFeature.configure({ host: options.share })] : []),
+        ...(liveHost ? [AutomergeSchema, Live.configure({ host: liveHost }), SyncStatus] : []),
         ...(options.linkMenu !== false ? [LinkMenu] : []),
         // Link previews, only when the host fetches them.
         ...(options.linkPreview
@@ -788,3 +829,9 @@ export type { BlockActionsOptions, BlockActionsMount } from './extensions/block-
 export { defaultSlashCommands } from './commands';
 export { slugify, computeHeadingSlugs } from './extensions/slug-utils';
 export type { HeadingSlug } from './extensions/slug-utils';
+
+// Sharing and live mode (live/).
+export { ShareFeature, shareOf, type ShareHostOptions, type ShareState, type ShareStorage } from './live/share';
+export { Live, liveOf, liveSigner, shareVerify, liveChannel, hueOf, type LiveHostOptions, type LiveStorage } from './live/live';
+export { SyncStatus, statusText } from './live/status';
+export { openShareDialog, openShareLinkDialog } from './live/share-dialog';
