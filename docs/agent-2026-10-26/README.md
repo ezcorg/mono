@@ -19,6 +19,7 @@ this directory; screenshots are under `shots/`.
 | 115d647 | Storage: the transport interface, `MessageChannel`/memory adapters, `framedPort`, log replication, tombstones/moves/graph-pure tie-break, signed-version verification. Vault: share keys and tiers, `createShare`/`joinShare`/`shareLink`, grants, grant-gated serving, follow and import | A2/A3 | storage `sync.test.ts`, vault `share.test.ts` | landed, gates green (storage 151, vault 111, editor 622); two review rounds |
 | b94a501 | Live mode's CRDT: the corpus and bake-off (Automerge chosen), the schema adapter, a sync plugin of our own (0.55–0.96 ms/keystroke), signed changes per pause, have/need sync, authorship index | A1 + A5-prelude | `live/sync-plugin.test.ts` (68); `BAKEOFF_MEASURE=1` for the other bindings | landed, gates green (740 editor + 10 expected fails) |
 | 404698a | `src/rust/iroh-web` + `@joinezco/iroh-web`: iroh built for the browser (relay-only, nothing published, channels as ALPN suffixes, a worker-owned endpoint with a credit window), `irohTransport()` in storage's shape; `framedPort`'s length bug | A4 | `src/typescript/iroh-web`: `pnpm run test:run` with the proxy variables unset (skips without a relay) | landed; gates green (cargo fmt/clippy both targets/test 7, package build+typecheck, 8 browser tests through n0's relay) |
+| a4cf68e | The editor's sharing and live mode: "Share this note…", "Open share link…", the status line, "Edit live" with the sidecar and one writer, changes judged against the share's grants, suggestions with Accept/Reject, "Show who wrote what", presence | A5 | `live/live.test.ts` (17, through the editor's options); shots `a5-*` | landed, gates green (758 editor + 10 expected fails); memory transport only; causal position not yet (noted) |
 | 24acc80 | Code block windows and tabs at any depth (list items, quotes, callouts); stand-ins numbered over nested fences; focus follows a tab press | mission 1; two bugs found on the way | demo: a fence inside a list item; two adjacent ones there | landed, gates green |
 
 ## Baseline (main at e32d76e, 2026-10-27, 12 vCPU / 32 GiB, NixOS VM)
@@ -63,7 +64,7 @@ Not mine, found at the baseline:
 | Stream | Note | Built by | Reviewed by | Status |
 |---|---|---|---|---|
 | 1. Code tabs nested in lists | [code-tabs-nested.md](code-tabs-nested.md) | lead | (none: the loop's proof) | landed (24acc80) |
-| A. Peer-to-peer | [a-bakeoff.md](a-bakeoff.md) (A1 + the sync plugin), [a-sync.md](a-sync.md) (A2/A3), [a4-iroh-web.md](a4-iroh-web.md) (A4) | Opus ×3 | Opus (fresh) each | A2/A3 landed (115d647); A1's bake-off decided; the sync plugin in its fix round; A4 building; A5 (editor live UI) next |
+| A. Peer-to-peer | [a-bakeoff.md](a-bakeoff.md) (A1 + the sync plugin), [a-sync.md](a-sync.md) (A2/A3), [a4-iroh-web.md](a4-iroh-web.md) (A4) | Opus ×3 | Opus (fresh) each | A2/A3 landed (115d647); A1 and the sync plugin landed (b94a501); A4 landed (404698a); A5 landed (a4cf68e); A6 (the demo's two contexts, eznote) in progress |
 | B. Front matter | [b-front-matter.md](b-front-matter.md) | Opus (B2's author) | Opus (B1's author) | landed (582b0a5) |
 | C. Terminal in eznote | [c-terminal.md](c-terminal.md) | Opus | Opus (fresh) | landed (7b7bd4f) |
 | D. Rich embeds | [d-embeds.md](d-embeds.md) | Opus | Opus (fresh) | landed (afe1e9c) |
