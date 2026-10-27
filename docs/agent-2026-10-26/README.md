@@ -62,7 +62,26 @@ Not mine, found at the baseline:
 
 ## Critiques and what changed because of them
 
-(per stream, as they land)
+### B. Front matter: two proposals, two critiques, one decision
+
+Two Opus subagents each built a throwaway prototype and shot it
+([b-proposal-1.md](b-proposal-1.md): a properties table with typed
+values over the YAML, a source view on ⌘/, "6 properties" at rest;
+[b-proposal-2.md](b-proposal-2.md): the YAML as the node's own text
+block in the note's face, no node view at all, one muted line of the
+values at rest). Each then critiqued the other. They converged: B2's
+mechanics (one text block, no second editor, byte-for-byte for free,
+the values line at rest) with B1's typed touches (links drawn as their
+name, auto-quoting a `[[link]]`, a real YAML check) and B1's point that
+indentation-sensitive YAML cannot be judged in a serif. B1's critic
+rejected the always-visible hint line, the tinted rows and "N
+properties"; B2's critic rejected YAML in a proportional face as the
+only editor and the values line as more than "nothing shown until
+wanted". The lead's decision: B2's design, the open YAML in a
+monospace face at the chrome size, the values line at rest behind
+`frontMatter.summary` (`properties` by default, `count` and `none`
+offered; the default is a question for the maintainer), no table, no
+source view. B2's author builds it; B1's author reviews the diff.
 
 ## Unfinished or known broken
 
@@ -74,7 +93,9 @@ Not mine, found at the baseline:
 
 ## Questions for the maintainer
 
-(none yet)
+- Front matter at rest: the values on one muted line above the title
+  (chosen), a count, or nothing at all? `frontMatter.summary` offers all
+  three; the default is the question.
 
 ## Gates not run here
 
