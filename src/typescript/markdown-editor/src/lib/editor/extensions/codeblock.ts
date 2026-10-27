@@ -208,10 +208,15 @@ function shadowPath(doc: PMNode, pos: number, node: PMNode, note: string | null 
     if (node.attrs.file || !note) return null;
     const ext = SHADOW_EXT[String(node.attrs.language ?? '').toLowerCase()];
     if (!ext) return null;
+    // Numbered over every fence of the note in document order, nested ones
+    // (in a list item, a quote) included: two fences of one language that
+    // shared a number shared a file, and one's text overwrote the other's.
     let n = 0;
-    doc.forEach((child, offset) => {
-        if (offset > pos || child.type !== node.type || child.attrs.file) return;
-        if (SHADOW_EXT[String(child.attrs.language ?? '').toLowerCase()] === ext) n++;
+    doc.descendants((child, at) => {
+        if (at > pos) return false;
+        if (child.type !== node.type) return true;
+        if (!child.attrs.file && SHADOW_EXT[String(child.attrs.language ?? '').toLowerCase()] === ext) n++;
+        return false;
     });
     const stem = basename(note).replace(/\.[^.]*$/, '');
     return joinPath(dirname(note), `.${stem}.${n}.${ext}`);
@@ -467,6 +472,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
 
             const forwardUpdate = (cmView: EditorView, update: ViewUpdate) => {
                 if (updating) return
+                // A block hidden behind another tab (code-tabs.ts) never
+                // moves the note's caret: it may still hold the focus just
+                // after the tab was chosen, and its selection, forwarded
+                // (with the tabs refresh, or a focus change batched into it),
+                // would read as the caret leaving the group.
+                if (hiddenDrawn && !update.docChanged) return
                 // Allow forwarding updates even when not focused during initial file loading
                 // This ensures that asynchronously loaded file content gets propagated to ProseMirror
                 const pos = getPos()
@@ -719,6 +730,11 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
 
             cm = new EditorView({ state: initialState });
             const dom = cm.dom;
+            // A fence of the note, at any depth, which the window chrome
+            // (styles.ts) keys off: the front matter's editor and the
+            // code host are CodeMirror too and are not windows. CodeMirror
+            // rewrites the element's class, never this attribute.
+            dom.setAttribute('data-fence', '');
 
             // Reassign z-indexes for all codeblocks whenever a new one is created
             // This ensures proper stacking order based on DOM position
@@ -800,6 +816,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const wasCreatedEmpty = !node.textContent && !node.attrs.file && !adopting;
             // The group's tabs as last drawn (the decoration's `tabs`, code-tabs.ts).
             let tabsDrawn: string | undefined;
+            // Whether the block is a group's hidden one, from the decoration
+            // (the attribute reaches the element only after `update`).
+            let hiddenDrawn = false;
             let ready = false;
 
             // Use the editor's filesystem if available (so codeblocks can resolve
@@ -957,6 +976,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     if (updated.type != node.type) return false
                     // The group's tabs changed (code-tabs.ts): drawn again.
                     const tabs = (decorations as readonly { spec?: { tabs?: string } }[]).find((d) => d.spec?.tabs !== undefined)?.spec?.tabs;
+                    hiddenDrawn = (decorations as readonly { type?: { attrs?: Record<string, string> } }[]).some((d) => d.type?.attrs?.['data-tab-hidden'] === 'true');
                     if (tabs !== tabsDrawn) {
                         tabsDrawn = tabs;
                         if (ready && !destroyed) cm.dispatch({ effects: refreshTabsEffect.of(null) });

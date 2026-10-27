@@ -43,6 +43,23 @@ describe('An unnamed code fence', () => {
         expect(vault.paths().some((p) => p.includes('.plan.'))).toBe(false)
     })
 
+    it('numbers a fence inside a list item with the rest, so it never shares a stand-in with a fence at the top level', async () => {
+        const NESTED = ['# Code', '', '- An item', '', '  ```ts', '  const n = 1', '  ```', '', '```ts', 'const t = 2', '```', '', 'Between.'].join('\n')
+        const { editor, vault } = await openVault({ 'notes/plan.md': NESTED }, {
+            path: 'notes/plan.md',
+            autoSave: true,
+            codeblock: { standIns: true },
+            until: (editor) => editor.getText().includes('Between'),
+        })
+        await waitFor(async () => (await vault.fs.exists('notes/.plan.1.ts')) && (await vault.fs.exists('notes/.plan.2.ts')), 5000)
+        expect(await vault.fs.readFile('notes/.plan.1.ts')).toBe('const n = 1')
+        expect(await vault.fs.readFile('notes/.plan.2.ts')).toBe('const t = 2')
+        // Neither fence took the other's text (the first was both fences'
+        // stand-in once, and the second's text overwrote the first's).
+        await new Promise((r) => setTimeout(r, 300))
+        expect(getMarkdownContent(editor)).toBe(NESTED)
+    })
+
     it('writes nothing to the note when a stand-in is only read into its fence', async () => {
         const vault = await Vault.open(memoryVfs({ 'notes/plan.md': NOTE, 'src/lib.ts': 'export {}\n' }), { watch: false })
         const container = createTestContainer(`shadow-${created.length}`)

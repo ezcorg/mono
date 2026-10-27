@@ -1,7 +1,7 @@
 /**
  * Code tabs: fences standing next to each other in the note (nothing
- * between them, code-runs.ts) are one group, drawn as one window with a
- * tab per fence. One block of the group is the active one, shown with the
+ * between them, siblings in one parent: the note, a list item, a quote;
+ * code-runs.ts) are one group, drawn as one window with a tab per fence. One block of the group is the active one, shown with the
  * group's tabs in its toolbar (codeblock's `ToolbarHost.tabs`); the others
  * are hidden. A tab pressed shows its block; its × deletes the block, as
  * "Delete" in the block's menu does; "+" after the last adds an empty
@@ -21,6 +21,7 @@ import { Extension } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
+import { EditorView as CodeMirrorView } from '@codemirror/view'
 import { getFileIcon, type ToolbarTab } from '@joinezco/codeblock'
 import { CODE_BLOCK, codeRunAt, codeRuns, type CodeRun } from './code-runs'
 import { foldAt, foldingKey } from './folding'
@@ -51,7 +52,7 @@ export function activeBlockOf(state: EditorState, run: CodeRun): number {
     return run.blocks.find((b) => active.includes(b.pos))?.pos ?? run.blocks[0].pos
 }
 
-/** Whether the top-level block at `pos` is a group's hidden one. */
+/** Whether the code block at `pos` (at any depth) is a group's hidden one. */
 export function isHiddenCodeTab(state: EditorState, pos: number): boolean {
     const run = codeRunAt(state.doc, pos)
     return !!run && run.blocks.length > 1 && activeBlockOf(state, run) !== pos
@@ -76,23 +77,24 @@ export function codeTabsAt(state: EditorState, pos: number): ToolbarTab[] {
 }
 
 /** What `tr`'s block at the selection must not join: a code block right
- *  before it. An empty paragraph goes between, so a fence made by typing
- *  or by the slash command stands apart from a group above it (the group's
- *  "+" is the way in). */
+ *  before it, in the same parent (the note, a list item, a quote). An
+ *  empty paragraph goes between, so a fence made by typing or by the
+ *  slash command stands apart from a group above it (the group's "+" is
+ *  the way in). */
 export function keepApartFromCodeAbove(tr: Transaction): void {
     const $from = tr.selection.$from
-    if ($from.depth < 1) return
-    const index = $from.index(0)
-    if (index === 0 || $from.node(1).type.name !== CODE_BLOCK) return
-    if (tr.doc.child(index - 1).type.name !== CODE_BLOCK) return
-    tr.insert($from.before(1), tr.doc.type.schema.nodes.paragraph.create())
+    const depth = $from.depth
+    if (depth < 1 || $from.parent.type.name !== CODE_BLOCK) return
+    const index = $from.index(depth - 1)
+    if (index === 0 || $from.node(depth - 1).child(index - 1).type.name !== CODE_BLOCK) return
+    tr.insert($from.before(depth), tr.doc.type.schema.nodes.paragraph.create())
 }
 
-/** The top-level block the selection is in or on, if any. */
+/** The code block the selection is in or on, at any depth, if any. */
 function blockOfSelection(selection: Selection): number | null {
-    if (selection instanceof NodeSelection) return selection.from
+    if (selection instanceof NodeSelection) return selection.node.type.name === CODE_BLOCK ? selection.from : null
     const { $from } = selection
-    return $from.depth >= 1 ? $from.before(1) : null
+    return $from.depth >= 1 && $from.parent.type.name === CODE_BLOCK ? $from.before() : null
 }
 
 export const CodeTabs = Extension.create({
@@ -102,7 +104,7 @@ export const CodeTabs = Extension.create({
         return {
             activateCodeTab:
                 (pos, index) =>
-                ({ state, tr, dispatch }) => {
+                ({ state, tr, dispatch, view }) => {
                     const run = codeRunAt(state.doc, pos)
                     const block = run?.blocks[index]
                     if (!run || !block) return false
@@ -112,6 +114,18 @@ export const CodeTabs = Extension.create({
                         // chosen in one opens it.
                         const fold = foldAt(state, run.from)
                         if (fold) tr.setMeta(foldingKey, { remove: fold })
+                        // The caret in the group goes to the block shown (the
+                        // plugin below moves it), and so does the focus: left
+                        // in the block just hidden, typing would go there.
+                        // After the dispatch, once the block is drawn.
+                        const wasIn = blockOfSelection(state.selection)
+                        if (wasIn !== null && wasIn >= run.from && wasIn < run.to && wasIn !== block.pos) {
+                            requestAnimationFrame(() => {
+                                const dom = view.nodeDOM(block.pos)
+                                const cm = dom instanceof HTMLElement ? CodeMirrorView.findFromDOM(dom) : null
+                                if (cm && !cm.hasFocus) cm.focus()
+                            })
+                        }
                     }
                     return true
                 },
@@ -201,8 +215,12 @@ export const CodeTabs = Extension.create({
                     const was = oldState.selection.from
                     let selection: Selection = start
                     if (moved && wasIn === shown) {
-                        if (pos > shown) selection = run.to < newState.doc.content.size ? Selection.near(newState.doc.resolve(run.to), 1) : end
-                        else selection = run.from > 0 ? Selection.near(newState.doc.resolve(run.from), -1) : start
+                        // Past the group in that direction; where nothing
+                        // lies that way (the group ends a nested parent that
+                        // ends the note), the shown block's own edge. `near`
+                        // would turn back into the hidden block.
+                        if (pos > shown) selection = Selection.findFrom(newState.doc.resolve(run.to), 1, true) ?? end
+                        else selection = Selection.findFrom(newState.doc.resolve(run.from), -1, true) ?? start
                     } else if (moved && was >= run.to) selection = end
                     return newState.tr.setSelection(selection)
                 },

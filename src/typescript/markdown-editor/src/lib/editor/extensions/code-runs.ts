@@ -1,10 +1,15 @@
 /**
- * Runs of code blocks: fences standing next to each other at the top of
- * the note, nothing between them. A run is drawn as one window with a tab
- * per fence (code-tabs.ts), folds as one block (folding.ts), and is copied
- * or commented on whole (block-actions.ts). Shared here so folding need
- * not know about tabs. An empty paragraph (written as a non-breaking
- * space) between two fences keeps them apart.
+ * Runs of code blocks: fences standing next to each other, nothing between
+ * them, as siblings of one parent: at the top of the note, inside a list
+ * item, a quote, a callout or a table cell alike. A run is drawn as one
+ * window with a tab per fence (code-tabs.ts), folds as one block
+ * (folding.ts), and is copied or commented on whole (block-actions.ts).
+ * Shared here so folding need not know about tabs. An empty paragraph
+ * (written as a non-breaking space) between two fences keeps them apart.
+ *
+ * Runs are per parent: a fence in a list item and one right after the
+ * list are not siblings, so they are not one window, however the Markdown
+ * reads.
  */
 import type { Node as PMNode } from '@tiptap/pm/model'
 
@@ -17,23 +22,34 @@ export interface CodeRun {
     blocks: { pos: number; node: PMNode }[]
 }
 
-/** The runs of `doc`, in order; a lone fence is a run of one. */
+/** The runs of `doc`, in document order, at any depth; a lone fence is a
+ *  run of one. */
 export function codeRuns(doc: PMNode): CodeRun[] {
     const runs: CodeRun[] = []
-    let run: CodeRun | null = null
-    doc.forEach((node, offset) => {
-        if (node.type.name !== CODE_BLOCK) {
-            run = null
-            return
-        }
-        if (!run) runs.push((run = { from: offset, to: offset + node.nodeSize, blocks: [] }))
-        run.blocks.push({ pos: offset, node })
-        run.to = offset + node.nodeSize
-    })
+    // `base` is the position of `parent`'s first child: 0 for the
+    // document, the parent's own position plus one for any other node.
+    const walk = (parent: PMNode, base: number) => {
+        let run: CodeRun | null = null
+        parent.forEach((node, offset) => {
+            const pos = base + offset
+            if (node.type.name !== CODE_BLOCK) {
+                run = null
+                // A fence holds only text; anything else with block
+                // children may hold fences of its own.
+                if (node.isBlock && !node.isTextblock && node.childCount) walk(node, pos + 1)
+                return
+            }
+            if (!run) runs.push((run = { from: pos, to: pos + node.nodeSize, blocks: [] }))
+            run.blocks.push({ pos, node })
+            run.to = pos + node.nodeSize
+        })
+    }
+    walk(doc, 0)
     return runs
 }
 
-/** The run holding the top-level block at `pos`, if that is a code block. */
+/** The run holding the block at `pos`, if that is a code block. (Runs never
+ *  nest: a code block has no blocks inside it.) */
 export function codeRunAt(doc: PMNode, pos: number): CodeRun | null {
     return codeRuns(doc).find((run) => pos >= run.from && pos < run.to) ?? null
 }

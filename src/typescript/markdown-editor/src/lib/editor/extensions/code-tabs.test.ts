@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import { EditorView } from '@codemirror/view'
+import { NodeSelection } from '@tiptap/pm/state'
 import { getFileIcon } from '@joinezco/codeblock'
-import { foldRangeFor } from './folding'
+import { foldRangeFor, foldsOf } from './folding'
 import { codeRuns } from './code-runs'
 import type { MarkdownEditor } from '../index'
 import { getMarkdownContent, posOf, trackEditors, waitFor } from '../../../test/utils'
@@ -61,10 +62,17 @@ describe('Code tabs', () => {
         await waitFor(() => EditorView.findFromDOM(blocks(container)[0])!.hasFocus, 2000)
         expect(shown(container)).toEqual([blocks(container)[0]])
         // A tab chosen while the caret is in the group: the caret goes to the block shown.
+        // (The note's selection follows the code editor's focus a tick later.)
+        await waitFor(() => editor.state.selection.$from.parent.type.name === 'ezcodeBlock', 2000)
         ;(shown(container)[0].querySelector('.cm-toolbar-tabs-after .cm-toolbar-tab') as HTMLElement).click()
         await waitFor(() => shown(container)[0] === blocks(container)[1], 2000)
         const $from = editor.state.selection.$from
         expect($from.depth >= 1 ? $from.node(1).attrs.language : null).toBe('css')
+        // And the focus with it: typing goes into the block shown, not the hidden one.
+        await waitFor(() => EditorView.findFromDOM(blocks(container)[1])!.hasFocus, 2000)
+        await userEvent.keyboard('x')
+        await waitFor(() => blocks(container)[1].querySelector('.cm-content')!.textContent!.startsWith('x'), 2000)
+        expect(blocks(container)[0].querySelector('.cm-content')!.textContent).toBe('const a = 1')
     })
 
     it('adds a block to the group from "+", shown, its field open; × deletes a block, the tab beside it shown', async () => {
@@ -193,5 +201,200 @@ describe('Code tabs', () => {
         await waitFor(() => blocks(container).length === 4, 3000)
         expect(codeRuns(editor.state.doc).map((r) => r.blocks.length)).toEqual([3, 1])
         expect(kinds(editor).slice(2, 7)).toEqual(['ezcodeBlock', 'ezcodeBlock', 'ezcodeBlock', 'paragraph', 'ezcodeBlock'])
+    })
+})
+
+/**
+ * Runs are per parent (code-runs.ts): a fence inside a list item (a quote,
+ * a callout) is drawn as the window too, and adjacent fences there are one
+ * window with tabs, with the same caret rules, fold, "+" and ×; a fence
+ * typed or asked for right after a nested group is kept apart by the same
+ * empty paragraph.
+ */
+const NESTED = [
+    '# Nested',
+    '',
+    '1. One fence:',
+    '',
+    '   ```sh',
+    '   pnpm install',
+    '   ```',
+    '',
+    '2. Two fences:',
+    '',
+    '   ```ts',
+    '   export const b = 2',
+    '   ```',
+    '',
+    '   ```css',
+    '   .card { display: flex; }',
+    '   ```',
+    '',
+    '   Tail.',
+    '',
+    '3. Then a paragraph.',
+    '',
+    'After.',
+].join('\n')
+
+const fences = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.ezco-mde-body .cm-editor[data-fence]')]
+const shownFences = (c: HTMLElement) => fences(c).filter((b) => b.getAttribute('data-tab-hidden') !== 'true')
+/** The children of the `n`th list item of the first list, by kind. */
+const itemKinds = (editor: MarkdownEditor, n: number) => {
+    const list = editor.state.doc.content.content.find((node) => node.type.name === 'orderedList')!
+    return list.child(n).content.content.map((node) => node.type.name)
+}
+
+async function openNested(content = NESTED) {
+    const made = make({ content, size: { width: 900, height: 700, scroll: true } })
+    await waitFor(() => fences(made.container).length === 3 && fences(made.container).every((b) => !!b.querySelector('.cm-toolbar-input')), 5000)
+    await waitFor(() => shownFences(made.container).length === 2, 2000)
+    return made
+}
+
+describe('Code tabs inside a list item', () => {
+    it('draws a nested fence as the window, adjacent nested fences as one window with tabs, the first tab’s glyph on the line numbers’ column; the note as written', async () => {
+        const { editor, container } = await openNested()
+        expect(getMarkdownContent(editor)).toBe(NESTED)
+        const [sh, ts, css] = fences(container)
+        expect(fences(container).map((f) => f.closest('li') !== null)).toEqual([true, true, true])
+        // The window's chrome on the lone nested fence: a close button on
+        // its tab, "+" after it, and the bar in the flow of the block (the
+        // plain rendering's bar is sticky).
+        expect(sh.querySelector('.cm-toolbar-input-container .cm-toolbar-tab-close')?.hasAttribute('hidden')).toBe(false)
+        expect(sh.querySelector('.cm-toolbar-tab-add')).not.toBeNull()
+        expect(getComputedStyle(sh.querySelector('.cm-panels-top')!).position).toBe('static')
+        // The two adjacent ones: the first shown with the second's tab, the second not drawn.
+        expect(shownFences(container)).toEqual([sh, ts])
+        expect(tabs(ts)).toEqual(['css', '+'])
+        expect(field(ts).value).toBe('ts')
+        expect(getComputedStyle(css).display).toBe('none')
+        expect(css.getBoundingClientRect().height).toBe(0)
+        // The first tab's glyph stands on the line numbers' column: right
+        // edges level, as for a fence at the top level (layout.test.ts).
+        await waitFor(() => [...ts.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].some((c) => (c.textContent?.trim().length ?? 0) > 0), 3000)
+        await new Promise((r) => requestAnimationFrame(r))
+        const glyph = ts.querySelector<HTMLElement>('.cm-toolbar-state-icon')!
+        const numbered = [...ts.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')].find((c) => (c.textContent?.trim().length ?? 0) > 0)!
+        expect(Math.abs(glyph.getBoundingClientRect().right - numbered.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
+        // The window stands in the item, right of its number.
+        const item = ts.closest('li')!
+        expect(ts.getBoundingClientRect().left).toBeGreaterThanOrEqual(item.getBoundingClientRect().left)
+        expect(ts.getBoundingClientRect().left).toBeGreaterThan(item.querySelector('p')!.getBoundingClientRect().left - 1)
+        // Runs: one per parent, so the three fences are two runs, and the
+        // top-level paragraphs around the list are in none.
+        expect(codeRuns(editor.state.doc).map((r) => r.blocks.length)).toEqual([1, 2])
+        // A tab pressed shows its block, the first now a tab before it.
+        ;(ts.querySelector('.cm-toolbar-tabs-after .cm-toolbar-tab') as HTMLElement).click()
+        await waitFor(() => shownFences(container)[1] === css, 2000)
+        expect(tabs(css)).toEqual(['ts', '+'])
+        expect(getComputedStyle(ts).display).toBe('none')
+        expect(getMarkdownContent(editor)).toBe(NESTED)
+    })
+
+    it('keeps the caret out of a hidden nested block: down out of the shown one leaves the group, up into it enters the shown one', async () => {
+        const { editor, container } = await openNested()
+        const ts = fences(container)[1]
+        await userEvent.click(ts.querySelector('.cm-content') as HTMLElement)
+        const view = EditorView.findFromDOM(ts)!
+        await waitFor(() => view.hasFocus, 2000)
+        await userEvent.keyboard('{End}{ArrowDown}')
+        await waitFor(() => editor.state.selection.$from.parent.textContent === 'Tail.', 2000)
+        expect(document.activeElement).toBe(editor.view.dom)
+        // Up from the paragraph after: into the shown block, not the hidden last one.
+        await userEvent.keyboard('{ArrowUp}')
+        await waitFor(() => EditorView.findFromDOM(ts)!.hasFocus, 2000)
+        expect(shownFences(container)[1]).toBe(ts)
+        // (The note's selection is on the block, or in it once the code
+        // editor's focus has been forwarded.)
+        const inTs = () => {
+            const sel = editor.state.selection
+            return sel instanceof NodeSelection ? sel.node.attrs.language === 'ts' : sel.$from.parent.type.name === 'ezcodeBlock' && sel.$from.parent.attrs.language === 'ts'
+        }
+        await waitFor(inTs, 2000)
+        // A tab chosen while the caret is in the group: the caret goes to the block shown.
+        ;(ts.querySelector('.cm-toolbar-tabs-after .cm-toolbar-tab') as HTMLElement).click()
+        await waitFor(() => shownFences(container)[1] === fences(container)[2], 2000)
+        const $from = editor.state.selection.$from
+        expect($from.parent.type.name === 'ezcodeBlock' ? $from.parent.attrs.language : null).toBe('css')
+        // And the focus with it: typing goes into the block shown, not the hidden one.
+        await waitFor(() => EditorView.findFromDOM(fences(container)[2])!.hasFocus, 2000)
+        await userEvent.keyboard('x')
+        await waitFor(() => fences(container)[2].querySelector('.cm-content')!.textContent!.startsWith('x'), 2000)
+        expect(fences(container)[1].querySelector('.cm-content')!.textContent).toBe('export const b = 2')
+    })
+
+    it('adds a block to a nested group from "+", inside the item; × deletes one, the note written without it', async () => {
+        const { editor, container } = await openNested()
+        const ts = fences(container)[1]
+        ;(ts.querySelector('.cm-toolbar-tab-add') as HTMLElement).click()
+        await waitFor(() => fences(container).length === 4, 3000)
+        expect(itemKinds(editor, 1)).toEqual(['paragraph', 'ezcodeBlock', 'ezcodeBlock', 'ezcodeBlock', 'paragraph'])
+        await waitFor(() => shownFences(container)[1] === fences(container)[3], 2000)
+        expect(tabs(shownFences(container)[1])).toEqual(['ts', 'css', '+'])
+        await waitFor(() => document.activeElement === field(shownFences(container)[1]), 3000)
+        // × on the new, shown block: gone, the one before it shown.
+        ;(shownFences(container)[1].querySelector('.cm-toolbar-input-container .cm-toolbar-tab-close') as HTMLElement).click()
+        await waitFor(() => fences(container).length === 3, 3000)
+        await waitFor(() => shownFences(container)[1] === fences(container)[2], 2000)
+        expect(field(shownFences(container)[1]).value).toBe('css')
+        // × on the other tab: that block gone, the shown one kept, the note without it.
+        ;(shownFences(container)[1].querySelector('.cm-toolbar-tabs-before .cm-toolbar-tab .cm-toolbar-tab-close') as HTMLElement).click()
+        await waitFor(() => fences(container).length === 2, 3000)
+        expect(itemKinds(editor, 1)).toEqual(['paragraph', 'ezcodeBlock', 'paragraph'])
+        expect(getMarkdownContent(editor)).toBe(NESTED.replace('   ```ts\n   export const b = 2\n   ```\n\n', ''))
+    })
+
+    it('keeps a fence typed right after a nested group apart from it, and one the slash command makes', async () => {
+        const { editor, container } = await openNested()
+        // "Tail." made a fence by typing: an empty paragraph keeps it apart.
+        editor.commands.focus(posOf(editor, 'Tail.'))
+        await userEvent.keyboard('```')
+        await waitFor(() => fences(container).length === 4, 3000)
+        expect(itemKinds(editor, 1)).toEqual(['paragraph', 'ezcodeBlock', 'ezcodeBlock', 'paragraph', 'ezcodeBlock'])
+        expect(codeRuns(editor.state.doc).map((r) => r.blocks.length)).toEqual([1, 2, 1])
+        await waitFor(() => shownFences(container).length === 3, 2000)
+        // The empty paragraph is written as a non-breaking space, indented with the item.
+        expect(getMarkdownContent(editor)).toContain('   ```\n\n    \n\n   ```')
+        // Asked for by the slash command in an empty paragraph right after
+        // the group: the fence goes after that paragraph, which stays between.
+        const { editor: e2, container: c2 } = await openNested(NESTED.replace('   Tail.', '    '))
+        expect(itemKinds(e2, 1)).toEqual(['paragraph', 'ezcodeBlock', 'ezcodeBlock', 'paragraph'])
+        let empty = -1
+        e2.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'paragraph' && node.textContent.trim() === '' && e2.state.doc.resolve(pos).depth > 0) empty = pos
+        })
+        expect(empty).toBeGreaterThan(0)
+        e2.commands.focus(empty + 1)
+        await userEvent.keyboard('/code')
+        await waitFor(() => !!document.querySelector('.ezco-mde-slash-menu .ezco-mde-slash-item'), 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => fences(c2).length === 4, 3000)
+        expect(itemKinds(e2, 1)).toEqual(['paragraph', 'ezcodeBlock', 'ezcodeBlock', 'paragraph', 'ezcodeBlock'])
+        expect(codeRuns(e2.state.doc).map((r) => r.blocks.length)).toEqual([1, 2, 1])
+    })
+
+    it('folds a nested group as one block: the second fence hidden behind the first’s bar, the rest of the list untouched', async () => {
+        const { editor, container } = await openNested()
+        const run = codeRuns(editor.state.doc)[1]
+        expect(foldRangeFor(editor.state.doc, run.blocks[1].pos)).toEqual({ from: run.from, to: run.to })
+        expect(editor.commands.foldBlock(run.blocks[0].pos)).toBe(true)
+        // The fold is the group, not the list it stands in.
+        expect(foldsOf(editor.state)).toEqual([{ from: run.from, to: run.to }])
+        const [, ts, css] = fences(container)
+        await waitFor(() => ts.getAttribute('data-fold') === 'head' && css.getAttribute('data-fold') === 'hidden', 2000)
+        expect(getComputedStyle(ts.querySelector('.cm-scroller')!).display).toBe('none')
+        expect(ts.querySelector('.cm-toolbar-panel')!.getBoundingClientRect().height).toBeGreaterThan(0)
+        expect(getComputedStyle(css).display).toBe('none')
+        const tail = [...container.querySelectorAll('li p')].find((p) => p.textContent === 'Tail.')!
+        expect(tail.getBoundingClientRect().height).toBeGreaterThan(0)
+        // The ellipsis after the bar opens it again.
+        const mark = container.querySelector<HTMLElement>('.ezco-mde-fold-mark .ezco-mde-fold-ellipsis')
+        expect(mark).not.toBeNull()
+        expect(getComputedStyle(mark!.parentElement!).position).toBe('absolute')
+        mark!.click()
+        await waitFor(() => foldsOf(editor.state).length === 0, 2000)
+        await waitFor(() => getComputedStyle(ts.querySelector('.cm-scroller')!).display !== 'none', 2000)
+        expect(getMarkdownContent(editor)).toBe(NESTED)
     })
 })

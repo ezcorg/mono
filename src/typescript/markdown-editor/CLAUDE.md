@@ -293,3 +293,25 @@ demo. So, for any change that shows:
   strip; the first-tab styles key off it, not off sibling order.
 - There is no copy button any more (`copyButton`, `panels/copy-button.ts`
   are gone): its overlay inside the state icon fought the glyph.
+- Code runs (`code-runs.ts`) are per parent at any depth: a fence in a
+  list item is a window too, and its neighbours in the item a group. The
+  window chrome keys off `data-fence`, which the code block's node view
+  sets on its `.cm-editor` (`.ezco-mde-body > .cm-editor` reached only
+  the top level, and `.ezco-mde-body .cm-editor` would take the front
+  matter's editor). Anything that walks `doc.forEach` for fences misses
+  nested ones: stand-ins were numbered that way, and a nested `ts` fence
+  shared `.note.1.ts` with the top-level one, each overwriting the other.
+- `nodesBetween` over a nested range visits the ancestors first (the list,
+  the item): a callback that returns `false` for every node never reaches
+  the range. Return `true` for a node starting before the range (folding's
+  decorations and `hiddenBlocks` did not, and a nested fold marked nothing).
+- `Selection.near` with no position in its direction turns back, into a
+  hidden tab: use `Selection.findFrom(…, dir, true)` and fall back when
+  it is null (the caret leaving a nested group that ends the note).
+- A node view's `update(node, decorations)` runs before ProseMirror
+  patches the decoration's attributes onto its element: state a block
+  needs during `update` (whether it is a hidden tab) is read from the
+  decorations passed in, not from the DOM. A block hidden behind a tab can
+  still hold the focus right after the press; its CodeMirror's forwarded
+  selection must not move the note's caret, and `activateCodeTab` moves
+  the focus to the block shown a frame later.

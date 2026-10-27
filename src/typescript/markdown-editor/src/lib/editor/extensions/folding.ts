@@ -68,7 +68,7 @@ export function foldHeadEnd(doc: PMNode, fold: Fold): number {
     return head ? Math.min(fold.from + head.nodeSize, fold.to) : fold.to
 }
 
-/** What "Fold" folds for the top-level block at `pos`: a heading with its
+/** What "Fold" folds for the block at `pos`: a heading with its
  *  section (to the next heading of its level or above, else the end of the
  *  note); a code block with the group it stands in (code-runs.ts); any
  *  other block, itself. */
@@ -91,11 +91,16 @@ export function foldRangeFor(doc: PMNode, pos: number): Fold | null {
     return { from: pos, to }
 }
 
-/** `from`..`to` widened to whole top-level blocks. */
+/** `from`..`to` widened to whole top-level blocks, unless it already
+ *  runs from one block's start to a sibling's end at some depth (a code
+ *  group inside a list item, code-runs.ts): then it stays as it is. */
 function blockRange(doc: PMNode, from: number, to: number): Fold | null {
     const size = doc.content.size
     const $from = doc.resolve(Math.max(0, Math.min(from, size)))
     const $to = doc.resolve(Math.max(0, Math.min(to, size)))
+    if ($from.depth && $from.depth === $to.depth && $from.sameParent($to) && $from.nodeAfter?.isBlock && $to.nodeBefore?.isBlock && $to.pos > $from.pos) {
+        return { from: $from.pos, to: $to.pos }
+    }
     const start = $from.depth ? $from.before(1) : $from.pos
     let end = $to.depth ? $to.after(1) : $to.pos
     if (end <= start) {
@@ -111,8 +116,11 @@ function blockRange(doc: PMNode, from: number, to: number): Fold | null {
 function hiddenBlocks(doc: PMNode, fold: Fold): number {
     let blocks = 0
     doc.nodesBetween(foldHeadEnd(doc, fold), fold.to, (_node, pos) => {
-        if (pos >= fold.from && pos < fold.to) blocks++
-        return false
+        // A block of the fold is counted and not entered; a node before
+        // the fold's start holds it (a nested fold's list) and is entered.
+        const inFold = pos >= fold.from && pos < fold.to
+        if (inFold) blocks++
+        return !inFold
     })
     return blocks
 }
@@ -293,7 +301,10 @@ export const Folding = Extension.create({
                         for (const fold of folds) {
                             const headEnd = foldHeadEnd(state.doc, fold)
                             state.doc.nodesBetween(fold.from, fold.to, (node, pos) => {
-                                if (pos >= fold.from && pos < fold.to) {
+                                // A node before the fold's start holds it (a nested
+                                // fold's list item): entered, not marked.
+                                if (pos < fold.from) return true
+                                if (pos < fold.to) {
                                     // An attribute, not a class: CodeMirror writes a code
                                     // block's `class` whole whenever its own changes, and
                                     // a class ProseMirror added would go with it.

@@ -32,6 +32,20 @@ Incidental findings, deferred (see AGENTS.md).
   it did not reliably fire within the same turn. A single well-timed
   trigger would be better.
 
+- The demo's dev server warns "Failed to resolve dependency: yaml, present
+  in client 'optimizeDeps.include'": `yaml` is listed in vite.config.ts
+  but is not a dependency of the package (the front matter reaches it
+  through `@joinezco/config > yaml`). Harmless; the entry should name it
+  that way or go.
+- The gutter and its block menu (`block-actions.ts`, `resolveActiveBlock`)
+  know top-level blocks only: for a fence inside a list item the glyph,
+  Fold, Comment and Delete are the list's. A nested group folds through
+  `foldBlock(pos)` and its own tab bar, not from the gutter.
+- The serializer normalises a list item's continuation indent to the
+  marker's width (`1. ` is three spaces): a note indented with four
+  spaces under `1.` is written back with three. Lists "round-trip as
+  written" for their markers; not for that indent.
+
 ## codeblock
 
 - The light syntax palette lives in codeblock's VS Code theme

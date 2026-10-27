@@ -989,33 +989,33 @@ export const styleModule: StyleModule = new StyleModule({
     // an ellipsis after the line's end; the blocks behind it are only
     // hidden (the note still has them). A code block's first line is its
     // toolbar; a table's its first row.
-    '.ezco-mde-body > [data-fold="hidden"]': {
+    '.ezco-mde-body [data-fold="hidden"]': {
         display: 'none !important',
     },
-    '.ezco-mde-body > [data-fold="head"]': {
+    '.ezco-mde-body [data-fold="head"]': {
         'max-height': '1lh',
         overflow: 'hidden',
     },
     // Padded blocks are not cut by height (the cut falls inside the
     // padding, and a sliver of the second line shows in it): a code block
     // loses its scroller, a table its other rows, a callout its body.
-    '.ezco-mde-body > .cm-editor[data-fold="head"], .ezco-mde-body > .tableWrapper[data-fold="head"], .ezco-mde-body > .ezco-mde-callout[data-fold="head"]': {
+    '.ezco-mde-body .cm-editor[data-fold="head"], .ezco-mde-body .tableWrapper[data-fold="head"], .ezco-mde-body .ezco-mde-callout[data-fold="head"]': {
         'max-height': 'none',
     },
-    '.ezco-mde-body > .ezco-mde-callout[data-fold="head"] > .ezco-mde-callout-content > :not(.ezco-mde-callout-title)': {
+    '.ezco-mde-body .ezco-mde-callout[data-fold="head"] > .ezco-mde-callout-content > :not(.ezco-mde-callout-title)': {
         display: 'none',
     },
     // (`!important`: CodeMirror's own base theme makes the scroller a flex box with one.)
-    '.ezco-mde-body > .cm-editor[data-fold="head"] .cm-scroller': {
+    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller': {
         display: 'none !important',
     },
-    '.ezco-mde-body > .tableWrapper[data-fold="head"] tr + tr': {
+    '.ezco-mde-body .tableWrapper[data-fold="head"] tr + tr': {
         display: 'none',
     },
     // The ellipsis: placed by script at the end of the head's first line,
     // as tall as the line and centred on it, a small chip in the chrome's
     // type (not the note's text: it is not in the note).
-    '.ezco-mde-body > .ezco-mde-fold-mark': {
+    '.ezco-mde-body .ezco-mde-fold-mark': {
         position: 'absolute',
         display: 'flex',
         'align-items': 'center',
@@ -1056,8 +1056,10 @@ export const styleModule: StyleModule = new StyleModule({
     // adds a fence to the group. The bar itself is bare: only the tabs have
     // a surface and a hairline, and the code area under them has its own
     // (square at the corner the first tab stands on). A group's hidden
-    // blocks are not drawn at all. For fences in the note only: the front
-    // matter's editor and the code host are not windows.
+    // blocks are not drawn at all. For fences in the note only, at any
+    // depth (a list item, a quote, a callout): the node view marks each
+    // with `data-fence`, which the front matter's editor and the code
+    // host, CodeMirror too, do not carry.
     //
     // One column for the tab's glyph, the rows' icons and the line
     // numbers, and one for the tab's text, the rows' labels and the code:
@@ -1068,7 +1070,7 @@ export const styleModule: StyleModule = new StyleModule({
     // dropdown hangs from the active tab (`--cm-toolbar-tab-left`), its
     // rows' icon columns the gutter's.
     // ─────────────────────────────────────────────────────────────
-    '.ezco-mde .ezco-mde-body > .cm-editor': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence]': {
         '--ezco-mde-cb-tab-border': 'var(--ezco-mde-context-menu-border)',
         '--ezco-mde-cb-tab-tint': 'color-mix(in srgb, var(--cm-foreground) 6%, var(--cm-background))',
         // The icon column of the tabs and the dropdown's rows. The first
@@ -1085,13 +1087,13 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-cb-glineno': 'max(var(--cm-gutter-lineno-width, 2em), var(--cm-icon-col-width, 2em))',
         background: 'transparent',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor[data-tab-hidden="true"]': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-tab-hidden="true"]': {
         display: 'none !important',
     },
     // The bar scrolls with the block (not sticky, as codeblock's own is):
     // a bar of tabs pinned over code it does not belong to read wrong. On
     // the note's surface still, so the tabs stand on nothing else.
-    '.ezco-mde .ezco-mde-body > .cm-editor > .cm-panels.cm-panels-top': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels.cm-panels-top': {
         position: 'static',
         background: 'var(--ezco-mde-bg)',
         border: 'none',
@@ -1099,7 +1101,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The bar: bare but for the tabs (0,5,0: over the rule that blends the
     // toolbar into the block, above), the tabs standing on its bottom edge.
-    '.ezco-mde .ezco-mde-body > .cm-editor[data-theme] .cm-toolbar-panel': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-theme] .cm-toolbar-panel': {
         '--cm-toolbar-background': 'var(--ezco-mde-bg)',
         position: 'relative',
         'box-sizing': 'border-box',
@@ -1109,13 +1111,13 @@ export const styleModule: StyleModule = new StyleModule({
     // The strip the tabs stand in, on its bottom edge; the active tab
     // reaches a pixel below it onto the code area's border, so the strip
     // (which clips, scrolling sideways) keeps that pixel inside itself.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-strip': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-strip': {
         'align-items': 'flex-end',
         'padding-bottom': '1px',
         'margin-bottom': '-1px',
     },
     // The code area: the surface, square under the first tab.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-scroller': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
         'border-radius': '0 8px 8px 8px',
@@ -1123,21 +1125,21 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The icon column over the active tab's left end: the fixed column, not
     // the gutter's width the base rules give it.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-state-icon-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-state-icon-container': {
         position: 'relative',
         'z-index': 3,
         'align-self': 'center',
         width: 'var(--ezco-mde-cb-col)',
         'min-width': 0,
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-state-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-state-icon': {
         width: 'var(--ezco-mde-cb-lineno)',
         'min-width': 0,
     },
     // The active tab: the field, on the code's surface, a hairline round
     // its top and sides, standing a pixel over the code area's top edge so
     // the two are one.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-input-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-input-container': {
         position: 'relative',
         'z-index': 2,
         // Never squeezed by the other tabs: the strip scrolls instead.
@@ -1154,7 +1156,7 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '7px 7px 0 0',
         background: 'var(--cm-background)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-input': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-input': {
         'field-sizing': 'content',
         width: 'auto',
         'min-width': '8ch',
@@ -1165,20 +1167,20 @@ export const styleModule: StyleModule = new StyleModule({
         'line-height': '30px',
     },
     // The other tabs: on a tint, a little shorter, muted until pointed at.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tabs': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs': {
         gap: '3px',
         'align-items': 'flex-end',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tabs-before': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs-before': {
         'margin-right': '3px',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tabs-after': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs-after': {
         'margin-left': '3px',
     },
     // Each tab's icon stands in a column the active tab's wide, its name
     // the same gap after it, so a tab's icon and name do not move as the
     // tab becomes the active one.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab': {
         gap: 0,
         height: '28px',
         padding: '0 6px 0 0',
@@ -1190,7 +1192,7 @@ export const styleModule: StyleModule = new StyleModule({
         opacity: 0.72,
         transition: 'opacity 120ms ease-out, background-color 120ms ease-out',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab:hover, .ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab:focus-visible': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab:hover, .ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab:focus-visible': {
         opacity: 1,
         background: 'color-mix(in srgb, var(--cm-foreground) 10%, var(--cm-background))',
         outline: 'none',
@@ -1198,29 +1200,29 @@ export const styleModule: StyleModule = new StyleModule({
     // As the active tab lays its glyph out: right-aligned in the line
     // numbers' column, the fold gutter's width and the field's 6px between
     // it and the name.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab > .cm-toolbar-tab-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab > .cm-toolbar-tab-icon': {
         'box-sizing': 'border-box',
         width: 'var(--ezco-mde-cb-lineno)',
         'padding-right': '3px',
         'text-align': 'right',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab > .cm-toolbar-tab-label': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab > .cm-toolbar-tab-label': {
         padding: '0 4px 0 calc(var(--ezco-mde-cb-col) - var(--ezco-mde-cb-lineno) + 13px)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab.cm-toolbar-tab-add': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab.cm-toolbar-tab-add': {
         padding: '0 8px',
         border: 'none',
         background: 'transparent',
         'border-radius': '6px',
         'margin-bottom': '1px',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tab.cm-toolbar-tab-add:hover': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tab.cm-toolbar-tab-add:hover': {
         background: 'var(--ezco-mde-cb-tab-tint)',
     },
     // The dropdown: the active tab opened. It hangs from the tab's own
     // edges with no gap, square at the corner the tab stands on, in the
     // tab's own hairline, so tab and list read as one piece over the code.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-results': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-results': {
         left: 'var(--cm-toolbar-tab-left, 0px)',
         right: 'auto',
         width: 'max-content',
@@ -1235,58 +1237,58 @@ export const styleModule: StyleModule = new StyleModule({
         'box-shadow': 'var(--ezco-mde-chrome-shadow)',
         'max-height': `calc(1.4em * 12)`,
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-result': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-result': {
         'border-radius': '4px',
         padding: '2px 6px 2px 0',
     },
     // The rows' icon columns: the tab's less the list's own hairline and
     // padding (5px), so the icons end on the line numbers' column and the
     // labels start where the code does.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container': {
         width: 'calc(var(--ezco-mde-cb-col) - 5px)',
         'min-width': 0,
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon': {
         width: 'calc(var(--ezco-mde-cb-lineno) - 5px)',
         'min-width': 0,
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-result > .cm-search-result-label': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-result > .cm-search-result-label': {
         padding: '0 2px 0 13px',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel .cm-search-separator': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel .cm-search-separator': {
         margin: '3px 6px',
     },
     // The first tab, on the gutter's column. The active tab is first when
     // no tab stands before it (the toolbar marks its panel
     // `cm-toolbar-first-active`); the dropdown then follows the gutter
     // too, since it hangs from that tab.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-first-active .cm-toolbar-state-icon-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-first-active .cm-toolbar-state-icon-container': {
         width: 'var(--ezco-mde-cb-gcol)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-first-active .cm-toolbar-state-icon-container > .cm-toolbar-state-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-first-active .cm-toolbar-state-icon-container > .cm-toolbar-state-icon': {
         width: 'var(--ezco-mde-cb-glineno)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container': {
         'margin-left': 'calc(0px - var(--ezco-mde-cb-gcol))',
         'padding-left': 'var(--ezco-mde-cb-gcol)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container > .cm-toolbar-input': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container > .cm-toolbar-input': {
         'padding-left': '6px',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container': {
         width: 'calc(var(--ezco-mde-cb-gcol) - 5px)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon': {
         width: 'calc(var(--ezco-mde-cb-glineno) - 5px)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-label': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-label': {
         'padding-left': '6px',
     },
     // The first tab when another is active: the same column, as a tab.
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-icon': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-icon': {
         width: 'var(--ezco-mde-cb-glineno)',
     },
-    '.ezco-mde .ezco-mde-body > .cm-editor .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-label': {
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-label': {
         'padding-left': 'calc(var(--ezco-mde-cb-gcol) - var(--ezco-mde-cb-glineno) + 6px)',
     },
     // Codeblocks have their own sticky toolbar at the top of the

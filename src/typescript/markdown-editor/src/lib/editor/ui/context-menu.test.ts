@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import { ContextMenu, sectioned, type ContextMenuEntry } from './context-menu'
 import { menuItem, menuLabels } from '../../../test/utils'
@@ -15,6 +15,17 @@ describe('ContextMenu', () => {
     afterEach(() => {
         made.forEach((m) => m.destroy())
         made.length = 0
+    })
+    // The pointer parked in a far corner before every case: the rows take
+    // the focus on `mouseenter`, and a menu made here stands at the page's
+    // top left, where an earlier file's test may have left the pointer (a
+    // press on a code block's tab, say), under the arrow keys.
+    beforeEach(async () => {
+        const corner = document.createElement('div')
+        corner.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 8px; height: 8px;'
+        document.body.append(corner)
+        await userEvent.hover(corner)
+        corner.remove()
     })
 
     /** A menu of `entries` in the document, keys live, the first item focused. */
@@ -197,14 +208,6 @@ describe('ContextMenu, in sections', () => {
             items: sectioned(actions, (a) => ({ label: a.label, onSelect: () => ran.push(a.label) })),
         })
         document.body.append(menu.dom)
-        // The pointer parked in a far corner: the rows take the focus on
-        // `mouseenter`, and the menu stands at the page's top left, where an
-        // earlier test may have left the pointer, under the arrow keys.
-        const corner = document.createElement('div')
-        corner.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 8px; height: 8px;'
-        document.body.append(corner)
-        await userEvent.hover(corner)
-        corner.remove()
         menu.enable()
         menu.focus()
         try {
