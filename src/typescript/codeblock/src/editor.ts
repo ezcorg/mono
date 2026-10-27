@@ -144,6 +144,10 @@ export type CodeblockConfig = {
      *  of its language, never by the stand-in's name. */
     anonymous?: boolean;
     language?: ExtensionOrLanguage;
+    /** What the toolbar's field shows, muted, for a block with neither a
+     *  file nor a language (`text`): a label only, never the block's name
+     *  or language. */
+    blankLabel?: string;
     dark?: boolean;
     settings?: Partial<EditorSettings>;
     typescript?: TypescriptDefaultsConfig & {
@@ -399,7 +403,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -410,7 +414,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,

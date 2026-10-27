@@ -283,8 +283,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     addAttributes() {
         return {
             language: {
-                default: 'markdown', // Default language
-                // Parse language from HTML structure if available
+                // None: a fence with no info string is read as one and
+                // written back as one (```` ``` ````). It was `'markdown'`,
+                // which every plain fence gained on its first save. A block
+                // with none is shown as plain text, as one typed with ```
+                // always was.
+                default: '',
                 // A language, or the one a file's extension names.
                 parseHTML: element => fenceInfo(element, this.options.languageClassPrefix ?? 'language-').language,
                 // Render language back to HTML structure
@@ -303,6 +307,15 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 default: null,
                 // The file the block shows (and saves to).
                 parseHTML: element => fenceInfo(element, this.options.languageClassPrefix ?? 'language-').file,
+            },
+            // Whether the block was read (from the note, or pasted): such a
+            // block is the note's, never a stub of this session's that
+            // Escape in its field may give up. Not rendered, so a block
+            // copied within the editor is read again on the paste.
+            fromNote: {
+                default: false,
+                rendered: false,
+                parseHTML: () => true,
             },
             lines: {
                 default: null,
@@ -793,13 +806,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // language chosen, no file, and no body — should remove the
                     // stub rather than leave an empty codeblock behind. A
                     // codeblock with real content lets Escape fall through to the
-                    // toolbar's normal reset/blur.
+                    // toolbar's normal reset/blur. So does an empty plain fence
+                    // read from the note (`fromNote`): one key would change the file.
                     const pos = getPos();
                     if (pos === undefined) return;
                     const current = view.state.doc.nodeAt(pos);
                     const stillEmpty = !!current && current.type === node.type &&
                         current.textContent.length === 0 &&
-                        !current.attrs.file &&
+                        !current.attrs.file && !current.attrs.fromNote &&
                         (!current.attrs.language || current.attrs.language === '');
                     if (!stillEmpty) return;
 
@@ -908,6 +922,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             content: node.textContent,
                             fs: fsWorker,
                             language: node.attrs.language,
+                            // A fence with neither (```` ``` ````) is plain
+                            // text: so its field says, muted, at rest. Never
+                            // written: the fence stays without an info string.
+                            blankLabel: 'text',
                             filepath: live ? undefined : shadow ?? node.attrs.file,
                             anonymous: shadow !== null,
                             range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,

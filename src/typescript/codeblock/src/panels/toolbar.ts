@@ -237,6 +237,7 @@ export const toolbarPanel = (view: EditorView): Panel => {
         // A stand-in file is never what the field says: the language is.
         filepath: anonymous ? undefined : filepath,
         language,
+        blankLabel: view.state.facet(CodeblockFacet).blankLabel,
         openFile(path, opts) {
             // `src/a.ts#L3-L9`: those lines of the file, as a note's fence names them.
             const hash = path.indexOf('#');

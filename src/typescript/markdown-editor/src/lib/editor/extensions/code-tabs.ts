@@ -58,10 +58,11 @@ export function isHiddenCodeTab(state: EditorState, pos: number): boolean {
     return !!run && run.blocks.length > 1 && activeBlockOf(state, run) !== pos
 }
 
-/** What a block is called on its tab: its file, else its language. */
+/** What a block is called on its tab: its file, else its language, else
+ *  `text` (a plain fence; as its field says, `blankLabel`). */
 function labelOf(node: PMNode): string {
     const { file, language } = node.attrs as { file?: string | null; language?: string }
-    return file || language || 'code'
+    return file || language || 'text'
 }
 
 /** The tabs of the group the block at `pos` stands in, for its toolbar. */

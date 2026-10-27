@@ -142,6 +142,83 @@ describe('A code block in the note', () => {
     })
 })
 
+/**
+ * A fence's info string comes back as it was read: none stays none (it was
+ * written ```` ```markdown ````, the old default language), a language stays
+ * that language, and a fence typed without one is written without one.
+ */
+describe('A code block’s info string', () => {
+    const settle = async (c: HTMLElement) => {
+        await ready(c)
+        for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r))
+    }
+
+    it.each([
+        '```\nplain\n```\n\nAfter.',
+        '```\n```\n\nAfter.',
+        '```markdown\n# Not a heading\n```\n\nAfter.',
+        '```js\nlet a = 1\n```',
+    ])('round-trips %j once the block is up', async (text) => {
+        const { editor, container } = openNote({ content: text })
+        await settle(container)
+        expect(getMarkdownContent(editor)).toBe(text)
+    })
+
+    it('shows a plain fence with an empty field, a named language with its name', async () => {
+        const { container } = openNote({ content: '```\nplain\n# not a heading\n```\n\nAfter.' })
+        await settle(container)
+        expect(toolbarOf(container).value).toBe('')
+        // Plain text: no language's highlighting in it (in the dark theme
+        // its colour is the theme's foreground, `--cm-foreground`).
+        expect(contentOf(container).querySelector('.cm-line span')).toBeNull()
+        // A muted label, not a value: never written.
+        expect(toolbarOf(container).placeholder).toBe('text')
+        const { container: named } = openNote({ content: '```markdown\n# Not a heading\n```\n\nAfter.' })
+        await settle(named)
+        expect(toolbarOf(named).value).toBe('markdown')
+        expect(toolbarOf(named).placeholder).toBe('')
+    })
+
+    it('keeps an empty plain fence read from the note on Escape in its field', async () => {
+        const text = 'Before.\n\n```\n```\n\nAfter.'
+        const { editor, container } = openNote({ content: text })
+        await settle(container)
+        toolbarOf(container).focus()
+        await userEvent.keyboard('{Escape}')
+        await settle(container)
+        expect(getMarkdownContent(editor)).toBe(text)
+        expect(cmOf(container)).not.toBeNull()
+    })
+
+    it('gives up an empty fence typed with ``` on Escape in its field', async () => {
+        const { editor, container } = openNote({ content: 'Before.' })
+        await new Promise((r) => requestAnimationFrame(r))
+        editor.commands.focus('end')
+        await userEvent.keyboard('{Enter}```')
+        await waitFor(() => !!cmOf(container), 3000)
+        await waitFor(() => document.activeElement === toolbarOf(container), 3000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !cmOf(container), 3000)
+        expect(getMarkdownContent(editor)).toBe('Before.')
+    })
+
+    it('writes a fence typed with ``` and no language as a plain one', async () => {
+        const { editor, container } = openNote({ content: 'Before.' })
+        await new Promise((r) => requestAnimationFrame(r))
+        editor.commands.focus('end')
+        await userEvent.keyboard('{Enter}```')
+        await waitFor(() => !!cmOf(container), 3000)
+        await settle(container)
+        let at = -1
+        editor.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'ezcodeBlock') at = pos
+        })
+        expect(editor.state.doc.nodeAt(at)!.attrs.language).toBe('')
+        editor.view.dispatch(editor.state.tr.insertText('plain', at + 1))
+        expect(getMarkdownContent(editor)).toMatch(/^Before\.\n\n```\nplain\n```/)
+    })
+})
+
 describe('A code block, used', () => {
     it('takes what is typed; ArrowDown on its last line goes to the paragraph after, ArrowUp from there comes back', async () => {
         const { editor, container } = openNote({ content: USED })

@@ -19,4 +19,8 @@ a fence inside a fence
 ```
 ````
 
+```
+a fence with no info string
+```
+
 Text after.

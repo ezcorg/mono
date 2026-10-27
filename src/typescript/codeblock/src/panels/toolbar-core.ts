@@ -143,6 +143,9 @@ export interface ToolbarHost {
     cwd?: string;
     filepath?: string;
     language?: string;
+    /** The field's muted placeholder at rest for a block with neither a
+     *  file nor a language (`CodeblockConfig.blankLabel`). */
+    blankLabel?: string;
 
     /** Tell the host to open a file; `find` is text to reveal in it (a
      *  search hit in the file's content). */
@@ -673,6 +676,7 @@ export class ToolbarCore {
         this.input = document.createElement("input");
         this.input.type = "text";
         this.input.value = host.filepath || host.language || "";
+        this.input.placeholder = this.restingPlaceholder();
         this.input.className = "cm-toolbar-input";
         // Paths, languages and commands, not prose: no squiggles under
         // `App.tsx`, no capital put on a path by a phone's keyboard.
@@ -1478,7 +1482,7 @@ export class ToolbarCore {
     private exitNamingMode() {
         this.namingMode = { active: false, type: 'create-file', originalQuery: '' };
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     private executeNamingMode(filename: string) {
@@ -1591,7 +1595,7 @@ export class ToolbarCore {
     private exitBrowseMode() {
         this.browseMode = { active: false, currentPath: '/', filter: '' };
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     // -----------------------------------------------------------------------
@@ -1612,7 +1616,7 @@ export class ToolbarCore {
     private exitSettingsMode() {
         this.settingsMode = { active: false, filter: '', editing: null };
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     private handleSettingsEntry(entry: SettingsEntry) {
@@ -1664,7 +1668,7 @@ export class ToolbarCore {
     private exitDeleteMode() {
         this.deleteMode = { active: false, filePath: '' };
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     private async confirmDelete() {
@@ -1705,7 +1709,7 @@ export class ToolbarCore {
     private exitClearFilesystemConfirm() {
         this.clearFilesystemPending = false;
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     private async confirmClearFilesystem() {
@@ -1731,7 +1735,7 @@ export class ToolbarCore {
     private exitOverwriteMode() {
         this.overwriteMode = { active: false, filePath: '', action: 'create-file' };
         this.updateStateIcon();
-        this.input.placeholder = '';
+        this.input.placeholder = this.restingPlaceholder();
     }
 
     private async confirmOverwrite() {
@@ -1814,6 +1818,12 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // Input helpers
     // -----------------------------------------------------------------------
+    /** The placeholder outside any mode: the host's blank label for a block
+     *  with neither a file nor a language, else none. */
+    private restingPlaceholder(): string {
+        return this.host.filepath || this.host.language ? '' : this.host.blankLabel ?? '';
+    }
+
     resetInputToCurrentFile() {
         const currentPath = this.getCurrentFilePath();
         this.input.value = this.shownAs ?? (currentPath || this.host.language || '');

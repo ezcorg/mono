@@ -1210,6 +1210,11 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0 4px 0 13px',
         'line-height': '30px',
     },
+    // A plain fence's field at rest says `text` (`blankLabel`), muted: a
+    // label, not a name the fence is written with.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-input::placeholder': {
+        color: 'var(--ezco-mde-toolbar-muted, var(--ezco-mde-context-menu-item-color-muted))',
+    },
     // The other tabs: on a tint, a little shorter, muted until pointed at.
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-toolbar-tabs': {
         gap: '3px',

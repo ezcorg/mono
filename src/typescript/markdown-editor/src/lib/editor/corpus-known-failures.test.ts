@@ -13,13 +13,6 @@ const { make } = trackEditors()
 const roundTrip = (text: string) => getMarkdownContent(make(text).editor)
 
 describe('Known round-trip failures', () => {
-    // codeblock.ts defaults `language` to 'markdown', so a fence with no
-    // info string is written as ```` ```markdown ````.
-    it.fails('a fence with no info string stays without one', () => {
-        const text = '```\nplain\n```'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     // paragraph.ts writes an extra blank line as U+00A0; the README says `&nbsp;`.
     it.fails('`&nbsp;` for a blank line is written as it was', () => {
         const text = 'One.\n\n&nbsp;\n\nTwo.'

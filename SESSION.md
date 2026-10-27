@@ -63,8 +63,10 @@ Incidental findings, deferred (see AGENTS.md).
     a `| - |` delimiter are kept; rows keep the line they were read from.
     A row's cell escaped on write (`| - |` as a body cell, `\-`) still
     rewrites that row.)
-  - a fence with no info string gains `markdown`: `codeblock.ts`
-    defaults the `language` attribute to `'markdown'`.
+  - (fixed: a fence with no info string stays plain; its language
+    defaults to `''`. Such a block now shows as plain text, not
+    Markdown, and Escape in its field gives it up when it is empty, as
+    for a typed one.)
   - (fixed upstream by afe1e9c: a bare URL is now written bare; the case
     is a plain test.)
   - two adjacent lists of different markers (`*` then `-`, task lists
