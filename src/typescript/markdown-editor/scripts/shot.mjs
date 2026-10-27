@@ -5,6 +5,7 @@
 //
 //   pnpm shot out.png [--width 1400] [--height 900] [--dark] [--full]
 //        [--clip .mac-window] [--eval "editor.commands.setContent('# Hi')"]
+//        [--ignore-https-errors]
 //
 // The snippet runs in the page as the body of an async function with
 // `editor` bound to `window.editor`; what it returns is printed as JSON. The
@@ -30,7 +31,9 @@ const url = opt('--url', 'http://127.0.0.1:5173/')
 // vitest configs take it).
 const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {})
 try {
-  const page = await browser.newPage({ viewport: { width: Number(opt('--width', 1400)), height: Number(opt('--height', 900)) }, colorScheme: flag('--dark') ? 'dark' : 'light' })
+  // `--ignore-https-errors`: for a machine whose proxy re-signs TLS with a
+  // CA Chromium does not trust (a provider's player, pressed, loads then).
+  const page = await browser.newPage({ viewport: { width: Number(opt('--width', 1400)), height: Number(opt('--height', 900)) }, colorScheme: flag('--dark') ? 'dark' : 'light', ignoreHTTPSErrors: flag('--ignore-https-errors') })
   page.on('pageerror', (e) => console.error('page error:', e.message))
   page.on('console', (m) => { if (m.type() === 'error') console.error('console:', m.text()) })
   await page.goto(url, { waitUntil: 'domcontentloaded' })

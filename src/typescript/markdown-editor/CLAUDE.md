@@ -339,3 +339,23 @@ demo. So, for any change that shows:
   query begins its name.
   A terminal's toolbar is `fileless` (`ToolbarHost.fileless`): no file
   search and no file commands, only the host's and Settings.
+- A bare URL was written back as `<url>` (prosemirror-markdown's link
+  serializer): the link mark now keeps `form` (`bare`, `angle`, `inline`)
+  from markdown-it's token `markup` (`link.ts`), and the text node writes
+  a `bare`/`angle` link's text unescaped (`state.inAutolink`).
+- A widget decoration between top-level blocks is redrawn whenever an
+  edit above moves its position (ProseMirror compares a widget by `from`):
+  an iframe in it reloads. The embed cards sit *inside* their paragraph
+  (`side: 1`), where the position is local. Inside a textblock a widget
+  is part of its lines, so `endOfTextblock('down')` is false above it.
+- ProseMirror puts an `img.ProseMirror-separator` after a widget or an
+  inline atom at a textblock's end: `querySelector('img')` finds it.
+  Scope image queries (`.ezco-mde-image img`).
+- The demo and the tests serve COEP `credentialless`: a cross-origin
+  iframe without the `credentialless` attribute is blocked
+  (`ERR_BLOCKED_BY_RESPONSE`). Chromium also shows no PDF in a sandboxed
+  frame, and YouTube's player refuses an embed sent no referrer.
+- This machine's proxy re-signs TLS: `shot.mjs --ignore-https-errors` to
+  load a provider's player in a shot. Resource timing keeps 250 entries
+  by default and a suite loads more modules than that: a test counting
+  requests raises the buffer and clears it first.

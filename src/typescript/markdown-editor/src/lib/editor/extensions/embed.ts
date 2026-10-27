@@ -14,6 +14,9 @@
  *   passage sits in a plain paragraph, that paragraph around it in the
  *   muted colour, the quoted words alone in full. Its header opens the
  *   note at the passage;
+ * - a video, a track or a PDF (`![[clip.mp4|400]]`, `![[talk.mp3]]`,
+ *   `![[paper.pdf]]`): the `<video controls>`, the `<audio controls>`, the
+ *   browser's PDF viewer, over the file's bytes (`rich-embeds.ts`);
  * - anything else: a card that opens the file (for `![[src/lib.rs#L40-L80]]`,
  *   naming the lines; a region of a file to read and edit in the note is a
  *   fence, ```` ```src/lib.rs#L40-L80 ````, see `codeblock.ts`).
@@ -26,7 +29,9 @@ import { basename, extname } from '@joinezco/storage'
 import { findTextFragment, formatWikilink, frontMatterOf, isNote, matchWikilinkAt, parseTextFragment, type Wikilink as WikilinkParts } from '@joinezco/vault'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'
 import { setupOnce } from './markdown-it'
-import { IMAGE_EXTENSIONS, objectUrlFor, resolveAsset, sizeOf, vaultOf } from './assets'
+import { IMAGE_EXTENSIONS, mediaKindOf, objectUrlFor, pdfUrlFor, resolveAsset, sizeOf, vaultOf } from './assets'
+import { mediaElement, mediaShown } from './rich-embeds'
+import { settingsOf } from '../settings'
 import { wikilinkLabel, type WikilinkStorage, attrsOf, optionalData } from './wikilink'
 import { slugify } from './slug-utils'
 import { lineRange } from '@joinezco/codeblock'
@@ -263,6 +268,28 @@ export const Embed = Node.create<EmbedOptions>({
                         dom.replaceChildren(img)
                         return
                     }
+                    const kind = mediaKindOf(path)
+                    if (kind) {
+                        // Video, audio, a PDF: played or shown from the
+                        // vault's bytes, sized by the alias (`|400`); with
+                        // `embeds.media` off, the card that opens the file.
+                        shown?.destroy()
+                        shown = null
+                        if (!mediaShown(editor)) {
+                            release()
+                            dom.className = 'ezco-mde-embed ezco-mde-embed--file'
+                            dom.replaceChildren(card(basename(path), follow))
+                            return
+                        }
+                        const next = await (kind === 'pdf' ? pdfUrlFor(fs, path) : objectUrlFor(fs, path))
+                        if (mine !== token) return URL.revokeObjectURL(next)
+                        release()
+                        url = next
+                        const { width, height } = sizeOf(parts.alias === null ? null : `|${parts.alias}`)
+                        dom.className = `ezco-mde-embed ezco-mde-embed--media ezco-mde-embed--${kind}`
+                        dom.replaceChildren(mediaElement(kind, next, { width, height, title: basename(path) }))
+                        return
+                    }
                     release()
                     if (isNote(path)) {
                         const text = await fs.readFile(path)
@@ -297,7 +324,18 @@ export const Embed = Node.create<EmbedOptions>({
             }
             void render()
             const wikilink = (editor.storage as any).wikilink as WikilinkStorage | undefined
-            const off = wikilink?.onResolutionsChanged(() => void render()) ?? (() => {})
+            const offResolutions = wikilink?.onResolutionsChanged(() => void render()) ?? (() => {})
+            // `embeds.media` turned on or off shows a media file again.
+            let media = mediaShown(editor)
+            const offSettings = settingsOf(editor)?.subscribe(() => {
+                if (mediaShown(editor) === media) return
+                media = mediaShown(editor)
+                if (mediaKindOf(dom.dataset.path ?? '')) void render()
+            }) ?? (() => {})
+            const off = () => {
+                offResolutions()
+                offSettings()
+            }
 
             return {
                 dom,
@@ -308,7 +346,8 @@ export const Embed = Node.create<EmbedOptions>({
                     if (changed) void render()
                     return true
                 },
-                stopEvent: (e) => e.type === 'mousedown' && !!(e.target as HTMLElement).closest('.ezco-mde-embed-open'),
+                // The header's button, and a video's or a PDF's own controls.
+                stopEvent: (e) => (e.type === 'mousedown' && !!(e.target as HTMLElement).closest('.ezco-mde-embed-open')) || (e.type !== 'dragstart' && !!(e.target as HTMLElement).closest?.('.ezco-mde-media')),
                 ignoreMutation: () => true,
                 destroy() {
                     token++

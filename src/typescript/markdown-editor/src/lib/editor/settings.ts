@@ -38,6 +38,12 @@ export const EditorSettingsSchema = z.object({
             beside: z.boolean().default(true).describe('Open a comment beside the text it is about, the paragraph in one column and the comment in the other; off, under the paragraph.'),
         })
         .meta({ title: 'Comments' }),
+    embeds: z
+        .object({
+            players: z.boolean().default(true).describe('Show a video, track or pen linked on a line of its own as its player (YouTube, Vimeo, SoundCloud, Bandcamp, CodePen), loaded only when pressed; off, the URL stays a link.'),
+            media: z.boolean().default(true).describe('Play video and audio and show PDFs from the vault in the note; off, each is a small card naming the file.'),
+        })
+        .meta({ title: 'Embeds' }),
     frontMatter: z
         .object({
             collapsed: z.boolean().default(true).describe('Fold a note’s properties (its front matter) to one line until the caret goes in.'),
@@ -93,6 +99,8 @@ export type SettingPath =
     | 'comments.step'
     | 'comments.inline'
     | 'comments.beside'
+    | 'embeds.players'
+    | 'embeds.media'
     | 'frontMatter.collapsed'
     | 'frontMatter.summary'
     | 'frontMatter.quiet'

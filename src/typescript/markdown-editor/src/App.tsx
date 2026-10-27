@@ -4,7 +4,7 @@ import { browserVfs } from '@joinezco/storage/browser';
 import { Vault } from '@joinezco/vault';
 import '../fonts/source-serif-4.css'
 import './App.css'
-import { file } from './example';
+import { embedsNote, file } from './example';
 import { enableComments } from './lib/editor/extensions/comments-feature';
 
 // The comments work is off until it ships (comments-feature.ts): the demo
@@ -212,6 +212,8 @@ function App() {
         ['comments/test/alice 2026-09-23 10.05.md', '![[test#:~:text=travels%20with%20the%20file]]\n\nEven to tools that know nothing of comments: they show a quoted passage and a link.\n'],
         ['comments/test/theo 2026-09-23 10.06.md', '![[comments/test/alice 2026-09-23 10.05#:~:text=they%20show%20a%20quoted%20passage]]\n\nAnd the version log keeps its history.\n'],
         ['example.ts', exampleTs],
+        // Video, audio, a PDF and providers' players (rich-embeds.ts).
+        ['embeds.md', embedsNote],
       ];
       const stamp = hashOf(seeds.map(([path, content]) => `${path}\0${content}`).join('\n'));
       if (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md'))) {

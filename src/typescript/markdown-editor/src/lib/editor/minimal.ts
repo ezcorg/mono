@@ -25,6 +25,8 @@ import { Callout, CalloutTitle } from './extensions/callout';
 import { SourceView } from './extensions/source-view';
 import { Image, ImageOptions } from './extensions/image';
 import { Embed } from './extensions/embed';
+import { RichEmbeds } from './extensions/rich-embeds';
+import { DEFAULT_EMBED_PROVIDERS, type EmbedProvider } from './extensions/embed-providers';
 import { ExtendedTaskItem } from './extensions/taskitem';
 import { MarkdownText } from './extensions/text';
 import { Span } from './extensions/span';
@@ -39,8 +41,9 @@ export interface SyntaxOptions {
     callouts?: boolean;
     images?: Partial<ImageOptions>;
     /** Embeds (`![[note]]`): `render` gives the extensions an embedded
-     *  note's text is shown with (the note's own, without its chrome). */
-    embeds?: { render?: () => AnyExtension[] };
+     *  note's text is shown with (the note's own, without its chrome);
+     *  `providers` the players a URL on its own line shows as. */
+    embeds?: { render?: () => AnyExtension[]; providers?: readonly EmbedProvider[] };
 }
 
 /** The document and its syntax beyond CommonMark: the nodes both setups share. */
@@ -54,6 +57,9 @@ export function syntaxExtensions(options: SyntaxOptions): AnyExtension[] {
         WikilinkKeys,
         Embed.configure({ render: options.embeds?.render }),
         Image.configure(options.images ?? {}),
+        // Video, audio, PDFs and providers' players, over the image and
+        // embed nodes and under URLs on their own lines (rich-embeds.ts).
+        RichEmbeds.configure({ providers: options.embeds?.providers ?? DEFAULT_EMBED_PROVIDERS }),
         ...(options.frontMatter !== false ? [FrontMatter.configure(options.frontMatter ?? {})] : []),
         ...(options.math !== false ? [Mathematics.configure(options.math ?? {})] : []),
         ...(options.footnotes !== false ? [FootnoteReference, FootnoteDefinition] : []),

@@ -2444,6 +2444,157 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '4px',
         background: 'var(--ezco-mde-code-bg)',
     },
+    // ─────────────────────────────────────────────────────────────
+    // Rich embeds (extensions/rich-embeds.ts): vault video, audio and
+    // PDFs, and a provider's card, then its player. The card is chrome (the
+    // chrome's face at 13px, a hairline on a faint fill, as an embedded
+    // note's portal), one row at rest: the play disc in the accent, the
+    // provider, what the URL names, where the player would load from. A
+    // preview's image makes it a poster of the player's shape.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-image[data-kind="player"], .ezco-mde-image[data-kind="video"], .ezco-mde-image[data-kind="pdf"], .ezco-mde-image[data-kind="audio"], .ezco-mde-embed--media': {
+        display: 'block',
+    },
+    // A card (or a video, a player) that ends its paragraph is a block in
+    // the paragraph's last line: ProseMirror's separator image and trailing
+    // break after it would open an empty line under it, where a click put
+    // the caret after the URL. (`!important`: ProseMirror's own sheet
+    // keeps the separator `display: inline !important`.)
+    '.ezco-mde-own-line-card ~ img.ProseMirror-separator, .ezco-mde-own-line-card ~ br.ProseMirror-trailingBreak, .ezco-mde-image[data-kind]:not([data-kind="image"]) ~ img.ProseMirror-separator, .ezco-mde-image[data-kind]:not([data-kind="image"]) ~ br.ProseMirror-trailingBreak, .ezco-mde-embed--media ~ img.ProseMirror-separator, .ezco-mde-embed--media ~ br.ProseMirror-trailingBreak': {
+        display: 'none !important',
+    },
+    '.ezco-mde-player': {
+        display: 'block',
+        position: 'relative',
+        'box-sizing': 'border-box',
+        width: '100%',
+        margin: '0.4em 0',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'font-weight': 'normal',
+        'font-style': 'normal',
+        'line-height': 1.4,
+        'text-indent': 0,
+        'white-space': 'normal',
+        color: 'var(--ezco-mde-fg)',
+    },
+    '.ezco-mde-player-card': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '12px',
+        padding: '10px 14px',
+        'box-sizing': 'border-box',
+        'border-radius': '8px',
+        border: '1px solid var(--ezco-mde-divider)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3.5%, transparent)',
+        'background-size': 'cover',
+        'background-position': 'center',
+        cursor: 'pointer',
+        'user-select': 'none',
+        transition: 'background-color 120ms ease',
+    },
+    '.ezco-mde-player-card:hover': {
+        'background-color': 'color-mix(in srgb, var(--ezco-mde-fg) 7%, transparent)',
+    },
+    '.ezco-mde-player-card:focus-visible, .ezco-mde-player.is-loaded:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '2px',
+    },
+    '.ezco-mde-player-play': {
+        flex: 'none',
+        width: '32px',
+        height: '32px',
+    },
+    '.ezco-mde-player-play circle': {
+        fill: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-player-play path': {
+        fill: 'var(--ezco-mde-bg)',
+    },
+    '.ezco-mde-player-text': {
+        display: 'flex',
+        'flex-direction': 'column',
+        'min-width': 0,
+    },
+    '.ezco-mde-player-name': {
+        'font-weight': 600,
+    },
+    '.ezco-mde-player-label': {
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-player-host': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'font-size': '11.5px',
+    },
+    '.ezco-mde-player.has-image .ezco-mde-player-card': {
+        'aspect-ratio': '16 / 9',
+        'align-items': 'flex-end',
+    },
+    '.ezco-mde-player.has-image .ezco-mde-player-text': {
+        padding: '4px 8px',
+        'border-radius': '6px',
+        background: 'color-mix(in srgb, var(--ezco-mde-bg) 85%, transparent)',
+    },
+    // Pressed: the player's frame, the player's shape, a × in its corner.
+    '.ezco-mde-player.is-loaded': {
+        overflow: 'hidden',
+        'border-radius': '8px',
+        border: '1px solid var(--ezco-mde-divider)',
+        background: 'var(--ezco-mde-code-bg)',
+    },
+    '.ezco-mde-player-frame': {
+        display: 'block',
+        width: '100%',
+        height: '100%',
+        border: 0,
+    },
+    '.ezco-mde-player-close': {
+        position: 'absolute',
+        top: '6px',
+        right: '6px',
+        width: '24px',
+        height: '24px',
+        padding: 0,
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        font: '16px/1 var(--ezco-mde-chrome-font)',
+        cursor: 'pointer',
+        opacity: 0.85,
+    },
+    '.ezco-mde-player-close:hover, .ezco-mde-player-close:focus-visible': {
+        opacity: 1,
+    },
+    '.ezco-mde-media': {
+        display: 'block',
+        'max-width': '100%',
+        'box-sizing': 'border-box',
+        'border-radius': '6px',
+        margin: '0.2em 0',
+    },
+    '.ezco-mde-media--video': {
+        width: '100%',
+        height: 'auto',
+        background: 'var(--ezco-mde-code-bg)',
+    },
+    '.ezco-mde-media--audio': {
+        width: 'min(100%, 480px)',
+    },
+    '.ezco-mde-media--pdf': {
+        width: '100%',
+        height: '640px',
+        border: '1px solid var(--ezco-mde-divider)',
+        background: 'var(--ezco-mde-code-bg)',
+    },
+    '.ezco-mde-media-card': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
     '.ezco-mde-embed.is-missing .ezco-mde-embed-open': {
         opacity: 0.6,
     },

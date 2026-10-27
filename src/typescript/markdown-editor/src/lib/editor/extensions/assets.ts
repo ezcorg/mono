@@ -21,13 +21,36 @@ const MIME: Record<string, string> = {
     ico: 'image/x-icon',
     pdf: 'application/pdf',
     mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
     webm: 'video/webm',
+    ogv: 'video/ogg',
     mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
     wav: 'audio/wav',
     ogg: 'audio/ogg',
+    oga: 'audio/ogg',
+    opus: 'audio/ogg',
+    flac: 'audio/flac',
 }
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico'])
+
+/** Files a note plays or shows in a frame rather than as an image. */
+export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv'])
+export const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set(['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac'])
+
+export type MediaKind = 'video' | 'audio' | 'pdf'
+
+/** What a path or URL shows as, by its extension (a URL's query and
+ *  fragment aside); null for anything else (an image, a note). */
+export function mediaKindOf(path: string): MediaKind | null {
+    const ext = extname(path.replace(/[?#].*$/, '')).toLowerCase()
+    if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+    if (AUDIO_EXTENSIONS.has(ext)) return 'audio'
+    return ext === 'pdf' ? 'pdf' : null
+}
 
 export function mimeOf(path: string): string {
     return MIME[extname(path)] ?? 'application/octet-stream'
@@ -63,6 +86,29 @@ export async function resolveAsset(editor: Editor, target: string, syntax: LinkS
 export async function objectUrlFor(fs: VfsInterface, path: string): Promise<string> {
     const bytes = await fs.readBytes(path)
     return URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(path) }))
+}
+
+/** The largest PDF shown from a `data:` URL: Chromium refuses a frame's
+ *  URL past 2 MB, and base64 is a third longer than the bytes. */
+const DATA_URL_PDF_LIMIT = 1.4 * 1024 * 1024
+
+/**
+ * A URL a frame shows a vault PDF from: a `data:` URL, whose document has
+ * an opaque origin (whatever the bytes are, the frame cannot reach the
+ * note), for a file that fits one; a same-origin object URL typed
+ * `application/pdf` past that. Revoke it when done (`revokeObjectURL` on a
+ * `data:` URL does nothing).
+ */
+export async function pdfUrlFor(fs: VfsInterface, path: string): Promise<string> {
+    const bytes = await fs.readBytes(path)
+    const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' })
+    if (bytes.byteLength > DATA_URL_PDF_LIMIT) return URL.createObjectURL(blob)
+    return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(blob)
+    })
 }
 
 /** Obsidian's size suffix on alt text (`![pic|200](a.png)`, `|200x100`);

@@ -35,7 +35,7 @@ describe('Embeds in a vault', () => {
     const open = (files: Record<string, string | Uint8Array>) => openVault(files, { path: 'index.md', services: ['resolver'] })
     const embeds = (c: HTMLElement) => [...c.querySelectorAll('.ezco-mde-embed')] as HTMLElement[]
 
-    it('shows an image found by name, a note, a section, and a card for anything else', async () => {
+    it('shows an image found by name, a note, a section, a PDF, and a card for anything else', async () => {
         const { container } = await open({
             'index.md': '# Index\n\n![[dot.png|50]]\n\n![[Plan]]\n\n![[Plan#Goals]]\n\n![[main.rs#L2-L3]]\n\n![[paper.pdf]]\n\n![[Ghost]]',
             'media/dot.png': PNG,
@@ -56,7 +56,8 @@ describe('Embeds in a vault', () => {
         // edit in the note is a fence: region-fence.test.ts).
         expect(lines.classList.contains('ezco-mde-embed--file')).toBe(true)
         expect(lines.textContent).toBe('main.rs · lines 2–3')
-        expect(file.classList.contains('ezco-mde-embed--file')).toBe(true)
+        // A PDF shows in the browser's viewer (rich-embeds.test.ts).
+        expect(file.classList.contains('ezco-mde-embed--pdf')).toBe(true)
         expect(missing.classList.contains('is-missing')).toBe(true)
     })
 

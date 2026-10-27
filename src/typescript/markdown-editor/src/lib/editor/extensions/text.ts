@@ -76,6 +76,13 @@ export const MarkdownText = Text.extend({
                     index?: number,
                 ) {
                     const text = node.text ?? ''
+                    // A link written as its URL (`<https://…>`, or bare: see
+                    // `LinkForm` in link.ts) is the URL as it is: escaping
+                    // would change what it points at.
+                    if (state.inAutolink) {
+                        state.text(text, false)
+                        return
+                    }
                     // `state.text` escapes Markdown's own characters; the
                     // autolink `<` is the one it does not know.
                     const write = (part: string) => {

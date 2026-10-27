@@ -93,9 +93,49 @@ Or only some of a file's lines, numbered as the file numbers them. Edits go back
 \`\`\`example.ts#L9-L11
 \`\`\`
 
+### Video, audio and players
+
+Video and audio from the vault play in the note; a YouTube, Vimeo, SoundCloud, Bandcamp or CodePen URL on its own line is a card that loads the player when pressed. See [[embeds]].
+
 ### Comments
 
 Select some text and choose **Comment** (or press ⌘⌥M) to start one beside it. A comment is a document of its own that quotes a passage of this one, so it travels with the file and reads as a document anywhere else.
 
 Try editing the content!
 `;
+/** The demo's note of embeds (\`embeds.md\`): one of each, over the
+ *  package's own test fixtures (\`src/test/fixtures/media\`). */
+export const embedsNote = `# Embeds
+
+Everything here is plain Markdown: another viewer shows the images' alt text, the files' links and the URLs.
+
+## From the vault
+
+A video, \`![a clip|480](src/test/fixtures/media/clip.mp4)\`:
+
+![a clip|480](src/test/fixtures/media/clip.mp4)
+
+A track, \`![[talk.mp3]]\`:
+
+![[talk.mp3]]
+
+A PDF, \`![[paper.pdf]]\`:
+
+![[paper.pdf]]
+
+## Players, loaded when pressed
+
+Each URL on a line of its own. Nothing is asked of the provider until its card is pressed (Enter, Space or a click; Escape or × puts the card back).
+
+https://www.youtube.com/watch?v=aqz-KE-bpKQ
+
+https://vimeo.com/76979871
+
+https://soundcloud.com/forss/flickermood
+
+https://bandcamp.com/EmbeddedPlayer/album=2162872411/size=large/
+
+https://codepen.io/team/codepen/pen/PNaGbb
+
+A URL with text around it, like https://youtu.be/aqz-KE-bpKQ here, stays a link.
+`

@@ -4,7 +4,8 @@ import { frames, trackEditors, waitFor } from '../../test/utils'
 /**
  * What the editor draws is there to be seen: every block's glyph in the
  * gutter, a code block's toolbar and its icon, a callout's icon and title,
- * the front matter's header, a fold's chevron and ellipsis, the indicator
+ * the front matter's header, a fold's chevron and ellipsis, a provider's
+ * card under its URL, the indicator
  * beside the active block, and the editor's own toolbar. Each is checked
  * in a real browser for a box of some size, for being painted (no
  * `display: none`, `visibility: hidden` or zero opacity up the tree) and
@@ -43,6 +44,8 @@ const NOTE = [
     '```',
     '',
     '---',
+    '',
+    'https://youtu.be/dQw4w9WgXcQ',
     '',
     'The last paragraph.',
 ].join('\n')
@@ -103,6 +106,13 @@ describe('What the editor draws can be seen', () => {
         note(blank(container.querySelector('.ezco-mde-fm-rest'), 'the front matter’s resting line'))
         note(blank(container.querySelector('.ezco-mde-fm-rest-key'), 'the front matter’s key'))
         note(blank(container.querySelector('.ezco-mde-fm-rest-value'), 'the front matter’s value'))
+
+        // A provider's card under its URL: the play disc, its name and label.
+        note(blank(container.querySelector('.ezco-mde-player-card'), 'the provider’s card'))
+        note(blank(container.querySelector('.ezco-mde-player-play')?.parentElement ?? null, 'the card’s play glyph'))
+        note(unseen(container.querySelector('.ezco-mde-player-play'), 'the card’s play glyph'))
+        note(blank(container.querySelector('.ezco-mde-player-name'), 'the card’s provider'))
+        note(blank(container.querySelector('.ezco-mde-player-label'), 'the card’s label'))
 
         // The editor's own toolbar, with its icon.
         note(blank(container.querySelector('.ezco-mde-toolbar .cm-toolbar-state-icon'), 'the toolbar’s icon'))

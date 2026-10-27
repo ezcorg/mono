@@ -15,6 +15,7 @@ import type { TerminalHost } from './extensions/terminal';
 import { styleModule } from './styles';
 import { el } from './ui/dom';
 import { ExtendedLink } from './extensions/link';
+import type { EmbedProvider } from './extensions/embed-providers';
 import { Settings, settingsOf, type SettingsOptions } from './settings';
 import { settingsFileExtensions } from './settings-file';
 import { LinkMenu } from './extensions/link-menu';
@@ -161,6 +162,16 @@ export type MarkdownSetupOptions = {
     /** Images. `attachments` is the vault folder pasted and dropped images are
      *  stored in (default `attachments`); `false` leaves pasting to the browser. */
     images?: Partial<ImageOptions>;
+    /** Video, audio and providers' players. `providers` are the players a
+     *  URL on its own line (or `![](url)`) shows as, behind a card that
+     *  loads nothing until pressed: `DEFAULT_EMBED_PROVIDERS` (YouTube,
+     *  Vimeo, SoundCloud, Bandcamp, CodePen, a PDF on the web) unless
+     *  given; `[]` for none. Each is an `EmbedProvider`: a `name`, a pure
+     *  `match(url)` (what the card shows, read from the URL alone), a
+     *  `src(match)` (the player's address), the frame's `sandbox`, `allow`
+     *  and `referrerPolicy`, and its `aspect`. Whether they show at all is
+     *  the reader's (`embeds.players`, `embeds.media`). */
+    embeds?: EmbedsOptions;
     /** Finds files by name and notes by their text, for the toolbar (the
      *  command palette) and embedded codeblocks. */
     search?: FileSearch;
@@ -192,6 +203,11 @@ export type MarkdownSetupOptions = {
     /** The notice over the note when a save was refused for a conflict
      *  (default on). `false` for an editor that only shows a document. */
     conflictNotice?: boolean;
+}
+
+export interface EmbedsOptions {
+    /** The providers whose URLs show as players; `DEFAULT_EMBED_PROVIDERS` by default. */
+    providers?: readonly EmbedProvider[];
 }
 
 export interface CommentsSetupOptions {
@@ -384,6 +400,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             files: services.files,
             links: { resolver: services.resolver, open: openInHost },
             codeblock: options.codeblock,
+            embeds: options.embeds,
             inference: options.inference,
             frontMatter: false,
             footnotes: false,
@@ -424,7 +441,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             })]
             : []),
         ExtendedLink.configure({}),
-        ...syntaxExtensions({ ...options, links: { ...options.links, resolver: services.resolver }, embeds: { render: innerSetup } }),
+        ...syntaxExtensions({ ...options, links: { ...options.links, resolver: services.resolver }, embeds: { render: innerSetup, providers: options.embeds?.providers } }),
         StarterKit.configure({
             // Our own code block (extensions/codeblock.ts), lists
             // (extensions/lists.ts: markers, letters, kinds switched), paragraph
@@ -712,6 +729,8 @@ export { MarkdownText } from './extensions/text';
 export { Image, attachImages } from './extensions/image';
 export type { ImageOptions } from './extensions/image';
 export { Embed } from './extensions/embed';
+export { RichEmbeds, ownLineUrl, ownLineCard, addOwnLineCase, redrawOwnLines, playerCase, playerCard, type OwnLineCard, type OwnLineCase, type RichEmbedsOptions, type RichEmbedsStorage } from './extensions/rich-embeds';
+export { DEFAULT_EMBED_PROVIDERS, matchProvider, youtube, vimeo, soundcloud, bandcamp, codepen, pdf as pdfProvider, type EmbedProvider, type EmbedMatch } from './extensions/embed-providers';
 export { FileTree } from './extensions/file-tree';
 export type { FileTreeOptions } from './extensions/file-tree';
 export type { LinksPanelOptions } from './extensions/links-panel';

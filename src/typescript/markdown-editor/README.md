@@ -210,12 +210,52 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | Wikilinks `[[note]]`, `[[note\|text]]`, `[[note#heading]]`, `[[#heading]]` | resolved by the host; a dangling link is dimmed and creates its note when followed; `[[` offers the vault's notes |
 | Embeds `![[target]]` | an image by name, a note or one of its sections (read-only), or a card that opens the file (`![[src/lib.rs#L40-L80]]` names its lines; to show and edit them, use a fence) |
 | Images `![alt](path)` | read from the vault as bytes; `\|200` in the alt sizes; pasted or dropped images are stored under `attachments/` |
+| Video and audio `![alt](clip.mp4)`, `![[clip.mp4\|400]]`, `![[talk.mp3]]` | a `<video controls>` or `<audio controls>` over the file's bytes from the vault (`mp4`, `m4v`, `mov`, `webm`, `ogv`; `mp3`, `m4a`, `aac`, `wav`, `ogg`, `opus`, `flac`), `\|400` in the alt or the alias for its width; a file on the web loads nothing until played. With the setting `embeds.media` off, a small card naming the file |
+| PDF `![[paper.pdf]]`, `![](paper.pdf)` | the browser's PDF viewer in the note, over the file's bytes (a `data:` URL, so the frame's document has an opaque origin; the viewer is the browser's, and WebKitGTK has none); a PDF on the web (`https://…/paper.pdf` on its own line, or `![](…)`) is never framed: a card that opens it in a new tab |
+| Provider embeds: a URL on its own line, or `![](url)` | YouTube (`watch?v=`, `youtu.be`, `shorts`), Vimeo, SoundCloud (a track or a set), Bandcamp (the `EmbeddedPlayer` URL from its Share → Embed, in the note's colours; an album or track page is a card that opens it in a new tab), CodePen (a pen): a card naming the provider and what the URL says, then, pressed (a click, or Enter/Space: ↓ from the URL's line reaches it), the player in a sandboxed frame from the privacy-enhanced host where there is one (`youtube-nocookie.com`, Vimeo's `dnt=1`); Escape or × puts the card back. Nothing is asked of the provider before the press. "Its own line" is a paragraph that is the URL alone (spaces aside), as a bare URL, `<url>`, `[url](url)` or unlinked; a URL with text around it, or a link with other text, stays a link. The note keeps the URL as written, so any other viewer shows a link. `embeds.players` off shows none. A host adds its own case for such a URL (a link preview's card) after the players' with `addOwnLineCase(editor, (editor, href, paragraph) => card | null)` and `redrawOwnLines(view)` once its data is in |
 | Front matter | the note's properties as the YAML itself, a plain text block of the note, kept byte for byte. At rest (the caret elsewhere) one muted line above the title shows their values in the chrome's face, links first (`related Other note · tags design, editor · date 2026-10-26`), cut to one line with the whole on hover: `id` left out (`frontMatter.quiet`), `title` too when the first heading says the same, a link as its name (a press follows it), nothing at all when nothing is left, or a count (`frontMatter.summary`). ↑ from the note's first line, a press on the line, Tab to it and Enter, or "Edit properties" in the gutter menu puts the caret in the YAML, drawn in the code face with no surface: keys, dashes, quotes and comments muted, `id` fainter, links in the link colour and drawn as their names off the caret's line (⌘/Ctrl-Enter or ⌘-click follows one), a line the YAML parser rejects underlined and kept as written. Enter keeps the indent and a list's `- ` (after a bare `key:` it indents, for a map or, with `- ` typed, a list; on an empty entry it ends the list); `[[` offers the vault's notes and writes the quotes YAML needs (`related: "[[Other note]]"`); Backspace in an empty block removes it; Escape or ↓ past the last line leaves, and the YAML closes again unless `frontMatter.collapsed` is off. A note gets front matter by `---` typed on its first line (which asks: front matter, or a divider?), by pasting a `---` block at its top, or by the "Front matter" slash command. `id:` assigned on first open when the host asks (`assignId`); an empty block given to every note opened without one when it asks (`ensure`) |
 | Blank lines | blocks are spaced by the editor; a run of blank lines between two paragraphs, typed or pasted, is kept all the same, each past the first an empty paragraph (written as `&nbsp;`) |
 | Math `$…$`, `$$…$$` | KaTeX by default (loaded on first use), any `MathRenderer` otherwise; prices stay text |
 | Footnotes `[^1]` | numbered by first use, definitions kept where written |
 | Bracketed spans `[text]{#id .class key=value}` | Pandoc's and Djot's attributed text; a comment's pin |
 | Callouts `> [!note] Title` | kinds and aliases, fold markers, Obsidian's syntax. Drawn as a quote in the kind's colour (a rule down the left, a tint, no corners): the kind's icon, the title and, when it folds, a chevron on one line, the body under them across the box. The icon is a menu of every kind, each in its colour, typed to filter (`war` for a warning); the same menu opens under the caret after the "Callout" slash command and "Turn into → Callout", so the kind is chosen as the callout is made. The gutter shows the kind's icon, and the block's menu the common kinds (the one in force checked), "Other kind…", whether it is collapsible, and a plain quote or paragraphs instead. A pasted callout stays one |
+
+### Embeds: the providers
+
+`createEditor({ embeds: { providers } })` gives the players a URL shows as:
+`DEFAULT_EMBED_PROVIDERS` (`youtube`, `vimeo`, `soundcloud`, `bandcamp`,
+`codepen`, `pdfProvider`) unless given, `[]` for none, or a list of the
+host's own:
+
+```ts
+import { createEditor, DEFAULT_EMBED_PROVIDERS, type EmbedProvider } from '@joinezco/markdown-editor'
+
+const peertube: EmbedProvider = {
+    name: 'PeerTube',
+    // What the card shows, from the URL alone: no request.
+    match: (url) => {
+        const id = url.hostname === 'video.example.org' ? /^\/w\/(\w+)$/.exec(url.pathname)?.[1] : undefined
+        return id ? { id } : null
+    },
+    // What the frame loads once the card is pressed.
+    src: (match) => `https://video.example.org/videos/embed/${match.id}?autoplay=1`,
+    sandbox: 'allow-scripts allow-same-origin allow-presentation', // the default; null for none
+    allow: 'autoplay; fullscreen',
+    referrerPolicy: 'no-referrer', // the default
+    aspect: 16 / 9, // or { height: 166 }, or a function of the match
+    // opensInTab: true, // pressed, open `src` in a new tab instead of a frame
+}
+createEditor({ element, embeds: { providers: [...DEFAULT_EMBED_PROVIDERS, peertube] } })
+```
+
+`src(match, context)` gets the note's colours at the press
+(`context.colors.background`, `text`, `accent`, six hex digits; `dark`).
+A player served from the page's own origin loses `allow-same-origin`.
+A match may carry a `label` (what the card names it by), and a `title` and
+an `image`, which the card shows when they are there (a poster of the
+player's shape with an image); no provider fetches them. Every frame is
+`credentialless` (none of the provider's cookies go with it; a host page
+that isolates itself with COEP can still load it) and `loading="lazy"`.
 
 Every extension is exported on its own; `markdownSetup()` returns the default
 set (`minimalSetup()` a lean one) for `new Editor({ extensions })`, and

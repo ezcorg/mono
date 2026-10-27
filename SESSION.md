@@ -4,6 +4,22 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- At 1000px the demo's note column runs to the window's right edge with
+  no padding: code windows, embed cards and the PDF frame touch it.
+- The browser's PDF viewer names a vault PDF by its URL in its toolbar
+  (`pdf;base64,J…` for the `data:` URL, a uuid for a blob). Cosmetic.
+- A loaded player keeps its accent focus ring after a mouse press when
+  the focus is moved to it by script (`:focus-visible` heuristics);
+  only seen with synthetic clicks.
+- `![](https://example.com/page)` (a non-image URL in image syntax) is
+  still an `<img>` that fails: a quiet link card would be kinder.
+- Round trips that still rewrite a note (seen in review, not this
+  stream's): a table's delimiter row `| - |` comes back `| --- |`, and a
+  hard break written as two trailing spaces comes back as `\` + newline.
+- Link previews (stream E) draw their own card between blocks with their
+  own own-line rule; rich-embeds' `addOwnLineCase` is the shared seam
+  (one rule, no provider URL with both cards, kept across edits above).
+
 - A fold's head is cut to one line, but the caret can still be moved onto
   a hidden second line of it (End, or typing past the wrap); nothing opens
   the fold then. Code editors have the same edge, but a "caret on a cut

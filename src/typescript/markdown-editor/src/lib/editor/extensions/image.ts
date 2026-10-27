@@ -12,13 +12,16 @@
  */
 import { Editor, Node, mergeAttributes } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, Selection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { basename, dirname, extname, joinPath, relativePath } from '@joinezco/storage'
 import { decodeDestination, encodeDestination } from '@joinezco/vault'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'
 import { setupOnce } from './markdown-it'
-import { IMAGE_EXTENSIONS, altOf, isUrl, objectUrlFor, resolveAsset, sizeOf, vaultOf } from './assets'
+import { IMAGE_EXTENSIONS, altOf, isUrl, mediaKindOf, objectUrlFor, pdfUrlFor, resolveAsset, sizeOf, vaultOf } from './assets'
+import { matchProvider } from './embed-providers'
+import { configuredProviders, mediaElement, mediaShown, playerCard, providersOf, quietCard, type PlayerCard } from './rich-embeds'
+import { settingsOf } from '../settings'
 
 export interface ImageOptions {
     /** The vault folder pasted and dropped images are stored in; `false`
@@ -220,7 +223,7 @@ export const Image = Node.create<ImageOptions>({
 
     addNodeView() {
         const editor = this.editor
-        return ({ node }) => {
+        return ({ node, getPos }) => {
             let current = node
             const dom = document.createElement('span')
             dom.className = 'ezco-mde-image'
@@ -230,43 +233,103 @@ export const Image = Node.create<ImageOptions>({
             dom.append(img)
             let url: string | null = null
             let token = 0
+            /** A provider's card, when the image is a player (`![](https://youtu.be/…)`). */
+            let player: PlayerCard | null = null
             const release = () => {
                 if (url) URL.revokeObjectURL(url)
                 url = null
+            }
+            /** What the node shows: the image, or (for a video, a track, a
+             *  PDF, a provider's URL) something in its place. */
+            const showing = (el: HTMLElement, kind: string) => {
+                player?.destroy()
+                player = null
+                dom.dataset.kind = kind
+                dom.replaceChildren(el)
+            }
+            const leave = (direction: 'up' | 'down') => {
+                const pos = getPos()
+                if (pos === undefined) return
+                const { doc } = editor.state
+                const at = direction === 'up' ? pos : pos + current.nodeSize
+                editor.view.dispatch(editor.state.tr.setSelection(Selection.near(doc.resolve(at), direction === 'up' ? -1 : 1)).scrollIntoView())
+                editor.view.focus()
             }
             const render = async () => {
                 const mine = ++token
                 const src = String(current.attrs.src ?? '')
                 const { width, height } = sizeOf(current.attrs.alt)
-                img.alt = altOf(current.attrs.alt)
-                img.title = current.attrs.title ?? ''
-                img.style.width = width ? `${width}px` : ''
-                img.style.height = height ? `${height}px` : ''
+                const alt = altOf(current.attrs.alt)
                 dom.classList.remove('is-missing')
                 dom.removeAttribute('data-missing')
+                if (src && isUrl(src)) {
+                    // A provider's URL is its card, never an `<img>` (which
+                    // would ask the provider for the page as an image).
+                    const found = matchProvider(configuredProviders(editor), src)
+                    const known = matchProvider(providersOf(editor), src)
+                    if (known) {
+                        release()
+                        const card = playerCard(known.provider, alt ? { ...known.match, title: known.match.title ?? alt } : known.match, leave)
+                        showing(card.dom, 'player')
+                        player = card
+                        return
+                    }
+                    const kind = mediaKindOf(src)
+                    if (found || (kind && !mediaShown(editor))) {
+                        release()
+                        showing(quietCard(alt || src, src), 'link')
+                        return
+                    }
+                    if (kind) {
+                        release()
+                        showing(mediaElement(kind, src, { width, height, title: alt, remote: true }), kind)
+                        return
+                    }
+                }
                 if (!src || isUrl(src)) {
                     release()
+                    if (dom.firstChild !== img) showing(img, 'image')
+                    img.alt = alt
+                    img.title = current.attrs.title ?? ''
+                    img.style.width = width ? `${width}px` : ''
+                    img.style.height = height ? `${height}px` : ''
                     img.src = src
                     return
                 }
                 const { fs } = vaultOf(editor)
                 const resolution = await resolveAsset(editor, src, 'markdown')
                 if (mine !== token) return
+                const kind = mediaKindOf(resolution?.path ?? src)
                 if (!fs || !resolution?.exists) {
                     release()
+                    if (dom.firstChild !== img) showing(img, 'image')
                     img.removeAttribute('src')
                     dom.classList.add('is-missing')
                     dom.setAttribute('data-missing', resolution?.path ?? src)
                     return
                 }
+                if (kind && !mediaShown(editor)) {
+                    release()
+                    showing(quietCard(basename(resolution.path), resolution.path), 'file')
+                    return
+                }
                 try {
-                    const next = await objectUrlFor(fs, resolution.path)
+                    const next = await (kind === 'pdf' ? pdfUrlFor(fs, resolution.path) : objectUrlFor(fs, resolution.path))
                     if (mine !== token) {
                         URL.revokeObjectURL(next)
                         return
                     }
                     release()
                     url = next
+                    if (kind) {
+                        showing(mediaElement(kind, next, { width, height, title: alt || basename(resolution.path) }), kind)
+                        return
+                    }
+                    if (dom.firstChild !== img) showing(img, 'image')
+                    img.alt = alt
+                    img.title = current.attrs.title ?? ''
+                    img.style.width = width ? `${width}px` : ''
+                    img.style.height = height ? `${height}px` : ''
                     img.src = next
                 } catch {
                     dom.classList.add('is-missing')
@@ -274,6 +337,16 @@ export const Image = Node.create<ImageOptions>({
                 }
             }
             void render()
+            // A reader's choice (`embeds.*`) shows the node again.
+            // Only when one of them changed: anything else would restart a
+            // playing video.
+            const choices = () => `${providersOf(editor).length > 0} ${mediaShown(editor)}`
+            let chosen = choices()
+            const off = settingsOf(editor)?.subscribe(() => {
+                if (choices() === chosen) return
+                chosen = choices()
+                void render()
+            }) ?? (() => {})
             return {
                 dom,
                 update(next) {
@@ -283,9 +356,13 @@ export const Image = Node.create<ImageOptions>({
                     if (changed) void render()
                     return true
                 },
+                // The player and the media controls take their own events.
+                stopEvent: (e) => !!(e.target as HTMLElement).closest?.('.ezco-mde-player, .ezco-mde-media') && e.type !== 'dragstart',
                 destroy() {
                     token++
                     release()
+                    player?.destroy()
+                    off()
                 },
             }
         }
