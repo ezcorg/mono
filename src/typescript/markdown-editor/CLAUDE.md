@@ -395,6 +395,17 @@ demo. So, for any change that shows:
   (the CRDT is behind the note then); presence sends again on the session's
   update. Never flush from a selection handler: it would make one change
   per keystroke.
+- To keep how a block was written (a table's rows, a divider's `***`, a
+  break's trailing spaces), wrap markdown-it's *block* (or inline) rule
+  and read the line from the block state, `src.slice(bMarks[n] +
+  tShift[n], eMarks[n])`: a core rule sees only `state.src`, whose lines
+  in a quote or a list item still carry their `> ` and indent. Put the
+  form on the token as a `data-md-*` attribute, read it as a
+  `rendered: false` node attribute (`table.ts`, `horizontal-rule.ts`,
+  `hard-break.ts`).
+- In a serializer, `state.write('')` puts down a quote's `> ` (the
+  state's `delim`) first: take `state.out.length` after it to have only
+  the block's own text (`table.ts` swaps a row's text for its source).
 - `editor.view` throws before Tiptap's mount and after destruction: code
   run from a timer, a frame or a sync callback reads it through `viewOf`
   (`live/share.ts`).
