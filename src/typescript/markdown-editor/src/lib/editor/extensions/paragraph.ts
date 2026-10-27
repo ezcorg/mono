@@ -19,7 +19,14 @@ import { eachToken, setupOnce } from './markdown-it'
  * (no stray whitespace to trip over when the user starts typing in it).
  * Empty paragraphs at the very end of the document are not spacing and
  * write nothing.
+ *
+ * A blank paragraph read as an entity (`&nbsp;`, `&#160;`) is empty the
+ * same way, and keeps the entity (`blank`) to be written with again: the
+ * note stays as it was typed. One made in the editor is written as the
+ * character itself.
  */
+const BLANK_ENTITY = /^&(?:nbsp|#160|#[xX][aA]0);$/
+
 export const Paragraph = Node.create({
     name: 'paragraph',
     priority: 1000,
@@ -35,6 +42,20 @@ export const Paragraph = Node.create({
 
     parseHTML() {
         return [{ tag: 'p' }]
+    },
+
+    addAttributes() {
+        return {
+            // How a blank paragraph was written when it was read as an
+            // entity; null for the character, or for any other paragraph.
+            // Not carried to the half a split makes.
+            blank: {
+                default: null,
+                rendered: false,
+                keepOnSplit: false,
+                parseHTML: (element: HTMLElement) => element.getAttribute('data-md-blank'),
+            },
+        }
     },
 
     renderHTML({ HTMLAttributes }) {
@@ -79,7 +100,7 @@ export const Paragraph = Node.create({
                     if (node.content.size === 0) {
                         // NBSP keeps an otherwise-empty paragraph from
                         // collapsing into adjacent blank lines on re-parse.
-                        state.write('\u00A0')
+                        state.write(node.attrs.blank ?? '\u00A0')
                         state.closeBlock(node)
                         return
                     }
@@ -97,6 +118,21 @@ export const Paragraph = Node.create({
                             if (token.content === '\u00A0') {
                                 token.content = ''
                                 token.children = []
+                            }
+                        })
+                        // The entity's form: the same empty paragraph, with
+                        // the entity kept on its open token (a paragraph a
+                        // tight list hides has no element to carry it, and
+                        // stays the text it was).
+                        markdownit.core.ruler.push('ezco_blank_entity', (state: any) => {
+                            const tokens = state.tokens
+                            for (let i = 1; i < tokens.length; i++) {
+                                const open = tokens[i - 1]
+                                if (tokens[i].type !== 'inline' || open.type !== 'paragraph_open' || open.hidden) continue
+                                if (!BLANK_ENTITY.test(tokens[i].content)) continue
+                                open.attrSet('data-md-blank', tokens[i].content)
+                                tokens[i].content = ''
+                                tokens[i].children = []
                             }
                         })
                     }),

@@ -13,12 +13,6 @@ const { make } = trackEditors()
 const roundTrip = (text: string) => getMarkdownContent(make(text).editor)
 
 describe('Known round-trip failures', () => {
-    // paragraph.ts writes an extra blank line as U+00A0; the README says `&nbsp;`.
-    it.fails('`&nbsp;` for a blank line is written as it was', () => {
-        const text = 'One.\n\n&nbsp;\n\nTwo.'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     // Was written back as an autolink `<…>`; round-trips since the embeds
     // work (afe1e9c) writes a link whose text is its address as it was.
     it('a bare URL stays bare', () => {

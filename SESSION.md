@@ -80,8 +80,8 @@ Incidental findings, deferred (see AGENTS.md).
   - a leading blank line is dropped; an empty numbered item `2. ` gains a
     non-breaking space (the demo's own note, `src/example.ts`, has both,
     and loses its cells' padding and a double blank line).
-- README says an extra blank line is "written as `&nbsp;`"; the editor
-  writes U+00A0 itself (and reads `&nbsp;` as it).
+- (fixed: a blank line read as `&nbsp;` is written back as `&nbsp;`; one
+  made in the editor is U+00A0, which the README now says.)
 - A fence named by a file (```` ```src/app.ts ````) in an editor with no
   filesystem empties its body after mounting (the file is the source of
   truth, and there is none). Surprising in a test; maybe right.

@@ -89,7 +89,8 @@ describe('Copy', () => {
     it('keeps spacing paragraphs inside a selection', () => {
         const editor = open('A\n\n&nbsp;\n\nB')
         editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)))
-        expect(copied(editor).text).toBe('A\n\n \n\nB')
+        // The blank line as it was written (an entity stays one).
+        expect(copied(editor).text).toBe('A\n\n&nbsp;\n\nB')
     })
 
     it('puts the selection on the clipboard as Markdown text and as HTML', () => {
