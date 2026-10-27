@@ -72,7 +72,9 @@ Incidental findings, deferred (see AGENTS.md).
   - two adjacent lists of different markers (`*` then `-`, task lists
     too) get two blank lines between them (the list serializer's
     separation of adjacent lists).
-  - `***` is written `---` (the divider's serializer).
+  - (fixed: a divider keeps its markup, `***`, `___`, `- - -`, in the
+    note's editor; `minimalSetup` keeps StarterKit's divider and still
+    writes `---`. A divider typed as `***` is still written `---`.)
   - `> Outer\n> > Inner` gains a `>` line (blocks inside a quote are
     separated by a blank quoted line).
   - a leading blank line is dropped; an empty numbered item `2. ` gains a

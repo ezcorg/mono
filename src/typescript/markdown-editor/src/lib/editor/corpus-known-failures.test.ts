@@ -36,12 +36,6 @@ describe('Known round-trip failures', () => {
         expect(roundTrip(text)).toBe(text)
     })
 
-    // The divider is written `---` whatever it was typed as.
-    it.fails('a `***` divider stays `***`', () => {
-        const text = 'Above.\n\n***\n\nBelow.'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     // The serializer separates a quote's paragraph and a nested quote with a `>` line.
     it.fails('a nested quote right after a line stays without a blank `>` line', () => {
         const text = '> Outer\n> > Inner, nested.'
