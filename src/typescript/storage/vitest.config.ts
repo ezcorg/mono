@@ -24,7 +24,10 @@ export default defineConfig({
                     include: ['src/**/*.browser.test.ts'],
                     browser: {
                         enabled: true,
-                        provider: playwright(),
+                        // `CHROMIUM_BIN` names a Chromium to run instead of Playwright's own
+                        // download (a host whose libraries the download cannot load); unset, as
+                        // in CI, nothing changes.
+                        provider: playwright(process.env.CHROMIUM_BIN ? { launchOptions: { executablePath: process.env.CHROMIUM_BIN } } : {}),
                         headless: true,
                         instances: [{ browser: 'chromium' }],
                     },

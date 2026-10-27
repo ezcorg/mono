@@ -26,7 +26,9 @@ const opt = (name, fallback) => {
 const flag = (name) => args.includes(name)
 const url = opt('--url', 'http://127.0.0.1:5173/')
 
-const browser = await chromium.launch()
+// `CHROMIUM_BIN` names a Chromium to run instead of Playwright's own (as the
+// vitest configs take it).
+const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {})
 try {
   const page = await browser.newPage({ viewport: { width: Number(opt('--width', 1400)), height: Number(opt('--height', 900)) }, colorScheme: flag('--dark') ? 'dark' : 'light' })
   page.on('pageerror', (e) => console.error('page error:', e.message))
