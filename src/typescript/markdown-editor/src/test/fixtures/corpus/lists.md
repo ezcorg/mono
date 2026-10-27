@@ -8,6 +8,8 @@ Between the bullets.
 - A dash
 - Another dash
 
+* Straight after, a star
+
 1. First
 2. Second
    1. Nested numbered

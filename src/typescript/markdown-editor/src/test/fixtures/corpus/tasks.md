@@ -8,4 +8,6 @@ Between the tasks.
 
 * [x] Loose, with space between
 
+- [ ] And a dash task right after
+
 Text after.

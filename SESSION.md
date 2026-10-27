@@ -70,9 +70,8 @@ Incidental findings, deferred (see AGENTS.md).
     for a typed one.)
   - (fixed upstream by afe1e9c: a bare URL is now written bare; the case
     is a plain test.)
-  - two adjacent lists of different markers (`*` then `-`, task lists
-    too) get two blank lines between them (the list serializer's
-    separation of adjacent lists).
+  - (fixed: two adjacent bullet or task lists of different markers keep
+    the blank lines read between them, one when made in the editor.)
   - (fixed: a divider keeps its markup, `***`, `___`, `- - -`, in the
     note's editor; `minimalSetup` keeps StarterKit's divider and still
     writes `---`. A divider typed as `***` is still written `---`.)

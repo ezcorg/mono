@@ -162,6 +162,73 @@ const starBulletInputRegex = /^\s*([*+])\s$/
 // The trailing char is the first content character; we keep it.
 const dashBulletInputRegex = /^-\s([^\s[])$/
 
+// ==============================================================================
+// Two lists in a row
+// ==============================================================================
+
+/**
+ * Two lists of one kind in a row are one list to CommonMark unless something
+ * parts them, so prosemirror-markdown's `renderList` puts two blank lines
+ * between them. A change of bullet (`*` then `-`) already parts them: one
+ * blank line does, and the second was written into every such note. A bullet
+ * list after another of the other marker (and a numbered list after one
+ * that counts or closes otherwise) is parted as it was read: by the blank
+ * lines before it (`gap`, from `data-md-gap`), as `partingOf` says.
+ */
+function separateFromPrevious(state: any, node: PMNode): void {
+    const before = state.closed as PMNode | null
+    if (!before || before.type !== node.type || before.attrs.marker === node.attrs.marker) return
+    state.flushClose(partingOf(state, node))
+}
+
+/** The newlines before a list that is already apart from the one before it:
+ *  the blank lines read (none, one, two at most), else none inside a tight
+ *  list's item (a blank line there would loosen the list around it) and one
+ *  elsewhere. */
+function partingOf(state: any, node: PMNode): number {
+    const gap = node.attrs.gap as number | null
+    if (gap != null) return Math.min(gap, 2) + 1
+    return state.inTightList ? 1 : 2
+}
+
+/** The same for a numbered or lettered list: one after another that counts
+ *  otherwise (letters after numbers) or is written with the other delimiter
+ *  (`1)` after `1.`, which `delimiterFor` also makes of two lists that had
+ *  the same) is already a list of its own. */
+function separateOrderedFromPrevious(state: any, node: PMNode, parent: PMNode | null, index: number): void {
+    const before = state.closed as PMNode | null
+    if (!before || before.type !== node.type || !parent || index < 1 || parent.child(index - 1) !== before) return
+    const counts = (list: PMNode) => list.attrs.type ?? null
+    if (counts(before) === counts(node) && delimiterFor(before, parent, index - 1) === delimiterFor(node, parent, index)) return
+    state.flushClose(partingOf(state, node))
+}
+
+/** `gap` for a list: the blank lines read before it (a line of only `>`
+ *  and spaces is a blank line in a quote); null for one made here. */
+const gapAttribute = {
+    gap: {
+        default: null,
+        rendered: false,
+        keepOnSplit: false,
+        parseHTML: (element: HTMLElement) => {
+            const gap = element.getAttribute('data-md-gap')
+            return gap == null ? null : Number(gap)
+        },
+    },
+}
+
+const rememberGaps = (markdownit: any) => setupOnce(markdownit, 'listGap', () => {
+    markdownit.core.ruler.push('ezco_list_gap', (state: any) => {
+        const lines: string[] = state.src.split('\n')
+        for (const token of state.tokens) {
+            if ((token.type !== 'bullet_list_open' && token.type !== 'ordered_list_open') || !token.map) continue
+            let gap = 0
+            for (let n = token.map[0] - 1; n >= 0 && /^[ \t>]*$/.test(lines[n]); n--) gap++
+            if (token.map[0] > 0) token.attrSet('data-md-gap', String(gap))
+        }
+    })
+})
+
 /**
  * A list holding task items and plain items both (GFM's `- [ ] a` then
  * `- b`) cannot be one list here: each run of a kind becomes a list of its
@@ -220,6 +287,7 @@ export const BulletList = Node.create({
                 renderHTML: (attributes) =>
                     attributes.marker === 'dash' ? { 'data-marker': 'dash' } : {},
             },
+            ...gapAttribute,
         }
     },
 
@@ -238,6 +306,7 @@ export const BulletList = Node.create({
                 // round-trip as themselves (overrides tiptap-markdown's
                 // default, which forces the global `bulletListMarker`).
                 serialize(state, node) {
+                    separateFromPrevious(state, node)
                     const marker = node.attrs.marker === 'dash' ? '-' : '*'
                     return state.renderList(node, '  ', () => `${marker} `)
                 },
@@ -246,11 +315,14 @@ export const BulletList = Node.create({
                     // so the resulting <ul> carries data-marker="dash", which
                     // `addAttributes` reads back. (`*`/`+` stay the default
                     // bullet marker.)
-                    setup: (markdownit: any) => setupOnce(markdownit, 'bulletMarker', () => {
-                        eachToken(markdownit, 'ezco_bullet_marker', 'bullet_list_open', (token) => {
-                            if (token.markup === '-') token.attrSet('data-marker', 'dash')
+                    setup: (markdownit: any) => {
+                        setupOnce(markdownit, 'bulletMarker', () => {
+                            eachToken(markdownit, 'ezco_bullet_marker', 'bullet_list_open', (token) => {
+                                if (token.markup === '-') token.attrSet('data-marker', 'dash')
+                            })
                         })
-                    }),
+                        rememberGaps(markdownit)
+                    },
                     updateDOM: splitMixedTaskLists,
                 },
             } as MarkdownNodeSpec,
@@ -455,6 +527,7 @@ export const OrderedList = Node.create({
                 parseHTML: (element) => (element.getAttribute('data-delimiter') === ')' ? ')' : '.'),
                 renderHTML: (attributes) => (attributes.delimiter === ')' ? { 'data-delimiter': ')' } : {}),
             },
+            ...gapAttribute,
         }
     },
 
@@ -477,6 +550,7 @@ export const OrderedList = Node.create({
                     const start = Number(node.attrs.start) || 1
                     const type = node.attrs.type as string | null
                     const delimiter = delimiterFor(node, parent, index)
+                    separateOrderedFromPrevious(state, node, parent, index)
                     const labels = Array.from({ length: node.childCount }, (_, i) => orderedLabel(start + i, type))
                     const width = Math.max(...labels.map((l) => l.length))
                     const gap = type === 'A' && delimiter === '.' ? '  ' : ' '
@@ -484,6 +558,7 @@ export const OrderedList = Node.create({
                 },
                 parse: {
                     setup: (markdownit: any) => setupOnce(markdownit, 'orderedList', () => {
+                        rememberGaps(markdownit)
                         letteredListRule(markdownit)
                         // A list written `1)` keeps its delimiter.
                         eachToken(markdownit, 'ezco_ordered_delimiter', 'ordered_list_open', (token) => {
@@ -539,6 +614,7 @@ export const TaskList = StockTaskList.extend({
                 parseHTML: (element: HTMLElement) => (element.getAttribute('data-marker') === 'dash' ? 'dash' : 'bullet'),
                 renderHTML: (attributes: Record<string, unknown>) => (attributes.marker === 'dash' ? { 'data-marker': 'dash' } : {}),
             },
+            ...gapAttribute,
             tight: {
                 default: true,
                 parseHTML: (element: HTMLElement) => element.getAttribute('data-tight') === 'true' || !element.querySelector('p'),
@@ -551,6 +627,7 @@ export const TaskList = StockTaskList.extend({
         return {
             markdown: {
                 serialize(state, node) {
+                    separateFromPrevious(state, node)
                     const marker = node.attrs.marker === 'dash' ? '-' : '*'
                     return state.renderList(node, '  ', () => `${marker} `)
                 },

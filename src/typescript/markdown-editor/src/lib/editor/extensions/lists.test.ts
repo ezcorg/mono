@@ -27,6 +27,30 @@ const shape = (editor: MarkdownEditor) => {
 }
 
 describe('Lists as written', () => {
+    // A change of bullet parts two lists: one blank line between them is
+    // enough, and as many as were read are kept. Two lists of one marker
+    // need two (or they are one list), which the serializer writes.
+    it.each([
+        '* A star\n\n- A dash',
+        '- [ ] A dash task\n\n* [ ] A star task',
+        '* A star\n\n\n- A dash',
+        '> * Quoted star\n>\n> - Quoted dash',
+        '1. A number\n\n1) Another delimiter',
+        '1. A number\n\n\n1) Two blank lines',
+        '1. A number\n\na. A letter',
+        '* No blank line\n- between them',
+        '- An item\n  * with a star list\n  - and a dash list in it',
+    ])('keeps the blank lines between two lists, %j', (text) => {
+        expect(md(open(text).editor)).toBe(text)
+    })
+
+    it('parts a list made in the editor from one of the other marker by one blank line', () => {
+        const { editor } = open('')
+        const list = (marker: string, text: string) => ({ type: 'bulletList', attrs: { marker }, content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }] })
+        editor.commands.setContent({ type: 'doc', content: [list('bullet', 'A star'), list('dash', 'A dash')] })
+        expect(md(editor)).toBe('* A star\n\n- A dash')
+    })
+
     it('reads and writes letters, numbers and either delimiter as they were', () => {
         for (const text of ['a. alpha\nb. beta', 'c) gamma\nd) delta', '1) one\n2) two', '3. three\n4. four', 'A.  Upper\nB.  Case', 'A) Upper\nB) Case']) {
             const { editor } = open(text)
@@ -41,10 +65,10 @@ describe('Lists as written', () => {
     it('keeps a numbered list after a lettered one, and letters after numbers, as two lists', () => {
         const { editor } = open('c) gamma\nd) delta\n\n3) three\n4) four')
         expect(shape(editor)).toEqual(['ol[a)@3]', 'ol[1)@3]'])
-        expect(md(editor)).toBe('c) gamma\nd) delta\n\n\n3) three\n4) four')
+        expect(md(editor)).toBe('c) gamma\nd) delta\n\n3) three\n4) four')
         const other = open('1. one\n2. two\n\na. alpha\nb. beta')
         expect(shape(other.editor)).toEqual(['ol[1.]', 'ol[a.]'])
-        expect(md(other.editor)).toBe('1. one\n2. two\n\n\na. alpha\nb. beta')
+        expect(md(other.editor)).toBe('1. one\n2. two\n\na. alpha\nb. beta')
     })
 
     it('takes a capital letter and a period for an initial, not a list, unless two spaces follow', () => {
@@ -71,7 +95,10 @@ describe('Lists as written', () => {
         expect(kids(item)[2].attrs?.type).toBe('a')
         expect(kids(kids(kids(item)[3])[0]).map((n) => n.type)).toEqual(['paragraph', 'bulletList'])
         // The task list as written too: its dash, and tight.
-        expect(md(editor)).toBe('- a\n  1. b\n  2. c\n\n\n  a. d\n  - [ ] e\n    * f')
+        // Letters after numbers are a list of their own, written on the next
+        // line as read (a blank line would loosen the list around them).
+        expect(md(editor)).toBe('- a\n  1. b\n  2. c\n  a. d\n  - [ ] e\n    * f')
+        expect(md(open(md(editor)).editor)).toBe(md(editor))
     })
 
     it('sets two lists of different kinds no further apart than their items', async () => {

@@ -20,16 +20,6 @@ describe('Known round-trip failures', () => {
         expect(roundTrip(text)).toBe(text)
     })
 
-    it.fails('two adjacent lists of different markers keep one blank line between', () => {
-        const text = '* A star\n\n- A dash'
-        expect(roundTrip(text)).toBe(text)
-    })
-
-    it.fails('two adjacent task lists of different markers keep one blank line between', () => {
-        const text = '- [ ] A dash task\n\n* [ ] A star task'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     // The serializer separates a quote's paragraph and a nested quote with a `>` line.
     it.fails('a nested quote right after a line stays without a blank `>` line', () => {
         const text = '> Outer\n> > Inner, nested.'
