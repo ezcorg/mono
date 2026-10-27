@@ -61,6 +61,26 @@ Not mine, found at the baseline:
 - codeblock's e2e suite defaults to `/usr/bin/google-chrome` on Linux:
   without `CHROME_PATH` four of its files fail here. Not changed.
 
+## Final gates on the branch (c43aeab, 2026-10-27)
+
+| Gate | Result |
+|---|---|
+| markdown-editor `pnpm typecheck`, `pnpm build` | ok |
+| markdown-editor `pnpm test:run` | 856 passed, 5 expected failures (the round trips still open), 135 skipped (measurements behind env flags) + 5 Node |
+| codeblock `pnpm test` | 114 passed |
+| storage `pnpm test:run` (Node and Chromium) | 152 passed |
+| vault `pnpm test:run` | 111 passed |
+| iroh-web `cargo test`, clippy (host and wasm32), fmt; package build and browser suite through n0's relay | 7 + 8 passed |
+| eznote `pnpm build`; src-tauri `cargo fmt --check`, `clippy --all-targets -D warnings`, `cargo test` | ok, 13 tests |
+| icanhaz-web `pnpm typecheck` (with its dependencies built) | ok |
+| `cargo fmt --all --check` | ok |
+| `cargo check --workspace --all-targets` | stops at `cel-cxx-ffi` (Bazel needs `/bin/bash`): environmental, see "Gates not run" |
+
+The suites were run with `CHROMIUM_BIN=/work/bin/pw-chromium` (the
+image gap at the top) and the relay suite with the proxy variables
+unset. A code-tabs caret case and an embeds keyboard case fail now and
+then under a load above 10; both pass alone and on a calm rerun.
+
 ## Streams
 
 | Stream | Note | Built by | Reviewed by | Status |
