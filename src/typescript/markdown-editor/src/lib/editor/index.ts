@@ -498,6 +498,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             link: false,
             document: false,
             text: false,
+            // Ours (extensions/hard-break.ts) keeps how a break was typed.
+            hardBreak: false,
             // The divider (extensions/horizontal-rule.ts) leaves `---` on a
             // note's first line to the front matter extension's question.
             horizontalRule: false,

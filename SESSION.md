@@ -13,8 +13,9 @@ Incidental findings, deferred (see AGENTS.md).
   only seen with synthetic clicks.
 - `![](https://example.com/page)` (a non-image URL in image syntax) is
   still an `<img>` that fails: a quiet link card would be kinder.
-- Round trips that still rewrite a note (seen in review, not this
-  stream's): a hard break written as two trailing spaces comes back as `\` + newline.
+- (fixed, `hard-break.ts`: a line break keeps its form, a plain newline,
+  trailing spaces or `\`; a plain newline in a paragraph used to come
+  back as `\` + newline too, on every note with soft-wrapped prose.)
 - Link previews (stream E) draw their own card between blocks with their
   own own-line rule; rich-embeds' `addOwnLineCase` is the shared seam
   (one rule, no provider URL with both cards, kept across edits above).

@@ -161,8 +161,9 @@ describe('Paste', () => {
         expect(handled).toBe(true)
         expect(kinds(editor)).toEqual(['paragraph'])
         expect(editor.state.doc.firstChild!.content.content.map((n) => n.type.name)).toEqual(['text', 'hardBreak', 'text'])
-        // A hard break is written with a backslash before the newline.
-        expect(getMarkdownContent(editor)).toBe('line one\\\nline two')
+        // Written as the newline it was pasted as (every newline in a
+        // paragraph reads as a break); one typed (Shift-Enter) is `\`.
+        expect(getMarkdownContent(editor)).toBe('line one\nline two')
     })
 
     it('pastes plain text with blank lines as paragraphs', async () => {
@@ -176,7 +177,7 @@ describe('Paste', () => {
         expect(editor.state.doc.content.content.map((n) => n.textContent)).toEqual(['One.still one', 'Two.', '', 'Three.'])
         // The newline inside the first paragraph is a hard break (no text of its own).
         expect(editor.state.doc.firstChild!.content.content.map((n) => n.type.name)).toEqual(['text', 'hardBreak', 'text'])
-        expect(getMarkdownContent(editor)).toBe('One.\\\nstill one\n\nTwo.\n\n \n\nThree.')
+        expect(getMarkdownContent(editor)).toBe('One.\nstill one\n\nTwo.\n\n \n\nThree.')
     })
 
     it('pastes plain text into the middle of a paragraph, around the caret', async () => {

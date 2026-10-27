@@ -29,6 +29,7 @@ import { RichEmbeds } from './extensions/rich-embeds';
 import { DEFAULT_EMBED_PROVIDERS, type EmbedProvider } from './extensions/embed-providers';
 import { ExtendedTaskItem } from './extensions/taskitem';
 import { MarkdownText } from './extensions/text';
+import { MarkdownHardBreak } from './extensions/hard-break';
 import { Span } from './extensions/span';
 import { MARKDOWN_OPTIONS } from './extensions/markdown-options';
 
@@ -53,6 +54,7 @@ export function syntaxExtensions(options: SyntaxOptions): AnyExtension[] {
         // escapes what would otherwise read back as syntax.
         options.frontMatter !== false ? FrontMatterDocument : Document,
         MarkdownText,
+        MarkdownHardBreak,
         Wikilink.configure({ resolver: options.links?.resolver, open: options.links?.open }),
         WikilinkKeys,
         Embed.configure({ render: options.embeds?.render }),
@@ -94,6 +96,8 @@ export function minimalSetup(
             link: false,
             document: false,
             text: false,
+            // Ours (extensions/hard-break.ts) keeps how a break was typed.
+            hardBreak: false,
         }),
         Paragraph,
         BulletList,
