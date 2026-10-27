@@ -238,6 +238,23 @@ grant: a peer's refused version id used as a path (`../../notes/plan.md`
 overwrote a note with refusal JSON), and a hidden `movedTo` moving a
 note into `.vault/auth/`. Sent back as the last round.
 
+### A4. iroh in the browser, reviewed
+
+A fresh reviewer re-ran the relay suite three times (7/7, about 6 s;
+connect 39 ms, 1 MiB in about 210 ms, the first file replicated in
+201 ms; a 10 MiB probe at about 1.3 MiB/s sustained) and read the
+crate: the feature set, the ALPN channel scheme with refusal in the
+TLS handshake, the opening byte, the worker-owned endpoint and the
+flake's clang for `ring` on wasm32 are sound. Found and sent back: the
+`N0` preset publishes the endpoint id and its home relay to n0's pkarr
+DNS at `bind`, before any share exists, and the id is also the vault's
+signing device key, so a device's presence was publicly resolvable
+against "the link is the only rendezvous" (publishing is now off by
+default, opt-in); reads drained from QUIC with no credit window before
+any grant check; the adapter's transferred-buffer hang traced to
+`framing.ts` reading a frame's length after the write; the branch not
+rebased; a kept-secret test binding a second endpoint with a live key.
+
 ## Unfinished or known broken
 
 Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
