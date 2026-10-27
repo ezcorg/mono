@@ -30,6 +30,7 @@ import { DEFAULT_EMBED_PROVIDERS, type EmbedProvider } from './extensions/embed-
 import { ExtendedTaskItem } from './extensions/taskitem';
 import { MarkdownText } from './extensions/text';
 import { MarkdownHardBreak } from './extensions/hard-break';
+import { MarkdownBlockquote } from './extensions/blockquote';
 import { Span } from './extensions/span';
 import { MARKDOWN_OPTIONS } from './extensions/markdown-options';
 
@@ -55,6 +56,7 @@ export function syntaxExtensions(options: SyntaxOptions): AnyExtension[] {
         options.frontMatter !== false ? FrontMatterDocument : Document,
         MarkdownText,
         MarkdownHardBreak,
+        MarkdownBlockquote,
         Wikilink.configure({ resolver: options.links?.resolver, open: options.links?.open }),
         WikilinkKeys,
         Embed.configure({ render: options.embeds?.render }),
@@ -98,6 +100,8 @@ export function minimalSetup(
             text: false,
             // Ours (extensions/hard-break.ts) keeps how a break was typed.
             hardBreak: false,
+            // Ours (extensions/blockquote.ts) keeps a quote under its paragraph.
+            blockquote: false,
         }),
         Paragraph,
         BulletList,

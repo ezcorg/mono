@@ -20,12 +20,6 @@ describe('Known round-trip failures', () => {
         expect(roundTrip(text)).toBe(text)
     })
 
-    // The serializer separates a quote's paragraph and a nested quote with a `>` line.
-    it.fails('a nested quote right after a line stays without a blank `>` line', () => {
-        const text = '> Outer\n> > Inner, nested.'
-        expect(roundTrip(text)).toBe(text)
-    })
-
     it.fails('a leading blank line is kept', () => {
         const text = '\n# Title'
         expect(roundTrip(text)).toBe(text)

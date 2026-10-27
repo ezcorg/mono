@@ -59,6 +59,7 @@
     "@joinezco/storage": "workspace:*",
     "@joinezco/vault": "workspace:*",
     "@tiptap/core": "^3.31.3",
+    "@tiptap/extension-blockquote": "^3.31.3",
     "@tiptap/extension-document": "^3.31.3",
     "@tiptap/extension-hard-break": "^3.31.3",
     "@tiptap/extension-horizontal-rule": "^3.31.3",

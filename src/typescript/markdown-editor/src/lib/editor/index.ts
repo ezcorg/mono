@@ -500,6 +500,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             text: false,
             // Ours (extensions/hard-break.ts) keeps how a break was typed.
             hardBreak: false,
+            // Ours (extensions/blockquote.ts) keeps a quote under its paragraph.
+            blockquote: false,
             // The divider (extensions/horizontal-rule.ts) leaves `---` on a
             // note's first line to the front matter extension's question.
             horizontalRule: false,

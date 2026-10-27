@@ -75,8 +75,8 @@ Incidental findings, deferred (see AGENTS.md).
   - (fixed: a divider keeps its markup, `***`, `___`, `- - -`, in the
     note's editor; `minimalSetup` keeps StarterKit's divider and still
     writes `---`. A divider typed as `***` is still written `---`.)
-  - `> Outer\n> > Inner` gains a `>` line (blocks inside a quote are
-    separated by a blank quoted line).
+  - (fixed, `blockquote.ts`: a quote read right under a paragraph's line
+    is written there again; only after a paragraph.)
   - a leading blank line is dropped; an empty numbered item `2. ` gains a
     non-breaking space (the demo's own note, `src/example.ts`, has both,
     and loses its cells' padding and a double blank line).
