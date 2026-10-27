@@ -14,6 +14,8 @@ this directory; screenshots are under `shots/`.
 | 582b0a5 | Front matter edited as the note's own text: no node view, a values line at rest, settings `frontMatter.summary`/`quiet` | B | demo: ↑ from the title into the YAML; `summary` in the settings | landed, gates green (517 editor, 90 vault) |
 | 7b7bd4f | A terminal in a note as a code window; eznote's PTY plugin; the `terminal` host option; icanhaz-web on the editor's block | C | eznote: `/term` Enter; the demo refuses | landed, gates green (528 editor, 114 codeblock, cargo fmt/clippy/test, eznote build, icanhaz-web typecheck); not run on macOS |
 | afe1e9c | Vault video/audio/PDF played in a note; provider players (YouTube, Vimeo, SoundCloud, Bandcamp, CodePen) as click-to-load sandboxed cards; the own-line seam; bare URLs round-trip | D | demo: the "Embeds" note | landed, gates green (574 editor) |
+| 7d4d66c | Open Graph link previews: the `linkPreview` host interface, cache, own-line card on D's seam, hover card, `{.nopreview}`, eznote's command, the demo route | E | demo: a URL on its own line | landed, gates green (622 editor + 5 node, cargo test 13, eznote build, icanhaz-web); eznote's command not invoked in a window |
+| a63ec32 | The code-tabs caret test accepts a node selection | a load flake seen by three streams | | landed |
 | 24acc80 | Code block windows and tabs at any depth (list items, quotes, callouts); stand-ins numbered over nested fences; focus follows a tab press | mission 1; two bugs found on the way | demo: a fence inside a list item; two adjacent ones there | landed, gates green |
 
 ## Baseline (main at e32d76e, 2026-10-27, 12 vCPU / 32 GiB, NixOS VM)
@@ -62,7 +64,7 @@ Not mine, found at the baseline:
 | B. Front matter | [b-front-matter.md](b-front-matter.md) | Opus (B2's author) | Opus (B1's author) | landed (582b0a5) |
 | C. Terminal in eznote | [c-terminal.md](c-terminal.md) | Opus | Opus (fresh) | landed (7b7bd4f) |
 | D. Rich embeds | [d-embeds.md](d-embeds.md) | Opus | Opus (fresh) | landed (afe1e9c) |
-| E. Open Graph previews | [e-link-previews.md](e-link-previews.md) | | | not started |
+| E. Open Graph previews | [e-link-previews.md](e-link-previews.md) | Opus | Opus (fresh) | landed (7d4d66c) |
 
 ## Critiques and what changed because of them
 
