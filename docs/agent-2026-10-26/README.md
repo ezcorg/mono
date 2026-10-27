@@ -21,6 +21,7 @@ this directory; screenshots are under `shots/`.
 | 404698a | `src/rust/iroh-web` + `@joinezco/iroh-web`: iroh built for the browser (relay-only, nothing published, channels as ALPN suffixes, a worker-owned endpoint with a credit window), `irohTransport()` in storage's shape; `framedPort`'s length bug | A4 | `src/typescript/iroh-web`: `pnpm run test:run` with the proxy variables unset (skips without a relay) | landed; gates green (cargo fmt/clippy both targets/test 7, package build+typecheck, 8 browser tests through n0's relay) |
 | a4cf68e | The editor's sharing and live mode: "Share this note…", "Open share link…", the status line, "Edit live" with the sidecar and one writer, changes judged against the share's grants, suggestions with Accept/Reject, "Show who wrote what", presence | A5 | `live/live.test.ts` (17, through the editor's options); shots `a5-*` | landed, gates green (758 editor + 10 expected fails); memory transport only; causal position not yet (noted) |
 | bde1926 | The demo shares a note: `?peer` (two panes over an in-memory network), `?iroh` (two windows over n0's relays); `deviceTransport` in iroh-web; the dependency kept soft | A6 | `pnpm dev`, then `/?peer` and the palette's "Share this note…" | landed, gates green (761 editor); eznote not wired (no `wasm-bindgen-cli` in its CI image) |
+| d045b6b…e280b37 (eleven commits) | The editor's own round-trip bugs: tables keep alignment, padding and delimiters (and escape `\|`); a plain fence stays plain (a muted "text" label never written); dividers, `&nbsp;`, line breaks and list spacing written as read; a quote under its paragraph; CRLF and the file's final newlines kept in the file layer | the invariant above everything, exposed by the corpus | `corpus-round-trip.test.ts`; each syntax's suite | landed, gates green (856 editor + 5 expected fails, 114 codeblock); reviewed (a regression in the first cut fixed) |
 | 24acc80 | Code block windows and tabs at any depth (list items, quotes, callouts); stand-ins numbered over nested fences; focus follows a tab press | mission 1; two bugs found on the way | demo: a fence inside a list item; two adjacent ones there | landed, gates green |
 
 ## Baseline (main at e32d76e, 2026-10-27, 12 vCPU / 32 GiB, NixOS VM)
@@ -281,26 +282,32 @@ where the vault change fits, and the docs say exactly what holds.
 
 ## Unfinished or known broken
 
-Editor round-trip bugs found by the bake-off's corpus (pre-existing, not
-this branch's; each in SESSION.md; the worst two are candidates for the
-lead once the streams land): a table's alignment row `:---:` written
-back as `---` (meaning lost); a fence with no info string written as
-```` ```markdown ```` (`codeblock.ts` defaults the language); table cell
-padding dropped; `&nbsp;` written as U+00A0; a bare URL written as
-`<…>`; adjacent lists of different markers separated by two blank lines;
-`***` as `---`; `> > ` gaining a `>` line; CRLF notes normalised to LF.
+The editor's own round-trip bugs the corpus exposed are fixed on the
+branch (eleven commits, above), bare URLs by D. Still expected failures,
+kept as `it.fails` in `corpus-known-failures.test.ts`: `getMarkdown()`
+writes no final newline (the file layer restores the file's, so a saved
+note keeps it); a `~~~` fence is written with backticks; a table row with
+more cells than the header loses them; a note's leading blank line (it
+belongs to no block); an empty numbered item `2. ` written with a
+non-breaking space (notes the old editor saved that way would change);
+text that itself contains `\|` in a table cell reads back as `|`.
+
+Known limits recorded in the notes: live mode's role is the best one the
+receiver has seen granted, not yet the causal position; suggestions are
+forwarded unapplied; only the memory transport was exercised end to end
+in the editor (iroh in the demo by hand); eznote's link preview command
+never invoked through a window; nothing run on macOS; the terminal keeps
+no scrollback and a redraw starts a new shell; a fence that is loaded
+empty still takes the focus into its toolbar.
 
 ## What I would do next
 
 In this order, each one finished before the next:
 
-1. **Fix the editor's own round-trip bugs** the corpus exposed
-   (`corpus-known-failures.test.ts`, ten `it.fails` cases): the table
-   alignment row written as `---` and a plain fence written as
-   ```` ```markdown ```` first, since both change meaning; then cell
-   padding, `&nbsp;`, `***`, adjacent lists, `> >`, CRLF. The invariant
-   above everything is "every syntax serializes back to the text it was
-   parsed from", and these predate the branch.
+1. **The round trips still open** (`corpus-known-failures.test.ts`):
+   `getMarkdown()`'s final newline, `~~~` fences, a leading blank line,
+   extra cells; and `\|` inside a cell's text. Small each; the empty
+   numbered item is a decision (old notes).
 2. **Run eznote end to end on macOS**: the terminal plugin, the link
    preview command (never invoked through a window here) and the
    front matter in WebKit; the demo's provider players in Safari
