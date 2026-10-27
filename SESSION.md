@@ -114,3 +114,17 @@ Incidental findings, deferred (see AGENTS.md).
   → ```` ```terminal ````, ```` ```ts title ```` → ```` ```ts ````); an empty
   fence in a list item or a quote gains a blank line; `~~~` fences are
   written as ```` ``` ````.
+
+## Link previews (stream E)
+
+- Text inside an autolink used to be escaped on save (`<https://x/a_b>`
+  became `<https://x/a\_b>`, a different address); fixed in `text.ts`,
+  but notes saved before the fix may hold the escaped form.
+- The demo's "Live Markdown output" panel keeps a light background in
+  dark mode with light text: unreadable (see `shots/e-hidden-*-dark.png`).
+- Playwright's Chromium here does not trust the sandbox's TLS-intercepting
+  CA (Node does): anything a shot loads from the web fails unless the
+  browser runs with `--ignore-certificate-errors` (a wrapper in `tmp/`).
+- A card's image is fetched by the page/webview itself; a host-side image
+  proxy (data URL in the preview) would make the host the only thing
+  that talks to third parties.

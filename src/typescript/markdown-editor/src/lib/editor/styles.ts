@@ -1769,6 +1769,142 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-color)',
     },
     // ─────────────────────────────────────────────────────────────
+    // Link previews (link-preview/extension.ts): a card under a URL on its
+    // own line (a widget between blocks, in the note's column) and the same
+    // card floating by a link in prose. The chrome's surface and face, the
+    // text on the left, the page's image on the right, the × to mark the
+    // link plain at the corner, shown on hover or focus.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-link-card': {
+        position: 'relative',
+        display: 'block',
+        'box-sizing': 'border-box',
+        'max-width': 'min(100%, 560px)',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '8px',
+        overflow: 'hidden',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.4,
+        'white-space': 'normal',
+        'user-select': 'none',
+        'text-align': 'left',
+    },
+    // Inside its URL's paragraph (the embeds' seam), as a player stands.
+    '.ezco-mde-own-line-card.ezco-mde-link-card': {
+        margin: '0.4em 0',
+        'text-indent': 0,
+        'font-weight': 'normal',
+        'font-style': 'normal',
+    },
+    '.ezco-mde-link-card.is-floating': {
+        width: '360px',
+        'max-width': 'calc(100vw - 16px)',
+        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+    },
+    // Doubled for the note's own `& a` rules (colour, hover).
+    '.ezco-mde-link-card .ezco-mde-link-card-link.ezco-mde-link-card-link': {
+        display: 'flex',
+        'align-items': 'stretch',
+        color: 'inherit',
+        'text-decoration': 'none',
+        'min-height': '76px',
+        outline: 'none',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-link-card .ezco-mde-link-card-link:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'inherit',
+    },
+    '.ezco-mde-link-card .ezco-mde-link-card-link:focus-visible': {
+        'box-shadow': 'inset 0 0 0 2px var(--ezco-mde-accent)',
+        'border-radius': '8px',
+    },
+    '.ezco-mde-link-card-text': {
+        display: 'flex',
+        'flex-direction': 'column',
+        'justify-content': 'center',
+        gap: '2px',
+        flex: '1 1 auto',
+        'min-width': 0,
+        padding: '10px 12px',
+    },
+    '.ezco-mde-link-card-site': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'font-size': '12px',
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-link-card-title': {
+        'font-weight': 600,
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-link-card-description': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        display: '-webkit-box',
+        '-webkit-line-clamp': 2,
+        '-webkit-box-orient': 'vertical',
+        overflow: 'hidden',
+    },
+    '.ezco-mde-link-card-media': {
+        position: 'relative',
+        flex: 'none',
+        width: '128px',
+        'max-width': '30%',
+        'border-left': '1px solid var(--ezco-mde-context-menu-border)',
+    },
+    '.ezco-mde-link-card-media.is-wide': {
+        width: '176px',
+        'max-width': '36%',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde-link-card-media.is-wide .ezco-mde-link-card-image': {
+        'object-fit': 'contain',
+    },
+    '.ezco-mde-link-card .ezco-mde-link-card-image': {
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        margin: 0,
+        'max-width': 'none',
+        'object-fit': 'cover',
+    },
+    '.ezco-mde-link-card-hide': {
+        position: 'absolute',
+        top: '6px',
+        right: '6px',
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '22px',
+        height: '22px',
+        padding: 0,
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+        opacity: 0,
+    },
+    '.ezco-mde-link-card:hover .ezco-mde-link-card-hide, .ezco-mde-link-card:focus-within .ezco-mde-link-card-hide': {
+        opacity: 1,
+    },
+    '.ezco-mde-link-card-hide:hover, .ezco-mde-link-card-hide:focus-visible': {
+        color: 'var(--ezco-mde-context-menu-color)',
+        background: 'var(--ezco-mde-context-menu-bg-hover)',
+        outline: 'none',
+    },
+    '.ezco-mde-link-card-hide svg': {
+        width: '12px',
+        height: '12px',
+    },
+    // ─────────────────────────────────────────────────────────────
     // Inline link popover (extensions/link-menu.ts) — the editable URL card
     // shown when the caret is in a link (input + Save + Remove). Shares the
     // dark context-menu palette so it reads as part of the same family as the
@@ -1779,7 +1915,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'flex',
         'align-items': 'center',
         gap: '2px',
-        'max-width': '400px',
+        'max-width': '480px',
         padding: '4px 5px',
         background: 'var(--ezco-mde-context-menu-bg)',
         color: 'var(--ezco-mde-context-menu-color)',

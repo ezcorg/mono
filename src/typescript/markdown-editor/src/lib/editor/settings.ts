@@ -51,6 +51,14 @@ export const EditorSettingsSchema = z.object({
             quiet: z.array(z.string()).default(['id']).describe('Keys the folded line leaves out, drawn faint when open.'),
         })
         .meta({ title: 'Properties' }),
+    // Read only where the host gave `linkPreview` (link-preview/extension.ts):
+    // without it nothing is fetched, whatever these say.
+    linkPreviews: z
+        .object({
+            cards: z.boolean().default(true).describe('Show a card (title, description, image) under a URL standing on its own line.'),
+            hover: z.boolean().default(true).describe('Show a link’s card floating by it when the pointer rests on it.'),
+        })
+        .meta({ title: 'Link previews' }),
 })
 
 export type EditorSettings = z.infer<typeof EditorSettingsSchema>
@@ -59,13 +67,17 @@ export type EditorSettings = z.infer<typeof EditorSettingsSchema>
  *  settings file is checked and completed against when opened as code. */
 export const editorSettingsJsonSchema = fromZod(EditorSettingsSchema, { title: 'Editor settings', description: 'What the editor does by default, and what you would rather it did.' })
 
-/** The schema without its `comments` group: what an editor offers (in the
- *  toolbar, in `schema.json`, to the file opened as code) while the
- *  comments work is off (`extensions/comments-feature.ts`). */
-const settingsJsonSchemaWithoutComments: typeof editorSettingsJsonSchema = (() => {
-    const { comments: _comments, ...properties } = editorSettingsJsonSchema.properties ?? {}
-    return { ...editorSettingsJsonSchema, properties }
-})()
+/** The schema without some of its groups: what an editor offers (in the
+ *  toolbar, in `schema.json`, to the file opened as code) without the
+ *  features they set: `comments` while the comments work is off
+ *  (`extensions/comments-feature.ts`), `linkPreviews` without a host's
+ *  `linkPreview`. */
+function schemaWithout(groups: string[]): typeof editorSettingsJsonSchema {
+    if (!groups.length) return editorSettingsJsonSchema
+    const properties = { ...(editorSettingsJsonSchema.properties ?? {}) } as Record<string, unknown>
+    for (const group of groups) delete properties[group]
+    return { ...editorSettingsJsonSchema, properties } as typeof editorSettingsJsonSchema
+}
 
 export interface SettingsOptions {
     /** Where the files are kept: the editor's own filesystem by default. */
@@ -104,6 +116,8 @@ export type SettingPath =
     | 'frontMatter.collapsed'
     | 'frontMatter.summary'
     | 'frontMatter.quiet'
+    | 'linkPreviews.cards'
+    | 'linkPreviews.hover'
 
 type At<P extends string> = P extends `${infer H}.${infer R}` ? (H extends keyof EditorSettings ? At2<EditorSettings[H], R> : never) : never
 type At2<O, R extends string> = R extends keyof O ? O[R] : never
@@ -207,8 +221,10 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
         const storage = this.storage
         const options = this.options
         storage.chromeScope = options.chromeScope ?? 'device'
-        // The `Comments` group only while the comments work is on.
-        storage.schema = commentsEnabled() ? editorSettingsJsonSchema : settingsJsonSchemaWithoutComments
+        // The `Comments` group only while the comments work is on, `Link
+        // previews` only when the host fetches them.
+        const hasPreviews = this.editor.extensionManager.extensions.some((e) => e.name === 'linkPreviews')
+        storage.schema = schemaWithout([...(commentsEnabled() ? [] : ['comments']), ...(hasPreviews ? [] : ['linkPreviews'])])
         const fs = options.fs ?? (persistenceOf(this.editor)?.options.fs as ConfigFiles | undefined)
         const notify = () => (storage as SettingsStorage & { notify(): void }).notify()
         storage.ready = (async () => {

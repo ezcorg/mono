@@ -105,6 +105,27 @@ const rememberLinkForms = (markdownit: any) => setupOnce(markdownit, "linkForms"
 // dumb regex which is absolutely not guaranteed to work in all cases it may have to handle
 const LINK_INPUT_REGEX = /\[([^[]+)]\((\S+)\)$/;
 
+/**
+ * A URL that is all of a bracketed span's text, and the span all of the
+ * link's: `[https://example.com]{.nopreview}`, the link preview's marker for
+ * a link drawn plain (link-preview/extension.ts). Written bare whatever its
+ * form, as it is typed: the span's text is linkified when it is read back,
+ * so `[<https://…>]{.nopreview}` would only be noise (and the × on a pasted
+ * link, form null, wrote it so). Only a URL linkify gives back whole (no
+ * trailing punctuation, nothing that would end the span's text) is written
+ * so; any other keeps its form.
+ */
+function bareInSpan(mark: Mark, parent: PMNode, index: number): boolean {
+    const href = String(mark.attrs.href ?? "");
+    const node = parent.child(index);
+    if (!node.isText || node.text !== href || mark.attrs.title) return false;
+    if (!/^https?:\/\/[^\s<>[\]{}\\`]+$/i.test(href) || /[.,;:!?'")*_~]$/.test(href)) return false;
+    const span = node.marks.find((m) => m.type.name === "span");
+    if (!span) return false;
+    const shares = (other: PMNode | null) => !!other && (mark.isInSet(other.marks) || span.isInSet(other.marks));
+    return !shares(index > 0 ? parent.child(index - 1) : null) && !shares(index + 1 < parent.childCount ? parent.child(index + 1) : null);
+}
+
 export const ExtendedLink = Link.extend({
     // Not inclusive: a link ends where its text ends. Tiptap makes the mark
     // inclusive whenever `autolink` is on, so that what is typed right after
@@ -132,6 +153,11 @@ export const ExtendedLink = Link.extend({
                     // out unescaped (`state.inAutolink`, which the text
                     // node's serializer honours).
                     open(state: any, mark: Mark, parent: PMNode, index: number) {
+                        if (bareInSpan(mark, parent, index)) {
+                            state.ezcoLinkForm = "bare";
+                            state.inAutolink = true;
+                            return "";
+                        }
                         const form = mark.attrs.form as LinkForm;
                         const plain = plainUrl(mark, parent, index, form === "bare");
                         const bare = plain && form === "bare" && staysBare(mark, parent, index);

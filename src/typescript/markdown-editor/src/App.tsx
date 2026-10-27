@@ -250,6 +250,14 @@ function App() {
         // The reader's settings, as files in the demo's vault (`.settings/theo/`),
         // with a scope for this editor instance.
         settings: { instance: 'demo' },
+        // Link previews through the dev server (link-preview-server.ts): a
+        // page cannot fetch other origins, the server beside it can.
+        linkPreview: {
+          fetch: async (url, signal) => {
+            const response = await fetch(`/__preview?url=${encodeURIComponent(url)}`, { signal });
+            return response.ok ? response.json() : null;
+          },
+        },
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },

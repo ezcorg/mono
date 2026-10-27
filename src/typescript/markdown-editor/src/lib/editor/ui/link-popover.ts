@@ -1,7 +1,9 @@
 /**
  * Inline link popover — shown when the caret is inside a link (or when
  * creating a link from a selection). It's a single, always-editable surface:
- * the URL is a text input, with "Save" and "Remove". (Following a link is a
+ * the URL is a text input, with "Save" and "Remove", and a row a feature
+ * lends the link when it has one (the link preview's "Preview", "Hide
+ * preview" or "Show preview"). (Following a link is a
  * separate gesture — ⌘/Ctrl-click or Mod-Enter — so there's no "Open" control
  * and no read-only view to flash through.)
  *
@@ -25,6 +27,8 @@ export class LinkPopover {
     public readonly dom: HTMLFormElement
     private readonly cb: LinkPopoverCallbacks
     private readonly inputEl: HTMLInputElement
+    private readonly extraBtn: HTMLButtonElement
+    private extraRun: (() => void) | null = null
 
     constructor(cb: LinkPopoverCallbacks) {
         this.cb = cb
@@ -78,13 +82,29 @@ export class LinkPopover {
             this.cb.onRemove()
         })
 
+        // A row a host's feature lends the link (the link preview's
+        // "Preview" / "Hide preview"), shown only when it is given.
+        this.extraBtn = document.createElement('button')
+        this.extraBtn.type = 'button'
+        this.extraBtn.className = 'ezco-mde-link-popover-btn'
+        this.extraBtn.addEventListener('click', (e) => {
+            e.preventDefault()
+            this.extraRun?.()
+        })
+
         this.dom.replaceChildren(this.inputEl, divider, saveBtn, removeBtn)
     }
 
     /** Show the current URL in the input. `focus` selects the input for
      *  immediate editing (used when creating a link). */
-    show(href: string, focus: boolean): void {
+    show(href: string, focus: boolean, extra: { label: string; run: () => void } | null = null): void {
         this.inputEl.value = href
+        this.extraRun = extra?.run ?? null
+        if (extra) {
+            this.extraBtn.textContent = extra.label
+            this.extraBtn.setAttribute('aria-label', extra.label)
+            this.dom.append(this.extraBtn)
+        } else this.extraBtn.remove()
         if (focus) {
             requestAnimationFrame(() => {
                 this.inputEl.focus()

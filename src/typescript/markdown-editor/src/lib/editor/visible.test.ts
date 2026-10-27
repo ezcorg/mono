@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { frames, trackEditors, waitFor } from '../../test/utils'
+import cardImage from './link-preview/__fixtures__/card.svg?no-inline'
 
 /**
  * What the editor draws is there to be seen: every block's glyph in the
@@ -13,7 +14,7 @@ import { frames, trackEditors, waitFor } from '../../test/utils'
  * nothing (`</>` once taken for markup) or a style that hides a part is
  * caught here rather than by eye.
  */
-const { openVault } = trackEditors()
+const { openVault, make } = trackEditors()
 
 const NOTE = [
     '---',
@@ -159,5 +160,27 @@ describe('What the editor draws can be seen', () => {
         await waitFor(() => (shown.container.querySelector('.ezco-mde-terminal .xterm-rows')?.textContent ?? '').includes('$'), 5000)
         note(blank(shown.container.querySelector('.ezco-mde-terminal .xterm-rows'), 'the terminal’s screen'))
         expect(problems).toEqual([])
+    })
+
+    it('a link preview’s card: its site, title, description, image and ×', async () => {
+        const image = new URL(cardImage, location.href).href
+        const { container } = make('Intro.\n\nhttps://blog.example.com/posts/ship-it\n\nOutro.', {
+            linkPreview: { fetch: async () => ({ title: 'Ship it', description: 'How we release.', image, siteName: 'The Example Blog' }) },
+        })
+        await waitFor(() => !!container.querySelector('.ezco-mde-link-card'), 3000)
+        const card = container.querySelector<HTMLElement>('.ezco-mde-link-card')!
+        await waitFor(() => (card.querySelector<HTMLImageElement>('.ezco-mde-link-card-image')?.naturalWidth ?? 0) > 0, 3000)
+        const problems = [
+            blank(card, 'the card'),
+            blank(card.querySelector('.ezco-mde-link-card-site'), 'the card’s site'),
+            blank(card.querySelector('.ezco-mde-link-card-title'), 'the card’s title'),
+            blank(card.querySelector('.ezco-mde-link-card-description'), 'the card’s description'),
+            unseen(card.querySelector('.ezco-mde-link-card-image'), 'the card’s image'),
+        ].filter(Boolean)
+        // The × is drawn but faint until the card is pointed at or focused.
+        card.querySelector<HTMLElement>('.ezco-mde-link-card-link')!.focus()
+        await frames(2)
+        const hide = blank(card.querySelector('.ezco-mde-link-card-hide'), 'the card’s ×')
+        expect([...problems, hide].filter(Boolean)).toEqual([])
     })
 })

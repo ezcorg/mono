@@ -217,7 +217,7 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | Blank lines | blocks are spaced by the editor; a run of blank lines between two paragraphs, typed or pasted, is kept all the same, each past the first an empty paragraph (written as `&nbsp;`) |
 | Math `$…$`, `$$…$$` | KaTeX by default (loaded on first use), any `MathRenderer` otherwise; prices stay text |
 | Footnotes `[^1]` | numbered by first use, definitions kept where written |
-| Bracketed spans `[text]{#id .class key=value}` | Pandoc's and Djot's attributed text; a comment's pin |
+| Bracketed spans `[text]{#id .class key=value}` | Pandoc's and Djot's attributed text; a comment's pin; `[https://…]{.nopreview}` a link drawn without a preview |
 | Callouts `> [!note] Title` | kinds and aliases, fold markers, Obsidian's syntax. Drawn as a quote in the kind's colour (a rule down the left, a tint, no corners): the kind's icon, the title and, when it folds, a chevron on one line, the body under them across the box. The icon is a menu of every kind, each in its colour, typed to filter (`war` for a warning); the same menu opens under the caret after the "Callout" slash command and "Turn into → Callout", so the kind is chosen as the callout is made. The gutter shows the kind's icon, and the block's menu the common kinds (the one in force checked), "Other kind…", whether it is collapsible, and a plain quote or paragraphs instead. A pasted callout stays one |
 
 ### Embeds: the providers
@@ -326,6 +326,68 @@ one), the selection and slash menus offer Rewrite, Summarize, Continue
 writing and Ask…: the answer streams into a panel under the text and goes
 in only when accepted.
 
+## A URL on its own line
+
+A paragraph that is a URL alone (spaces aside; bare, `<url>`, `[url](url)`
+or unlinked; not in a table's cell) may get a card inside it, under the
+URL's text, which stays the note's and editable; the Markdown is
+untouched. One rule decides which (`rich-embeds.ts`): a provider's player
+if a provider knows the URL (and `embeds.players` is on), else a link
+preview's card if the host gave `linkPreview` and the preview is in, else
+the link as it is. `[https://…]{.nopreview}` keeps the link as it is,
+whatever would be drawn. Either card is reached from the keyboard the same
+way: ↓ from the URL's line (or ↑ from the block under it) goes into the
+card, Enter presses it (plays, or follows the link), ↑ and ↓ leave it for
+the note, Escape goes back to the URL. A host draws a card of its own for
+such URLs with `addOwnLineCase(editor, (editor, href, paragraph) => card |
+null)`, asked after those before it, and `redrawOwnLines(view)` when its
+data comes in.
+
+## Link previews
+
+Given `linkPreview`, a URL standing on a line of its own (and not a
+provider's) gets a card: the site's name, the page's title, its
+description cut to two lines, its image at the right (whole when it is
+wider than 3:2), read from its Open Graph tags (`og:title`,
+`og:description`, `og:image`, `og:site_name`; the Twitter card's, then
+`<title>` and `<meta name="description">`, where those say nothing). A
+press on the card, or Enter on it, follows the link. A link in a sentence never
+moves the text: its card floats by it when the pointer rests on it, or at
+once from "Preview" in the link popover (or Tab with the caret in it).
+While a page loads nothing is drawn, and a page without a preview draws
+nothing at all. The card is view state: the note stays as written.
+
+```ts
+createEditor({
+    // …
+    linkPreview: {
+        // The host fetches (a browser page cannot reach other origins):
+        // a page's preview, or null. `parseLinkPreview(html, url)` reads one
+        // from HTML; `decodeHtml(bytes, contentType)` gets the HTML.
+        fetch: (url, signal) => myBackend.preview(url, { signal }),
+    },
+})
+```
+
+Nothing is fetched without it. The editor keeps what comes back for a week
+(a page without a preview for a day; a fetch that failed, offline or timed
+out, is only asked again after a minute, doubling to an hour, or once the
+browser is back online), keyed by the URL without its `#fragment`, one
+fetch per URL and four in all at a time, eight seconds each; in the vault as `.vault/state/<identity>/link-previews.json`
+when there is an identity (`comments.author`, or `linkPreview.identity`),
+in memory otherwise (`linkPreview.cacheFile` names another file, or
+`false`). Previews are turned off, most specific first:
+
+- one link: `[https://example.com]{.nopreview}` (the card's ×, or "Hide
+  preview" in the link popover, writes it; "Show preview" takes it away;
+  it stops a player too);
+- one note: `previews: false` in its front matter (`true` turns them on
+  over the host's default, never over a reader's "off");
+- one reader: the settings `linkPreviews.cards` and `linkPreviews.hover`;
+- the host's defaults: `linkPreview: { cards: false }`, `{ hover: false }`.
+
+They are on otherwise.
+
 ## Keys
 
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by
@@ -350,6 +412,10 @@ in only when accepted.
   Settings last. "Show more" keeps the selection where it was. Each row is
   one line, a long path cut with an ellipsis and shown whole on the
   selected row; the rows' icons stand in the field's own icon column.
+- ↓ from a URL on its own line: into its card (a player, a preview); ↑
+  and ↓ leave it, Escape goes back. Tab with the caret in a link in prose:
+  its preview as a floating card; Enter follows, Escape comes back. Not in
+  a list or a table, where Tab indents or moves on.
 - ⌘/Ctrl+Enter or a click: follow a link. Backspace after a wikilink: edit its
   source. A link ends with its text: what is typed after a pasted URL is
   text; "Link" in the selection menu takes the link off what is selected.

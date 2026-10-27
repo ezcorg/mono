@@ -1,3 +1,4 @@
+mod link_preview;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).
 #[cfg(desktop)]
 mod terminal;
@@ -19,6 +20,10 @@ pub fn run() {
     }
 
     builder
+        // The editor's link previews: a page's Open Graph tags, fetched here
+        // (a webview cannot fetch other origins). Allowed by the capability
+        // file's `allow-link-preview` (build.rs declares the command).
+        .invoke_handler(tauri::generate_handler![link_preview::link_preview])
         // Keep the app resident: closing the window hides it instead of
         // quitting, so the global "new scratch pad" hotkey can always summon
         // it back.

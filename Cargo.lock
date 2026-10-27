@@ -2892,8 +2892,11 @@ dependencies = [
 name = "eznote"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "encoding_rs",
  "nix 0.28.0",
  "portable-pty 0.9.0",
+ "reqwest 0.13.2",
  "serde",
  "serde_json",
  "tauri",
@@ -2902,6 +2905,8 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-runtime",
+ "tokio",
+ "url",
  "wry",
 ]
 

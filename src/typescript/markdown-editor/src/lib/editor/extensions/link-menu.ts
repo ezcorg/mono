@@ -28,7 +28,7 @@ import type { WikilinkStorage } from './wikilink'
  * Markdown link and a wikilink to the same note behave the same; anything
  * else (a URL, `mailto:`) opens in a new tab.
  */
-function followHref(editor: Editor, href: string): void {
+export function followHref(editor: Editor, href: string): void {
     const wikilink = (editor.storage as any).wikilink as WikilinkStorage | undefined
     if (wikilink && href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('//')) {
         const hash = href.indexOf('#')
@@ -169,6 +169,27 @@ class LinkPopoverView {
         return range ?? null
     }
 
+    /** The link preview's row for this link (link-preview/extension.ts):
+     *  "Preview", "Hide preview" or "Show preview", or nothing without a
+     *  host's `linkPreview`. Read from the storage, not imported, as that
+     *  extension imports `followHref` from here. */
+    private previewAffordance(range: { from: number; to: number }, href: string) {
+        const previews = (this.editor.storage as any).linkPreviews as
+            | { affordance?: (from: number, to: number, href: string) => { label: string; run: () => void } | null }
+            | undefined
+        const offer = previews?.affordance?.(range.from, range.to, href)
+        if (!offer) return null
+        return {
+            label: offer.label,
+            run: () => {
+                // The row's work changes the link (a marker) or floats a
+                // card by it: either way this popover is done.
+                this.hide()
+                offer.run()
+            },
+        }
+    }
+
     private selectionInCode(): boolean {
         const { $from } = this.view.state.selection
         return !!$from.parent?.type.spec.code
@@ -201,6 +222,9 @@ class LinkPopoverView {
         this.popup = popover(this.view.dom, this.popover.dom, {
             rect: () => this.getRect(),
             placement: 'top',
+            // Its own width (styles.ts caps it): tippy's 350px cut off a
+            // fourth button (the link preview's).
+            maxWidth: 'none',
             // A press in the editor is the editor's (`update` decides); one
             // elsewhere dismisses it, or cancels an edit in progress.
             onPressOutside: () => (this.editing ? this.cancel() : this.hide()),
@@ -223,7 +247,7 @@ class LinkPopoverView {
         // instance doesn't re-measure, so it would stay anchored to the old
         // link. Force the popper to recompute against the new anchor rect.
         const reanchor = this.mode === 'shown'
-        this.popover.show(href, false)
+        this.popover.show(href, false, this.previewAffordance(range, href))
         this.popup!.show()
         this.mode = 'shown'
         this.shownKey = key

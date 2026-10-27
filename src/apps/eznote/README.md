@@ -28,6 +28,28 @@ and is killed when it goes, when the page starts loading again (a reload),
 when the window is destroyed, or when the app quits;
 nothing of a session is kept in the note.
 
+## Link previews
+
+A URL on a line of its own gets a card under it (title, description,
+image), and a link in a sentence shows one when the pointer rests on it.
+The page is fetched by the Rust side, not the webview: the `link_preview`
+command (`src-tauri/src/link_preview/`, allowed by `allow-link-preview` in
+`capabilities/default.json`) fetches `http(s)` pages only, never an
+address on this machine or its network (each redirect checked, five at
+most; the addresses checked are the ones connected to, so no proxy is
+used), for 8 seconds (15 in all), the first 512 KB, HTML only, with a plain
+User-Agent and no cookies or referrer, and answers with the Open Graph
+tags it found. The editor keeps the answers in
+`~/Documents/eznote/.vault/state/<you>/link-previews.json` (a week; a day
+for a page without one; a failed fetch, offline say, is retried after a
+minute or when the network is back). A card's image is loaded by the webview from
+the image's host, without a referrer.
+
+To turn previews off: `[https://…]{.nopreview}` for one link (the card's
+×), `previews: false` in a note's front matter, or the settings
+`linkPreviews.cards` / `linkPreviews.hover` (type `settings` in the
+toolbar).
+
 ## Develop
 
 ```sh

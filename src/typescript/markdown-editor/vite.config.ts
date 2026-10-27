@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import multimatch from 'multimatch';
 import { takeSnapshot } from '@joinezco/storage';
 import { nodeVfs } from '@joinezco/storage/node';
+import { linkPreviewServer } from './link-preview-server';
 
 export type SnapshotProps = {
   root?: string;
@@ -114,7 +115,9 @@ export default defineConfig({
       exclude: ['.git', 'dist', 'build', 'coverage', 'static', 'node_modules', 'public/snapshot.bin', '.vite', '.turbo', 'fonts'],
       output: './public/snapshot.bin'
     }),
-    react()
+    react(),
+    // `/__preview?url=…`: the demo's link previews (link-preview-server.ts).
+    linkPreviewServer(),
   ],
   server: {
     headers: {

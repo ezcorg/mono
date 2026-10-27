@@ -12,6 +12,14 @@ Use \`/settings\` to configure, \`ctrl + enter\` to trigger a completion
 * [ ] \`TODO: actually use settings\`
 * [ ] \`TODO: actually use llms\`
 
+### Link previews
+
+A URL on a line of its own gets a card, fetched by the host and kept as view state (the note stays as written):
+
+https://ogp.me/
+
+A link in a sentence, like [the Open Graph protocol](https://ogp.me/), shows its card when the pointer rests on it.
+
 ### Lists
 
 #### Bullets

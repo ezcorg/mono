@@ -359,3 +359,27 @@ demo. So, for any change that shows:
   load a provider's player in a shot. Resource timing keeps 250 entries
   by default and a suite loads more modules than that: a test counting
   requests raises the buffer and clears it first.
+- Link previews (`link-preview/`) are built only when the host gives
+  `linkPreview`; the editor never fetches. The own-line card is a case of
+  the embeds' seam (`rich-embeds.ts`: `ownLineUrl`, `ownLines`, the cases
+  after `playerCase`, `markedPlain`), drawn by its widget inside the
+  paragraph, keyed by URL and fetch time so edits elsewhere keep the same
+  element, with its keyboard (↓ in, `leaveCard` out). A case is
+  synchronous: the preview's returns null until the cache has the data,
+  then `redrawOwnLines` asks again. Do not walk the document for own-line
+  URLs another way: `ownLines` is the one walk (tables, code and front
+  matter left out).
+- `[https://…]{.nopreview}` is the plain marker (a span: `<url>` is a
+  form a writer may want, markdownlint asks for it). `bareInSpan` in
+  `ExtendedLink`'s serializer writes the URL in such a span bare whatever
+  its `form`, so the × on a pasted link (form null) does not write
+  `[<url>]{.nopreview}`.
+- Vite inlines a small asset imported with `?url` as a `data:` URL, which
+  the preview's sanitizer drops (images must be `http(s)`): tests import
+  the fixture image with `?no-inline`. The HTML fixtures are `.htm`, as
+  Vite's dev server rewrites `.html` it serves (as UTF-8, which broke the
+  windows-1252 one).
+- Settings chosen in one editor of a test reach the next editor the test
+  makes (the in-memory files are localStorage's, wiped only after the
+  test): unset a choice (`config.unset(path, scope)`)
+  rather than setting it back to the default, which leaves it `chosen`.

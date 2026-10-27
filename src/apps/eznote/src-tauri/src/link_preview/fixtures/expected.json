@@ -1,0 +1,50 @@
+{
+  "og.htm": {
+    "url": "https://blog.example.com/posts/ship-it",
+    "preview": {
+      "title": "Ship it & see",
+      "description": "How we release on Fridays, and why it is fine.",
+      "image": "https://blog.example.com/images/ship-it.png",
+      "siteName": "The Example Blog"
+    }
+  },
+  "fallback.htm": {
+    "url": "https://example.com/plain",
+    "preview": {
+      "title": "A page without Open Graph",
+      "description": "Only the page’s own tags: a title and a description."
+    }
+  },
+  "twitter.htm": {
+    "url": "https://example.org/card",
+    "preview": {
+      "title": "The card's title",
+      "description": "The card's description.",
+      "image": "https://cdn.example.org/card.jpg"
+    }
+  },
+  "tricky.htm": {
+    "url": "https://example.net/a/b",
+    "preview": {
+      "title": "Unquoted",
+      "description": "Single \"quoted\" <description>",
+      "image": "https://static.example.net/assets/cover.webp"
+    }
+  },
+  "none.htm": {
+    "url": "https://example.com/",
+    "preview": null
+  },
+  "unsafe-image.htm": {
+    "url": "https://example.com/x",
+    "preview": {
+      "title": "An image that is not a web URL"
+    }
+  },
+  "charset-1252.htm": {
+    "url": "https://example.fr/",
+    "preview": {
+      "title": "Café – crème brûlée"
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { For, createSignal, onCleanup, onMount } from "solid-js";
-import { createEditor, type MarkdownEditor } from "@joinezco/markdown-editor";
+import { createEditor, type LinkPreviewData, type MarkdownEditor } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
 import {
   createTauriVfs,
@@ -153,6 +154,13 @@ function App() {
       // Comments are documents written as the local user; reactions are
       // the user's state in the vault.
       comments: { author: handle, index: vault.comments, reactions: vault.reactions },
+      // Link previews: the Rust side fetches the page (src-tauri/src/link_preview);
+      // the editor caches the answer in the vault, under the user's state.
+      // `invoke` cannot be cancelled: the editor stops waiting when the
+      // signal fires, and the command gives up by its own timeout.
+      linkPreview: {
+        fetch: (url) => invoke<LinkPreviewData | null>("link_preview", { url }),
+      },
       onUpdate: () => {},
     });
     applyTheme(themeMode());

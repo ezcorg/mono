@@ -172,8 +172,43 @@ export function redrawOwnLines(view: EditorView): void {
     if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(richEmbedsKey, true))
 }
 
-/** The card a URL on its own line gets, from the first case that draws one. */
+/** The class of a bracketed span that marks a URL plain:
+ *  `[https://example.com]{.nopreview}` is the link as it is, whatever a
+ *  case would draw (no player, no preview card, no hover card). */
+export const NO_PREVIEW_CLASS = 'nopreview'
+
+/** Whether every part of `paragraph` that is a link is marked plain (a
+ *  span with `NO_PREVIEW_CLASS`), and some part is. */
+export function markedPlain(paragraph: PMNode): boolean {
+    let linked = false
+    let plain = true
+    paragraph.forEach((child) => {
+        if (!child.isText || !child.marks.some((m) => m.type.name === 'link')) return
+        linked = true
+        const span = child.marks.find((m) => m.type.name === 'span')
+        plain &&= !!span && String(span.attrs.classes ?? '').split(/\s+/).includes(NO_PREVIEW_CLASS)
+    })
+    return linked && plain
+}
+
+/** Every URL on its own line in `doc` a card may stand under: not in a
+ *  table's cell, code or the front matter. */
+export function ownLines(doc: PMNode): { pos: number; node: PMNode; href: string }[] {
+    const out: { pos: number; node: PMNode; href: string }[] = []
+    doc.descendants((node, pos, parent) => {
+        if (node.type.name !== 'paragraph') return !node.isTextblock && !NOT_IN.has(node.type.name) && !node.type.spec.code
+        if (parent && NOT_IN.has(parent.type.name)) return false
+        const href = ownLineUrl(node)
+        if (href) out.push({ pos, node, href })
+        return false
+    })
+    return out
+}
+
+/** The card a URL on its own line gets, from the first case that draws one;
+ *  none for a URL marked plain (`markedPlain`). */
 export function ownLineCard(editor: Editor, href: string, paragraph: PMNode): OwnLineCard | null {
+    if (markedPlain(paragraph)) return null
     for (const ownLineCase of casesOf(editor)) {
         const card = ownLineCase(editor, href, paragraph)
         if (card) return card
@@ -183,7 +218,7 @@ export function ownLineCard(editor: Editor, href: string, paragraph: PMNode): Ow
 
 /** Blocks a URL on its own line is not embedded in: a table's cell keeps
  *  a link (a player in a cell would stretch the table). */
-const NOT_IN = new Set(['tableCell', 'tableHeader'])
+const NOT_IN: ReadonlySet<string> = new Set(['tableCell', 'tableHeader'])
 
 // ==============================================================================
 // The card, and the player behind it
@@ -456,13 +491,9 @@ interface CardSpec {
 
 function decorations(editor: Editor, state: EditorState): DecorationSet {
     const decos: Decoration[] = []
-    state.doc.descendants((node, pos, parent) => {
-        if (node.type.name !== 'paragraph') return !node.isTextblock && !NOT_IN.has(node.type.name) && !node.type.spec.code
-        if (parent && NOT_IN.has(parent.type.name)) return false
-        const href = ownLineUrl(node)
-        if (!href) return false
+    for (const { pos, node, href } of ownLines(state.doc)) {
         const card = ownLineCard(editor, href, node)
-        if (!card) return false
+        if (!card) continue
         decos.push(
             Decoration.widget(
                 pos + node.nodeSize - 1,
@@ -481,14 +512,13 @@ function decorations(editor: Editor, state: EditorState): DecorationSet {
                 } satisfies CardSpec & Record<string, unknown>,
             ),
         )
-        return false
-    })
+    }
     return DecorationSet.create(state.doc, decos)
 }
 
 /** The keyboard leaves a card at `pos` (the end of its paragraph's text):
  *  up to that text's end, down to the next block's start. */
-function leaveCard(view: EditorView, pos: number | undefined, direction: 'up' | 'down'): void {
+export function leaveCard(view: EditorView, pos: number | undefined, direction: 'up' | 'down'): void {
     if (pos === undefined || view.isDestroyed) return
     const { doc } = view.state
     const at = Math.min(pos, doc.content.size)

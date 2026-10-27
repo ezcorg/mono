@@ -19,6 +19,7 @@ import type { EmbedProvider } from './extensions/embed-providers';
 import { Settings, settingsOf, type SettingsOptions } from './settings';
 import { settingsFileExtensions } from './settings-file';
 import { LinkMenu } from './extensions/link-menu';
+import { LinkPreviews, type LinkPreviewHost } from './link-preview/extension';
 import { SlashCommands, SlashCommand } from './extensions/slash-commands';
 import { EmojiPicker } from './extensions/emoji-picker';
 import { Toolbar, ToolbarOptions } from './extensions/toolbar';
@@ -181,6 +182,13 @@ export type MarkdownSetupOptions = {
      *  instruction): icanhaz's `inference` capability, a provider's API, a
      *  local model. Without it none is offered. */
     inference?: Inference;
+    /** Previews of links (Open Graph): a card under a URL on its own line,
+     *  a floating card for a link in prose on hover. The host fetches
+     *  (`fetch(url, signal)`: a page's title, description, image and site
+     *  name, or null); the editor caches what it gets (a week; a day for
+     *  none), in the identity's vault state when there is one. Without it
+     *  nothing is fetched and no card is drawn. */
+    linkPreview?: LinkPreviewHost;
     /** Every file's version log (a vault's `versions`): loads and saves go
      *  through it, a save naming the version it was made on; one made on a
      *  stale version is kept as a conflict copy. Without it, files are read
@@ -528,6 +536,14 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             : []),
         ...(options.selectionMenu !== false ? [SelectionMenu] : []),
         ...(options.linkMenu !== false ? [LinkMenu] : []),
+        // Link previews, only when the host fetches them.
+        ...(options.linkPreview
+            ? [LinkPreviews.configure({
+                host: options.linkPreview,
+                fs: services.fs,
+                identity: options.comments ? options.comments.author : undefined,
+            })]
+            : []),
         // The links panel: whenever the host supplies a link index.
         ...(options.links?.index && options.links.panel !== false
             ? [LinksPanel.configure({ ...options.links.panel, index: options.links.index })]
@@ -729,7 +745,7 @@ export { MarkdownText } from './extensions/text';
 export { Image, attachImages } from './extensions/image';
 export type { ImageOptions } from './extensions/image';
 export { Embed } from './extensions/embed';
-export { RichEmbeds, ownLineUrl, ownLineCard, addOwnLineCase, redrawOwnLines, playerCase, playerCard, type OwnLineCard, type OwnLineCase, type RichEmbedsOptions, type RichEmbedsStorage } from './extensions/rich-embeds';
+export { RichEmbeds, ownLineUrl, ownLineCard, ownLines, markedPlain, leaveCard, NO_PREVIEW_CLASS, addOwnLineCase, redrawOwnLines, playerCase, playerCard, type OwnLineCard, type OwnLineCase, type RichEmbedsOptions, type RichEmbedsStorage } from './extensions/rich-embeds';
 export { DEFAULT_EMBED_PROVIDERS, matchProvider, youtube, vimeo, soundcloud, bandcamp, codepen, pdf as pdfProvider, type EmbedProvider, type EmbedMatch } from './extensions/embed-providers';
 export { FileTree } from './extensions/file-tree';
 export type { FileTreeOptions } from './extensions/file-tree';
@@ -756,6 +772,10 @@ export { EmojiPicker, prefetchEmojiData } from './extensions/emoji-picker';
 export type { EmojiPickerOptions } from './extensions/emoji-picker';
 export { SelectionMenu } from './extensions/selection-menu';
 export { LinkMenu } from './extensions/link-menu';
+export { LinkPreviews, linkPreviewsOf, ownLineLink, notePreviews, previewsAllowed } from './link-preview/extension';
+export type { LinkPreviewHost, LinkPreviewsOptions, LinkPreviewsStorage, OwnLineLink } from './link-preview/extension';
+export { parseLinkPreview, decodeHtml, MAX_PAGE_BYTES, type LinkPreviewData } from './link-preview/parse';
+export { LinkPreviewCache, cachePath, PREVIEW_FRESH_MS, PREVIEW_FAILED_MS, PREVIEW_TIMEOUT_MS, type LinkPreviewFetch, type CachedPreview } from './link-preview/cache';
 export { Toolbar } from './extensions/toolbar';
 export type { ToolbarOptions, ToolbarMount } from './extensions/toolbar';
 export { Sidebar } from './extensions/sidebar';
