@@ -88,6 +88,16 @@ export function popoverUnderTyped(view: EditorView, range: () => Range | null, c
     return p
 }
 
+/** The menus standing, so that a key another plugin would take (Enter,
+ *  Escape in the front matter) can be left to the menu over its view. */
+const standing = new Set<SuggestionMenu>()
+
+/** Whether a suggestion menu stands over `view` (it takes the keys). */
+export function suggestionMenuOpen(view: EditorView): boolean {
+    for (const menu of standing) if (menu.view === view) return true
+    return false
+}
+
 /**
  * A list of suggestions under the text being typed. `show()` draws the
  * items given (or the empty line) with the first selected, in a popover
@@ -104,6 +114,11 @@ export class SuggestionMenu {
     private selected = 0
 
     constructor(private readonly opts: SuggestionMenuOptions) {}
+
+    /** The editor the menu is over. */
+    get view(): EditorView {
+        return this.opts.view
+    }
 
     /** Shown (a popover stands). */
     get isOpen(): boolean {
@@ -142,7 +157,10 @@ export class SuggestionMenu {
         this.list = list
         this.mark()
         if (this.popup) this.popup.instance.setContent(list)
-        else this.popup = popoverUnderTyped(this.opts.view, this.opts.range, list, { theme: this.opts.theme, rect: this.opts.rect, onPressOutside: () => this.close() })
+        else {
+            standing.add(this)
+            this.popup = popoverUnderTyped(this.opts.view, this.opts.range, list, { theme: this.opts.theme, rect: this.opts.rect, onPressOutside: () => this.close() })
+        }
     }
 
     /** The editor's keys while open; true when the key was the menu's. */
@@ -184,6 +202,7 @@ export class SuggestionMenu {
 
     /** Closed and gone; nothing is told. Safe to call when closed. */
     hide(): void {
+        standing.delete(this)
         this.popup?.destroy()
         this.popup = null
         this.list = null

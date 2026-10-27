@@ -135,9 +135,9 @@ export default defineConfig({
             '@joinezco/codeblock > @marimo-team/codemirror-ai',
             '@joinezco/codeblock > vscode-languageserver-protocol',
             '@joinezco/codeblock > @codemirror/lsp-client > marked',
-            // Loaded lazily by the math and front-matter views: listed so the
-            // first test to show a formula or a property table does not
-            // trigger a re-optimize and reload mid-run.
+            // KaTeX is loaded lazily by the math view, `yaml` by the
+            // settings and the front matter's check: listed so the first
+            // test to need either does not trigger a re-optimize mid-run.
             'katex',
             'yaml',
         ],

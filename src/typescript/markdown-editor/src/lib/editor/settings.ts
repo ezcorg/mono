@@ -40,7 +40,9 @@ export const EditorSettingsSchema = z.object({
         .meta({ title: 'Comments' }),
     frontMatter: z
         .object({
-            collapsed: z.boolean().default(true).describe('Fold a note’s properties (its front matter) to one line until opened.'),
+            collapsed: z.boolean().default(true).describe('Fold a note’s properties (its front matter) to one line until the caret goes in.'),
+            summary: z.enum(['properties', 'count', 'none']).default('properties').describe('What the folded line shows: the properties’ values, how many there are, or nothing.'),
+            quiet: z.array(z.string()).default(['id']).describe('Keys the folded line leaves out, drawn faint when open.'),
         })
         .meta({ title: 'Properties' }),
 })
@@ -92,6 +94,8 @@ export type SettingPath =
     | 'comments.inline'
     | 'comments.beside'
     | 'frontMatter.collapsed'
+    | 'frontMatter.summary'
+    | 'frontMatter.quiet'
 
 type At<P extends string> = P extends `${infer H}.${infer R}` ? (H extends keyof EditorSettings ? At2<EditorSettings[H], R> : never) : never
 type At2<O, R extends string> = R extends keyof O ? O[R] : never

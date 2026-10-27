@@ -1,9 +1,9 @@
 # Settings
 
 The editor makes choices: where comments show, how far a card steps out,
-what face the note is set in, whether a note's properties fold. Each is
-the editor's preference over a range of possibilities, and a reader may
-prefer another. Settings are how a reader says so, and how a host ships
+what face the note is set in, whether a note's properties fold and what
+their line shows. Each is the editor's preference over a range of
+possibilities, and a reader may prefer another. Settings are how a reader says so, and how a host ships
 its own defaults: a schema of what can be chosen, and files that hold what
 was.
 

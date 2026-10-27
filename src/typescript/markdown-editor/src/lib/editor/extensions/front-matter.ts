@@ -3,29 +3,23 @@
  * It is where a note keeps its properties, and its identity (`id:`, RFC §3).
  *
  * The node holds the YAML exactly as written and serializes it back
- * untouched. It shows as the note's code blocks do: the YAML in a code
- * editor (`@joinezco/codeblock`, as a YAML file) under a header drawn as
- * the code blocks' toolbar is, a YAML glyph in the line numbers' column
- * and "frontmatter" in the field, over the code, naming the section, with
- * a summary of the properties at the field's end ("3 properties · id,
- * title"). When the YAML is not being edited it folds to that header
- * alone, and the header to nearly nothing: the glyph and the summary,
- * small and faint, a line above the note's title (styles.ts). The summary
- * pressed, the caret arrowed up from the note's first line, or "Edit
- * properties" (in the header's dropdown and in the block's gutter menu)
- * opens it with the caret in the YAML; leaving it (a click in the note,
- * Escape, arrowing down past its last line) folds it again. The field's
- * dropdown holds what the properties can do: open, add one, fold when not
- * editing (a setting, kept), or go. The folding is the reader's to turn
- * off; the choice is kept.
+ * untouched. It is a plain text block of the note (`content: 'text*'`,
+ * `code: true`) with no node view: the YAML is edited as the note's own
+ * text, with the note's caret, keys and undo, so there is no second editor
+ * to keep in step. How it looks is decoration (`front-matter-view.ts`): at
+ * rest, with the caret elsewhere, one muted line of the properties' values
+ * above the title; with the caret in it, the YAML itself in the code face,
+ * keys muted, links drawn as their names, a line that is not YAML
+ * underlined. Arrowing up from the note's first line, a press on the line,
+ * or "Edit properties" (the gutter menu) puts the caret in; Escape, or
+ * arrowing down past its last line, takes it out, and the YAML closes to
+ * the line again unless the reader keeps it open (`frontMatter.collapsed`).
  *
  * A note gets front matter by typing `---` on its first line, which asks
  * whether it is front matter or a divider (both are `---`), by pasting a
  * `---` block at the top (`markdown-paste.ts`), or by the "Front matter"
- * slash command. With nothing in it the header says "No properties", and
- * the YAML, opened, shows what a property looks like. The document admits
- * front matter only as its first node: `FrontMatterDocument` replaces the
- * default document for that.
+ * slash command. The document admits front matter only as its first node:
+ * `FrontMatterDocument` replaces the default document for that.
  *
  * With `assignId`, a note opened without an `id:` is given one (as an edit,
  * so autosave writes it, and outside the undo history); with `ensure`, a
@@ -34,23 +28,18 @@
  * them unset.
  */
 import { Editor, Node, mergeAttributes } from '@tiptap/core'
-import { readKept, writeKept } from '../ui/kept'
 import { settingsOf } from '../settings'
 import Document from '@tiptap/extension-document'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import type { EditorView as PMView } from '@tiptap/pm/view'
-import { EditorView, keymap, placeholder, showPanel, type KeyBinding, type Panel, type ViewUpdate } from '@codemirror/view'
-import { EditorState as CMState } from '@codemirror/state'
-import { basicSetup, codeblock, getFileIcon } from '@joinezco/codeblock'
-import { memoryVfs, normalizePath } from '@joinezco/storage'
+import { normalizePath } from '@joinezco/storage'
 import { isNote } from '@joinezco/vault'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'
 import { setupOnce } from './markdown-it'
-import { codeblockRegistry, isDarkMode, measureBaseFontPx } from './codeblock'
 import { persistenceOf } from './filesystem'
 import { SuggestionMenu } from '../ui/suggestion-menu'
-import { el } from '../ui/dom'
+import { frontMatterView, redrawFrontMatter } from './front-matter-view'
 
 export interface FrontMatterOptions {
     /** Give a note opened without an `id:` a new one. */
@@ -61,10 +50,9 @@ export interface FrontMatterOptions {
 }
 
 export interface FrontMatterStorage {
-    /** Whether the YAML folds to its header when it is not being edited. */
+    /** Whether the YAML closes to its line when the caret is elsewhere
+     *  (`frontMatter.collapsed`; the editor's own default without settings). */
     autoCollapse: boolean
-    /** The views showing front matter, told when `autoCollapse` changes. */
-    refresh: Set<() => void>
     markdown: MarkdownNodeSpec
 }
 
@@ -88,17 +76,6 @@ declare module '@tiptap/core' {
 
 /** Transactions that put the caret in the front matter on purpose. */
 export const frontMatterKey = new PluginKey('frontMatter')
-/** Where the reader's choice to keep the YAML open is kept. */
-const COLLAPSE_KEY = 'ezco-mde-front-matter'
-
-function keptAutoCollapse(): boolean {
-    return readKept(COLLAPSE_KEY) !== 'open'
-}
-
-function keepAutoCollapse(on: boolean) {
-    writeKept(COLLAPSE_KEY, on ? null : 'open')
-}
-
 /** The document, with room for front matter before its blocks. */
 export const FrontMatterDocument = Document.extend({
     content: 'frontMatter? block+',
@@ -122,13 +99,6 @@ export function topLevelKeys(yaml: string): string[] {
         if (m) keys.push(m[1])
     }
     return keys
-}
-
-/** The header's summary of `yaml`: how many properties, and their names. */
-export function summarize(yaml: string): string {
-    const names = topLevelKeys(yaml)
-    if (!names.length) return 'No properties'
-    return `${names.length} ${names.length === 1 ? 'property' : 'properties'} · ${names.join(', ')}`
 }
 
 /** The dashes that open front matter, as typed (macOS may have made the
@@ -191,13 +161,12 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
     },
 
     renderHTML({ HTMLAttributes }) {
-        return ['pre', mergeAttributes(HTMLAttributes, { 'data-front-matter': '' }), 0]
+        return ['pre', mergeAttributes(HTMLAttributes, { 'data-front-matter': '', class: 'ezco-mde-front-matter' }), 0]
     },
 
     addStorage() {
         return {
-            autoCollapse: keptAutoCollapse(),
-            refresh: new Set<() => void>(),
+            autoCollapse: true,
             markdown: {
                 serialize(state: any, node: PMNode) {
                     state.write('---\n')
@@ -251,6 +220,7 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
         const editor = this.editor
         let prompt: DashesPrompt | null = null
         return [
+            frontMatterView(editor, type),
             new Plugin({
                 key: new PluginKey('frontMatterCaret'),
                 // A document's first caret position is inside its front matter,
@@ -284,11 +254,10 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
         /** The caret sent into the front matter at `pos` of `tr`'s document, the editor focused. */
         const enter = (tr: import('@tiptap/pm/state').Transaction, pos: number, view: PMView) => {
             tr.setSelection(TextSelection.create(tr.doc, pos)).setMeta(frontMatterKey, 'enter')
-            // The selection reaches the node's view (which hands it to the
-            // YAML) only through an editor that holds the focus (the
-            // editable itself, not the front matter's own header or the
-            // block's menu): one that does not is given it, once the
-            // selection is in place.
+            // The caret shows only in an editor that holds the focus (the
+            // editable itself: not the resting line, nor the block's menu,
+            // though both are inside it): one that does not is given it,
+            // once the selection is in place.
             requestAnimationFrame(() => {
                 if (!view.isDestroyed && !view.hasFocus()) view.focus()
             })
@@ -356,10 +325,10 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
                 () => {
                     if (storage.autoCollapse !== on) {
                         storage.autoCollapse = on
-                        const settings = settingsOf(this.editor)
-                        if (settings) void settings.set('frontMatter.collapsed', on)
-                        else keepAutoCollapse(on)
-                        for (const refresh of storage.refresh) refresh()
+                        // Kept in the settings when the editor has them; without,
+                        // for this editor's life only (no store of its own).
+                        void settingsOf(this.editor)?.set('frontMatter.collapsed', on)
+                        redrawFrontMatter(this.editor.view)
                     }
                     return true
                 },
@@ -383,19 +352,18 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
     onCreate() {
         const { state, view } = this.editor
         if (inFrontMatter(state, this.type)) view.dispatch(state.tr.setSelection(bodyStart(state)).setMeta('addToHistory', false))
-        // The fold from the settings, when the editor has them (and as they
-        // change); this browser's kept choice without.
+        // The fold from the settings, when the editor has them, and as they
+        // change; the line's other settings (`summary`, `quiet`) are read
+        // as it is drawn, so any change redraws it.
         const settings = settingsOf(this.editor)
         if (settings) {
             const storage = this.storage
             const sync = () => {
-                const on = settings.get('frontMatter.collapsed')
-                if (storage.autoCollapse === on) return
-                storage.autoCollapse = on
-                for (const refresh of storage.refresh) refresh()
+                storage.autoCollapse = settings.get('frontMatter.collapsed')
+                if (!view.isDestroyed) redrawFrontMatter(view)
             }
             sync()
-            settings.subscribe(sync)
+            unsubscribeSettings.set(this.editor, settings.subscribe(sync))
         }
         const { assignId, ensure } = this.options
         const editor = this.editor
@@ -418,265 +386,15 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
     },
 
     onDestroy() {
+        unsubscribeSettings.get(this.editor)?.()
+        unsubscribeSettings.delete(this.editor)
         unsubscribers.get(this.editor)?.()
         unsubscribers.delete(this.editor)
-    },
-
-    addNodeView() {
-        const editor = this.editor
-        const storage = this.storage
-        return ({ node, getPos, view }) => {
-            const dom = document.createElement('div')
-            dom.className = 'ezco-mde-front-matter'
-            dom.contentEditable = 'false'
-
-            let current = node
-            let updating = false
-            let collapsed = storage.autoCollapse
-            const show = (open: boolean) => {
-                collapsed = !open
-                dom.classList.toggle('is-collapsed', collapsed)
-                head.setExpanded(open)
-                if (open) {
-                    cm.requestMeasure()
-                    requestAnimationFrame(align)
-                }
-            }
-            // The header's columns as the code's: the glyph in the line
-            // numbers' column, the field over the code (the toolbar's own
-            // variables, measured from the gutter as the code block's
-            // toolbar measures them). Measured open; folded, the header
-            // keeps the last measure.
-            const align = () => {
-                const gutters = cm.dom.querySelector<HTMLElement>('.cm-gutters')
-                const width = gutters?.getBoundingClientRect().width ?? 0
-                if (!gutters || !width) return
-                const iconCol = Math.ceil(2 * cm.defaultCharacterWidth) + 8
-                const numbers = gutters.querySelector<HTMLElement>('.cm-lineNumbers')
-                cm.dom.style.setProperty('--cm-icon-col-width', `${iconCol}px`)
-                cm.dom.style.setProperty('--cm-gutter-width', `${width}px`)
-                cm.dom.style.setProperty('--cm-gutter-lineno-width', numbers ? `${numbers.getBoundingClientRect().width}px` : `${iconCol}px`)
-            }
-
-            // The YAML to the note: each change as it is made, and the
-            // caret with it (marked, so the caret is let stay).
-            const forward = (update: ViewUpdate) => {
-                if (updating) return
-                const pos = getPos()
-                if (pos === undefined) return
-                let offset = pos + 1
-                const { main } = update.state.selection
-                const selFrom = offset + main.from
-                const selTo = offset + main.to
-                const pmSel = view.state.selection
-                // The YAML arriving as the note already has it (the code
-                // block setting up) changes nothing in the note.
-                if (update.docChanged && update.state.doc.toString() === view.state.doc.nodeAt(pos)?.textContent && !cm.hasFocus) return
-                if (!update.docChanged && (!cm.hasFocus || (pmSel.from === selFrom && pmSel.to === selTo))) return
-                const tr = view.state.tr
-                update.changes.iterChanges((fromA, toA, fromB, toB, text) => {
-                    if (text.length) tr.replaceWith(offset + fromA, offset + toA, view.state.schema.text(text.toString()))
-                    else tr.delete(offset + fromA, offset + toA)
-                    offset += toB - fromB - (toA - fromA)
-                })
-                if (cm.hasFocus) {
-                    const size = tr.doc.content.size
-                    tr.setSelection(TextSelection.create(tr.doc, Math.min(selFrom, size), Math.min(selTo, size)))
-                }
-                view.dispatch(tr.setMeta(frontMatterKey, 'sync'))
-            }
-
-            /** Out of the YAML: the caret at the start of the note's body. */
-            const leave = () => {
-                const pos = getPos()
-                if (pos === undefined) return false
-                const after = pos + current.nodeSize
-                view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(after), 1)).scrollIntoView())
-                view.focus()
-                return true
-            }
-            /** The block taken out of the note, the caret where it was. */
-            const remove = () => {
-                const pos = getPos()
-                if (pos === undefined) return false
-                const tr = view.state.tr.delete(pos, pos + current.nodeSize)
-                view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(pos), 1)))
-                view.focus()
-                return true
-            }
-            const open = () => {
-                show(true)
-                cm.focus()
-            }
-            /** The YAML opened with the caret at `at` (its end unless given). */
-            const openAt = (at?: number) => {
-                open()
-                updating = true
-                cm.dispatch({ selection: { anchor: at ?? cm.state.doc.length } })
-                updating = false
-            }
-            const keys_: KeyBinding[] = [
-                {
-                    key: 'ArrowDown',
-                    run: () => {
-                        const { main } = cm.state.selection
-                        return main.empty && cm.state.doc.lineAt(main.head).to === cm.state.doc.length ? leave() : false
-                    },
-                },
-                {
-                    // Up from the first line: the header, as a code block's toolbar.
-                    key: 'ArrowUp',
-                    run: () => {
-                        const { main } = cm.state.selection
-                        if (!main.empty || cm.state.doc.lineAt(main.head).from !== 0) return false
-                        head.focus()
-                        return true
-                    },
-                },
-                { key: 'ArrowRight', run: () => (cm.state.selection.main.empty && cm.state.selection.main.to === cm.state.doc.length ? leave() : false) },
-                { key: 'Escape', run: leave },
-                {
-                    // Nothing in it: Backspace takes the block away.
-                    key: 'Backspace',
-                    run: () => (cm.state.doc.length ? false : remove()),
-                },
-                { key: 'Mod-z', run: () => editor.commands.undo() },
-                { key: 'Mod-Shift-z', run: () => editor.commands.redo() },
-                { key: 'Mod-y', run: () => editor.commands.redo() },
-            ]
-            const head = frontMatterHead({
-                summary: () => summarize(current.textContent),
-                folds: () => storage.autoCollapse,
-                isOpen: () => !collapsed,
-                open: () => openAt(),
-                openAtStart: () => openAt(0),
-                addProperty: () => editor.commands.addFrontMatterProperty(),
-                toggleFolds: () => editor.commands.setFrontMatterAutoCollapse(!storage.autoCollapse),
-                remove,
-                leave,
-                isEmpty: () => current.textContent.length === 0,
-            })
-            const persistence = persistenceOf(editor)
-            const base = measureBaseFontPx(view.dom as HTMLElement)
-            const cm = new EditorView({
-                state: CMState.create({
-                    doc: node.textContent,
-                    extensions: [
-                        keymap.of(keys_),
-                        basicSetup,
-                        EditorView.updateListener.of(forward),
-                        codeblock({
-                            content: node.textContent,
-                            fs: persistence?.options.fs ?? memoryVfs(),
-                            language: 'yaml',
-                            toolbar: false,
-                            dark: isDarkMode(view.dom),
-                            settings: { lineWrap: true, ...(base ? { fontSize: Math.max(base - 2, 1) } : {}) },
-                        }),
-                        showPanel.of(() => head.panel),
-                        // What a property looks like, while there is none.
-                        placeholder('key: value'),
-                    ],
-                }),
-            })
-            dom.append(cm.dom)
-            codeblockRegistry.register(cm)
-            // The gutter widens with the line count: the header follows.
-            const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(align) : null
-            resized?.observe(cm.dom)
-
-            // Left (a click in the note, Escape, the caret arrowed out): folded
-            // again, unless the reader keeps it open. Focus gone to the header
-            // is not leaving, nor is focus gone to the block's own menu: the
-            // fold waits for where it goes next.
-            const left = (e: FocusEvent) => {
-                const to = e.relatedTarget as HTMLElement | null
-                if (!storage.autoCollapse || (to && dom.contains(to))) return
-                if (to?.closest('.ezco-mde-block-action-menu, .ezco-mde-block-action-btn')) {
-                    const next = (ev: FocusEvent) => {
-                        const target = ev.target as HTMLElement | null
-                        if (target && dom.contains(target)) return
-                        if (target?.closest('.ezco-mde-block-action-menu, .ezco-mde-block-action-btn')) {
-                            document.addEventListener('focusin', next, { once: true })
-                            return
-                        }
-                        if (storage.autoCollapse && !cm.hasFocus && !head.hasFocus()) show(false)
-                    }
-                    document.addEventListener('focusin', next, { once: true })
-                    return
-                }
-                show(false)
-            }
-            cm.contentDOM.addEventListener('focusout', left)
-            head.input.addEventListener('focusout', left)
-            const refresh = () => show(!storage.autoCollapse || cm.hasFocus || head.hasFocus())
-            storage.refresh.add(refresh)
-            head.update()
-            show(!storage.autoCollapse)
-
-            return {
-                dom,
-                update(next) {
-                    if (next.type !== current.type) return false
-                    const was = current.textContent
-                    current = next
-                    const text = next.textContent
-                    if (text !== was && text !== cm.state.doc.toString()) {
-                        // What changed, not the whole: the caret and history stay.
-                        const cur = cm.state.doc.toString()
-                        let start = 0
-                        let curEnd = cur.length
-                        let newEnd = text.length
-                        while (start < curEnd && cur.charCodeAt(start) === text.charCodeAt(start)) start++
-                        while (curEnd > start && newEnd > start && cur.charCodeAt(curEnd - 1) === text.charCodeAt(newEnd - 1)) {
-                            curEnd--
-                            newEnd--
-                        }
-                        updating = true
-                        cm.dispatch({ changes: { from: start, to: curEnd, insert: text.slice(start, newEnd) } })
-                        updating = false
-                    }
-                    if (text !== was) head.update()
-                    return true
-                },
-                // The caret sent in (arrowed up into it, the summary pressed, a
-                // command): the YAML opens with it where it was sent.
-                setSelection(anchor, head_) {
-                    open()
-                    updating = true
-                    const size = cm.state.doc.length
-                    cm.dispatch({ selection: { anchor: Math.min(anchor, size), head: Math.min(head_, size) } })
-                    updating = false
-                },
-                // Selected whole (its glyph in the gutter pressed): marked, not
-                // opened; the menu that follows is the block's.
-                selectNode() {
-                    dom.classList.add('is-selected')
-                },
-                deselectNode() {
-                    dom.classList.remove('is-selected')
-                },
-                stopEvent() {
-                    return true
-                },
-                ignoreMutation() {
-                    return true
-                },
-                destroy() {
-                    resized?.disconnect()
-                    storage.refresh.delete(refresh)
-                    cm.contentDOM.removeEventListener('focusout', left)
-                    head.input.removeEventListener('focusout', left)
-                    head.destroy()
-                    codeblockRegistry.unregister(cm)
-                    cm.destroy()
-                },
-            }
-        }
     },
 })
 
 const unsubscribers = new WeakMap<Editor, () => void>()
+const unsubscribeSettings = new WeakMap<Editor, () => void>()
 
 function inFrontMatter(state: EditorState, type: PMNode['type']): boolean {
     const { $head } = state.selection
@@ -715,224 +433,6 @@ function ensureBlock(editor: Editor, type: PMNode['type']) {
     const { state } = editor
     if (state.doc.firstChild?.type === type) return
     editor.view.dispatch(state.tr.insert(0, type.create()).setMeta('addToHistory', false))
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// The header
-// ─────────────────────────────────────────────────────────────────────────
-
-interface HeadCallbacks {
-    /** The summary line: how many properties, which. */
-    summary: () => string
-    /** Whether the YAML folds when not being edited. */
-    folds: () => boolean
-    /** Whether the YAML is shown. */
-    isOpen: () => boolean
-    /** Open the YAML, the caret at its end. */
-    open: () => void
-    /** Open the YAML, the caret at its start (arrowed down from the header). */
-    openAtStart: () => void
-    /** Open the YAML on a fresh last line. */
-    addProperty: () => void
-    toggleFolds: () => void
-    /** Take the block out of the note. */
-    remove: () => boolean
-    /** The caret to the start of the note's body. */
-    leave: () => boolean
-    /** Nothing in the YAML. */
-    isEmpty: () => boolean
-}
-
-interface Head {
-    panel: Panel
-    /** The field, named "frontmatter": focusable, its dropdown behind it. */
-    input: HTMLInputElement
-    hasFocus: () => boolean
-    focus: () => void
-    /** The summary redrawn, and the dropdown's rows. */
-    update: () => void
-    setExpanded: (open: boolean) => void
-    destroy: () => void
-}
-
-/** A row of the header's dropdown: what the properties can do. */
-interface HeadAction {
-    label: () => string
-    icon: () => string
-    run: () => void
-}
-
-/** The glyph the header wears: the YAML file icon, in its colour. */
-const YAML_ICON = getFileIcon('properties.yaml')
-const EDIT_ICON = ''
-const ADD_ICON = ''
-const ON_ICON = '✓'
-const OFF_ICON = '✗'
-
-/**
- * The front matter's header: the code blocks' toolbar row (its classes, so
- * it is drawn as one), a YAML glyph for the search glyph, "frontmatter" in
- * the field as the section's name, and the properties summarized at the
- * field's end. The field is not typed in: pressed (or Enter on it) it
- * opens a dropdown of what the properties can do, drawn as the toolbar's
- * results are; the summary pressed opens the YAML. ArrowDown goes into the
- * YAML, Escape to the note, Backspace takes an empty block away.
- */
-function frontMatterHead(cb: HeadCallbacks): Head {
-    const dom = el('div', 'cm-toolbar-panel ezco-mde-front-matter-head')
-    const iconBox = el('div', 'cm-toolbar-state-icon-container')
-    const icon = el('div', 'cm-toolbar-state-icon', YAML_ICON.glyph)
-    icon.style.fontFamily = 'var(--cm-icon-font-family)'
-    if (YAML_ICON.color) icon.style.color = YAML_ICON.color
-    icon.setAttribute('aria-hidden', 'true')
-    iconBox.append(icon)
-    const field = el('div', 'cm-toolbar-input-container')
-    const input = el('input', 'cm-toolbar-input')
-    input.type = 'text'
-    input.value = 'frontmatter'
-    input.readOnly = true
-    input.spellcheck = false
-    input.size = input.value.length + 1
-    input.setAttribute('aria-label', 'Front matter')
-    input.setAttribute('aria-haspopup', 'menu')
-    input.setAttribute('aria-expanded', 'false')
-    const summary = el('button', 'ezco-mde-front-matter-summary')
-    summary.type = 'button'
-    summary.title = 'Edit the properties'
-    field.append(input, summary)
-    const results = el('ul', 'cm-search-results')
-    results.setAttribute('role', 'menu')
-    dom.append(iconBox, field, results)
-
-    const actions: HeadAction[] = [
-        { label: () => 'Edit properties', icon: () => EDIT_ICON, run: () => cb.open() },
-        { label: () => 'Add property', icon: () => ADD_ICON, run: () => cb.addProperty() },
-        { label: () => `Collapse when not editing: ${cb.folds() ? 'on' : 'off'}`, icon: () => (cb.folds() ? ON_ICON : OFF_ICON), run: () => cb.toggleFolds() },
-        { label: () => 'Delete front matter', icon: () => OFF_ICON, run: () => void cb.remove() },
-    ]
-    let selected = 0
-    let shown = false
-
-    const mark = () => {
-        results.querySelectorAll<HTMLElement>('.cm-search-result').forEach((row, i) => row.classList.toggle('selected', i === selected))
-    }
-    const draw = () => {
-        if (!shown) return
-        const rows = actions.map((action, i) => {
-            const li = el('li', 'cm-search-result cm-command-result')
-            li.setAttribute('role', 'menuitem')
-            const box = el('div', 'cm-search-result-icon-container')
-            const glyph = el('div', 'cm-search-result-icon', action.icon())
-            glyph.style.fontFamily = 'var(--cm-icon-font-family)'
-            box.append(glyph)
-            li.append(box, el('div', 'cm-search-result-label', action.label()))
-            if (i === selected) li.classList.add('selected')
-            li.addEventListener('mousedown', (e) => e.preventDefault())
-            li.addEventListener('mouseenter', () => {
-                selected = i
-                mark()
-            })
-            li.addEventListener('click', (e) => {
-                e.stopPropagation()
-                choose(action)
-            })
-            return li
-        })
-        results.replaceChildren(...rows)
-    }
-    const pressOutside = (e: MouseEvent) => {
-        if (!dom.contains(e.target as Element | null)) hide()
-    }
-    const showMenu = () => {
-        if (shown) return
-        shown = true
-        selected = 0
-        input.setAttribute('aria-expanded', 'true')
-        draw()
-        document.addEventListener('mousedown', pressOutside, true)
-    }
-    const hide = () => {
-        if (!shown) return
-        shown = false
-        input.setAttribute('aria-expanded', 'false')
-        results.replaceChildren()
-        document.removeEventListener('mousedown', pressOutside, true)
-    }
-    const choose = (action: HeadAction) => {
-        hide()
-        action.run()
-    }
-
-    input.addEventListener('mousedown', (e) => {
-        // The press is the field's: the note's selection stays where it is.
-        e.preventDefault()
-        input.focus()
-        if (shown) hide()
-        else showMenu()
-    })
-    input.addEventListener('keydown', (e) => {
-        switch (e.key) {
-            case 'ArrowDown':
-                e.preventDefault()
-                if (shown) {
-                    selected = (selected + 1) % actions.length
-                    mark()
-                } else cb.openAtStart()
-                break
-            case 'ArrowUp':
-                e.preventDefault()
-                if (shown) {
-                    selected = (selected - 1 + actions.length) % actions.length
-                    mark()
-                }
-                break
-            case 'Enter':
-            case ' ':
-                e.preventDefault()
-                if (shown) choose(actions[selected])
-                else showMenu()
-                break
-            case 'Escape':
-                e.preventDefault()
-                if (shown) hide()
-                else cb.leave()
-                break
-            case 'Backspace':
-            case 'Delete':
-                if (cb.isEmpty()) {
-                    e.preventDefault()
-                    hide()
-                    cb.remove()
-                }
-                break
-        }
-    })
-    summary.addEventListener('mousedown', (e) => e.preventDefault())
-    summary.addEventListener('click', (e) => {
-        e.stopPropagation()
-        hide()
-        if (cb.isOpen()) cb.leave()
-        else cb.open()
-    })
-
-    return {
-        panel: { dom, top: true },
-        input,
-        hasFocus: () => dom.contains(document.activeElement),
-        focus: () => input.focus(),
-        update: () => {
-            summary.textContent = cb.summary()
-            draw()
-        },
-        setExpanded: (open) => {
-            summary.setAttribute('aria-expanded', String(open))
-            summary.title = open ? 'Fold the properties' : 'Edit the properties'
-        },
-        destroy: () => {
-            hide()
-            dom.remove()
-        },
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -195,16 +195,22 @@ demo. So, for any change that shows:
   `marginTop`/`marginBottom` to 0 with the height (`shut()` in
   `comment-margin.ts`), and clip with `overflow: clip` plus an
   `overflow-clip-margin` for the bubble's shadow, not `hidden`.
-- ProseMirror hands a selection to a node view (`setSelection`, which the
-  front matter uses to open its YAML) only when the editable itself holds
-  the focus: `view.hasFocus()` is `activeElement === view.dom`, false with
-  the focus in the block's own header or a menu, though both are inside
-  `view.dom`. A command that sends the caret into such a node focuses the
-  view when `!view.hasFocus()`, not when `!view.dom.contains(activeElement)`.
-- The front matter's header is a CodeMirror panel (`showPanel`) with the
-  code block toolbar's classes, so the toolbar's rules draw it; its
-  dropdown is the toolbar's `cm-search-results` markup. Folded, the
-  `.cm-scroller` is hidden, not the `.cm-editor`, or the header would go too.
+- A caret shows only while the editable itself holds the focus:
+  `view.hasFocus()` is `activeElement === view.dom`, false with the focus
+  in a widget (the front matter's resting line) or a menu, though both are
+  inside `view.dom`. A command that sends the caret into a block focuses
+  the view when `!view.hasFocus()`, not when
+  `!view.dom.contains(activeElement)`.
+- The front matter has no node view: it is a plain text block of the note
+  (`code: true`) and every look is a decoration (`front-matter-view.ts`).
+  At rest its text is hidden by an inline decoration (`display: none`) and
+  a widget stands in; a widget is `[contenteditable="false"]`, which
+  ProseMirror's own sheet gives `white-space: normal` at (0,2,0), so a
+  widget's `nowrap` needs a more specific selector. Its key handlers
+  (Enter, Escape) run before the wikilink menu's: they stand aside while
+  `suggestionMenuOpen(view)` (`ui/suggestion-menu.ts`).
+- In `userEvent.keyboard`, `[` opens a key descriptor: type `[[` as
+  `[[[[`.
 - A style set straight on a block's element in the editable is a DOM
   change ProseMirror observes (a node with content ignores no mutation):
   it marks the block dirty and draws it again, without the style. A
@@ -223,8 +229,8 @@ demo. So, for any change that shows:
   monospace, so `ch` still measures a cell. Icon columns are padded `3px`
   (CodeMirror's gutter padding), no longer `1ch + 3px`.
 - CodeMirror's base theme makes `.cm-scroller` a flex box with
-  `!important`: hiding it (a folded code block, the folded front matter)
-  needs `display: none !important`.
+  `!important`: hiding it (a folded code block) needs
+  `display: none !important`.
 - The menus that filter by typing without a trigger in the text (the
   callout kinds, `CalloutKindMenu`) take their keys on the document in the
   capture phase, ahead of ProseMirror, so nothing lands in the note while

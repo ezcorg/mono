@@ -18,7 +18,7 @@
  * Enter follows a link beside or under the caret.
  */
 import { Editor, InputRule, Node, mergeAttributes, Extension } from '@tiptap/core'
-import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { formatWikilink, isNote, matchWikilinkAt, parseWikilink, type LinkResolution, type LinkResolver, type LinkSuggestion, type LinkSyntax, type Wikilink as WikilinkParts } from '@joinezco/vault'
@@ -26,6 +26,7 @@ import type { MarkdownNodeSpec } from 'tiptap-markdown'
 import { SuggestionMenu, type SuggestionItem } from '../ui/suggestion-menu'
 import { setupOnce } from './markdown-it'
 import { revealFragment } from './fragment'
+import { frontMatterLinkAt } from './front-matter-view'
 import { openNotePath, persistenceOf } from './filesystem'
 
 export interface WikilinkOptions {
@@ -414,7 +415,10 @@ class SuggestView {
     private onSelectionUpdate({ transaction }: { transaction: { docChanged: boolean } }) {
         const { selection } = this.editor.state
         const { $from } = selection
-        const inCode = $from.parent.type.spec.code || $from.marks().some((m) => m.type.spec.code)
+        // Not in code, but in the front matter's YAML, whose values may be
+        // links (`related: "[[Other note]]"`; `choose` writes the quotes).
+        const inFrontMatter = $from.parent.type.name === 'frontMatter'
+        const inCode = !inFrontMatter && ($from.parent.type.spec.code || $from.marks().some((m) => m.type.spec.code))
         const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '￼')
         // The name being typed: after `[[`, before any `#` or `|`.
         const m = selection.empty && !inCode ? /(?<![!\\[])\[\[([^[\]\n#|￼]*)$/.exec(before) : null
@@ -454,9 +458,44 @@ class SuggestView {
         // Swallow closing brackets already typed after the caret.
         const after = state.doc.textBetween(to, Math.min(to + 2, state.doc.resolve(to).end()))
         const end = to + (after.startsWith(']]') ? 2 : 0)
+        if (state.doc.resolve(from).parent.type.name === 'frontMatter') {
+            this.chooseInFrontMatter(row.suggestion.link, from, end)
+            return
+        }
         const node = this.type.create({ target: row.suggestion.link, fragment: null, alias: null }, null, state.doc.resolve(from).marks())
         this.editor.chain().focus().command(({ tr }) => {
             tr.replaceWith(from, end, node)
+            return true
+        }).run()
+        this.armed = false
+        this.hide()
+    }
+
+    /**
+     * A link chosen in the front matter is text, `[[Other note]]`, quoted
+     * when it starts a value or a list's entry: unquoted, YAML reads
+     * `[[Other note]]` as a list holding a list. Quotes already typed
+     * before the brackets are kept, and closed if they are not.
+     */
+    private chooseInFrontMatter(link: string, from: number, end: number) {
+        const { state } = this.editor
+        const $from = state.doc.resolve(from)
+        const text = $from.parent.textContent
+        const offset = $from.parentOffset
+        const before = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset)
+        const endOffset = offset + (end - from)
+        const after = text.slice(endOffset)
+        let open = ''
+        let close = ''
+        const typed = /["']$/.exec(before)
+        if (typed) close = after.startsWith(typed[0]) ? '' : typed[0]
+        else if (/(?:^|:|^[ \t]*-|\[|,)[ \t]*$/.test(before)) [open, close] = ['"', '"']
+        const insert = `${open}[[${link}]]${close}`
+        // The caret after the link, past a closing quote already there.
+        const caret = from + insert.length + (typed && !close ? 1 : 0)
+        this.editor.chain().focus().command(({ tr }) => {
+            tr.insertText(insert, from, end)
+            tr.setSelection(TextSelection.create(tr.doc, caret))
             return true
         }).run()
         this.armed = false
@@ -508,10 +547,10 @@ export const WikilinkKeys = Extension.create({
                     const { nodeBefore, nodeAfter } = selection.$from
                     node = nodeBefore?.type === type ? nodeBefore : nodeAfter?.type === type ? nodeAfter : null
                 }
-                if (!node) return false
-                const parts = attrsOf(node)
                 const storage = (this.editor.storage as unknown as Record<string, WikilinkStorage | undefined>).wikilink
-                if (!storage) return false
+                // A link in the front matter is text, not a node.
+                const parts = node ? attrsOf(node) : frontMatterLinkAt(state)
+                if (!parts || !storage) return false
                 void storage.follow(parts.target, parts.fragment)
                 return true
             },

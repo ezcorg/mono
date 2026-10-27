@@ -147,7 +147,8 @@ describe('Settings', () => {
         await waitFor(() => persistence.options.filepath === '.settings/theo/global.yaml' && !!persistence.codeView, 4000)
         expect(root(editor).classList.contains('ezco-mde--code-file')).toBe(true)
         const code = persistence.codeView as { state: unknown; dom: HTMLElement; dispatch: (tr: unknown) => void }
-        expect(code.dom.textContent).toContain('measure: 30')
+        // The code view draws its text a moment after it is made (later under load).
+        await waitFor(() => !!code.dom.textContent?.includes('measure: 30'), 3000)
         await waitFor(() => (getJSONSchema(code.state as never) as { title?: string } | void)?.title === 'Editor settings', 4000)
         expect(input(container).value).toBe('.settings/theo/global.yaml')
         // A wrong value typed is marked by the schema's check.

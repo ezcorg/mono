@@ -32,11 +32,6 @@ Incidental findings, deferred (see AGENTS.md).
   it did not reliably fire within the same turn. A single well-timed
   trigger would be better.
 
-- The demo's dev server warns "Failed to resolve dependency: yaml, present
-  in client 'optimizeDeps.include'": `yaml` is listed in vite.config.ts
-  but is not a dependency of the package (the front matter reaches it
-  through `@joinezco/config > yaml`). Harmless; the entry should name it
-  that way or go.
 - The gutter and its block menu (`block-actions.ts`, `resolveActiveBlock`)
   know top-level blocks only: for a fence inside a list item the glyph,
   Fold, Comment and Delete are the list's. A nested group folds through
@@ -55,3 +50,11 @@ Incidental findings, deferred (see AGENTS.md).
 - The "compact" toolbar layout pads icons `1ch` on the left-aligned side;
   with the Propo icon font that gap is now a real `1ch` rather than a
   near-touch. Untested against any host.
+- The front matter's resting line is reached by Tab only where the note
+  does not take Tab (a list item indents instead); a key of its own
+  (or ↑ only) may be wanted. ← at the body's start does not enter the
+  YAML (the caret plugin sends an unasked caret back to the body).
+- A note written with CRLF line endings comes back LF: markdown-it's
+  `normalize` rewrites the whole note's line endings on parse (front
+  matter included), so a CRLF file is not round-tripped byte for byte.
+  Pre-existing.

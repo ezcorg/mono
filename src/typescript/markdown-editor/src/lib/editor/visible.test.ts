@@ -96,11 +96,13 @@ describe('What the editor draws can be seen', () => {
         note(unseen(code.querySelector('.cm-toolbar-input'), 'the code block’s field'))
         note(unseen(code.querySelector('.cm-line'), 'the code'))
 
-        // The callout's icon and title; the front matter's header.
+        // The callout's icon and title; the front matter's resting line, its
+        // key and its value.
         note(blank(container.querySelector('.ezco-mde-callout-icon'), 'the callout’s icon'))
         note(blank(container.querySelector('.ezco-mde-callout-title'), 'the callout’s title'))
-        note(blank(container.querySelector('.ezco-mde-front-matter-head .cm-toolbar-state-icon'), 'the front matter’s glyph'))
-        note(blank(container.querySelector('.ezco-mde-front-matter-summary'), 'the front matter’s summary'))
+        note(blank(container.querySelector('.ezco-mde-fm-rest'), 'the front matter’s resting line'))
+        note(blank(container.querySelector('.ezco-mde-fm-rest-key'), 'the front matter’s key'))
+        note(blank(container.querySelector('.ezco-mde-fm-rest-value'), 'the front matter’s value'))
 
         // The editor's own toolbar, with its icon.
         note(blank(container.querySelector('.ezco-mde-toolbar .cm-toolbar-state-icon'), 'the toolbar’s icon'))

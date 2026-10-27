@@ -822,6 +822,11 @@ export const styleModule: StyleModule = new StyleModule({
         '&.ezco-mde-body > .ezco-mde-front-matter + *': {
             'margin-top': '0.75rem',
         },
+        // With nothing to show at rest (front-matter-view.ts), the title
+        // stands where it would without front matter.
+        '&.ezco-mde-body > .ezco-mde-front-matter.is-blank + *': {
+            'margin-top': 0,
+        },
     },
     // Block-action overlay — a tall narrow button that spans the full
     // height of the active block. Its right border is the visible
@@ -2067,84 +2072,90 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '0.9em',
     },
 
-    // Front matter (extensions/front-matter.ts): the YAML in a code block
-    // of its own under a header drawn as the code blocks' toolbar is (its
-    // classes, so the toolbar's rules draw it: the YAML glyph in the line
-    // numbers' column, "frontmatter" in the field over the code, the
-    // properties summarized at the field's end, the field's dropdown as
-    // the toolbar's results). Folded, it is the header alone, and that
-    // nearly nothing: no surface, the field gone, the glyph and the
-    // summary small and faint (full on hover, or holding the focus), a
-    // line above the note's title that reads as a margin note on it.
-    // (CodeMirror's own base theme gives `.cm-panels` a surface of its own.)
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed > .cm-editor, .ezco-mde-body .ezco-mde-front-matter.is-collapsed .cm-editor .cm-panels, .ezco-mde-body .ezco-mde-front-matter.is-collapsed .cm-toolbar-panel.ezco-mde-front-matter-head': {
+    // Front matter (extensions/front-matter.ts, front-matter-view.ts): the
+    // YAML as the note's own text block, with no surface, border or glyph.
+    // At rest a single muted line of the properties' values in the chrome's
+    // face; open, the YAML in the code face at the chrome's size (its
+    // meaning is in its indentation), keys and punctuation muted, the
+    // values in the ink. Colours are the ink at an opacity, the link
+    // colour and the danger colour, so dark mode needs nothing of its own.
+    '.ezco-mde-body pre.ezco-mde-front-matter': {
+        margin: 0,
+        padding: 0,
         background: 'transparent',
-        '--cm-toolbar-background': 'transparent',
+        border: 0,
+        'border-radius': 0,
+        'font-family': 'var(--cm-font-family)',
+        'font-size': '13px',
+        'line-height': 1.6,
+        color: 'var(--ezco-mde-fg)',
+        'white-space': 'pre-wrap',
+        'overflow-wrap': 'anywhere',
+        'tab-size': 2,
     },
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-head': {
-        'align-items': 'baseline',
-        opacity: 0.5,
-        'font-size': '11px',
-        'letter-spacing': '0.04em',
-        transition: 'opacity 120ms ease-out',
-    },
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-head:hover, .ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-head:focus-within': {
-        opacity: 1,
-    },
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-head .cm-toolbar-input': {
+    '.ezco-mde-body pre.ezco-mde-front-matter .ezco-mde-fm-hidden': {
         display: 'none',
     },
-    // The glyph keeps the line numbers' column, so it stands where the
-    // block's own glyph would, and the summary starts where the text does.
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-head .cm-toolbar-state-icon': {
-        'font-size': '12px',
-        opacity: 0.8,
+    // Nothing to show at rest: no line at all, and the title as close to
+    // the top as without front matter.
+    '.ezco-mde-body pre.ezco-mde-front-matter.is-blank': {
+        height: 0,
+        overflow: 'hidden',
     },
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .ezco-mde-front-matter-summary': {
-        padding: '2px 0',
-        opacity: 1,
-        'font-size': '11px',
-        'font-family': 'var(--ezco-mde-chrome-font)',
+    // Selected whole (its glyph in the gutter pressed): ringed.
+    '.ezco-mde-body pre.ezco-mde-front-matter.ProseMirror-selectednode': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '2px',
+        'border-radius': '2px',
     },
-    '.ezco-mde-body .ezco-mde-front-matter-head .cm-toolbar-input': {
-        // Not typed in: the section's name, as wide as it is.
-        cursor: 'default',
-        flex: '0 1 auto',
-        width: 'auto',
-        'min-width': 0,
-    },
-    '.ezco-mde-front-matter-summary': {
-        flex: '1 1 auto',
-        'min-width': 0,
-        margin: 0,
-        padding: '0 8px 0 10px',
-        border: 0,
-        background: 'transparent',
-        color: 'var(--cm-toolbar-color)',
-        opacity: 0.6,
-        font: 'inherit',
-        'font-family': 'var(--cm-font-family)',
-        'font-size': '0.85em',
-        'line-height': 1.4,
-        'text-align': 'left',
+    // (Doubled up: ProseMirror's own sheet sets `white-space: normal` on
+    // every widget, `[contenteditable="false"]`.)
+    '.ezco-mde-body pre.ezco-mde-front-matter .ezco-mde-fm-rest': {
+        display: 'block',
         'white-space': 'nowrap',
         overflow: 'hidden',
         'text-overflow': 'ellipsis',
-        cursor: 'pointer',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.6,
+        opacity: 0.75,
+        cursor: 'text',
+        'border-radius': '3px',
+        transition: 'opacity 120ms ease-out',
     },
-    '.ezco-mde-front-matter-summary:hover, .ezco-mde-front-matter-summary:focus-visible': {
+    '.ezco-mde-fm-rest:hover, .ezco-mde-fm-rest:focus-visible': {
         opacity: 1,
-        outline: 'none',
     },
-    // CodeMirror's own base theme makes its root flex with `!important`:
-    // folded, the YAML (the scroller) is gone and the header stays.
-    '.ezco-mde-body .ezco-mde-front-matter.is-collapsed .cm-editor > .cm-scroller': {
-        display: 'none !important',
+    '.ezco-mde-fm-rest:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
     },
-    // Selected whole (its glyph in the gutter pressed): ringed, not opened.
-    '.ezco-mde-body .ezco-mde-front-matter.is-selected > .cm-editor': {
-        'box-shadow': '0 0 0 2px var(--ezco-mde-accent)',
-        'border-radius': '4px',
+    '.ezco-mde-fm-rest-key': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'margin-right': '0.4em',
+    },
+    '.ezco-mde-fm-rest-sep': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-body .ezco-mde-fm-key, .ezco-mde-body .ezco-mde-fm-punct, .ezco-mde-body .ezco-mde-fm-comment, .ezco-mde-fm-placeholder': {
+        opacity: 0.5,
+    },
+    '.ezco-mde-body .ezco-mde-fm-quiet': {
+        opacity: 0.4,
+    },
+    '.ezco-mde-body .ezco-mde-fm-link': {
+        color: 'var(--ezco-mde-link-color)',
+    },
+    '.ezco-mde-body .ezco-mde-fm-link.is-named': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+    },
+    '.ezco-mde-body .ezco-mde-fm-invalid': {
+        'text-decoration': 'underline wavy var(--ezco-mde-danger)',
+        'text-decoration-skip-ink': 'none',
+        'text-underline-offset': '0.25em',
+    },
+    '.ezco-mde-fm-placeholder': {
+        'pointer-events': 'none',
     },
 
     // Math (extensions/math.ts): typeset, and its TeX between its dollars when
