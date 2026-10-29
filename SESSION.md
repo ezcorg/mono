@@ -6,6 +6,53 @@ Incidental findings, deferred (see AGENTS.md).
 
 - (fixed: the note keeps an 8px inset from the row's right edge when
   nothing stands right of it; it ran to the window's edge at 1000px.)
+- (palette stream) `VersionLog.head` of a hidden path (`.settings/…`)
+  observes the file and stores a version of it in `.vault/` (checked:
+  `history` has one entry), though `put` refuses such a path. The editor
+  no longer asks (`keeps`), but `head` should return null for a path the
+  log does not keep.
+- A code file whose lines are short opens in a narrow code view (a
+  three-line YAML file: the `.cm-editor` 193px wide in a 1360px window,
+  a dotted line at its edge); a TypeScript file fills the width.
+- Typing `settings/anch` into the palette from empty enters the settings
+  mode at `setting` (the intent's auto-entry) and the rest lands after
+  `settings/`, giving `settings/s/anch`. A pasted `settings/anch` is fine.
+- Playwright's Firefox delivers Ctrl+Shift+P to the page, so no automated
+  run shows the private window Firefox opens for a person; the alternate
+  default is checked by user agent, not by the browser refusing the key.
+- In Firefox (`vitest.firefox.config.ts`), `shortcuts.test.ts`'s panels
+  case (`editor.isFocused` after Escape from the file tree) and
+  `toolbar.test.ts`'s commands case (`editor.isFocused` after a click)
+  fail at times, before and after the palette work: focus timing.
+- `demo/sharing.test.ts`'s `palette()` presses Ctrl+Shift+P, so in
+  Firefox it would need ⌥⌘P (`reservingBrowser()`); the demo's sharing
+  note (`example.ts`) says "the palette (⇧⌘P)" for every browser.
+- The editor's palette rows do not cut a long label: "Create new file
+  "<a share link>"" wraps over five lines under the "Open share link"
+  prompt (`.ezco-mde-toolbar .cm-search-result-label` has no ellipsis,
+  though the README says every row is one line).
+- The settings file's completion list shows a small empty box to its
+  right (an info panel with nothing in it, from the schema completion's
+  `info`).
+- An arrow key in the toolbar's list scrolls the selected row into view
+  (`scrollIntoView`), and when that scrolls the page, the row brought
+  under a resting pointer takes the selection back on `mouseenter`: the
+  arrow seems to do nothing. Seen in a test whose list sat at the
+  viewport's bottom; `highlightSelection`'s comment says toggling a class
+  avoids the hover snap, which the scroll brings back.
+- A share link typed by hand is offered as the prompt only at the first
+  keystroke that makes it parse (`parseShareLink` accepts a link cut
+  short, so that is long before it is whole); from then on it is "Open as
+  share link" among the results.
+- ⌘P with the caret in a code block prints (CodeMirror keeps the key, as
+  before the palette work): the palette's keys are the note's, not the
+  code's.
+- The panel toggles (⌘⇧E, ⌘⇧L, ⌘⇧M, ⌘⌥B) are not `keys.*` settings yet;
+  Firefox binds Ctrl+Shift+M (responsive design) and Ctrl+Shift+E
+  (network tools) in its developer tools. TODO if readers ask.
+
+- At 1000px the demo's note column runs to the window's right edge with
+  no padding: code windows, embed cards and the PDF frame touch it.
 - The browser's PDF viewer names a vault PDF by its URL in its toolbar
   (`pdf;base64,J…` for the `data:` URL, a uuid for a blob). Cosmetic.
 - A loaded player keeps its accent focus ring after a mouse press when

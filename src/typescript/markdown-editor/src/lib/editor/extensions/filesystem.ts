@@ -262,6 +262,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
 
         const editableEl = () => editor.view.dom as HTMLElement
 
+        /** The version log `path` is read and written through, or none: a
+         *  path the log does not keep (a hidden one: the settings files
+         *  under `.settings/`) is a plain file of `fs`, log or not. */
+        const logFor = (path: string): FileVersions | undefined => {
+            const versions = storage.options.versions
+            return versions && versions.keeps(path) ? versions : undefined
+        }
+
         const emit = (event: FileEvent) => {
             for (const listener of storage.listeners) listener(event)
         }
@@ -310,7 +318,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     if (liveMode.unsavable?.() === 'schema') console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
                     return
                 }
-                const versions = storage.options.versions
+                const versions = logFor(path)
                 try {
                     if (versions) {
                         const result = await versions.put(path, storage.version, content)
@@ -356,7 +364,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         /** The note's text and the version it is, read together when there is
          *  a version log. */
         const readNote = async (fs: VfsInterface, path: string): Promise<{ content: string; version: string | null }> => {
-            const versions = storage.options.versions
+            const versions = logFor(path)
             const note = async () => {
                 if (!versions) return { content: await fs.readFile(path), version: null }
                 const head = await versions.head(path)
@@ -629,7 +637,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             if (options.create && !(await fs.exists(path))) {
                 const parent = dirname(path)
                 if (parent && !(await fs.exists(parent))) await fs.mkdir(parent, { recursive: true })
-                if (storage.options.versions) await storage.options.versions.put(path, null, '')
+                const versions = logFor(path)
+                if (versions) await versions.put(path, null, '')
                 else await fs.writeFile(path, '')
             }
             // 2. Read the new file (may reject — let the caller handle it). A

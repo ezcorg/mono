@@ -289,6 +289,29 @@ describe('Files in a code block', () => {
         expect(events.filter((e) => e.type === 'conflict')).toHaveLength(1);
     });
 
+    it('read and write a hidden file through the filesystem when the log keeps no hidden path', async () => {
+        // A settings file under `.settings/`: the log refuses it (`put`
+        // throws), so the block goes to `fs` for it, log or not.
+        const vault = await Vault.open(memoryVfs({ '.settings/theo/global.yaml': 'editor:\n  measure: 30\n' }), { watch: false });
+        const parent = document.createElement('div');
+        document.body.append(parent);
+        const view = createCodeblock({ parent, fs: vault.fs, filepath: '.settings/theo/global.yaml', toolbar: false, versions: vault.versions });
+        views.push(view);
+        const events: FileEvent[] = [];
+        onFileEvent(view, (event) => events.push(event));
+        await loaded(view, '.settings/theo/global.yaml');
+        expect(view.state.doc.toString()).toBe('editor:\n  measure: 30\n');
+        view.dispatch({ changes: { from: view.state.doc.length, insert: 'frontMatter:\n  summary: count\n' }, userEvent: 'input.type' });
+        await until(() => events.some((e) => e.type === 'save' || e.type === 'error'));
+        expect(events.filter((e) => e.type === 'error')).toEqual([]);
+        expect(await vault.fs.readFile('.settings/theo/global.yaml')).toBe('editor:\n  measure: 30\nfrontMatter:\n  summary: count\n');
+        // A hidden file opened that does not exist yet is made the same way.
+        open(view, '.settings/theo/devices/laptop.yaml');
+        await loaded(view, '.settings/theo/devices/laptop.yaml');
+        expect(await vault.fs.exists('.settings/theo/devices/laptop.yaml')).toBe(true);
+        expect(events.filter((e) => e.type === 'error')).toEqual([]);
+    });
+
     it('keep one file’s edits out of the next one’s undo', async () => {
         const fs = memoryVfs({ 'a.txt': 'A', 'b.txt': 'B' });
         const view = mount(fs, 'a.txt');

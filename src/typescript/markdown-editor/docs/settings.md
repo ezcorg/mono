@@ -70,10 +70,61 @@ Every setting is reachable three ways, all of them the same files:
 2. **The file as code**: `Open the settings file` loads the scope's file
    in the editor's code view, where `@joinezco/codemirror-json-schema`
    (the fork, a workspace submodule) gives completion, checking and hover
-   from the schema.
+   from the schema (`settings-file.ts`). The code block turns on no
+   completion of its own, so the file brings CodeMirror's
+   `autocompletion()` (re-exported by `@joinezco/codeblock`, so it is the
+   block's copy of the package): without it the fork's completion source
+   was never asked and nothing opened. A wrong value is underlined, and
+   the underline's hover says why; there is no lint gutter (the file is
+   short, and a gutter would stand empty beside it). YAML's keys and plain
+   values are coloured (codeblock's YAML support, scoped to the language:
+   the theme gave keys the text's ink and plain values nothing).
+
+   The file is read and written as a plain file of the filesystem, even
+   where the editor has a version log (`versions`, as eznote and the
+   `?peer` demo give it): the log keeps no hidden path (`.settings/` is
+   one, as `.vault/` is), and refused the save ("The version log keeps no
+   hidden path"). `FileVersions.keeps(path)` (storage's
+   `VersionLog.keeps`) says which paths it keeps; codeblock's `store` and
+   open, and the editor's own loads and saves, use the log only for those.
+   What is lost: personal settings have no versions and no conflict
+   copies. They are never replicated anyway, and `@joinezco/config`'s own
+   `watch` carries a change from another editor.
 3. **The chrome itself**: the panel's switches ("Anchor comments to
    text", "Show resolved", "Hide comments panel"), the front matter's
    "Collapse when not editing". These write the device scope.
+
+## Keys
+
+The palette's keys and two others are settings (`keys.*`): `keys.palette`
+(`Mod-p`), `keys.commands` (`Mod-Shift-p`, the palette's command mode),
+`keys.blockMenu` (`Mod-/`) and `keys.comment` (`Mod-Alt-m`). A value is a
+ProseMirror key name: modifiers `Mod` (⌘ on a Mac, Ctrl elsewhere),
+`Alt`, `Shift`, `Ctrl`, `Meta`, each followed by `-`, then the key (a
+character or a key's name, `F1`); empty for none. The schema checks the
+form; the toolbar refuses one it cannot read.
+
+The defaults depend on the browser where a browser keeps a key: Firefox
+(and Zen, which says Firefox in its user agent) opens a private window on
+⇧⌘P and never lets the page see it, so where `navigator.userAgent` says
+Firefox or Safari, `keys.commands` defaults to `Mod-Alt-p` (⌥⌘P,
+Ctrl+Alt+P: no browser binds it; ProseMirror matches Alt combinations by
+key code, so a Mac's ⌥P typing `π` still matches). The reader's choice,
+in any scope, wins over the browser's default (`effectiveKey` in
+`keys.ts`); the toolbar's entry and the field's tooltip show the key in
+effect. Weighed and not taken: F1 (VS Code's alias, but a laptop's F-row
+is often media keys, and Safari has no binding to dodge with it),
+`Mod-Shift-k` (Firefox's web console) and `Mod-k` (Firefox's search bar).
+
+Keys are read at each keydown (`keysPlugin`: one ProseMirror handler per
+extension over the keys in effect), never fixed in a keymap made at
+creation, since the settings arrive after the editor is made. A name
+that is not a key (`Mod-Foo`) is refused by the schema's pattern and the
+default stands. A chosen key that is another binding's too wins or loses
+by the extensions' order, not by intent: `Mod-b` for the palette takes it
+from bold, `Mod-/` for the commands loses it to the block menu. Nothing
+checks a choice against the editor's other keys or the browser's: those
+conflicts are the reader's to avoid.
 
 ## The rule for new work
 

@@ -66,8 +66,22 @@ const languageSupportMap = {
         return cpp();
     },
     yaml: async () => {
-        const { yaml } = await import('@codemirror/lang-yaml');
-        return yaml();
+        const [{ yaml }, { HighlightStyle, LanguageSupport, syntaxHighlighting }, { tags }] = await Promise.all([
+            import('@codemirror/lang-yaml'), import('@codemirror/language'), import('@lezer/highlight'),
+        ]);
+        // YAML's keys are `definition(propertyName)` and its plain values
+        // `content`: the theme gives the first the text's own ink (as it
+        // should a JavaScript name) and the second nothing, so a YAML
+        // file of plain values (a settings file) showed no colour at all.
+        // Here, for YAML alone (scoped to its language), keys in the
+        // keyword's colour and plain values in the string's, as VS Code
+        // draws YAML (its dark palette is the theme's own).
+        const support = yaml();
+        const style = HighlightStyle.define([
+            { tag: tags.definition(tags.propertyName), color: 'var(--cm-keyword)' },
+            { tag: tags.content, color: 'var(--cm-string)' },
+        ], { scope: support.language });
+        return new LanguageSupport(support.language, [support.support, syntaxHighlighting(style)]);
     },
     // Legacy modes
     ruby: async () => {

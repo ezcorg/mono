@@ -463,7 +463,25 @@ file while live: the document is the source of truth.
 ## Keys
 
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by
-  text, opening at the match); ⇧⌘P, or `>` first: the editor's commands.
+  text, opening at the match). ⇧⌘P / Ctrl+Shift+P, or `>` typed (or a
+  copied `> Callout` pasted) first: its command mode, the editor's
+  commands by name under the command glyph, "Commands" in the empty
+  field; Escape leaves it. Firefox (and Zen) open a private window on
+  ⇧⌘P without telling the page, so there, and in Safari, the commands'
+  key is ⌥⌘P / Ctrl+Alt+P. Every key here is a setting (`keys.palette`,
+  `keys.commands`, `keys.blockMenu` for ⌘/, `keys.comment` for ⌥⌘M), a
+  ProseMirror key name (`Mod-Shift-p`) read at each press; a key the
+  reader chose is used in every browser. The field's tooltip names the
+  keys in effect.
+- In the palette, Backspace or Delete on an empty field leaves the mode
+  it is in (commands, settings at `settings/`, browsing at `/`, naming a
+  file, a question such as "Delete …?") for the plain palette, as ⌘P
+  opens it. Deeper in a folder Backspace goes up one; Delete on a file's
+  row still asks to delete the file.
+- A share link typed or pasted into the field (where the host gives
+  `share`): "Open share link" first and selected, with what it grants and
+  the note it opens; Enter joins it. Escape, an arrow or typing on
+  declines, and "Open as share link" stays among the results.
 - `/`: slash commands; `:` then two letters: emoji; `[[`: link to a note.
 - In a terminal every key is the shell's (arrows, Escape, Ctrl+C); the
   caret arriving in one by the arrows or a click puts the keys there, and
@@ -520,7 +538,11 @@ has the design), in scopes: everywhere, this device, this editor
 instance (`settings: { instance: 'notes-pane' }`); a more specific scope
 wins. Type `settings` in the toolbar for them as switches and values (the
 scope a change goes to first, the file to open last); or open the file
-as code, with completion and checking from the schema; the panel's own
+as code, with completion, checking, hover and colour from the schema
+(read and written as a plain file of the filesystem even where the editor
+has a version log, which keeps no hidden path). YAML is coloured, keys
+and plain values (codeblock's YAML support), in that file and in every
+fence of language `yaml` alike. The panel's own
 switches write the same files. A file edited by hand, or by a sync from
 another device, reaches the editor as it changes. `settings: false`
 leaves every choice the editor's own, and the panel's choices in this

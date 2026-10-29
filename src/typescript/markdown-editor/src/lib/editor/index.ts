@@ -573,6 +573,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 mount: toolbar?.mount,
                 className: toolbar?.className,
                 autoHide: toolbar?.autoHide ?? false,
+                ...(toolbar && toolbar.joinTimeout !== undefined ? { joinTimeout: toolbar.joinTimeout } : {}),
             })]
             : []),
         ...(blockActions !== false

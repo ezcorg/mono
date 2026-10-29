@@ -3,8 +3,8 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { getJSONSchema } from '@joinezco/codemirror-json-schema'
-import { createEditor, settingsOf, MarkdownEditor, MarkdownEditorOptions } from './index'
-import { createTestContainer, trackEditors, waitFor } from '../../test/utils'
+import { createEditor, settingsOf, MarkdownEditor } from './index'
+import { createTestContainer, mod, trackEditors, waitFor } from '../../test/utils'
 
 /**
  * The reader's settings: files in the vault over the editor's own
@@ -17,7 +17,7 @@ const { created, openVault } = trackEditors()
 const NOTE = '# Note\n\nSome text to comment on, and more of it after.\n'
 const COMMENT = ['comments/Note/alice 2026-09-13 12.01.md', '![[Note#:~:text=text%20to%20comment]]\n\nA comment.\n'] as const
 
-async function open(files: Record<string, string>, extra: Partial<MarkdownEditorOptions> = {}) {
+async function open(files: Record<string, string>, extra: Parameters<typeof openVault>[1] = {}) {
     const made = await openVault(files, {
         path: 'Note.md',
         identity: 'theo',
@@ -155,6 +155,59 @@ describe('Settings', () => {
         const text = (code as unknown as { state: { doc: { toString(): string } } }).state.doc.toString()
         code.dispatch({ changes: { from: text.length, insert: '\ncomments:\n  step: "wide"\n' } })
         await waitFor(() => !!code.dom.querySelector('.cm-lintRange, .cm-lintRange-error, .cm-lintPoint'), 6000)
+    })
+
+    it('opens the settings file as code with its schema’s completion, checking and colours, and saves it beside a version log', async () => {
+        // A vault with a version log, as the `?peer` demo and eznote give
+        // one: the log keeps no hidden path, so the settings file is read
+        // and written as a plain file of the filesystem.
+        const { editor, vault, settings, persistence, events } = await open({ 'Note.md': NOTE }, { services: ['resolver', 'index', 'search', 'files', 'comments', 'versions'] })
+        expect(persistence.options.versions).toBeTruthy()
+        const path = (await settings.config!.ensure('global'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        const code = persistence.codeView!
+        // (The schema's field is there once the file's extensions arrive.)
+        const schemaTitle = () => {
+            try {
+                return (getJSONSchema(code.state as never) as { title?: string } | void)?.title
+            } catch {
+                return undefined
+            }
+        }
+        await waitFor(() => schemaTitle() === 'Editor settings', 4000)
+        // Typed as a person types: the whole file replaced, then a key's
+        // first letters on a line of their own.
+        code.focus()
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('{Backspace}')
+        await userEvent.keyboard('editor:{Enter}')
+        // (A line's indent is typed: nothing indents after `editor:`.)
+        await userEvent.keyboard('  measure: 30{Enter}')
+        await userEvent.keyboard('{Shift>}{Home}{/Shift}{Backspace}')
+        await userEvent.keyboard('fr')
+        // Completion opens with the schema's keys.
+        await waitFor(() => !!document.querySelector('.cm-tooltip-autocomplete'), 3000)
+        const options = [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((li) => li.textContent ?? '')
+        expect(options.some((o) => o.startsWith('frontMatter'))).toBe(true)
+        // (CodeMirror takes no Enter in the first moments after the list
+        // opens, `interactionDelay`, so a key meant for the line is not taken.)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => /^frontMatter/m.test(code.state.doc.toString()), 2000)
+        // A wrong value is marked by the schema's check.
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
+        await userEvent.keyboard('  summary: bogus')
+        await waitFor(() => !!code.dom.querySelector('.cm-lintRange'), 6000)
+        // Coloured: a key in its own colour, not the text's ink.
+        const key = [...code.dom.querySelectorAll('.cm-line span')].find((span) => span.textContent === 'editor') as HTMLElement
+        expect(key).toBeTruthy()
+        expect(getComputedStyle(key).color).not.toBe(getComputedStyle(key.closest('.cm-line')!).color)
+        // Saved, through the filesystem: no error, the setting read back.
+        await waitFor(async () => (await vault.fs.readFile(path)).includes('measure: 30'), 4000)
+        await waitFor(() => settings.get('editor.measure') === 30, 3000)
+        expect(events.filter((e) => e.type === 'error')).toEqual([])
+        expect(editor.isDestroyed).toBe(false)
     })
 
     it('keeps the panel’s choices and the fold as settings; without settings, in this browser as before', async () => {

@@ -20,6 +20,7 @@
  */
 import { Extension, type Editor } from '@tiptap/core'
 import { settingsOf } from '../settings'
+import { keysPlugin } from '../keys'
 import { clearDraft, draftKey, readDraft, writeDraft } from './comment-render'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
@@ -729,17 +730,15 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
         }
     },
 
-    addKeyboardShortcuts() {
-        // Google Docs' and Word's shortcut for a new comment.
-        return { 'Mod-Alt-m': () => this.editor.commands.startComment() }
-    },
-
     addProseMirrorPlugins() {
         const editor = this.editor
         const options = this.options
         const storage = this.storage
 
         return [
+            // `keys.comment`, `Mod-Alt-m` by default: Google Docs' and
+            // Word's shortcut for a new comment (read at each key).
+            keysPlugin(editor, 'commentsKeys', { 'keys.comment': () => editor.commands.startComment() }),
             new Plugin<CommentsState>({
                 key: commentsKey,
                 state: {

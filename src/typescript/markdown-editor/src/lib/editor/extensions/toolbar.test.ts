@@ -3,6 +3,8 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { filepath, focusNote, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
+import { COMMAND_ICON } from '@joinezco/codeblock'
+import { reservingBrowser } from '../keys'
 
 const { make } = trackEditors()
 
@@ -50,7 +52,7 @@ describe('The toolbar as a command palette', () => {
         expect(input(container).value).toBe('')
     })
 
-    it('lists the editor’s commands after ⇧⌘P (`>`), narrowed by what is typed', async () => {
+    it('lists the editor’s commands after ⇧⌘P (the command mode), narrowed by what is typed', async () => {
         const vault = await Vault.open(memoryVfs(FILES), { watch: false })
         const { editor, container } = make({
             fs: { fs: vault.fs, filepath: 'index.md' },
@@ -63,16 +65,19 @@ describe('The toolbar as a command palette', () => {
         // command chosen below acts on that block.
         await userEvent.click(container.querySelector('.ezco-mde-body p') as HTMLElement)
         await waitFor(() => editor.isFocused, 2000)
-        await userEvent.keyboard(mod('{Shift>}p{/Shift}'))
+        // The commands' key: ⇧⌘P, or ⌥⌘P where the browser keeps ⇧⌘P.
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
         expect(document.activeElement).toBe(input(container))
-        expect(input(container).value).toBe('>')
-        await waitFor(() => results(container).some((r) => r.textContent?.includes('> Callout')), 3000)
-        // Narrow the commands (set directly: the typing path is the test above's).
-        input(container).value = '>callout'
-        input(container).dispatchEvent(new Event('input', { bubbles: true }))
+        // The command mode: the field empty, "Commands" in it, the
+        // commands by their names (no `> ` before them) with its glyph.
+        expect(input(container).value).toBe('')
+        expect(input(container).placeholder).toBe('Commands')
         const labels = () => results(container).map((r) => r.querySelector('.cm-search-result-label')?.textContent)
-        await waitFor(() => labels().join() === '> Callout', 3000)
-        results(container).find((r) => r.textContent?.includes('> Callout'))!.click()
+        await waitFor(() => labels().includes('Callout'), 3000)
+        expect(results(container).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
+        await userEvent.keyboard('callout')
+        await waitFor(() => labels().join() === 'Callout', 3000)
+        await userEvent.keyboard('{Enter}')
         // The command asks the kind first (callout.ts); the one selected is taken.
         await waitFor(() => !!document.querySelector('.ezco-mde-callout-menu'), 3000)
         await userEvent.keyboard('{Enter}')

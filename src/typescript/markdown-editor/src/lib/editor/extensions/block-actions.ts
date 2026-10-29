@@ -7,6 +7,7 @@ import { ContextMenu, sectioned, type ContextMenuEntry } from '../ui/context-men
 import { foldAt, foldsOf, type Fold } from './folding'
 import { CALLOUT_KINDS, calloutIcon, calloutType } from './callout'
 import { codeRunAt } from './code-runs'
+import { keysPlugin } from '../keys'
 import { button, el, labelled, pressable } from '../ui/dom'
 import { observeResize, rafThrottle, resolveMount, type Mount } from '../ui/layout'
 
@@ -1503,6 +1504,21 @@ export const BlockActions = Extension.create<BlockActionsOptions, BlockActionsSt
         const storage = this.storage
         const options = this.options
         return [
+            // `keys.blockMenu` (`Mod-/`: ⌘/ on macOS, Ctrl+/ elsewhere, or
+            // the reader's choice, read at each key) opens the block-action
+            // dropdown anchored to the *cursor* (not the indicator), so the
+            // menu appears where the user is looking when they invoke it
+            // via keyboard. Toggles when already open. (Doesn't fire while
+            // focus is inside the codeblock's CodeMirror, since that
+            // intercepts the keystroke — there, click the indicator instead.)
+            keysPlugin(editor, 'blockActionsKeys', {
+                'keys.blockMenu': () => {
+                    const view = storage.blockActionsView
+                    if (!view) return false
+                    view.openMenu('cursor')
+                    return true
+                },
+            }),
             new Plugin({
                 key: new PluginKey('blockActions'),
                 view: (view) => {
@@ -1519,21 +1535,4 @@ export const BlockActions = Extension.create<BlockActionsOptions, BlockActionsSt
         ]
     },
 
-    addKeyboardShortcuts() {
-        return {
-            // `Mod-/` = Cmd+/ on macOS, Ctrl+/ everywhere else. Opens
-            // the block-action dropdown anchored to the *cursor* (not
-            // the indicator), so the menu appears where the user is
-            // looking when they invoke it via keyboard. Toggles when
-            // already open. (Doesn't fire while focus is inside the
-            // codeblock's CodeMirror, since that intercepts the
-            // keystroke — there, click the indicator instead.)
-            'Mod-/': () => {
-                const view = this.storage.blockActionsView
-                if (!view) return false
-                view.openMenu('cursor')
-                return true
-            },
-        }
-    },
 })

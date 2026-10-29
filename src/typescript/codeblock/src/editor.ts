@@ -11,8 +11,11 @@ import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, Highlig
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { conflictCopyPath, type FileOperations, type FileSearch, type VersionLog, type VfsInterface } from "@joinezco/storage";
 
-/** What a code block needs of a version log (a vault's `versions`). */
-export type FileVersions = Pick<VersionLog, 'head' | 'put' | 'read'>;
+/** What a code block needs of a version log (a vault's `versions`).
+ *  `keeps(path)` says whether the log takes the path at all: a hidden one
+ *  (a settings file under `.settings/`) it refuses, and the block reads
+ *  and writes such a file through `fs` as if there were no log. */
+export type FileVersions = Pick<VersionLog, 'head' | 'put' | 'read' | 'keeps'>;
 import { ExtensionOrLanguage, extOrLanguageToLanguageId, getLanguageSupport } from "./lsps";
 import { lintKeymap, setDiagnostics } from "@codemirror/lint";
 import { highlightCode } from "@lezer/highlight";
@@ -486,6 +489,9 @@ const codeblockView = ViewPlugin.define((view) => {
     injectNerdFontFace();
 
     let { fs, versions } = view.state.facet(CodeblockFacet);
+    /** The log `path` goes through, or none: a path the log does not keep
+     *  (a hidden one) is the filesystem's alone. */
+    const logFor = (path: string): FileVersions | undefined => (versions && versions.keeps(path) ? versions : undefined);
     // The version the open file's text was loaded or last saved as, when
     // saves go through a version log.
     let version: string | null = null;
@@ -539,6 +545,7 @@ const codeblockView = ViewPlugin.define((view) => {
     /** The file's text now and its version (with a log), or null for a
      *  file that is gone or is not text. */
     async function current(path: string): Promise<{ text: string | null; version: string | null }> {
+        const versions = logFor(path);
         if (versions) {
             const head = await versions.head(path);
             return { text: head ? textOf(await versions.read(head)) : null, version: head?.id ?? null };
@@ -549,6 +556,7 @@ const codeblockView = ViewPlugin.define((view) => {
     /** Write `text`, the view's document, as `path`: the whole file, or for
      *  a region, the file with the region's lines put where they are now. */
     async function store(path: string, text: string, leaving = false): Promise<void> {
+        const versions = logFor(path);
         const parent = dirname(path);
         if (parent && parent !== '.') {
             await fs.mkdir(parent, { recursive: true }).catch(console.error);
@@ -901,6 +909,7 @@ const codeblockView = ViewPlugin.define((view) => {
             // Through the log, the bytes and the version they are come together.
             let bytes: Uint8Array | null;
             let opened: string | null = null;
+            const versions = logFor(path);
             if (versions) {
                 const head = await versions.head(path);
                 bytes = head ? await versions.read(head) : null;

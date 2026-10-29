@@ -1,0 +1,420 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { userEvent } from '@vitest/browser/context'
+import { memoryNetwork, memoryVfs } from '@joinezco/storage'
+import { Vault, deviceKey } from '@joinezco/vault'
+import { COG_ICON, COMMAND_ICON, FOLDER_OPEN_ICON, SEARCH_ICON } from '@joinezco/codeblock'
+import { createEditor, type MarkdownEditor } from '../index'
+import { shareOf } from '../live/share'
+import { createTestContainer, focusNote, frames, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
+
+/**
+ * The toolbar as a palette, typed in as a person types: `>` puts the field
+ * in its command mode (the `>` taken off, the commands by name under the
+ * command glyph), Backspace or Delete on an empty field leaves any mode for
+ * the plain palette, and a share link pasted is offered at once as the
+ * thing to open.
+ */
+
+const { openVault } = trackEditors()
+
+const FILES = {
+    'index.md': '# Index\n\nStart here.\n',
+    'notes/animals.md': '# Animals\n\nThe quick brown fox.\n',
+}
+
+async function open() {
+    const made = await openVault(FILES, {
+        path: 'index.md',
+        identity: 'theo',
+        settings: { instance: 'palette' },
+        until: (editor) => editor.getText().includes('Start here'),
+    })
+    await frames(1)
+    return made
+}
+const input = (c: HTMLElement) => c.querySelector('.cm-toolbar-input') as HTMLInputElement
+const rows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-search-result')]
+const labels = (c: HTMLElement) => rows(c).map((r) => r.querySelector('.cm-search-result-label')?.firstChild?.textContent ?? '')
+/** The row labelled `label`. */
+const row = (c: HTMLElement, label: string) => rows(c).find((r) => r.querySelector('.cm-search-result-label')?.firstChild?.textContent === label)
+const glyph = (c: HTMLElement) => c.querySelector('.cm-toolbar-state-icon')?.textContent ?? ''
+
+/** The plain palette, as ⌘P opens it: the field empty, the file commands. */
+async function isPlainPalette(c: HTMLElement) {
+    await waitFor(() => labels(c).includes('Create new file'), 2000)
+    expect(input(c).value).toBe('')
+    expect(input(c).placeholder).toBe('')
+    expect(document.activeElement).toBe(input(c))
+    expect(glyph(c)).toBe(SEARCH_ICON)
+}
+
+/** ⌘P from the note: the plain palette. */
+async function palette(c: HTMLElement) {
+    await focusNote(c)
+    await userEvent.keyboard(mod('p'))
+    await isPlainPalette(c)
+}
+
+describe('The command mode', () => {
+    it('is entered by typing `>`, which is taken off; Escape leaves it', async () => {
+        const { container } = await open()
+        await palette(container)
+        await userEvent.keyboard('>')
+        await waitFor(() => input(container).placeholder === 'Commands', 2000)
+        expect(input(container).value).toBe('')
+        expect(glyph(container)).toBe(COMMAND_ICON)
+        await waitFor(() => labels(container).includes('Callout'), 2000)
+        // Every row a command, by its name, under the command glyph (not
+        // the terminal's).
+        expect(labels(container).some((l) => l.startsWith('>'))).toBe(false)
+        expect(rows(container).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
+        expect(COMMAND_ICON).not.toBe('')
+        // A space after the `>` is not the name's; the name narrows the list.
+        await userEvent.keyboard(' call')
+        await waitFor(() => labels(container).join() === 'Callout', 2000)
+        expect(input(container).value).toBe('call')
+        // Escape: out of the mode, the field names the open file again.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => input(container).value === 'index.md', 2000)
+        expect(rows(container)).toHaveLength(0)
+        expect(input(container).placeholder).not.toBe('Commands')
+    })
+
+    it('is entered by pasting a copied `> Callout`, the name searched for', async () => {
+        const { container } = await open()
+        // A copied `> Callout`, through the browser's clipboard.
+        const scratch = document.createElement('input')
+        scratch.value = '> Callout'
+        document.body.append(scratch)
+        // Focused first, and a frame for the selection (Firefox copies
+        // from the focused element's drawn selection only).
+        scratch.focus()
+        scratch.select()
+        await frames(2)
+        await userEvent.copy()
+        scratch.remove()
+        await palette(container)
+        await userEvent.paste()
+        await waitFor(() => input(container).placeholder === 'Commands', 2000)
+        expect(input(container).value).toBe('Callout')
+        await waitFor(() => labels(container).join() === 'Callout', 2000)
+    })
+})
+
+describe('`>` where there are no commands', () => {
+    it('is text in a fence’s own toolbar, not an empty command mode', async () => {
+        const made = await openVault({ 'index.md': '# Index\n\n```ts\nconst a = 1\n```\n' }, {
+            path: 'index.md',
+            until: (editor) => editor.getText().includes('Index'),
+        })
+        const fence = await (async () => {
+            await waitFor(() => !!made.container.querySelector('.ezco-mde-body .cm-toolbar-input'), 3000)
+            return made.container.querySelector('.ezco-mde-body .cm-toolbar-input') as HTMLInputElement
+        })()
+        await userEvent.click(fence)
+        await userEvent.clear(fence)
+        await userEvent.keyboard('>')
+        await frames(3)
+        expect(fence.value).toBe('>')
+        expect(fence.placeholder).not.toBe('Commands')
+        expect(made.container.querySelector('.ezco-mde-body .cm-toolbar-state-icon')?.textContent).not.toBe(COMMAND_ICON)
+    })
+})
+
+describe('Backspace or Delete on an empty field', () => {
+    it('leaves the command mode for the plain palette', async () => {
+        const { container } = await open()
+        await palette(container)
+        await userEvent.keyboard('>ca')
+        await waitFor(() => input(container).value === 'ca', 2000)
+        // Backspace deletes the name first, as typed; then, empty, the mode.
+        await userEvent.keyboard('{Backspace}{Backspace}')
+        expect(input(container).placeholder).toBe('Commands')
+        await userEvent.keyboard('{Backspace}')
+        await isPlainPalette(container)
+        // Delete does the same.
+        await userEvent.keyboard('>')
+        await waitFor(() => input(container).placeholder === 'Commands', 2000)
+        await userEvent.keyboard('{Delete}')
+        await isPlainPalette(container)
+    })
+
+    it('leaves the settings mode at `settings/`', async () => {
+        const { container } = await open()
+        await palette(container)
+        await userEvent.keyboard('setting')
+        await waitFor(() => input(container).value === 'settings/', 2000)
+        expect(glyph(container)).toBe(COG_ICON)
+        await userEvent.keyboard('k')
+        await waitFor(() => input(container).value === 'settings/k', 2000)
+        // The filter first; then the mode.
+        await userEvent.keyboard('{Backspace}')
+        expect(glyph(container)).toBe(COG_ICON)
+        // The caret inside `settings/`: Backspace deletes a character there,
+        // and the mode stays.
+        await userEvent.keyboard('{ArrowLeft}{ArrowLeft}{Backspace}')
+        expect(input(container).value).toBe('settins/')
+        expect(glyph(container)).toBe(COG_ICON)
+        expect(input(container).placeholder).toBe('')
+        // Back to `settings/`, the caret at its end: out of the mode.
+        await userEvent.clear(input(container))
+        await userEvent.keyboard('settings/')
+        await waitFor(() => input(container).value === 'settings/' && glyph(container) === COG_ICON, 2000)
+        await userEvent.keyboard('{Backspace}')
+        await isPlainPalette(container)
+    })
+
+    it('goes up a folder in the browse mode, and leaves it at the root', async () => {
+        const { container } = await open()
+        await palette(container)
+        await userEvent.keyboard('notes/')
+        await waitFor(() => labels(container).includes('animals.md'), 2000)
+        expect(glyph(container)).toBe(FOLDER_OPEN_ICON)
+        // At `notes/`: Backspace goes up (as it did), still browsing.
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => input(container).value === '/', 2000)
+        expect(glyph(container)).toBe(FOLDER_OPEN_ICON)
+        await waitFor(() => labels(container).includes('notes/'), 2000)
+        // At the root: out of the mode.
+        await userEvent.keyboard('{Backspace}')
+        await isPlainPalette(container)
+    })
+
+    it('cancels naming a new file', async () => {
+        const { container } = await open()
+        await palette(container)
+        row(container, 'Create new file')!.click()
+        await waitFor(() => input(container).placeholder === 'filename', 2000)
+        await userEvent.keyboard('{Backspace}')
+        await isPlainPalette(container)
+        // A name typed is deleted first.
+        row(container, 'Create new file')!.click()
+        await waitFor(() => input(container).placeholder === 'filename', 2000)
+        await userEvent.keyboard('a{Backspace}')
+        expect(input(container).placeholder).toBe('filename')
+        await userEvent.keyboard('{Delete}')
+        await isPlainPalette(container)
+    })
+
+    it('deletes the field’s selected text with Delete, never the file on the selected row', async () => {
+        const { container, vault } = await open()
+        await palette(container)
+        await userEvent.keyboard('animals')
+        await waitFor(() => labels(container)[0] === 'notes/animals.md', 3000)
+        // All of it selected, then Delete (what `userEvent.clear` does).
+        await userEvent.keyboard('{Shift>}{Home}{/Shift}{Delete}')
+        await frames(2)
+        expect(input(container).value).toBe('')
+        expect(input(container).placeholder.startsWith('Delete')).toBe(false)
+        expect(await vault.fs.exists('notes/animals.md')).toBe(true)
+    })
+
+    it('still asks to delete a file with Delete on its row, and Backspace then cancels', async () => {
+        const { container, vault } = await open()
+        await palette(container)
+        await userEvent.keyboard('animals')
+        await waitFor(() => labels(container)[0] === 'notes/animals.md', 3000)
+        await userEvent.keyboard('{Delete}')
+        await waitFor(() => input(container).placeholder.startsWith('Delete "notes/animals.md"?'), 2000)
+        await userEvent.keyboard('{Backspace}')
+        await isPlainPalette(container)
+        expect(await vault.fs.exists('notes/animals.md')).toBe(true)
+    })
+})
+
+// ==============================================================================
+// A share link in the field
+// ==============================================================================
+
+const shares: { editor: MarkdownEditor; container: HTMLElement; close: () => void }[] = []
+afterEach(() => {
+    for (const { editor, container, close } of shares.splice(0)) {
+        shareOf(editor)?.close()
+        editor.destroy()
+        container.remove()
+        close()
+    }
+})
+
+/** Two editors sharing over a network in memory, as the `?peer` demo:
+ *  the left on a note, the right on an empty vault of its own. */
+async function sharing(toolbar: { joinTimeout?: number } = {}) {
+    const network = memoryNetwork()
+    const side = async (name: string, files: Record<string, string>, filepath?: string) => {
+        const device = deviceKey()
+        const transport = network.transport(device.id)
+        const vault = await Vault.open(memoryVfs(files), { versions: { signer: device.signer } })
+        const container = createTestContainer(`palette-share-${name}`)
+        container.style.width = '900px'
+        const stores = new Map<string, ReturnType<typeof memoryVfs>>()
+        const editor = createEditor({
+            element: container,
+            fs: { fs: vault.fs, autoSave: true, ...(filepath ? { filepath } : {}) },
+            files: vault.files,
+            versions: vault.versions,
+            toolbar,
+            share: { vault, device, transport, store: async (id: string) => stores.get(id) ?? (stores.set(id, memoryVfs()), stores.get(id)!) },
+        }) as MarkdownEditor
+        shares.push({ editor, container, close: () => (transport.close(), vault.close()) })
+        return { editor, container, vault }
+    }
+    const left = await side('left', { 'shared.md': '# Shared\n\nA note to share.\n' }, 'shared.md')
+    const right = await side('right', {})
+    await frames(3)
+    await waitFor(() => getMarkdownContent(left.editor).includes('A note to share'), 3000)
+    const link = await shareOf(left.editor)!.make({ scope: 'note', rights: 'edit' })
+    return { left, right, link }
+}
+
+/** `text` pasted into `field` through the browser's clipboard, as a
+ *  person's copy and ⌘V put it there. The copy is the harness's, not the
+ *  editor's: run beside other test files, another file's focus can take
+ *  the copy's keys (Firefox then copies nothing and pastes what the
+ *  clipboard held), so the copy is tried again while the field did not
+ *  receive the text. The paste itself is the real one each time. */
+async function pasteInto(field: HTMLInputElement, text: string) {
+    const before = field.value
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const scratch = document.createElement('input')
+        scratch.value = text
+        document.body.append(scratch)
+        // Focused first, and a frame for the selection to be drawn:
+        // Firefox copies from the focused element's selection only.
+        scratch.focus()
+        scratch.select()
+        await frames(2)
+        await userEvent.copy()
+        scratch.remove()
+        await userEvent.click(field)
+        await userEvent.paste()
+        await frames(1)
+        if (field.value.includes(text)) return
+        // Not received (what was pasted may even have put the field in a
+        // mode: a `> Callout` copied earlier): out of it, the field back
+        // as it was, and again.
+        await userEvent.keyboard('{Escape}{Escape}')
+        await userEvent.click(field)
+        await userEvent.clear(field)
+        if (before) await userEvent.type(field, before)
+    }
+    throw new Error('the clipboard never carried the text')
+}
+
+describe('A share link in the field', () => {
+    it('is offered at once to open, selected, saying what it grants; Enter opens it', async () => {
+        const { right, link } = await sharing()
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        const first = rows(right.container)[0]
+        expect(first.classList.contains('selected')).toBe(true)
+        expect(first.querySelector('.cm-search-result-snippet')?.textContent).toBe('may edit · shared.md')
+        expect(first.querySelector('.cm-search-result-icon')?.textContent).toBe(String.fromCodePoint(0xf0497))
+        // Not offered twice.
+        expect(labels(right.container)).not.toContain('Open as share link')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => getMarkdownContent(right.editor).includes('A note to share'), 8000)
+        await waitFor(() => input(right.container).value === 'shared.md', 2000)
+    })
+
+    it('declined by Escape or by typing on, stays among the results as "Open as share link"', async () => {
+        const { right, link } = await sharing()
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        // Escape: the list stays, the link an ordinary action, not selected.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => labels(right.container).includes('Open as share link'), 2000)
+        expect(labels(right.container)[0]).not.toBe('Open share link')
+        expect(row(right.container, 'Open as share link')!.classList.contains('selected')).toBe(false)
+        expect(input(right.container).value).toBe(link)
+        // A second Escape closes the list.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => rows(right.container).length === 0, 2000)
+
+        // Typed on after the paste: declined too.
+        await userEvent.click(input(right.container))
+        await userEvent.clear(input(right.container))
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        await userEvent.keyboard('x')
+        await waitFor(() => labels(right.container)[0] !== 'Open share link' && labels(right.container).includes('Open as share link'), 3000)
+    })
+
+    it('never offers the link as a name to create, save as or rename to, prompting or declined', async () => {
+        const { right, link } = await sharing()
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        const named = () => labels(right.container).filter((l) => /^(Create new file|Save as|Rename to)/.test(l))
+        expect(named()).toEqual([])
+        // Declined: still none, and the row selected is no file command
+        // with the link in it; Enter on it makes no file.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => labels(right.container).includes('Open as share link'), 2000)
+        expect(named()).toEqual([])
+        expect(labels(right.container)).toEqual(expect.arrayContaining(['Open file', 'Import file(s)']))
+        const selected = rows(right.container).find((r) => r.classList.contains('selected'))
+        expect(selected?.textContent ?? '').not.toContain('https://')
+        await userEvent.keyboard('{Enter}')
+        await frames(5)
+        const made = (await right.vault.fs.readDir('/')).map(([name]) => name)
+        expect(made.filter((name) => name.includes('http') || name.includes('#v='))).toEqual([])
+        // Typed on: the same.
+        await userEvent.keyboard('{Escape}')
+        await userEvent.click(input(right.container))
+        await userEvent.clear(input(right.container))
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        await userEvent.keyboard('x')
+        await waitFor(() => labels(right.container).includes('Open as share link') && labels(right.container)[0] !== 'Open share link', 3000)
+        expect(named()).toEqual([])
+    })
+
+    it('says "Joining…" with the link kept in the field, then why it was not opened', async () => {
+        const { right, link } = await sharing()
+        // The share host refuses the link (a share no one holds, say).
+        shareOf(right.editor)!.open = () => new Promise((_, reject) => setTimeout(() => reject(new Error('the share is not known here')), 300))
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        await userEvent.keyboard('{Enter}')
+        const status = () => right.container.querySelector('.cm-search-status')?.textContent
+        await waitFor(() => status() === 'Joining…', 1000)
+        expect(input(right.container).value).toBe(link)
+        expect(rows(right.container)).toHaveLength(0)
+        await waitFor(() => status() === 'Not opened: the share is not known here', 3000)
+        expect(input(right.container).value).toBe(link)
+        // Escape puts the line away, the field back to what is open.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !status() && input(right.container).value === '', 2000)
+    })
+
+    it('gives up on a join no one answers, and says so', async () => {
+        const { right, link } = await sharing({ joinTimeout: 500 })
+        // A join that never settles (no peer holds the share).
+        shareOf(right.editor)!.open = () => new Promise(() => {})
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        await userEvent.keyboard('{Enter}')
+        const status = () => right.container.querySelector('.cm-search-status')?.textContent
+        await waitFor(() => status() === 'Joining…', 1000)
+        await waitFor(() => status() === 'Not opened: no peer answered within 0.5 s', 3000)
+        expect(input(right.container).value).toBe(link)
+    })
+
+    it('arrowing away leaves the prompt for another row', async () => {
+        const { right, link } = await sharing()
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        // The pointer parked off the list: the arrow scrolls the page to
+        // the row it selects, and a row brought under a resting pointer
+        // takes the selection on `mouseenter`.
+        const corner = document.createElement('div')
+        corner.style.cssText = 'position: fixed; right: 0; top: 0; width: 8px; height: 8px;'
+        document.body.append(corner)
+        await userEvent.hover(corner)
+        corner.remove()
+        await userEvent.keyboard('{ArrowDown}')
+        await waitFor(() => rows(right.container)[1].classList.contains('selected'), 2000)
+        expect(rows(right.container)[0].classList.contains('selected')).toBe(false)
+        // Still offered, first: an arrow is no answer to it.
+        expect(labels(right.container)[0]).toBe('Open share link')
+    })
+})

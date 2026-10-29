@@ -3,6 +3,7 @@ import { userEvent } from '@vitest/browser/context'
 import { MarkdownEditor, MarkdownEditorOptions } from './index'
 import { filepath, findNode, focusNote, frames, getMarkdownContent, mod, rangeOf, trackEditors, waitFor } from '../../test/utils'
 import type { CommentsStorage } from './extensions/comments'
+import { reservingBrowser } from './keys'
 
 /**
  * The README's "Keys", each pressed as a person presses it (`userEvent`'s
@@ -48,19 +49,21 @@ const afterWikilink = (editor: MarkdownEditor) => {
 const wikilinks = (editor: MarkdownEditor) => editor.view.dom.querySelectorAll('.ezco-mde-wikilink').length
 
 describe('The toolbar', () => {
-    it('opens on ⌘P with nothing typed, and on ⇧⌘P with `>` before the editor’s commands', async () => {
+    it('opens on ⌘P with nothing typed, and on ⇧⌘P (⌥⌘P in Firefox and Safari) at the editor’s commands', async () => {
         const { container } = await open()
         await focusNote(container)
         await userEvent.keyboard(mod('p'))
         expect(document.activeElement).toBe(input(container))
         expect(input(container).value).toBe('')
-        // Then the commands, with focus back in the note first.
+        // Then the commands, with focus back in the note first: the
+        // field in its command mode, empty, the commands listed by name.
         await userEvent.keyboard('{Escape}')
         await focusNote(container)
-        await userEvent.keyboard(mod('{Shift>}p{/Shift}'))
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
         expect(document.activeElement).toBe(input(container))
-        expect(input(container).value).toBe('>')
-        await waitFor(() => results(container).some((r) => r.textContent?.includes('> Callout')), 3000)
+        expect(input(container).value).toBe('')
+        expect(input(container).placeholder).toBe('Commands')
+        await waitFor(() => results(container).some((r) => r.querySelector('.cm-search-result-label')?.textContent === 'Callout'), 3000)
     })
 })
 

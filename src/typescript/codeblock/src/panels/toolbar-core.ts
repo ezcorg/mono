@@ -28,6 +28,14 @@ export interface CommandResult {
     action?: () => void;
     /** A host command's `lead` (`HostCommand.lead`). */
     lead?: boolean;
+    /** A host command that answers the query as a whole
+     *  (`HostCommand.prompt`): its label while it is offered as the
+     *  prompt, first and selected. */
+    prompt?: string;
+    /** Shown as the prompt now (rather than among the actions). */
+    prompting?: boolean;
+    /** A quiet second line of the row (`HostCommand.detail`). */
+    detail?: string;
 }
 
 export interface FileActionEntry {
@@ -68,6 +76,13 @@ export interface HostCommand {
      *  should take. Off by default, so a palette's commands keep below the
      *  files they share letters with. */
     lead?: boolean;
+    /** The command answers the query as a whole (a share link pasted
+     *  into the field): offered at once as the first row, selected, under
+     *  this label, so Enter takes it. Declined (Escape, or typing on), it
+     *  stays among the actions under its `id`. */
+    prompt?: string;
+    /** A quiet line beside the label (what a link grants, say). */
+    detail?: string;
     run(): void;
 }
 
@@ -102,6 +117,13 @@ export interface SettingsMode {
     active: boolean;
     filter: string;
     editing: string | null;
+}
+
+/** The host's commands alone, entered by typing `>` first (as in a
+ *  command palette): the `>` taken off the field, which then holds the
+ *  name being searched for. */
+export interface CommandMode {
+    active: boolean;
 }
 
 export interface DeleteMode {
@@ -294,6 +316,11 @@ export const FOLDER_ICON = '\ue613';
 // reads more idiomatically as "browse/open a file" than a hash ever did.
 export const FOLDER_OPEN_ICON = '\uf07c';
 const PARENT_DIR_ICON = '\uf112';
+
+/** The command mode's glyph and a command's default icon: Material's
+ *  "chevron-right-box-outline" (nf-md, U+F09DB), the `>` that enters the
+ *  mode in a box. Not the terminal's (U+F120), which a terminal tab shows. */
+export const COMMAND_ICON = String.fromCodePoint(0xf09db);
 
 /** FontAwesome "trash" (U+F1F8): the delete command. */
 const TRASH_ICON = String.fromCharCode(0xf1f8);
@@ -563,6 +590,13 @@ const toolbarStyleModule = new StyleModule({
             textOverflow: 'ellipsis',
         },
     },
+    // A line of what a command is doing or did (`showStatus`): not a row.
+    '.cm-search-status': {
+        padding: '4px 8px',
+        opacity: '0.8',
+        whiteSpace: 'normal',
+        cursor: 'default',
+    },
     // A line between the list's sections (files, file commands, actions, settings).
     '.cm-search-separator': {
         height: '1px',
@@ -631,6 +665,15 @@ export class ToolbarCore {
     private browseMode: BrowseMode = { active: false, currentPath: '/', filter: '' };
     private settingsMode: SettingsMode = { active: false, filter: '', editing: null };
     private deleteMode: DeleteMode = { active: false, filePath: '' };
+    private commandMode: CommandMode = { active: false };
+    /** A host command answering the query as a whole (`HostCommand.prompt`)
+     *  is offered as the prompt once, when the query first becomes one it
+     *  answers (a link pasted): declined by Escape or by typing on, it is
+     *  an ordinary action until the query is something else. */
+    private promptDeclined = false;
+    private lastPromptable = false;
+    /** What the list was ranked from, to rank it again without the prompt. */
+    private ranked: { files: SearchResult[]; commands: CommandResult[]; intent: ToolbarIntent } | null = null;
     private overwriteMode: OverwriteMode = { active: false, filePath: '', action: 'create-file' };
     private inputTouched = false;
     /** The path the toolbar itself asked the host to open, until the host reports a file. */
@@ -1011,8 +1054,18 @@ export class ToolbarCore {
     /** `commands`, then the host's own (matched against the query), then
      *  Settings, last: not about the file or the note, and wanted least often. */
     private hostAndSettingsCommands(query: string, commands: CommandResult[]): CommandResult[] {
-        for (const command of this.host.commands?.(query) ?? []) {
-            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? '\uf120', query, lead: command.lead, action: () => command.run() });
+        const hosted = this.host.commands?.(query) ?? [];
+        // A query a host command answers as a whole (a share link) is not a
+        // name: no "Create new file", "Save as" or "Rename to" of it, while
+        // the prompt is offered or after it is declined (Enter on the row
+        // left selected would have made a file named by the link).
+        if (hosted.some((command) => command.prompt)) {
+            for (let i = commands.length - 1; i >= 0; i--) {
+                if (commands[i].type === 'create-file' || commands[i].type === 'save-as' || commands[i].type === 'rename-file') commands.splice(i, 1);
+            }
+        }
+        for (const command of hosted) {
+            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? COMMAND_ICON, query, lead: command.lead, prompt: command.prompt, detail: command.detail, action: () => command.run() });
         }
         if (this.host.buildSettingsEntries) {
             commands.push({ id: 'Settings', type: 'settings', icon: COG_ICON, query: '' });
@@ -1055,6 +1108,7 @@ export class ToolbarCore {
      *  host can do, and the settings. */
     private static sectionOf(result: VisibleItem): string {
         if (result === SHOW_MORE_SENTINEL || !isCommandResult(result)) return 'files';
+        if (result.prompting) return 'prompt';
         switch (result.type) {
             case 'settings': return 'settings';
             case 'file-action': case 'host-command': return 'actions';
@@ -1114,13 +1168,18 @@ export class ToolbarCore {
         fileResults: SearchResult[],
         commands: CommandResult[],
         intent: ToolbarIntent,
+        prompt = false,
     ): SearchResult[] {
-        const named = commands.filter((c) => {
+        // The prompt (a command answering the whole query) before anything,
+        // under its prompt's label; declined, it is one of the actions.
+        const prompts = prompt ? commands.filter((c) => c.prompt) : [];
+        const offered = prompts.map((c): CommandResult => ({ ...c, id: c.prompt!, prompting: true }));
+        const rest = commands.filter((c) => !prompts.includes(c));
+        const named = rest.filter((c) => {
             const q = c.query.trim().toLowerCase();
             return c.type === 'host-command' && c.lead === true && q.length > 0 && c.id.toLowerCase().startsWith(q);
         });
-        if (!named.length) return this.prioritizeByIntent(fileResults, commands, intent);
-        return [...named, ...this.prioritizeByIntent(fileResults, commands.filter((c) => !named.includes(c)), intent)];
+        return [...offered, ...named, ...this.prioritizeByIntent(fileResults, rest.filter((c) => !named.includes(c)), intent)];
     }
 
     private prioritizeByIntent(
@@ -1232,7 +1291,13 @@ export class ToolbarCore {
             snippet.className = "cm-search-result-snippet";
             snippet.textContent = result.line ? `${result.line}: ${result.snippet}` : result.snippet;
             resultLabel.appendChild(snippet);
+        } else if (isCommandResult(result) && result.detail) {
+            const detail = document.createElement("span");
+            detail.className = "cm-search-result-snippet";
+            detail.textContent = result.detail;
+            resultLabel.appendChild(detail);
         }
+        if (isCommandResult(result) && result.prompting) li.classList.add("cm-command-prompt");
         li.appendChild(resultLabel);
 
         if (i === this.selectedIndex) li.classList.add("selected");
@@ -1412,6 +1477,7 @@ export class ToolbarCore {
         } else if (command.type === 'import-local-folder') {
             this.triggerFileImport(true);
         } else if ((command.type === 'file-action' || command.type === 'host-command') && command.action) {
+            if (this.commandMode.active) this.exitCommandMode();
             this.setResults([]);
             this.resetInputToCurrentFile();
             command.action();
@@ -1443,6 +1509,8 @@ export class ToolbarCore {
             this.setGlyph((this.namingMode.type === 'create-file' || this.namingMode.type === 'save-as') ? DEFAULT_FILE_ICON : '\uf044');
         } else if (this.settingsMode.active) {
             this.setGlyph(COG_ICON);
+        } else if (this.commandMode.active) {
+            this.setGlyph(COMMAND_ICON);
         } else if (this.browseMode.active || this.deleteMode.active || this.overwriteMode.active || this.clearFilesystemPending) {
             return;
         } else {
@@ -1604,15 +1672,15 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // Settings mode
     // -----------------------------------------------------------------------
-    private enterSettingsMode() {
+    private enterSettingsMode(filter = '') {
         if (!this.host.buildSettingsEntries) return;
-        this.settingsMode = { active: true, filter: '', editing: null };
+        this.settingsMode = { active: true, filter, editing: null };
         this.setGlyph(COG_ICON);
-        this.input.value = 'settings/';
+        this.input.value = 'settings/' + filter;
         this.input.placeholder = '';
         this.input.focus();
         this.selectedIndex = 0;
-        this.setResults(this.host.buildSettingsEntries(''));
+        this.setResults(this.host.buildSettingsEntries(filter));
         document.addEventListener("click", this.handleClickOutsideBound);
     }
 
@@ -1654,6 +1722,94 @@ export class ToolbarCore {
     private cancelSettingsEdit() {
         this.settingsMode.editing = null;
         this.input.value = 'settings/' + this.settingsMode.filter;
+    }
+
+    // -----------------------------------------------------------------------
+    // Command mode
+    // -----------------------------------------------------------------------
+    // `>` typed (or pasted) first, or the host's key for its commands:
+    // the field holds the name of a command being looked for, the `>`
+    // taken off (it is the mode, shown by the state icon and a "Commands"
+    // placeholder). Escape leaves it, as Backspace on the empty field does.
+    // The host is still asked with the `>` (`commands('>' + name)`): that
+    // was the query's form for "the commands alone", and hosts keep it.
+
+    /** Whether the host has any command to offer: a fence's own toolbar
+     *  may have none, and `>` there is text, not an empty mode. */
+    private offersCommands(): boolean {
+        return (this.host.commands?.('>') ?? []).length > 0;
+    }
+
+    /** One line in place of the list, saying what a command is doing or
+     *  did ("Joining…", "Not opened: …"): not a row, so Enter and the
+     *  arrows pass it by; Escape, a click outside or typing put it away. */
+    showStatus(text: string) {
+        this.dropSearch();
+        this.setResults([]);
+        const line = document.createElement("li");
+        line.className = "cm-search-status";
+        line.setAttribute("role", "status");
+        line.textContent = text;
+        this.resultsList.replaceChildren(line);
+        document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    /** The host's commands matching `name`. */
+    private commandResults(name: string): CommandResult[] {
+        return (this.host.commands?.(`>${name}`) ?? []).map((command) => ({
+            id: command.id, type: 'host-command' as const, icon: command.icon ?? COMMAND_ICON, query: name, detail: command.detail, action: () => command.run(),
+        }));
+    }
+
+    private enterCommandMode(name: string) {
+        this.dropSearch();
+        this.cancelAiClassify();
+        this.lastIntent = 'command';
+        this.commandMode = { active: true };
+        this.input.value = name;
+        this.input.placeholder = 'Commands';
+        this.updateStateIcon();
+        this.fieldChanged();
+        this.selectedIndex = 0;
+        this.setResults(this.commandResults(name));
+        document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    private exitCommandMode() {
+        this.commandMode = { active: false };
+        this.input.placeholder = this.restingPlaceholder();
+        this.updateStateIcon();
+    }
+
+    // -----------------------------------------------------------------------
+    // Leaving a mode for the plain palette
+    // -----------------------------------------------------------------------
+    /** Out of whatever mode the field is in, to the palette as ⌘P opens
+     *  it: the field empty and focused, the commands for an empty query
+     *  listed. Backspace or Delete on an empty field brings it here: the
+     *  mode is what the field held, and taking it away is one more
+     *  Backspace, as in a command palette. Not back to the open file's
+     *  path: the field is still being used. */
+    private leaveToPalette() {
+        this.dropSearch();
+        this.cancelAiClassify();
+        if (this.namingMode.active) this.exitNamingMode();
+        if (this.settingsMode.active) this.exitSettingsMode();
+        if (this.browseMode.active) this.exitBrowseMode();
+        if (this.deleteMode.active) this.exitDeleteMode();
+        if (this.overwriteMode.active) this.exitOverwriteMode();
+        if (this.clearFilesystemPending) this.exitClearFilesystemConfirm();
+        if (this.commandMode.active) this.exitCommandMode();
+        this.promptDeclined = false;
+        this.lastPromptable = false;
+        this.lastIntent = 'unknown';
+        this.input.value = '';
+        this.inputTouched = true;
+        this.resultsExpanded = false;
+        this.selectedIndex = 0;
+        this.fieldChanged();
+        this.setResults(this.createCommandResults('', []));
+        document.addEventListener("click", this.handleClickOutsideBound);
     }
 
     // -----------------------------------------------------------------------
@@ -1828,6 +1984,8 @@ export class ToolbarCore {
     }
 
     resetInputToCurrentFile() {
+        this.promptDeclined = false;
+        this.lastPromptable = false;
         const currentPath = this.getCurrentFilePath();
         this.input.value = this.shownAs ?? (currentPath || this.host.language || '');
         this.fieldChanged();
@@ -1837,6 +1995,7 @@ export class ToolbarCore {
         if (!this.dom.contains(event.target as Node)) {
             if (this.settingsMode.active) this.exitSettingsMode();
             if (this.browseMode.active) this.exitBrowseMode();
+            if (this.commandMode.active) this.exitCommandMode();
             this.setResults([]);
             this.resetInputToCurrentFile();
         }
@@ -1845,15 +2004,6 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // Input event handlers
     // -----------------------------------------------------------------------
-    /** A query starting `>` asks for the host's commands alone (as in a
-     *  command palette): no files, no file commands. */
-    private commandsOnly(query: string): CommandResult[] | null {
-        if (!query.startsWith('>') || !this.host.commands) return null;
-        return this.host.commands(query).map((command) => ({
-            id: command.id, type: 'host-command' as const, icon: command.icon ?? '\uf120', query, action: () => command.run(),
-        }));
-    }
-
     /** Files matching `query`, from the host's search. */
     private async searchFiles(query: string, limit: number): Promise<FileResult[]> {
         if (!this.host.search || !query.trim() || this.host.fileless) return [];
@@ -1866,10 +2016,9 @@ export class ToolbarCore {
         this.resultsExpanded = false;
         const query = this.input.value;
         const token = ++this.searchToken;
-        const onlyCommands = this.commandsOnly(query);
-        if (onlyCommands) {
-            this.setResults(onlyCommands);
-            document.addEventListener("click", this.handleClickOutsideBound);
+        // In the command mode (or a field a host filled with `>`): the commands.
+        if (this.commandMode.active || (query.startsWith('>') && this.offersCommands())) {
+            this.enterCommandMode(this.commandMode.active ? query : query.slice(1).replace(/^\s+/, ''));
             return;
         }
         await this.asCurrentSearch(async () => {
@@ -1918,6 +2067,8 @@ export class ToolbarCore {
             return;
         }
         if (this.browseMode.active) {
+            // The field emptied (selected and cut, say): out of the mode.
+            if (query === '') { this.leaveToPalette(); return; }
             const prefix = this.browseMode.currentPath === '/' ? '/' : this.browseMode.currentPath + '/';
             const filter = query.startsWith(prefix) ? query.slice(prefix.length) : query;
             // If the user has typed a complete filename inside the browsed
@@ -1934,11 +2085,25 @@ export class ToolbarCore {
             }
         }
 
-        const onlyCommands = this.commandsOnly(query);
-        if (onlyCommands) {
-            this.lastIntent = 'command';
-            this.cancelAiClassify();
-            this.setResults(onlyCommands);
+        // The command mode: what is typed is a command's name.
+        if (this.commandMode.active) {
+            // A space typed right after the `>` (`> fold`) is not the name's.
+            if (/^\s/.test(query)) this.input.value = query.replace(/^\s+/, '');
+            this.setResults(this.commandResults(this.input.value));
+            return;
+        }
+        // `settings/…` typed or pasted: the settings mode, narrowed by
+        // what follows the `/` (the mode's own form of the field).
+        const settingsQuery = /^settings\/(.*)$/is.exec(query);
+        if (settingsQuery && this.host.buildSettingsEntries) {
+            this.dropSearch();
+            this.enterSettingsMode(settingsQuery[1]);
+            return;
+        }
+        // `>` typed or pasted first: into the command mode, the `>` (and
+        // the space after it, as a copied `> Callout` has) taken off.
+        if (query.startsWith('>') && this.offersCommands()) {
+            this.enterCommandMode(query.slice(1).replace(/^\s+/, ''));
             return;
         }
         await this.asCurrentSearch(async () => {
@@ -1962,12 +2127,22 @@ export class ToolbarCore {
                     }
                 }
 
-                results = this.prioritizeResults(searchResults, commands, intent);
+                // A command answering the whole query (a link) is offered as
+                // the prompt when the query has just become one it answers;
+                // typed on from there, it was declined.
+                const promptable = commands.some((c) => c.prompt);
+                const prompt = promptable && !this.lastPromptable && !this.promptDeclined;
+                if (!promptable) this.promptDeclined = false;
+                this.lastPromptable = promptable;
+                this.ranked = { files: searchResults, commands, intent };
+                results = this.prioritizeResults(searchResults, commands, intent, prompt);
 
                 // Schedule AI classification for low-confidence intents
                 this.scheduleAiClassify(query, searchResults, commands, confidence);
             } else {
                 this.lastIntent = 'unknown';
+                this.lastPromptable = false;
+                this.promptDeclined = false;
                 results = this.createCommandResults('', []);
                 this.cancelAiClassify();
             }
@@ -2012,6 +2187,46 @@ export class ToolbarCore {
     }
 
     private onInputKeydown(event: KeyboardEvent) {
+        // Backspace or Delete on an empty field leaves the mode it is in
+        // for the plain palette (`leaveToPalette`). Empty means nothing
+        // typed: the settings mode's `settings/` and the browse mode's `/`
+        // at the root are the mode's own marks, as `>` is, so a Backspace
+        // there leaves too. (Deeper in the browse mode Backspace goes up a
+        // folder, below; Delete on a file's row asks to delete the file.)
+        // A value being typed for a setting is left for the settings list.
+        if ((event.key === "Backspace" || event.key === "Delete") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            if (this.settingsMode.active && this.settingsMode.editing) {
+                if (this.input.value === '') { event.preventDefault(); this.cancelSettingsEdit(); }
+            } else if (this.isAnyModeActive() && (
+                this.input.value === '' ||
+                // The mode's mark alone, the caret at its end (a selection
+                // is text being deleted, and a caret inside the mark
+                // deletes a character, not the mode).
+                (this.input.selectionStart === this.input.selectionEnd && this.input.selectionEnd === this.input.value.length && (
+                    (this.settingsMode.active && this.settingsMode.filter === '') ||
+                    (this.browseMode.active && event.key === "Backspace" && this.browseMode.filter === '' && (this.browseMode.currentPath === '/' || this.browseMode.currentPath === ''))
+                ))
+            )) {
+                event.preventDefault();
+                this.leaveToPalette();
+                return;
+            }
+        }
+        // Command mode: the list is the commands; Escape leaves the mode.
+        if (this.commandMode.active && event.key === "Escape") {
+            event.preventDefault(); this.exitCommandMode(); this.setResults([]); this.resetInputToCurrentFile(); this.input.blur();
+            return;
+        }
+        // Escape with a prompt offered declines it: the list stays, the
+        // prompt among the actions; a second Escape closes the list.
+        if (event.key === "Escape" && this.ranked && this.results.some((r) => isCommandResult(r) && r.prompting)) {
+            event.preventDefault();
+            this.promptDeclined = true;
+            this.selectedIndex = 0;
+            const { files, commands, intent } = this.ranked;
+            this.setResults(this.prioritizeResults(files, commands, intent, false));
+            return;
+        }
         // Clear filesystem confirmation
         if (this.clearFilesystemPending) {
             if (event.key === "Enter") { event.preventDefault(); this.confirmClearFilesystem(); }
@@ -2050,7 +2265,6 @@ export class ToolbarCore {
             if (event.key === "ArrowDown") { event.preventDefault(); if (results.length) { this.selectedIndex = mod(this.selectedIndex + 1, results.length); this.highlightSelection(true); } }
             else if (event.key === "ArrowUp") { event.preventDefault(); if (results.length) { this.selectedIndex = mod(this.selectedIndex - 1, results.length); this.highlightSelection(true); } }
             else if (event.key === "Enter" && results.length && this.selectedIndex >= 0) { event.preventDefault(); this.selectResult(results[this.selectedIndex]); }
-            else if (event.key === "Backspace") { if (this.settingsMode.filter === '') { event.preventDefault(); this.exitSettingsMode(); this.setResults([]); this.resetInputToCurrentFile(); } }
             else if (event.key === "Escape") { event.preventDefault(); this.exitSettingsMode(); this.setResults([]); this.resetInputToCurrentFile(); this.input.blur(); }
             return;
         }
@@ -2069,7 +2283,7 @@ export class ToolbarCore {
                     this.refreshBrowseEntries();
                 }
             }
-            else if (event.key === "Delete" && results.length && this.selectedIndex >= 0) {
+            else if (event.key === "Delete" && results.length && this.selectedIndex >= 0 && !this.textSelected()) {
                 const result = results[this.selectedIndex];
                 if (isBrowseEntry(result) && result.type === 'browse-file') {
                     event.preventDefault(); this.exitBrowseMode(); this.enterDeleteMode(result.fullPath);
@@ -2089,7 +2303,7 @@ export class ToolbarCore {
         } else if (event.key === "Enter" && (this.searching || (this.visibleItems.length && this.selectedIndex >= 0))) {
             event.preventDefault();
             void this.enterSelected();
-        } else if (event.key === "Delete" && this.visibleItems.length && this.selectedIndex >= 0) {
+        } else if (event.key === "Delete" && this.visibleItems.length && this.selectedIndex >= 0 && !this.textSelected()) {
             const item = this.visibleItems[this.selectedIndex];
             if (item !== SHOW_MORE_SENTINEL && !isCommandResult(item) && !isBrowseEntry(item) && !isSettingsEntry(item)) {
                 event.preventDefault(); this.enterDeleteMode(item.id);
@@ -2097,6 +2311,13 @@ export class ToolbarCore {
         } else if (event.key === "Escape") {
             event.preventDefault(); this.dropSearch(); this.setResults([]); this.resetInputToCurrentFile(); this.input.blur();
         }
+    }
+
+    /** Text selected in the field: Delete then deletes that text, never
+     *  the file on the selected row (select-all and Delete to clear the
+     *  field asked to delete the open file). */
+    private textSelected(): boolean {
+        return this.input.selectionStart !== this.input.selectionEnd;
     }
 
     /** Enter on the selected result of what is typed now: while its search
@@ -2119,8 +2340,9 @@ export class ToolbarCore {
     isNamingModeActive(): boolean { return this.namingMode.active; }
     /** The most recently detected intent from the toolbar input. */
     getLastIntent(): ToolbarIntent { return this.lastIntent; }
+    isCommandModeActive(): boolean { return this.commandMode.active; }
     isAnyModeActive(): boolean {
-        return this.namingMode.active || this.settingsMode.active ||
+        return this.namingMode.active || this.settingsMode.active || this.commandMode.active ||
             this.browseMode.active || this.deleteMode.active || this.overwriteMode.active ||
             this.clearFilesystemPending;
     }

@@ -304,6 +304,17 @@ export class VersionLog {
     }
 
     /**
+     * Whether the log keeps `path`'s versions: never a hidden path (its own
+     * `.vault/`, `.git/`, `.settings/`, any dot-folder or dot-file), which
+     * `put` refuses. A writer holding the log writes such a file straight
+     * to `fs` instead (codeblock's `store`, the editor's saves).
+     */
+    keeps(path: string): boolean {
+        const clean = normalizePath(path)
+        return !!clean && !isHidden(clean)
+    }
+
+    /**
      * The file's current version: the log's head, or, when the file has
      * changed since, a new version for what is there now (on that head).
      * Null when the file does not exist. A missing file is not taken for a

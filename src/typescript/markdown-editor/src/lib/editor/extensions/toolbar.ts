@@ -19,6 +19,9 @@ import { revealFragment } from './fragment'
 import { persistenceOf } from './filesystem'
 import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY } from '../settings'
 import type { Scope } from '@joinezco/config'
+import { parseShareLink } from '@joinezco/vault'
+import { shareOf } from '../live/share'
+import { keyFor, keyLabel, keysPlugin } from '../keys'
 
 /** Where the toolbar DOM should be placed. */
 export type ToolbarMount = Mount
@@ -32,7 +35,8 @@ export interface ToolbarOptions {
     /** Creates, moves and deletes files; a vault's keep links working. */
     files?: FileOperations
     /** Editor commands offered in the toolbar, which is also the command
-     *  palette (⌘P; ⇧⌘P for commands alone, like `>` typed first). */
+     *  palette (`keys.palette`, ⌘P; `keys.commands` for the commands alone,
+     *  like `>` typed first: ⇧⌘P, or ⌥⌘P in Firefox and Safari). */
     commands?: SlashCommand[]
     /** Current file path displayed in the toolbar. */
     filepath?: string
@@ -60,17 +64,48 @@ export interface ToolbarOptions {
      * auto-hiding pill behavior.
      */
     autoHide?: boolean
+    /** How long joining a share link typed or pasted into the field may
+     *  take before the field says it was not opened, in ms (20 s). A link
+     *  naming a share no peer holds is otherwise never answered. */
+    joinTimeout?: number
 }
 
-/** The editor commands matching `query`: all of them after a `>`, else
- *  those whose title or description contains the query. */
+/** The editor commands matching `query`: all of them after a `>` (the
+ *  toolbar's command mode asks so), else those whose title or description
+ *  contains the query. Listed by their titles: the command mode's glyph
+ *  says they are commands, not a `> ` before each. */
 function matchCommands(commands: SlashCommand[], query: string, run: (command: SlashCommand) => void): HostCommand[] {
     const explicit = query.startsWith('>')
     const q = (explicit ? query.slice(1) : query).trim().toLowerCase()
     if (!explicit && q.length < 2) return []
     return commands
         .filter((c) => !q || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
-        .map((c) => ({ id: explicit ? `> ${c.title}` : c.title, keywords: [c.description], run: () => run(c) }))
+        .map((c) => ({ id: c.title, keywords: [c.description], run: () => run(c) }))
+}
+
+/** Material's "share-variant" (nf-md, U+F0497): a share link's row. */
+const SHARE_ICON = String.fromCodePoint(0xf0497)
+const RIGHTS_WORDS = { read: 'read', comment: 'comment', edit: 'edit' } as const
+
+/** A share link typed or pasted as the query, with `share` given: the
+ *  command that opens it, offered as the toolbar's prompt ("Open share
+ *  link", first and selected) and, declined, as "Open as share link". */
+function shareLinkCommand(editor: Parameters<typeof shareOf>[0], query: string, join: (link: string) => void): HostCommand[] {
+    const share = shareOf(editor)
+    const text = query.trim()
+    if (!share?.options || text.startsWith('>')) return []
+    const link = parseShareLink(text)
+    if (!link) return []
+    // What the link says of itself: the rights it carries, the note it opens.
+    const detail = [`may ${RIGHTS_WORDS[link.rights]}`, link.name ?? link.open?.split('#')[0]].filter(Boolean).join(' · ')
+    return [{
+        id: 'Open as share link',
+        prompt: 'Open share link',
+        detail,
+        icon: SHARE_ICON,
+        keywords: ['share', 'link', 'join'],
+        run: () => join(text),
+    }]
 }
 
 const RETRACTED_CLASS = 'ezco-mde-toolbar-retracted'
@@ -159,12 +194,16 @@ export const Toolbar = Extension.create<ToolbarOptions>({
             mount: undefined,
             className: undefined,
             autoHide: false,
+            joinTimeout: 20_000,
         }
     },
 
-    addKeyboardShortcuts() {
-        // The toolbar is the command palette: ⌘P finds files, notes and
-        // commands; ⇧⌘P starts at the commands.
+    addProseMirrorPlugins() {
+        const extension = this
+        // The toolbar is the command palette: `keys.palette` (⌘P) finds
+        // files, notes and commands; `keys.commands` (⇧⌘P, ⌥⌘P where the
+        // browser keeps ⇧⌘P) starts in its command mode. Read at each key
+        // (keys.ts): the settings arrive after the editor is made.
         const open = (prefix: string) => {
             const input = toolbarInputs.get(this.editor)
             if (!input) return false
@@ -174,16 +213,12 @@ export const Toolbar = Extension.create<ToolbarOptions>({
             if (!prefix) input.dispatchEvent(new MouseEvent('click', { bubbles: false }))
             return true
         }
-        return {
-            'Mod-p': () => open(''),
-            'Mod-Shift-p': () => open('>'),
-        }
-    },
-
-    addProseMirrorPlugins() {
-        const extension = this
 
         return [
+            keysPlugin(this.editor, 'toolbarKeys', {
+                'keys.palette': () => open(''),
+                'keys.commands': () => open('>'),
+            }),
             new Plugin({
                 key: new PluginKey('toolbar'),
                 view: (editorView) => {
@@ -225,6 +260,42 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             },
                         }
                         : {}
+                    // A share link from the field joined as the palette's "Open
+                    // share link…" dialog joins one, saying so as it goes: the
+                    // field keeps the link with "Joining…" under it, and a
+                    // failure (or no answer in `joinTimeout`) is said there,
+                    // "Not opened: …". A join given up on by the timeout is not
+                    // cancelled (the share has no way to): should a peer answer
+                    // later, its note still opens.
+                    const joinShare = (link: string) => {
+                        const share = shareOf(editor)
+                        if (!share) return
+                        core.input.value = link
+                        core.showStatus('Joining…')
+                        const wait = extension.options.joinTimeout ?? 20_000
+                        let timer: ReturnType<typeof setTimeout> | undefined
+                        const late = new Promise<never>((_, reject) => {
+                            timer = setTimeout(() => reject(new Error(`no peer answered within ${wait / 1000} s`)), wait)
+                        })
+                        Promise.race([share.open(link), late]).finally(() => clearTimeout(timer)).then(
+                            () => {
+                                // Opened: the reader is in the share's note, and
+                                // the field names it (its load arrived while the
+                                // field had the focus, and a load does not take
+                                // the field from the one typing in it).
+                                if (editor.isDestroyed) return
+                                if (document.activeElement === core.input) editorView.focus()
+                                core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
+                            },
+                            (error: unknown) => {
+                                console.warn('[Toolbar] The share link could not be opened:', error)
+                                if (editor.isDestroyed) return
+                                // Said while the field still holds the link: a
+                                // reader who has moved on is not interrupted.
+                                if (core.input.value === link) core.showStatus(`Not opened: ${String((error as Error)?.message ?? error)}`)
+                            },
+                        )
+                    }
                     const host = {
                         fs,
                         search,
@@ -257,12 +328,16 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 console.warn(`[Toolbar] Failed to open ${path}:`, err)
                             })
                         },
-                        commands: commands?.length
-                            ? (query: string) =>
-                                matchCommands(commands, query, (command) => {
+                        // The editor's commands, and a share link in the
+                        // query (with `share`) as the command to open it.
+                        commands: commands?.length || shareOf(editor)
+                            ? (query: string) => [
+                                ...shareLinkCommand(editor, query, joinShare),
+                                ...matchCommands(commands ?? [], query, (command) => {
                                     const at = editor.state.selection.from
                                     command.command({ editor, range: { from: at, to: at } })
-                                })
+                                }),
+                            ]
                             : undefined,
                         async persist() {
                             // The open file's unsaved edits land on its path before
@@ -313,6 +388,15 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     // The codeblock package's own toolbar lacks this class, so
                     // it's untouched.
                     core.dom.classList.add('ezco-mde-toolbar')
+                    // The field's title says the palette's keys as they are
+                    // now (the reader's, or this browser's defaults).
+                    const describeKeys = () => {
+                        const palette = keyLabel(keyFor(editor, 'keys.palette'))
+                        const only = keyLabel(keyFor(editor, 'keys.commands'))
+                        core.input.title = [palette && `Files, notes and commands (${palette})`, only && `commands alone: ${only} or >`].filter(Boolean).join('; ')
+                    }
+                    describeKeys()
+                    const unsubscribeKeys = settings?.subscribe(describeKeys) ?? (() => {})
                     if (className) {
                         for (const cls of className.split(/\s+/).filter(Boolean)) {
                             core.dom.classList.add(cls)
@@ -379,6 +463,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         update() { /* ToolbarCore is event-driven */ },
                         destroy() {
                             unsubscribe()
+                            unsubscribeKeys()
                             toolbarInputs.delete(editor)
                             cleanups.forEach((c) => c())
                             core.destroy()

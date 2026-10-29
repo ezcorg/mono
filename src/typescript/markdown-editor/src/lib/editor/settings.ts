@@ -18,6 +18,11 @@ import { Config, defaultsOf, deviceId, fromZod, z, type ConfigFiles, type Format
 import { localFiles } from './settings-memory'
 import { persistenceOf } from './extensions/filesystem'
 import { commentsEnabled } from './extensions/comments-feature'
+import { KEY_DEFAULTS, KEY_PATTERN, effectiveKey, type KeyPath } from './keys'
+
+/** A key setting: a ProseMirror key name, checked by its form. */
+const key = (path: KeyPath, what: string) =>
+    z.string().regex(new RegExp(KEY_PATTERN)).default(KEY_DEFAULTS[path]).describe(`${what} A key as ProseMirror names it: \`Mod-\` (⌘ on a Mac, Ctrl elsewhere), \`Alt-\`, \`Shift-\`, \`Ctrl-\` before the key (\`Mod-Shift-p\`); empty for none.`)
 
 export const EditorSettingsSchema = z.object({
     editor: z
@@ -67,6 +72,15 @@ export const EditorSettingsSchema = z.object({
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
         })
         .meta({ title: 'Live editing' }),
+    // Read at each key (keys.ts), so a change applies at once.
+    keys: z
+        .object({
+            palette: key('keys.palette', 'Opens the palette: files, notes and commands.'),
+            commands: key('keys.commands', 'Opens the palette at the commands alone. In Firefox and Safari, which keep ⇧⌘P for a private window, Mod-Alt-p unless one is chosen here.'),
+            blockMenu: key('keys.blockMenu', 'Opens the menu of the block the caret is in.'),
+            comment: key('keys.comment', 'Writes a comment on the selection (while comments are on).'),
+        })
+        .meta({ title: 'Keys' }),
 })
 
 export type EditorSettings = z.infer<typeof EditorSettingsSchema>
@@ -129,6 +143,7 @@ export type SettingPath =
     | 'linkPreviews.popover'
     | 'live.showAuthors'
     | 'live.presence'
+    | KeyPath
 
 type At<P extends string> = P extends `${infer H}.${infer R}` ? (H extends keyof EditorSettings ? At2<EditorSettings[H], R> : never) : never
 type At2<O, R extends string> = R extends keyof O ? O[R] : never
@@ -306,12 +321,13 @@ export function settingsEntries(settings: SettingsStorage, scope: Scope, filter:
     const scopes = settings.scopes()
     if (scopes.length > 1) entries.push({ id: `Change settings for: ${SCOPE_LABELS[scope]}`, settingKey: SCOPE_KEY, type: 'settings-cycle', icon: '\u2B6E', currentValue: scope })
     for (const field of settings.config?.fields() ?? []) {
-        const value = settings.get(field.path as SettingPath) as unknown
+        // A key shows the one in effect (this browser's default where it has one).
+        const value = (field.path.startsWith('keys.') ? effectiveKey(settings, field.path as KeyPath) : settings.get(field.path as SettingPath)) as unknown
         const name = [...field.group, field.label].join(' › ')
         if (q && !`${name} ${field.description ?? ''}`.toLowerCase().includes(q)) continue
         if (field.kind === 'boolean') entries.push({ id: `${name}: ${value ? 'on' : 'off'}`, settingKey: field.path, type: 'settings-toggle', icon: value ? '\u2713' : '\u2717', currentValue: String(value) })
         else if (field.kind === 'enum') entries.push({ id: `${name}: ${field.options?.find((o) => o.value === value)?.label ?? String(value)}`, settingKey: field.path, type: 'settings-cycle', icon: '\u21BB', currentValue: String(value) })
-        else entries.push({ id: `${name}: ${value === '' ? 'default' : String(value)}`, settingKey: field.path, type: 'settings-input', icon: field.kind === 'number' ? '#' : 'Aa', currentValue: String(value ?? '') })
+        else entries.push({ id: `${name}: ${value === '' ? (field.path.startsWith('keys.') ? 'none' : 'default') : String(value)}`, settingKey: field.path, type: 'settings-input', icon: field.kind === 'number' ? '#' : 'Aa', currentValue: String(value ?? '') })
     }
     const file = settings.file(scope)
     if (file && (!q || 'open settings file'.includes(q))) entries.push({ id: `Open the settings file (${file})`, settingKey: FILE_KEY, type: 'settings-action', icon: '\u2261', currentValue: file })
@@ -353,7 +369,9 @@ export async function confirmSettingsInput(settings: SettingsStorage, scope: Sco
         await settings.set(path, n as never, scope)
         return true
     }
-    await settings.set(path, raw as never, scope)
+    // A key is checked by its form: a name the keymap cannot read is refused.
+    if (path.startsWith('keys.') && !new RegExp(KEY_PATTERN).test(raw.trim())) return false
+    await settings.set(path, raw.trim() as never, scope)
     return true
 }
 

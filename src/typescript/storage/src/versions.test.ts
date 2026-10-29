@@ -59,6 +59,17 @@ describe('A file’s version log', () => {
         expect(again.conflict.path).not.toBe(stale.conflict.path)
     })
 
+    it('says which paths it keeps: none hidden, which `put` refuses', async () => {
+        const log = new VersionLog(memoryVfs({}))
+        expect(log.keeps('notes/plan.md')).toBe(true)
+        expect(log.keeps('/notes/plan.md')).toBe(true)
+        for (const hidden of ['.settings/theo/global.yaml', '.vault/head', 'notes/.draft.md', '.git/config', '', '/']) {
+            expect(log.keeps(hidden)).toBe(false)
+        }
+        await expect(log.put('.settings/theo/global.yaml', null, 'a: 1')).rejects.toThrow('keeps no hidden path')
+        expect((await log.put('notes/plan.md', null, 'v1')).ok).toBe(true)
+    })
+
     it('names a conflict copy the same way for anything that keeps one, with a log or without', async () => {
         const fs = memoryVfs({ 'src/lib.rs': 'fn main() {}' })
         // UTC, so two replicas in different time zones agree.

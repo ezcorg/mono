@@ -421,6 +421,7 @@ screenshots under `shots/m2-*`.
 | 11974bb | `vitest.firefox.config.ts`: any browser suite in Playwright's Firefox (`FIREFOX_BIN` as `CHROMIUM_BIN`) | the maintainer's browser is Firefox; several reports may be engine-specific | `pnpm exec vitest run --config vitest.firefox.config.ts <file>` | landed |
 | (chrome) | 2a an 8px right inset when the measure does not fit, the demo window never wider than the viewport; 2b the block menu hung from the indicator's icon at rest, both paths; 3a a terminal's or folded block's hidden code keeps its gutter width (not editable, `inert`); 3b the hostless terminal shows a `$`-prompted message with a placeholder icanhaz link; 3c unnamed fences in lists are built at once over `standInFs` (reads wait for the stand-in's write; a failed write serves the fence's text), nested stand-ins no longer removed as stale on load; 3d the field keeps the language for a stand-in opened from the start, a language's icon is its file's | items 2a, 2b, 3a–3d | demo at 1000 wide; a glyph of another block; `/term`; a ```ts fence in a list item, in Firefox | landed, gates green (875 editor + 5 node, 114 codeblock) |
 | (links) | 1a the arrows cross a preview card in Firefox (the note's card is a `span[role=link]`: Firefox refuses focus to an `<a>` inside an editing host; a key is taken only when the focus moved; ↑ enters the card above over stacked URLs); 1b the link popover: one Apply glyph, an × in the input, an empty target or Backspace/Delete on an empty input removes the link, the link's card inside the popover following the input (400 ms, through the cache; a `{.nopreview}` link from the cache alone, else a "Preview" press; host `linkPreview.popover` and setting `linkPreviews.popover`), "Hide preview" gone; 1c `/embed` (a prompt under the caret: a provider URL or a known `<iframe>` snippet becomes `![](url)`, an unknown host is refused), Spotify, Apple Music, Loom and Figma providers, the demo note with one of each | items 1a–1c | the demo's `https://ogp.me/` line in Firefox; the popover on any link; `/embed` with a Spotify URL | landed, gates green (940 editor + 5 node, 114 codeblock; two load flakes pass alone) |
+| (palette) | 4a `keys.palette`, `keys.commands`, `keys.blockMenu`, `keys.comment` settings read at each keypress (one handler per extension), `Mod-Alt-p` the commands default under a Firefox or Safari user agent, the effective key shown in the field's tooltip and the settings entry; 4b a command mode entered by typing or pasting `>` (its own glyph, plain titles, the `>` out of the query), `settings/<filter>` typed enters the settings mode; 4c Backspace or Delete on an empty field returns to the plain palette in every mode; 4d a share link pasted or typed is prompted first ("Open share link", selected, "Joining…", "Not opened: …", a 20 s timeout), name-taking file commands dropped for it; 5 the settings file gets `autocompletion()` and YAML colours, `VersionLog.keeps(path)` in `FileVersions` so codeblock and the persistence use the log only for paths it keeps and `fs` for `.settings/…` | items 4a–4d, 5 | ⌘P then `>`; a share link pasted into the title bar in `?peer`; the settings file from the palette's settings mode | landed, gates green (965 editor + 5 node, 115 codeblock, 153 storage, 111 vault) |
 
 ## The streams
 
@@ -428,7 +429,7 @@ screenshots under `shots/m2-*`.
 |---|---|---|---|---|---|
 | links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | [m2-links.md](m2-links.md) | Opus | Opus (fresh) | landed |
 | chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | [m2-chrome.md](m2-chrome.md) | Opus | Opus (fresh) | landed |
-| palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | m2-palette.md | Opus | Opus (fresh) | running |
+| palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | [m2-palette.md](m2-palette.md) | Opus | Opus (fresh) | landed |
 | live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | m2-live.md | Opus | Opus (fresh) | running |
 
 ## Reproduced before fixing
@@ -494,6 +495,28 @@ Bandcamp. Accepted: a `<iframe src>` of a PDF on an unknown host becomes
 the PDF card, which opens a tab and never frames. The builder's "before"
 evidence file was identical to its "after": regenerated on the base.
 
+### palette, reviewed
+
+A fresh reviewer drove every mode with real keys in both engines and
+checked eleven user agents against the Firefox/Safari detection. The
+keys, the command mode, leaving a mode and the settings file's
+completion, colours and save beside a version log held; two findings
+were sent back and fixed: a share link opened from the prompt failed
+silently (the field was cleared before the join, which neither resolved
+nor rejected in 40 s: the field now keeps the link with "Joining…", a
+rejection shows "Not opened: …", and a new `toolbar.joinTimeout`, 20 s,
+ends the wait), and after declining the prompt Enter created a file
+named after the link (the name-taking file commands are dropped for a
+query a host command answers whole). Also fixed from the notes: key
+names validated against a list (`Mod-Foo` no longer binds nothing),
+Backspace at `settings/` only leaves the mode with the caret at the
+end, `>` typed in a fence's own toolbar (no host commands) stays text,
+the conflict rule for a chosen key documented, the demo's "⇧⌘P" text.
+A pre-existing bug found on the way: Delete with the field's text
+selected asked to delete the open file. Accepted: Mod-p inside a code
+block prints (CodeMirror keeps the key, as on the base); the YAML
+colours reach every ```yaml fence (recorded).
+
 ## Gates on the branch
 
 | Landing | Gate | Result |
@@ -504,6 +527,9 @@ evidence file was identical to its "after": regenerated on the base.
 | links | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 940 passed, 5 expected failures, 135 skipped + 5 Node (the code-tabs caret case and the popover's "follows the input" case failed under load, both pass alone) |
 | links | codeblock `pnpm test` | 114 passed |
 | links | Firefox, the ten touched suites (builder and reviewer) | 174 of 185: 4 `rich-embeds` frame loads and the `selection-menu` arrows case fail on the base too; 5 synthetic pastes carry no data in Firefox; one hover timing under load |
+| palette | every dependency's `dist` rebuilt; markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 965 passed, 5 expected failures, 135 skipped + 5 Node |
+| palette | codeblock `pnpm test`; storage `pnpm test:run`; vault `pnpm test:run` | 115; 153; 111 passed |
+| palette | Firefox, the five touched suites (builder) | 40–41 of 42 over three runs: two focus waits that failed before the stream |
 
 
 ## Unfinished or known broken

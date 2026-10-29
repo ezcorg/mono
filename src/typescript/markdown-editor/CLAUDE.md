@@ -432,6 +432,37 @@ demo. So, for any change that shows:
   makes (the in-memory files are localStorage's, wiped only after the
   test): unset a choice (`config.unset(path, scope)`)
   rather than setting it back to the default, which leaves it `chosen`.
+- The editor-wide keys are settings (`keys.ts`, `keys.*`), read at each
+  keydown by `keysPlugin`, not `addKeyboardShortcuts`. Its bindings go
+  through one `keydownHandler` together: matched one by one, `Mod-p`
+  took Ctrl+Shift+P (prosemirror-keymap tries a Shift-held letter without
+  its Shift) before `Mod-Shift-p` was asked. `keys.ts` imports nothing of
+  `settings.ts` at run time (the schema is built from its defaults as the
+  module loads). Tests press the commands' key per engine
+  (`reservingBrowser()`: ⌥⌘P in Firefox).
+- The toolbar's command mode takes the `>` off the field and still asks
+  the host `commands('>' + name)`; rows' labels are the command's own
+  (no `> `). Backspace or Delete on an empty field leaves any mode
+  (`leaveToPalette`); `userEvent.clear` is select-all and Delete, which
+  deletes text and leaves the mode only once the field is empty.
+- A row's `textContent` includes its icon's glyph: find rows by
+  `.cm-search-result-label`.
+- `userEvent.copy` in Firefox copies only from the focused element's
+  drawn selection: focus the field, `select()`, wait a frame. Beside other
+  test files another file's focus can still take the copy, and the paste
+  then brings what the clipboard held (`pasteInto` in `palette.test.ts`
+  checks the field received the text and tries again).
+- In the toolbar, Delete with text selected deletes the text; only with
+  the caret alone does it ask to delete the selected row's file.
+- The code block turns on no completion: a code view that wants a
+  language's completion source (the settings file) adds
+  `autocompletion()` (re-exported by `@joinezco/codeblock`). CodeMirror
+  takes no Enter for a few dozen ms after the list opens
+  (`interactionDelay`): a test waits before accepting.
+- A version log keeps no hidden path: `FileVersions.keeps(path)` decides
+  whether a read or write goes through it or straight to `fs` (codeblock,
+  `filesystem.ts`). `VersionLog.head` of a hidden path still records a
+  version of it (SESSION.md): never ask it for one.
 - Live mode (`live/`): a `MessagePort`'s `close` is not delivered in
   Chromium, so a session leaving says so (`{ t: 'bye' }` on the live
   channel) and a share's peers are counted by distinct `remote`, not by
