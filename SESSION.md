@@ -128,16 +128,17 @@ Incidental findings, deferred (see AGENTS.md).
   suggested fork): a suggestion touching two places shows as one span over
   both.
 
-- The demo does not boot in headless Firefox (Playwright's 155, through
-  `/work/bin/pw-firefox`): `browserVfs()` never resolves. The page's
-  `hello` and `mount` reach the module SharedWorker, the broker asks the
-  page to host a store, the page starts the module store worker and
-  hands its port over, and `mount` is never answered. Module workers,
-  OPFS `getDirectory` and `crossOriginIsolated` all work there. Zen runs
-  the demo (the maintainer's reports came from it), so this may be the
-  headless build, or the sync access handle / snapshot path in the store
-  worker. Firefox repros go through the vitest harness
-  (`vitest.firefox.config.ts`), whose files are in memory.
+- The demo takes over two minutes to open in Firefox the first time:
+  the snapshot restore (`restoreSnapshot`, about 240 files) writes
+  roughly 1.7 files a second into Firefox's OPFS through the store
+  worker (139 s measured in Playwright's Firefox 155; Chromium takes a
+  second or two). Each `writeBytes` opens, writes, flushes and closes a
+  sync access handle; batching the restore (one handle per file is
+  unavoidable, but the CBOR decode, the directory creation and the
+  stamp could be done once, and the restore could run without awaiting
+  each file) or showing progress would help Zen users. Later opens are
+  quick (the stamp matches). Playwright's fresh profile pays it every
+  launch: `/work/wt/ff-demo.mjs` keeps a persistent profile.
 
 ## codeblock
 

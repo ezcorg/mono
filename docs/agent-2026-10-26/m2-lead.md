@@ -24,21 +24,18 @@ names it.
   concatenate, and launched the Chromium instance with the Firefox
   binary and Chromium's flags, which hung). `hard-break.test.ts`:
   11 passed in 2.8 s.
-- **The demo does not boot in headless Firefox**: the React shell
-  renders, `createEditor` never runs, because `browserVfs('codeblock',
-  { snapshot })` never resolves. Traced with Worker/SharedWorker
-  shims: the page's `hello` and two `mount` calls reach the module
-  SharedWorker (`shared.worker.js?worker_file&type=module`, served
-  200), the broker asks the page to host a store, the page starts the
-  module `store.worker.js` and answers with its port, and then nothing
-  comes back for `mount`. Module SharedWorkers and Workers from a blob
-  work in this Firefox; `crossOriginIsolated` is true; OPFS
-  `getDirectory` resolves. What hangs is inside the store worker (OPFS
-  sync access handles, the snapshot fetch, or the port handed through
-  two workers): not pursued further this mission, since the maintainer's
-  Zen does run the demo (the reports came from it) and Firefox repros
-  can go through the harness, where files are in memory. Left as a
-  finding; in SESSION.md.
+- **The demo opens in Firefox, slowly**: the React shell renders and
+  `createEditor` waits on `browserVfs('codeblock', { snapshot })` for
+  about 140 s. Traced with Worker/SharedWorker shims: the page's `hello`
+  and `mount` reach the module SharedWorker, the page hosts the store
+  worker, and the store restores the snapshot (about 240 files) into
+  OPFS at roughly 1.7 files a second in Firefox (Chromium: a second or
+  two for all of them); a plain mount without a snapshot resolves in
+  47 ms, and storage's own browser suite passes in Firefox (28 tests).
+  So nothing is broken in Firefox; the first open is slow, which is in
+  SESSION.md as a storage finding. For repros, `/work/wt/ff-demo.mjs`
+  opens the demo with a persistent Firefox profile so the restore is
+  paid once per origin.
 
 ## What reproduced in Chromium, with numbers
 
