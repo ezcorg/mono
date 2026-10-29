@@ -93,3 +93,26 @@ Scripts under `src/typescript/markdown-editor/tmp/` (untracked);
 
 Each of these goes to its stream with the instruction to reproduce in
 Firefox through the harness first.
+
+## Found on the way: a note's refresh writes a fence's empty body over its file
+
+Looking at the demo on the mission-2 tip, the "Virtual filesystem"
+section's two blocks (```` ```src/App.tsx ```` and ```` ```example.ts#L9-L11 ````)
+showed one empty line. The vault's `src/App.tsx` was 0 bytes; a fresh
+mount of the same snapshot gives 19,570. A trace of the vault's port
+(every `writeFile` with its stack, and the blocks' shown text over
+time): the blocks load their files (474 lines at 3.5 s), then at 4.0 s
+both blocks' documents become empty at once, and at 4.5 s codeblock's
+`store` writes `src/App.tsx` with 0 bytes and `example.ts` with the
+region's lines removed (234 of 336 bytes). What empties them is the
+code block node view's `update(node)`, which syncs the ProseMirror
+node's text (the fence body, empty for a file-named fence) into
+CodeMirror with a plain `cm.dispatch({ changes })` whenever the note is
+set again (the demo's seed writes fire the vault's watch and the
+persistence refreshes the note); codeblock's editor takes that change
+for a user's edit, marks the file dirty, and autosave writes it. The
+same trace on the mission-1 tip (43b276c, a throwaway worktree on
+port 5178) shows the same writes, so the bug predates this mission.
+Given to the live stream's fix round as one more write-on-open path
+(6a): a file-backed block must never take the fence body as its text,
+and a sync from the note must not count as an edit.
