@@ -626,3 +626,61 @@ typing); an ambiguous overlapping diff after an accept.
   beside a version log, with no versions or conflict copies: fine?
 - The YAML colours added for the settings file reach every ```yaml
   fence (keys in the keyword colour): keep?
+
+---
+
+# Mission 3, 2026-10-29 (evening)
+
+The maintainer tried the branch at 8ac73c9 in Zen (Firefox) and Chrome,
+two browsers side by side for the share and live features, and found
+regressions and gaps in features the first two parts call done and
+gated. Their verdict: "it seems there were quite a few issues with
+features created, as if they were insufficiently tested." The unit tests
+were not what the maintainer does. This part records the mission that
+followed, under a stricter standard: nothing is done until it has been
+exercised in the real demo, by automation that does what a person does,
+in both browsers, and a second agent who did not build it has tried to
+break it the same way. The lead's setup and decisions are in
+[m3-lead.md](m3-lead.md); each stream has an `m3-<stream>.md` note, the
+acceptance passes are in [m3-acceptance.md](m3-acceptance.md), and
+screenshots are under `shots/m3-*`.
+
+## What the third part of the branch contains
+
+| Commit | What | Why | How to try it | Status |
+|---|---|---|---|---|
+| (in progress) | | | | |
+
+## The streams
+
+| Stream | Items | Note | Built by | Critiqued by | Accepted by | Status |
+|---|---|---|---|---|---|---|
+| harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | running |
+| live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh) | queued |
+
+## Gates on the branch
+
+(filled in at each landing)
+
+## Critiques and what changed because of them
+
+(per stream, as they land)
+
+## Acceptance
+
+(the record is [m3-acceptance.md](m3-acceptance.md); summarised here at the end)
+
+## Unfinished or known broken
+
+(at the end)
+
+## What I would do next
+
+(at the end)
+
+## Questions for the maintainer
+
+(at the end)
