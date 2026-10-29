@@ -32,7 +32,7 @@ import { keydownHandler } from '@tiptap/pm/keymap'
 import type { SettingsStorage } from './settings'
 
 /** The keys a reader may choose. */
-export type KeyPath = 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment'
+export type KeyPath = 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save'
 
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
@@ -40,6 +40,7 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.commands': 'Mod-Shift-p',
     'keys.blockMenu': 'Mod-/',
     'keys.comment': 'Mod-Alt-m',
+    'keys.save': 'Mod-s',
 }
 
 /** A key as ProseMirror's keymap names it: modifiers (`Mod`, `Ctrl`,
@@ -116,6 +117,16 @@ function handlerFor(bindings: [string, () => boolean][]): Handler {
         map[binding] = before ? () => before() || run() : run
     }
     return keydownHandler(Object.fromEntries(Object.entries(map).map(([binding, run]) => [binding, () => run()])))
+}
+
+/** Whether `event` is the key `binding` names (prosemirror-keymap's
+ *  matching), for a key taken outside ProseMirror's own keydown: in a code
+ *  block's CodeMirror, say, whose keys ProseMirror never sees. */
+export function matchesKey(binding: string, event: KeyboardEvent): boolean {
+    if (!readable(binding)) return false
+    let hit = false
+    keydownHandler({ [binding]: () => (hit = true) })({ state: null, dispatch: null } as unknown as EditorView, event)
+    return hit
 }
 
 /** A ProseMirror plugin running `bindings` on their keys as they are now

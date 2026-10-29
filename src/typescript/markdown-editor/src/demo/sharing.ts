@@ -30,6 +30,12 @@ import { settingsOf } from '../lib/editor/settings'
  *  missing (its build needs a Rust toolchain). */
 export const IROH_NOT_BUILT = 'iroh-web is not built: run `pnpm --dir src/typescript/iroh-web build`'
 
+/** Whether the demo shows the comments work (`enableComments`): on unless
+ *  the URL says `?nocomments`. The library's own switch stays off. */
+export function demoComments(search: string): boolean {
+    return !new URLSearchParams(search).has('nocomments')
+}
+
 /** What the URL asks for, or null for the plain demo. */
 export function sharingMode(search: string): { peer: boolean; iroh: boolean } | null {
     const params = new URLSearchParams(search)

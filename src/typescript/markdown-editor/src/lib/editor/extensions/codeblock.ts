@@ -2,7 +2,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { Node, mergeAttributes, InputRule } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
 import { fileReadMeta, persistenceOf } from './filesystem';
-import { basicSetup, codeblock, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, type FileVersions } from '@joinezco/codeblock'
+import { basicSetup, codeblock, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
@@ -55,6 +55,9 @@ class CodeblockRegistry {
         return this.codeblocks.size;
     }
 }
+
+/** Editors applying a transaction that puts a whole document in place. */
+const settingDocument = new WeakMap<object, boolean>();
 
 export const codeblockRegistry = CodeblockRegistry.getInstance();
 
@@ -811,7 +814,19 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // option, not `editor.isEditable`: the node views of a note given
             // at creation are built before the editor has its view, when
             // `isEditable` is still false.
-            const shown = editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+            // A live session runs (`live/sync-plugin.ts`): the CRDT is the
+            // note's source of truth, so a fence named by a file neither
+            // reads it nor writes it (each replica re-reading it would be an
+            // edit by everyone who opens the note), and an unnamed one gets
+            // no stand-in. The block shows its body as the note has it.
+            const live = !!(editor.storage as any).liveSession?.live;
+            // A share's reader or commenter may write none of its files
+            // (`share.mayWrite`): opening writes nothing (a missing file is
+            // not created, no stand-in is written), and a fence named by a
+            // file only shows it, as an edit could not be saved. Live, the
+            // fence is the note's text, which a commenter suggests changes to.
+            const mayWrite = (editor.storage as any).share?.mayWrite?.() !== false;
+            const shown = editor.options.editable === false || (!mayWrite && !live && node.attrs.file) ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
             // Create initial state without codeblock extension
             const initialState = EditorState.create({
                 doc: node.textContent || '',
@@ -958,13 +973,6 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // file references seeded into the same filesystem), otherwise fall back
             // to a standalone worker.
             const editorFs = persistenceOf(editor)?.options.fs;
-            // A live session runs (`live/sync-plugin.ts`): the CRDT is the
-            // note's source of truth, so a fence named by a file neither
-            // reads it nor writes it (each replica re-reading it would be an
-            // edit by everyone who opens the note), and an unnamed one gets
-            // no stand-in. The block shows its body as the note has it.
-            // TODO: one owning replica writing the file back (the UI slice).
-            const live = !!(editor.storage as any).liveSession?.live;
             // And its version log, when the host gave one: a file's lines are
             // saved on the version they were read as.
             const versions: FileVersions | undefined = editorFs ? persistenceOf(editor)?.options.versions : undefined;
@@ -980,7 +988,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 // source of truth) before the fence opens it.
                 // (`standInFs`: the block is built now and reads the file once written.)
                 const at = getPos();
-                shadow = !live && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
+                shadow = !live && mayWrite && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
                 const blockFs = shadow ? standInFs(fs, shadow, node.textContent) : fs;
                 // The code is set at 16px unless the host says otherwise
                 // (`settings.fontSize`): smaller than the prose, as code in
@@ -1017,6 +1025,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
                             versions: shadow ? undefined : versions,
+                            create: mayWrite,
                             search,
                             files,
                             // The group's tabs in the toolbar (code-tabs.ts):
@@ -1198,6 +1207,28 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     if (updating) return true
 
                     let newText = updated.textContent, curText = cm.state.doc.toString()
+                    // The note set again from its file (a refresh, a load of
+                    // the same note): a block that shows a file (a fence named
+                    // by one, a region) keeps the file's text, never the fence
+                    // body the note was written with (empty, or a stale copy),
+                    // which CodeMirror would take for an edit and autosave
+                    // would write over the file. The note is given the file's
+                    // text back as a file read (not an edit) once this update
+                    // is done. Live, a fence is the note's text, as ever.
+                    const fromNote = !!persistenceOf(editor)?.loadingFile || !!settingDocument.get(editor)
+                    const showsFile = !!node.attrs.file && !(editor.storage as any).liveSession?.live && !!persistenceOf(editor)?.options.fs
+                    if (fromNote && showsFile && ready && newText != curText) {
+                        setTimeout(() => {
+                            const at = getPos()
+                            if (destroyed || editor.isDestroyed || at === undefined) return
+                            const block = view.state.doc.nodeAt(at)
+                            const text = cm.state.doc.toString()
+                            if (!block || block.textContent === text) return
+                            const tr = view.state.tr.replaceWith(at + 1, at + block.nodeSize - 1, text ? view.state.schema.text(text) : [])
+                            view.dispatch(tr.setMeta('addToHistory', false).setMeta(fileReadMeta, true))
+                        })
+                        return true
+                    }
                     if (newText != curText) {
                         let start = 0, curEnd = curText.length, newEnd = newText.length
                         while (start < curEnd &&
@@ -1214,7 +1245,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             changes: {
                                 from: start, to: curEnd,
                                 insert: newText.slice(start, newEnd)
-                            }
+                            },
+                            // From the note as it was read (a refresh): the
+                            // block's copy brought in line, not an edit to save.
+                            ...(fromNote ? { annotations: syncFromHost.of(true) } : {}),
                         })
                         updating = false
                     }
@@ -1234,8 +1268,15 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     },
 
     onCreate() {
-        if (!this.options.standIns) return;
+        // Whether the transaction being applied puts a whole document in
+        // place (`setContent`, a load): the node views' `update` reads it
+        // to tell the note set again from an edit (see `fromNote`).
         const editor = this.editor;
+        editor.on('beforeTransaction', ({ transaction }) => {
+            settingDocument.set(editor, transaction.steps.some((step) => (step as unknown as { from?: number }).from === 0 && (step as unknown as { to?: number }).to === transaction.before.content.size));
+        });
+        editor.on('transaction', () => settingDocument.delete(editor));
+        if (!this.options.standIns) return;
         const type = this.type;
         const persistence = persistenceOf(editor);
         // Stand-ins a loaded note has no fence for any more go when it opens.

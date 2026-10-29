@@ -4313,15 +4313,149 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     // The sync status line, at the note's foot in the chrome's face.
-    '.ezco-mde-sync-status': {
+    // The chrome's end (ui/chrome-end.ts): at the toolbar's right end, or
+    // without a toolbar in the note's top right corner; empty, nothing.
+    '.ezco-mde-chrome-end': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '6px',
+        flex: 'none',
+        'margin-left': 'auto',
+        padding: '0 4px 0 2px',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
+    },
+    '.ezco-mde-chrome-end:empty, .ezco-mde-chrome-end:not(:has(> :not([hidden])))': {
+        display: 'none',
+    },
+    '.ezco-mde-chrome-end.is-corner': {
+        position: 'absolute',
+        top: '4px',
+        right: '0',
+        'z-index': 2,
+    },
+    // Who is here (live/status.ts): one button, the others' circles, "+N",
+    // the state's dot.
+    '.ezco-mde-live-status, .ezco-mde-save-dot': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        margin: '0',
+        padding: '2px',
+        border: 'none',
+        'border-radius': '12px',
+        background: 'transparent',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        padding: '12px 0 4px',
+        font: 'inherit',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-live-status:hover, .ezco-mde-save-dot:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde-live-status:focus-visible, .ezco-mde-save-dot:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
+    },
+    '.ezco-mde-live-status[hidden], .ezco-mde-save-dot[hidden]': {
+        display: 'none',
+    },
+    '.ezco-mde-live-avatar': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '20px',
+        height: '20px',
+        'box-sizing': 'border-box',
+        'border-radius': '50%',
+        'font-size': '10px',
+        'font-weight': 600,
+        'line-height': 1,
+        color: 'var(--ezco-mde-accent-fg)',
+        background: 'var(--ezco-mde-accent)',
+        'box-shadow': '0 0 0 1.5px var(--ezco-mde-bg)',
         'user-select': 'none',
     },
-    '.ezco-mde-sync-status[hidden]': {
-        display: 'none',
+    '.ezco-mde-live-avatar + .ezco-mde-live-avatar': {
+        'margin-left': '-4px',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-live-avatar[data-author-hue="${k}"]`,
+        { background: `var(--ezco-mde-author-${k})` },
+    ])),
+    '.ezco-mde-live-more': {
+        'margin-left': '4px',
+        'font-size': '11px',
+    },
+    // The state: synced in the accent, syncing the accent faded, waiting for
+    // a peer muted, a provenance problem in the danger colour.
+    '.ezco-mde-live-dot, .ezco-mde-save-dot::before': {
+        width: '8px',
+        height: '8px',
+        'border-radius': '50%',
+        'margin-left': '6px',
+        background: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-live-dot[data-state="syncing"]': {
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+    },
+    '.ezco-mde-live-dot[data-state="waiting"]': {
+        background: 'transparent',
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-live-dot[data-state="idle"]': {
+        background: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-live-dot[data-state="problem"]': {
+        background: 'var(--ezco-mde-danger)',
+    },
+    // Saved, unsaved, saving (extensions/save-indicator.ts): a ring when
+    // saved, the warning colour when edits wait, the accent faded while a
+    // write is under way.
+    '.ezco-mde-save-dot': {
+        width: '20px',
+        height: '20px',
+        'justify-content': 'center',
+    },
+    '.ezco-mde-save-dot::before': {
+        content: '""',
+        'margin-left': '0',
+        background: 'transparent',
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-save-dot[data-state="dirty"]::before': {
+        background: 'var(--ezco-mde-warning)',
+        'box-shadow': 'none',
+    },
+    '.ezco-mde-save-dot[data-state="saving"]::before': {
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+        'box-shadow': 'none',
+    },
+    // The detail behind the live status: who, what is shared, the state in
+    // words, the warning; then the context menu's own rows.
+    '.ezco-mde-live-pane': {
+        'min-width': '240px',
+        'max-width': '320px',
+    },
+    '.ezco-mde-live-pane-info': {
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '4px',
+        padding: '6px 10px 4px',
+        'font-size': '13px',
+    },
+    '.ezco-mde-live-pane-head, .ezco-mde-live-pane-sync, .ezco-mde-live-person-detail': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-live-person': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+    },
+    '.ezco-mde-live-person-detail': {
+        'margin-left': 'auto',
+        'font-size': '12px',
+    },
+    '.ezco-mde-live-pane-warning': {
+        color: 'var(--ezco-mde-danger)',
     },
     // Who wrote what: a tint per writer, behind their text.
     '.ezco-mde-author': {
@@ -4358,8 +4492,28 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'color-mix(in srgb, var(--ezco-mde-danger) 12%, transparent)',
     },
     '.ezco-mde-suggestion-ins': {
+        // Shown, not the note's text: no caret or selection stands in it.
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
         background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 24%, transparent)',
         'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+    },
+    // The text a suggestion's bar is about, while the bar is pointed at or
+    // holds the focus (two suggestions over one stretch).
+    '.ezco-mde-suggestion-del.is-pointed, .ezco-mde-suggestion-ins.is-pointed': {
+        outline: '1px solid var(--ezco-mde-comment-color)',
+        'outline-offset': '1px',
+        'border-radius': '2px',
+    },
+    // One's own suggestion, rejected: where it stood, struck and muted,
+    // with who rejected it, until put away (live/workspace.ts).
+    '.ezco-mde-suggestion-rejected': {
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
+    },
+    '.ezco-mde-suggestion-rejected-text': {
+        'text-decoration': 'line-through',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-suggestion-pending': {
         background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 18%, transparent)',
@@ -4402,18 +4556,29 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-accent-fg)',
     },
     // A peer's caret: a thin bar in its writer's hue, the name above it.
+    // Chrome over the note, not part of it: the widget is an empty inline
+    // box (no width, nothing for a click to hit or a caret to stand in),
+    // and the bar and the tag are drawn out of the flow from it, so a click
+    // goes through to the text under them and places the caret there.
     '.ezco-mde-presence': {
         position: 'relative',
-        display: 'inline-block',
-        width: '0',
-        height: '1.2em',
-        'vertical-align': 'text-bottom',
+        display: 'inline',
+        'pointer-events': 'none',
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
+    },
+    '.ezco-mde-presence-bar': {
+        position: 'absolute',
+        left: '-1px',
+        top: '0',
+        bottom: '0',
         'border-left': '2px solid var(--ezco-mde-presence-color, var(--ezco-mde-accent))',
-        'margin-left': '-1px',
-        'margin-right': '-1px',
         'pointer-events': 'none',
     },
     '.ezco-mde-presence-name': {
+        'pointer-events': 'none',
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
         position: 'absolute',
         bottom: '100%',
         left: '-2px',

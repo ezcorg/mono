@@ -254,14 +254,30 @@ describe('What the editor draws can be seen', () => {
         await liveOf(alice.editor)!.start()
         await liveOf(bob.editor)!.start()
         await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
-        problems.push(blank(alice.container.querySelector('.ezco-mde-sync-status'), 'the status line'))
+        // The live status at the toolbar's end: the other's circle, the
+        // state's dot, and its detail.
+        await waitFor(() => !!alice.container.querySelector('.ezco-mde-live-status:not([hidden]) .ezco-mde-live-avatar'), 4000)
+        problems.push(
+            blank(alice.container.querySelector('.ezco-mde-live-avatar'), 'a peer’s circle'),
+            unseen(alice.container.querySelector('.ezco-mde-live-dot'), 'the live state’s dot'),
+            unseen(alice.container.querySelector('.ezco-mde-save-dot'), 'the save indicator'),
+        )
+        ;(alice.container.querySelector('.ezco-mde-live-status') as HTMLElement).click()
+        await waitFor(() => !!document.querySelector('.ezco-mde-live-pane'), 2000)
+        problems.push(
+            blank(document.querySelector('.ezco-mde-live-pane-head'), 'the detail’s head'),
+            blank(document.querySelector('.ezco-mde-live-person'), 'a person in the detail'),
+            blank(document.querySelector('.ezco-mde-live-pane-sync'), 'the sync state in words'),
+        )
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        await waitFor(() => !document.querySelector('.ezco-mde-live-pane'), 2000)
         live.insert(bob, ' A suggestion.', 'First paragraph.')
         bob.editor.commands.setTextSelection(1)
         await live.until([alice, bob], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar') && !!alice.editor.view.dom.querySelector('.ezco-mde-presence'))
         problems.push(
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'), 'a suggestion’s bar'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins'), 'a suggestion’s insertion'),
-            unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence'), 'a peer’s caret'),
+            unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence-bar'), 'a peer’s caret'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-presence-name'), 'a peer’s name tag'),
         )
         await settingsOf(alice.editor)!.set('live.showAuthors', true)

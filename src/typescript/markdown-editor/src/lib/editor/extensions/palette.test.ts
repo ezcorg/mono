@@ -5,6 +5,8 @@ import { Vault, deviceKey } from '@joinezco/vault'
 import { COG_ICON, COMMAND_ICON, FOLDER_OPEN_ICON, SEARCH_ICON } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor } from '../index'
 import { shareOf } from '../live/share'
+import { liveOf } from '../live/live'
+import { settingsOf } from '../settings'
 import { createTestContainer, focusNote, frames, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
 
 /**
@@ -314,6 +316,20 @@ describe('A share link in the field', () => {
         await userEvent.keyboard('{Enter}')
         await waitFor(() => getMarkdownContent(right.editor).includes('A note to share'), 8000)
         await waitFor(() => input(right.container).value === 'shared.md', 2000)
+        // Live at once, as from the dialogs (`live.auto`).
+        await waitFor(() => liveOf(right.editor)?.live === true, 4000)
+    })
+
+    it('opened with `live.auto` off, leaves live mode to “Edit live”', async () => {
+        const { right, link } = await sharing()
+        await settingsOf(right.editor)!.ready
+        await settingsOf(right.editor)!.set('live.auto', false)
+        await pasteInto(input(right.container), link)
+        await waitFor(() => labels(right.container)[0] === 'Open share link', 3000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => getMarkdownContent(right.editor).includes('A note to share'), 8000)
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        expect(liveOf(right.editor)?.live).toBe(false)
     })
 
     it('declined by Escape or by typing on, stays among the results as "Open as share link"', async () => {

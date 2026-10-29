@@ -171,9 +171,15 @@ Incidental findings, deferred (see AGENTS.md).
   sessions. The status line counts remotes instead.
 - A joiner's live session waits for a peer whose session is live; a share
   whose sharer is not live leaves joiners read-only ("waiting for a peer").
-- Suggestions are shown as one range (findDiffStart/End against the
-  suggested fork): a suggestion touching two places shows as one span over
-  both.
+- (m2 6g: suggestions are grouped by suggester, chain and touching
+  range; two places are two suggestions.) A single change touching two
+  places still shows as one span over both.
+- A peer whose selection was never placed (the demo's peer after a
+  share opened, its caret at the note's end after a list) is drawn on a
+  line of its own under the list in the other's note.
+- The live sidecar keeps a file per change and one per signature: with
+  the flush rule (about a change a word) an hour of typing is ~7200 files.
+  Packing a session's changes into one appended file would scale better.
 
 - The demo takes over two minutes to open in Firefox the first time:
   the snapshot restore (`restoreSnapshot`, about 240 files) writes
@@ -406,4 +412,34 @@ Incidental findings, deferred (see AGENTS.md).
   Spotify's was, through the proxy).
 - An `<iframe src>` from the web ending in `.pdf` becomes `![](…)`, the
   PDF provider's card that opens a tab, never a frame (accepted).
+
+
+## Worktrees (m2)
+
+- `git stash` is one list for every worktree of the repo (`refs/stash`
+  is shared): a `git stash pop` in one worktree can take another's
+  entry. Happened once in the live stream (another stream's
+  `selection-menu.test.ts` change, put back as a stash named for it).
+  Streams should keep patches in their `tmp/` instead.
+
+## Live mode (m2 review notes, deferred)
+
+- A peer's caret is drawn one character short while both type in one
+  paragraph (each side's unflushed text shifts the other's resolution by
+  its mapping; seen by the reviewer, not fixed).
+- Sidecar growth: two people typing for 10 s made 88 sidecar files (a
+  change and a signature each, about a change a word each). Packing a
+  session's changes into one appended file would scale better.
+- After an accept, two overlapping suggestions by different suggesters can
+  diff to an ambiguous span (the remaining one's range found against a
+  note that now holds the accepted text): its bar names the right text,
+  its strike may cover a character more or less.
+- "One gate" for a share's reader or commenter is two: `share.mayWrite()`
+  (fences, stand-ins, ids, the note's editability, the save dot) and live
+  mode's `unsavable() === 'role'` (the note's own save). Both read the
+  same share and role; one function would be tidier.
+- A deterministic race test (holding a peer's port) was tried for an
+  acceptance racing a rejection and did not settle; the test models it
+  as a rejection heard first and an acceptance made before it, heard
+  after.
 

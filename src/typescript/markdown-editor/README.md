@@ -82,8 +82,8 @@ editor is made without it, whatever `comments` says, until the switch in
 no marks, no panel, no `Comments` settings. A note's reference blocks and
 spans are still the documents they are and round-trip as written, and
 `comments.author` still names the vault's identity and whose settings are
-read. The tests run with the work on; the demo shows it with `?comments` in
-its URL. What follows describes the work as it stands.
+read. The tests run with the work on; the demo shows it unless its URL
+says `?nocomments`. What follows describes the work as it stands.
 
 A comment is a document that quotes a passage of another and says
 something under it: the reference is an embed of a range, the text is what
@@ -428,15 +428,31 @@ copying (this device the peer, `open=` the note), and starts replicating
 it. **Open share link…** (or `editor.storage.share.open(link)`) joins a
 share from its link into `store(id)` and opens its note there.
 
-While a share is open, one quiet line under the note says how it is
-synced: "waiting for a peer", "synced with 2 peers · 12 s ago" (and, live,
-what it is verified to). Nothing shows otherwise (`status: true` shows it
-always). Comments are written as the device key's start when the host
-names no author.
+While a share is open (or the note is live), the toolbar's right end
+(without a toolbar, the note's top right corner) shows who else is there:
+up to three 20px circles with their initials in each one's writer's hue
+(the name and role in the `title`), "+N" past three, and a dot for the
+state (synced, syncing, waiting for a peer, a provenance problem in the
+danger colour). A press or Enter opens the detail in the menus' surface:
+what is shared and what you may do, each person with their role and when
+they were last heard from, the sync state in words ("synced with 2 peers ·
+just now · live · verified"), the provenance warning, then *Edit live* or
+*Stop editing live* and *Show who wrote what*. Nothing shows otherwise
+(`share.status: true` shows it always). Comments are written as the device
+key's start when the host names no author.
+
+Beside it, a dot says whether the note is saved: shown while a share is
+open, while edits wait with autosave off, and while a save takes longer
+than a moment. Its menu has *Save now* and the *Save as you type* switch
+(`files.autosave`, the reader's choice over the host's `fs.autoSave`);
+⌘S saves.
 
 ## Live mode
 
-**Edit live** (in the palette, with `share` or `live`) edits the note with
+A link made from *Share this note…* or opened from *Open share link…*
+goes live at once (`live.auto`, on by default; off, the palette's **Edit
+live** starts it; the palette offers **Edit live** or **Stop editing
+live**, whichever applies). Live mode (with `share` or `live`) edits the note with
 the share's other holders at the same time: the note becomes an Automerge
 document (`live/sync-plugin.ts`), every pause in typing one change, signed
 by this device and judged by every other replica against the share's auth
@@ -446,8 +462,10 @@ contributor's change is applied;
 a commenter's is held as a suggestion, shown in the note as a proposed
 insertion (tinted) or deletion (struck) with Accept and Reject for a
 contributor (↓ from the end of its paragraph reaches them), and pending to
-its author; a change by a key with no grant is refused and never
-forwarded, and the status line says "provenance broken". Each peer's caret
+its author (a suggester's successive edits to one stretch are one
+suggestion, what she took back shown nowhere; a rejection reaches her, her
+text leaves her note, and a notice says who rejected it); a change by a key with no grant is refused and never
+forwarded, and the live status says "provenance broken". Each peer's caret
 shows with its name (`live.presence`). **Show who wrote what** tints each
 writer's text in a colour of their own (`live.showAuthors`), and names them
 and when on hover. The history is kept beside the note (`.vault/live/<id>/`
@@ -573,8 +591,8 @@ Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
 
 - `?peer`: a second editor (the peer) beside the first, each with its own
   vault and device key, joined in memory. *Share this note…* in the left,
-  *Open share link…* in the peer, *Edit live* in both (the note
-  `sharing.md` says so).
+  *Open share link…* in the peer; both are live at once (`live.auto`;
+  the note `sharing.md` says so).
 - `?iroh`: the page on iroh through n0's public relays, so two windows or
   two machines sync (each tab is its own device). Needs
   `@joinezco/iroh-web` built (`pnpm --dir ../iroh-web build`, a Rust

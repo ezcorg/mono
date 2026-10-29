@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
+import { frames, waitFor } from '../../../test/utils'
+import { harnessFor, type Person } from '../../../test/live/people'
+import { after } from '../../../test/fixtures/live-edits'
+import { liveOf } from './live'
+import { shareOf } from './share'
+import { initLive } from './sync-plugin'
+
+/**
+ * The others' carets, as a person meets them: clicked through (their name
+ * tag is no part of the note) and drawn where the writer's text ends while
+ * they type.
+ */
+
+const { NOTE, person, until, text } = harnessFor()
+
+/** Alice and Bob, both live on the shared plan (the harness' pause, 50 ms,
+ *  unless `pause` says otherwise). */
+async function twoLive(pause = 50, note = NOTE): Promise<{ alice: Person; bob: Person }> {
+    await initLive()
+    const options = { live: { pause, heartbeat: 400 } }
+    const alice = await person('alice', { 'notes/plan.md': note }, 'notes/plan.md', options)
+    const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+    const bob = await person('bob', {}, 'notes/plan.md', options)
+    await shareOf(bob.editor)!.open(link)
+    await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+    await liveOf(alice.editor)!.start()
+    await liveOf(bob.editor)!.start()
+    await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
+    return { alice, bob }
+}
+
+/** Bob's caret as Alice's note draws it. */
+const caretIn = (p: Person) => p.editor.view.dom.querySelector('.ezco-mde-presence') as HTMLElement | null
+
+/** Whether a DOM node is inside a drawn caret (its bar or its tag). */
+const inCaret = (node: Node | null) => !!(node?.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element | null))?.closest?.('.ezco-mde-presence')
+
+/** A real click at a point of the page, through `p`'s container (whose
+ *  locator, its id, holds as the note's text changes). */
+async function clickAt(p: Person, x: number, y: number): Promise<void> {
+    const box = p.container.getBoundingClientRect()
+    await userEvent.click(p.container, { position: { x: x - box.left, y: y - box.top } })
+}
+
+describe('A peer’s caret', () => {
+    it('lets a click on its name tag through to the note: the caret in the text, typing in the note', async () => {
+        const { alice, bob } = await twoLive()
+        // Bob's caret in the middle of the second paragraph.
+        bob.editor.commands.focus()
+        bob.editor.commands.setTextSelection(after(bob.editor, 'Second par'))
+        await until([alice, bob], () => !!caretIn(alice) && alice.editor.view.posAtDOM(caretIn(alice)!, 0) === after(alice.editor, 'Second par'))
+        await frames(2)
+        const tag = caretIn(alice)!.querySelector('.ezco-mde-presence-name') as HTMLElement
+        const name = tag.textContent!
+        // The tag and its bar are chrome: not editable, not selectable, not
+        // a target for the pointer.
+        expect(caretIn(alice)!.contentEditable).toBe('false')
+        expect(getComputedStyle(tag).userSelect).toBe('none')
+        expect(getComputedStyle(tag).pointerEvents).toBe('none')
+
+        // A real click on the middle of the tag.
+        const rect = tag.getBoundingClientRect()
+        await clickAt(alice, rect.left + rect.width / 2, rect.top + rect.height / 2)
+        await frames(2)
+        const selection = document.getSelection()!
+        expect(inCaret(selection.anchorNode)).toBe(false)
+        expect(inCaret(selection.focusNode)).toBe(false)
+        expect(document.activeElement).toBe(alice.editor.view.dom)
+        const { $from, empty } = alice.editor.state.selection
+        expect(empty).toBe(true)
+        expect($from.parent.isTextblock).toBe(true)
+        // Typing lands in the note, and the tag still says Bob's name.
+        const before = text(alice)
+        await userEvent.keyboard('XY')
+        await waitFor(() => text(alice).includes('XY'), 2000)
+        expect(text(alice).length).toBe(before.length + 2)
+        await until([alice, bob], () => text(bob).includes('XY'))
+        expect(caretIn(alice)?.querySelector('.ezco-mde-presence-name')?.textContent).toBe(name)
+
+        // A click on the bar itself places Alice's caret where Bob's stands.
+        const bar = caretIn(alice)!.querySelector('.ezco-mde-presence-bar')!.getBoundingClientRect()
+        await clickAt(alice, bar.left + 1, bar.top + bar.height / 2)
+        await frames(2)
+        expect(inCaret(document.getSelection()!.anchorNode)).toBe(false)
+        expect(alice.editor.state.selection.empty).toBe(true)
+        expect(alice.editor.state.selection.$from.parent.textContent).toContain('Second par')
+
+        // Selecting the paragraph across the caret copies none of the tag.
+        const para = [...alice.editor.view.dom.querySelectorAll('p')].find((p) => p.textContent?.startsWith('XYSecond par'))
+        if (!para) throw new Error(alice.editor.view.dom.innerHTML)
+        const range = document.createRange()
+        range.selectNodeContents(para)
+        selection.removeAllRanges()
+        selection.addRange(range)
+        expect(selection.toString()).not.toContain(name)
+    })
+
+    it('lets a click past a line’s end, where the caret stands at the end, land in the text', async () => {
+        const { alice, bob } = await twoLive()
+        bob.editor.commands.focus()
+        bob.editor.commands.setTextSelection(after(bob.editor, 'First paragraph.'))
+        await until([alice, bob], () => !!caretIn(alice) && alice.editor.view.posAtDOM(caretIn(alice)!, 0) === after(alice.editor, 'First paragraph.'))
+        await frames(2)
+        const para = caretIn(alice)!.closest('p')!
+        const line = para.getBoundingClientRect()
+        const bar = caretIn(alice)!.querySelector('.ezco-mde-presence-bar')!.getBoundingClientRect()
+        // Right of the line's end, then on the bar, then just past it.
+        for (const x of [line.right - 4, bar.left + 1, bar.right + 3]) {
+            await clickAt(alice, x, bar.top + bar.height / 2)
+            await frames(2)
+            const sel = document.getSelection()!
+            expect({ x, anchor: inCaret(sel.anchorNode), node: sel.anchorNode?.nodeName, at: alice.editor.state.selection.from }).toEqual({ x, anchor: false, node: '#text', at: after(alice.editor, 'First paragraph.') })
+        }
+        await userEvent.keyboard('!')
+        await waitFor(() => text(alice).includes('First paragraph.!'), 2000)
+    })
+})
+
+describe('A peer’s caret while they type', () => {
+    // The harness' pause (a change a key at this pace) and the default one
+    // (changes at the flush rule's boundaries and every two seconds).
+    // A paragraph, and a list item's (where the report came from: the
+    // `?peer` demo's `sharing.md`), each with a block after it.
+    const LISTED = NOTE.replace('First paragraph.', '1. First paragraph.\n2. Next item.')
+    it.each([
+        [50, 'a paragraph', NOTE],
+        [750, 'a paragraph', NOTE],
+        [750, 'a list item', LISTED],
+    ])('stands at the end of their text as it arrives, on its line, never at the next block (pause %i ms, %s)', async (pause, _where, note) => {
+        const { alice, bob } = await twoLive(pause, note)
+        // Alice at the end of the first paragraph, typing without a pause.
+        alice.editor.commands.focus()
+        alice.editor.commands.setTextSelection(after(alice.editor, 'First paragraph.'))
+        await until([alice, bob], () => !!caretIn(bob) && bob.editor.view.posAtDOM(caretIn(bob)!, 0) === after(bob.editor, 'First paragraph.'))
+        const samples: { at: number; dx: number; dy: number; pos: number; end: number }[] = []
+        const sample = (at: number) => {
+            const caret = caretIn(bob)
+            if (!caret) return
+            // The end of the first paragraph in Bob's note, as it is now.
+            let end = 0
+            bob.editor.state.doc.descendants((node, offset) => {
+                if (!end && node.isTextblock && node.textContent.startsWith('First paragraph.')) end = offset + node.nodeSize - 1
+                return !end
+            })
+            const want = bob.editor.view.coordsAtPos(end)
+            const got = (caret.querySelector('.ezco-mde-presence-bar') ?? caret).getBoundingClientRect()
+            samples.push({ at, dx: Math.round(got.left - want.left), dy: Math.round(got.top - want.top), pos: bob.editor.view.posAtDOM(caret, 0), end })
+        }
+        // A moment, as a person takes before typing: the first key's caret
+        // goes out at once then (not behind the presence's 100 ms throttle,
+        // when the session has its edit already).
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const started = Date.now()
+        for (const ch of 'abcdefghijklmnopqrstuvwxyz') {
+            await userEvent.keyboard(ch)
+            await new Promise((resolve) => setTimeout(resolve, 80))
+            sample(Date.now() - started)
+        }
+        await until([alice, bob], () => text(bob).includes('First paragraph.abcdefghijklmnopqrstuvwxyz'), 8000)
+        await frames(3)
+        sample(Date.now() - started)
+        // Never on another line than the paragraph's last, never past its end.
+        const off = samples.filter((s) => Math.abs(s.dy) > 2 || s.pos > s.end || Math.abs(s.dx) > 3)
+        expect(off, JSON.stringify(samples)).toEqual([])
+    })
+})

@@ -379,6 +379,9 @@ export const FrontMatter = Node.create<FrontMatterOptions, FrontMatterStorage>({
             persistence.subscribe((event) => {
                 // A note, loaded into the rich-text editor (not a code file).
                 if (event.type !== 'load' || persistence.codeView || !isNote(normalizePath(event.path))) return
+                // A note this editor may not write (a share's, held to read or
+                // comment): taken as it is, given nothing.
+                if ((editor.storage as { share?: { mayWrite?: () => boolean } }).share?.mayWrite?.() === false) return
                 if (assignId) ensureId(editor, type, assignId)
                 else ensureBlock(editor, type)
             }),

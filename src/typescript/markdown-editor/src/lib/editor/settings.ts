@@ -65,9 +65,17 @@ export const EditorSettingsSchema = z.object({
             popover: z.boolean().default(true).describe('Show a link’s card in its link popover, under the address (and the card of an address as it is typed there).'),
         })
         .meta({ title: 'Link previews' }),
+    // Read where the editor writes files (extensions/filesystem.ts): the
+    // host's `fs.autoSave` is the default until the reader chooses.
+    files: z
+        .object({
+            autosave: z.boolean().default(true).describe('Write the note to its file as you type (a moment after you stop); off, ⌘S or the save indicator’s “Save now” writes it.'),
+        })
+        .meta({ title: 'Files' }),
     // Read only where the host gave `live` or `share` (live/live.ts).
     live: z
         .object({
+            auto: z.boolean().default(true).describe('Edit live as soon as you make a share link or open one (“Share this note…”, “Open share link…”); off, “Edit live” starts it.'),
             showAuthors: z.boolean().default(false).describe('In a note edited live, tint each writer’s text in a colour of their own (and name them on hover).'),
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
         })
@@ -79,6 +87,7 @@ export const EditorSettingsSchema = z.object({
             commands: key('keys.commands', 'Opens the palette at the commands alone. In Firefox and Safari, which keep ⇧⌘P for a private window, Mod-Alt-p unless one is chosen here.'),
             blockMenu: key('keys.blockMenu', 'Opens the menu of the block the caret is in.'),
             comment: key('keys.comment', 'Writes a comment on the selection (while comments are on).'),
+            save: key('keys.save', 'Writes the note to its file now (with autosave off, the way to save), wherever the caret is, in a code block too.'),
         })
         .meta({ title: 'Keys' }),
 })
@@ -141,6 +150,8 @@ export type SettingPath =
     | 'linkPreviews.cards'
     | 'linkPreviews.hover'
     | 'linkPreviews.popover'
+    | 'files.autosave'
+    | 'live.auto'
     | 'live.showAuthors'
     | 'live.presence'
     | KeyPath
@@ -155,6 +166,12 @@ export interface SettingsStorage {
     /** The value at `path` someone chose (in any scope's file), or
      *  undefined: for a feature whose own default is the host's to give. */
     chosen<P extends SettingPath>(path: P): At<P> | undefined
+    /** The host's default for `path`, over the schema's: a setting whose
+     *  default is a host option (`files.autosave` is `fs.autoSave`), so
+     *  `get` says what is in effect until the reader chooses. */
+    setHostDefault<P extends SettingPath>(path: P, value: At<P>): void
+    /** @internal The hosts' defaults, by path. */
+    hostDefaults: Record<string, unknown>
     /** Set a value in a scope's file (`chromeScope` by default). */
     set<P extends SettingPath>(path: P, value: At<P>, scope?: Scope): Promise<void>
     /** Hear every change, from the files or from here. */
@@ -209,8 +226,17 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
             ready: Promise.resolve(),
             chromeScope: 'device',
             schema: editorSettingsJsonSchema,
+            hostDefaults: {},
             get(path) {
+                // The reader's choice, else the host's default, else the schema's.
+                if (path in this.hostDefaults) {
+                    const chosen = this.config?.chosen(path)
+                    return (chosen !== undefined ? chosen : this.hostDefaults[path]) as never
+                }
                 return (this.config ? this.config.get(path) : getAt(defaults, path)) as never
+            },
+            setHostDefault(path, value) {
+                this.hostDefaults[path] = value
             },
             chosen(path) {
                 return this.config?.chosen(path) as never

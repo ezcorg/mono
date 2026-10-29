@@ -65,8 +65,8 @@ demo. So, for any change that shows:
   `--ezco-mde-font`; the chrome's is not.
 - Comments (the work is off for every editor until it ships: the switch is
   `extensions/comments-feature.ts`; the tests turn it on in
-  `src/test/utils/setup.ts`, the demo with `?comments` in its URL, so
-  `pnpm shot` takes `--url 'http://127.0.0.1:5173/?comments'`): bubbles
+  `src/test/utils/setup.ts`, the demo unless its URL says `?nocomments`,
+  so `pnpm shot` shows them by default): bubbles
   stand on the note, one renderer (`comment-render.ts`)
   for anything that shows a document, the composer's buttons inside the
   bubble, a floating card stays under its text (the note scrolls for it),
@@ -463,6 +463,22 @@ demo. So, for any change that shows:
   whether a read or write goes through it or straight to `fs` (codeblock,
   `filesystem.ts`). `VersionLog.head` of a hidden path still records a
   version of it (SESSION.md): never ask it for one.
+- Small indicators (the live status, the save dot) stand at the chrome's
+  end (`ui/chrome-end.ts`): a slot at the toolbar panel's right end, or,
+  with no toolbar, `.is-corner` at the top right of the note's column.
+  Each is placed by `placeAtChromeEnd(editor, part, order)` when it draws
+  (the toolbar's plugin view may come after it). Quiet: hidden until there
+  is something to say; the slot is `display: none` when nothing in it
+  shows. There is no footer status line any more.
+- A widget in the note a click could land in (a peer's caret, a
+  suggestion's insertion) is `contenteditable="false"` and `user-select:
+  none`; the caret is an *empty inline* box with its bar and tag drawn out
+  of the flow: an inline-block there took the native caret in Chromium
+  and Firefox (6b).
+- Live mode's cursors resolve against the document the CRDT mirrors
+  (`LiveSession.mirror`), carried to the editor's over edits not yet a
+  change; pass the state being made to `positionOf` from a plugin's
+  `apply`. `cursorAt` gives nothing while the note is ahead of the CRDT.
 - Live mode (`live/`): a `MessagePort`'s `close` is not delivered in
   Chromium, so a session leaving says so (`{ t: 'bye' }` on the live
   channel) and a share's peers are counted by distinct `remote`, not by
@@ -472,9 +488,12 @@ demo. So, for any change that shows:
   `auth:<head> grant:<id>`: the verifier waits until it has both records,
   since the share's sync (which carries grants) lags the live channel.
 - `liveSession.cursorAt` returns null while typing waits for its pause
-  (the CRDT is behind the note then); presence sends again on the session's
-  update. Never flush from a selection handler: it would make one change
-  per keystroke.
+  (the CRDT is behind the note then); presence sends again, at once, on the
+  session's update. Never flush from a selection handler: it would make one
+  change per keystroke (the flush rule, `LiveSession.update`, makes about
+  one a word).
+- `git stash` is shared by every worktree of the repo: keep patches in
+  `tmp/` instead.
 - To keep how a block was written (a table's rows, a divider's `***`, a
   break's trailing spaces), wrap markdown-it's *block* (or inline) rule
   and read the line from the block state, `src.slice(bMarks[n] +

@@ -20,12 +20,20 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
     }
     if (given.live) {
         commands.push(
+            // One of the pair, by state: "Edit live" while the note is not
+            // live, "Stop editing live" while it is.
             {
                 title: 'Edit live',
                 description: 'Edit this note with others at the same time, every change signed',
+                when: (editor) => !liveOf(editor as Editor)?.live,
                 command: ({ editor }) => void liveOf(editor as Editor)?.start().catch((error) => console.warn('Edit live:', error)),
             },
-            { title: 'Stop editing live', description: 'Leave live editing; the history is kept', command: ({ editor }) => void liveOf(editor as Editor)?.stop() },
+            {
+                title: 'Stop editing live',
+                description: 'Leave live editing; the history is kept',
+                when: (editor) => !!liveOf(editor as Editor)?.live,
+                command: ({ editor }) => void liveOf(editor as Editor)?.stop(),
+            },
             {
                 title: 'Show who wrote what',
                 description: 'Tint each writer’s text in a live note (or stop)',

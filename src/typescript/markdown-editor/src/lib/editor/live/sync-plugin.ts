@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { Mapping } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import * as A from '@automerge/automerge/slim'
 import type { SchemaAdapter } from '@automerge/prosemirror'
@@ -78,6 +79,8 @@ export interface Suggestion {
     change: SignedChange
     /** Whether this replica dropped it (`rejectSuggestion`): kept, not shown. */
     dropped: boolean
+    /** The changes it was made on (its Automerge dependencies). */
+    deps: string[]
 }
 
 export interface LiveSessionOptions {
@@ -96,10 +99,19 @@ export interface LiveSessionOptions {
     join?: boolean
     /** Peers to sync with from the start; more with `connect`. */
     ports?: LivePort[]
-    /** The pause after which what was typed becomes a change (ms). A
+    /** The pause after which what was typed becomes a change (ms, 750). A
      *  selection moved without an edit, or the focus leaving, ends a pause
-     *  sooner. */
+     *  sooner; so do the rules below (see `update`). */
     pause?: number
+    /** Typing without a pause becomes a change after this long at most
+     *  (ms since the first edit not yet a change; 2000). */
+    maxWait?: number
+    /** A word or a line ended (a space or a new block typed) makes a change
+     *  when the last change is at least this old (ms; 300). */
+    boundaryGap?: number
+    /** So many edits waiting, or one edit of so many characters (a paste),
+     *  make a change at once (64). */
+    maxOps?: number
     verify?: Verify
     /** Each change's message: §3.2 puts the auth-log head the author saw here. */
     message?: () => string | undefined
@@ -146,6 +158,17 @@ export interface Authorship {
 export interface AuthorRun extends Authorship {
     from: number
     to: number
+}
+
+/** A rejected suggestion of this replica's own, taken out of its note:
+ *  where it stood, its text, who rejected it (hex), when. */
+export interface RejectionNotice {
+    /** The changes whose text left the note. */
+    hashes: string[]
+    from: number
+    text: string
+    by: string | null
+    time: number
 }
 
 /** A peer's change refused: never applied, never forwarded. */
@@ -265,6 +288,15 @@ export class LiveSession {
     private units: UnitSchema | null = null
     /** The document the Automerge text (with the waiting operations) mirrors. */
     private baseline: PMNode | null = null
+    /** The document the Automerge text mirrors as it is, without the waiting
+     *  operations: the editor's document at the last change (made here or
+     *  applied). A cursor resolves against it, then is carried to the
+     *  editor's document now (`positionOf`). */
+    private mirror: PMNode | null = null
+    /** The editor's edits since `mirror` (the waiting ones), as a mapping
+     *  from it to `mapped`, the document after the last of them. */
+    private since = new Mapping()
+    private mapped: PMNode | null = null
     private ops: Op[] = []
     private timer: ReturnType<typeof setTimeout> | undefined
     private readonly ports = new Map<LivePort, (event: MessageEvent) => void>()
@@ -287,6 +319,14 @@ export class LiveSession {
     private readonly id: string
     private readonly verify: Verify
     private readonly pauseMs: number
+    private readonly maxWaitMs: number
+    private readonly boundaryGapMs: number
+    private readonly maxOps: number
+    /** When the first edit not yet a change was made, and when the last
+     *  change was (ms since the epoch): the flush rule's clocks. */
+    private firstPending = 0
+    private lastFlush = 0
+    private maxTimer: ReturnType<typeof setTimeout> | undefined
     private readonly maxHeld: number
     private readonly chunkBytes: number
     private readonly onBlur = () => void this.flush()
@@ -300,6 +340,9 @@ export class LiveSession {
         this.id = options.id ?? 'note'
         this.verify = options.verify ?? verifyEd25519
         this.pauseMs = options.pause ?? 750
+        this.maxWaitMs = options.maxWait ?? 2000
+        this.boundaryGapMs = options.boundaryGap ?? 300
+        this.maxOps = options.maxOps ?? 64
         this.maxHeld = options.maxHeld ?? 1000
         this.chunkBytes = options.chunkBytes ?? 256 * 1024
         this.doc = A.init({ author: options.signer.id } as any)
@@ -313,6 +356,8 @@ export class LiveSession {
         this.plugin = new Plugin({
             key: liveSessionKey,
             props: { editable: () => session.ready && !session.options.readOnly?.() },
+            // Every edit of the editor's own, mapped, until it is a change.
+            state: { init: () => null, apply: (tr) => session.track(tr) },
             filterTransaction: (tr) => {
                 if (tr.getMeta(fileReadMeta)) session.fileReads++
                 return true
@@ -332,7 +377,13 @@ export class LiveSession {
         })
     }
 
+    /** Moves on whenever the session's state may have (a change made,
+     *  applied or held, a suggestion dropped, a peer): what is read from the
+     *  session (suggestion groups) is kept per revision. */
+    revision = 0
+
     private changed(): void {
+        this.revision++
         try {
             this.options.onUpdate?.()
         } catch (error) {
@@ -360,8 +411,15 @@ export class LiveSession {
     cursorAt(pos: number): string | null {
         // While typing is waiting for its pause the CRDT is behind the
         // note: no cursor until the pause has written it (a caret is sent
-        // again then, on the session's update).
+        // again then, on the session's update). Not only when operations
+        // wait: a plugin's view (presence's) can ask in the same update as
+        // the edit, before this session has taken it, and the note then
+        // holds a character the CRDT has not. Its index named the CRDT's
+        // next element instead, the next block's marker, and the others
+        // drew this caret at the next block's start until the text was a
+        // change (6c).
         if (!this.view || !this.doc.text || this.ops.length > 0) return null
+        if (this.mirror && this.view.state.doc !== this.mirror) return null
         const index = amIndex(this.view.state.doc, pos)
         if (index === 0) return 'start'
         try {
@@ -371,17 +429,51 @@ export class LiveSession {
         }
     }
 
-    /** A cursor (`cursorAt`'s) as a position of the editor's note now. */
-    positionOf(cursor: string): number | null {
-        if (!this.view || !this.doc.text) return null
+    /**
+     * A cursor (`cursorAt`'s) as a position of `doc` (the editor's note now,
+     * by default; a plugin computing decorations for a state being made
+     * passes that state's), or null when this replica lacks the character
+     * it names (a peer's presence can arrive before the change it follows).
+     *
+     * The Automerge index is a position of the document the CRDT mirrors
+     * (`mirror`): not the editor's while typing here waits for its pause
+     * (the CRDT is behind it), nor the view's while a peer's change is being
+     * dispatched (the CRDT is ahead of it). Read against the view's
+     * document, a peer's caret was drawn a few characters off in the first
+     * case, and at the next block's start in the second (6c). The position
+     * is found in the mirror, then carried over what differs between the
+     * mirror and `doc` (the edits not yet a change): after them when it is
+     * past them, at their start when it is inside them.
+     */
+    positionOf(cursor: string, doc: PMNode | undefined = this.view?.state.doc): number | null {
+        if (!doc || !this.doc.text) return null
         if (cursor === 'start') return 0
+        const mirror = this.mirror ?? doc
+        let pos: number
         try {
             const index = A.getCursorPosition(this.doc, PATH, cursor)
-            const doc = this.view.state.doc
-            return Math.min(doc.content.size, pmPosition(doc, index) + 1)
+            pos = Math.min(mirror.content.size, pmPosition(mirror, index) + 1)
         } catch {
             return null
         }
+        if (mirror === doc) return pos
+        // Over the edits mapped so far (a peer's caret stays before what is
+        // typed where it stands: it follows the character before it)...
+        let at = pos
+        let from = mirror
+        if (this.mapped && this.since.maps.length > 0) {
+            at = this.since.map(pos, -1)
+            from = this.mapped
+        }
+        if (from === doc) return Math.min(at, doc.content.size)
+        // ...and over what differs between the last of them and `doc` (the
+        // edit a state being made adds, not tracked yet): one place.
+        const start = from.content.findDiffStart(doc.content)
+        if (start === null || at <= start) return Math.min(at, doc.content.size)
+        const end = from.content.findDiffEnd(doc.content)!
+        const endA = Math.max(end.a, start)
+        const endB = Math.max(end.b, start)
+        return Math.min(doc.content.size, at >= endA ? at + (endB - endA) : start)
     }
 
     /** Which change inserted the unit at a position (its hash), for a host
@@ -431,6 +523,11 @@ export class LiveSession {
     livePeers(): LivePort[] {
         const cutoff = Date.now() - (this.options.liveFor ?? 30_000)
         return this.peers().filter((port) => (this.heard.get(port) ?? 0) >= cutoff)
+    }
+
+    /** When a peer was last heard from (ms since the epoch), or null. */
+    heardAt(port: LivePort): number | null {
+        return this.heard.get(port) ?? null
     }
 
     /** Changes held waiting for their author's grant or dependencies. */
@@ -488,6 +585,7 @@ export class LiveSession {
 
     private detach(): void {
         clearTimeout(this.timer)
+        clearTimeout(this.maxTimer)
         clearInterval(this.beat)
         this.view?.dom.removeEventListener('focusout', this.onBlur)
         this.view = null
@@ -510,6 +608,7 @@ export class LiveSession {
             A.updateSpans(doc, PATH, spans, config)
         })
         this.baseline = view.state.doc
+        this.mirrored(this.baseline)
         this.ready = true
         view.dispatch(view.state.tr.setMeta(liveSessionKey, 'ready'))
         this.options.onReady?.()
@@ -530,16 +629,72 @@ export class LiveSession {
         const doc = fromSpans(this.adapter!, A.spans(this.doc, PATH), this.schema!)
         const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
         this.baseline = tr.doc
+        this.mirrored(tr.doc)
         view.dispatch(tr)
     }
 
-    /** Every state the editor takes: an edit becomes operations for the pause. */
+    /** The CRDT mirrors `doc` now: no edit waits. */
+    private mirrored(doc: PMNode): void {
+        this.mirror = doc
+        this.since = new Mapping()
+        this.mapped = doc
+    }
+
+    /** An edit of the editor's (not a peer's change being shown): mapped,
+     *  so a cursor resolved in the mirror is carried over it. */
+    track(tr: Transaction): null {
+        if (!tr.docChanged || tr.getMeta(liveSessionKey) || !this.mirror) return null
+        if (this.mapped !== tr.before) return null
+        this.since.appendMapping(tr.mapping)
+        this.mapped = tr.doc
+        return null
+    }
+
+    /**
+     * Every state the editor takes: an edit becomes operations, which become
+     * one signed change at whichever comes first of
+     *
+     * - a pause in typing (`pause`, 750 ms), the selection moved without an
+     *   edit, or the focus leaving: what was typed is done for now;
+     * - a word or a line ended (a space, or a new block, just typed) when the
+     *   last change is at least `boundaryGap` (300 ms) old: the others see
+     *   whole words, a word or so a change at typing speed (a sentence's
+     *   `.`, `!` or `?` is followed by its space, so needs no rule of its own);
+     * - `maxWait` (2 s) since the first edit not yet a change: typing without
+     *   a pause or a space (a long word, a run of digits) still reaches the
+     *   others within two seconds;
+     * - `maxOps` (64) edits waiting, or a single edit of that many characters
+     *   (a paste): a change at once rather than a large one later.
+     *
+     * Each change is signed and kept in the sidecar (two small files), so a
+     * change per keystroke would cost a signature and two writes a key; the
+     * rule makes about one a word while typing (measured: `live.test.ts`,
+     * "flushes while typing without a pause").
+     */
     private update(view: EditorView, sameSelection: boolean): void {
         if (!this.ready || !this.baseline) return
         const doc = view.state.doc
         if (doc !== this.baseline) {
+            const grew = Math.abs(doc.content.size - this.baseline.content.size)
+            // What was just typed: a word or a line ended when it ends with
+            // a space or a break between blocks (Enter). Read from the edit,
+            // not the caret, so an edit made by a command counts the same.
+            const from = this.baseline.content.findDiffStart(doc.content)
+            const to = from === null ? null : this.baseline.content.findDiffEnd(doc.content)
+            const typed = from === null || !to ? '' : doc.textBetween(from, Math.max(from, to.b), '\n', ' ')
+            const ended = /\s$/.test(typed)
             this.ops.push(...diffOps(this.baseline, doc, this.units!))
             this.baseline = doc
+            const now = Date.now()
+            if (this.firstPending === 0) {
+                this.firstPending = now
+                clearTimeout(this.maxTimer)
+                this.maxTimer = setTimeout(() => void this.flush(), this.maxWaitMs)
+            }
+            if (this.ops.length >= this.maxOps || grew >= this.maxOps || (ended && now - this.lastFlush >= this.boundaryGapMs)) {
+                void this.flush()
+                return
+            }
             clearTimeout(this.timer)
             this.timer = setTimeout(() => void this.flush(), this.pauseMs)
         } else if (!sameSelection && this.ops.length > 0) {
@@ -558,13 +713,17 @@ export class LiveSession {
      */
     flush(message?: string): Promise<void> {
         clearTimeout(this.timer)
+        clearTimeout(this.maxTimer)
+        this.firstPending = 0
         if (this.ops.length === 0) return this.work
+        this.lastFlush = Date.now()
         const ops = this.ops
         this.ops = []
         try {
             this.commit((doc) => {
                 for (const op of ops) op(doc)
             }, message)
+            this.mirrored(this.baseline!)
         } catch (error) {
             // Operations that no longer fit the text (they never should):
             // the editor is read again from the CRDT rather than left apart.
@@ -765,7 +924,7 @@ export class LiveSession {
                     // Beside the document, not in it; forwarded, so whoever
                     // may accept it sees it.
                     this.inbox.delete(hash)
-                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: false, decoded })
+                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: this.rejectedBy.has(hash), deps: decoded.deps, decoded })
                     this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
                     this.options.onChange?.(entry.change, 'suggestion')
                     this.changed()
@@ -783,11 +942,16 @@ export class LiveSession {
                 if (missing.length > 0 && missing.every((dep) => this.held.has(dep))) for (const dep of missing) this.applyHeld(dep)
                 if (A.getMissingDeps(this.doc, entry.decoded.deps).length > 0) continue
                 this.inbox.delete(hash)
-                if (this.apply(entry.change, entry.decoded)) this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
+                if (this.apply(entry.change, entry.decoded, true)) this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
                 moved = true
             }
         }
         this.showIfLoaded()
+        if (this.rejectionDue) this.dropRejected()
+        // An acceptance that won the race with a rejection brings the text
+        // back (a contributor's change depends on it): no notice says it was
+        // rejected while it stands in the note.
+        for (let i = this.notices.length - 1; i >= 0; i--) if (this.notices[i].hashes.some((hash) => this.has(hash))) this.notices.splice(i, 1)
         this.askForMissing()
         this.changed()
     }
@@ -807,7 +971,7 @@ export class LiveSession {
 
     /** The commenters' changes held beside the document, oldest first. */
     suggestions(): Suggestion[] {
-        return [...this.held.values()].map(({ decoded: _decoded, ...rest }) => rest)
+        return [...this.held.values()].map(({ decoded, ...rest }) => ({ ...rest, deps: decoded.deps }))
     }
 
     /**
@@ -861,8 +1025,148 @@ export class LiveSession {
         return true
     }
 
+    // --------------------------------------------------------------------------
+    // Rejection, told to everyone
+    // --------------------------------------------------------------------------
+    //
+    // A rejection is a change of the rejecting contributor's: empty, made on
+    // the document's heads (not on the suggestion: a contributor's change
+    // depending on a suggestion is its acceptance), its message naming the
+    // suggestion's changes, `reject:<hash>,<hash>`. So it is signed, judged
+    // and forwarded like any change, kept in every sidecar, and causal: a
+    // replica that hears it (now, after a reconnection, or from its sidecar
+    // on re-entry) drops those suggestions; a commenter's change carrying the
+    // same words is held as a suggestion and does nothing. On the suggester's
+    // own replica her rejected changes are in her document (she typed them):
+    // it is made again without them (and without her changes built on them),
+    // her text leaves her note, and a notice says who rejected it. A
+    // suggestion a contributor's change already depends on (accepted) is in
+    // the document for good: rejecting it then does nothing.
+
+    /** Who rejected a suggestion's change (its author, hex), by hash. */
+    private readonly rejectedBy = new Map<string, string | null>()
+    /** What left this replica's note because it was rejected: shown to the
+     *  suggester until dismissed. */
+    private readonly notices: RejectionNotice[] = []
+
+    /**
+     * Reject suggestions: dropped here, and a change of this replica's says
+     * so to every other (above). For a contributor; a commenter's rejection
+     * is only a suggestion of its own.
+     */
+    rejectSuggestions(hashes: string[]): boolean {
+        const known = hashes.filter((hash) => this.held.has(hash))
+        if (known.length === 0) return false
+        for (const hash of known) this.rejectSuggestion(hash)
+        if (this.ops.length > 0) this.flush()
+        const before = this.doc
+        const message = [this.options.message?.(), `reject:${known.join(',')}`].filter(Boolean).join(' ')
+        const after = A.emptyChange(before, { message, time: Math.floor(Date.now() / 1000) })
+        this.doc = after
+        const bytes = A.getLastLocalChange(after)!
+        const decoded = A.decodeChange(bytes)
+        this.changesByHash.set(decoded.hash, { author: this.options.signer.id, time: decoded.time })
+        for (const hash of known) this.rejectedBy.set(hash, this.options.signer.id)
+        void this.enqueue(async () => {
+            const signature = await this.options.signer.sign(unhex(decoded.hash))
+            this.signatures.set(decoded.hash, signature)
+            this.broadcast({ t: 'changes', changes: [{ bytes, signature }] }, null)
+            this.options.onChange?.({ bytes, signature }, 'local')
+        })
+        this.changed()
+        return true
+    }
+
+    /** A change applied here names rejected suggestions: they are dropped,
+     *  and the suggester's own, if they are hers, leave her note. */
+    private heardRejection(decoded: A.DecodedChange, author: string | null): void {
+        const named = /\breject:(\S+)/.exec(decoded.message ?? '')?.[1]
+        if (!named) return
+        for (const hash of named.split(',')) {
+            if (!/^[0-9a-f]{64}$/.test(hash)) continue
+            this.rejectedBy.set(hash, author)
+            const held = this.held.get(hash)
+            if (held && !held.dropped) {
+                held.dropped = true
+                this.options.onDropped?.(hash)
+            }
+        }
+        this.rejectionDue = true
+        // Heard now, not read back from the sidecar on re-entry: worth a notice.
+        this.rejectionNoticed ||= this.ready
+    }
+    private rejectionDue = false
+    private rejectionNoticed = false
+
+    /** Whether a change was rejected (and by whom), for a host. */
+    rejectedFor(hash: string): string | null | undefined {
+        return this.rejectedBy.get(hash)
+    }
+
+    /** What left this note because it was rejected, newest last. */
+    rejections(): RejectionNotice[] {
+        return [...this.notices]
+    }
+
+    /** A notice put away (its ×, or its time up). */
+    dismissRejection(notice: RejectionNotice): void {
+        const at = this.notices.indexOf(notice)
+        if (at >= 0) this.notices.splice(at, 1)
+        this.changed()
+    }
+
+    /**
+     * The suggester's side: her changes that were rejected (and hers built
+     * on them) out of her document. Not one a change by someone else
+     * depends on (accepted: in the document for good). The document is made
+     * again from the rest, with a new actor (Automerge numbers an actor's
+     * changes without gaps), and the note read again from it.
+     */
+    private dropRejected(): void {
+        this.rejectionDue = false
+        const noticed = this.rejectionNoticed
+        this.rejectionNoticed = false
+        const me = this.options.signer.id
+        const all = A.getAllChanges(this.doc).map((bytes) => ({ bytes, decoded: A.decodeChange(bytes) }))
+        const others = all.filter(({ decoded }) => this.changesByHash.get(decoded.hash)?.author !== me).map(({ decoded }) => decoded.hash)
+        const accepted = this.ancestorsOf(others)
+        const out = new Set(all.filter(({ decoded }) => this.rejectedBy.has(decoded.hash) && this.changesByHash.get(decoded.hash)?.author === me && !accepted.has(decoded.hash)).map(({ decoded }) => decoded.hash))
+        if (out.size === 0) return
+        // And hers made on them.
+        for (let grew = true; grew; ) {
+            grew = false
+            for (const { decoded } of all) {
+                if (out.has(decoded.hash) || this.changesByHash.get(decoded.hash)?.author !== me) continue
+                if (decoded.deps.some((dep) => out.has(dep))) {
+                    out.add(decoded.hash)
+                    grew = true
+                }
+            }
+        }
+        if (this.ops.length > 0) this.flush()
+        // What leaves the note, for the notice: her runs of those changes.
+        const removed = this.view && this.ready ? this.authorsBetween(0, this.view.state.doc.content.size).filter((run) => out.has(run.hash)) : []
+        const by = [...out].map((hash) => this.rejectedBy.get(hash)).find((who) => who !== undefined) ?? null
+        let doc = A.init<any>({ author: me } as any)
+        ;[doc] = A.applyChanges(doc, all.filter(({ decoded }) => !out.has(decoded.hash)).map(({ bytes }) => bytes))
+        this.doc = doc
+        this.actors.set(A.getActorId(doc), me)
+        for (const hash of out) this.changesByHash.delete(hash)
+        this.replayAuthorship()
+        if (this.view && this.ready) {
+            const text = removed.map((run) => this.view!.state.doc.textBetween(run.from, run.to, '\n')).join('')
+            const from = removed.length ? removed[0].from : 0
+            this.reload()
+            if (text && noticed) {
+                this.notices.push({ hashes: [...out], from: Math.min(from, this.view.state.doc.content.size), text, by, time: Date.now() })
+            }
+        }
+        this.changed()
+    }
+
     /** Drop a suggestion here: kept (a later acceptance elsewhere still
-     *  brings it in), no longer offered as pending. */
+     *  brings it in), no longer offered as pending. `rejectSuggestions`
+     *  tells the others too. */
     rejectSuggestion(hash: string): boolean {
         const suggestion = this.held.get(hash)
         if (!suggestion) return false
@@ -888,7 +1192,15 @@ export class LiveSession {
 
     /** A verified change into the document, and into the editor. False
      *  (and refused) when Automerge will not take it. */
-    private apply(change: SignedChange, decoded: A.DecodedChange): boolean {
+    /**
+     * `admitted`: the verifier judged the change a contributor's (applied on
+     * its own merit). Only such a change's `reject:` is honoured: a held
+     * suggestion brought in by an acceptance (`applyHeld`) is a commenter's,
+     * and its words reject nothing, though a contributor accepted what it
+     * carries (a commenter could otherwise reject another's suggestion by
+     * having one of her own accepted).
+     */
+    private apply(change: SignedChange, decoded: A.DecodedChange, admitted = false): boolean {
         const hash = decoded.hash
         // What was typed meanwhile becomes a change first: the patches below
         // are relative to a text that holds it.
@@ -906,6 +1218,7 @@ export class LiveSession {
         this.signatures.set(hash, change.signature!)
         this.options.onChange?.(change, 'remote')
         this.changesByHash.set(hash, { author: this.actors.get(decoded.actor) ?? decoded.author ?? null, time: decoded.time })
+        if (admitted) this.heardRejection(decoded, this.changesByHash.get(hash)!.author)
         const patches = A.diff(after, A.getHeads(before), A.getHeads(after))
         this.attribute(patches, hash)
         const applied = performance.now()
@@ -944,7 +1257,11 @@ export class LiveSession {
         const old = doc.slice(region.from, region.to).content
         const fresh = next ? next.content : Fragment.empty
         const start = old.findDiffStart(fresh)
-        if (start == null) return
+        if (start == null) {
+            // Nothing to show (the change's text was already the note's).
+            this.mirrored(this.baseline!)
+            return
+        }
         let { a: endA, b: endB } = old.findDiffEnd(fresh)!
         const overlap = start - Math.min(endA, endB)
         if (overlap > 0) {
@@ -956,6 +1273,7 @@ export class LiveSession {
         const tr = view.state.tr.replace(region.from + start, region.from + endA, next ? next.slice(start, endB) : Slice.empty)
         tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
         this.baseline = tr.doc
+        this.mirrored(tr.doc)
         const t1 = performance.now()
         view.dispatch(tr)
         this.timings.dispatch = performance.now() - t1

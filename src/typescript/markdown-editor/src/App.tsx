@@ -5,15 +5,15 @@ import { memoryNetwork, type Transport } from '@joinezco/storage';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
 import { shareOf } from './lib/editor/live/share';
-import { IROH_NOT_BUILT, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
 import { enableComments } from './lib/editor/extensions/comments-feature';
 
-// The comments work is off until it ships (comments-feature.ts): the demo
-// shows it with `?comments` in its URL (`pnpm shot … --url 'http://127.0.0.1:5173/?comments'`).
-if (new URLSearchParams(window.location.search).has('comments')) enableComments();
+// The comments work is off for every editor until it ships
+// (comments-feature.ts); the demo shows it unless `?nocomments` is in its URL.
+if (demoComments(window.location.search)) enableComments();
 
 // ==============================================================================
 // Sharing, when the URL asks for it (demo/sharing.ts)

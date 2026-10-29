@@ -98,7 +98,9 @@ Every setting is reachable three ways, all of them the same files:
 
 The palette's keys and two others are settings (`keys.*`): `keys.palette`
 (`Mod-p`), `keys.commands` (`Mod-Shift-p`, the palette's command mode),
-`keys.blockMenu` (`Mod-/`) and `keys.comment` (`Mod-Alt-m`). A value is a
+`keys.blockMenu` (`Mod-/`), `keys.comment` (`Mod-Alt-m`) and `keys.save`
+(`Mod-s`: the note written now; taken on the editor's root, so in a code
+block too, where the browser's Save Page would otherwise run). A value is a
 ProseMirror key name: modifiers `Mod` (⌘ on a Mac, Ctrl elsewhere),
 `Alt`, `Shift`, `Ctrl`, `Meta`, each followed by `-`, then the key (a
 character or a key's name, `F1`); empty for none. The schema checks the
@@ -125,6 +127,25 @@ by the extensions' order, not by intent: `Mod-b` for the palette takes it
 from bold, `Mod-/` for the commands loses it to the block menu. Nothing
 checks a choice against the editor's other keys or the browser's: those
 conflicts are the reader's to avoid.
+
+## Files (`files`)
+
+- `files.autosave` (on): write the note as you type. Read as the reader's
+  choice over the host's `fs.autoSave` (`chosen('files.autosave') ??
+  autoSave`): the host's option is the default. Off, ⌘S or the save
+  indicator's *Save now* writes it. The save indicator's menu flips it.
+
+## Live editing (`live`)
+
+Offered only where the host gave `share` or `live`:
+
+- `live.auto` (on): a share link made from *Share this note…* and one
+  opened from *Open share link…* start live mode at once, whatever the
+  grant (a reader's live note is read-only and shows the others' edits).
+  Off, *Edit live* starts it. A host calling `share.make`/`share.open`
+  itself decides for itself (`liveOf(editor).start()`).
+- `live.showAuthors` (off): tint each writer's text.
+- `live.presence` (on): the others' carets, with their names.
 
 ## The rule for new work
 

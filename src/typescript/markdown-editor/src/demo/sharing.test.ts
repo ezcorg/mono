@@ -10,7 +10,7 @@ import { initLive } from '../lib/editor/live/sync-plugin'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../test/utils'
 import { after } from '../test/fixtures/live-edits'
 import { sharingNote } from '../example'
-import { demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './sharing'
+import { demoComments, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './sharing'
 
 /**
  * The demo page's sharing (`App.tsx` with `?peer`), its wiring mounted as
@@ -90,6 +90,11 @@ describe('The demo page’s sharing', () => {
     it('is asked for by the URL, and keeps each side’s device across reloads', () => {
         expect(sharingMode('')).toBeNull()
         expect(sharingMode('?comments')).toBeNull()
+        // The comments work: on in the demo, off by `?nocomments`.
+        expect(demoComments('')).toBe(true)
+        expect(demoComments('?peer')).toBe(true)
+        expect(demoComments('?nocomments')).toBe(false)
+        expect(demoComments('?peer&nocomments')).toBe(false)
         expect(sharingMode('?peer')).toEqual({ peer: true, iroh: false })
         expect(sharingMode('?iroh&peer')).toEqual({ peer: true, iroh: true })
         const first = keptDevice(localStorage, 'test-demo-device')
@@ -109,7 +114,8 @@ describe('The demo page’s sharing', () => {
         const link = (document.querySelector('.ezco-mde-share-link') as HTMLInputElement).value
         expect(parseShareLink(link)).toMatchObject({ rights: 'edit', peers: [`memory:${device.id}`], open: 'sharing.md' })
         await userEvent.keyboard('{Escape}')
-        expect(statusText(left)).toBe('waiting for a peer')
+        // Live at once (`live.auto`, on by default).
+        await waitFor(() => /^waiting for a peer · live/.test(statusText(left) ?? ''), 2000)
 
         // Right: "Open share link…", the link, Enter: the note arrives.
         await palette(right, rightContainer, 'Open share')
@@ -121,16 +127,15 @@ describe('The demo page’s sharing', () => {
         await waitFor(() => /^synced with 1 peer/.test(statusText(left) ?? ''), 4000)
         await waitFor(() => /^synced with 1 peer/.test(statusText(right) ?? ''), 4000)
 
-        // Both: "Edit live"; each writes in the other's sight.
-        await palette(left, leftContainer, 'Edit live')
-        await palette(right, rightContainer, 'Edit live')
+        // Both live already, the link made and opened; each writes in the
+        // other's sight.
         await waitFor(() => !!liveOf(left)?.session?.ready && !!liveOf(right)?.session?.ready, 6000)
         left.view.dispatch(left.state.tr.insertText(' From the left.', after(left, 'copy it.')))
         right.view.dispatch(right.state.tr.insertText(' From the peer.', after(right, 'paste, Enter.')))
         await settled([left, right], () => getMarkdownContent(left).includes('From the peer.') && getMarkdownContent(right).includes('From the left.'))
         expect(getMarkdownContent(left)).toBe(getMarkdownContent(right))
         // Verified to the same heads (two, after concurrent edits).
-        const verified = /^synced with 1 peer · .* · live · verified to [0-9a-f]{8}(, [0-9a-f]{8})*$/
+        const verified = /^synced with 1 peer · .* · live · verified$/
         await waitFor(() => verified.test(statusText(left) ?? '') && statusText(left) === statusText(right), 4000).catch(() => {
             throw new Error(`status: ${statusText(left)} | ${statusText(right)}`)
         })

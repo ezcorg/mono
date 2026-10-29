@@ -12,7 +12,7 @@
  * `comments.author` still names the vault's identity and whose settings
  * are read. The tests turn the work on (`enableComments`, in
  * `src/test/utils/setup.ts`) so it keeps passing until it ships; the demo
- * does with `?comments` in its URL.
+ * does unless `?nocomments` is in its URL (`demoComments`, src/demo).
  */
 let enabled = false
 

@@ -184,8 +184,10 @@ describe('Edits in a live session', () => {
             expect(markdown(editor), edit).toBe(markdown(control))
             expect(markdown(editor, session.read()!), edit).toBe(markdown(control))
         }
-        // One change for the note, then one per pause.
-        expect(session.save().length).toBe(1 + EDITS.length)
+        // One change for the note, then at least one per pause (an edit that
+        // ends a word, or a large one, is a change of its own: the flush rule).
+        expect(session.save().length).toBeGreaterThanOrEqual(1 + EDITS.length)
+        expect(session.save().length).toBeLessThanOrEqual(1 + 2 * EDITS.length)
     })
 })
 
@@ -683,5 +685,53 @@ describe('A keystroke in a live session', () => {
         // The peer shows what the CRDT holds (the kitchen sink's inline
         // math and bold wikilinks are the adapter's known losses).
         expect(markdown(b.editor)).toBe(markdown(a.editor, a.session.read()!))
+    })
+})
+
+describe('The flush rule', () => {
+    it('makes a change when a word ends, after maxWait, and at maxOps, besides the pause', async () => {
+        const { editor, session } = await open('One paragraph.\n\nAnother.', { signer: alice, pause: 60_000, maxWait: 400, boundaryGap: 0, maxOps: 64 })
+        const changes = () => session.save().length
+        const type = (ch: string) => editor.view.dispatch(editor.state.tr.insertText(ch, after(editor, 'One paragraph.') + typed.length))
+        let typed = ''
+        // Letters: no change yet (the pause is a minute away).
+        for (const ch of 'word') {
+            type(ch)
+            typed += ch
+        }
+        expect(changes()).toBe(1)
+        // A space ends the word: a change at once.
+        type(' ')
+        typed += ' '
+        expect(changes()).toBe(2)
+        // A run with no boundary: a change after maxWait.
+        type('x')
+        typed += 'x'
+        expect(changes()).toBe(2)
+        await waitFor(() => changes() === 3, 2000, 20)
+        // A paste of 64 characters or more: at once.
+        editor.view.dispatch(editor.state.tr.insertText('y'.repeat(80), after(editor, 'Another.')))
+        expect(changes()).toBe(4)
+    })
+})
+
+describe('A cursor', () => {
+    it('is placed in the note as it is, typing here not yet a change (6c)', async () => {
+        const { editor, session } = await open('One paragraph.\n\nAnother one.', { signer: alice, pause: 60_000, maxWait: 60_000, boundaryGap: 60_000 })
+        const at = after(editor, 'Another')
+        const cursor = session.cursorAt(at)!
+        expect(session.positionOf(cursor)).toBe(at)
+        // Typed before it, and after it, not yet a change.
+        editor.view.dispatch(editor.state.tr.insertText('XYZ', after(editor, 'One')))
+        expect(session.save().length).toBe(1)
+        expect(session.positionOf(cursor)).toBe(after(editor, 'Another'))
+        editor.view.dispatch(editor.state.tr.insertText('!', after(editor, 'Another one.')))
+        expect(session.positionOf(cursor)).toBe(after(editor, 'Another'))
+        // Typed right where it stands: it stays before what was typed.
+        const here = after(editor, 'Another')
+        editor.view.dispatch(editor.state.tr.insertText('QQ', here))
+        expect(session.positionOf(cursor)).toBe(here)
+        await session.flush()
+        expect(session.positionOf(cursor)).toBe(here)
     })
 })

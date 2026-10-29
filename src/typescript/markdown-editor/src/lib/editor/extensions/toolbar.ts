@@ -15,12 +15,14 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { ToolbarCore, type ToolbarHost, type HostCommand } from '@joinezco/codeblock'
 import type { FileOperations, FileSearch, VfsInterface } from '@joinezco/storage'
 import type { SlashCommand } from './slash-commands'
+import { setToolbarPanel } from '../ui/chrome-end'
 import { revealFragment } from './fragment'
 import { persistenceOf } from './filesystem'
 import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY } from '../settings'
 import type { Scope } from '@joinezco/config'
 import { parseShareLink } from '@joinezco/vault'
 import { shareOf } from '../live/share'
+import { liveByDefault } from '../live/live'
 import { keyFor, keyLabel, keysPlugin } from '../keys'
 
 /** Where the toolbar DOM should be placed. */
@@ -72,13 +74,16 @@ export interface ToolbarOptions {
 
 /** The editor commands matching `query`: all of them after a `>` (the
  *  toolbar's command mode asks so), else those whose title or description
- *  contains the query. Listed by their titles: the command mode's glyph
- *  says they are commands, not a `> ` before each. */
-function matchCommands(commands: SlashCommand[], query: string, run: (command: SlashCommand) => void): HostCommand[] {
+ *  contains the query; of those, the ones offered in the editor's state now
+ *  (`when`), asked at every query, so the list is the state's each time the
+ *  palette opens. Listed by their titles: the command mode's glyph says
+ *  they are commands, not a `> ` before each. */
+function matchCommands(commands: SlashCommand[], query: string, editor: unknown, run: (command: SlashCommand) => void): HostCommand[] {
     const explicit = query.startsWith('>')
     const q = (explicit ? query.slice(1) : query).trim().toLowerCase()
     if (!explicit && q.length < 2) return []
     return commands
+        .filter((c) => c.when?.(editor) ?? true)
         .filter((c) => !q || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
         .map((c) => ({ id: c.title, keywords: [c.description], run: () => run(c) }))
 }
@@ -286,6 +291,8 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 if (editor.isDestroyed) return
                                 if (document.activeElement === core.input) editorView.focus()
                                 core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
+                                // As from the dialogs: live at once (`live.auto`).
+                                liveByDefault(editor)
                             },
                             (error: unknown) => {
                                 console.warn('[Toolbar] The share link could not be opened:', error)
@@ -333,7 +340,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         commands: commands?.length || shareOf(editor)
                             ? (query: string) => [
                                 ...shareLinkCommand(editor, query, joinShare),
-                                ...matchCommands(commands ?? [], query, (command) => {
+                                ...matchCommands(commands ?? [], query, editor, (command) => {
                                     const at = editor.state.selection.from
                                     command.command({ editor, range: { from: at, to: at } })
                                 }),
@@ -377,6 +384,9 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     } satisfies ToolbarHost
                     const core = new ToolbarCore(host)
                     toolbarInputs.set(editor, core.input)
+                    // Its right end holds the chrome's small indicators (the
+                    // live status, the save state: ui/chrome-end.ts).
+                    setToolbarPanel(editor, core.dom)
                     // Show the open file however it was opened (a link, the file
                     // tree, the backlinks), not only from the toolbar itself.
                     const unsubscribe: () => void = persistenceOf(editor)?.subscribe((event) => {
@@ -465,6 +475,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             unsubscribe()
                             unsubscribeKeys()
                             toolbarInputs.delete(editor)
+                            setToolbarPanel(editor, null)
                             cleanups.forEach((c) => c())
                             core.destroy()
                             core.dom.remove()

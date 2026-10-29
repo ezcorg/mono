@@ -51,6 +51,12 @@ export interface LiveHostOptions {
     verify?: Verify
     /** The pause after which typing becomes a change (750 ms). */
     pause?: number
+    /** Typing without a pause becomes a change after this long at most
+     *  (2000 ms); a word ended does sooner (see `LiveSession`'s `update`). */
+    maxWait?: number
+    /** So many edits waiting, or a paste of so many characters, make a
+     *  change at once (64). */
+    maxOps?: number
     /** Peers' carets (`live.presence`, on by default) unless false here. */
     presence?: boolean
     /** How often peers are looked for and told this replica is here (ms, 10 s). */
@@ -83,11 +89,26 @@ export interface LiveStorage {
     presenceAllowed(): boolean
     /** The others' carets drawn now (tests, a host's list of who is here). */
     carets(): { key: string; name: string }[]
+    /** The live peers connected now, by key, and when each was last heard
+     *  from (ms since the epoch; null when not yet). */
+    people(): { key: string; seen: number | null }[]
     subscribe(listener: () => void): () => void
 }
 
 export function liveOf(editor: Editor): LiveStorage | undefined {
     return (editor.storage as unknown as Record<string, unknown>).liveSession as LiveStorage | undefined
+}
+
+/**
+ * Live by default (`live.auto`, on): a link made or opened by a person (the
+ * share dialogs, a link pasted in the toolbar's field) starts live mode,
+ * whatever the grant (a reader's live note is read-only and sees the others'
+ * edits). Not `share.make`/`share.open` themselves: those are a host's
+ * calls, which say for themselves whether to go live.
+ */
+export function liveByDefault(editor: Editor): void {
+    if (settingsOf(editor)?.get('live.auto') === false) return
+    void liveOf(editor)?.start().catch((error) => console.warn('Edit live:', error))
 }
 
 const hexOf = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -335,6 +356,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             nameOf: (author: string) => shortKey(author),
             presenceAllowed: () => true,
             carets: () => [],
+            people: () => [],
             subscribe: (listener: () => void) => {
                 listeners.add(listener)
                 return () => listeners.delete(listener)
@@ -438,6 +460,12 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 nodeViews[name] = (...args: Parameters<typeof make>) => make(...args)
             }
             view.setProps({ nodeViews })
+        }
+
+        storage.people = () => {
+            const session = storage.session
+            if (!session) return []
+            return connections.map((connection) => ({ key: connection.remote, seen: session.heardAt(connection) }))
         }
 
         const share = () => shareOf(editor)?.state?.share ?? null
@@ -567,7 +595,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const frontMatterId = () => /^id[ \t]*:[ \t]*['"]?([^'"\s]+)/m.exec(editor.state.doc.firstChild?.type.name === 'frontMatter' ? editor.state.doc.firstChild.textContent : '')?.[1]
             let docId = frontMatterId()
             const assignId = (editor.extensionManager.extensions.find((e) => e.name === 'frontMatter')?.options as { assignId?: () => string } | undefined)?.assignId
-            if (!docId && assignId && editor.schema.nodes.frontMatter) {
+            // Not where this replica may not write the note (a reader's, a
+            // commenter's): the note is taken as it came.
+            if (!docId && assignId && editor.schema.nodes.frontMatter && shareOf(editor)?.mayWrite() !== false) {
                 ensureId(editor, editor.schema.nodes.frontMatter, assignId)
                 await persistence?.save()
                 docId = frontMatterId()
@@ -586,6 +616,8 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 signer,
                 id: docId,
                 pause: host.pause,
+                maxWait: host.maxWait,
+                maxOps: host.maxOps,
                 heartbeat: host.heartbeat,
                 // Started from the sidecar when there is one; joined from a peer
                 // when someone else's share has the note live; made from the
@@ -617,7 +649,10 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     storage.notify()
                     redrawSoon()
                     ;(storage as { presence?: Presence }).presence?.prune()
-                    ;(storage as { presence?: Presence }).presence?.send()
+                    // At once: a change made here is on its way, and the
+                    // others' copy of this caret should follow it, not lag
+                    // a throttle behind.
+                    ;(storage as { presence?: Presence }).presence?.send(true)
                 },
                 onEphemeral: (body, from) => {
                     ;(storage as { presence?: Presence }).presence?.receive(body, from)

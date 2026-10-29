@@ -1,20 +1,32 @@
 import { Extension, type Editor } from '@tiptap/core'
+import { covers, type Role } from '@joinezco/vault'
+import { settingsOf } from '../settings'
+import { ContextMenu, isItem, type ContextMenuEntry } from '../ui/context-menu'
+import { menuPopover, type Popover } from '../ui/popover'
+import { placeAtChromeEnd } from '../ui/chrome-end'
 import { shareOf, viewOf } from './share'
-import { liveOf, shortKey } from './live'
+import { hueOf, liveOf, shortKey } from './live'
+import { suggestionGroups } from './workspace'
 
 // ==============================================================================
-// The sync status line: one quiet line at the note's foot
+// Who is here, and how the note is synced: a small part of the toolbar
 // ==============================================================================
 //
-// Shown while a share is open in the editor (or always, when the host asks
-// with `share.status`): nothing shows otherwise. It says who the note is
-// synced with and when, or that it waits for a peer; in live mode, the
-// heads the note is verified to, or that provenance is broken (a change by a
-// key without a grant was refused). In the chrome's face at 13px, muted, so
-// it reads as the editor's and not the note's.
+// At the toolbar's right end (ui/chrome-end.ts; without a toolbar, quiet in
+// the note's top right corner), shown only while a share is open or the note
+// is live (or always, when the host asks with `share.status`): up to three
+// of the others as 20px circles with their initials in their writer's hue
+// (their name and role in the `title`), "+N" past three, and a dot for the
+// state (synced, syncing, waiting for a peer, a provenance problem). A press
+// or Enter opens the detail in the context menu's surface: who, with their
+// role and when they were last heard from; what is shared and what this
+// holder may do; the sync state in words (the line that used to stand at
+// the note's foot); the provenance warning; and "Edit live" or "Stop
+// editing live", "Show who wrote what". No change hash anywhere: there is
+// no history to look one up in.
 
 /** How long ago, quietly: no second-by-second count. */
-function ago(ms: number): string {
+export function ago(ms: number): string {
     const minutes = Math.floor(ms / 60_000)
     if (minutes < 1) return 'just now'
     if (minutes < 2) return 'a minute ago'
@@ -23,8 +35,9 @@ function ago(ms: number): string {
     return hours < 2 ? 'an hour ago' : `${hours} h ago`
 }
 
-/** The status line's words for an editor's state now. */
-export function statusText(editor: Editor, now = Date.now()): string | null {
+/** The sync state in words: with whom and when, and the live state; null
+ *  when nothing is shared or live (and the host does not ask for it). */
+export function syncText(editor: Editor, now = Date.now()): string | null {
     const share = shareOf(editor)
     const live = liveOf(editor)
     const state = share?.state
@@ -41,23 +54,170 @@ export function statusText(editor: Editor, now = Date.now()): string | null {
     } else if (share?.options) {
         parts.push('not shared')
     }
+    // Opened to read or comment, not live: nothing typed here is written.
+    if (state && share!.mayWrite() === false && !live?.live) parts.push(covers(state.share.role, 'comment') ? 'comment only' : 'read only')
     if (live?.live && live.session) {
         const session = live.session
         const waiting = session.waiting()
-        const pending = session.suggestions().filter((s) => !s.dropped).length
-        if (live.provenance) {
-            const who = shortKey(live.provenance.author)
-            parts.push(live.provenance.why === 'read' ? `a change by ${who} who may not edit was refused` : live.provenance.why === 'grant' ? `provenance broken: a change by ${who} under another’s grant` : `provenance broken: a change by ${who} without a grant`)
-        } else if (waiting > 0) {
-            parts.push(`live · ${waiting} change${waiting === 1 ? '' : 's'} waiting`)
-        } else if (pending > 0) {
-            parts.push(`live · ${pending} suggestion${pending === 1 ? '' : 's'} pending`)
-        } else {
-            parts.push(`live · verified to ${session.heads().map((head) => head.slice(0, 8)).join(', ')}`)
-        }
+        // Suggestions as shown: a stretch of one suggester's work is one.
+        const pending = viewOf(editor) ? suggestionGroups(session, editor.state.doc).length : 0
+        if (waiting > 0) parts.push(`live · ${waiting} change${waiting === 1 ? '' : 's'} waiting`)
+        else if (pending > 0) parts.push(`live · ${pending} suggestion${pending === 1 ? '' : 's'} pending`)
+        else if (!live.provenance) parts.push('live · verified')
+        else parts.push('live')
         if (live.readOnly()) parts.push('read only')
     }
     return parts.join(' · ')
+}
+
+/** The provenance warning, when a change was refused. */
+export function provenanceText(editor: Editor): string | null {
+    const provenance = liveOf(editor)?.provenance
+    if (!liveOf(editor)?.live || !provenance) return null
+    const who = shortKey(provenance.author)
+    return provenance.why === 'read' ? `a change by ${who} who may not edit was refused` : provenance.why === 'grant' ? `provenance broken: a change by ${who} under another’s grant` : `provenance broken: a change by ${who} without a grant`
+}
+
+/** Everything in words (the component's `title`, a host's status line). */
+export function statusText(editor: Editor, now = Date.now()): string | null {
+    const sync = syncText(editor, now)
+    if (sync === null) return null
+    const provenance = provenanceText(editor)
+    return provenance ? `${sync} · ${provenance}` : sync
+}
+
+/** The state the dot shows. */
+export type LiveState = 'synced' | 'syncing' | 'waiting' | 'problem' | 'idle'
+
+export function liveState(editor: Editor): LiveState | null {
+    if (syncText(editor) === null) return null
+    if (provenanceText(editor)) return 'problem'
+    const share = shareOf(editor)
+    const live = liveOf(editor)
+    // Shown by the host's wish (`share.status`) with nothing shared: neutral.
+    if (!share?.state && !live?.live) return 'idle'
+    const peers = Math.max(share?.peers() ?? 0, live?.session?.livePeers().length ?? 0)
+    if (share?.state && peers === 0) return 'waiting'
+    if (live?.live && live.session && (!live.session.ready || live.session.waiting() > 0)) return 'syncing'
+    if (share?.state && !share.state.lastSync && !live?.live) return 'syncing'
+    return 'synced'
+}
+
+/** One of the others: their key, name, role and hue, and when last heard. */
+export interface Peer {
+    key: string
+    name: string
+    role: Role | null
+    seen: number | null
+    hue: number
+}
+
+/** The others this note is shared with now (the live peers and the
+ *  replicas syncing the share), most recently heard first. */
+export function peersOf(editor: Editor): Peer[] {
+    const share = shareOf(editor)
+    const live = liveOf(editor)
+    const s = share?.state?.share
+    const me = s?.device.id ?? shareOf(editor)?.options?.device.id
+    const seen = new Map<string, number | null>()
+    for (const person of live?.people() ?? []) seen.set(person.key, Math.max(seen.get(person.key) ?? 0, person.seen ?? 0) || null)
+    for (const session of share?.state?.replication?.sessions ?? []) {
+        if (!session.remote) continue
+        seen.set(session.remote, Math.max(seen.get(session.remote) ?? 0, share?.state?.lastSync ?? 0) || null)
+    }
+    if (me) seen.delete(me)
+    return [...seen]
+        .map(([key, at]) => ({ key, name: live?.nameOf(key) ?? shortKey(key), role: s?.auth.roleOf(key) ?? null, seen: at, hue: hueOf(key) }))
+        .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0) || a.key.localeCompare(b.key))
+}
+
+/** A name's initials: the first letters of two words, else its first two. */
+export function initials(name: string): string {
+    const words = name.trim().split(/\s+/).filter(Boolean)
+    return words.length > 1 ? (words[0][0] + words[1][0]).toUpperCase() : name.slice(0, 2)
+}
+
+const ROLE: Record<Role, string> = { admin: 'owner', contribute: 'can edit', comment: 'can comment', read: 'can read' }
+const YOU: Record<Role, string> = { admin: 'yours', contribute: 'you can edit', comment: 'you can comment', read: 'you can read' }
+const SCOPE: Record<string, string> = { note: 'This note', linked: 'This note and the notes it links to', all: 'The whole vault' }
+
+/** At most this many of the others drawn; the rest a "+N". */
+const SHOWN = 3
+
+function avatar(peer: Peer): HTMLElement {
+    const dot = document.createElement('span')
+    dot.className = 'ezco-mde-live-avatar'
+    dot.dataset.authorHue = String(peer.hue)
+    dot.dataset.author = peer.key
+    dot.textContent = initials(peer.name)
+    dot.title = peer.role ? `${peer.name} · ${ROLE[peer.role]}` : peer.name
+    return dot
+}
+
+/** The detail: who, what is shared, the state in words, then the actions. */
+function openPane(editor: Editor, anchor: HTMLElement, onClose: (chosen: boolean) => void): Popover {
+    const live = liveOf(editor)
+    const share = shareOf(editor)?.state?.share
+    const info = document.createElement('div')
+    info.className = 'ezco-mde-live-pane-info'
+    if (share) {
+        const head = document.createElement('div')
+        head.className = 'ezco-mde-live-pane-head'
+        head.textContent = `${SCOPE[share.metadata.scope] ?? share.metadata.scope} · ${YOU[share.role ?? 'read']}`
+        info.append(head)
+    }
+    const peers = peersOf(editor)
+    for (const peer of peers) {
+        const row = document.createElement('div')
+        row.className = 'ezco-mde-live-person'
+        const name = document.createElement('span')
+        name.className = 'ezco-mde-live-person-name'
+        name.textContent = peer.name
+        const detail = document.createElement('span')
+        detail.className = 'ezco-mde-live-person-detail'
+        detail.textContent = [peer.role ? ROLE[peer.role] : null, peer.seen ? ago(Date.now() - peer.seen) : null].filter(Boolean).join(' · ')
+        row.append(avatar(peer), name, detail)
+        info.append(row)
+    }
+    const sync = document.createElement('div')
+    sync.className = 'ezco-mde-live-pane-sync'
+    sync.textContent = syncText(editor) ?? ''
+    info.append(sync)
+    const provenance = provenanceText(editor)
+    if (provenance) {
+        const warning = document.createElement('div')
+        warning.className = 'ezco-mde-live-pane-warning'
+        warning.setAttribute('role', 'alert')
+        warning.textContent = provenance
+        info.append(warning)
+    }
+    const settings = settingsOf(editor)
+    const items: ContextMenuEntry[] = []
+    if (live) {
+        items.push(
+            live.live
+                ? { label: 'Stop editing live', onSelect: () => void live.stop() }
+                : { label: 'Edit live', onSelect: () => void live.start().catch((error) => console.warn('Edit live:', error)) },
+        )
+        if (settings) items.push({ label: 'Show who wrote what', checked: !!settings.get('live.showAuthors'), onSelect: () => void settings.set('live.showAuthors', !settings.get('live.showAuthors')) })
+    }
+    let popup: Popover | null = null
+    let chosen = false
+    const close = () => popup?.hide()
+    const menu = new ContextMenu({
+        className: 'ezco-mde-live-pane',
+        items: items.map((item) => (isItem(item) ? { ...item, onSelect: () => { chosen = true; close(); item.onSelect() } } : item)),
+        onClose: close,
+    })
+    menu.dom.prepend(info)
+    if (items.length) {
+        const line = document.createElement('div')
+        line.className = 'ezco-mde-context-menu-separator'
+        line.setAttribute('role', 'separator')
+        info.after(line)
+    }
+    popup = menuPopover(anchor, menu, { placement: 'bottom-end', flip: ['top-end', 'bottom-start', 'top-start'], onHide: () => onClose(chosen) })
+    return popup
 }
 
 export const SyncStatus = Extension.create({
@@ -65,24 +225,75 @@ export const SyncStatus = Extension.create({
 
     onCreate() {
         const editor = this.editor
-        const line = document.createElement('div')
-        line.className = 'ezco-mde-sync-status'
-        line.setAttribute('role', 'status')
-        line.setAttribute('aria-live', 'polite')
+        // One button: the others' circles, "+N", the state's dot.
+        const dom = document.createElement('button')
+        dom.type = 'button'
+        dom.className = 'ezco-mde-live-status'
+        dom.setAttribute('aria-haspopup', 'menu')
+        dom.setAttribute('aria-expanded', 'false')
+        dom.hidden = true
+        let pane: Popover | null = null
+        // Pressed: the detail (a press while it is open closes it).
+        dom.addEventListener('mousedown', (event) => event.preventDefault())
+        dom.addEventListener('click', () => {
+            if (pane) {
+                pane.hide()
+                return
+            }
+            dom.setAttribute('aria-expanded', 'true')
+            // Put away, the focus goes back to the button; an action chosen,
+            // to the note.
+            pane = openPane(editor, dom, (chosen) => {
+                pane = null
+                dom.setAttribute('aria-expanded', 'false')
+                if (editor.isDestroyed) return
+                if (chosen) editor.commands.focus()
+                else if (dom.isConnected) dom.focus()
+            })
+        })
+        let drawn = ''
         const draw = () => {
-            const view = viewOf(editor)
-            if (!view) return
-            const text = statusText(editor)
-            line.hidden = text === null
-            if (text !== null && line.textContent !== text) line.textContent = text
-            // At the note's foot, in the note's column (the body's host).
-            const host = view.dom.parentElement
-            if (host && line.parentElement !== host) host.append(line)
+            if (!viewOf(editor)) return
+            placeAtChromeEnd(editor, dom, 0)
+            const state = liveState(editor)
+            dom.hidden = state === null
+            if (state === null) return
+            const peers = peersOf(editor)
+            const text = statusText(editor) ?? ''
+            const key = JSON.stringify([state, text, peers.map((p) => [p.key, p.name, p.role])])
+            if (key === drawn) return
+            drawn = key
+            dom.dataset.state = state
+            dom.title = text
+            dom.setAttribute('aria-label', `Shared: ${text}`)
+            const parts: HTMLElement[] = peers.slice(0, SHOWN).map(avatar)
+            if (peers.length > SHOWN) {
+                const more = document.createElement('span')
+                more.className = 'ezco-mde-live-more'
+                more.textContent = `+${peers.length - SHOWN}`
+                more.title = peers.slice(SHOWN).map((p) => p.name).join(', ')
+                parts.push(more)
+            }
+            const dot = document.createElement('span')
+            dot.className = 'ezco-mde-live-dot'
+            dot.dataset.state = state
+            parts.push(dot)
+            dom.replaceChildren(...parts)
         }
-        const unsubscribe = [shareOf(editor)?.subscribe(draw), liveOf(editor)?.subscribe(draw)]
+        // Drawn once a frame at most: a peer's change notifies several times.
+        let soon = 0
+        const drawSoon = () => {
+            if (!soon) soon = requestAnimationFrame(() => {
+                soon = 0
+                draw()
+            })
+        }
+        const unsubscribe = [shareOf(editor)?.subscribe(drawSoon), liveOf(editor)?.subscribe(drawSoon), settingsOf(editor)?.subscribe(drawSoon)]
         ;(this.storage as { stop?: () => void }).stop = () => {
             for (const off of unsubscribe) off?.()
-            line.remove()
+            cancelAnimationFrame(soon)
+            pane?.hide()
+            dom.remove()
         }
         requestAnimationFrame(draw)
     },

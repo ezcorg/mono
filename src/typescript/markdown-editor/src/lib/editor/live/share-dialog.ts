@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import type { Rights, ShareScope } from '@joinezco/vault'
 import { popover, type Popover } from '../ui/popover'
 import { shareOf } from './share'
+import { liveByDefault } from './live'
 
 // ==============================================================================
 // The share dialog: what to share, who may do what, Enter for the link
@@ -148,6 +149,7 @@ export function openShareDialog(editor: Editor): void {
                 open?.update()
                 field.focus()
                 field.select()
+                liveByDefault(editor)
             } catch (error) {
                 made = false
                 foot.textContent = `Not shared: ${String((error as Error)?.message ?? error)}`
@@ -180,6 +182,7 @@ export function openShareLinkDialog(editor: Editor): void {
             try {
                 await share.open(field.value.trim())
                 close(editor)
+                liveByDefault(editor)
             } catch (error) {
                 foot.textContent = `Not opened: ${String((error as Error)?.message ?? error)}`
             }

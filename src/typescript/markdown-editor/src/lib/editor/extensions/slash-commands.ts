@@ -9,6 +9,10 @@ export interface SlashCommand {
     description: string
     icon?: string
     command: ({ editor, range }: { editor: any; range: any }) => void
+    /** Offered only while this says so (asked each time the menu or the
+     *  palette lists its commands): one of a pair of commands by state,
+     *  "Edit live" or "Stop editing live". Always offered without it. */
+    when?: (editor: any) => boolean
 }
 
 export interface SlashCommandsOptions {
@@ -194,11 +198,12 @@ class SlashCommandsView {
     }
 
     getFilteredCommands(): SlashCommand[] {
+        const offered = this.commands.filter((command) => command.when?.(this.editor) ?? true)
         if (!this.query) {
-            return this.commands
+            return offered
         }
 
-        return this.commands.filter(command =>
+        return offered.filter(command =>
             command.title.toLowerCase().includes(this.query.toLowerCase()) ||
             command.description.toLowerCase().includes(this.query.toLowerCase())
         )

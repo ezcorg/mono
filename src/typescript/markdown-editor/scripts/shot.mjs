@@ -10,7 +10,9 @@
 // The snippet runs in the page as the body of an async function with
 // `editor` bound to `window.editor`; what it returns is printed as JSON. The
 // page is loaded fresh (the demo's kept window width and comments-panel
-// choice cleared) and shot once the note and its comments are in.
+// choice cleared) and shot once the note and its comments are in. The demo
+// shows the comments work by default; `--url 'http://127.0.0.1:5173/?nocomments'`
+// shoots it without.
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -40,7 +42,10 @@ try {
   await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('ezco-demo-window') || key.startsWith('ezco-mde-comments')) localStorage.removeItem(key) })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!window.editor && document.querySelector('.ezco-mde-body'))
-  await page.waitForFunction(() => window.editor.getText().length > 0 && (window.editor.storage.comments?.comments().length ?? 1) > 0, null, { timeout: 15000 }).catch(() => console.error('the note or its comments did not load in time'))
+  await page.waitForFunction(() => window.editor.getText().length > 0, null, { timeout: 15000 }).catch(() => console.error('the note did not load in time'))
+  // The demo shows comments unless `?nocomments`; a note may have none (the
+  // sharing note of `?peer`), so their wait is short and quiet.
+  await page.waitForFunction(() => (window.editor.storage.comments?.comments().length ?? 1) > 0, null, { timeout: 3000 }).catch(() => {})
   await page.waitForTimeout(500)
   if (flag('--dark')) await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); window.editor.commands.setCodeblockTheme({ dark: true }) })
   const snippet = opt('--eval', null)

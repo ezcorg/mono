@@ -2,7 +2,7 @@ import { afterEach } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { memoryNetwork, memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
 import { Vault, deviceKey, newNoteId, type DeviceKey } from '@joinezco/vault'
-import { createEditor, type MarkdownEditor } from '../../lib/editor'
+import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../../lib/editor'
 import { shareOf } from '../../lib/editor/live/share'
 import { liveOf } from '../../lib/editor/live/live'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../utils'
@@ -45,8 +45,9 @@ export function harnessFor(options: { width?: string } = {}) {
     })
 
     /** Someone with a vault (holding `files`), a device key, a transport on the
-     *  network, and an editor on `path` with sharing and live mode. */
-    async function person(name: string, files: Record<string, string> = {}, path = 'notes/plan.md'): Promise<Person> {
+     *  network, and an editor on `path` with sharing and live mode (and
+     *  `extra` options over the harness'). */
+    async function person(name: string, files: Record<string, string> = {}, path = 'notes/plan.md', extra: Partial<MarkdownEditorOptions> = {}): Promise<Person> {
         const device = deviceKey()
         const transport = network.transport(device.id)
         const vault = await Vault.open(memoryVfs(files), { versions: { signer: device.signer } })
@@ -65,6 +66,7 @@ export function harnessFor(options: { width?: string } = {}) {
             frontMatter: { assignId: () => newNoteId() },
             share: { vault, store, device, transport },
             live: { pause: 50, heartbeat: 400 },
+            ...extra,
         }) as MarkdownEditor
         const made = { name, device, transport, vault, stores, editor, container }
         people.push(made)

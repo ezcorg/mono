@@ -56,6 +56,7 @@ import { defaultSlashCommands } from './commands';
 import { ShareFeature, type ShareHostOptions } from './live/share';
 import { Live, shortKey, type LiveHostOptions } from './live/live';
 import { SyncStatus } from './live/status';
+import { SaveIndicator } from './extensions/save-indicator';
 import { AutomergeSchema } from './live/automerge-adapter';
 import { liveCommands } from './live/commands';
 
@@ -474,6 +475,9 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 return settings && settings.isSettingsFile(path) && !path.endsWith('/schema.json') ? settingsFileExtensions(path, settings.schema) : null;
             },
         }),
+        // Saved, unsaved, saving: a dot at the chrome's end, quiet until
+        // there is something to say (extensions/save-indicator.ts).
+        ...(services.fs ? [SaveIndicator] : []),
         // The reader's settings, over the editor's own (read where each
         // choice is made). First: what follows may read them as it is made.
         ...(options.settings !== false

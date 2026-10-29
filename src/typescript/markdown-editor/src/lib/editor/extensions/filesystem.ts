@@ -15,6 +15,8 @@ import { Compartment, EditorState, type Extension as CMExtension } from '@codemi
 import { EditorView } from '@codemirror/view'
 import { isDarkMode } from './codeblock'
 import { scrollContainerOf } from '../ui/layout'
+import { keyFor, matchesKey } from '../keys'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 
 // File extensions that open as prose (the normal Markdown editor). Everything
 // else opens in a standalone code editor (a @joinezco/codeblock instance that
@@ -131,6 +133,12 @@ export interface FileSystemStorage {
     refresh: () => Promise<void>
     /** Edits to the prose document not yet written. */
     dirty: boolean
+    /** Writes of the open file under way now (the save indicator's
+     *  "saving"). */
+    saving: number
+    /** Whether edits are written as they are made: the reader's choice
+     *  (`files.autosave`) where they made one, else the host's `autoSave`. */
+    autoSave: () => boolean
     /** The version the open note was loaded or last saved as, when loads
      *  and saves go through a version log. */
     version: string | null
@@ -234,6 +242,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             save: () => ready.then(() => methods.save()),
             refresh: () => ready.then(() => methods.refresh()),
             dirty: false,
+            saving: 0,
+            autoSave: () => !!this.options.autoSave,
             version: null,
             documentVersion: 0,
             loadFile: (path, options) => ready.then(() => methods.loadFile(path, options)),
@@ -253,12 +263,47 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         }
     },
 
+    addProseMirrorPlugins() {
+        // The save key (`keys.save`, ⌘S): the note written now (with autosave
+        // off, the way to save; on, a pending save sooner). Taken on the
+        // editor's root in the capture phase, not in ProseMirror's keydown:
+        // in a code block (or a code file's view) the key goes to
+        // CodeMirror, which ProseMirror never hears, and the browser's own
+        // Save Page would run. The key is read at each press (keys.ts).
+        const editor = this.editor
+        const storage = this.storage as FileSystemStorage
+        return [
+            new Plugin({
+                key: new PluginKey('saveKey'),
+                view: (view) => {
+                    const root = (view.dom.closest('.ezco-mde') as HTMLElement | null) ?? view.dom.parentElement ?? view.dom
+                    const onKey = (event: KeyboardEvent) => {
+                        if (event.defaultPrevented || !matchesKey(keyFor(editor, 'keys.save'), event)) return
+                        if (!storage.options.fs || !storage.options.filepath) return
+                        event.preventDefault()
+                        void storage.save()
+                    }
+                    root.addEventListener('keydown', onKey, true)
+                    return { destroy: () => root.removeEventListener('keydown', onKey, true) }
+                },
+            }),
+        ]
+    },
+
     onCreate() {
         const editor = this.editor
         const storage = this.storage as FileSystemStorage
         // Keep storage.options pointing at the live options object so the
         // toolbar can read/update `filepath` through it.
         storage.options = this.options
+        // Autosave: the host's option is the default, the reader's choice
+        // (`files.autosave`, the save indicator's menu) wins where made.
+        // Read through the storage, not an import: settings.ts imports this.
+        // The host's option is the setting's default, so `get` and what is
+        // in effect agree.
+        const settings = (editor.storage as unknown as { settings?: { setHostDefault?: (path: 'files.autosave', value: boolean) => void; get?: (path: 'files.autosave') => boolean } }).settings
+        settings?.setHostDefault?.('files.autosave', !!this.options.autoSave)
+        storage.autoSave = () => (settings?.get ? !!settings.get('files.autosave') : !!this.options.autoSave)
 
         const editableEl = () => editor.view.dom as HTMLElement
 
@@ -319,6 +364,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     return
                 }
                 const versions = logFor(path)
+                storage.saving++
                 try {
                     if (versions) {
                         const result = await versions.put(path, storage.version, content)
@@ -330,6 +376,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     emit({ type: 'save', path })
                 } catch (error) {
                     console.error(`[Filesystem] Failed to save content to ${path}:`, error)
+                } finally {
+                    storage.saving--
                 }
             }))
 
@@ -480,7 +528,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                             language: language as ExtensionOrLanguage,
                             toolbar: false,
                             dark,
-                            settings: { ...settings, autosave: !!storage.options.autoSave },
+                            settings: { ...settings, autosave: storage.autoSave() },
                             versions: storage.options.versions,
                         }),
                     ],
@@ -557,7 +605,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             // unsaved edits. With nothing queued there's nothing to persist, so
             // we must not write (a redundant re-serialize would needlessly
             // rewrite the file, e.g. normalising a trailing newline).
-            const { fs, filepath, autoSave } = storage.options
+            const { fs, filepath } = storage.options
+            const autoSave = storage.autoSave()
             // Rich-text editor's pending save.
             if (storage.saveTimeout !== null) {
                 clearTimeout(storage.saveTimeout)
@@ -689,10 +738,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // (raw) saving; the rich-text editor's autosave must not fire for it.
         if (storage.codeView) return
 
-        const { fs, autoSave, filepath } = storage.options
+        const { fs, filepath } = storage.options
         if (!fs || !filepath) return
         storage.dirty = true
-        if (!autoSave) return
+        if (!storage.autoSave()) return
 
         // Debounced auto-save.
         if (storage.saveTimeout !== null) clearTimeout(storage.saveTimeout)

@@ -80,24 +80,24 @@ describe('The share dialog', () => {
     })
 })
 
-describe('The sync status line', () => {
-    it('waits for a peer, then says who the note is synced with and when', async () => {
+describe('The sync status', () => {
+    it('waits for a peer, then says who the note is synced with and when (no hash)', async () => {
         const { alice, link } = await shared()
-        const line = () => alice.container.querySelector('.ezco-mde-sync-status') as HTMLElement | null
-        await waitFor(() => !!line() && !line()!.hidden, 2000)
-        expect(line()!.textContent).toBe('waiting for a peer')
-        // At the note's foot, in the chrome's face.
-        expect(line()!.parentElement).toBe(alice.editor.view.dom.parentElement)
-        expect(getComputedStyle(line()!).fontSize).toBe('13px')
+        const part = () => alice.container.querySelector('.ezco-mde-live-status') as HTMLElement | null
+        await waitFor(() => !!part() && !part()!.hidden, 2000)
+        expect(statusText(alice.editor)).toBe('waiting for a peer')
+        expect(part()!.dataset.state).toBe('waiting')
+        expect(part()!.title).toBe('waiting for a peer')
         const bob = await join('bob', link)
-        await waitFor(() => /^synced with 1 peer · just now$/.test(line()!.textContent ?? ''), 4000).catch(() => { throw new Error('alice: ' + line()!.textContent + ' bob: ' + statusText(bob.editor)) })
+        await waitFor(() => /^synced with 1 peer · just now$/.test(statusText(alice.editor) ?? ''), 4000).catch(() => { throw new Error('alice: ' + statusText(alice.editor) + ' bob: ' + statusText(bob.editor)) })
         await waitFor(() => /^synced with 1 peer/.test(statusText(bob.editor) ?? ''), 4000)
-        // Comments are written as the device's key, the host naming nobody.
+        await waitFor(() => part()!.dataset.state === 'synced', 2000)
+        // Comments are written as the device key, the host naming nobody.
         expect((alice.editor.extensionManager.extensions.find((e) => e.name === 'comments')?.options as { author?: string }).author).toBe(shortKey(alice.device.id))
         // An editor with nothing shared shows nothing.
         const carol = await person('carol', { 'notes/plan.md': NOTE })
         expect(statusText(carol.editor)).toBeNull()
-        expect((carol.container.querySelector('.ezco-mde-sync-status') as HTMLElement | null)?.hidden ?? true).toBe(true)
+        expect((carol.container.querySelector('.ezco-mde-live-status') as HTMLElement | null)?.hidden ?? true).toBe(true)
     })
 })
 
@@ -124,8 +124,8 @@ describe('Live mode', () => {
             expect(session.authorAt(after(p.editor, 'Beta') - 1)?.author).toBe(authorOf(bob.device.id))
             expect(session.authorAt(after(p.editor, 'First') - 1)?.author).toBe(authorOf(alice.device.id))
         }
-        // In live mode: verified to the heads both have.
-        await waitFor(() => /live · verified to [0-9a-f]{8}/.test(statusText(alice.editor) ?? ''), 2000)
+        // In live mode: verified (no hash: there is no history to look it up in).
+        await waitFor(() => /live · verified$/.test(statusText(alice.editor) ?? ''), 2000)
         // The file is written by the sharer alone.
         expect(liveOf(alice.editor)!.owner()).toBe(true)
         expect(liveOf(bob.editor)!.owner()).toBe(false)
@@ -264,7 +264,7 @@ describe('Live mode', () => {
         const want = alice.editor.view.coordsAtPos(after(alice.editor, 'First'))
         const got = caret.getBoundingClientRect()
         expect(Math.abs(got.left - want.left)).toBeLessThan(4)
-        expect(getComputedStyle(caret).borderLeftWidth).toBe('2px')
+        expect(getComputedStyle(caret.querySelector('.ezco-mde-presence-bar')!).borderLeftWidth).toBe('2px')
         expect(liveOf(alice.editor)!.carets().map((c) => c.key)).toEqual([bob.device.id])
         // Bob leaves live mode: his caret goes.
         await liveOf(bob.editor)!.stop()
@@ -488,7 +488,7 @@ describe('Live mode, as the review asked', () => {
             expect(liveOf(editor)!.owner()).toBe(true)
             expect(liveOf(editor)!.session!.authorAt(after(editor, 'Alone') - 1)?.author).toBe(signer.id)
             await waitFor(async () => (await vault.fs.readFile('note.md')).includes('Alone.'), 3000)
-            expect(statusText(editor)).toMatch(/^live · verified to/)
+            expect(statusText(editor)).toBe('live · verified')
         } finally {
             liveOf(editor)?.session?.destroy()
             editor.destroy()
@@ -513,4 +513,161 @@ describe('Live mode, as the review asked', () => {
         for (const p of [alice, bob, carol]) expect(text(p)).not.toContain('FORGED')
         for (const p of [alice, carol]) expect(liveOf(p.editor)!.session!.save().map((c) => A.decodeChange(c.bytes).hash)).not.toContain(forged.hash)
     })
+})
+
+describe('The palette’s live commands', () => {
+    /** The palette's rows for `query`, opened by ⇧⌘P in `p`'s editor and typed. */
+    async function rows(p: Person, query: string): Promise<string[]> {
+        p.editor.commands.focus()
+        await frames()
+        await userEvent.keyboard('{Control>}{Shift>}p{/Shift}{/Control}')
+        const input = p.container.querySelector('.cm-toolbar-input') as HTMLInputElement
+        await waitFor(() => document.activeElement === input, 2000)
+        await userEvent.keyboard(query)
+        await waitFor(() => p.container.querySelectorAll('.cm-search-results .cm-search-result').length > 0, 2000)
+        return [...p.container.querySelectorAll('.cm-search-results .cm-search-result')].map((row) => row.textContent ?? '')
+    }
+
+    it('offers one of “Edit live” and “Stop editing live”, by state, each time it opens', async () => {
+        await initLive()
+        const { alice } = await shared()
+        const live = (list: string[]) => list.filter((row) => /Edit live|Stop editing live/.test(row)).map((row) => (/Stop editing live/.test(row) ? 'Stop editing live' : 'Edit live'))
+        expect(live(await rows(alice, 'live'))).toEqual(['Edit live'])
+        // Enter on it: live.
+        await userEvent.keyboard('{Escape}')
+        await palette(alice, 'Edit live')
+        await waitFor(() => liveOf(alice.editor)!.live, 3000)
+        expect(live(await rows(alice, 'live'))).toEqual(['Stop editing live'])
+        await userEvent.keyboard('{Escape}')
+        await palette(alice, 'Stop editing')
+        await waitFor(() => !liveOf(alice.editor)!.live, 3000)
+        expect(live(await rows(alice, 'live'))).toEqual(['Edit live'])
+        await userEvent.keyboard('{Escape}')
+    })
+})
+
+describe('Live by default (`live.auto`)', () => {
+    /** Alice makes an edit link from her dialog, Bob opens it from his: by keys. */
+    async function shareByDialogs(auto = true): Promise<{ alice: Person; bob: Person }> {
+        // Each person's settings are in their own vault: chosen in each.
+        const choose = async (p: Person) => {
+            if (auto) return
+            await settingsOf(p.editor)!.ready
+            await settingsOf(p.editor)!.set('live.auto', false)
+        }
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        await choose(alice)
+        await palette(alice, 'Share this')
+        await waitFor(() => !!document.querySelector('.ezco-mde-share-dialog'), 2000)
+        await waitFor(() => document.querySelector('.ezco-mde-share-dialog')!.contains(document.activeElement), 1000)
+        await userEvent.keyboard('{Tab}{ArrowDown}{ArrowDown}{Enter}')
+        await waitFor(() => !!document.querySelector('.ezco-mde-share-dialog .ezco-mde-share-link'), 5000)
+        const link = (document.querySelector('.ezco-mde-share-dialog .ezco-mde-share-link') as HTMLInputElement).value
+        await userEvent.keyboard('{Escape}')
+        const bob = await person('bob')
+        await choose(bob)
+        await palette(bob, 'Open share')
+        await waitFor(() => document.activeElement?.classList.contains('ezco-mde-share-link') === true, 2000)
+        ;(document.activeElement as HTMLInputElement).value = link
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => text(bob).includes('First paragraph.'), 6000)
+        return { alice, bob }
+    }
+
+    it('starts live mode when a link is made and when one is opened', async () => {
+        await initLive()
+        const { alice, bob } = await shareByDialogs()
+        await waitFor(() => liveOf(alice.editor)!.live && liveOf(bob.editor)!.live, 4000)
+        await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
+        // And they edit together.
+        insert(bob, ' Live at once.', 'First paragraph.')
+        await until([alice, bob], () => text(alice).includes('Live at once.'))
+    })
+
+    it('leaves it to “Edit live” when off', async () => {
+        await initLive()
+        const { alice, bob } = await shareByDialogs(false)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(liveOf(alice.editor)!.live).toBe(false)
+        expect(liveOf(bob.editor)!.live).toBe(false)
+    })
+})
+
+describe('Live mode’s flush rule', () => {
+    /**
+     * Alice types `words` at `msPerKey` a key with real keys and never pauses,
+     * at the end of the first paragraph; Bob watches. What it cost (Alice's
+     * changes, per minute of typing) and how far behind Bob was at worst.
+     */
+    async function typeWithoutPause(words: string, msPerKey: number, live: Record<string, number> = {}) {
+        await initLive()
+        const options = { live: { pause: 750, heartbeat: 400, ...live } }
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', options)
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        const bob = await person('bob', {}, 'notes/plan.md', options)
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        await liveOf(alice.editor)!.start()
+        await liveOf(bob.editor)!.start()
+        await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
+        // Alice's changes (Bob makes none; Automerge names the author on an
+        // actor's first change only, so they are counted, not filtered).
+        const mine = () => liveOf(alice.editor)!.session!.save().length
+        const before = mine()
+        alice.editor.commands.focus()
+        alice.editor.commands.setTextSelection(after(alice.editor, 'First paragraph.'))
+        await frames()
+        // Bob's view of what Alice has typed so far: how many of its characters.
+        const seen = () => {
+            const line = text(bob).split('\n').find((l) => l.startsWith('First paragraph.')) ?? ''
+            const got = line.slice('First paragraph.'.length)
+            let n = 0
+            while (n < got.length && got[n] === words[n]) n++
+            return n
+        }
+        const typedAt: number[] = []
+        let worst = 0
+        const started = Date.now()
+        for (const ch of words) {
+            await userEvent.keyboard(ch === ' ' ? ' ' : ch)
+            typedAt.push(Date.now())
+            // How long the oldest character Bob has not got has waited.
+            const n = seen()
+            if (n < typedAt.length) worst = Math.max(worst, Date.now() - typedAt[n])
+            const next = started + typedAt.length * msPerKey
+            if (next > Date.now()) await new Promise((resolve) => setTimeout(resolve, next - Date.now()))
+        }
+        const typing = Date.now() - started
+        const changes = mine() - before
+        await until([alice, bob], () => seen() === words.length)
+        // Converged, every character Alice's.
+        expect(text(alice)).toBe(text(bob))
+        for (const p of [alice, bob]) expect(liveOf(p.editor)!.session!.authorAt(after(p.editor, 'First paragraph.') + 2)?.author).toBe(authorOf(alice.device.id))
+        // What a change weighs: Automerge's bytes (and a 64-byte signature).
+        const made = liveOf(alice.editor)!.session!.save().slice(before)
+        const bytes = Math.round(made.reduce((sum, c) => sum + c.bytes.byteLength, 0) / Math.max(1, made.length))
+        return { changes, perMinute: Math.round((changes / typing) * 60_000), worstLagMs: worst, typingMs: typing, bytesPerChange: bytes }
+    }
+
+    const PROSE = 'We ship the plan on Monday. Then we write down what went well and what did not, and pick the next thing.'
+
+    it('flushes while typing without a pause: about a change a word, the peer at most ~2 s behind', async () => {
+        const result = await typeWithoutPause(PROSE, 100)
+        console.log('flush rule, prose at 100 ms a key:', JSON.stringify(result))
+        expect(result.typingMs).toBeGreaterThan(9000)
+        // Several changes, not one (the old rule made one, after the pause).
+        expect(result.changes).toBeGreaterThan(5)
+        // About a change a word (21 words), not one a key (105 keys).
+        expect(result.changes).toBeLessThanOrEqual(30)
+        expect(result.worstLagMs).toBeLessThan(2600)
+    }, 40_000)
+
+    it('flushes a run with no word boundary within maxWait', async () => {
+        const result = await typeWithoutPause('x'.repeat(60), 100)
+        console.log('flush rule, no spaces at 100 ms a key:', JSON.stringify(result))
+        // Six seconds of one long "word": every two seconds.
+        expect(result.changes).toBeGreaterThanOrEqual(2)
+        expect(result.changes).toBeLessThanOrEqual(5)
+        expect(result.worstLagMs).toBeLessThan(2600)
+    }, 40_000)
 })

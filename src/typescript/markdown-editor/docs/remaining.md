@@ -12,7 +12,7 @@ The comments work (`comments.ts`, `comment-gutter.ts`, `comment-margin.ts`,
 `comments` group of the settings) is behind `extensions/comments-feature.ts`,
 off for every editor: how a comment is shown is not settled, and the
 storage model is likely to change. The tests run with it on
-(`src/test/utils/setup.ts`); the demo shows it with `?comments`. To ship
+(`src/test/utils/setup.ts`); the demo shows it unless `?nocomments`. To ship
 it, flip the switch, then take the gate out of `index.ts` and
 `settings.ts` and the switch with it.
 

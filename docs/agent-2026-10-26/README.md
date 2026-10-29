@@ -422,6 +422,7 @@ screenshots under `shots/m2-*`.
 | (chrome) | 2a an 8px right inset when the measure does not fit, the demo window never wider than the viewport; 2b the block menu hung from the indicator's icon at rest, both paths; 3a a terminal's or folded block's hidden code keeps its gutter width (not editable, `inert`); 3b the hostless terminal shows a `$`-prompted message with a placeholder icanhaz link; 3c unnamed fences in lists are built at once over `standInFs` (reads wait for the stand-in's write; a failed write serves the fence's text), nested stand-ins no longer removed as stale on load; 3d the field keeps the language for a stand-in opened from the start, a language's icon is its file's | items 2a, 2b, 3a–3d | demo at 1000 wide; a glyph of another block; `/term`; a ```ts fence in a list item, in Firefox | landed, gates green (875 editor + 5 node, 114 codeblock) |
 | (links) | 1a the arrows cross a preview card in Firefox (the note's card is a `span[role=link]`: Firefox refuses focus to an `<a>` inside an editing host; a key is taken only when the focus moved; ↑ enters the card above over stacked URLs); 1b the link popover: one Apply glyph, an × in the input, an empty target or Backspace/Delete on an empty input removes the link, the link's card inside the popover following the input (400 ms, through the cache; a `{.nopreview}` link from the cache alone, else a "Preview" press; host `linkPreview.popover` and setting `linkPreviews.popover`), "Hide preview" gone; 1c `/embed` (a prompt under the caret: a provider URL or a known `<iframe>` snippet becomes `![](url)`, an unknown host is refused), Spotify, Apple Music, Loom and Figma providers, the demo note with one of each | items 1a–1c | the demo's `https://ogp.me/` line in Firefox; the popover on any link; `/embed` with a Spotify URL | landed, gates green (940 editor + 5 node, 114 codeblock; two load flakes pass alone) |
 | (palette) | 4a `keys.palette`, `keys.commands`, `keys.blockMenu`, `keys.comment` settings read at each keypress (one handler per extension), `Mod-Alt-p` the commands default under a Firefox or Safari user agent, the effective key shown in the field's tooltip and the settings entry; 4b a command mode entered by typing or pasting `>` (its own glyph, plain titles, the `>` out of the query), `settings/<filter>` typed enters the settings mode; 4c Backspace or Delete on an empty field returns to the plain palette in every mode; 4d a share link pasted or typed is prompted first ("Open share link", selected, "Joining…", "Not opened: …", a 20 s timeout), name-taking file commands dropped for it; 5 the settings file gets `autocompletion()` and YAML colours, `VersionLog.keeps(path)` in `FileVersions` so codeblock and the persistence use the log only for paths it keeps and `fs` for `.settings/…` | items 4a–4d, 5 | ⌘P then `>`; a share link pasted into the title bar in `?peer`; the settings file from the palette's settings mode | landed, gates green (965 editor + 5 node, 115 codeblock, 153 storage, 111 vault) |
+| (live) | 6a opening a share writes nothing below contribute (`ShareStorage.mayWrite()`: codeblock's `create` option, file-named fences read-only unless live, stand-ins, the front matter's `id:`); a note set again (a refresh, `setContent`) never writes its fences' files and an unchanged body is never saved (the lead's trace: `src/App.tsx` emptied on every demo load, older than this mission); 6b the presence widget an empty inline box, its bar and tag outside the text flow; 6c a peer's caret follows their typing on their line; 6d typing flushes at the 750 ms pause, a word or line end (≥300 ms since the last), 2 s since the first unsent edit, or 64 edits; 6e one live command by state (`SlashCommand.when`); 6f `live.auto` (on): live from the dialogs and the field's share-link prompt; 6g one suggestion per stretch of a suggester's chained work, "Accept/Reject and N more" with every affected stretch outlined; 6h a rejection as an empty signed change naming the hashes, honoured only from a contributor, the suggester's note dropping the text with a "Rejected by …" notice; 6i the footer gone: avatars, "+N", a state dot and a detail pane at the toolbar's end, a save dot with "Save now" and an autosave switch (`files.autosave`, the host's `fs.autoSave` its default), `keys.save` (⌘S, in a fence too); readers and commenters not live are read-only; 6j comments on in the demo unless `?nocomments` | items 6a–6j | `?peer`: share from the left, open in the right, type on both; a comment link's suggestions | landed, gates green (1004 editor + 5 node, 115 codeblock, 153 storage, 111 vault; the code-tabs load flake passes alone) |
 
 ## The streams
 
@@ -430,7 +431,7 @@ screenshots under `shots/m2-*`.
 | links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | [m2-links.md](m2-links.md) | Opus | Opus (fresh) | landed |
 | chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | [m2-chrome.md](m2-chrome.md) | Opus | Opus (fresh) | landed |
 | palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | [m2-palette.md](m2-palette.md) | Opus | Opus (fresh) | landed |
-| live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | m2-live.md | Opus | Opus (fresh) | running |
+| live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | [m2-live.md](m2-live.md) | Opus | Opus (fresh) | landed |
 
 ## Reproduced before fixing
 
@@ -517,6 +518,36 @@ selected asked to delete the open file. Accepted: Mod-p inside a code
 block prints (CodeMirror keeps the key, as on the base); the YAML
 colours reach every ```yaml fence (recorded).
 
+### live, reviewed
+
+A fresh reviewer ran scratch tests through the harness' people and the
+`?peer` demo in both engines. Held up: the opening paths under read
+and comment links (no version written, no error), the flush rule
+(converged with exact authorship under 10 s of two people typing and a
+paste, 128–141 changes a minute), the caret fix, the suggestion
+grouping, the rejection as a signed change in the graph, the chrome
+of the toolbar component. One blocker: a commenter's `reject:` took
+effect once a contributor accepted any later suggestion of hers
+(`apply()` honoured it on the held changes `applyHeld` brings in):
+only a change the verifier admitted as a contributor's rejects now.
+Sent back and fixed: readers and commenters not live could type text
+never saved while the dot said "Saved" (read-only now, the dot hidden);
+⌘S in a fence let the browser's Save Page open; `suggestionGroups`
+was quadratic and ran twice per status draw (cached per revision, one
+draw a frame); rejecting an earlier suggestion silently dropped the
+later ones built on it ("and N more", every stretch outlined);
+"Rejected by …" shown for text an acceptance had kept; the
+`files.autosave` setting reporting true while the host's `autoSave:
+false` ruled. The lead added the bug it had traced meanwhile (a note's
+refresh writing fences' empty bodies over their files) to the same
+round. The branch was rebased onto the three landed streams, with
+`keys.save` under the keys rule and `live.auto` on the field's join.
+Decided by the lead: a reader whose share lacks a fence's file sees
+the fence's body read-only, not an empty block; no host lock on
+autosave. Recorded, not fixed: the caret one character short while
+both type in one paragraph; sidecar growth (88 files per 10 s of two
+typing); an ambiguous overlapping diff after an accept.
+
 ## Gates on the branch
 
 | Landing | Gate | Result |
@@ -530,6 +561,10 @@ colours reach every ```yaml fence (recorded).
 | palette | every dependency's `dist` rebuilt; markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 965 passed, 5 expected failures, 135 skipped + 5 Node |
 | palette | codeblock `pnpm test`; storage `pnpm test:run`; vault `pnpm test:run` | 115; 153; 111 passed |
 | palette | Firefox, the five touched suites (builder) | 40–41 of 42 over three runs: two focus waits that failed before the stream |
+| live | every dependency's `dist` rebuilt; markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 1004 passed, 5 expected failures, 135 skipped + 5 Node (the code-tabs caret case failed under load; 14/14 alone) |
+| live | codeblock `pnpm test`; storage `pnpm test:run`; vault `pnpm test:run` | 115; 153; 111 passed |
+| live | eznote `pnpm build`; icanhaz-web `pnpm typecheck` | ok; ok |
+| live | Firefox, the four live files, `codeblock-refresh`, `palette` (builder) | 48 passed |
 
 
 ## Unfinished or known broken

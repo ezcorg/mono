@@ -1,5 +1,5 @@
 import type { HostCommand, ToolbarTab } from "./panels/toolbar-core";
-import { Compartment, EditorState, Extension, Facet, StateEffect, StateField, Transaction, TransactionSpec } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Extension, Facet, StateEffect, StateField, Transaction, TransactionSpec } from "@codemirror/state";
 import { EditorView, ViewPlugin, ViewUpdate, keymap, KeyBinding, showPanel, tooltips, lineNumbers, highlightActiveLineGutter, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine } from "@codemirror/view";
 import { debounce } from "lodash";
 import { codeblockTheme } from "./themes/index";
@@ -146,6 +146,11 @@ export type CodeblockConfig = {
      *  version it was made on, and one made on a stale version becomes a
      *  conflict copy beside the file (see `FileEvent`'s `conflict`). */
     versions?: FileVersions;
+    /** Whether opening a file that does not exist creates it (empty), as
+     *  the language services want a file on disk. On by default; false
+     *  for a host whose holder may not write here (a share's reader or
+     *  commenter): the missing file is shown empty and nothing is written. */
+    create?: boolean;
     /** Show and edit only these lines of `filepath` (a region, as a note's
      *  ```` ```src/lib.rs#L40-L80 ```` fence is). The file is the source of
      *  truth: the lines are read from it (found again by `content`, the
@@ -375,6 +380,11 @@ export function persistFile(view: EditorView): Promise<void> {
  *  a file's contents arriving or another view's save being mirrored. */
 const isLoad = (tr: Transaction) => tr.effects.some((e) => e.is(fileLoadedEffect) || e.is(closeFileEffect));
 
+/** On a transaction that brings the host's copy of the text into the view
+ *  (a note set again, putting its fence's body back): not an edit, so it
+ *  marks nothing unsaved and writes nothing. */
+export const syncFromHost = Annotation.define<boolean>();
+
 // A safe dispatcher to avoid nested-update errors from UI events during CM updates.
 // A spec that depends on the document (a range to replace) is given as a
 // function, so it is computed against the state it is applied to: other
@@ -418,7 +428,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -429,7 +439,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,
@@ -588,6 +598,16 @@ const codeblockView = ViewPlugin.define((view) => {
                 whole = (lines) => spliceLines(into, at, lines);
                 content = whole(text);
                 placed = rangeOf(at.from, text);
+            }
+            // What the file holds already is not written again (a save of an
+            // unchanged body would only make a version, or drop the file's
+            // last newline): the edit is done, nothing to write.
+            if (!lost) {
+                const now = await current(path);
+                if (now.text === content) {
+                    if (now.version) version = now.version;
+                    return;
+                }
             }
             if (versions) {
                 const result = await versions.put(path, base, content);
@@ -924,7 +944,11 @@ const codeblockView = ViewPlugin.define((view) => {
                 imageUrl = head === 'data:' ? new TextDecoder().decode(bytes)
                     : URL.createObjectURL(new Blob([bytes as BlobPart], { type: `image/${ext === 'jpg' ? 'jpeg' : ext === 'ico' ? 'x-icon' : ext}` }));
             }
-            const text = bytes && !isRasterImage ? textOf(bytes) : '';
+            // A missing file this holder may not create (`create: false`) is
+            // shown as the host has its text (a note's fence body), read-only
+            // by the host: what any reader of the note would see.
+            const keep = !bytes && view.state.facet(CodeblockFacet).create === false ? view.state.facet(CodeblockFacet).content ?? '' : '';
+            const text = bytes && !isRasterImage ? textOf(bytes) : keep;
             const isBinary = text === null;
             const content = text ?? '';
 
@@ -936,7 +960,9 @@ const codeblockView = ViewPlugin.define((view) => {
             // The LSP uses readDirectory to find source files and match them
             // against tsconfig. If the file doesn't exist yet, Volar falls
             // back to an inferred project that lacks lib file configuration.
-            if (!exists) {
+            // Not where the host says this holder may not write: the file
+            // stays missing and is shown empty (opening never writes then).
+            if (!exists && view.state.facet(CodeblockFacet).create !== false) {
                 await fs.mkdir(dirname(path), { recursive: true }).catch(() => {});
                 if (versions) {
                     const created = await versions.put(path, null, content);
@@ -1088,7 +1114,7 @@ const codeblockView = ViewPlugin.define((view) => {
             // A file arriving replaces whatever was unsaved (written, or
             // given up with autosave off, when it was opened).
             if (u.transactions.some(isLoad)) dirty = false;
-            const edited = !receivingExternalUpdate && u.transactions.some((tr) => tr.docChanged && !isLoad(tr));
+            const edited = !receivingExternalUpdate && u.transactions.some((tr) => tr.docChanged && !isLoad(tr) && !tr.annotation(syncFromHost));
             const file = u.state.field(currentFileField);
             if (u.transactions.some((tr) => tr.effects.some((e) => e.is(closeFileEffect)))) {
                 // Nothing of the file's is written from here: not its pending

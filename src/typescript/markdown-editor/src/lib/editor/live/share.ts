@@ -1,7 +1,9 @@
 import { Extension, type Editor } from '@tiptap/core'
 import type { EditorView } from '@tiptap/pm/view'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { Replication, Transport, VfsInterface } from '@joinezco/storage'
 import {
+    covers,
     createShare,
     joinShare,
     parseShareLink,
@@ -76,6 +78,12 @@ export interface ShareStorage {
     open(link: string): Promise<Share>
     /** Stop replicating (the share's store stays). */
     close(): void
+    /** Whether this editor may write the files it has open: false while
+     *  they are a share's (the share open here, or the last one, as an
+     *  editor's last save comes after its share has stopped) held under a
+     *  grant below `contribute`. Opening reads only then: a fence creates no
+     *  missing file, a note is given no id, no stand-in is written. */
+    mayWrite(): boolean
     /** Peers connected now. */
     peers(): number
     subscribe(listener: () => void): () => void
@@ -117,6 +125,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 throw new Error('share: not ready')
             },
             close: () => {},
+            mayWrite: () => true,
             peers: () => 0,
             subscribe: (listener: () => void) => {
                 listeners.add(listener)
@@ -126,6 +135,23 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 for (const listener of listeners) listener()
             },
         } as ShareStorage & { notify: () => void }
+    },
+
+    addProseMirrorPlugins() {
+        // A share's reader or commenter, not live, may write none of the
+        // note: it takes no typing (the fences already take none), as
+        // nothing typed could be saved. Live, a commenter's typing is a
+        // suggestion and a reader's live note is read-only by the session.
+        const storage = this.storage
+        const editor = this.editor
+        return [
+            new Plugin({
+                key: new PluginKey('shareReadOnly'),
+                props: {
+                    editable: () => storage.mayWrite() !== false || !!(editor.storage as unknown as { liveSession?: { live?: boolean } }).liveSession?.live,
+                },
+            }),
+        ]
     },
 
     onCreate() {
@@ -186,6 +212,13 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             storage.state?.replication?.close()
             storage.state = null
             storage.notify()
+        }
+
+        let lastShare: Share | null = null
+        storage.mayWrite = () => {
+            const share = (lastShare = storage.state?.share ?? lastShare)
+            if (!share || covers(share.role, 'contribute')) return true
+            return persistenceOf(editor)?.options.fs !== share.store
         }
 
         // Peers by identity: a connection a joiner opened only to ask for the

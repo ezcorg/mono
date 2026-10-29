@@ -166,5 +166,5 @@ id: demo-sharing
 
 1. **Share it**: in the command palette (⇧⌘P, or ⌥⌘P in Firefox and Safari, unless a key is chosen in the settings), *Share this note…*, choose *Can edit*, Enter: the link is selected; copy it.
 2. **Open the link in the peer**: in the Peer pane (\`?peer\`, or the palette's *Open a peer pane*) or another window with \`?iroh\`, the palette's *Open share link…*, paste, Enter.
-3. **Edit live** in both (the palette's *Edit live*): each one's caret shows in the other, and *Show who wrote what* tints each writer's text.
+3. **Edit together**: both are live already (the setting *live.auto*; with it off, the palette's *Edit live* in both): each one's caret shows in the other, and *Show who wrote what* tints each writer's text.
 `
