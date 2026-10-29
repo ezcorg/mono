@@ -128,6 +128,17 @@ Incidental findings, deferred (see AGENTS.md).
   suggested fork): a suggestion touching two places shows as one span over
   both.
 
+- The demo does not boot in headless Firefox (Playwright's 155, through
+  `/work/bin/pw-firefox`): `browserVfs()` never resolves. The page's
+  `hello` and `mount` reach the module SharedWorker, the broker asks the
+  page to host a store, the page starts the module store worker and
+  hands its port over, and `mount` is never answered. Module workers,
+  OPFS `getDirectory` and `crossOriginIsolated` all work there. Zen runs
+  the demo (the maintainer's reports came from it), so this may be the
+  headless build, or the sync access handle / snapshot path in the store
+  worker. Firefox repros go through the vitest harness
+  (`vitest.firefox.config.ts`), whose files are in memory.
+
 ## codeblock
 
 - The light syntax palette lives in codeblock's VS Code theme

@@ -400,3 +400,59 @@ In this order, each one finished before the next:
   icanhaz on their images.
 - `@joinezco/iroh-web`'s browser suite needs a relay: it ran here with
   the proxy variables unset and skips with a warning where none answers.
+
+---
+
+# Mission 2, 2026-10-29
+
+The maintainer tried the branch (tip 43b276c) in Zen (Firefox) and
+through the `mono-demo` unit, and sent a list: bugs, rough edges and
+things the first brief asked for that were missing. This part records
+that mission: the same lead (Claude Fable 5.1), Opus subagents building
+in worktrees, a different subagent critiquing each stream before it
+lands. The lead's triage and the Firefox setup are in
+[m2-lead.md](m2-lead.md); each stream has an `m2-<stream>.md` note and
+screenshots under `shots/m2-*`.
+
+## What the second part of the branch contains
+
+| Commit | What | Why | How to try it | Status |
+|---|---|---|---|---|
+| 11974bb | `vitest.firefox.config.ts`: any browser suite in Playwright's Firefox (`FIREFOX_BIN` as `CHROMIUM_BIN`) | the maintainer's browser is Firefox; several reports may be engine-specific | `pnpm exec vitest run --config vitest.firefox.config.ts <file>` | landed |
+
+## The streams
+
+| Stream | Items | Note | Built by | Reviewed by | Status |
+|---|---|---|---|---|---|
+| links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | m2-links.md | Opus | Opus (fresh) | running |
+| chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | m2-chrome.md | Opus | Opus (fresh) | running |
+| palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | m2-palette.md | Opus | Opus (fresh) | running |
+| live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | m2-live.md | Opus | Opus (fresh) | running |
+
+## Reproduced before fixing
+
+The second brief asked that every report be reproduced in the demo the
+way a person would before it is fixed, and that what cannot be
+reproduced stay open. The lead's own measurements, in Chromium, are in
+[m2-lead.md](m2-lead.md): 2a, 2b, 3a and 5 reproduced with numbers; 1a,
+3c and 3d behave in Chromium and were handed to the streams to try in
+Firefox first. Firefox runs here through the vitest harness
+(`vitest.firefox.config.ts`); the demo itself does not boot in headless
+Firefox (the storage layer's worker mount never answers), a finding
+recorded in SESSION.md and not pursued this mission.
+
+## Critiques and what changed because of them
+
+(filled in as each stream is reviewed)
+
+## Gates on the branch
+
+(filled in at each landing)
+
+## Unfinished or known broken
+
+(filled in as streams land)
+
+## Questions for the maintainer
+
+(filled in as streams land)
