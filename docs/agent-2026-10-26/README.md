@@ -534,8 +534,56 @@ colours reach every ```yaml fence (recorded).
 
 ## Unfinished or known broken
 
-(filled in as streams land)
+- **Firefox, found on the base and left**: ArrowUp from the paragraph
+  after a code-tab group never gives the shown block's CodeMirror the
+  focus (`code-tabs.test.ts`'s two caret cases fail in Firefox on the
+  base too); `visible.test.ts`'s link-card × stays at opacity 0 in
+  Firefox (its hover reveal); four `rich-embeds` frame-load cases and
+  `selection-menu`'s arrows case fail in Firefox on the base; synthetic
+  pastes (`ClipboardEvent` built by a test) carry no data in Firefox, so
+  the snippet-paste cases are Chromium-only. All in SESSION.md.
+- **Firefox's first open of the demo** takes 60–140 s: the snapshot's
+  240 files restore into OPFS at about 1.7 a second (SESSION.md, with
+  what would help).
+- **4a could not be reproduced as a person sees it**: Playwright's
+  Firefox passes Ctrl+Shift+P to the page, so the private-window
+  conflict was not observed here; the alternate default follows the
+  user agent (Firefox and Safari: `Mod-Alt-p`), and the key is the
+  reader's to change.
+- **Twitch** is not a provider: its player needs a `parent=` naming the
+  host page's domain, which only a host knows.
+- Apple Music, Loom and Figma players were not pressed against the real
+  services (Spotify was).
+
+## What I would do next
+
+1. The refresh-writes-the-fence-body bug's cousins: every path that
+   turns a note's re-render into a file write (the lead's trace in
+   m2-lead.md); then a contributor's unchanged-body save.
+2. Firefox's two base failures in the code tabs' caret rule (the
+   maintainer's browser), with the same real-key tests both engines
+   now run.
+3. The sidecar's growth under the new flush rule (two files per
+   change: pack them).
+4. The first mission's list: the notes page, live mode's remaining
+   edges, attachment blobs.
 
 ## Questions for the maintainer
 
-(filled in as streams land)
+- Live mode is the default for shares (`live.auto`, on), as answered;
+  it applies from the share and open-link dialogs and the field's
+  share-link prompt, not from a host's own `share.open` call. Right?
+- The commands' default under Firefox and Safari is ⌥⌘P; F1 and
+  ⇧⌘K were weighed (settings.md). Prefer another?
+- The icanhaz address in the hostless terminal's message is a
+  placeholder (`https://ezco.gg/icanhaz`, marked TODO): what is the
+  real one?
+- The link popover fetches a preview for an unmarked link the caret
+  enters (never for one marked `{.nopreview}`, which offers a
+  "Preview" press); `linkPreview.popover` and `linkPreviews.popover`
+  turn it off. Is a fetch on caret entry acceptable, or should the
+  popover too wait for a press?
+- Personal settings files (`.settings/…`) are written as plain files
+  beside a version log, with no versions or conflict copies: fine?
+- The YAML colours added for the settings file reach every ```yaml
+  fence (keys in the keyword colour): keep?
