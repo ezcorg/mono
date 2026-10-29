@@ -79,16 +79,46 @@ describe('Inline link popover', () => {
         expect(editor.storage.markdown.getMarkdown()).toBe('- A\n- [https://github.com/jsonnext/](https://github.com/jsonnext/codemirror-json-schema)codemirror-json-schema and more\n- B')
     })
 
-    it('shows an editable URL input with Save + Remove when the caret enters a link', async () => {
-        const pos = linkPos(editor)
-        expect(pos).toBeGreaterThanOrEqual(0)
-        editor.commands.setTextSelection(pos + 1)
+    const input = () => popoverEl()!.querySelector<HTMLInputElement>('.ezco-mde-link-popover-input')!
+    const apply = () => popoverEl()!.querySelector<HTMLButtonElement>('.ezco-mde-link-popover-apply')!
+    const clear = () => popoverEl()!.querySelector<HTMLButtonElement>('.ezco-mde-link-popover-clear')!
+    const shown = () => {
+        const el = popoverEl() as HTMLElement | null
+        return !!el && el.isConnected && getComputedStyle(el).display !== 'none'
+    }
+    /** Click into the link's text (a real click), and wait for its popover. */
+    const openByClick = async () => {
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(shown)
+    }
 
-        await waitFor(() => !!popoverEl())
-        const input = popoverEl()!.querySelector('.ezco-mde-link-popover-input') as HTMLInputElement | null
-        expect(input?.value).toBe('https://example.com/path')
-        const labels = Array.from(popoverEl()!.querySelectorAll('.ezco-mde-link-popover-btn')).map((b) => b.textContent)
-        expect(labels).toEqual(['Save', 'Remove'])
+    it('shows the URL in an input, a × inside its right end and one muted “Apply” glyph: no words', async () => {
+        await openByClick()
+        expect(input().value).toBe('https://example.com/path')
+        // No "Save", "Remove" or preview rows.
+        expect(popoverEl()!.querySelectorAll('.ezco-mde-link-popover-btn').length).toBe(0)
+        expect(popoverEl()!.textContent!.trim()).toBe('')
+        expect(apply().getAttribute('aria-label')).toBe('Apply')
+        expect(apply().type).toBe('submit')
+        expect(apply().querySelector('svg')).not.toBeNull()
+        // Nothing to apply yet: muted.
+        expect(apply().classList.contains('is-muted')).toBe(true)
+        expect(apply().getAttribute('aria-disabled')).toBe('true')
+        // The × stands inside the input, at its right end.
+        const i = input().getBoundingClientRect()
+        const x = clear().getBoundingClientRect()
+        expect(x.width).toBeGreaterThan(0)
+        expect(x.left).toBeGreaterThanOrEqual(i.left + i.width / 2)
+        expect(x.right).toBeLessThanOrEqual(i.right + 0.5)
+        expect(x.top).toBeGreaterThanOrEqual(i.top - 0.5)
+        expect(x.bottom).toBeLessThanOrEqual(i.bottom + 0.5)
+        // Apply to the right of the input, within tippy's 350px.
+        expect(apply().getBoundingClientRect().left).toBeGreaterThanOrEqual(i.right)
+        expect(popoverEl()!.getBoundingClientRect().width).toBeLessThanOrEqual(350)
+        // Tab from the input reaches Apply (the × is the pointer's).
+        await userEvent.click(input())
+        await userEvent.tab()
+        expect(document.activeElement).toBe(apply())
     })
 
     it('survives a selection change (slash-commands no longer wipes foreign tippy roots)', async () => {
@@ -129,29 +159,77 @@ describe('Inline link popover', () => {
         expect(!el || !el.isConnected || getComputedStyle(el).display === 'none').toBe(true)
     })
 
-    it('saves an edited URL from the input and removes via the button', async () => {
-        const pos = linkPos(editor)
-        editor.commands.setTextSelection(pos + 1)
-        await waitFor(() => !!document.querySelector('.ezco-mde-link-popover-input'))
-
-        const input = document.querySelector('.ezco-mde-link-popover-input') as HTMLInputElement
-        input.value = 'https://changed.example/x'
-        ;(input.closest('form') as HTMLFormElement).dispatchEvent(
-            new Event('submit', { cancelable: true, bubbles: true }),
-        )
-
+    it('applies an edited URL with Enter (Apply lit while it differs), and Escape cancels an edit', async () => {
+        await openByClick()
+        await userEvent.click(input())
+        await userEvent.keyboard('{Control>}a{/Control}')
+        await userEvent.keyboard('https://changed.example/x')
+        expect(apply().classList.contains('is-muted')).toBe(false)
+        expect(apply().getAttribute('aria-disabled')).toBe('false')
+        await userEvent.keyboard('{Enter}')
         await waitFor(() => editor.getAttributes('link').href === 'https://changed.example/x')
-        expect(editor.getAttributes('link').href).toBe('https://changed.example/x')
+        expect(editor.storage.markdown.getMarkdown()).toBe('Visit the [example site](https://changed.example/x) now.')
 
-        // Remove via the popover.
-        editor.commands.setTextSelection(linkPos(editor) + 1)
-        await waitFor(() => !!popoverEl())
-        const removeBtn = Array.from(
-            popoverEl()!.querySelectorAll('.ezco-mde-link-popover-btn'),
-        ).find((b) => b.textContent === 'Remove') as HTMLButtonElement
-        removeBtn.click()
+        // Escape: nothing changes.
+        await openByClick()
+        await userEvent.click(input())
+        await userEvent.keyboard('{Control>}a{/Control}https://other.example/')
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !shown())
+        expect(editor.storage.markdown.getMarkdown()).toBe('Visit the [example site](https://changed.example/x) now.')
+    })
 
+    it('Apply pressed with the URL edited commits it', async () => {
+        await openByClick()
+        await userEvent.click(input())
+        await userEvent.keyboard('{End}/more')
+        await userEvent.click(apply())
+        await waitFor(() => editor.getAttributes('link').href === 'https://example.com/path/more')
+    })
+
+    it('the × clears the target, and applying an empty target removes the link, keeping its text', async () => {
+        await openByClick()
+        await userEvent.click(clear())
+        expect(input().value).toBe('')
+        expect(document.activeElement).toBe(input())
+        // The × goes with the text it cleared; Apply is lit (empty differs).
+        expect(clear().hidden).toBe(true)
+        expect(apply().classList.contains('is-muted')).toBe(false)
+        // Still a link until applied.
+        expect(linkPos(editor)).toBeGreaterThan(0)
+        await userEvent.click(apply())
         await waitFor(() => linkPos(editor) === -1)
-        expect(linkPos(editor)).toBe(-1)
+        expect(editor.storage.markdown.getMarkdown()).toBe('Visit the example site now.')
+        await waitFor(() => !shown())
+    })
+
+    it('Backspace in an already empty target removes the link and closes the popover; the press that empties it only edits', async () => {
+        await openByClick()
+        await userEvent.click(input())
+        await userEvent.keyboard('{Control>}a{/Control}{Backspace}')
+        expect(input().value).toBe('')
+        expect(shown()).toBe(true)
+        expect(linkPos(editor)).toBeGreaterThan(0)
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => linkPos(editor) === -1)
+        await waitFor(() => !shown())
+        expect(editor.storage.markdown.getMarkdown()).toBe('Visit the example site now.')
+        // The caret is back in the note (Tiptap's focus lands a frame later).
+        await waitFor(() => editor.view.hasFocus())
+    })
+
+    it('a one-character URL takes two Backspaces to remove (and Delete does as Backspace)', async () => {
+        editor.commands.setContent('Visit [here](x) now.')
+        await new Promise((r) => requestAnimationFrame(r))
+        await openByClick()
+        expect(input().value).toBe('x')
+        await userEvent.click(input())
+        await userEvent.keyboard('{End}{Backspace}')
+        expect(input().value).toBe('')
+        expect(linkPos(editor)).toBeGreaterThan(0)
+        expect(shown()).toBe(true)
+        await userEvent.keyboard('{Delete}')
+        await waitFor(() => linkPos(editor) === -1)
+        expect(editor.storage.markdown.getMarkdown()).toBe('Visit here now.')
     })
 })

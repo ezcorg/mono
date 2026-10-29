@@ -46,9 +46,12 @@ minute or when the network is back). A card's image is loaded by the webview fro
 the image's host, without a referrer.
 
 To turn previews off: `[https://…]{.nopreview}` for one link (the card's
-×), `previews: false` in a note's front matter, or the settings
-`linkPreviews.cards` / `linkPreviews.hover` (type `settings` in the
-toolbar).
+×; a click into such a link fetches nothing: the link popover shows its
+card only from the cache, or after its "Preview" is pressed),
+`previews: false` in a note's front matter (nothing fetched for it, the
+link popover included), or the settings `linkPreviews.cards` /
+`linkPreviews.hover` / `linkPreviews.popover` (the card in the link
+popover; type `settings` in the toolbar).
 
 ## Develop
 

@@ -397,6 +397,27 @@ demo. So, for any change that shows:
   then `redrawOwnLines` asks again. Do not walk the document for own-line
   URLs another way: `ownLines` is the one walk (tables, code and front
   matter left out).
+- Firefox will not focus an `<a>` anywhere inside the editing host (with
+  or without `href`, under `contenteditable="false"` or not); a span or
+  button with a tabindex it focuses. The link preview card's target is a
+  `span[role=link]` for that (Enter and the middle button follow it), and
+  the seam's arrows take the key only once `document.activeElement` is
+  the card: an arrow taken with the focus refused left the caret still.
+  `vitest.firefox.config.ts` runs a suite in Firefox; run its files with
+  `--no-file-parallelism` when they move the focus (files in parallel take
+  the focus from each other there), and a synthetic `ClipboardEvent`'s
+  data does not reach ProseMirror in Firefox (paste tests are Chromium's).
+- The link popover (`ui/link-popover.ts`) has one Apply glyph and an
+  empty target means "no link"; the link preview lends it a card through
+  `linkPreviews.popoverPreview` (storage, not an import: link-preview
+  imports `followHref` from link-menu). Tiptap's `focus()` lands a frame
+  later: a test checks `view.hasFocus()` with `waitFor`.
+- A provider's fixed `{ height }` is the frame's: the loaded box adds its
+  2px of border on top (Spotify picks its mini layout under 152 px).
+  `canonical(match)` is the URL a note keeps for a match read from a
+  player's address (`embedSnippet`, the `/embed` prompt, a pasted
+  `<iframe>`): no iframe is ever written into a note, and one whose host no
+  provider knows is refused.
 - `[https://…]{.nopreview}` is the plain marker (a span: `<url>` is a
   form a writer may want, markdownlint asks for it). `bareInSpan` in
   `ExtendedLink`'s serializer writes the URL in such a span bare whatever

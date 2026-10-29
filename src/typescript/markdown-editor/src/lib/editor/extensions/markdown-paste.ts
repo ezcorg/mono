@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { DOMParser, Slice } from '@tiptap/pm/model'
+import { pasteEmbedSnippet } from './embed-command'
 
 /**
  * Block-level markdown paste.
@@ -34,6 +35,9 @@ import { DOMParser, Slice } from '@tiptap/pm/model'
  *    the blank lines past the one between two paragraphs are kept, each
  *    an empty paragraph (Markdown alone would fold the run into one
  *    break, and the spacing someone typed in would be gone).
+ *  - Pasted `<iframe src="…">` (a platform's "Embed" code) → `![](url)`,
+ *    the `src` mapped back to its provider's URL (embed-command.ts); one
+ *    no provider knows is refused, the embed prompt saying why.
  *  - Pasted `---\nkey: value\n---` at the very top of a note that has no
  *    front matter → the note's front matter (front-matter.ts), and what
  *    follows it the body. Anywhere else the dashes are what the file would
@@ -111,6 +115,7 @@ export const MarkdownBlockPaste = Extension.create({
 
                         const text = cd.getData('text/plain')
                         if (!text) return false
+                        if (!view.state.selection.$from.parent.type.spec.code && pasteEmbedSnippet(editor, text)) return true
 
                         // Bail on rich HTML — only re-parse when the
                         // HTML side is the browser's plain-text wrapper.

@@ -1,15 +1,38 @@
 /**
- * Inline link popover — shown when the caret is inside a link (or when
- * creating a link from a selection). It's a single, always-editable surface:
- * the URL is a text input, with "Save" and "Remove", and a row a feature
- * lends the link when it has one (the link preview's "Preview", "Hide
- * preview" or "Show preview"). (Following a link is a
- * separate gesture — ⌘/Ctrl-click or Mod-Enter — so there's no "Open" control
- * and no read-only view to flash through.)
+ * Inline link popover, shown when the caret is inside a link (or when
+ * creating a link from a selection). One always-editable surface:
+ *
+ *     [ https://example.com/page        × ] [✓]
+ *     ┌──────────────────────────────────────┐
+ *     │ the link's preview card          (📌) │   (when a host gives one)
+ *     └──────────────────────────────────────┘
+ *
+ * - The URL is a text input; the × at its right end clears it.
+ * - One icon button, "Apply" (✓), commits the input. It is muted while the
+ *   input says what the link already says; Enter submits either way.
+ * - An empty target is no link: applying it removes the link (its text
+ *   stays), and Backspace or Delete in an input that is *already* empty
+ *   removes it and closes the popover. A press that empties the input only
+ *   edits it, so a one-character URL takes two Backspaces to remove.
+ * - A feature may lend a preview of the input's URL (`LinkPopoverPreview`,
+ *   the link preview's card), drawn under the input and following it as it
+ *   is edited (debounced), with a pin that puts the card back into the note
+ *   when there is one to put back.
+ *
+ * Why one button rather than "Save" and "Remove": fewer words in the chrome,
+ * the destructive act is where the text is (the input), and "an empty target
+ * is no link" is how a link field reads anywhere. Following a link is a
+ * separate gesture (⌘/Ctrl-click or Mod-Enter), so there is no "Open".
+ *
+ * Keyboard reach: Tab goes input → Apply → the preview card → its pin;
+ * Escape cancels. The × is for the pointer (`tabindex="-1"`): from the
+ * keyboard, clearing is select-all and Backspace.
  *
  * The component owns its DOM; the LinkMenu extension hosts it inside a Tippy
  * popover.
  */
+import { button, glyph, labelled } from './dom'
+import { CHECK_ICON, CLOSE_ICON, PIN_ICON } from './icons'
 
 export interface LinkPopoverCallbacks {
     /** Commit the URL (empty string ⇒ caller should remove). */
@@ -21,19 +44,50 @@ export interface LinkPopoverCallbacks {
     /** The input gained (true) / lost (false) focus — used to avoid the host
      *  re-rendering the popover out from under an in-progress edit. */
     onFocusChange?: (focused: boolean) => void
+    /** The popover's size changed (a preview came or went): place it again. */
+    onResize?: () => void
 }
+
+/** A preview of a URL for the popover to show under its input: the card's
+ *  element, and, when the link's card can be put back into the note, what
+ *  does that (the pin). */
+export interface LinkPopoverPreviewCard {
+    dom: HTMLElement
+    pin?: () => void
+}
+
+/** A preview offered rather than shown: a "Preview" button whose press
+ *  asks for the card (a link the writer marked plain is fetched only so). */
+export interface LinkPopoverPreviewOffer {
+    ask: () => Promise<LinkPopoverPreviewCard | null>
+}
+
+/** What lends the popover its preview: the card for `href` (the input's
+ *  value), an offer of it, or null for none. Aborted when the input moves on. */
+export type LinkPopoverPreview = (href: string, signal: AbortSignal) => Promise<LinkPopoverPreviewCard | LinkPopoverPreviewOffer | null>
+
+/** How long the input rests before its URL is previewed. */
+export const PREVIEW_DEBOUNCE_MS = 400
 
 export class LinkPopover {
     public readonly dom: HTMLFormElement
     private readonly cb: LinkPopoverCallbacks
     private readonly inputEl: HTMLInputElement
-    private readonly extraBtn: HTMLButtonElement
-    private extraRun: (() => void) | null = null
+    private readonly clearBtn: HTMLButtonElement
+    private readonly applyBtn: HTMLButtonElement
+    private readonly previewEl: HTMLElement
+    /** The link's href as the note has it: Apply is muted while the input says the same. */
+    private current = ''
+    private preview: LinkPopoverPreview | null = null
+    private previewTimer: ReturnType<typeof setTimeout> | undefined
+    private previewAbort: AbortController | null = null
+    /** The URL the shown (or loading) preview is of. */
+    private previewed: string | null = null
 
     constructor(cb: LinkPopoverCallbacks) {
         this.cb = cb
 
-        // A <form> so Enter saves.
+        // A <form> so Enter applies.
         this.dom = document.createElement('form')
         this.dom.className = 'ezco-mde-link-popover'
         this.dom.tabIndex = -1
@@ -54,6 +108,11 @@ export class LinkPopover {
             }
         })
 
+        const row = document.createElement('div')
+        row.className = 'ezco-mde-link-popover-row'
+        const field = document.createElement('span')
+        field.className = 'ezco-mde-link-popover-field'
+
         this.inputEl = document.createElement('input')
         this.inputEl.type = 'text'
         this.inputEl.className = 'ezco-mde-link-popover-input'
@@ -61,50 +120,54 @@ export class LinkPopover {
         this.inputEl.setAttribute('aria-label', 'Link URL')
         this.inputEl.addEventListener('focus', () => this.cb.onFocusChange?.(true))
         this.inputEl.addEventListener('blur', () => this.cb.onFocusChange?.(false))
-
-        const divider = document.createElement('span')
-        divider.className = 'ezco-mde-link-popover-divider'
-        divider.setAttribute('aria-hidden', 'true')
-
-        const saveBtn = document.createElement('button')
-        saveBtn.type = 'submit'
-        saveBtn.className = 'ezco-mde-link-popover-btn'
-        saveBtn.textContent = 'Save'
-        saveBtn.setAttribute('aria-label', 'Save link')
-
-        const removeBtn = document.createElement('button')
-        removeBtn.type = 'button'
-        removeBtn.className = 'ezco-mde-link-popover-btn'
-        removeBtn.textContent = 'Remove'
-        removeBtn.setAttribute('aria-label', 'Remove link')
-        removeBtn.addEventListener('click', (e) => {
+        this.inputEl.addEventListener('input', () => {
+            this.refreshControls()
+            this.previewSoon()
+        })
+        // Backspace or Delete in an input already empty: the link goes. Read
+        // before the key acts, so the press that empties it is only an edit.
+        this.inputEl.addEventListener('keydown', (e) => {
+            // (Not while an input method composes: its Backspace edits the composition.)
+            if ((e.key !== 'Backspace' && e.key !== 'Delete') || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+            if (this.inputEl.value !== '') return
             e.preventDefault()
             this.cb.onRemove()
         })
 
-        // A row a host's feature lends the link (the link preview's
-        // "Preview" / "Hide preview"), shown only when it is given.
-        this.extraBtn = document.createElement('button')
-        this.extraBtn.type = 'button'
-        this.extraBtn.className = 'ezco-mde-link-popover-btn'
-        this.extraBtn.addEventListener('click', (e) => {
-            e.preventDefault()
-            this.extraRun?.()
+        // The × at the input's right end: empties the target (applying that,
+        // or Backspace once more, removes the link).
+        this.clearBtn = glyph(CLOSE_ICON, 'Clear the link’s target', 'ezco-mde-link-popover-clear', () => {
+            this.inputEl.value = ''
+            this.refreshControls()
+            this.previewSoon(0)
+            this.inputEl.focus()
         })
+        this.clearBtn.tabIndex = -1
+        field.append(this.inputEl, this.clearBtn)
 
-        this.dom.replaceChildren(this.inputEl, divider, saveBtn, removeBtn)
+        this.applyBtn = labelled(button('ezco-mde-link-popover-apply'), 'Apply')
+        this.applyBtn.type = 'submit'
+        this.applyBtn.innerHTML = CHECK_ICON
+        row.append(field, this.applyBtn)
+
+        this.previewEl = document.createElement('div')
+        this.previewEl.className = 'ezco-mde-link-popover-preview'
+        this.previewEl.hidden = true
+
+        this.dom.replaceChildren(row, this.previewEl)
     }
 
-    /** Show the current URL in the input. `focus` selects the input for
-     *  immediate editing (used when creating a link). */
-    show(href: string, focus: boolean, extra: { label: string; run: () => void } | null = null): void {
+    /** Show `href` in the input (the link's, or '' for a new one). `focus`
+     *  selects the input for immediate editing (used when creating a link).
+     *  `preview`, when a feature lends one, previews the input's URL now and
+     *  as it is edited. */
+    show(href: string, focus: boolean, preview: LinkPopoverPreview | null = null): void {
         this.inputEl.value = href
-        this.extraRun = extra?.run ?? null
-        if (extra) {
-            this.extraBtn.textContent = extra.label
-            this.extraBtn.setAttribute('aria-label', extra.label)
-            this.dom.append(this.extraBtn)
-        } else this.extraBtn.remove()
+        this.current = href
+        this.preview = preview
+        this.previewed = null
+        this.refreshControls()
+        this.previewSoon(0)
         if (focus) {
             requestAnimationFrame(() => {
                 this.inputEl.focus()
@@ -113,7 +176,90 @@ export class LinkPopover {
         }
     }
 
+    /** The popover went away: no preview keeps loading for it. */
+    hidden(): void {
+        clearTimeout(this.previewTimer)
+        this.previewAbort?.abort()
+        this.previewAbort = null
+        this.previewed = null
+        this.setPreview(null)
+    }
+
     destroy(): void {
+        this.hidden()
         this.dom.remove()
+    }
+
+    /** Apply muted while there is nothing to apply; the × only over text. */
+    private refreshControls(): void {
+        const value = this.inputEl.value.trim()
+        const unchanged = value === this.current
+        this.applyBtn.classList.toggle('is-muted', unchanged)
+        this.applyBtn.setAttribute('aria-disabled', String(unchanged))
+        this.clearBtn.hidden = this.inputEl.value === ''
+    }
+
+    // ── The preview under the input ────────────────────────────────
+
+    /** Preview the input's URL after it has rested `delay` ms. */
+    private previewSoon(delay = PREVIEW_DEBOUNCE_MS): void {
+        clearTimeout(this.previewTimer)
+        if (!this.preview) return this.setPreview(null)
+        const href = this.inputEl.value.trim()
+        // Already showing (or fetching) this one: nothing to do.
+        if (href === this.previewed) return
+        this.previewTimer = setTimeout(() => void this.previewNow(href), delay)
+    }
+
+    private async previewNow(href: string): Promise<void> {
+        this.previewAbort?.abort()
+        this.previewed = href
+        if (!href || !this.preview) return this.setPreview(null)
+        const abort = new AbortController()
+        this.previewAbort = abort
+        // The old card stays while the new one loads (no flicker while
+        // typing); it goes when the answer is "none".
+        const card = await this.preview(href, abort.signal).catch(() => null)
+        if (abort.signal.aborted) return
+        if (card && 'ask' in card) return this.setOffer(card, abort.signal)
+        this.setPreview(card)
+    }
+
+    /** The "Preview" button standing for a card not fetched yet. */
+    private setOffer(offer: LinkPopoverPreviewOffer, signal: AbortSignal): void {
+        const ask = button('ezco-mde-link-popover-ask', 'Preview')
+        ask.setAttribute('aria-label', 'Preview the link')
+        ask.addEventListener('click', (e) => {
+            e.preventDefault()
+            ask.disabled = true
+            void offer.ask().then((card) => {
+                if (signal.aborted) return
+                if (card) this.setPreview(card)
+                else {
+                    ask.textContent = 'No preview'
+                    this.cb.onResize?.()
+                }
+            }, () => (ask.disabled = false))
+        })
+        this.previewEl.replaceChildren(ask)
+        this.previewEl.hidden = false
+        this.cb.onResize?.()
+    }
+
+    private setPreview(card: LinkPopoverPreviewCard | null): void {
+        if (!card) {
+            if (this.previewEl.hidden) return
+            this.previewEl.replaceChildren()
+            this.previewEl.hidden = true
+            this.cb.onResize?.()
+            return
+        }
+        if (card.pin) {
+            const pin = card.pin
+            card.dom.append(glyph(PIN_ICON, 'Show in note', 'ezco-mde-link-card-pin', () => pin()))
+        }
+        this.previewEl.replaceChildren(card.dom)
+        this.previewEl.hidden = false
+        this.cb.onResize?.()
     }
 }

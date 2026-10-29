@@ -212,7 +212,7 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | Images `![alt](path)` | read from the vault as bytes; `\|200` in the alt sizes; pasted or dropped images are stored under `attachments/` |
 | Video and audio `![alt](clip.mp4)`, `![[clip.mp4\|400]]`, `![[talk.mp3]]` | a `<video controls>` or `<audio controls>` over the file's bytes from the vault (`mp4`, `m4v`, `mov`, `webm`, `ogv`; `mp3`, `m4a`, `aac`, `wav`, `ogg`, `opus`, `flac`), `\|400` in the alt or the alias for its width; a file on the web loads nothing until played. With the setting `embeds.media` off, a small card naming the file |
 | PDF `![[paper.pdf]]`, `![](paper.pdf)` | the browser's PDF viewer in the note, over the file's bytes (a `data:` URL, so the frame's document has an opaque origin; the viewer is the browser's, and WebKitGTK has none); a PDF on the web (`https://…/paper.pdf` on its own line, or `![](…)`) is never framed: a card that opens it in a new tab |
-| Provider embeds: a URL on its own line, or `![](url)` | YouTube (`watch?v=`, `youtu.be`, `shorts`), Vimeo, SoundCloud (a track or a set), Bandcamp (the `EmbeddedPlayer` URL from its Share → Embed, in the note's colours; an album or track page is a card that opens it in a new tab), CodePen (a pen): a card naming the provider and what the URL says, then, pressed (a click, or Enter/Space: ↓ from the URL's line reaches it), the player in a sandboxed frame from the privacy-enhanced host where there is one (`youtube-nocookie.com`, Vimeo's `dnt=1`); Escape or × puts the card back. Nothing is asked of the provider before the press. "Its own line" is a paragraph that is the URL alone (spaces aside), as a bare URL, `<url>`, `[url](url)` or unlinked; a URL with text around it, or a link with other text, stays a link. The note keeps the URL as written, so any other viewer shows a link. `embeds.players` off shows none. A host adds its own case for such a URL (a link preview's card) after the players' with `addOwnLineCase(editor, (editor, href, paragraph) => card | null)` and `redrawOwnLines(view)` once its data is in |
+| Provider embeds: a URL on its own line, or `![title](url)` (the embed form) | YouTube (`watch?v=`, `youtu.be`, `shorts`), Vimeo, Spotify (a track, album, playlist, episode, show or artist), SoundCloud (a track or a set), Bandcamp (the `EmbeddedPlayer` URL from its Share → Embed, in the note's colours; an album or track page is a card that opens it in a new tab), Apple Music (an album, a song, a playlist), CodePen (a pen), Loom (a recording), Figma (a file, design, prototype or board): a card naming the provider and what the URL says, then, pressed (a click, or Enter/Space: ↓ from the URL's line reaches it), the player in a sandboxed frame from the privacy-enhanced host where there is one (`youtube-nocookie.com`, Vimeo's `dnt=1`); Escape or × puts the card back. Nothing is asked of the provider before the press. "Its own line" is a paragraph that is the URL alone (spaces aside), as a bare URL, `<url>`, `[url](url)` or unlinked; a URL with text around it, or a link with other text, stays a link. The note keeps the URL as written, so any other viewer shows a link. `![title](url)` is the explicit form, the card titled by the alt text (elsewhere it reads as an image's link); the bare URL on its own line the implicit one. There is no other embed syntax: raw HTML stays off, and no `<iframe>` is ever written into a note. The `/embed` slash command opens a prompt under the caret that takes a link or a platform's "Embed" code (`<iframe src="…">`): a provider's URL becomes `![](url)`, a snippet's `src` is mapped back to its provider's URL (`youtube.com/embed/ID` and `youtube-nocookie.com/embed/ID` to `watch?v=ID`, `open.spotify.com/embed/…`, `w.soundcloud.com/player/?url=…`, `player.vimeo.com/video/ID`, `embed.music.apple.com/…`, `loom.com/embed/…`, CodePen's `embed/`, Figma's `figma.com/embed?url=…` to the file's URL, Bandcamp's `bandcamp.com/EmbeddedPlayer/…`, which is its own URL), a snippet whose host no provider knows is refused with a line saying so, and any other URL goes on its own line as a link (a preview card's place). A snippet pasted into the note is mapped the same way. `embeds.players` off shows none. A host adds its own case for such a URL (a link preview's card) after the players' with `addOwnLineCase(editor, (editor, href, paragraph) => card | null)` and `redrawOwnLines(view)` once its data is in |
 | Front matter | the note's properties as the YAML itself, a plain text block of the note, kept byte for byte. At rest (the caret elsewhere) one muted line above the title shows their values in the chrome's face, links first (`related Other note · tags design, editor · date 2026-10-26`), cut to one line with the whole on hover: `id` left out (`frontMatter.quiet`), `title` too when the first heading says the same, a link as its name (a press follows it), nothing at all when nothing is left, or a count (`frontMatter.summary`). ↑ from the note's first line, a press on the line, Tab to it and Enter, or "Edit properties" in the gutter menu puts the caret in the YAML, drawn in the code face with no surface: keys, dashes, quotes and comments muted, `id` fainter, links in the link colour and drawn as their names off the caret's line (⌘/Ctrl-Enter or ⌘-click follows one), a line the YAML parser rejects underlined and kept as written. Enter keeps the indent and a list's `- ` (after a bare `key:` it indents, for a map or, with `- ` typed, a list; on an empty entry it ends the list); `[[` offers the vault's notes and writes the quotes YAML needs (`related: "[[Other note]]"`); Backspace in an empty block removes it; Escape or ↓ past the last line leaves, and the YAML closes again unless `frontMatter.collapsed` is off. A note gets front matter by `---` typed on its first line (which asks: front matter, or a divider?), by pasting a `---` block at its top, or by the "Front matter" slash command. `id:` assigned on first open when the host asks (`assignId`); an empty block given to every note opened without one when it asks (`ensure`) |
 | Line breaks | every newline inside a paragraph is a line break, written back as it was typed (a plain newline, trailing spaces, or `\`); one made with Shift-Enter is written `\` |
 | Blank lines | blocks are spaced by the editor; a run of blank lines between two paragraphs, typed or pasted, is kept all the same, each past the first an empty paragraph (written as a non-breaking space, U+00A0; one read as `&nbsp;` or `&#160;` is written back so) |
@@ -224,9 +224,14 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 ### Embeds: the providers
 
 `createEditor({ embeds: { providers } })` gives the players a URL shows as:
-`DEFAULT_EMBED_PROVIDERS` (`youtube`, `vimeo`, `soundcloud`, `bandcamp`,
-`codepen`, `pdfProvider`) unless given, `[]` for none, or a list of the
-host's own:
+`DEFAULT_EMBED_PROVIDERS` (`youtube`, `vimeo`, `spotify`, `soundcloud`,
+`bandcamp`, `appleMusic`, `codepen`, `loom`, `figma`, `pdfProvider`)
+unless given, `[]` for none, or a list of the host's own. Each is chosen
+because the URL alone determines its player; Twitch is not among them (its
+player needs a `parent=` naming the host page's domain, which only a host
+knows: a host can add it as its own provider). A provider's
+`canonical(match)` is the URL a note keeps for a match read from its
+player's address (an embed code's `src`).
 
 ```ts
 import { createEditor, DEFAULT_EMBED_PROVIDERS, type EmbedProvider } from '@joinezco/markdown-editor'
@@ -354,7 +359,15 @@ wider than 3:2), read from its Open Graph tags (`og:title`,
 `<title>` and `<meta name="description">`, where those say nothing). A
 press on the card, or Enter on it, follows the link. A link in a sentence never
 moves the text: its card floats by it when the pointer rests on it, or at
-once from "Preview" in the link popover (or Tab with the caret in it).
+once from Tab with the caret in it. The link popover (the caret in a link)
+shows the card under its input when the note does not show it already (a
+link in a sentence; a URL marked plain, from the cache or on "Preview"; see
+below), and follows the input as it is
+edited (after a 400 ms rest, through the cache), so a URL being typed is
+previewed before it is applied. Its input has a × that clears it and one
+✓ "Apply" (muted until the input differs from the link); an empty target
+is no link: applying it, or Backspace or Delete in the already empty
+input, removes the link and keeps its text.
 While a page loads nothing is drawn, and a page without a preview draws
 nothing at all. The card is view state: the note stays as written.
 
@@ -379,13 +392,23 @@ when there is an identity (`comments.author`, or `linkPreview.identity`),
 in memory otherwise (`linkPreview.cacheFile` names another file, or
 `false`). Previews are turned off, most specific first:
 
-- one link: `[https://example.com]{.nopreview}` (the card's ×, or "Hide
-  preview" in the link popover, writes it; "Show preview" takes it away;
-  it stops a player too);
-- one note: `previews: false` in its front matter (`true` turns them on
-  over the host's default, never over a reader's "off");
-- one reader: the settings `linkPreviews.cards` and `linkPreviews.hover`;
-- the host's defaults: `linkPreview: { cards: false }`, `{ hover: false }`.
+- one link: `[https://example.com]{.nopreview}` (the card's × writes it;
+  it stops a player too). The link popover then fetches nothing on a
+  click into the link: it shows the card only if the cache has it, else
+  a "Preview" button that fetches on its press; for a URL on its own line
+  the pin on that card, "Show in note", takes the marker away;
+- one note: `previews: false` in its front matter: no card, no hover, and
+  nothing in or fetched by the link popover (`true` turns cards and hover
+  on over the host's default, never over a reader's "off");
+- one reader: the settings `linkPreviews.cards`, `linkPreviews.hover` and
+  `linkPreviews.popover` (the card in the link popover);
+- the host's defaults: `linkPreview: { cards: false }`, `{ hover: false }`,
+  `{ popover: false }`.
+
+Without `linkPreview` nothing is fetched anywhere, the popover included.
+For a link not marked plain the popover fetches the card of the URL in
+its input (the link's, or one being typed) unless the reader or the host
+turned `popover` off.
 
 They are on otherwise.
 

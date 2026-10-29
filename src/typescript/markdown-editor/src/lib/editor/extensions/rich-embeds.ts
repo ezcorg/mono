@@ -382,7 +382,10 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         })
         dom.classList.add('is-loaded')
         if (typeof aspect === 'number') dom.style.aspectRatio = String(aspect)
-        else dom.style.height = `${aspect.height}px`
+        // The height is the frame's (a player picks its layout by it:
+        // Spotify's at 152 px is its compact one, at 150 its mini one), so
+        // the box's border goes on top.
+        else dom.style.height = `calc(${aspect.height}px + 2px)`
         // A tall player (a short) is not wider than its height allows.
         if (typeof aspect === 'number' && aspect < 1) dom.style.maxWidth = `${Math.round(480 * aspect)}px`
         dom.tabIndex = -1
@@ -541,6 +544,28 @@ function cardAt(view: EditorView, end: number): HTMLElement | null {
     return root.querySelector<HTMLElement>('[tabindex="0"]') ?? (root.hasAttribute('tabindex') ? root : null)
 }
 
+/** Whether `pos` is on the same visual line as its textblock's start. */
+function onFirstLine(view: EditorView, pos: number, start: number): boolean {
+    const at = view.coordsAtPos(pos, -1)
+    const top = view.coordsAtPos(start, 1)
+    return Math.abs(at.top - top.top) < Math.max(2, (top.bottom - top.top) / 2)
+}
+
+/**
+ * Focus a card's target for an arrow key, and take the key only when the
+ * focus went there. An engine may refuse the focus (Firefox does for an
+ * `<a>` inside the editing host, which the link preview's card once was):
+ * a key taken then would leave the caret where it was, the arrow doing
+ * nothing; left to the editor, it at least moves the caret on.
+ */
+function enterCard(card: HTMLElement | null, event: KeyboardEvent): boolean {
+    if (!card) return false
+    card.focus()
+    if (document.activeElement !== card) return false
+    event.preventDefault()
+    return true
+}
+
 export const RichEmbeds = Extension.create<RichEmbedsOptions, RichEmbedsStorage>({
     name: 'richEmbeds',
 
@@ -588,21 +613,19 @@ export const RichEmbeds = Extension.create<RichEmbedsOptions, RichEmbedsStorage>
                         // so `endOfTextblock` would see it as a line of the
                         // paragraph: a URL's line goes down into it from
                         // anywhere on it.)
-                        if (event.key === 'ArrowDown') {
-                            const card = cardAt(view, $from.end())
-                            if (!card) return false
-                            event.preventDefault()
-                            card.focus()
-                            return true
-                        }
-                        if (!view.endOfTextblock('up') || $from.depth < 1) return false
+                        if (event.key === 'ArrowDown') return enterCard(cardAt(view, $from.end()), event)
+                        // Up from the block's first line enters the card of
+                        // the block above. A URL's line with its own card is
+                        // not asked `endOfTextblock`: the card is part of its
+                        // lines (the widget right after the text), so that
+                        // says false at the URL's end, and ↑ moved natively
+                        // to the URL above, over its card. Its first line is
+                        // read from the coordinates instead.
+                        const first = cardAt(view, $from.end()) ? onFirstLine(view, $from.pos, $from.start()) : view.endOfTextblock('up')
+                        if (!first || $from.depth < 1) return false
                         const above = Selection.findFrom(view.state.doc.resolve($from.before()), -1, true)
                         if (!above) return false
-                        const card = cardAt(view, above.$from.end())
-                        if (!card) return false
-                        event.preventDefault()
-                        card.focus()
-                        return true
+                        return enterCard(cardAt(view, above.$from.end()), event)
                     },
                 },
                 view(view) {

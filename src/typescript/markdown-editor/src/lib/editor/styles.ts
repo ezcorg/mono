@@ -1936,7 +1936,9 @@ export const styleModule: StyleModule = new StyleModule({
         'max-width': 'none',
         'object-fit': 'cover',
     },
-    '.ezco-mde-link-card-hide': {
+    // The × that hides a card in the note, and the pin that puts one back
+    // from the link popover: one look, at the card's corner.
+    '.ezco-mde-link-card-hide, .ezco-mde-link-card-pin': {
         position: 'absolute',
         top: '6px',
         right: '6px',
@@ -1956,27 +1958,35 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-link-card:hover .ezco-mde-link-card-hide, .ezco-mde-link-card:focus-within .ezco-mde-link-card-hide': {
         opacity: 1,
     },
-    '.ezco-mde-link-card-hide:hover, .ezco-mde-link-card-hide:focus-visible': {
+    // In the popover the pin is the one thing to do with the card: always
+    // shown.
+    '.ezco-mde-link-card-pin': {
+        opacity: 1,
+    },
+    '.ezco-mde-link-card-hide:hover, .ezco-mde-link-card-hide:focus-visible, .ezco-mde-link-card-pin:hover, .ezco-mde-link-card-pin:focus-visible': {
         color: 'var(--ezco-mde-context-menu-color)',
         background: 'var(--ezco-mde-context-menu-bg-hover)',
         outline: 'none',
     },
-    '.ezco-mde-link-card-hide svg': {
+    '.ezco-mde-link-card-hide svg, .ezco-mde-link-card-pin svg': {
         width: '12px',
         height: '12px',
     },
     // ─────────────────────────────────────────────────────────────
-    // Inline link popover (extensions/link-menu.ts) — the editable URL card
-    // shown when the caret is in a link (input + Save + Remove). Shares the
-    // dark context-menu palette so it reads as part of the same family as the
-    // block-action / selection menus. Both buttons are neutral (no coloured
-    // "primary" fill).
+    // Inline link popover (ui/link-popover.ts, extensions/link-menu.ts): the
+    // URL's input with a × at its right end, one "Apply" glyph beside it,
+    // and, when a host gives previews, the link's card under them. The
+    // context-menu surface, 320px wide (within tippy's 350px cap, which a
+    // fourth button once overflowed); the card inside takes the popover's
+    // width rather than its own 560px.
     // ─────────────────────────────────────────────────────────────
     '.ezco-mde-link-popover': {
         display: 'flex',
-        'align-items': 'center',
-        gap: '2px',
-        'max-width': '480px',
+        'flex-direction': 'column',
+        gap: '5px',
+        'box-sizing': 'border-box',
+        width: '320px',
+        'max-width': 'calc(100vw - 16px)',
         padding: '4px 5px',
         background: 'var(--ezco-mde-context-menu-bg)',
         color: 'var(--ezco-mde-context-menu-color)',
@@ -1987,36 +1997,25 @@ export const styleModule: StyleModule = new StyleModule({
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
     },
-    '.ezco-mde-link-popover-divider': {
-        width: '1px',
-        'align-self': 'stretch',
-        margin: '4px 3px',
-        background: 'var(--ezco-mde-context-menu-border)',
+    '.ezco-mde-link-popover-row': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '3px',
     },
-    '.ezco-mde-link-popover-btn': {
-        appearance: 'none',
-        '-webkit-appearance': 'none',
-        background: 'transparent',
-        color: 'inherit',
-        border: 'none',
-        padding: '5px 9px',
-        'border-radius': '5px',
-        cursor: 'pointer',
-        'font-family': 'inherit',
-        'font-size': '12.5px',
-        'line-height': 1.2,
-        'white-space': 'nowrap',
-    },
-    '.ezco-mde-link-popover-btn:hover, .ezco-mde-link-popover-btn:focus-visible': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        outline: 'none',
+    '.ezco-mde-link-popover-field': {
+        position: 'relative',
+        display: 'flex',
+        flex: '1 1 auto',
+        'min-width': 0,
     },
     '.ezco-mde-link-popover-input': {
-        width: '250px',
-        padding: '6px 9px',
+        flex: '1 1 auto',
+        'min-width': 0,
+        'box-sizing': 'border-box',
+        // Room at the right end for the ×.
+        padding: '6px 28px 6px 9px',
         'border-radius': '6px',
         border: 'none',
-        // border: '1px solid var(--ezco-mde-context-menu-border)',
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         color: 'var(--ezco-mde-context-menu-color)',
         'font-family': 'inherit',
@@ -2024,10 +2023,118 @@ export const styleModule: StyleModule = new StyleModule({
         outline: 'none',
     },
     '.ezco-mde-link-popover-input:focus': {
-        'border-color': 'var(--ezco-mde-link-color)',
+        'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-accent)',
     },
     '.ezco-mde-link-popover-input::placeholder': {
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-link-popover-clear, .ezco-mde-link-popover-apply': {
+        appearance: 'none',
+        '-webkit-appearance': 'none',
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        padding: 0,
+        border: 'none',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-link-popover-clear': {
+        position: 'absolute',
+        top: '50%',
+        right: '4px',
+        width: '20px',
+        height: '20px',
+        'margin-top': '-10px',
+        'border-radius': '4px',
+    },
+    '.ezco-mde-link-popover-clear[hidden]': {
+        display: 'none',
+    },
+    '.ezco-mde-link-popover-clear svg': {
+        width: '11px',
+        height: '11px',
+    },
+    '.ezco-mde-link-popover-apply': {
+        flex: 'none',
+        width: '28px',
+        height: '28px',
+        'border-radius': '5px',
+        color: 'var(--ezco-mde-accent)',
+    },
+    // Nothing to apply: muted, still a submit (Enter in the input submits).
+    '.ezco-mde-link-popover-apply.is-muted': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        opacity: 0.6,
+        cursor: 'default',
+    },
+    '.ezco-mde-link-popover-clear:hover, .ezco-mde-link-popover-apply:hover, .ezco-mde-link-popover-apply:focus-visible': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        outline: 'none',
+    },
+    '.ezco-mde-link-popover-apply.is-muted:hover': {
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-link-popover-apply.is-muted:focus-visible': {
+        'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-context-menu-border)',
+    },
+    // The `/embed` prompt (extensions/embed-command.ts): the same surface,
+    // and a quiet line under the input when what was given is refused.
+    '.ezco-mde-embed-prompt .ezco-mde-link-popover-input': {
+        'padding-right': '9px',
+    },
+    '.ezco-mde-embed-prompt-notice': {
+        padding: '0 4px 2px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'font-size': '12px',
+        'line-height': 1.35,
+    },
+    '.ezco-mde-embed-prompt-notice[hidden]': {
+        display: 'none',
+    },
+    // "Preview", for a link marked plain: its card is fetched on the press.
+    '.ezco-mde-link-popover-ask': {
+        appearance: 'none',
+        '-webkit-appearance': 'none',
+        'align-self': 'flex-start',
+        padding: '4px 9px',
+        border: 'none',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'font-family': 'inherit',
+        'font-size': '12.5px',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-link-popover-ask:hover, .ezco-mde-link-popover-ask:focus-visible': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        outline: 'none',
+    },
+    '.ezco-mde-link-popover-preview[hidden]': {
+        display: 'none',
+    },
+    // The card in the popover: the popover's width, a shorter row, a
+    // narrower image.
+    '.ezco-mde-link-card.is-in-popover': {
+        'max-width': '100%',
+    },
+    '.ezco-mde-link-card.is-in-popover .ezco-mde-link-card-link.ezco-mde-link-card-link': {
+        'min-height': '64px',
+    },
+    '.ezco-mde-link-card.is-in-popover .ezco-mde-link-card-text': {
+        padding: '8px 10px',
+        // Clear of the pin at the corner, when there is one.
+        'padding-right': '30px',
+    },
+    '.ezco-mde-link-card.is-in-popover .ezco-mde-link-card-media': {
+        width: '88px',
+    },
+    '.ezco-mde-link-card.is-in-popover .ezco-mde-link-card-media.is-wide': {
+        width: '112px',
     },
     // ─────────────────────────────────────────────────────────────
     // File-search / command toolbar (tagged `.ezco-mde-toolbar`).

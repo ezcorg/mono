@@ -57,6 +57,7 @@ export const EditorSettingsSchema = z.object({
         .object({
             cards: z.boolean().default(true).describe('Show a card (title, description, image) under a URL standing on its own line.'),
             hover: z.boolean().default(true).describe('Show a link’s card floating by it when the pointer rests on it.'),
+            popover: z.boolean().default(true).describe('Show a link’s card in its link popover, under the address (and the card of an address as it is typed there).'),
         })
         .meta({ title: 'Link previews' }),
     // Read only where the host gave `live` or `share` (live/live.ts).
@@ -125,6 +126,7 @@ export type SettingPath =
     | 'frontMatter.quiet'
     | 'linkPreviews.cards'
     | 'linkPreviews.hover'
+    | 'linkPreviews.popover'
     | 'live.showAuthors'
     | 'live.presence'
 

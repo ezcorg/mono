@@ -2,6 +2,7 @@ import { SlashCommand } from '../extensions/slash-commands'
 import type { Transaction } from '@tiptap/pm/state'
 import { keepApartFromCodeAbove } from '../extensions/code-tabs'
 import { TERMINAL_LANGUAGE } from '../extensions/terminal'
+import { openEmbedPrompt } from '../extensions/embed-command'
 
 /**
  * Default slash-command palette for the markdown editor.
@@ -121,6 +122,18 @@ export const defaultSlashCommands: SlashCommand[] = [
         icon: '¹',
         command: ({ editor, range }) =>
             editor.chain().focus().deleteRange(range).insertFootnote().run(),
+    },
+    {
+        title: 'Embed',
+        description: 'A player or page from YouTube, Spotify, Vimeo, SoundCloud… loaded when pressed',
+        icon: '▶',
+        // A prompt under the caret for a link or a platform's embed code
+        // (extensions/embed-command.ts): Enter puts `![](url)` in the note,
+        // drawn as the provider's card; nothing is written before that.
+        command: ({ editor, range }) => {
+            editor.chain().focus().deleteRange(range).run()
+            openEmbedPrompt(editor, editor.state.selection.from)
+        },
     },
     {
         title: 'Table',

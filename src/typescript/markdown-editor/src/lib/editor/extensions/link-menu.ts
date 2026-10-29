@@ -2,15 +2,16 @@ import { Editor, Extension, getMarkRange } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { caretRect, popover, type Popover } from '../ui/popover'
-import { LinkPopover } from '../ui/link-popover'
+import { LinkPopover, type LinkPopoverPreview } from '../ui/link-popover'
 import type { WikilinkStorage } from './wikilink'
 
 /**
  * Inline link affordances:
  *
  * - A plain click on a link just places the caret (Link is configured with
- *   `openOnClick: false`) and reveals an inline popover with the URL plus
- *   Open / Edit / Remove.
+ *   `openOnClick: false`) and reveals an inline popover with the URL to edit
+ *   (`ui/link-popover.ts`: the input, its ×, one Apply glyph, and the link
+ *   preview's card under them when a host gives previews).
  * - Following the link requires the platform "open" gesture — ⌘-click on
  *   macOS, Ctrl-click elsewhere (we accept either) — or, for keyboard-only
  *   use, the popover's focusable "Open" control and the `Mod-Enter`
@@ -91,6 +92,7 @@ class LinkPopoverView {
             onSave: (href) => this.save(href),
             onCancel: () => this.cancel(),
             onFocusChange: (focused) => { this.editing = focused },
+            onResize: () => this.popup?.update(),
         })
 
         // A press outside the editor and the popover closes it (the popover's
@@ -169,25 +171,22 @@ class LinkPopoverView {
         return range ?? null
     }
 
-    /** The link preview's row for this link (link-preview/extension.ts):
-     *  "Preview", "Hide preview" or "Show preview", or nothing without a
-     *  host's `linkPreview`. Read from the storage, not imported, as that
-     *  extension imports `followHref` from here. */
-    private previewAffordance(range: { from: number; to: number }, href: string) {
+    /** The link preview's card for the popover (link-preview/extension.ts),
+     *  for the link at `range` (null while a link is being made), or null
+     *  without a host's `linkPreview`. Read from the storage, not imported,
+     *  as that extension imports `followHref` from here. */
+    private previewFor(range: { from: number; to: number } | null, href: string): LinkPopoverPreview | null {
         const previews = (this.editor.storage as any).linkPreviews as
-            | { affordance?: (from: number, to: number, href: string) => { label: string; run: () => void } | null }
+            | { popoverPreview?: (link: { from: number; to: number; href: string } | null, done: () => void) => LinkPopoverPreview | null }
             | undefined
-        const offer = previews?.affordance?.(range.from, range.to, href)
-        if (!offer) return null
-        return {
-            label: offer.label,
-            run: () => {
-                // The row's work changes the link (a marker) or floats a
-                // card by it: either way this popover is done.
-                this.hide()
-                offer.run()
-            },
+        // The pin's work puts the card back into the note: this popover is
+        // done then, and stays shut while the caret is in the link (as after
+        // Escape), or it would open again at once over the card.
+        const done = () => {
+            this.dismissed = true
+            this.hide()
         }
+        return previews?.popoverPreview?.(range ? { ...range, href } : null, done) ?? null
     }
 
     private selectionInCode(): boolean {
@@ -222,8 +221,8 @@ class LinkPopoverView {
         this.popup = popover(this.view.dom, this.popover.dom, {
             rect: () => this.getRect(),
             placement: 'top',
-            // Its own width (styles.ts caps it): tippy's 350px cut off a
-            // fourth button (the link preview's).
+            // Its own width (styles.ts: 320px, the preview card inside it):
+            // within tippy's 350px cap, which once cut off a fourth button.
             maxWidth: 'none',
             // A press in the editor is the editor's (`update` decides); one
             // elsewhere dismisses it, or cancels an edit in progress.
@@ -247,7 +246,7 @@ class LinkPopoverView {
         // instance doesn't re-measure, so it would stay anchored to the old
         // link. Force the popper to recompute against the new anchor rect.
         const reanchor = this.mode === 'shown'
-        this.popover.show(href, false, this.previewAffordance(range, href))
+        this.popover.show(href, false, this.previewFor(range, href))
         this.popup!.show()
         this.mode = 'shown'
         this.shownKey = key
@@ -267,7 +266,7 @@ class LinkPopoverView {
         const range = this.linkRangeAtSelection()
         this.getRect = () => this.anchorRect(range)
         this.ensurePopup()
-        this.popover.show(this.currentHref(), true)
+        this.popover.show(this.currentHref(), true, this.previewFor(range, this.currentHref()))
         this.popup!.show()
         this.mode = 'shown'
         this.shownKey = null
@@ -301,6 +300,7 @@ class LinkPopoverView {
         this.mode = 'hidden'
         this.editing = false
         this.shownKey = null
+        this.popover.hidden()
         this.popup?.hide()
     }
 }

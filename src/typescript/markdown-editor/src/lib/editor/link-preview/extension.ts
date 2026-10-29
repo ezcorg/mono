@@ -22,12 +22,17 @@
  *   comes. The keyboard is the seam's: ↓ from the URL's line into the
  *   card, ↑ (or Escape) back (`leaveCard`), Enter follows.
  * - A link inside prose never moves the text: its card floats by the link,
- *   after the pointer has rested on it a moment, or at once from the link
- *   popover's "Preview" and from Tab with the caret in it.
+ *   after the pointer has rested on it a moment, or at once from Tab with
+ *   the caret in it.
+ * - The link popover (`ui/link-popover.ts`) shows the card of the URL in
+ *   its input when the note does not show it already (a link in prose, a
+ *   URL marked plain, one being typed), following the input as it is
+ *   edited; for a URL marked plain its pin takes the marker away
+ *   (`popoverPreview`).
  *
  * Turning previews off, most specific first (`previewsAllowed`): a link
- * marked `[https://…]{.nopreview}` (the card's ×, or "Hide preview" in the
- * link popover, writes it); a note whose front matter says
+ * marked `[https://…]{.nopreview}` (the card's × writes it, the link
+ * popover's pin takes it away); a note whose front matter says
  * `previews: false`; the settings `linkPreviews.cards` and
  * `linkPreviews.hover`; a note's `previews: true`; the host's defaults (`linkPreview.cards`,
  * `linkPreview.hover`); and on, when the host gave `linkPreview` at all.
@@ -39,8 +44,10 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { VfsInterface } from '@joinezco/storage'
 import { settingsOf } from '../settings'
 import { followHref } from '../extensions/link-menu'
-import { addOwnLineCase, leaveCard, markedPlain, NO_PREVIEW_CLASS, ownLineCard, ownLines, ownLineUrl, playerCase, redrawOwnLines, type OwnLineCase } from '../extensions/rich-embeds'
+import { addOwnLineCase, configuredProviders, leaveCard, markedPlain, NO_PREVIEW_CLASS, ownLineCard, ownLines, ownLineUrl, playerCase, redrawOwnLines, type OwnLineCase } from '../extensions/rich-embeds'
 import { popover, type Popover } from '../ui/popover'
+import type { LinkPopoverPreview } from '../ui/link-popover'
+import { matchProvider } from '../extensions/embed-providers'
 import { el, glyph } from '../ui/dom'
 import { CLOSE_ICON } from '../ui/icons'
 import { cacheFor, cachePath, previewKey, type LinkPreviewCache, type LinkPreviewFetch } from './cache'
@@ -72,6 +79,9 @@ export interface LinkPreviewHost {
     cacheFile?: string | false
     /** Whose cache: the comments' author (the vault's identity) by default. */
     identity?: string
+    /** The link's card in the link popover, unless the reader's setting
+     *  `linkPreviews.popover` says otherwise (default true). */
+    popover?: boolean
     /** How long a fetch may take, in ms (8000). */
     timeout?: number
     /** How long the pointer rests on a link before its card floats, in ms (500). */
@@ -89,8 +99,16 @@ export interface LinkPreviewsOptions {
 export interface LinkPreviewsStorage {
     /** The cache this editor reads (shared with every editor over the same file). */
     cache: LinkPreviewCache | null
-    /** What the link popover offers for the link at `from…to` (`href`). */
-    affordance(from: number, to: number, href: string): { label: string; run: () => void } | null
+    /**
+     * The preview the link popover shows under its input, for the link at
+     * `link` (null while a link is being made): a function from the input's
+     * URL to its card (or, for a link marked plain whose card is not
+     * cached, an offer of it, fetched on "Preview"), or null when the
+     * popover shows none (the note's `previews: false`, the reader's or
+     * the host's `popover` off). `done` closes the popover (the pin's work
+     * is done).
+     */
+    popoverPreview(link: { from: number; to: number; href: string } | null, done: () => void): LinkPopoverPreview | null
 }
 
 /** The extension's storage, or null in an editor made without `linkPreview`. */
@@ -164,6 +182,31 @@ export function previewsAllowed(editor: Editor, kind: 'cards' | 'hover', link?: 
     return host[kind] ?? true
 }
 
+/**
+ * Whether the link popover shows a link's preview under its input, most
+ * specific first: never in a note that says `previews: false`; else the
+ * reader's `linkPreviews.popover`, else the host's `linkPreview.popover`,
+ * else on. (A link's own `{.nopreview}` is the popover's business: its
+ * card is shown from the cache alone, or fetched when "Preview" is
+ * pressed, never on a plain click.)
+ */
+function popoverPreviews(editor: Editor, host: LinkPreviewHost): boolean {
+    if (notePreviews(editor.state.doc) === false) return false
+    return settingsOf(editor)?.chosen('linkPreviews.popover') ?? host.popover ?? true
+}
+
+/** Whether every text of the link at `from…to` is marked plain. */
+function linkMarked(doc: PMNode, from: number, to: number): boolean {
+    let all = true
+    let any = false
+    doc.nodesBetween(from, to, (n) => {
+        if (!n.isText) return
+        any = true
+        all &&= marked(n.marks)
+    })
+    return any && all
+}
+
 /** Every URL on its own line in `doc` a card may stand under (the seam's
  *  `ownLines`), with its marker. */
 function ownLineLinks(doc: PMNode): { pos: number; node: PMNode; link: OwnLineLink }[] {
@@ -184,15 +227,33 @@ function card(
     editor: Editor,
     href: string,
     preview: LinkPreviewData,
-    options: { floating?: boolean; onHide?: () => void; onEscape?: () => void; onLeave?: (direction: 'up' | 'down') => void } = {},
+    options: { floating?: boolean; inPopover?: boolean; onHide?: () => void; onEscape?: () => void; onLeave?: (direction: 'up' | 'down') => void } = {},
 ): HTMLElement {
     // Spans (drawn as blocks): the card stands inside the paragraph.
-    const root = el('span', `ezco-mde-link-card${options.floating ? ' is-floating' : ''}`)
+    const root = el('span', `ezco-mde-link-card${options.floating ? ' is-floating' : ''}${options.inPopover ? ' is-in-popover' : ''}`)
     root.contentEditable = 'false'
     root.dataset.linkPreview = href
-    const link = el('a', 'ezco-mde-link-card-link')
-    link.href = href
-    link.rel = 'noopener noreferrer nofollow'
+    // In the note, a span playing a link, not an `<a>`: Firefox will not
+    // focus an `<a>` anywhere inside an editing host (with or without
+    // `href`, under `contenteditable="false"` or not), so ↓ from the URL's
+    // line focused nothing there and the caret stood still; a span with a
+    // tabindex takes the focus in every engine. Enter and the middle button
+    // follow it as a click does; the browser's own link menu ("copy link")
+    // is what is lost there. The floating card and the popover's are
+    // appended to the body, outside the editing host: there a real `<a>`
+    // keeps every gesture of a link.
+    const inNote = !options.floating && !options.inPopover
+    let link: HTMLElement
+    if (inNote) {
+        link = el('span', 'ezco-mde-link-card-link')
+        link.setAttribute('role', 'link')
+        link.dataset.href = href
+    } else {
+        const a = el('a', 'ezco-mde-link-card-link')
+        a.href = href
+        a.rel = 'noopener noreferrer nofollow'
+        link = a
+    }
     // What the seam focuses on ↓ from the URL's line.
     link.tabIndex = 0
     link.setAttribute('aria-label', [preview.title, preview.siteName ?? hostOf(href)].filter(Boolean).join(' · '))
@@ -233,8 +294,24 @@ function card(
         e.stopPropagation()
         followHref(editor, href)
     })
+    // The middle button, as on a link (`auxclick`; an `<a>` has its own).
+    link.addEventListener('auxclick', (e) => {
+        if (!inNote || e.button !== 1) return
+        e.preventDefault()
+        e.stopPropagation()
+        followHref(editor, href)
+    })
     root.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey && e.target === link && options.floating)) {
+        // Enter follows, as on an `<a>` (the note's span is not one; an
+        // `<a>` clicks itself on Enter).
+        if (inNote && e.key === 'Enter' && e.target === link && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault()
+            e.stopPropagation()
+            followHref(editor, href)
+            return
+        }
+        // (In the link popover, Escape is the popover's: it cancels.)
+        if ((e.key === 'Escape' && options.onEscape) || (e.key === 'Tab' && e.shiftKey && e.target === link && options.floating)) {
             e.preventDefault()
             e.stopPropagation()
             options.onEscape?.()
@@ -347,7 +424,7 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
     },
 
     addStorage() {
-        return { cache: null, affordance: () => null }
+        return { cache: null, popoverPreview: () => null }
     },
 
     onBeforeCreate() {
@@ -464,35 +541,51 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
             return { from, to, href, nopreview, ownLine: false }
         }
 
-        storage.affordance = (from, to, href) => {
-            if (!isWebUrl(href)) return null
-            const state = editor.state
-            const $from = state.doc.resolve(from)
-            const own = ownLineLink($from.parent)
-            const nopreview = own ? own.nopreview : (() => {
-                let all = true
-                state.doc.nodesBetween(from, to, (n) => {
-                    if (n.isText) all &&= marked(n.marks)
-                })
-                return all
-            })()
-            if (nopreview) return { label: 'Show preview', run: () => void setPlain(editor, from, to, false) }
-            if (notePreviews(state.doc) === false) return null
-            // The card drawn (not a provider's player): its marker hides it.
-            if (own && !playerCase(editor, href, $from.parent) && previewsAllowed(editor, 'cards', own) && cache().peek(href)?.preview) {
-                return { label: 'Hide preview', run: () => void setPlain(editor, from, to, true) }
-            }
-            return {
-                label: 'Preview',
-                run: () => {
-                    const anchor = anchorAt(editor.view, from)
-                    if (!anchor) return
-                    void cache()
-                        .request(href, host.fetch)
-                        .then((preview) => {
-                            if (preview && anchor.isConnected) showFloating(anchor, href, preview, true)
-                        })
-                },
+        storage.popoverPreview = (link, done) => {
+            if (!popoverPreviews(editor, host)) return null
+            return async (href, signal) => {
+                if (!isWebUrl(href) || editor.isDestroyed) return null
+                // A provider's URL is its player's: nothing of the page is
+                // fetched for it, here as in the note.
+                if (matchProvider(configuredProviders(editor), href)) return null
+                // The link as the note has it: an own-line URL, its paragraph.
+                const paragraph = () => (link && link.to <= editor.state.doc.content.size ? editor.state.doc.resolve(link.from).parent : null)
+                const same = !!link && link.href === href && !!paragraph()
+                const own = same ? ownLineLink(paragraph()!) : null
+                // A card the note shows already (or will, once this fetch
+                // lands) needs no second one here.
+                const shownInNote = () => !!own && !own.nopreview && !!paragraph() && !!ownLineCard(editor, href, paragraph()!)
+                if (shownInNote()) return null
+                // Whether the writer marked this link plain (`{.nopreview}`,
+                // on an own-line URL or a link in prose). A URL typed into
+                // the input instead is the reader's own ask.
+                const marked = same && (own ? own.nopreview : linkMarked(editor.state.doc, link!.from, link!.to))
+                // An own-line URL marked plain: the pin takes the marker
+                // away, and the card is the note's again.
+                const pin =
+                    own?.nopreview && link
+                        ? () => {
+                              done()
+                              setPlain(editor, link.from, link.to, false)
+                              editor.view.focus()
+                          }
+                        : undefined
+                const draw = (preview: LinkPreviewData) => ({ dom: card(editor, href, preview, { inPopover: true }), pin })
+                const cached = cache().peek(href)?.preview
+                if (cached) return draw(cached)
+                if (marked) {
+                    // Nothing fetched for a click on a link marked plain:
+                    // "Preview" asks for it.
+                    return {
+                        ask: async () => {
+                            const preview = await cache().request(href, host.fetch)
+                            return preview && !editor.isDestroyed ? draw(preview) : null
+                        },
+                    }
+                }
+                const preview = await cache().request(href, host.fetch)
+                if (!preview || signal.aborted || editor.isDestroyed || shownInNote()) return null
+                return draw(preview)
             }
         }
 

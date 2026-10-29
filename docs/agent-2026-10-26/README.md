@@ -420,12 +420,13 @@ screenshots under `shots/m2-*`.
 |---|---|---|---|---|
 | 11974bb | `vitest.firefox.config.ts`: any browser suite in Playwright's Firefox (`FIREFOX_BIN` as `CHROMIUM_BIN`) | the maintainer's browser is Firefox; several reports may be engine-specific | `pnpm exec vitest run --config vitest.firefox.config.ts <file>` | landed |
 | (chrome) | 2a an 8px right inset when the measure does not fit, the demo window never wider than the viewport; 2b the block menu hung from the indicator's icon at rest, both paths; 3a a terminal's or folded block's hidden code keeps its gutter width (not editable, `inert`); 3b the hostless terminal shows a `$`-prompted message with a placeholder icanhaz link; 3c unnamed fences in lists are built at once over `standInFs` (reads wait for the stand-in's write; a failed write serves the fence's text), nested stand-ins no longer removed as stale on load; 3d the field keeps the language for a stand-in opened from the start, a language's icon is its file's | items 2a, 2b, 3a–3d | demo at 1000 wide; a glyph of another block; `/term`; a ```ts fence in a list item, in Firefox | landed, gates green (875 editor + 5 node, 114 codeblock) |
+| (links) | 1a the arrows cross a preview card in Firefox (the note's card is a `span[role=link]`: Firefox refuses focus to an `<a>` inside an editing host; a key is taken only when the focus moved; ↑ enters the card above over stacked URLs); 1b the link popover: one Apply glyph, an × in the input, an empty target or Backspace/Delete on an empty input removes the link, the link's card inside the popover following the input (400 ms, through the cache; a `{.nopreview}` link from the cache alone, else a "Preview" press; host `linkPreview.popover` and setting `linkPreviews.popover`), "Hide preview" gone; 1c `/embed` (a prompt under the caret: a provider URL or a known `<iframe>` snippet becomes `![](url)`, an unknown host is refused), Spotify, Apple Music, Loom and Figma providers, the demo note with one of each | items 1a–1c | the demo's `https://ogp.me/` line in Firefox; the popover on any link; `/embed` with a Spotify URL | landed, gates green (940 editor + 5 node, 114 codeblock; two load flakes pass alone) |
 
 ## The streams
 
 | Stream | Items | Note | Built by | Reviewed by | Status |
 |---|---|---|---|---|---|
-| links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | m2-links.md | Opus | Opus (fresh) | running |
+| links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | [m2-links.md](m2-links.md) | Opus | Opus (fresh) | landed |
 | chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | [m2-chrome.md](m2-chrome.md) | Opus | Opus (fresh) | landed |
 | palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | m2-palette.md | Opus | Opus (fresh) | running |
 | live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | m2-live.md | Opus | Opus (fresh) | running |
@@ -468,6 +469,31 @@ menu hung from a heading's icon covers the lower half of that line (the
 indicator path always did).
 
 
+### links, reviewed
+
+A fresh reviewer confirmed the Firefox cause (an `<a>` inside the
+editing host refuses `focus()` in Firefox, a `span[tabindex]` does not)
+and watched 1a work in the running demo in both engines, found no
+round-trip failure over every new provider URL (bare, `![](url)`,
+`![alt](url)`), and no unsafe iframe from any snippet (`javascript:`,
+`data:`, `srcdoc`, lookalike hosts, a provider URL inside a query).
+Sent back: ↑ from a card to its URL line then ↑ again skipped the card
+of the URL line above (`endOfTextblock('up')` is false at a URL's end
+with the widget after it; the demo stacks six players this way): the
+rule now reads "on the first line" from the caret's coordinates; the
+popover fetched for links marked `{.nopreview}` and under a host with
+previews off, against the README's own list: a host `popover` default
+and the reader's `chosen() ?? host ?? true`, nothing fetched in a note
+with `previews: false`, a marked link shown from the cache alone with a
+"Preview" press to fetch; the floating and popover cards are real
+`<a>`s again (outside the editing host) so only the note's card gives
+up the native link menu; Figma's and the PDF provider's `decodeURIComponent`
+threw on a malformed escape; an `isComposing` guard; `/embed` in a list
+item went after the list; the README's snippet list lacked Figma and
+Bandcamp. Accepted: a `<iframe src>` of a PDF on an unknown host becomes
+the PDF card, which opens a tab and never frames. The builder's "before"
+evidence file was identical to its "after": regenerated on the base.
+
 ## Gates on the branch
 
 | Landing | Gate | Result |
@@ -475,6 +501,9 @@ indicator path always did).
 | chrome | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 875 passed, 5 expected failures, 135 skipped + 5 Node |
 | chrome | codeblock `pnpm test` (dist rebuilt) | 114 passed |
 | chrome | Firefox, the eight touched suites (builder) | 82 of 86; the four known Firefox cases in SESSION.md |
+| links | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 940 passed, 5 expected failures, 135 skipped + 5 Node (the code-tabs caret case and the popover's "follows the input" case failed under load, both pass alone) |
+| links | codeblock `pnpm test` | 114 passed |
+| links | Firefox, the ten touched suites (builder and reviewer) | 174 of 185: 4 `rich-embeds` frame loads and the `selection-menu` arrows case fail on the base too; 5 synthetic pastes carry no data in Firefox; one hover timing under load |
 
 
 ## Unfinished or known broken

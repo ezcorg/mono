@@ -194,6 +194,50 @@ describe('What the editor draws can be seen', () => {
         expect([...problems, hide].filter(Boolean)).toEqual([])
     })
 
+    it('the link popover: its input, the × in it, Apply, and the preview card with its pin', async () => {
+        const image = new URL(cardImage, location.href).href
+        const { editor, container } = make('[https://blog.example.com/posts/ship-it]{.nopreview}\n\nOutro.', {
+            linkPreview: { fetch: async () => ({ title: 'Ship it', description: 'How we release.', image, siteName: 'The Example Blog' }) },
+        })
+        await frames(2)
+        editor.commands.setTextSelection(4)
+        const popover = () => document.querySelector<HTMLElement>('.ezco-mde-link-popover')
+        // A link marked plain: "Preview" first (nothing fetched before it).
+        await waitFor(() => !!popover()?.querySelector('.ezco-mde-link-popover-ask'), 3000)
+        const ask = blank(popover()!.querySelector('.ezco-mde-link-popover-ask'), 'the popover’s “Preview”')
+        popover()!.querySelector<HTMLElement>('.ezco-mde-link-popover-ask')!.click()
+        await waitFor(() => !!popover()?.querySelector('.ezco-mde-link-card'), 3000)
+        const p = popover()!
+        await waitFor(() => (p.querySelector<HTMLImageElement>('.ezco-mde-link-card-image')?.naturalWidth ?? 0) > 0, 3000)
+        const problems = [
+            unseen(p.querySelector('.ezco-mde-link-popover-input'), 'the popover’s input'),
+            blank(p.querySelector('.ezco-mde-link-popover-clear'), 'the input’s ×'),
+            blank(p.querySelector('.ezco-mde-link-popover-apply'), 'the Apply glyph'),
+            blank(p.querySelector('.ezco-mde-link-card-title'), 'the popover card’s title'),
+            unseen(p.querySelector('.ezco-mde-link-card-image'), 'the popover card’s image'),
+            blank(p.querySelector('.ezco-mde-link-card-pin'), 'the popover card’s pin'),
+            ask,
+        ].filter(Boolean)
+        expect(problems).toEqual([])
+        void container
+    })
+
+    it('the /embed prompt: its input, Apply, and the line saying why a snippet is refused', async () => {
+        const { editor } = make('Intro.')
+        await frames(2)
+        const { openEmbedPrompt } = await import('./extensions/embed-command')
+        openEmbedPrompt(editor, 1, { value: '<iframe src="https://tracker.example/x"></iframe>', notice: 'No player is known for tracker.example: nothing embedded.' })
+        await waitFor(() => !!document.querySelector('.ezco-mde-embed-prompt'), 2000)
+        const p = document.querySelector<HTMLElement>('.ezco-mde-embed-prompt')!
+        const problems = [
+            unseen(p.querySelector('.ezco-mde-link-popover-input'), 'the prompt’s input'),
+            blank(p.querySelector('.ezco-mde-link-popover-apply'), 'the prompt’s Apply'),
+            blank(p.querySelector('.ezco-mde-embed-prompt-notice'), 'the prompt’s notice'),
+        ].filter(Boolean)
+        expect(problems).toEqual([])
+        p.closest('[data-tippy-root]')?.remove()
+    })
+
     it('sharing and live mode: the share dialog, the status line, a writer’s tint and card, a peer’s caret, a suggestion’s bar', async () => {
         await initLive()
         const { alice } = await live.shared()

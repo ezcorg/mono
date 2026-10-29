@@ -129,20 +129,21 @@ describe('Selection menu', () => {
         const input = popover.querySelector('.ezco-mde-link-popover-input') as HTMLInputElement
         await waitFor(() => document.activeElement === input, 2000)
         expect(input.value).toBe('')
-        expect([...popover.querySelectorAll('.ezco-mde-link-popover-btn')].map((b) => b.textContent)).toEqual(['Save', 'Remove'])
+        // One Apply glyph, lit once something is typed.
+        const apply = popover.querySelector<HTMLElement>('.ezco-mde-link-popover-apply')!
+        expect(apply.getAttribute('aria-label')).toBe('Apply')
         await userEvent.keyboard('https://example.com{Enter}')
         await waitFor(() => getMarkdownContent(editor).includes('example.com'), 2000)
         expect(getMarkdownContent(editor)).toBe('Hello [world](https://example.com) paragraph.')
-        expect(editor.isFocused).toBe(true)
-        // And the Save button does the same as Enter.
+        await waitFor(() => editor.isFocused)
+        // And the Apply glyph does the same as Enter.
         const again = await make(PARA)
         await select(again.editor, again.container, WORLD.from, WORLD.to)
         await openMenu(again.container)
         await choose('Link')
         await waitFor(() => document.activeElement?.classList.contains('ezco-mde-link-popover-input') === true, 2000)
         await userEvent.keyboard('https://example.org')
-        const save = [...document.querySelectorAll<HTMLElement>('.ezco-mde-link-popover-btn')].find((b) => b.textContent === 'Save')!
-        await userEvent.click(save)
+        await userEvent.click(document.querySelector<HTMLElement>('.ezco-mde-link-popover-apply')!)
         await waitFor(() => getMarkdownContent(again.editor).includes('example.org'), 2000)
         expect(getMarkdownContent(again.editor)).toBe('Hello [world](https://example.org) paragraph.')
     })

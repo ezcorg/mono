@@ -145,6 +145,14 @@ https://bandcamp.com/EmbeddedPlayer/album=2162872411/size=large/
 
 https://codepen.io/team/codepen/pen/PNaGbb
 
+https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT
+
+The explicit form is the image syntax, \`![title](url)\`: the same card, its title the alt text (another viewer shows a link):
+
+![Big Buck Bunny, the trailer](https://www.youtube.com/watch?v=aqz-KE-bpKQ)
+
+Type \`/embed\` for a prompt that takes a link or a platform's embed code (\`<iframe src="…">\`), mapped back to the provider's URL; a frame from a host no provider knows is refused.
+
 A URL with text around it, like https://youtu.be/aqz-KE-bpKQ here, stays a link.
 `
 

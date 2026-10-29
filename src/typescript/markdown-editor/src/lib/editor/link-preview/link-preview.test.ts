@@ -16,7 +16,7 @@ import widePath from './__fixtures__/wide.svg?no-inline'
  * canned previews, null, or nothing until its signal aborts.
  */
 const { make, openVault } = trackEditors({
-    also: () => document.querySelectorAll('.ezco-mde-link-card.is-floating').forEach((c) => c.closest('[data-tippy-root]')?.remove()),
+    also: () => document.querySelectorAll('.ezco-mde-link-card.is-floating, .ezco-mde-link-popover').forEach((c) => c.closest('[data-tippy-root]')?.remove()),
 })
 
 const IMAGE = new URL(imagePath, location.href).href
@@ -60,6 +60,9 @@ function fakeHost(options: Partial<LinkPreviewHost> = {}, fake: { delay?: number
 const cards = (root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>('.ezco-mde-body .ezco-mde-link-card')]
 const floatingCard = () => document.querySelector<HTMLElement>('.ezco-mde-link-card.is-floating')
 const markdown = (editor: { storage: any }) => editor.storage.markdown.getMarkdown() as string
+const popover = () => document.querySelector<HTMLElement>('.ezco-mde-link-popover')
+const popoverShown = () => !!popover()?.isConnected && getComputedStyle(popover()!).display !== 'none'
+const popoverCard = () => popover()?.querySelector<HTMLElement>('.ezco-mde-link-card.is-in-popover') ?? null
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -221,33 +224,41 @@ describe('Turning previews off', () => {
         expect(calls).toEqual([SHIP])
     })
 
-    it('per link: a note loaded with the marker fetches nothing; the popover’s “Show preview” takes the marker away', async () => {
-        const { host, calls } = fakeHost()
+    it('per link: a note loaded with the marker fetches nothing, nor does a click into it; the popover’s “Preview” fetches, and its pin takes the marker away', async () => {
+        const { host, calls } = fakeHost({ hover: false })
         const { editor, container } = make(`[${PLAIN}]{.nopreview}\n\nText.`, { linkPreview: host })
         await tick(600)
         expect(calls).toEqual([])
         expect(cards(container)).toEqual([])
-        editor.commands.setTextSelection(3)
-        await waitFor(() => !!document.querySelector('.ezco-mde-link-popover'), 2000)
-        const show = [...document.querySelectorAll<HTMLButtonElement>('.ezco-mde-link-popover-btn')].find((b) => b.textContent === 'Show preview')
-        expect(show).toBeDefined()
-        await userEvent.click(show!)
+        // A click into the link: the popover offers the preview, fetches nothing.
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popover()?.querySelector('.ezco-mde-link-popover-ask'), 3000)
+        await tick(600)
+        expect(calls).toEqual([])
+        expect(popoverCard()).toBeNull()
+        // Pressed: fetched, the card shown with its pin.
+        await userEvent.click(popover()!.querySelector<HTMLElement>('.ezco-mde-link-popover-ask')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        expect(calls).toEqual([PLAIN])
+        const pin = popoverCard()!.querySelector<HTMLButtonElement>('.ezco-mde-link-card-pin')!
+        expect(pin.getAttribute('aria-label')).toBe('Show in note')
+        await userEvent.click(pin)
         await waitFor(() => cards(container).length === 1, 3000)
         expect(markdown(editor)).toBe(`${PLAIN}\n\nText.`)
+        await waitFor(() => !popoverShown(), 2000)
         expect(calls).toEqual([PLAIN])
     })
 
-    it('per link: the popover’s “Hide preview” writes the marker too', async () => {
+    it('per link: the popover has no “Hide preview” row; the card’s own × marks the link plain', async () => {
         const { host } = fakeHost()
         const { editor, container } = make(`${PLAIN}`, { linkPreview: host })
         await waitFor(() => cards(container).length === 1, 3000)
         editor.commands.setTextSelection(4)
-        await waitFor(() => !!document.querySelector('.ezco-mde-link-popover'), 2000)
-        const labels = [...document.querySelectorAll('.ezco-mde-link-popover-btn')].map((b) => b.textContent)
-        expect(labels).toEqual(['Save', 'Remove', 'Hide preview'])
-        await userEvent.click([...document.querySelectorAll<HTMLButtonElement>('.ezco-mde-link-popover-btn')].find((b) => b.textContent === 'Hide preview')!)
-        await waitFor(() => cards(container).length === 0, 2000)
-        expect(markdown(editor)).toBe(`[${PLAIN}]{.nopreview}`)
+        await waitFor(popoverShown, 2000)
+        await tick(500)
+        expect(popover()!.textContent).not.toContain('preview')
+        // The card is the note's: none in the popover.
+        expect(popoverCard()).toBeNull()
     })
 
     it('per note: `previews: false` in the front matter fetches and draws nothing', async () => {
@@ -319,21 +330,203 @@ describe('A link in prose', () => {
         expect(calls).toEqual([])
     })
 
-    it('offers “Preview” in the link popover, which floats the card at once', async () => {
-        const { host } = fakeHost()
-        const { editor } = make(SENTENCE, { linkPreview: host })
+})
+
+describe('The link popover’s preview', () => {
+    const SENTENCE = `We wrote about it in [the release post](${SHIP}) last week.`
+
+    it('shows a link in prose’s card under the input: the same card, within the popover’s width, no pin', async () => {
+        const { host, calls } = fakeHost()
+        const { editor, container } = make(SENTENCE, { linkPreview: host })
         await frames(3)
-        editor.commands.setTextSelection(posOf(editor, 'release post') + 2)
-        await waitFor(() => !!document.querySelector('.ezco-mde-link-popover'), 2000)
-        const labels = [...document.querySelectorAll('.ezco-mde-link-popover-btn')].map((b) => b.textContent)
-        expect(labels).toEqual(['Save', 'Remove', 'Preview'])
-        await userEvent.click([...document.querySelectorAll<HTMLButtonElement>('.ezco-mde-link-popover-btn')].find((b) => b.textContent === 'Preview')!)
-        await waitFor(() => !!floatingCard(), 2000)
-        await waitFor(() => document.activeElement === floatingCard()!.querySelector('.ezco-mde-link-card-link'), 2000)
-        // Escape gives the note its focus back.
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        const card = popoverCard()!
+        expect(card.querySelector('.ezco-mde-link-card-title')?.textContent).toBe('Ship it & see')
+        expect(card.querySelector('.ezco-mde-link-card-pin')).toBeNull()
+        // Under the input, inside the popover, which stays within tippy's 350px.
+        const input = popover()!.querySelector('.ezco-mde-link-popover-input')!.getBoundingClientRect()
+        const box = card.getBoundingClientRect()
+        const outer = popover()!.getBoundingClientRect()
+        expect(box.top).toBeGreaterThanOrEqual(input.bottom)
+        expect(box.left).toBeGreaterThanOrEqual(outer.left)
+        expect(box.right).toBeLessThanOrEqual(outer.right)
+        expect(outer.width).toBeLessThanOrEqual(350)
+        // The popover stays over its link and on screen (placed again as it grew).
+        const link = container.querySelector<HTMLElement>('.ezco-mde-body a')!.getBoundingClientRect()
+        expect(outer.bottom <= link.top + 1 || outer.top >= link.bottom - 1).toBe(true)
+        expect(outer.top).toBeGreaterThanOrEqual(0)
+        expect(calls).toEqual([SHIP])
+        expect(markdown(editor)).toBe(SENTENCE)
+    })
+
+    it('follows the input as it is edited, after a pause, through the cache: the typed URL previews before it is saved', async () => {
+        const { host, calls } = fakeHost()
+        const { editor, container } = make(SENTENCE, { linkPreview: host })
+        await frames(3)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        const input = popover()!.querySelector<HTMLInputElement>('.ezco-mde-link-popover-input')!
+        await userEvent.click(input)
+        await userEvent.keyboard('{Control>}a{/Control}')
+        await userEvent.keyboard(PLAIN)
+        // Not before the pause: the old card stays meanwhile.
+        await tick(150)
+        expect(calls).toEqual([SHIP])
+        await waitFor(() => popoverCard()?.querySelector('.ezco-mde-link-card-title')?.textContent === 'A page without Open Graph', 3000)
+        // One fetch for the whole typed URL, none for its prefixes.
+        expect(calls).toEqual([SHIP, PLAIN])
+        // Nothing saved yet.
+        expect(markdown(editor)).toBe(SENTENCE)
+        // A URL without a preview: the card goes.
+        await userEvent.keyboard('{Control>}a{/Control}')
+        await userEvent.keyboard(NONE)
+        await waitFor(() => !popoverCard(), 3000)
+        // Back to the first: from the cache, no new fetch.
+        await userEvent.keyboard('{Control>}a{/Control}')
+        await userEvent.keyboard(SHIP)
+        await waitFor(() => !!popoverCard(), 3000)
+        expect(calls).toEqual([SHIP, PLAIN, NONE])
+        // A provider's URL is its player's: nothing fetched, no card.
+        await userEvent.keyboard('{Control>}a{/Control}')
+        await userEvent.keyboard('https://youtu.be/dQw4w9WgXcQ')
+        await waitFor(() => !popoverCard(), 3000)
+        await tick(600)
+        expect(calls).toEqual([SHIP, PLAIN, NONE])
+    })
+
+    it('is reached by Tab: input → Apply → the card → its pin; Escape cancels from the card', async () => {
+        const { host } = fakeHost()
+        const { editor, container } = make(`[${SHIP}]{.nopreview}\n\nText.`, { linkPreview: host })
+        await frames(3)
+        // In the cache already (a link marked plain is shown from it, not fetched).
+        await linkPreviewsOf(editor)!.cache!.request(SHIP, host.fetch)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        const input = popover()!.querySelector<HTMLInputElement>('.ezco-mde-link-popover-input')!
+        await userEvent.click(input)
+        const order: string[] = []
+        for (let i = 0; i < 3; i++) {
+            await userEvent.tab()
+            order.push((document.activeElement as HTMLElement).className.split(' ')[0])
+        }
+        expect(order).toEqual(['ezco-mde-link-popover-apply', 'ezco-mde-link-card-link', 'ezco-mde-link-card-pin'])
+        // Enter on the pin puts the card back into the note.
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => cards(container).length === 1, 3000)
+        expect(markdown(editor)).toBe(`${SHIP}\n\nText.`)
+
+        // Escape from the card in another popover: cancelled, the note focused.
+        const second = make(SENTENCE, { linkPreview: host })
+        await frames(3)
+        await userEvent.click(second.container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        await userEvent.click(popover()!.querySelector('.ezco-mde-link-popover-input')!)
+        await userEvent.tab()
+        await userEvent.tab()
+        expect(document.activeElement).toBe(popoverCard()!.querySelector('.ezco-mde-link-card-link'))
         await userEvent.keyboard('{Escape}')
-        await waitFor(() => !floatingCard(), 2000)
-        expect(document.activeElement).toBe(editor.view.dom)
+        await waitFor(() => !popoverShown(), 2000)
+        expect(document.activeElement).toBe(second.editor.view.dom)
+    })
+
+    it('shows nothing and fetches nothing in a note with `previews: false`, nor with the setting `linkPreviews.popover` off', async () => {
+        // (No hover cards: the click rests the pointer on the link.)
+        const { host, calls } = fakeHost({ hover: false })
+        const { container } = make(`---\npreviews: false\n---\n\n${SENTENCE}`, { linkPreview: host })
+        await frames(3)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(popoverShown, 2000)
+        await tick(600)
+        expect(popoverCard()).toBeNull()
+        expect(calls).toEqual([])
+
+        const other = make(SENTENCE, { linkPreview: host })
+        const settings = (other.editor.storage as any).settings
+        await settings.ready
+        await settings.set('linkPreviews.popover', false)
+        await userEvent.click(other.container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(popoverShown, 2000)
+        await tick(600)
+        expect(popoverCard()).toBeNull()
+        expect(calls).toEqual([])
+        await settings.config.unset('linkPreviews.popover', settings.chromeScope)
+    })
+
+    it('follows the host’s `popover` unless the reader chose: `{ popover: false }` fetches and shows nothing; the reader’s “on” overrides it', async () => {
+        const { host, calls } = fakeHost({ popover: false, hover: false })
+        const { editor, container } = make(SENTENCE, { linkPreview: host })
+        await frames(3)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(popoverShown, 2000)
+        await tick(600)
+        expect(popoverCard()).toBeNull()
+        expect(calls).toEqual([])
+        const settings = (editor.storage as any).settings
+        await settings.ready
+        await settings.set('linkPreviews.popover', true)
+        const second = make(SENTENCE, { linkPreview: host })
+        await frames(3)
+        await userEvent.click(second.container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        expect(calls).toEqual([SHIP])
+        await settings.config.unset('linkPreviews.popover', settings.chromeScope)
+    })
+
+    it('with previews off at the host (`cards: false, hover: false`), a click on links marked plain fetches nothing', async () => {
+        const { host, calls } = fakeHost({ cards: false, hover: false })
+        const { container } = make(`[${SHIP}]{.nopreview}\n\nSee [${PLAIN}]{.nopreview} here.`, { linkPreview: host })
+        await frames(3)
+        for (const a of container.querySelectorAll<HTMLElement>('.ezco-mde-body a')) {
+            await userEvent.click(a)
+            await waitFor(popoverShown, 2000)
+            await tick(500)
+            // Closed again, so it covers nothing of the next link.
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !popoverShown(), 2000)
+        }
+        expect(container.querySelectorAll('.ezco-mde-body a').length).toBe(2)
+        expect(calls).toEqual([])
+        expect(popoverCard()).toBeNull()
+    })
+
+    it('the popover’s card is a real `<a href>` (outside the editing host); the note’s is a span', async () => {
+        const { host } = fakeHost()
+        const { container } = make(`${SENTENCE}\n\n${PLAIN}`, { linkPreview: host })
+        await waitFor(() => cards(container).length === 1, 3000)
+        expect(cards(container)[0].querySelector('.ezco-mde-link-card-link')!.tagName).toBe('SPAN')
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body p a')!)
+        await waitFor(() => !!popoverCard(), 3000)
+        const a = popoverCard()!.querySelector<HTMLAnchorElement>('.ezco-mde-link-card-link')!
+        expect(a.tagName).toBe('A')
+        expect(a.getAttribute('href')).toBe(SHIP)
+        expect(a.rel).toContain('noopener')
+    })
+
+    it('Backspace in an empty input while an input method composes edits the composition, not the link', async () => {
+        const { container, editor } = make(SENTENCE)
+        await frames(3)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(popoverShown, 2000)
+        const input = popover()!.querySelector<HTMLInputElement>('.ezco-mde-link-popover-input')!
+        await userEvent.click(input)
+        await userEvent.keyboard('{Control>}a{/Control}{Backspace}')
+        expect(input.value).toBe('')
+        // (No real IME here: the composing Backspace an input method sends.)
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', isComposing: true, bubbles: true, cancelable: true }))
+        await tick(100)
+        expect(markdown(editor)).toBe(SENTENCE)
+        expect(popoverShown()).toBe(true)
+    })
+
+    it('is absent without the host’s `linkPreview`', async () => {
+        const { container } = make(SENTENCE)
+        await frames(3)
+        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-body a')!)
+        await waitFor(popoverShown, 2000)
+        await tick(600)
+        expect(popoverCard()).toBeNull()
+        expect(popover()!.querySelector<HTMLElement>('.ezco-mde-link-popover-preview')!.hidden).toBe(true)
     })
 })
 
@@ -380,6 +573,12 @@ describe('From the keyboard', () => {
         await userEvent.keyboard('{Tab}')
         await waitFor(() => !!floatingCard(), 2000)
         await waitFor(() => document.activeElement === floatingCard()!.querySelector('.ezco-mde-link-card-link'), 2000)
+        // A real `<a>` (outside the editing host): Enter follows it, once.
+        expect(floatingCard()!.querySelector('.ezco-mde-link-card-link')!.tagName).toBe('A')
+        const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+        await userEvent.keyboard('{Enter}')
+        expect(open).toHaveBeenCalledTimes(1)
+        expect(open).toHaveBeenCalledWith(PLAIN, '_blank')
     })
 })
 

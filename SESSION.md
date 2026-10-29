@@ -328,3 +328,35 @@ Incidental findings, deferred (see AGENTS.md).
   here from `~/.cargo/bin`), so no CI job can build `@joinezco/iroh-web`,
   with its wasm: its `build` emits the TypeScript only there, so nothing
   that uses iroh (eznote with iroh) can work from a CI build.
+
+## Links stream (mission 2)
+
+- In the demo in Firefox, the code blocks' file reads land seconds after
+  the note shows, and each dispatches a transaction that sets the note's
+  selection (`ezcoFileRead`, from the code block node view's
+  `forwardUpdate`): the caret jumps (to 1406 in `test.md`) while the
+  reader works elsewhere. Seen with the link popover open: the removal
+  then acted on no link. Chromium's reads land before anyone types.
+- Firefox runs of the suites (`vitest.firefox.config.ts`), failing before
+  this stream and still: `rich-embeds` "Pressing a card" (3) and "Video,
+  audio and PDFs" (the frames' `load` never seen), and every test that
+  pastes through a synthetic `ClipboardEvent` (`link-menu`'s pasted URL,
+  `image`'s two pasted images, `embed-command`'s two pasted snippets):
+  Firefox drops the event's `clipboardData`. Files that move the focus
+  fail together when run in parallel there; `--no-file-parallelism`.
+- A loaded player's × sits over the player's own corner controls
+  (Spotify's share icon under it).
+- The `![…](url)` embed's paragraph shows a smaller ¶ in the gutter than
+  its neighbours (an image-only paragraph's line box).
+- The tests' `commands.writeFile` paths are relative to the project root
+  (the markdown-editor directory), not the test file.
+- Editing a bare own-line URL's address in the link popover writes
+  `[old](new)`: the text keeps the old URL (predates this stream).
+- `![A title *here*](url)` loses the emphasis markers in the alt on save
+  (D's image alt is plain text).
+- The Apple Music, Loom and Figma players were never pressed against the
+  real services (their URLs and players are from the providers' docs;
+  Spotify's was, through the proxy).
+- An `<iframe src>` from the web ending in `.pdf` becomes `![](…)`, the
+  PDF provider's card that opens a tab, never a frame (accepted).
+
