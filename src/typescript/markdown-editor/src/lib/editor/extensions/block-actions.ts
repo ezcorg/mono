@@ -45,6 +45,8 @@ export interface BlockAction {
     run: (ctx: { editor: Editor; pos: number; node: PMNode }) => void
 }
 
+/** The space between the indicator's icon and the block menu under it. */
+const MENU_GAP = 6
 /** The glyph of "Fold" in the menus. */
 const FOLD_ICON = '▸'
 
@@ -921,9 +923,13 @@ class BlockActionsView {
         const selection = whole ? NodeSelection.create(doc, pos) : Selection.near(doc.resolve(pos + 1), 1)
         this.view.dispatch(this.view.state.tr.setSelection(selection).scrollIntoView())
         this.view.focus()
+        // The indicator now stands over this block (its icon on the block's
+        // first line, where the glyph was): the menu hangs from that icon,
+        // as it does for a press on the indicator. Not from the glyph's own
+        // box, whose bottom is its first line's, and a heading's or a
+        // title's line is tall: the menu opened tens of pixels below.
         this.reposition()
-        const rect = icon.getBoundingClientRect()
-        this.openMenu('click-point', { x: rect.left, y: rect.bottom })
+        this.openMenu('icon')
     }
 
     destroy() {
@@ -1366,25 +1372,64 @@ class BlockActionsView {
         //    so a tall block's menu opens by the click rather than hundreds
         //    of pixels up at its icon, at the same x as every other.
         //  - `'icon'`: the indicator icon at the top of the button.
+        //    A click on the icon itself (or above it, in the indicator's
+        //    top) hangs the menu from the icon, as `'icon'` does.
         const rect =
             at === 'cursor'
                 ? () => this.getCursorRect()
                 : at === 'click-point' && clickPoint
                   ? () => {
-                        const iconRect = this.btnIcon.getBoundingClientRect()
+                        const iconRect = this.iconRect()
+                        // On the icon or above it: the icon's own box, so a
+                        // menu flipped above stands clear of it too.
+                        if (clickPoint.y <= iconRect.bottom) return iconRect
                         return new DOMRect(iconRect.left, clickPoint.y, iconRect.width, 0)
                     }
-                  : () => this.btnIcon.getBoundingClientRect()
+                  : () => this.iconRect()
         // Escape, item selection (the menu) and a press outside (the
         // popover) close it; `Mod-/` toggles through `openMenu`.
         this.popup = menuPopover(this.btn, menu, {
             placement: 'bottom-start',
             rect,
+            // A little air between the icon and the menu (the maintainer:
+            // right under the icon is right, "though it could use a little
+            // more space": a click on the icon's middle used to leave some
+            // 3px). The cursor's line keeps tippy's own 10px.
+            ...(at === 'cursor' ? {} : { offset: [0, MENU_GAP] as [number, number] }),
             onHide: () => {
                 this.isOpen = false
                 this.popup = null
             },
         })
+    }
+
+    /** The indicator's icon where it comes to rest, worked out from the
+     *  `top` and `height` set on the indicator rather than from where the
+     *  icon is drawn: the indicator slides to a new block (`top` has a
+     *  120ms transition), so right after `reposition()` the icon is drawn
+     *  near the old block, and a sticky icon (pinned under the scroll
+     *  area's top while a tall block runs past it) does not move with the
+     *  indicator at all. Adding the slide to the drawn rect threw the menu
+     *  far off when the old block's icon was pinned. At rest the icon is at
+     *  the indicator's top plus its `padding-top`, held between the pin
+     *  line (its sticky `top` under the scroll area's top) and the
+     *  indicator's bottom less its `padding-bottom`. */
+    private iconRect(): DOMRect {
+        const icon = this.btnIcon.getBoundingClientRect()
+        const top = parseFloat(this.btn.style.top)
+        if (!Number.isFinite(top)) return icon
+        const button = getComputedStyle(this.btn)
+        const wrapperRect = this.wrapper.getBoundingClientRect()
+        const from = wrapperRect.top - this.wrapper.scrollTop + top
+        const height = parseFloat(this.btn.style.height) || this.btn.getBoundingClientRect().height
+        let iconTop = from + (parseFloat(button.paddingTop) || 0)
+        // The scroll area the icon sticks in: its nearest scrolling ancestor, or the page.
+        let scroller: Element | null = this.btn.parentElement
+        while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+        const pin = (scroller ? scroller.getBoundingClientRect().top : 0) + (parseFloat(getComputedStyle(this.btnIcon).top) || 0)
+        const last = from + height - (parseFloat(button.paddingBottom) || 0) - icon.height
+        if (iconTop < pin) iconTop = Math.max(iconTop, Math.min(pin, last))
+        return new DOMRect(icon.left, iconTop, icon.width, icon.height)
     }
 
     /** Compute a DOMRect at the editor's current cursor position. Used

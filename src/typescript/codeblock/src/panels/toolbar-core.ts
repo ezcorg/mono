@@ -253,8 +253,11 @@ export function getFileIcon(path: string): { glyph: string; color: string } {
     return { glyph: result.value, color: result.color || '' };
 }
 
+/** A language's icon: its file's, by the extension the language is written
+ *  with (`javascript` → `.js`), so a block named by its language (an
+ *  unnamed block's field) shows the icon its file would. */
 function getLanguageIcon(query: string): { glyph: string; color: string } {
-    return getFileIcon(`file.${query}`);
+    return getFileIcon(`file.${languageToFileExtension(query)}`);
 }
 
 // ---------------------------------------------------------------------------

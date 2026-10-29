@@ -419,13 +419,14 @@ screenshots under `shots/m2-*`.
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
 | 11974bb | `vitest.firefox.config.ts`: any browser suite in Playwright's Firefox (`FIREFOX_BIN` as `CHROMIUM_BIN`) | the maintainer's browser is Firefox; several reports may be engine-specific | `pnpm exec vitest run --config vitest.firefox.config.ts <file>` | landed |
+| (chrome) | 2a an 8px right inset when the measure does not fit, the demo window never wider than the viewport; 2b the block menu hung from the indicator's icon at rest, both paths; 3a a terminal's or folded block's hidden code keeps its gutter width (not editable, `inert`); 3b the hostless terminal shows a `$`-prompted message with a placeholder icanhaz link; 3c unnamed fences in lists are built at once over `standInFs` (reads wait for the stand-in's write; a failed write serves the fence's text), nested stand-ins no longer removed as stale on load; 3d the field keeps the language for a stand-in opened from the start, a language's icon is its file's | items 2a, 2b, 3a–3d | demo at 1000 wide; a glyph of another block; `/term`; a ```ts fence in a list item, in Firefox | landed, gates green (875 editor + 5 node, 114 codeblock) |
 
 ## The streams
 
 | Stream | Items | Note | Built by | Reviewed by | Status |
 |---|---|---|---|---|---|
 | links | 1a caret over a preview card, 1b the link popover, 1c iframe embeds (slash command, providers, the Markdown form) | m2-links.md | Opus | Opus (fresh) | running |
-| chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | m2-chrome.md | Opus | Opus (fresh) | running |
+| chrome | 2a right padding at narrow widths, 2b block menu placement, 3a terminal tab spacing, 3b the actionable "no terminal" message, 3c nested fences (not reproduced in Chromium), 3d the anonymous fence's field (not reproduced in Chromium) | [m2-chrome.md](m2-chrome.md) | Opus | Opus (fresh) | landed |
 | palette | 4a configurable keybindings and browser conflicts, 4b command entries and the `>` mode, 4c Backspace leaves a mode, 4d share links in the input, 5 the settings file's schema plugin and its save | m2-palette.md | Opus | Opus (fresh) | running |
 | live | 6a write-on-open under a comment grant, 6b presence label, 6c the peer's cursor, 6d a flush threshold, 6e one live command, 6f live by default, 6g one suggestion per suggester, 6h rejection propagated, 6i the presence component, 6j comments on in the demo | m2-live.md | Opus | Opus (fresh) | running |
 
@@ -443,11 +444,38 @@ recorded in SESSION.md and not pursued this mission.
 
 ## Critiques and what changed because of them
 
-(filled in as each stream is reviewed)
+### chrome, reviewed
+
+A fresh reviewer reproduced every item on the base and its absence on
+the branch, in both browsers, and ran scratch tests past the suite.
+Three findings were sent back: (1) a stand-in write that failed once
+emptied the fence (`standInFs` fell back to the fence's text on reads
+but `exists` still answered false, so codeblock's open path wrote `''`
+and forwarded it into the note; on the base a failed write kept the
+code): the wrapper now reports the stand-in present and serves the text
+it was last given until the store takes it, with one warning when it
+never does; (2) the zero-height trick that kept a hidden code area's
+gutter measurable left Firefox a place to put the caret, so ArrowDown
+into a hostless terminal typed into its hidden body (`kept` →
+`keabcpt`): hidden code is now not editable and `inert`; (3) the menu
+anchor computed from the indicator's icon while that icon was sticky
+threw the menu 569px off and scrolled the page: the resting place is
+now computed from the indicator's `top` and the pin line. Also fixed:
+codeblock's change bus keyed by fs object no longer loses a stand-in's
+saves behind the wrapper (`UNDERLYING_FS`), a file shown as code keeps
+the 8px inset with comments on, two misplaced comments. Accepted: the
+menu hung from a heading's icon covers the lower half of that line (the
+indicator path always did).
+
 
 ## Gates on the branch
 
-(filled in at each landing)
+| Landing | Gate | Result |
+|---|---|---|
+| chrome | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:run` | ok; 875 passed, 5 expected failures, 135 skipped + 5 Node |
+| chrome | codeblock `pnpm test` (dist rebuilt) | 114 passed |
+| chrome | Firefox, the eight touched suites (builder) | 82 of 86; the four known Firefox cases in SESSION.md |
+
 
 ## Unfinished or known broken
 

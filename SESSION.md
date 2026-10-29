@@ -4,8 +4,8 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
-- At 1000px the demo's note column runs to the window's right edge with
-  no padding: code windows, embed cards and the PDF frame touch it.
+- (fixed: the note keeps an 8px inset from the row's right edge when
+  nothing stands right of it; it ran to the window's edge at 1000px.)
 - The browser's PDF viewer names a vault PDF by its URL in its toolbar
   (`pdf;base64,J…` for the `data:` URL, a uuid for a blob). Cosmetic.
 - A loaded player keeps its accent focus ring after a mouse press when
@@ -139,6 +139,26 @@ Incidental findings, deferred (see AGENTS.md).
   each file) or showing progress would help Zen users. Later opens are
   quick (the stamp matches). Playwright's fresh profile pays it every
   launch: `/work/wt/ff-demo.mjs` keeps a persistent profile.
+- (mission 2, stream chrome) In Firefox, `code-tabs.test.ts`'s two
+  "keeps the caret out of hidden blocks" cases fail on the base too:
+  ArrowUp from the paragraph after a group never gives the shown block's
+  CodeMirror the focus. The maintainer's browser; not looked into.
+- In Firefox, `layout.test.ts`'s spinner case fails when run with seven
+  other files and passes with its own file alone: load-dependent timing.
+- In Firefox, `visible.test.ts`'s link-preview case finds the card's ×
+  at opacity 0 (its hover reveal does not take there); not this stream's.
+- Typing ```` ```ts ```` and Enter never makes a `ts` block: the fence is
+  made at the third backtick with its field focused, `ts` goes into the
+  field, and Enter takes the first result, "Create new file" (Chromium:
+  the field empties, the block stays unnamed) or nothing (Firefox, the
+  demo's file search not ready). The language is only set by picking it.
+- The demo's rail keeps its 220px at any width: at 480 the note is some
+  160px wide. A rail that folds itself under a width would suit phones.
+- `* outer` with a loose list nested in it (`  * inner`, a blank line,
+  a fence) is written back with a blank line after `* outer`.
+- "Failed to open file" was logged once in Firefox when the demo's note
+  was replaced (`setContent`) while its code blocks were still opening
+  their files; nothing visible came of it.
 
 ## codeblock
 

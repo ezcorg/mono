@@ -15,8 +15,9 @@
  * (`TerminalHost.open`) and gets a `TerminalHandle` back, the bytes in
  * and the keystrokes out. eznote opens a PTY on its Tauri side, icanhaz-web
  * one through the daemon's consent-gated terminal capability. An editor
- * without the option draws the window with "No terminal here" in it, and
- * the fence is kept all the same.
+ * without the option draws the window with a message in the terminal's
+ * face saying how to link one (`noShell`), and the fence is kept all the
+ * same.
  */
 
 /** The fence's language, which makes a code block a terminal. */
@@ -107,13 +108,58 @@ export interface MountedTerminal {
     destroy(): void
 }
 
+/** Where to get icanhaz, the host that links an editor to a shell.
+ *  TODO: a placeholder: the maintainer sets the real address. */
+export const ICANHAZ_URL = 'https://ezco.gg/icanhaz'
+
+/**
+ * What a terminal block shows where there is no shell to open: drawn in
+ * the terminal's own box and face, as a terminal would print it, so the
+ * block reads as a terminal waiting for a host rather than as a broken
+ * one. A prompt, what the block is for, and how to get there: install
+ * icanhaz, then open the note in eznote or link the host. A note only
+ * shown (`readOnly`) gets the first line alone: nothing there can run.
+ *
+ * Its height is its lines (compact), not the terminal's sixteen rows: a
+ * box of mostly blank rows read as something failed to draw.
+ */
+function noShell(host: HTMLElement, font: HTMLElement, readOnly: boolean): void {
+    const box = document.createElement('div')
+    box.className = 'ezco-mde-terminal-message'
+    // The code's face and size (the block's hidden code), as xterm takes them.
+    const face = getComputedStyle(font)
+    box.style.fontFamily = face.fontFamily
+    box.style.fontSize = face.fontSize
+    const line = (...parts: (string | Node)[]) => {
+        const row = document.createElement('div')
+        row.className = 'ezco-mde-terminal-message-line'
+        row.append(...parts)
+        box.append(row)
+        return row
+    }
+    const prompt = document.createElement('span')
+    prompt.className = 'ezco-mde-terminal-prompt'
+    prompt.textContent = '$'
+    line(prompt, ' This editor can run a shell here once it is linked to a host.')
+    if (!readOnly) {
+        const link = document.createElement('a')
+        link.href = ICANHAZ_URL
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = ICANHAZ_URL.replace(/^https?:\/\//, '')
+        line('  1. Install icanhaz: ', link)
+        line('  2. Open this note in eznote, or link the host.')
+    }
+    host.replaceChildren(box)
+}
+
 /**
  * Draw a terminal into `host` and connect it to a session the `terminal`
  * host opens. The font is the code's (`font` names an element whose
  * computed font it takes, the block's hidden code). Without a host, a
- * quiet line says so in its place.
+ * message in the terminal's face says how to get one (`noShell`).
  */
-export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string }): MountedTerminal {
+export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean }): MountedTerminal {
     const notice = (text: string) => {
         const line = document.createElement('div')
         line.className = 'ezco-mde-terminal-notice'
@@ -121,7 +167,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         host.replaceChildren(line)
     }
     if (!terminal) {
-        notice('No terminal here')
+        noShell(host, options.font, !!options.readOnly)
         return { focus() {}, retheme() {}, destroy() {} }
     }
 

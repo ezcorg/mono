@@ -148,16 +148,18 @@ describe('What the editor draws can be seen', () => {
         expect(problems).toEqual([])
     })
 
-    it('a terminal block: its tab, its icon, and the terminal, or the line saying there is none', async () => {
+    it('a terminal block: its tab, its icon, and the terminal, or the message saying how to get one', async () => {
         const TERMINAL = 'A shell:\n\n```terminal\n```\n\nAfter.'
         const problems: string[] = []
         const note = (why: string | null) => why && problems.push(why)
-        // Without a terminal option: the quiet line in its place.
+        // Without a terminal option: the message in its place.
         const refused = await openVault({ 'Shell.md': TERMINAL }, { path: 'Shell.md', size: { width: 900, height: 700, scroll: true } })
-        await waitFor(() => !!refused.container.querySelector('.ezco-mde-terminal-notice'), 5000)
+        await waitFor(() => !!refused.container.querySelector('.ezco-mde-terminal-message'), 5000)
         note(blank(refused.container.querySelector('.cm-editor[data-terminal] .cm-toolbar-state-icon'), 'the terminal’s icon'))
         note(unseen(refused.container.querySelector('.cm-editor[data-terminal] .cm-toolbar-input'), 'the terminal’s tab'))
-        note(blank(refused.container.querySelector('.ezco-mde-terminal-notice'), 'the “No terminal here” line'))
+        note(blank(refused.container.querySelector('.ezco-mde-terminal-prompt'), 'the no-shell message’s prompt'))
+        note(blank(refused.container.querySelector('.ezco-mde-terminal-message-line'), 'the no-shell message'))
+        note(blank(refused.container.querySelector('.ezco-mde-terminal-message a'), 'the no-shell message’s link'))
         // With one: xterm's screen, with the prompt on it.
         const prompt = new TextEncoder().encode('$ ')
         const shown = await openVault({ 'Shell.md': TERMINAL }, {

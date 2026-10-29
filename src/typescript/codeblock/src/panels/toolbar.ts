@@ -322,6 +322,12 @@ export const toolbarPanel = (view: EditorView): Panel => {
             } catch { return null; }
         },
     } satisfies ToolbarHost);
+    // A stand-in opened with the block (the facet's `filepath`, an unnamed
+    // block's hidden file) never changes the open path, so the sync below
+    // never told the core what the field says for it: the first reset of
+    // the field (Escape in it, a click away from its dropdown) wrote the
+    // stand-in's path there (`.note.1.js`) for good.
+    if (anonymous && filepath) core.setFilePath(filepath, shownAs(filepath, null, null));
 
     const dom = core.dom;
     if (view.state.facet(CodeblockFacet).toolbarLayout === 'compact') dom.classList.add('cm-toolbar-compact');   // icon column hugs the text (see CodeblockConfig.toolbarLayout)

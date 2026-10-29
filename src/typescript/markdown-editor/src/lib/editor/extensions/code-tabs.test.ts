@@ -14,7 +14,7 @@ import { getMarkdownContent, posOf, trackEditors, waitFor } from '../../../test/
  * × deletes it, "+" adds one with its field open; the caret never lands in
  * a hidden block; a fence typed after a group stands apart from it.
  */
-const { make } = trackEditors()
+const { make, openVault } = trackEditors()
 
 const GROUP = '# Tabs\n\nBefore.\n\n```ts\nconst a = 1\n```\n\n```css\n.card { display: flex; }\n```\n\n```json\n{ "a": 1 }\n```\n\nAfter.'
 
@@ -387,7 +387,7 @@ describe('Code tabs inside a list item', () => {
         expect(foldsOf(editor.state)).toEqual([{ from: run.from, to: run.to }])
         const [, ts, css] = fences(container)
         await waitFor(() => ts.getAttribute('data-fold') === 'head' && css.getAttribute('data-fold') === 'hidden', 2000)
-        expect(getComputedStyle(ts.querySelector('.cm-scroller')!).display).toBe('none')
+        expect(ts.querySelector('.cm-scroller')!.getBoundingClientRect().height).toBe(0)
         expect(ts.querySelector('.cm-toolbar-panel')!.getBoundingClientRect().height).toBeGreaterThan(0)
         expect(getComputedStyle(css).display).toBe('none')
         const tail = [...container.querySelectorAll('li p')].find((p) => p.textContent === 'Tail.')!
@@ -398,7 +398,99 @@ describe('Code tabs inside a list item', () => {
         expect(getComputedStyle(mark!.parentElement!).position).toBe('absolute')
         mark!.click()
         await waitFor(() => foldsOf(editor.state).length === 0, 2000)
-        await waitFor(() => getComputedStyle(ts.querySelector('.cm-scroller')!).display !== 'none', 2000)
+        await waitFor(() => ts.querySelector('.cm-scroller')!.getBoundingClientRect().height > 0, 2000)
         expect(getMarkdownContent(editor)).toBe(NESTED)
     })
 })
+
+/**
+ * Mission 2, 3c: the maintainer saw fences in lists drawn plain in Firefox.
+ * They were: an unnamed fence of a language with services waited for its
+ * stand-in's write before it was built (1.3 to 2.6s in Firefox's OPFS), and
+ * the note's load removed nested fences' stand-ins as stale. Measured here
+ * as the demo has it (`standIns: true`, over a vault), at every depth.
+ */
+describe('The window at every depth, with stand-ins', () => {
+    const DEEP = [
+        '# Nested', '',
+        '* bullet', '', '  ```ts', '  const bullet = 1', '  ```', '',
+        '1. ordered', '', '   ```ts', '   const ordered = 1', '   ```', '',
+        '* [ ] task', '', '  ```ts', '  const task = 1', '  ```', '',
+        'a. lettered', '', '   ```ts', '   const lettered = 1', '   ```', '',
+        '> quote', '>', '> ```ts', '> const quote = 1', '> ```', '',
+        '> [!note]', '> callout', '>', '> ```ts', '> const callout = 1', '> ```', '',
+        // (Written with the blank line the editor writes between an item and
+        // a loose list in it: SESSION.md.)
+        '* outer', '', '  * inner', '', '    ```ts', '    const deep = 1', '    ```', '',
+        'After.',
+    ].join('\n')
+
+    /** What makes a fence a window, measured; `null` where it is one. */
+    const notWindow = (b: HTMLElement): string | null => {
+        const scroller = getComputedStyle(b.querySelector('.cm-scroller')!)
+        const problems = [
+            scroller.borderTopWidth !== '1px' && `border ${scroller.borderTopWidth}`,
+            scroller.borderTopRightRadius !== '8px' && `radius ${scroller.borderTopRightRadius}`,
+            getComputedStyle(b.querySelector('.cm-panels-top')!).position !== 'static' && 'bar not static',
+            !b.querySelector('.cm-toolbar-strip') && 'no strip',
+            b.querySelector('.cm-toolbar-input-container .cm-toolbar-tab-close')?.hasAttribute('hidden') !== false && 'no ×',
+            !b.querySelector('.cm-toolbar-tab-add') && 'no +',
+            parseFloat(getComputedStyle(b.querySelector('.cm-content')!).fontSize) !== 16 && 'not the code’s size',
+        ].filter(Boolean)
+        const glyph = b.querySelector('.cm-toolbar-state-icon')!.getBoundingClientRect()
+        const numbered = [...b.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((c) => (c.textContent?.trim().length ?? 0) > 0)
+        if (!numbered) problems.push('no line numbers')
+        else if (Math.abs(glyph.right - numbered.getBoundingClientRect().right) > 1) problems.push(`glyph ${glyph.right} off the numbers ${numbered.getBoundingClientRect().right}`)
+        return problems.length ? `${b.querySelector('.cm-content')!.textContent}: ${problems.join(', ')}` : null
+    }
+
+    it('draws every fence in a list, a quote and a callout, at depth one and two, as a window as soon as the note is in, light and dark', async () => {
+        const { editor, container } = await openVault({ 'notes/deep.md': DEEP }, {
+            path: 'notes/deep.md',
+            codeblock: { standIns: true },
+            size: { width: 900, height: 700, scroll: true },
+            until: (e) => e.getText().includes('After'),
+        })
+        // Within a moment of the note's text: no waiting on the files.
+        await waitFor(() => fences(container).length === 7 && fences(container).every((b) => !!b.querySelector('.cm-toolbar-input') && !!b.querySelector('.cm-lineNumbers .cm-gutterElement')), 1000)
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        expect(fences(container).map((b) => b.parentElement!.closest('li, blockquote, .ezco-mde-callout')?.tagName ?? 'top')).not.toContain('top')
+        expect(fences(container).map(notWindow).filter(Boolean)).toEqual([])
+        editor.commands.setCodeblockTheme({ dark: true })
+        container.setAttribute('data-theme', 'dark')
+        await new Promise((r) => setTimeout(r, 100))
+        expect(fences(container).map(notWindow).filter(Boolean)).toEqual([])
+        expect(fences(container).every((b) => b.getAttribute('data-theme') === 'dark')).toBe(true)
+        // And they stay windows once their stand-ins are written and opened.
+        await new Promise((r) => setTimeout(r, 800))
+        expect(fences(container).map(notWindow).filter(Boolean)).toEqual([])
+        expect(getMarkdownContent(editor)).toBe(DEEP)
+    })
+
+    it('draws a fence typed in a list item as a window', async () => {
+        const { editor, container } = await openVault({ 'notes/typed.md': '# Typed\n\n* first\n* second\n\nAfter.' }, {
+            path: 'notes/typed.md',
+            codeblock: { standIns: true },
+            size: { width: 900, height: 700, scroll: true },
+            until: (e) => e.getText().includes('After'),
+        })
+        await new Promise((r) => requestAnimationFrame(r))
+        editor.commands.setTextSelection(posOf(editor, 'second') + 'second'.length)
+        editor.view.focus()
+        await userEvent.keyboard('{Enter}{Tab}```')
+        await waitFor(() => fences(container).length === 1 && !!fences(container)[0].querySelector('.cm-toolbar-input'), 2000)
+        const block = fences(container)[0]
+        expect(block.closest('li')).not.toBeNull()
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => fences(container).length === 0, 2000)
+        // Given up with Escape when empty (the rule); typed again, with code.
+        await userEvent.keyboard('```')
+        await waitFor(() => fences(container).length === 1 && document.activeElement === fences(container)[0].querySelector('.cm-toolbar-input'), 2000)
+        fences(container)[0].querySelector<HTMLElement>('.cm-content')!.focus()
+        await userEvent.keyboard('const typed = 1')
+        await waitFor(() => !!fences(container)[0].querySelector('.cm-lineNumbers .cm-gutterElement'), 2000)
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        expect(notWindow(fences(container)[0])).toBeNull()
+    })
+})
+

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import type { TerminalHandle, TerminalHost } from './terminal'
 import { TERMINAL_ICON, TERMINAL_ROWS } from './terminal'
-import { getMarkdownContent, posOf, trackEditors, waitFor } from '../../../test/utils'
+import { getMarkdownContent, menuItem, posOf, trackEditors, waitFor } from '../../../test/utils'
 
 /**
  * Terminals in the note (terminal.ts): a ```terminal fence is a code
@@ -83,7 +83,10 @@ describe('Terminal blocks', () => {
         // xterm mounted in the code area's place: the code's scroller hidden,
         // the terminal as wide as the window and some rows tall.
         await waitFor(() => !!terminalOf(block)?.querySelector('.xterm-screen'), 5000)
-        expect(getComputedStyle(block.querySelector('.cm-scroller')!).display).toBe('none')
+        // (Laid out with no height, so its gutter keeps its width: the icon
+        // column in the bar; nothing of it shown.)
+        expect(block.querySelector('.cm-scroller')!.getBoundingClientRect().height).toBe(0)
+        expect(getComputedStyle(block.querySelector('.cm-scroller')!).visibility).toBe('hidden')
         const box = terminalOf(block)!.getBoundingClientRect()
         const bar = block.querySelector('.cm-panels-top')!.getBoundingClientRect()
         expect(box.top).toBeGreaterThanOrEqual(bar.bottom - 1)
@@ -223,19 +226,122 @@ describe('Terminal blocks', () => {
         await waitFor(() => sessions[0].closed, 3000)
     })
 
-    it('says "No terminal here" in the chrome\'s type without a terminal option, and keeps the fence', async () => {
+    it('keeps the bar’s icon column a code block’s: a terminal’s, a folded block’s and a plain fence’s line up', async () => {
+        // A terminal shows no code and a folded block hides it: their
+        // gutters measured 0, and the first tab's icon column fell to the
+        // toolbar's floor (22px against a fence's 34 in the demo), the
+        // field's text a dozen pixels left of the fence's beside it.
+        const code = Array.from({ length: 12 }, (_, i) => `const n${i} = ${i}`).join('\n')
+        const NOTE = `\`\`\`terminal\n\`\`\`\n\nBetween.\n\n\`\`\`ts\nconst a = 1\n\`\`\`\n\nAnd.\n\n\`\`\`ts\n${code}\n\`\`\``
+        const { editor, container } = await opened(NOTE, echoingHost().host, 3)
+        const [terminal, ts, long] = windows(container)
+        const column = (b: HTMLElement) => b.querySelector('.cm-toolbar-state-icon-container')!.getBoundingClientRect()
+        const text = (b: HTMLElement) => field(b).getBoundingClientRect().left
+        await waitFor(() => !!terminalOf(terminal)?.querySelector('.xterm-screen') && column(ts).width > 0, 5000)
+        // Folded from its glyph's menu, as a person folds it.
+        await waitFor(() => parseFloat(long.style.getPropertyValue('--cm-gutter-width')) > 0, 3000)
+        const unfolded = column(long)
+        const glyph = [...container.querySelectorAll<HTMLElement>('.ezco-mde-gutter .ezco-mde-block-icon')].filter((g) => g.dataset.blockType === 'ezcodeBlock').pop()!
+        await userEvent.click(glyph)
+        await waitFor(() => !!menuItem('Fold'), 2000)
+        await userEvent.click(menuItem('Fold')!)
+        await waitFor(() => long.getAttribute('data-fold') === 'head', 2000)
+        // ArrowDown from the paragraph above and typing: nothing goes into
+        // the folded code, and nothing typed is lost.
+        await userEvent.click([...container.querySelectorAll('.ezco-mde-body > p')].find((p) => p.textContent === 'And.')!)
+        await userEvent.keyboard('{End}{ArrowDown}xyz')
+        await new Promise((r) => setTimeout(r, 300))
+        expect(getMarkdownContent(editor)).toContain(`\`\`\`ts\n${code}\n\`\`\``)
+        expect(getMarkdownContent(editor)).toContain('xyz')
+        for (let i = 0; i < 3; i++) await userEvent.keyboard('{Backspace}')
+        await new Promise((r) => setTimeout(r, 200))
+        if (long.getAttribute('data-fold') !== 'head') {
+            // The caret went into the block and opened it (folding's rule): fold it again for the measure.
+            editor.commands.foldBlock(posOf(editor, 'And.') + 'And.'.length + 1)
+            await waitFor(() => long.getAttribute('data-fold') === 'head', 2000)
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        expect(long.querySelector('.cm-scroller')!.getBoundingClientRect().height).toBe(0)
+        for (const [name, block] of [['terminal', terminal], ['folded', long]] as const) {
+            expect(Math.abs(column(block).left - column(ts).left), name).toBeLessThanOrEqual(1)
+            expect(Math.abs(column(block).width - column(ts).width), name).toBeLessThanOrEqual(1)
+            expect(Math.abs(text(block) - text(ts)), name).toBeLessThanOrEqual(1)
+        }
+        // The fold does not move the column either.
+        expect(Math.abs(column(long).width - unfolded.width)).toBeLessThanOrEqual(1)
+        expect(getMarkdownContent(editor)).toBe(NOTE)
+        // Opened again, its code takes the caret and the keys.
+        editor.commands.unfold(posOf(editor, 'And.') + 'And.'.length + 1)
+        await waitFor(() => long.getAttribute('data-fold') === null && long.querySelector('.cm-scroller')!.getBoundingClientRect().height > 0, 2000)
+        await userEvent.click([...long.querySelectorAll<HTMLElement>('.cm-line')].pop()!)
+        await userEvent.keyboard('{End};')
+        await waitFor(() => getMarkdownContent(editor).includes('const n11 = 11;'), 2000)
+    })
+
+    // Review of 3a: the hidden code is laid out with no height, and Firefox
+    // put the caret in it on ArrowDown.
+    it('keeps the caret out of a hostless terminal’s hidden body: ArrowDown and typing never reach it', async () => {
+        const NOTE = 'Above.\n\n```terminal\nkept\n```\n\nAfter.'
+        const { editor, container } = await opened(NOTE)
+        await waitFor(() => !!container.querySelector('.ezco-mde-terminal-message'), 5000)
+        await userEvent.click(container.querySelector('.ezco-mde-body > p')!)
+        await userEvent.keyboard('{End}{ArrowDown}abc')
+        await new Promise((r) => setTimeout(r, 300))
+        const written = getMarkdownContent(editor)
+        expect(written).toContain('```terminal\nkept\n```')
+        expect(windows(container)[0].querySelector('.cm-content')!.textContent).toBe('kept')
+        // Where it went is the note's (the paragraph after, as before).
+        expect(written.replace('```terminal\nkept\n```', '')).toContain('abc')
+    })
+
+    it('says how to get a shell, in the terminal’s face on its surface, without a terminal option, and keeps the fence', async () => {
         const NOTE = '# Shell\n\n```terminal\nkept\n```\n\nAfter.'
         const { editor, container } = await opened(NOTE)
         const block = windows(container)[0]
-        await waitFor(() => !!terminalOf(block)?.querySelector('.ezco-mde-terminal-notice'), 5000)
-        const notice = terminalOf(block)!.querySelector<HTMLElement>('.ezco-mde-terminal-notice')!
-        expect(notice.textContent).toBe('No terminal here')
-        const chrome = getComputedStyle(editor.view.dom).getPropertyValue('--ezco-mde-chrome-font').trim()
-        expect(getComputedStyle(notice).fontFamily.replace(/"/g, '')).toBe(chrome.replace(/"/g, ''))
-        expect(getComputedStyle(notice).fontSize).toBe('13px')
+        await waitFor(() => !!terminalOf(block)?.querySelector('.ezco-mde-terminal-message'), 5000)
+        const message = terminalOf(block)!.querySelector<HTMLElement>('.ezco-mde-terminal-message')!
+        const lines = [...message.querySelectorAll('.ezco-mde-terminal-message-line')].map((l) => l.textContent)
+        expect(lines).toEqual([
+            '$ This editor can run a shell here once it is linked to a host.',
+            '  1. Install icanhaz: ezco.gg/icanhaz',
+            '  2. Open this note in eznote, or link the host.',
+        ])
+        // The prompt glyph, and the link out (a new tab, nothing sent).
+        expect(message.querySelector('.ezco-mde-terminal-prompt')?.textContent).toBe('$')
+        const link = message.querySelector<HTMLAnchorElement>('a')!
+        expect(link.href).toBe('https://ezco.gg/icanhaz')
+        expect(link.target).toBe('_blank')
+        expect(link.rel).toContain('noopener')
+        // The code's face and size (not the chrome's), muted, on the
+        // terminal's own surface, inside the window's box.
+        const code = getComputedStyle(block.querySelector('.cm-content')!)
+        expect(getComputedStyle(message).fontFamily).toBe(code.fontFamily)
+        expect(getComputedStyle(message).fontSize).toBe(code.fontSize)
+        const muted = getComputedStyle(editor.view.dom).getPropertyValue('--ezco-mde-context-menu-item-color-muted').trim()
+        const probe = document.createElement('span')
+        probe.style.color = muted
+        block.append(probe)
+        expect(getComputedStyle(message).color).toBe(getComputedStyle(probe).color)
+        probe.remove()
+        expect(getComputedStyle(terminalOf(block)!).backgroundColor).toBe(getComputedStyle(block.querySelector('.cm-scroller')!).backgroundColor)
+        // Compact: its three lines, not the terminal's sixteen rows.
+        const box = terminalOf(block)!.getBoundingClientRect()
+        const lineHeight = parseFloat(getComputedStyle(message).lineHeight)
+        expect(box.height).toBeGreaterThan(3 * lineHeight)
+        expect(box.height).toBeLessThan(5 * lineHeight)
+        expect(message.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 0.5)
+        // Nothing went into the note, which is written as it was read.
         expect(field(block).value).toBe('terminal')
-        expect(terminalOf(block)!.getBoundingClientRect().height).toBeGreaterThan(20)
         expect(getMarkdownContent(editor)).toBe(NOTE)
+    })
+
+    it('says only that a shell needs a host in a note that is only shown', async () => {
+        const NOTE = '```terminal\n```'
+        const made = make({ content: NOTE, editable: false, size: { width: 900, height: 400 } })
+        await waitFor(() => !!made.container.querySelector('.ezco-mde-terminal-message'), 5000)
+        const lines = [...made.container.querySelectorAll('.ezco-mde-terminal-message-line')].map((l) => l.textContent)
+        expect(lines).toEqual(['$ This editor can run a shell here once it is linked to a host.'])
+        expect(made.container.querySelector('.ezco-mde-terminal-message a')).toBeNull()
     })
 })
 

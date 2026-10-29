@@ -134,7 +134,8 @@ export type MarkdownSetupOptions = {
      * sends keystrokes, `resize(cols, rows)` the new size, `onExit(cb)`
      * hears the exit code, `close()` ends the session when the block goes.
      * `cwd` is the note's folder in the editor's filesystem. Without it a
-     * terminal block says "No terminal here", and its fence is kept as
+     * terminal block says, in the terminal's face, how to link a host
+     * (install icanhaz, open the note in eznote), and its fence is kept as
      * written. Never used by an editor that only shows (`editable: false`).
      */
     terminal?: TerminalHost;

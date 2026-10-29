@@ -69,7 +69,10 @@
   position: relative;
   width: var(--mac-window-width, 100%);
   max-width: 100%;
-  min-width: 480px;
+  /* Never wider than the page: at a phone's width the page's own padding
+     left less than 480px, and the window overflowed the viewport's right
+     edge (and, once narrower still, its left). */
+  min-width: min(480px, 100%);
   display: flex;
   flex-direction: column;
   height: min(78vh, 900px);

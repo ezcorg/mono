@@ -2,13 +2,13 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { Node, mergeAttributes, InputRule } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
 import { fileReadMeta, persistenceOf } from './filesystem';
-import { basicSetup, codeblock, currentFileField, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, type FileVersions } from '@joinezco/codeblock'
+import { basicSetup, codeblock, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
-import { basename, dirname, joinPath, type FileOperations, type FileSearch, type VfsInterface } from '@joinezco/storage'
+import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
 import { EditorView, ViewUpdate, KeyBinding, keymap } from '@codemirror/view';
-import { EditorState, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { exitCode } from '@tiptap/pm/commands';
 import { redo, undo } from '@tiptap/pm/history'
 import { MarkdownNodeSpec } from 'tiptap-markdown';
@@ -174,11 +174,17 @@ const SHADOW_EXT: Record<string, string> = {
  * note does not leave its file to a language service's project.
  */
 export async function removeStaleStandIns(fs: VfsInterface, note: string, doc: PMNode, type: PMNode['type']): Promise<string[]> {
+    // Counted as `shadowPath` numbers them: every fence at any depth. Counted
+    // over the top level alone, a note whose fences stand in a list or a
+    // quote had its stand-ins removed as it opened, while its blocks were
+    // writing and opening them.
     const counts = new Map<string, number>();
-    doc.forEach((child) => {
-        if (child.type !== type || child.attrs.file) return;
+    doc.descendants((child) => {
+        if (child.type !== type) return true;
+        if (child.attrs.file) return false;
         const ext = SHADOW_EXT[String(child.attrs.language ?? '').toLowerCase()];
         if (ext) counts.set(ext, (counts.get(ext) ?? 0) + 1);
+        return false;
     });
     const stem = basename(note).replace(/\.[^.]*$/, '');
     const folder = dirname(note);
@@ -203,6 +209,76 @@ export async function removeStaleStandIns(fs: VfsInterface, note: string, doc: P
         }
     }
     return removed;
+}
+
+/** Whether a block's code takes the caret: not while it is hidden (a
+ *  terminal's, a fold's), see `hideCode` in the node view. */
+const hiddenCode = new Compartment();
+const notEditable = EditorView.editable.of(false);
+
+/**
+ * `fs` for a block whose stand-in `path` is being written with `text`: a
+ * read of that file waits for the write (the note is the source of truth:
+ * the block must not open what an earlier session left there).
+ *
+ * So the block is drawn as its window at once and opens its file when the
+ * file is there. It used to wait for the write before it was built at all:
+ * in Firefox, whose OPFS writes queue at some 100ms each behind the
+ * filesystem's start, every unnamed fence of a language with services
+ * stood plain (no bar, no tabs, no line numbers) for one to three seconds
+ * after the note opened, longer with more of them, and for good if a
+ * write never answered.
+ *
+ * A write of the stand-in that fails (the first or a later save) is not
+ * the note's loss: the fence holds the code. The file is then answered
+ * from the text last given to it (it exists, it reads as that text), so
+ * the block keeps its code; once a write lands, the store answers again.
+ * A failed save is said once, not on every keystroke's save. Answering
+ * "no such file" instead made codeblock open an empty file and write the
+ * empty text into the fence.
+ *
+ * The wrapper names the filesystem it wraps (`UNDERLYING_FS`), so
+ * codeblock's change notifications for the stand-in still reach the other
+ * views of it on the same store.
+ */
+function standInFs(fs: VfsInterface, path: string, text: string): VfsInterface {
+    // The text the store could not take, while it could not; null once it has.
+    let unwritten: string | null = null;
+    let warned = false;
+    const write = (data: string) =>
+        fs.writeFile(path, data).then(
+            () => {
+                unwritten = null;
+            },
+            (error) => {
+                unwritten = data;
+                if (!warned) console.warn('The stand-in file for an unnamed code block could not be written; the fence keeps its code:', error);
+                warned = true;
+            },
+        );
+    const written = write(text);
+    const stat = (): FileStat => ({ type: FileType.File, size: new TextEncoder().encode(unwritten ?? '').length });
+    return new Proxy(fs, {
+        get(target, prop) {
+            if (prop === UNDERLYING_FS) return target;
+            const value = Reflect.get(target, prop, target);
+            if (typeof value !== 'function') return value;
+            switch (prop) {
+                case 'readFile':
+                    return (p: string) => (p === path ? written.then(() => (unwritten !== null ? unwritten : target.readFile(p))) : target.readFile(p));
+                case 'readBytes':
+                    return (p: string) => (p === path ? written.then(() => (unwritten !== null ? new TextEncoder().encode(unwritten) : target.readBytes(p))) : target.readBytes(p));
+                case 'exists':
+                    return (p: string) => (p === path ? written.then(() => (unwritten !== null ? true : target.exists(p))) : target.exists(p));
+                case 'stat':
+                    return (p: string) => (p === path ? written.then(() => (unwritten !== null ? stat() : target.stat(p))) : target.stat(p));
+                case 'writeFile':
+                    return (p: string, data: string) => (p === path ? written.then(() => write(data)) : target.writeFile(p, data));
+                default:
+                    return value.bind(target);
+            }
+        },
+    });
 }
 
 function shadowPath(doc: PMNode, pos: number, node: PMNode, note: string | null | undefined): string | null {
@@ -244,7 +320,7 @@ export interface ExtendedCodeblockOptions {
     /** Creates, moves and deletes files for each codeblock's toolbar. */
     files?: FileOperations;
     /** Opens the shells of ```` ```terminal ```` fences (terminal.ts).
-     *  Without it, they show "No terminal here". */
+     *  Without it, they say how to link one (terminal.ts, `noShell`). */
     terminal?: TerminalHost;
 }
 
@@ -485,7 +561,6 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const { view, schema } = editor;
             let updating = false;
             let cm: EditorView;
-            let fsWorker: any = null;
 
             const forwardUpdate = (cmView: EditorView, update: ViewUpdate) => {
                 if (updating) return
@@ -745,6 +820,8 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     basicSetup,
                     EditorView.updateListener.of((update) => { forwardUpdate(cm, update) }),
                     ...shown,
+                    // A terminal's code is hidden from the start (`hideCode`).
+                    hiddenCode.of(isTerminal(node.attrs) ? notEditable : []),
                 ]
             });
 
@@ -755,6 +832,21 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // code host are CodeMirror too and are not windows. CodeMirror
             // rewrites the element's class, never this attribute.
             dom.setAttribute('data-fence', '');
+            // A terminal's code and a folded block's are laid out with no
+            // height (styles.ts), so the gutter keeps its width. Laid out,
+            // Firefox could put its caret in that zero-high text on
+            // ArrowDown, and keys typed went into the hidden body (a
+            // terminal's `kept` became `keabcpt`): hidden, the code is not
+            // editable (`contenteditable="false"`, an island the caret steps
+            // over, as it did over `display: none`) and `inert`.
+            let codeHidden = isTerminal(node.attrs);
+            const hideCode = (folded: boolean) => {
+                const hidden = terminalBlock || folded;
+                if (cm.scrollDOM.inert !== hidden) cm.scrollDOM.inert = hidden;
+                if (hidden === codeHidden) return;
+                codeHidden = hidden;
+                cm.dispatch({ effects: hiddenCode.reconfigure(hidden ? notEditable : []) });
+            };
 
             // A ```terminal fence (terminal.ts): the same window, a shell
             // where the code would be. The code (the fence's body, kept
@@ -766,6 +858,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let terminalBox: HTMLElement | null = null;
             if (terminalBlock) {
                 dom.setAttribute('data-terminal', '');
+                hideCode(false);
                 terminalBox = document.createElement('div');
                 terminalBox.className = 'ezco-mde-terminal';
                 dom.appendChild(terminalBox);
@@ -882,21 +975,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let destroyed = false;
             fsPromise.then(async fs => {
                 if (destroyed || editor.isDestroyed) return;
-                fsWorker = fs;
                 // An unnamed fence of a language with services gets a stand-in
                 // file beside the note, written from the fence (the note is the
                 // source of truth) before the fence opens it.
+                // (`standInFs`: the block is built now and reads the file once written.)
                 const at = getPos();
                 shadow = !live && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
-                if (shadow) {
-                    try {
-                        await fs.writeFile(shadow, node.textContent);
-                    } catch (error) {
-                        console.warn('The stand-in file for an unnamed code block could not be written:', error);
-                        shadow = null;
-                    }
-                    if (destroyed || editor.isDestroyed) return;
-                }
+                const blockFs = shadow ? standInFs(fs, shadow, node.textContent) : fs;
                 // The code is set at 16px unless the host says otherwise
                 // (`settings.fontSize`): smaller than the prose, as code in
                 // a note is, and the same whatever the prose's size, so a
@@ -909,6 +994,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     doc: node.textContent || '',
                     extensions: [
                         ...shown,
+                        hiddenCode.of(codeHidden ? notEditable : []),
                         keymap.of(codemirrorKeymap()),
                         basicSetup,
                         EditorView.updateListener.of((update) => forwardUpdate(cm, update)),
@@ -920,7 +1006,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         })] : []),
                         codeblock({
                             content: node.textContent,
-                            fs: fsWorker,
+                            fs: blockFs,
                             language: node.attrs.language,
                             // A fence with neither (```` ``` ````) is plain
                             // text: so its field says, muted, at rest. Never
@@ -999,6 +1085,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     const note = persistenceOf(editor)?.options.filepath;
                     terminal = mountTerminal(terminalBox, editor.options.editable === false ? undefined : this.options.terminal, {
                         font: cm.contentDOM,
+                        readOnly: editor.options.editable === false,
                         cwd: note ? dirname(note) || '/' : undefined,
                     });
                     // Made with the caret in it (the slash command, the
@@ -1084,6 +1171,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // The group's tabs changed (code-tabs.ts): drawn again.
                     const tabs = (decorations as readonly { spec?: { tabs?: string } }[]).find((d) => d.spec?.tabs !== undefined)?.spec?.tabs;
                     hiddenDrawn = (decorations as readonly { type?: { attrs?: Record<string, string> } }[]).some((d) => d.type?.attrs?.['data-tab-hidden'] === 'true');
+                    hideCode((decorations as readonly { type?: { attrs?: Record<string, string> } }[]).some((d) => d.type?.attrs?.['data-fold'] === 'head'));
                     if (tabs !== tabsDrawn) {
                         tabsDrawn = tabs;
                         if (ready && !destroyed) cm.dispatch({ effects: refreshTabsEffect.of(null) });

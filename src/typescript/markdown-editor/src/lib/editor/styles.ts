@@ -275,6 +275,18 @@ export const styleModule: StyleModule = new StyleModule({
         width: '100%',
         'box-sizing': 'border-box',
     },
+    // The note's right edge keeps off the row's when nothing stands right of
+    // it (no annotation column, no comments): at a width under the measure
+    // the column shrinks to the row's edge, and paragraphs, code windows and
+    // cards touched the window's. On the host's content box, so the measure
+    // stays the text's: centred in a wide row the column is the same width
+    // and the row 8px wider, which the centring takes up unseen. (With
+    // comments on, the annotation column is that inset.)
+    // (A file shown as code hides the annotation column but keeps it in the
+    // row: the host is not the last child then, and the inset is its own.)
+    '.ezco-mde-body-host:last-child, .ezco-mde--code-file .ezco-mde-body-host': {
+        'padding-right': '8px',
+    },
     // Empty slots take no space (toolbar mounted elsewhere; outline disabled).
     '.ezco-mde-nav:empty, .ezco-mde-toolbar-slot:empty': {
         display: 'none',
@@ -1021,8 +1033,24 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'none',
     },
     // (`!important`: CodeMirror's own base theme makes the scroller a flex box with one.)
-    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller, .ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-terminal': {
+    '.ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-terminal': {
         display: 'none !important',
+    },
+    // A code block's scroller is folded away (and a terminal's never shown)
+    // by laying it out with no height rather than not at all: its gutter
+    // keeps the width it has, and the window's bar keeps its icon column
+    // on it (`--cm-gutter-width`, measured by codeblock from the gutter).
+    // With `display: none` the gutter measured 0, and the first tab's icon
+    // column fell to the toolbar's floor, narrower than a fence's beside
+    // it. Hidden, the code takes no focus; clipped, nothing of it shows.
+    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence][data-terminal] > .cm-scroller': {
+        height: '0 !important',
+        'min-height': '0 !important',
+        'max-height': '0 !important',
+        padding: '0 !important',
+        'border-width': '0 !important',
+        overflow: 'hidden !important',
+        visibility: 'hidden',
     },
     '.ezco-mde-body .tableWrapper[data-fold="head"] tr + tr': {
         display: 'none',
@@ -1142,9 +1170,6 @@ export const styleModule: StyleModule = new StyleModule({
     // edges, the shell in it in place of the code, which is hidden (the
     // fence's body, kept, never shown). xterm.js draws on the surface in
     // the colours terminal.ts reads from these same variables.
-    '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-terminal] > .cm-scroller': {
-        display: 'none !important',
-    },
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
@@ -1159,7 +1184,28 @@ export const styleModule: StyleModule = new StyleModule({
         'background-color': 'transparent !important',
     },
     // Where there is no shell to open (no `terminal` option, a note only
-    // shown, a refusal): one quiet line in the chrome's type.
+    // shown): what a terminal would print, in the code's face (set by
+    // terminal.ts), muted, on the terminal's surface; the prompt and the
+    // link in the note's colours, quietly.
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal-message': {
+        'line-height': '1.5',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'white-space': 'pre-wrap',
+        'overflow-wrap': 'anywhere',
+        'user-select': 'text',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal-prompt': {
+        color: 'var(--ezco-mde-fg)',
+        'user-select': 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal-message a': {
+        color: 'var(--ezco-mde-link-color)',
+        'text-decoration': 'underline',
+        'text-decoration-color': 'color-mix(in srgb, var(--ezco-mde-link-color) 40%, transparent)',
+        'text-underline-offset': '2px',
+    },
+    // A refusal (the host's `open` rejected) or a terminal that could not be
+    // drawn: one quiet line in the chrome's type.
     '.ezco-mde .ezco-mde-body .ezco-mde-terminal-notice': {
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',

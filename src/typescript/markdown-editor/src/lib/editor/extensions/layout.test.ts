@@ -5,8 +5,10 @@ import {
     createTestContainer,
     createTestEditor,
     cleanupEditor,
+    trackEditors,
     waitFor,
 } from '../../../test/utils'
+import { userEvent } from '@vitest/browser/context'
 
 /**
  * Pixel-precise layout assertions for markdown-editor elements rendered
@@ -177,3 +179,111 @@ describe('MarkdownEditor layout alignment', () => {
         })
     })
 })
+
+/**
+ * The note's column against the row's right edge. Under the measure the
+ * column used to run to the row's edge (the window's, in a host), so the
+ * text, code windows and cards touched it; it keeps an 8px inset now,
+ * while a column that fits keeps its measure, centred, and the gutter on
+ * its left is where it was.
+ */
+describe('The note’s right inset', () => {
+    async function at(width: number, options: Partial<Parameters<typeof createEditor>[0]> = {}) {
+        const host = createTestContainer(`inset-${width}`)
+        host.style.width = `${width}px`
+        const editor = createEditor({
+            element: host,
+            content: '# Inset\n\nA paragraph long enough to wrap across the whole of the note’s column at any of these widths, so its lines reach the column’s right edge.\n\n```ts\nconst a = 1\n```\n',
+            ...options,
+        })
+        await waitFor(() => (host.querySelector('.ezco-mde-body .cm-editor[data-fence] .cm-scroller')?.getBoundingClientRect().width ?? 0) > 0)
+        const rect = (selector: string) => host.querySelector(selector)!.getBoundingClientRect()
+        return { editor, host, rect }
+    }
+
+    for (const width of [1000, 800, 600]) {
+        it(`keeps 8px between the note and the row's right edge at ${width} wide`, async () => {
+            const { editor, host, rect } = await at(width, { comments: false })
+            try {
+                const row = rect('.ezco-mde-content')
+                const body = rect('.ezco-mde-body')
+                const gutter = rect('.ezco-mde-gutter')
+                const window_ = rect('.ezco-mde-body .cm-editor[data-fence] .cm-scroller')
+                // Where the row has less than the gutter, the measure and the
+                // inset, the column shrinks and the inset stays 8px; where it
+                // has more, the column is centred and the gap is wider.
+                const measure = parseFloat(getComputedStyle(host.querySelector('.ezco-mde-body-host')!).maxWidth)
+                if (row.width < gutter.width + measure + 8) {
+                    expect(body.width).toBeLessThan(measure)
+                    expect(row.right - body.right).toBeCloseTo(8, 0)
+                } else expect(row.right - body.right).toBeGreaterThanOrEqual(8)
+                // The code window and the paragraph's lines stop at the body's edge.
+                expect(row.right - window_.right).toBeGreaterThanOrEqual(7.5)
+                const paragraph = host.querySelector('.ezco-mde-body > p')!
+                const lines = [...paragraph.getClientRects()].map((r) => r.right)
+                expect(Math.max(...lines)).toBeLessThanOrEqual(body.right + 0.5)
+                // The gutter is unmoved: the note right of it, and at the
+                // row's left edge once the column fills the row.
+                if (row.width < gutter.width + measure + 8) expect(gutter.left).toBeCloseTo(row.left, 0)
+                expect(body.left).toBeCloseTo(gutter.right, 0)
+            } finally {
+                cleanupEditor(editor, host)
+            }
+        })
+    }
+
+    it('keeps the measure when the column fits, centred in the row', async () => {
+        const { editor, host, rect } = await at(1400, { comments: false })
+        try {
+            const row = rect('.ezco-mde-content')
+            const body = rect('.ezco-mde-body')
+            const gutter = rect('.ezco-mde-gutter')
+            const measure = parseFloat(getComputedStyle(host.querySelector('.ezco-mde-body-host')!).maxWidth)
+            expect(body.width).toBeCloseTo(measure, 0)
+            // The gutter, the column and its inset centred as one.
+            expect(Math.abs((gutter.left - row.left) - (row.right - body.right - 8))).toBeLessThanOrEqual(1)
+        } finally {
+            cleanupEditor(editor, host)
+        }
+    })
+
+    it('leaves the inset to the annotation column when comments are on', async () => {
+        const { editor, host, rect } = await at(600)
+        try {
+            const annotations = rect('.ezco-mde-annotations')
+            const body = rect('.ezco-mde-body')
+            expect(getComputedStyle(host.querySelector('.ezco-mde-body-host')!).paddingRight).toBe('0px')
+            expect(annotations.left).toBeCloseTo(body.right, 0)
+        } finally {
+            cleanupEditor(editor, host)
+        }
+    })
+})
+
+describe('The inset of a file shown as code', () => {
+    const { openVault } = trackEditors()
+    it('keeps 8px off the row’s right edge with comments on, the annotation column hidden', async () => {
+        const { container } = await openVault({ 'notes/a.md': '# A\n\nText.', 'src/lib.ts': 'export const answer = 42\n' }, {
+            path: 'notes/a.md',
+            size: { width: 600, height: 500, scroll: true },
+        })
+        expect(container.querySelector('.ezco-mde-annotations')).not.toBeNull()
+        // The file picked from the editor's toolbar, as a person opens it.
+        const field = container.querySelector<HTMLInputElement>('.ezco-mde-toolbar .cm-toolbar-input, .cm-toolbar-input')!
+        await userEvent.click(field)
+        await userEvent.clear(field)
+        // Browsed to: `src/` lists the folder.
+        await userEvent.type(field, 'src/')
+        const hit = () => [...container.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.trim().endsWith('lib.ts'))
+        await waitFor(() => !!hit(), 4000)
+        await userEvent.click(hit()!)
+        await waitFor(() => !!container.querySelector('.ezco-mde--code-file .ezco-mde-code-host .cm-content')?.textContent?.includes('answer'), 4000)
+        const row = container.querySelector('.ezco-mde-content')!.getBoundingClientRect()
+        const host = container.querySelector<HTMLElement>('.ezco-mde-body-host')!
+        expect(getComputedStyle(container.querySelector('.ezco-mde-annotations')!).display).toBe('none')
+        expect(getComputedStyle(host).paddingRight).toBe('8px')
+        const code = container.querySelector('.ezco-mde-code-host')!.getBoundingClientRect()
+        expect(row.right - code.right).toBeGreaterThanOrEqual(7.5)
+    })
+})
+

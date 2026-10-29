@@ -535,9 +535,10 @@ describe('Block actions', () => {
         expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Dashed list', open))
         expect(menuLabels(open)).toEqual(['Numbered list', 'Lettered list', 'Task list', 'Dashed list', 'Lift to paragraphs', 'Fold', 'Delete'])
         expect(focused()).toBe('Numbered list')
-        // Under the glyph, in its column.
+        // Under the glyph, in its column (the indicator's icon stands on
+        // it now: the case after this measures that).
         const glyph = glyphs(container)[1].getBoundingClientRect()
-        expect(open.getBoundingClientRect().top).toBeGreaterThanOrEqual(glyph.bottom - 1)
+        expect(open.getBoundingClientRect().top).toBeGreaterThan(glyph.top)
         await userEvent.click(menuItem('Numbered list', open)!)
         await waitFor(() => !menu(), 2000)
         expect(editor.getJSON().content?.[1]?.type).toBe('orderedList')
@@ -557,6 +558,102 @@ describe('Block actions', () => {
         const tasks: JSONContent = editor.getJSON().content![1]
         expect(tasks.type).toBe('taskList')
         expect(tasks.content!.map((i) => [i.type, i.attrs?.checked, i.content?.[0]?.content?.[0]?.text])).toEqual([['taskItem', false, 'one'], ['taskItem', false, 'two']])
+    })
+
+    it('hangs the menu a few pixels under the indicator’s icon, from the indicator and from another block’s glyph, tall blocks too', async () => {
+        const long = 'A paragraph long enough to wrap over several lines of the note, so that its block is tall and its glyph stands on its first line only, far above its last. '.repeat(3)
+        const editor = await makeEditor(`# The title\n\n## A heading of its own\n\nOne line.\n\n${long.trim()}\n\n* one\n* two\n* three`)
+        const container = created[created.length - 1].container
+        const icon = () => container.querySelector('.ezco-mde-block-action-btn-icon')!.getBoundingClientRect()
+        const indicator = () => container.querySelector<HTMLElement>('.ezco-mde-block-action-btn')!
+        /** The menu's gap under the icon, once the indicator has come to rest. */
+        const gap = async () => {
+            await waitFor(() => !!menu(), 2000)
+            await new Promise((r) => setTimeout(r, 250))
+            const open = menu()!.getBoundingClientRect()
+            // Below the icon, or above it where the page has no room below.
+            const placement = menu()!.closest('[data-tippy-root]')?.firstElementChild?.getAttribute('data-placement')
+            return placement === 'top-start' ? icon().top - open.bottom : open.top - icon().bottom
+        }
+        const close = async () => {
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !menu(), 2000)
+        }
+        // The caret in the title, as the maintainer had it.
+        await frames()
+        await userEvent.click(container.querySelector('.ezco-mde-body > h1')!)
+        await waitFor(() => indicator().style.opacity === '1', 2000)
+        // Every other block's glyph: the heading (a tall line), the one-line
+        // paragraph, the long paragraph, the list.
+        for (const [index, type] of [[1, 'heading'], [2, 'paragraph'], [3, 'paragraph'], [4, 'bulletList']] as const) {
+            await frames()
+            const glyph = glyphs(container)[index]
+            expect(glyph.dataset.blockType).toBe(type)
+            // Pressed at its top, as a person aims at the glyph.
+            const box = glyph.getBoundingClientRect()
+            await userEvent.click(glyph, { position: { x: box.width / 2, y: 2 } })
+            const g = await gap()
+            expect(g, `${type} at ${index}`).toBeGreaterThanOrEqual(4)
+            expect(g, `${type} at ${index}`).toBeLessThanOrEqual(8)
+            await close()
+        }
+        // The indicator pressed on its icon: the same place.
+        await frames()
+        const at = icon()
+        const button = indicator().getBoundingClientRect()
+        await userEvent.click(indicator(), { position: { x: at.left + at.width / 2 - button.left, y: at.top + at.height / 2 - button.top } })
+        const g = await gap()
+        expect(g).toBeGreaterThanOrEqual(4)
+        expect(g).toBeLessThanOrEqual(8)
+        await close()
+        // Pressed low on a tall block's indicator: the menu opens by the press.
+        editor.commands.setTextSelection(findNode(editor, 'bulletList')!.pos + 3)
+        await new Promise((r) => setTimeout(r, 250))
+        const tall = indicator().getBoundingClientRect()
+        expect(tall.height).toBeGreaterThan(60)
+        await userEvent.click(indicator(), { position: { x: tall.width / 2, y: tall.height - 4 } })
+        await waitFor(() => !!menu(), 2000)
+        const low = menu()!.getBoundingClientRect()
+        const below = menu()!.closest('[data-tippy-root]')?.firstElementChild?.getAttribute('data-placement') === 'bottom-start'
+        expect(Math.abs(below ? low.top - (tall.bottom - 4 + 6) : (tall.bottom - 4 - 6) - low.bottom)).toBeLessThanOrEqual(2)
+        await close()
+    })
+
+    it('hangs the menu under the next block’s icon when the indicator’s icon was pinned in a tall block scrolled past', async () => {
+        const container = createTestContainer(`ba-${created.length}`)
+        container.style.height = '500px'
+        container.style.overflowY = 'auto'
+        const long = Array.from({ length: 40 }, (_, i) => `Sentence ${i} of a paragraph that runs far taller than the scroll area it stands in.`).join(' ')
+        const editor = await createTestEditor(container, { content: `# Title\n\n${long}\n\nOne line.\n\nAnother line.` })
+        created.push({ editor, container })
+        await frames()
+        const paragraph = container.querySelector<HTMLElement>('.ezco-mde-body > p')!
+        expect(paragraph.getBoundingClientRect().height).toBeGreaterThan(1000)
+        // The caret in the tall paragraph, scrolled so its end shows: the
+        // indicator's icon is pinned at the scroll area's top.
+        await userEvent.click(paragraph)
+        container.scrollTop = paragraph.offsetTop + paragraph.offsetHeight - 300
+        await new Promise((r) => setTimeout(r, 300))
+        const iconEl = container.querySelector<HTMLElement>('.ezco-mde-block-action-btn-icon')!
+        expect(Math.abs(iconEl.getBoundingClientRect().top - container.getBoundingClientRect().top - 6)).toBeLessThanOrEqual(2)
+        const scrolled = container.scrollTop
+        // The next one-line paragraph's glyph pressed.
+        await frames()
+        const glyph = glyphs(container).find((g) => g.dataset.blockType === 'paragraph' && Number(g.dataset.pos) > findNode(editor, 'paragraph')!.pos)!
+        const box = glyph.getBoundingClientRect()
+        expect(box.top).toBeGreaterThan(container.getBoundingClientRect().top)
+        await userEvent.click(glyph, { position: { x: box.width / 2, y: 2 } })
+        await waitFor(() => !!menu(), 2000)
+        await new Promise((r) => setTimeout(r, 250))
+        expect(Math.abs(container.scrollTop - scrolled)).toBeLessThanOrEqual(2)
+        const open = menu()!.getBoundingClientRect()
+        const icon = iconEl.getBoundingClientRect()
+        const placement = menu()!.closest('[data-tippy-root]')?.firstElementChild?.getAttribute('data-placement')
+        const gap = placement === 'top-start' ? icon.top - open.bottom : open.top - icon.bottom
+        expect(gap).toBeGreaterThanOrEqual(4)
+        expect(gap).toBeLessThanOrEqual(8)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !menu(), 2000)
     })
 
     // Bug: `convertList` replaces the list with `replaceRangeWith` and never

@@ -108,6 +108,28 @@ demo. So, for any change that shows:
   (the class doubled for specificity); written `& > * + *` it loses.
 - CodeMirror sets `display: flex !important` on `.cm-editor`: hiding one
   needs `display: none !important`.
+- The note keeps 8px off the row's right edge (`.ezco-mde-body-host:last-child`'s
+  `padding-right`, on the content box so the measure stays the text's);
+  with comments on, the annotation column is that inset (in a file shown
+  as code it is hidden, and the host takes the 8px).
+- The block menu hangs from the indicator's icon, from a glyph too, 6px
+  under it (`MENU_GAP`). The indicator slides to a new block over 120ms
+  and its icon is sticky: `iconRect()` works the icon's resting place out
+  from the `top` and `height` set, never from where it is drawn.
+- An unnamed fence's stand-in (`standIns`) is written while the block is
+  built, not before: the block reads its file through `standInFs`, which
+  holds a read of it until the write lands. Waiting for the write left
+  every such fence plain for seconds in Firefox (OPFS). While the store
+  has not taken the stand-in it exists and reads as the fence's text
+  (answering "no such file" made codeblock write '' into the fence), and
+  the wrapper names the store it wraps (`UNDERLYING_FS`) so codeblock's
+  change buses are the store's. Count fences for
+  stand-ins with `descendants`, never `doc.forEach` (`shadowPath`,
+  `removeStaleStandIns`).
+- A stand-in opened with its block never changes codeblock's open path,
+  so the toolbar tells its core at creation what the field says for it
+  (`setFilePath(filepath, shownAs)`); without it Escape in the field wrote
+  `.note.1.js` there.
 - The note's column is `--ezco-mde-measure` on `.ezco-mde-body-host`;
   `comment-margin.ts` reads that `max-width` to decide whether a panel fits.
   A host must let the editor's row shrink (`min-width: 0` up the chain) or
@@ -229,8 +251,14 @@ demo. So, for any change that shows:
   monospace, so `ch` still measures a cell. Icon columns are padded `3px`
   (CodeMirror's gutter padding), no longer `1ch + 3px`.
 - CodeMirror's base theme makes `.cm-scroller` a flex box with
-  `!important`: hiding it (a folded code block) needs
-  `display: none !important`.
+  `!important`. A folded block's scroller and a terminal's are not
+  `display: none` but laid out with no height (`height: 0 !important`,
+  clipped, `visibility: hidden`): with `display: none` the gutter measured
+  0 and the bar's first icon column fell to the toolbar's floor, narrower
+  than the fence's beside it. Laid out, Firefox puts its caret in it on
+  ArrowDown: while hidden the code is not editable (the `hiddenCode`
+  compartment in codeblock.ts) and its scroller `inert` (`inert` alone
+  did not stop Firefox).
 - The menus that filter by typing without a trigger in the text (the
   callout kinds, `CalloutKindMenu`) take their keys on the document in the
   capture phase, ahead of ProseMirror, so nothing lands in the note while
@@ -280,8 +308,8 @@ demo. So, for any change that shows:
   made the first tab the shown one whenever a new tab picked a file.
 - The code block's bar is sticky, so it stands on the note's surface
   (`--ezco-mde-bg`), not transparent, or the code scrolls through it.
-  The tabs' icon columns use `max(gutter, icon-col-width)`: a folded
-  block has no scroller and its gutter measures 0.
+  The tabs' icon columns use `max(gutter, icon-col-width)` (a block
+  hidden behind a tab measures 0 until shown).
 - Only the *first* tab of a group keeps the gutter's column (its glyph on
   the line numbers, its text on the code), active or not: `.cm-toolbar-
   tabs-before:empty + .cm-toolbar-state-icon-container` when it is the

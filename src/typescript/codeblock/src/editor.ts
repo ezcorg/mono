@@ -73,9 +73,21 @@ class FileChangeBus {
  * that is dropped takes its listeners with it.
  */
 const buses = new WeakMap<VfsInterface, FileChangeBus>();
+/**
+ * A filesystem that wraps another (a host's view of it, such as the
+ * markdown editor's stand-in gate) names the one it wraps under this key,
+ * so both share a bus: they hold the same files.
+ */
+export const UNDERLYING_FS = Symbol.for('ezco.vfs.underlying');
+const keyOf = (fs: VfsInterface): VfsInterface => {
+    let key = fs;
+    for (let next = (key as any)[UNDERLYING_FS]; next && next !== key; next = (key as any)[UNDERLYING_FS]) key = next;
+    return key;
+};
 const busOf = (fs: VfsInterface): FileChangeBus => {
-    let bus = buses.get(fs);
-    if (!bus) buses.set(fs, (bus = new FileChangeBus()));
+    const key = keyOf(fs);
+    let bus = buses.get(key);
+    if (!bus) buses.set(key, (bus = new FileChangeBus()));
     return bus;
 };
 
@@ -86,7 +98,7 @@ export const fileChangeBus = {
     },
     /** Tell every other view of `path` on `fs` that `sourceView` saved `content`. */
     notify(fs: VfsInterface, path: string, content: string, sourceView: EditorView, version?: string): void {
-        buses.get(fs)?.notify(path, content, sourceView, version);
+        buses.get(keyOf(fs))?.notify(path, content, sourceView, version);
     },
 };
 
