@@ -6,16 +6,19 @@ import {
     basicSetup,
     persistFile,
     onFileEvent,
+    syncFromHost,
     whenFileLoaded,
     type FileEvent,
     type FileVersions,
 } from '@joinezco/codeblock'
 import { dirname, normalizePath, type VfsInterface } from '@joinezco/storage'
-import { Compartment, EditorState, type Extension as CMExtension } from '@codemirror/state'
+import { ChangeSet, Compartment, EditorState, Text, Transaction, type Extension as CMExtension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { isDarkMode } from './codeblock'
 import { scrollContainerOf } from '../ui/layout'
 import { keyFor, matchesKey } from '../keys'
+import { chromeOutside } from '../ui/chrome-end'
+import { lineHunks } from '../ui/line-change'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 
 // File extensions that open as prose (the normal Markdown editor). Everything
@@ -131,14 +134,52 @@ export interface FileSystemStorage {
      * are written first by whoever changes the file (`save`).
      */
     refresh: () => Promise<void>
+    /**
+     * Write the file shown as code from elsewhere (a setting chosen from the
+     * chrome, into the settings file open here): `write` runs after every
+     * write of the view already started has landed, with none starting
+     * until it is done, and the view then takes the file's change in under
+     * its unsaved edits. One writer at a time: the view's saves and
+     * `write` go one after another. Without a code view, `write` alone.
+     */
+    writeCodeFile: (write: () => Promise<void>) => Promise<void>
     /** Edits to the prose document not yet written. */
     dirty: boolean
+    /** Edits to the code view (a file shown as code: the settings file, a
+     *  script) not yet written. Kept apart from `dirty`, which the note's
+     *  own loads and saves read. */
+    codeDirty: boolean
+    /** Whether the open file has edits not yet written, in the note or in
+     *  the code view: what the save indicator shows. */
+    unsaved: () => boolean
+    /** Be told when the open file's unsaved state may have changed (an
+     *  edit in the code view, a write): cheaper than a file event, which
+     *  the panels re-read on. Returns an unsubscribe. */
+    watchUnsaved: (listener: () => void) => () => void
     /** Writes of the open file under way now (the save indicator's
      *  "saving"). */
     saving: number
     /** Whether edits are written as they are made: the reader's choice
      *  (`files.autosave`) where they made one, else the host's `autoSave`. */
     autoSave: () => boolean
+    /** @internal Whether to write as you type, once the reader's choice is
+     *  read (the settings arrive a moment after the editor is made: until
+     *  then `autoSave()` is the host's default, and a reader who turned it
+     *  off would have the first keystrokes written). */
+    autoSaveDecided: () => Promise<boolean>
+    /** @internal Whether the settings are read (`autoSave()` is the reader's). */
+    autoSaveKnown: () => boolean
+    /** @internal When the code view was last typed in (ms), or 0. */
+    codeEditedAt: number
+    /** @internal Loads under way: while any is, the note takes no input
+     *  (keys typed meanwhile are kept, and typed into the file opened). */
+    switching: number
+    /** @internal Hold the input (a file being made and opened), or let it
+     *  go: the keys typed while held are typed into what is open then. */
+    hold: (on: boolean) => void
+    /** @internal Keys typed while held: characters, `\n` (Enter), `\b`
+     *  (Backspace). */
+    heldKeys: string[]
     /** The version the open note was loaded or last saved as, when loads
      *  and saves go through a version log. */
     version: string | null
@@ -167,10 +208,18 @@ export interface FileSystemStorage {
     listeners: Set<(event: FileEvent) => void>
     /** @internal Hand over the real methods once the editor is created;
      *  calls made before then are waiting for them. */
-    install: (methods: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'loadFile' | 'close'>) => void
+    install: (methods: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'writeCodeFile' | 'loadFile' | 'close'>) => void
 }
 
 const unfollow = new WeakMap<Editor, () => void>()
+/** The page's `pagehide` listener, by editor. */
+const unhide = new WeakMap<Editor, () => void>()
+/** How long the code view waits after an edit to write it, saving as you
+ *  type (codeblock's own pause). */
+const CODE_AUTOSAVE_MS = 500
+/** The `watchUnsaved` listeners, by the storage's file listeners (the
+ *  storage hooks see is a copy of the one made; the sets are shared). */
+const unsavedOf = new WeakMap<object, Set<() => void>>()
 
 /** Replace the document with a file's contents, outside the undo history:
  *  undo never brings back the file shown before, nor empties a new one. */
@@ -223,10 +272,12 @@ export const FileSystem = Extension.create<FileSystemOptions>({
     // `editor.storage.persistence`, which the toolbar uses to drive file loads.
     addStorage(): FileSystemStorage {
         const listeners = new Set<(event: FileEvent) => void>()
+        const unsavedListeners = new Set<() => void>()
+        unsavedOf.set(listeners, unsavedListeners)
         // The object returned here is not necessarily the one hooks see as
         // `this.storage`, so the early calls reach the real methods through
         // this closure rather than through the object.
-        let methods!: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'loadFile' | 'close'>
+        let methods!: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'writeCodeFile' | 'loadFile' | 'close'>
         let installed!: () => void
         const ready = new Promise<void>((resolve) => (installed = resolve))
         return {
@@ -241,9 +292,24 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             flushPendingSave: () => ready.then(() => methods.flushPendingSave()),
             save: () => ready.then(() => methods.save()),
             refresh: () => ready.then(() => methods.refresh()),
+            writeCodeFile: (write) => ready.then(() => methods.writeCodeFile(write)),
             dirty: false,
+            codeDirty: false,
+            unsaved() {
+                return this.dirty || this.codeDirty
+            },
+            watchUnsaved: (listener) => {
+                unsavedListeners.add(listener)
+                return () => unsavedListeners.delete(listener)
+            },
             saving: 0,
             autoSave: () => !!this.options.autoSave,
+            autoSaveDecided: () => Promise.resolve(!!this.options.autoSave),
+            autoSaveKnown: () => true,
+            switching: 0,
+            codeEditedAt: 0,
+            hold: () => {},
+            heldKeys: [],
             version: null,
             documentVersion: 0,
             loadFile: (path, options) => ready.then(() => methods.loadFile(path, options)),
@@ -273,18 +339,65 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const editor = this.editor
         const storage = this.storage as FileSystemStorage
         return [
+            // While a file is being switched to, keys, typing, pastes and
+            // drops go nowhere (see `loadFile`).
+            new Plugin({
+                key: new PluginKey('switchGuard'),
+                // Keys typed while a file is switched to are kept, from the
+                // note, a file shown as code or the toolbar's field (where
+                // the focus is just after "Create new file"), and typed into
+                // the file once it is open: none dropped, none into the file
+                // being left.
+                view: (view) => {
+                    const onKey = (event: KeyboardEvent) => {
+                        if (storage.switching <= 0 || event.ctrlKey || event.metaKey || event.altKey) return
+                        // Keys meant for the note: in it, in a file shown as
+                        // code, or in the toolbar's field. Not another input
+                        // of the editor's (the file tree's rename, a comment's
+                        // composer), which takes its own keys.
+                        const target = event.target as Node | null
+                        if (!target || !(view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeOutside(editor).some((part) => part.contains(target)))) return
+                        const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : null
+                        if (key === null) return
+                        storage.heldKeys.push(key)
+                        event.preventDefault()
+                        event.stopPropagation()
+                    }
+                    document.addEventListener('keydown', onKey, true)
+                    return { destroy: () => document.removeEventListener('keydown', onKey, true) }
+                },
+                props: {
+                    handleKeyDown: () => storage.switching > 0,
+                    handleTextInput: () => storage.switching > 0,
+                    handlePaste: () => storage.switching > 0,
+                    handleDrop: () => storage.switching > 0,
+                    handleDOMEvents: {
+                        beforeinput: (_view, event) => {
+                            if (storage.switching > 0) event.preventDefault()
+                            return storage.switching > 0
+                        },
+                    },
+                },
+            }),
             new Plugin({
                 key: new PluginKey('saveKey'),
                 view: (view) => {
                     const root = (view.dom.closest('.ezco-mde') as HTMLElement | null) ?? view.dom.parentElement ?? view.dom
+                    // On the document, for the editor's root and its chrome
+                    // outside it (the toolbar's field, the save dot and the
+                    // live status in a title bar: the dot takes the focus
+                    // back when its menu closes), so the browser's Save Page
+                    // never opens there instead.
                     const onKey = (event: KeyboardEvent) => {
                         if (event.defaultPrevented || !matchesKey(keyFor(editor, 'keys.save'), event)) return
+                        const target = event.target as Node | null
+                        if (!target || !(root.contains(target) || chromeOutside(editor).some((part) => part.contains(target)))) return
                         if (!storage.options.fs || !storage.options.filepath) return
                         event.preventDefault()
                         void storage.save()
                     }
-                    root.addEventListener('keydown', onKey, true)
-                    return { destroy: () => root.removeEventListener('keydown', onKey, true) }
+                    document.addEventListener('keydown', onKey, true)
+                    return { destroy: () => document.removeEventListener('keydown', onKey, true) }
                 },
             }),
         ]
@@ -318,6 +431,48 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const emit = (event: FileEvent) => {
             for (const listener of storage.listeners) listener(event)
         }
+        // The settings (settings.ts), reached through the storage: settings.ts
+        // imports this file.
+        const settingsOfEditor = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean; config?: { reload(): Promise<void> } | null } }).settings
+        // The code view's pending write, saving as you type.
+        let codeSave: ReturnType<typeof setTimeout> | null = null
+        // What the code view's file held when last read, written or taken in
+        // (`codeBase`), and the person's edits since (`codeEdits`): so a
+        // change to the file from elsewhere (a setting chosen from the
+        // chrome writes the settings file open here) is taken in *under*
+        // edits not yet saved, rather than lost to their next save or
+        // overwriting them. Null: not known (nothing read yet).
+        let codeBase: string | null = null
+        let codeEdits: ChangeSet | null = null
+        // One writer at a time for the file shown as code: the view's saves
+        // (`writeCode`) and a write of the same file from elsewhere
+        // (`writeCodeFile`: the settings) go one after another on this
+        // chain. With two writers unordered, the settings file lost a
+        // choice (the view's older text landing after it) or a typed line
+        // (the choice's text, read before the line was written, landing
+        // after it).
+        let codeChain: Promise<unknown> = Promise.resolve()
+        const onCodeChain = <T>(task: () => Promise<T>): Promise<T> => {
+            const next = codeChain.then(task, task)
+            codeChain = next.catch(() => {})
+            return next
+        }
+        // The settings are read from a file, a moment after the editor is
+        // made: until then `autoSave()` says the host's default, not the
+        // reader's choice. A write as you type waits for them (`decided`).
+        const settingsReady = (editor.storage as unknown as { settings?: { ready?: Promise<void> } }).settings?.ready
+        let settingsRead = !settingsReady
+        void settingsReady?.then(() => (settingsRead = true), () => (settingsRead = true))
+        /** Whether to write as you type, once the reader's choice is known. */
+        const decided = async (): Promise<boolean> => {
+            if (!settingsRead) await settingsReady!.catch(() => {})
+            return storage.autoSave()
+        }
+        storage.autoSaveDecided = decided
+        storage.autoSaveKnown = () => settingsRead
+        const notifyUnsaved = () => {
+            for (const listener of unsavedOf.get(storage.listeners) ?? []) listener()
+        }
         // Every write of the open file goes through here: in order (a later
         // save never lands before an earlier one), announced when it lands,
         // and awaitable as a whole by `flushPendingSave`.
@@ -350,22 +505,26 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             return read.crlf ? ended.replace(/\r?\n/g, '\r\n') : ended
         }
 
-        const save = (fs: VfsInterface, path: string, unended: string) =>
-            (writing = writing.then(async () => {
-                const content = withEndings(path, unended)
-                // A live note holding a newer schema's content (a peer's block
-                // or mark this editor does not know) would lose it as
-                // Markdown: not written (live/sync-plugin.ts, `canSave`).
-                if (liveMode?.canSave && !liveMode.canSave()) {
-                    // Another replica writes a live note, and a reader or a
-                    // commenter writes none: nothing to say. Content of a
-                    // newer schema would be lost: that is said.
-                    if (liveMode.unsavable?.() === 'schema') console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
-                    return
-                }
-                const versions = logFor(path)
-                storage.saving++
+        // Counted from the moment a save is asked for, not when its turn on
+        // the chain comes: between two queued saves nothing was counted, so
+        // the dot said "Saved" with writes still waiting (a reload then lost
+        // them; seen on a slow disk with a save per round).
+        const save = (fs: VfsInterface, path: string, unended: string) => {
+            storage.saving++
+            return (writing = writing.then(async () => {
                 try {
+                    const content = withEndings(path, unended)
+                    // A live note holding a newer schema's content (a peer's block
+                    // or mark this editor does not know) would lose it as
+                    // Markdown: not written (live/sync-plugin.ts, `canSave`).
+                    if (liveMode?.canSave && !liveMode.canSave()) {
+                        // Another replica writes a live note, and a reader or a
+                        // commenter writes none: nothing to say. Content of a
+                        // newer schema would be lost: that is said.
+                        if (liveMode.unsavable?.() === 'schema') console.warn(`[Filesystem] Not saving ${path}: it holds content of a newer schema, which Markdown would lose`)
+                        return
+                    }
+                    const versions = logFor(path)
                     if (versions) {
                         const result = await versions.put(path, storage.version, content)
                         if (result.ok === false) return conflicted(fs, path, unended, result.conflict.path)
@@ -380,6 +539,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     storage.saving--
                 }
             }))
+        }
 
         /** A save of `path` was refused: its file changed since it was loaded.
          *  The edits are in the conflict copy (the latest of them, if typing
@@ -452,8 +612,16 @@ export const FileSystem = Extension.create<FileSystemOptions>({
 
         // Tear down the swapped-in code editor and restore the rich-text editor.
         const hideCodeEditor = () => {
+            if (codeSave) clearTimeout(codeSave)
+            codeSave = null
+            codeBase = null
+            codeEdits = null
             storage.codeView?.destroy()
             storage.codeView = null
+            if (storage.codeDirty) {
+                storage.codeDirty = false
+                notifyUnsaved()
+            }
             storage.codeHost?.remove()
             storage.codeHost = null
             const editable = editableEl()
@@ -477,6 +645,11 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             // for one language/file and can't cleanly hot-swap them.
             storage.codeView?.destroy()
             storage.codeHost?.remove()
+            if (codeSave) clearTimeout(codeSave)
+            codeSave = null
+            codeBase = null
+            codeEdits = null
+            storage.codeDirty = false
 
             const host = document.createElement('div')
             host.className = 'ezco-mde-code-host'
@@ -514,6 +687,38 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         more.of([]),
                         EditorView.updateListener.of((update) => {
                             if (update.docChanged) storage.documentVersion++
+                            // A person's edit (CodeMirror marks those, and
+                            // only those, with a user event; a file arriving
+                            // or a settings write taken in has none): unsaved
+                            // until written, and written after a pause when
+                            // saving as you type.
+                            let edited = false
+                            for (const tr of update.transactions) {
+                                if (!tr.docChanged || tr.annotation(syncFromHost)) continue
+                                if (tr.annotation(Transaction.userEvent) === undefined) {
+                                    // Text from elsewhere (a load, another
+                                    // view of the file): the base is no
+                                    // longer known until the next event.
+                                    codeBase = null
+                                    codeEdits = null
+                                    continue
+                                }
+                                edited = true
+                                if (codeBase !== null) codeEdits = codeEdits ? codeEdits.compose(tr.changes) : tr.changes
+                            }
+                            if (!edited) return
+                            storage.codeEditedAt = Date.now()
+                            if (!storage.codeDirty) {
+                                storage.codeDirty = true
+                                notifyUnsaved()
+                            }
+                            if (codeSave) clearTimeout(codeSave)
+                            codeSave = !settingsRead || storage.autoSave() ? setTimeout(() => {
+                                codeSave = null
+                                void decided().then((auto) => {
+                                    if (auto && storage.codeView === update.view) void writeCode(update.view)
+                                })
+                            }, CODE_AUTOSAVE_MS) : null
                         }),
                         codeblock({
                             content,
@@ -528,7 +733,13 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                             language: language as ExtensionOrLanguage,
                             toolbar: false,
                             dark,
-                            settings: { ...settings, autosave: storage.autoSave() },
+                            // Never the codeblock's own autosave: it is fixed
+                            // when the view is made, and the reader may turn
+                            // "Save as you type" on or off with the file open
+                            // (from the dot, the palette, or the settings
+                            // file itself). The update listener above saves
+                            // as the setting says at each edit.
+                            settings: { ...settings, autosave: false },
                             versions: storage.options.versions,
                         }),
                     ],
@@ -536,6 +747,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 parent: host,
             })
             storage.codeHost = host
+            // The text it was made with is the file's, as read: the base until
+            // codeblock's own load (when it makes one) says again.
+            codeBase = content
+            codeEdits = null
             // The code view's lifecycle is the open file's.
             const codeView = storage.codeView
             const extra = storage.options.extensionsFor?.(filepath, editor)
@@ -547,7 +762,17 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     .catch((error) => console.warn(`[Filesystem] Nothing more for ${filepath}:`, error))
             }
             onFileEvent(codeView, (event) => {
-                if (storage.codeView === codeView) emit(event)
+                if (storage.codeView !== codeView) return
+                // Read afresh (or closed): nothing unsaved, the file's text the
+                // base. (A save sets them in `writeCode`, from the text it
+                // wrote, not the view's text when the write lands.)
+                if (event.type === 'load' || event.type === 'close') {
+                    storage.codeDirty = false
+                    notifyUnsaved()
+                    codeBase = event.type === 'close' ? null : codeView.state.doc.toString()
+                    codeEdits = null
+                }
+                emit(event)
             })
         }
 
@@ -600,30 +825,145 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             didInitialLoad = true
         }
 
+        /**
+         * Write the code view's edits, on the chain. The text written is the
+         * base from here; edits typed while it is written are the edits
+         * since (still unsaved). A settings file written is read again on
+         * the same chain, so the settings follow it (where OPFS cannot be
+         * watched, as in Firefox, they would not) and no other write of it
+         * comes between.
+         */
+        const writeCode = (view: EditorView): Promise<void> =>
+            onCodeChain(async () => {
+                if (storage.codeView !== view) return
+                const path = storage.options.filepath
+                const written = view.state.doc.toString()
+                const had = codeBase
+                codeBase = written
+                codeEdits = null
+                try {
+                    await persistFile(view)
+                } catch {
+                    codeBase = had
+                }
+                if (storage.codeView !== view) return
+                storage.codeDirty = codeEdits !== null || view.state.doc.toString() !== written
+                notifyUnsaved()
+                if (path && settingsOfEditor()?.isSettingsFile?.(path)) await settingsOfEditor()?.config?.reload()
+            })
+
+        /** The file's change taken into the code view under its unsaved
+         *  edits (see `refresh`). Runs on the chain, or inside a task on it. */
+        const refreshCode = async (code: EditorView, fs: VfsInterface, filepath: string): Promise<void> => {
+            // Not before the view has its file: a read begun before the write
+            // and landing after it (Firefox's OPFS takes seconds) would put
+            // the old text back over this one.
+            await whenFileLoaded(code, filepath).catch(() => {})
+            const text = await fs.readFile(filepath).then((t) => (typeof t === 'string' ? t : null)).catch(() => null)
+            if (text === null || storage.codeView !== code || storage.options.filepath !== filepath) return
+            const base = codeBase
+            if (base === null) {
+                const now = code.state.doc.toString()
+                if (!storage.codeDirty && text !== now) code.dispatch({ changes: { from: 0, to: now.length, insert: text }, annotations: [syncFromHost.of(true), Transaction.addToHistory.of(false)] })
+                if (!storage.codeDirty) codeBase = text
+                return
+            }
+            if (text === base) return
+            const hunks = lineHunks(base, text)
+            if (!hunks.length) return
+            // Keys typed and not yet read by CodeMirror (a mutation its
+            // observer has not taken, a space at a word's end) are read now:
+            // a change dispatched over them dropped one (`# round` lost its
+            // space, Firefox on a disk profile). Not during a composition.
+            for (let waited = 0; code.composing && waited < 3000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+            if (storage.codeView !== code) return
+            ;(code as unknown as { observer?: { flush?: () => unknown } }).observer?.flush?.()
+            const ours = codeEdits
+            // Never a line the unsaved edits touch: each hunk of the file's
+            // change (whole lines that differ) is taken only where no
+            // unsaved edit meets it, an end included. A hunk that meets
+            // one is left: the person's text stands there, and their next
+            // save writes it (the settings follow the file). So the view
+            // after is the view before with only the settings' own lines
+            // changed (a writer's redoing of lines elsewhere, a comment
+            // re-indented, is left where it meets the typing).
+            const touched = (hunk: { from: number; to: number }) => {
+                let meets = false
+                ours?.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+                    if (toA < hunk.from || fromA > hunk.to) return
+                    // A new line begun right after the hunk's last line (Enter
+                    // at its end, then typing), or ended right before its
+                    // first, leaves the hunk's lines as they were.
+                    const text = inserted.toString()
+                    if (fromA === toA && fromA === hunk.to && text.startsWith('\n')) return
+                    if (fromA === toA && fromA === hunk.from && text.endsWith('\n')) return
+                    meets = true
+                })
+                return meets
+            }
+            const taken = hunks.filter((hunk) => !touched(hunk))
+            if (!taken.length) return
+            const theirs = ChangeSet.of(taken, base.length)
+            code.dispatch({ changes: ours ? theirs.map(ours, true) : theirs, annotations: [syncFromHost.of(true), Transaction.addToHistory.of(false)] })
+            codeEdits = ours ? ours.map(theirs, false) : null
+            // The base is what the view's text was laid on, with the hunks
+            // taken (the file may still differ where one was left).
+            codeBase = theirs.apply(Text.of(base.split('\n'))).toString()
+        }
+
+        storage.writeCodeFile = (write) => {
+            const code = storage.codeView
+            const { fs, filepath } = storage.options
+            if (!code || !fs || !filepath) return write()
+            return onCodeChain(async () => {
+                await whenFileLoaded(code, filepath).catch(() => {})
+                await write()
+                await refreshCode(code, fs, filepath)
+            })
+        }
+
         const flushPendingSave = () => {
             // Only flush when a save is actually pending — i.e. there are
             // unsaved edits. With nothing queued there's nothing to persist, so
             // we must not write (a redundant re-serialize would needlessly
             // rewrite the file, e.g. normalising a trailing newline).
+            //
+            // Leaving a file (another opened, the editor closed, the page
+            // hidden) writes its unsaved edits whether or not autosave is
+            // on: "save as you type" off means no write per keystroke, not
+            // that edits are thrown away on the way out (the dot said
+            // "Unsaved changes"; leaving dropped them).
             const { fs, filepath } = storage.options
-            const autoSave = storage.autoSave()
-            // Rich-text editor's pending save.
+            // Rich-text editor's unsaved edits.
             if (storage.saveTimeout !== null) {
                 clearTimeout(storage.saveTimeout)
                 storage.saveTimeout = null
-                if (fs && filepath && autoSave && !storage.codeView) {
-                    storage.dirty = false
-                    void save(fs, filepath, getMarkdown(editor))
-                }
             }
-            // The code editor's, which it owns.
-            const code = storage.codeView && autoSave ? persistFile(storage.codeView) : undefined
+            if (fs && filepath && storage.dirty && !storage.codeView) {
+                storage.dirty = false
+                void save(fs, filepath, getMarkdown(editor))
+            }
+            // The code view's.
+            if (codeSave) clearTimeout(codeSave)
+            codeSave = null
+            const code = storage.codeView && storage.codeDirty ? writeCode(storage.codeView) : undefined
             return code ? Promise.all([writing, code]).then(() => {}) : writing
         }
         storage.flushPendingSave = flushPendingSave
+        // The page going away (a tab closed, a reload): the unsaved edits
+        // written, as on leaving a file.
+        if (typeof window !== 'undefined') {
+            const onHide = () => void flushPendingSave()
+            window.addEventListener('pagehide', onHide)
+            unhide.set(editor, () => window.removeEventListener('pagehide', onHide))
+        }
 
         storage.save = () => {
-            if (storage.codeView) return persistFile(storage.codeView)
+            if (storage.codeView) {
+                if (codeSave) clearTimeout(codeSave)
+                codeSave = null
+                return writeCode(storage.codeView)
+            }
             if (storage.saveTimeout !== null) {
                 clearTimeout(storage.saveTimeout)
                 storage.saveTimeout = null
@@ -641,6 +981,16 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             // someone else's change.
             (writing = writing.then(async () => {
                 const { fs, filepath } = storage.options
+                // A file shown as code takes in its file's change (a setting
+                // chosen from the chrome writes the settings file open here)
+                // as the host's, not an edit: it marks nothing unsaved and
+                // writes nothing back. The file's change (from the text last
+                // read to the text now, as one replaced span) is laid under
+                // the edits not yet saved, mapped through them, so neither
+                // is lost; with no base known, it is taken only when there
+                // are no such edits.
+                const code = storage.codeView
+                if (code && fs && filepath) return onCodeChain(() => refreshCode(code, fs, filepath))
                 if (!fs || !filepath || storage.codeView || storage.dirty || storage.saveTimeout !== null) return
                 // A live note's text comes from the CRDT (live/live.ts): the
                 // file one replica writes back is not taken back in as an edit.
@@ -675,7 +1025,81 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             if (closed) emit({ type: 'close', path: closed })
         }
 
-        storage.loadFile = async (path: string, options: LoadOptions = {}) => {
+        // While a file is being switched to (the outgoing edits written, the
+        // new one read: seconds on a slow disk), the note takes no keys, so
+        // nothing typed meanwhile lands in the file being left.
+        // (Input is held off by the `switchGuard` plugin, not by
+        // `setEditable`: a share may make the note read-only meanwhile, and
+        // putting editability back after would undo it.)
+        // (The load's own promise is returned, not a wrapper's: a promise
+        // that settles a tick later reordered the comments' "open as file"
+        // with the note's reload, and the note took the comment's text.)
+        storage.hold = (on) => {
+            storage.switching = Math.max(0, storage.switching + (on ? 1 : -1))
+            if (on || storage.switching > 0) return
+            // Let go: the keys kept are typed into what is open now, once
+            // the focus has landed there (Tiptap focuses a frame or two
+            // later: keys typed until then are still kept, not sent to
+            // wherever the focus was, the toolbar's field).
+            // Still held (counted once more) until then.
+            storage.switching++
+            let frames = 0
+            const landed = () => {
+                const code = storage.codeView
+                return code ? code.hasFocus : editor.view.hasFocus()
+            }
+            const settle = () => {
+                if (editor.isDestroyed) return
+                if (!landed() && frames++ < 6) {
+                    requestAnimationFrame(settle)
+                    return
+                }
+                storage.switching--
+                // A hold taken meanwhile (another file being opened) keeps
+                // the keys for its own end.
+                if (storage.switching > 0 || !storage.heldKeys.length) return
+                replay(storage.heldKeys.splice(0))
+            }
+            requestAnimationFrame(settle)
+        }
+        const replay = (keys: string[]) => {
+            if (editor.isDestroyed) return
+            {
+                const code = storage.codeView
+                if (code) {
+                    code.focus()
+                    for (const key of keys) {
+                        const { from, to } = code.state.selection.main
+                        if (key === '\b') {
+                            if (from === to && from > 0) code.dispatch({ changes: { from: from - 1, to }, userEvent: 'delete.backward' })
+                            else if (from !== to) code.dispatch({ changes: { from, to }, userEvent: 'delete.backward' })
+                        } else code.dispatch(code.state.replaceSelection(key), { userEvent: 'input.type' })
+                    }
+                    return
+                }
+                if (!editor.view.hasFocus()) editor.view.focus()
+                for (const key of keys) {
+                    if (key === '\n') editor.commands.keyboardShortcut('Enter')
+                    else if (key === '\b') {
+                        // A character before the caret is the browser's to
+                        // delete (no command does it); joining blocks is the
+                        // keymap's.
+                        const { empty, $from } = editor.state.selection
+                        if (empty && $from.parentOffset > 0) editor.view.dispatch(editor.state.tr.delete($from.pos - 1, $from.pos))
+                        else editor.commands.keyboardShortcut('Backspace')
+                    }
+                    else editor.view.dispatch(editor.state.tr.insertText(key))
+                }
+            }
+        }
+        storage.loadFile = (path: string, options: LoadOptions = {}) => {
+            storage.hold(true)
+            const loading = loadFileNow(path, options)
+            const done = () => storage.hold(false)
+            loading.then(done, done)
+            return loading
+        }
+        const loadFileNow = async (path: string, options: LoadOptions = {}) => {
             const { fs } = storage.options
             if (!fs) return
             const ticket = ++latestLoad
@@ -724,6 +1148,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             flushPendingSave: storage.flushPendingSave,
             save: storage.save,
             refresh: storage.refresh,
+            writeCodeFile: storage.writeCodeFile,
             loadFile: storage.loadFile,
             close: storage.close,
         })
@@ -741,12 +1166,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const { fs, filepath } = storage.options
         if (!fs || !filepath) return
         storage.dirty = true
-        if (!storage.autoSave()) return
+        // Off (the reader's choice, once read): nothing written as typed.
+        if (storage.autoSaveKnown() && !storage.autoSave()) return
 
-        // Debounced auto-save.
+        // Debounced auto-save; before the settings are read, decided when
+        // they are (the reader may have turned it off).
         if (storage.saveTimeout !== null) clearTimeout(storage.saveTimeout)
-        storage.saveTimeout = setTimeout(() => {
+        storage.saveTimeout = setTimeout(async () => {
             storage.saveTimeout = null
+            if (!(await storage.autoSaveDecided()) || !storage.dirty || storage.saveTimeout !== null) return
             // Read the filepath *at fire time*, not when the save was scheduled:
             // during the 500ms debounce the active file can change (the user
             // opened another file), and the current document must always be
@@ -763,16 +1191,18 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const storage = this.storage as FileSystemStorage
         unfollow.get(this.editor)?.()
         unfollow.delete(this.editor)
-        // Edits made in the last moments before the editor goes (a window
-        // closed, a view unmounted) are written, not dropped with the timer.
+        unhide.get(this.editor)?.()
+        unhide.delete(this.editor)
+        // Edits not yet written when the editor goes (a window closed, a
+        // view unmounted) are written, autosave on or off, not dropped.
         if (storage.saveTimeout !== null) {
             clearTimeout(storage.saveTimeout)
             storage.saveTimeout = null
-            const { fs, filepath } = storage.options
-            if (fs && filepath && !storage.codeView) {
-                storage.dirty = false
-                storage.write(fs, filepath, getMarkdown(this.editor))
-            }
+        }
+        const { fs: outFs, filepath: outPath } = storage.options
+        if (outFs && outPath && storage.dirty && !storage.codeView) {
+            storage.dirty = false
+            storage.write(outFs, outPath, getMarkdown(this.editor))
         }
         if (storage.codeView) void persistFile(storage.codeView)
         storage.codeView?.destroy()

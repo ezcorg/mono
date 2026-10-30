@@ -42,6 +42,10 @@ export async function createMockFS(): Promise<VfsInterface | null> {
     }
 }
 
+/** Test editors made so far in this file (each gets its own file, named
+ *  apart from other files' too: they share the browser's storage). */
+let made = 0
+
 /**
  * Creates a test markdown editor instance
  */
@@ -59,7 +63,10 @@ export async function createTestEditor(
             ...(fs ? {
                 fs: {
                     fs: fs,
-                    filepath: 'test.md',
+                    // A file of its own per editor: an editor going away
+                    // writes its unsaved edits (autosave on or off), and the
+                    // next test's editor must not open them.
+                    filepath: `test-${++made}-${Math.random().toString(36).slice(2, 8)}.md`,
                     autoSave: false,
                 }
             } : {}),

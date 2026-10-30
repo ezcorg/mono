@@ -10,9 +10,10 @@ import { openEmbedPrompt } from '../extensions/embed-command'
  * Each command first deletes the typed "/query" range, then runs an
  * editor command chain. Everything here drives built-in editor commands
  * (no app-specific UI), so the palette ships with the library and works
- * for any consumer.
+ * for any consumer. Every one puts something into the note, so all are
+ * `kind: 'insert'`: the `/` menu's, not the palette's Commands.
  */
-export const defaultSlashCommands: SlashCommand[] = [
+export const defaultSlashCommands: SlashCommand[] = ([
     {
         title: 'Heading 1',
         description: 'Large section heading',
@@ -167,4 +168,4 @@ export const defaultSlashCommands: SlashCommand[] = [
             chain.run()
         },
     },
-]
+] satisfies SlashCommand[]).map((command) => ({ ...command, kind: 'insert' as const }))

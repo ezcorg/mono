@@ -3,7 +3,7 @@ import { userEvent } from '@vitest/browser/context'
 import type { JSONContent } from '@tiptap/core'
 import { AllSelection } from '@tiptap/pm/state'
 import { MarkdownEditor, MarkdownEditorOptions } from '../index'
-import { createTestContainer, createTestEditor, getMarkdownContent, menuItem, menuLabels, tick, trackEditors, waitFor } from '../../../test/utils'
+import { createTestContainer, createTestEditor, getMarkdownContent, focusedLabel, menuItem, menuLabels, tick, trackEditors, waitFor } from '../../../test/utils'
 
 /**
  * The contextual selection menu surfaces a button (`.ezco-mde-selection-menu-btn`,
@@ -29,7 +29,7 @@ describe('Selection menu', () => {
     const btnOpacity = (container: HTMLElement) => button(container)?.style.opacity
     const menu = () => document.querySelector<HTMLElement>('.ezco-mde-selection-menu')
     /** The label of the item holding the focus, if one does. */
-    const focused = () => (document.activeElement as HTMLElement | null)?.closest('.ezco-mde-context-menu-item')?.querySelector('.ezco-mde-context-menu-item-label')?.textContent ?? null
+    const focused = focusedLabel
 
     /** `from`–`to` selected in a focused note, the button shown. */
     async function select(editor: MarkdownEditor, container: HTMLElement, from: number, to: number) {

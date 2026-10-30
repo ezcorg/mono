@@ -3,7 +3,7 @@ import { userEvent } from '@vitest/browser/context'
 import type { JSONContent } from '@tiptap/core'
 import { actionsForNode } from './block-actions'
 import { MarkdownEditor } from '../index'
-import { createTestContainer, createTestEditor, findNode, frames, getMarkdownContent, menuItem, menuLabels, trackEditors, waitFor } from '../../../test/utils'
+import { createTestContainer, createTestEditor, findNode, focusedLabel, frames, getMarkdownContent, menuItem, menuLabels, trackEditors, waitFor } from '../../../test/utils'
 
 /**
  * Exercises every block-action a node type offers (run via `actionsForNode`),
@@ -505,7 +505,7 @@ describe('Block actions', () => {
     // ── The menu, as a person reaches it ─────────────────────────
     const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
     /** The label of the item holding the focus, if one does. */
-    const focused = () => (document.activeElement as HTMLElement | null)?.closest('.ezco-mde-context-menu-item')?.querySelector('.ezco-mde-context-menu-item-label')?.textContent ?? null
+    const focused = focusedLabel
     /** The glyph of block `index` (not the active one, whose glyph stands
      *  under the indicator) pressed: its menu open, the first item focused. */
     const openGlyph = async (container: HTMLElement, index: number): Promise<HTMLElement> => {

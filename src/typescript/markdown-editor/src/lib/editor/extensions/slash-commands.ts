@@ -13,6 +13,12 @@ export interface SlashCommand {
      *  palette lists its commands): one of a pair of commands by state,
      *  "Edit live" or "Stop editing live". Always offered without it. */
     when?: (editor: any) => boolean
+    /** What it does, which decides where it is offered: `insert` puts a
+     *  block (or text) into the note at the caret, and is the `/` menu's
+     *  alone; `action` acts on the editor (save, share, a panel), and is
+     *  the palette's Commands alone. Unmarked, a command is an action in
+     *  the palette (a host's `toolbar.commands`) and offered in `/` too. */
+    kind?: 'insert' | 'action'
 }
 
 export interface SlashCommandsOptions {
@@ -198,7 +204,7 @@ class SlashCommandsView {
     }
 
     getFilteredCommands(): SlashCommand[] {
-        const offered = this.commands.filter((command) => command.when?.(this.editor) ?? true)
+        const offered = this.commands.filter((command) => command.kind !== 'action' && (command.when?.(this.editor) ?? true))
         if (!this.query) {
             return offered
         }

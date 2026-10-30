@@ -76,7 +76,7 @@ function radios<T extends string>(label: string, choices: { value: T; label: str
         button.type = 'button'
         button.setAttribute('role', 'radio')
         button.dataset.value = choice.value
-        button.append(el('span', 'ezco-mde-context-menu-item-label', choice.label), el('span', 'ezco-mde-context-menu-check', '✓'))
+        button.append(choice.label, el('span', 'ezco-mde-context-menu-check', '✓'))
         button.addEventListener('click', () => choose(choice.value, true))
         group.append(button)
         return button

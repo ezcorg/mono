@@ -18,6 +18,15 @@ const schema = fromZod(
 
 const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms))
 
+/** Wait (polling) for `ready` to say yes. */
+async function until(ready: () => Promise<boolean> | boolean, ms = 2000) {
+    const end = Date.now() + ms
+    while (!(await ready())) {
+        if (Date.now() > end) throw new Error('not within time')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+}
+
 describe('The schema', () => {
     it('lists the fields a UI shows, grouped, with their kinds and defaults', () => {
         const fields = fieldsOf(schema)
@@ -53,6 +62,8 @@ describe('Settings in files', () => {
 
         await config.set('comments.step', 40)
         expect(config.get('comments.step')).toBe(40)
+        // (The schema is written after the settings, not awaited by `set`.)
+        await until(() => fs.exists('.settings/schema.json'))
         expect(JSON.parse(await fs.readFile('.settings/schema.json')).properties.comments.properties.step.maximum).toBe(64)
         const text = await fs.readFile('.settings/theo/global.yaml')
         expect(text).toContain('# yaml-language-server: $schema=../schema.json')
@@ -115,12 +126,91 @@ describe('Settings in files', () => {
         expect(config.get('comments.step')).toBe(32)
         expect(config.get('comments.layout')).toBe('float')
         expect(config.problems()).toEqual([{ scope: 'global', path: 'comments.step', message: 'must be at most 64' }])
-        // A file that cannot be read is reported, not read.
+        // A file that cannot be read is reported, not read: the values last
+        // read from it stand meanwhile (`repair` writes them afresh).
         await fs.writeFile('.settings/theo/global.yaml', 'comments: [\n')
         await tick()
-        expect(config.get('comments.layout')).toBe('panel')
+        expect(config.get('comments.layout')).toBe('float')
         expect(config.problems()[0].message).toContain('could not be read')
         config.close()
+    })
+
+    it('writes nothing that does not read back, and takes out a path whose parents are not there', async () => {
+        const fs = memoryVfs({ '.settings/theo/global.yaml': '# kept\ncomments: { step: 40\n' })
+        const config = await Config.open({ fs, schema, user: 'theo' })
+        // A file that does not parse takes no choice; the file is kept.
+        await expect(config.set('comments.step', 24)).rejects.toThrow()
+        expect(await fs.readFile('.settings/theo/global.yaml')).toBe('# kept\ncomments: { step: 40\n')
+        // Taking out what is not there writes the file unchanged, no throw.
+        const other = memoryVfs({ '.settings/theo/global.yaml': 'comments:\n  step: 40\n' })
+        const second = await Config.open({ fs: other, schema, user: 'theo' })
+        await second.unset('files.autosave')
+        expect(await other.readFile('.settings/theo/global.yaml')).toContain('step: 40')
+    })
+
+    it('keeps a file of comments alone, and writes block style into an emptied `{}`', async () => {
+        const fs = memoryVfs({ '.settings/theo/global.yaml': '# just a note to myself\n' })
+        const config = await Config.open({ fs, schema, user: 'theo' })
+        await config.set('comments.step', 24)
+        const text = await fs.readFile('.settings/theo/global.yaml')
+        expect(text).toContain('# just a note to myself')
+        expect(text).toMatch(/^comments:\n {2}step: 24$/m)
+        const emptied = memoryVfs({ '.settings/theo/global.yaml': '# yaml-language-server: $schema=../schema.json\n\n{}\n' })
+        const second = await Config.open({ fs: emptied, schema, user: 'theo' })
+        await second.set('comments.step', 24)
+        const after = await emptied.readFile('.settings/theo/global.yaml')
+        expect(after).not.toContain('{')
+        expect(after).toMatch(/^comments:\n {2}step: 24$/m)
+    })
+
+    it('keeps the values last read while a file does not parse, and repairs it: the text to a .bak, the file afresh', async () => {
+        const fs = memoryVfs({ '.settings/theo/global.yaml': 'comments:\n  step: 24\n' })
+        const config = await Config.open({ fs, schema, user: 'theo' })
+        expect(config.get('comments.step')).toBe(24)
+        await fs.writeFile('.settings/theo/global.yaml', 'comments:\n  step: 24\nk1:typed [\n')
+        await config.reload()
+        expect(config.get('comments.step')).toBe(24)
+        const bak = await config.repair('global')
+        expect(bak).toBe('.settings/theo/global.yaml.bak')
+        expect(await fs.readFile(bak!)).toContain('k1:typed [')
+        const fresh = await fs.readFile('.settings/theo/global.yaml')
+        expect(fresh).toMatch(/^comments:\n {2}step: 24$/m)
+        await config.set('comments.step', 30)
+        expect(config.get('comments.step')).toBe(30)
+        expect(await config.repair('global')).toBeNull()
+    })
+
+    it('repairs a broken file keeping its comments and every key that parses, the original in a .bak', async () => {
+        const fs = memoryVfs({ '.settings/theo/global.yaml': '# mine: keep me\ncomments:\n  step: 24\n  layout: float\nfoo: [\n' })
+        const config = await Config.open({ fs, schema, user: 'theo' })
+        expect(await config.repair('global')).toBe('.settings/theo/global.yaml.bak')
+        const text = await fs.readFile('.settings/theo/global.yaml')
+        expect(text).toContain('# mine: keep me')
+        expect(text).toMatch(/step: 24/)
+        expect(text).toMatch(/layout: float/)
+        expect(text).not.toContain('foo: [')
+        expect(await fs.readFile('.settings/theo/global.yaml.bak')).toContain('foo: [')
+        expect(config.get('comments.step')).toBe(24)
+        expect(config.get('comments.layout')).toBe('float')
+    })
+
+    it('opens a file that does not parse with the values last read well (kept beside it), and repair puts them back', async () => {
+        const fs = memoryVfs({ '.settings/theo/global.yaml': '# mine\ncomments:\n  step: 24\n' })
+        const first = await Config.open({ fs, schema, user: 'theo' })
+        expect(first.get('comments.step')).toBe(24)
+        await until(() => fs.exists('.settings/theo/.global.yaml.good.json'))
+        first.close()
+        // Broken where the value was: a fresh open still says 24, not 32.
+        await fs.writeFile('.settings/theo/global.yaml', '# mine\ncomments:\n  step: [24\n')
+        const second = await Config.open({ fs, schema, user: 'theo' })
+        expect(second.get('comments.step')).toBe(24)
+        expect(second.problems()[0].message).toContain('could not be read')
+        await second.repair('global')
+        const text = await fs.readFile('.settings/theo/global.yaml')
+        expect(text).toContain('# mine')
+        expect(text).toMatch(/step: 24/)
+        expect(second.get('comments.step')).toBe(24)
+        expect(second.problems()).toEqual([])
     })
 
     it('refuses a user, device, instance or folder that is not one plain name', async () => {

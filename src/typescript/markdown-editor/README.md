@@ -444,8 +444,10 @@ copying (this device the peer, `open=` the note), and starts replicating
 it. **Open share link…** (or `editor.storage.share.open(link)`) joins a
 share from its link into `store(id)` and opens its note there.
 
-While a share is open (or the note is live), the toolbar's right end
-(without a toolbar, the note's top right corner) shows who else is there:
+While a share is open (or the note is live), beside the toolbar (never in
+its field: where the host puts `toolbar.indicators.mount`, else right
+after the toolbar; without a toolbar, the note's top right corner) shows
+who else is there:
 up to three 20px circles with their initials in each one's writer's hue
 (the name and role in the `title`), "+N" past three, and a dot for the
 state (synced, syncing, waiting for a peer, a provenance problem in the
@@ -459,9 +461,12 @@ key's start when the host names no author.
 
 Beside it, a dot says whether the note is saved: shown while a share is
 open, while edits wait with autosave off, and while a save takes longer
-than a moment. Its menu has *Save now* and the *Save as you type* switch
+than a moment; edits in a file shown as code (the settings file) count.
+Its menu has *Save now* and the *Save as you type* switch
 (`files.autosave`, the reader's choice over the host's `fs.autoSave`);
-⌘S saves.
+⌘S saves. A choice made from the chrome while its settings file is open
+as code is taken into the view under any edits not yet saved, so the
+file's next save keeps both.
 
 ## Live mode
 
@@ -498,9 +503,12 @@ file while live: the document is the source of truth.
 
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by
   text, opening at the match). ⇧⌘P / Ctrl+Shift+P, or `>` typed (or a
-  copied `> Callout` pasted) first: its command mode, the editor's
-  commands by name under the command glyph, "Commands" in the empty
-  field; Escape leaves it. Firefox (and Zen) open a private window on
+  copied `> Save` pasted) first: its command mode, the editor's actions
+  by name under the command glyph, "Commands" in the empty field;
+  Escape leaves it. Actions only (save, save as you type, the panels,
+  sharing and live mode, the host's own): a block to insert is the `/`
+  menu's (`SlashCommand.kind`: `insert` for `/`, `action` for the
+  palette; unmarked, a host's command is an action). Firefox (and Zen) open a private window on
   ⇧⌘P without telling the page, so there, and in Safari, the commands'
   key is ⌥⌘P / Ctrl+Alt+P. Every key here is a setting (`keys.palette`,
   `keys.commands`, `keys.blockMenu` for ⌘/, `keys.comment` for ⌥⌘M), a

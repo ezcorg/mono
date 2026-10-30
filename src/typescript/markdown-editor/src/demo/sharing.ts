@@ -123,6 +123,7 @@ export async function openPeer(options: {
     transport: Transport | undefined
     store: (id: string) => Promise<VfsInterface>
     toolbarMount?: () => HTMLElement | null
+    indicatorsMount?: () => HTMLElement | null
 }): Promise<{ editor: MarkdownEditor; vault: Vault }> {
     const vault = await Vault.open(memoryVfs({}), { versions: { signer: options.device.signer } })
     const editor = createEditor({
@@ -131,7 +132,7 @@ export async function openPeer(options: {
         links: { resolver: vault.links, index: vault.links },
         files: vault.files,
         toolbar: options.toolbarMount
-            ? { mount: options.toolbarMount, autoHide: false, className: 'mac-titlebar-search' }
+            ? { mount: options.toolbarMount, autoHide: false, className: 'mac-titlebar-search', ...(options.indicatorsMount ? { indicators: { mount: options.indicatorsMount } } : {}) }
             : undefined,
         ...sharingOptions({ vault, device: options.device, transport: options.transport, store: options.store }),
     }) as MarkdownEditor

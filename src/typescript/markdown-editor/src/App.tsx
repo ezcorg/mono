@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createEditor, defaultSlashCommands, MarkdownEditor } from './lib/editor';
+import { createEditor, MarkdownEditor } from './lib/editor';
 import { browserVfs } from '@joinezco/storage/browser';
 import { memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
 import { Vault, type DeviceKey } from '@joinezco/vault';
@@ -132,12 +132,14 @@ function useResizableWidth() {
  *  `toolbarMountRef`. */
 function MacWindow({
   toolbarMountRef,
+  indicatorsMountRef,
   titlebarExtra,
   size,
   className,
   children,
 }: {
   toolbarMountRef: React.Ref<HTMLDivElement>;
+  indicatorsMountRef?: React.Ref<HTMLDivElement>;
   titlebarExtra?: React.ReactNode;
   size: ReturnType<typeof useResizableWidth>;
   className?: string;
@@ -170,6 +172,10 @@ function MacWindow({
         {/* The search toolbar mounts here (replacing the window title) —
             see the createEditor `toolbar.mount` below. */}
         <div className="mac-titlebar-toolbar" ref={toolbarMountRef} />
+        {/* The editor's indicators (who else is here, whether the note is
+            saved) stand beside the search, before the window's own
+            controls: `toolbar.indicators.mount`. */}
+        {indicatorsMountRef && <div className="mac-titlebar-indicators" ref={indicatorsMountRef} />}
         {titlebarExtra}
       </div>
       {children}
@@ -263,6 +269,8 @@ function App() {
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MarkdownEditor | null>(null);
   const toolbarMountRef = useRef<HTMLDivElement>(null);
+  const indicatorsMountRef = useRef<HTMLDivElement>(null);
+  const peerIndicatorsRef = useRef<HTMLDivElement>(null);
 
   // The demo's files (the package's own source, as a snapshot) as a vault:
   // one index behind the palette's search, wikilinks, backlinks and renames.
@@ -333,6 +341,7 @@ function App() {
         toolbar: {
           filepath,
           mount: () => toolbarMountRef.current,
+          indicators: { mount: () => indicatorsMountRef.current },
           autoHide: false,
           className: 'mac-titlebar-search',
           // The palette's one demo command, with sharing: the peer pane.
@@ -340,7 +349,6 @@ function App() {
           ...(side
             ? {
                 commands: [
-                  ...defaultSlashCommands,
                   {
                     title: 'Open a peer pane',
                     description: 'A second editor beside this one, with its own vault and device, to open a share link in',
@@ -402,6 +410,7 @@ function App() {
         transport: side.transport,
         store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
         toolbarMount: () => peerToolbarRef.current,
+        indicatorsMount: () => peerIndicatorsRef.current,
       });
       if (cancelled) {
         made.editor.destroy();
@@ -450,6 +459,7 @@ function App() {
       <div className={peerOpen ? 'dev-panes' : 'dev-single'}>
       <MacWindow
         toolbarMountRef={toolbarMountRef}
+        indicatorsMountRef={indicatorsMountRef}
         titlebarExtra={<ThemeToggle mode={themeMode} onChange={setThemeMode} />}
         size={size}
       >
@@ -470,6 +480,7 @@ function App() {
         <MacWindow
           className="mac-window--peer"
           toolbarMountRef={peerToolbarRef}
+          indicatorsMountRef={peerIndicatorsRef}
           titlebarExtra={
             <button type="button" className="dev-peer-close" aria-label="Close the peer pane" title="Close the peer pane" onClick={() => setPeerOpen(false)}>
               Peer ×

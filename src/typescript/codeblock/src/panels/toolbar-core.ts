@@ -171,7 +171,13 @@ export interface ToolbarHost {
 
     /** Tell the host to open a file; `find` is text to reveal in it (a
      *  search hit in the file's content). */
-    openFile(path: string, options?: { skipSave?: boolean; find?: string }): void;
+    /** Open `path`; a promise when the host can say when it is open (the
+     *  field names a new file only then: see `createBlankFile`). */
+    openFile(path: string, options?: { skipSave?: boolean; find?: string }): void | Promise<void>;
+    /** Hold (or let go of) the input of what the host shows the open file
+     *  in, while a new file is made and opened: keys typed meanwhile must
+     *  not land in the file being left. */
+    holdInput?(on: boolean): void;
     /** Get the current document content (for save-as). */
     getDocContent(): string;
     /** Move focus from toolbar to editor body. */
@@ -923,9 +929,9 @@ export class ToolbarCore {
     }
 
     /** Ask the host for `path`: a file the toolbar opens is named in the field when it arrives. */
-    private open(path: string, options?: { skipSave?: boolean; find?: string }) {
+    private open(path: string, options?: { skipSave?: boolean; find?: string }): Promise<void> {
         this.opening = path;
-        this.host.openFile(path, options);
+        return Promise.resolve(this.host.openFile(path, options));
     }
 
     /** A query's file and, after `#`, the lines asked for (`src/a.ts#L3-L9`). */
@@ -1441,6 +1447,9 @@ export class ToolbarCore {
     }
 
     private handleCommandResult(command: CommandResult) {
+        // A file command or the settings from the command mode: out of it
+        // first, into the mode the command opens.
+        if (this.commandMode.active && command.type !== 'host-command' && command.type !== 'file-action') this.exitCommandMode();
         if (command.type === 'settings') {
             this.enterSettingsMode();
         } else if (command.type === 'open-file') {
@@ -1451,8 +1460,7 @@ export class ToolbarCore {
                 this.enterNamingMode('save-as', command.query, ext);
             } else {
                 const p = command.query.includes('.') ? command.query : `${command.query}.txt`;
-                this.input.value = p;
-                this.checkOverwriteAndExecute(p, 'save-as', () => this.createAndOpenFile(p));
+                void this.createFlow(p, 'save-as', () => this.createAndOpenFile(p));
             }
         } else if (command.type === 'create-file') {
             if (command.requiresInput) {
@@ -1460,8 +1468,7 @@ export class ToolbarCore {
                 this.enterNamingMode('create-file', command.query, ext);
             } else {
                 const p = command.query.includes('.') ? command.query : `${command.query}.txt`;
-                this.input.value = p;
-                this.checkOverwriteAndExecute(p, 'create-file', () => this.createBlankFile(p));
+                void this.createFlow(p, 'create-file', () => this.createBlankFile(p));
             }
         } else if (command.type === 'delete-file') {
             this.enterDeleteMode(command.query);
@@ -1577,14 +1584,12 @@ export class ToolbarCore {
 
         if (this.namingMode.type === 'save-as') {
             const p = resolvePath(filename);
-            this.input.value = p;
             this.exitNamingMode();
-            this.checkOverwriteAndExecute(p, 'save-as', () => this.createAndOpenFile(p));
+            void this.createFlow(p, 'save-as', () => this.createAndOpenFile(p));
         } else if (this.namingMode.type === 'create-file') {
             const p = resolvePath(filename);
-            this.input.value = p;
             this.exitNamingMode();
-            this.checkOverwriteAndExecute(p, 'create-file', () => this.createBlankFile(p));
+            void this.createFlow(p, 'create-file', () => this.createBlankFile(p));
         } else if (this.namingMode.type === 'rename-file') {
             const currentPath = this.getCurrentFilePath();
             if (currentPath) {
@@ -1754,11 +1759,23 @@ export class ToolbarCore {
         document.addEventListener("click", this.handleClickOutsideBound);
     }
 
-    /** The host's commands matching `name`. */
+    /** The host's commands matching `name`, then the palette's own actions
+     *  a person looks for among commands (open, create and import files,
+     *  the settings), by their names: the same rows the plain palette
+     *  offers, each running as it does there. */
     private commandResults(name: string): CommandResult[] {
-        return (this.host.commands?.(`>${name}`) ?? []).map((command) => ({
+        const hosted = (this.host.commands?.(`>${name}`) ?? []).map((command) => ({
             id: command.id, type: 'host-command' as const, icon: command.icon ?? COMMAND_ICON, query: name, detail: command.detail, action: () => command.run(),
         }));
+        const q = name.trim().toLowerCase();
+        const own: CommandResult[] = this.host.fileless ? [] : [
+            { id: 'Open file', type: 'open-file', icon: FOLDER_OPEN_ICON, query: '' },
+            { id: 'Create new file', type: 'create-file', icon: DEFAULT_FILE_ICON, query: '', requiresInput: true },
+            { id: 'Import file(s)', type: 'import-local-files', icon: '\uf15b', query: '' },
+            { id: 'Import folder', type: 'import-local-folder', icon: FOLDER_ICON, query: '' },
+        ];
+        if (this.host.buildSettingsEntries) own.push({ id: 'Settings', type: 'settings', icon: COG_ICON, query: '' });
+        return [...hosted, ...own.filter((command) => !q || command.id.toLowerCase().includes(q))];
     }
 
     private enterCommandMode(name: string) {
@@ -1917,19 +1934,66 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // File operations
     // -----------------------------------------------------------------------
-    private async createBlankFile(pathToOpen: string) {
+    private createBlankFile(pathToOpen: string) {
         // Reaching here with a file at the path means the overwrite was confirmed.
-        await this.fileOps.create(pathToOpen, '', { overwrite: true }).catch(console.error);
-        this.host.notifyFileChanged?.(pathToOpen, FileChangeType.Created);
-        this.setResults([]);
-        this.open(pathToOpen);
+        return this.switchTo(pathToOpen, () => this.fileOps.create(pathToOpen, '', { overwrite: true }));
     }
 
-    private async createAndOpenFile(pathToOpen: string) {
-        await this.fileOps.create(pathToOpen, this.host.getDocContent(), { overwrite: true }).catch(console.error);
-        this.host.notifyFileChanged?.(pathToOpen, FileChangeType.Created);
-        this.setResults([]);
-        this.open(pathToOpen);
+    private createAndOpenFile(pathToOpen: string) {
+        return this.switchTo(pathToOpen, () => this.fileOps.create(pathToOpen, this.host.getDocContent(), { overwrite: true }));
+    }
+
+    /**
+     * Make a file and open it as one step: from the press until it is open
+     * (the check for a file of that name, the write, the load: seconds on a
+     * slow disk) the field names the file still open, "Creating …" under
+     * it, takes no keys, and the host holds the note's input
+     * (`holdInput`), so nothing typed meanwhile lands in the old file; the
+     * field names the new file once it is open. A name already taken asks
+     * first (the overwrite question), as before.
+     */
+    private async createFlow(pathToOpen: string, action: 'save-as' | 'create-file', run: () => Promise<void>) {
+        this.holdSwitch(pathToOpen);
+        try {
+            if (await pathTaken(this.host.fs, pathToOpen)) {
+                this.releaseSwitch();
+                this.input.value = pathToOpen;
+                this.enterOverwriteMode(pathToOpen, action);
+                return;
+            }
+            await run();
+        } finally {
+            if (this.holding > 0) this.releaseSwitch();
+        }
+    }
+
+    private async switchTo(pathToOpen: string, make: () => Promise<unknown>) {
+        this.holdSwitch(pathToOpen);
+        try {
+            await make().catch(console.error);
+            this.host.notifyFileChanged?.(pathToOpen, FileChangeType.Created);
+            await this.open(pathToOpen).catch(console.error);
+        } finally {
+            this.releaseSwitch();
+            if (!this.holding) this.setResults([]);
+        }
+        this.setFilePath(pathToOpen);
+    }
+
+    /** Holds while a file is made and opened (counted: the flow and its
+     *  step both hold). */
+    private holding = 0;
+    private holdSwitch(pathToOpen: string) {
+        if (this.holding++ > 0) return;
+        this.input.value = this.getCurrentFilePath() ?? '';
+        this.input.readOnly = true;
+        this.showStatus(`Creating ${pathToOpen}…`);
+        this.host.holdInput?.(true);
+    }
+    private releaseSwitch() {
+        if (this.holding === 0 || --this.holding > 0) return;
+        this.input.readOnly = false;
+        this.host.holdInput?.(false);
     }
 
     private async performRename(oldPath: string, newPath: string) {

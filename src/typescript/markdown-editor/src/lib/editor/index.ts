@@ -59,6 +59,7 @@ import { SyncStatus } from './live/status';
 import { SaveIndicator } from './extensions/save-indicator';
 import { AutomergeSchema } from './live/automerge-adapter';
 import { liveCommands } from './live/commands';
+import { paletteCommands } from './commands/palette';
 
 // Override native caret blink speed on browsers that support caret-animation (Firefox 130+/Zen)
 let caretBlinkInjected = false;
@@ -360,18 +361,21 @@ const proseSlashCommands: SlashCommand[] = [
         title: 'Ask AI',
         description: 'Tell a model what to write here',
         icon: '✦',
+        kind: 'insert',
         command: ({ editor, range }) => editor.chain().focus().deleteRange(range).runProseAction('ask').run(),
     },
     {
         title: 'Continue writing',
         description: 'A model writes on from here',
         icon: '✦',
+        kind: 'insert',
         command: ({ editor, range }) => editor.chain().focus().deleteRange(range).runProseAction('continue').run(),
     },
     {
         title: 'Summarize note',
         description: 'A model sums the note up here',
         icon: '✦',
+        kind: 'insert',
         command: ({ editor, range }) => editor.chain().focus().deleteRange(range).runProseAction('summarize').run(),
     },
 ]
@@ -570,11 +574,15 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 files: toolbar?.files ?? services.files,
                 commands: [
                     ...(toolbar?.commands ?? (options.slashCommands !== false ? commands : [])),
-                    // The palette's own: sharing and live mode, when the host asked.
+                    // The palette's own actions (saving, the panels), and sharing
+                    // and live mode when the host asked. The insertions above
+                    // are left out by the palette (`kind: 'insert'`).
+                    ...paletteCommands(),
                     ...liveCommands({ share: !!options.share, live: !!liveHost }),
                 ],
                 filepath: toolbar?.filepath ?? options.fs?.filepath,
                 mount: toolbar?.mount,
+                indicators: toolbar?.indicators,
                 className: toolbar?.className,
                 autoHide: toolbar?.autoHide ?? false,
                 ...(toolbar && toolbar.joinTimeout !== undefined ? { joinTimeout: toolbar.joinTimeout } : {}),

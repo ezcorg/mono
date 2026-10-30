@@ -7,6 +7,10 @@ import { createEditor, type MarkdownEditor } from '../index'
 import { shareOf } from '../live/share'
 import { liveOf } from '../live/live'
 import { settingsOf } from '../settings'
+import { persistenceOf } from './filesystem'
+import { defaultSlashCommands } from '../commands'
+import { reservingBrowser } from '../keys'
+import { foldsOf } from './folding'
 import { createTestContainer, focusNote, frames, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
 
 /**
@@ -65,16 +69,18 @@ describe('The command mode', () => {
         await waitFor(() => input(container).placeholder === 'Commands', 2000)
         expect(input(container).value).toBe('')
         expect(glyph(container)).toBe(COMMAND_ICON)
-        await waitFor(() => labels(container).includes('Callout'), 2000)
+        await waitFor(() => labels(container).includes('Save'), 2000)
         // Every row a command, by its name, under the command glyph (not
         // the terminal's).
         expect(labels(container).some((l) => l.startsWith('>'))).toBe(false)
-        expect(rows(container).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
+        // (The toolbar's own file commands and Settings keep their glyphs.)
+        const own = ['Open file', 'Create new file', 'Import file(s)', 'Import folder', 'Settings']
+        expect(rows(container).filter((r) => !own.includes(r.querySelector('.cm-search-result-label')?.firstChild?.textContent ?? '')).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
         expect(COMMAND_ICON).not.toBe('')
         // A space after the `>` is not the name's; the name narrows the list.
-        await userEvent.keyboard(' call')
-        await waitFor(() => labels(container).join() === 'Callout', 2000)
-        expect(input(container).value).toBe('call')
+        await userEvent.keyboard(' toggle co')
+        await waitFor(() => labels(container).join() === 'Toggle comments panel', 2000)
+        expect(input(container).value).toBe('toggle co')
         // Escape: out of the mode, the field names the open file again.
         await userEvent.keyboard('{Escape}')
         await waitFor(() => input(container).value === 'index.md', 2000)
@@ -82,11 +88,11 @@ describe('The command mode', () => {
         expect(input(container).placeholder).not.toBe('Commands')
     })
 
-    it('is entered by pasting a copied `> Callout`, the name searched for', async () => {
+    it('is entered by pasting a copied `> Save`, the name searched for', async () => {
         const { container } = await open()
         // A copied `> Callout`, through the browser's clipboard.
         const scratch = document.createElement('input')
-        scratch.value = '> Callout'
+        scratch.value = '> Save'
         document.body.append(scratch)
         // Focused first, and a frame for the selection (Firefox copies
         // from the focused element's drawn selection only).
@@ -98,8 +104,93 @@ describe('The command mode', () => {
         await palette(container)
         await userEvent.paste()
         await waitFor(() => input(container).placeholder === 'Commands', 2000)
-        expect(input(container).value).toBe('Callout')
-        await waitFor(() => labels(container).join() === 'Callout', 2000)
+        expect(input(container).value).toBe('Save')
+        await waitFor(() => labels(container)[0] === 'Save', 2000)
+    })
+})
+
+describe('The Commands hold actions, the `/` menu the insertions', () => {
+    const insertions = defaultSlashCommands.map((command) => command.title)
+
+    it('lists no block to insert after the commands’ key, and runs an action by Enter', async () => {
+        const { editor, container } = await open()
+        await focusNote(container)
+        // ⇧⌘P, or ⌥⌘P where the browser keeps ⇧⌘P.
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        await waitFor(() => input(container).placeholder === 'Commands' && labels(container).includes('Save'), 2000)
+        const listed = labels(container)
+        expect(listed.filter((label) => insertions.includes(label))).toEqual([])
+        // Saving, by state: the one of the pair that applies.
+        const auto = persistenceOf(editor)!.autoSave()
+        expect(listed).toContain(auto ? 'Stop saving as you type' : 'Save as you type')
+        expect(listed).not.toContain(auto ? 'Save as you type' : 'Stop saving as you type')
+        // An insertion's name finds nothing to insert.
+        await userEvent.keyboard('heading')
+        await frames(2)
+        expect(labels(container).filter((label) => insertions.includes(label))).toEqual([])
+        // Choosing the switch turns it, and the list says the other next time.
+        await userEvent.keyboard('{Backspace>7/}')
+        await userEvent.keyboard(auto ? 'stop saving' : 'save as')
+        await waitFor(() => labels(container)[0] === (auto ? 'Stop saving as you type' : 'Save as you type'), 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => persistenceOf(editor)!.autoSave() === !auto, 2000)
+        await focusNote(container)
+        await userEvent.keyboard(mod('p'))
+        await userEvent.keyboard('>')
+        await waitFor(() => labels(container).includes(auto ? 'Save as you type' : 'Stop saving as you type'), 2000)
+        await settingsOf(editor)!.config!.unset('files.autosave', 'device')
+    })
+
+    it('offers the file commands and the settings among the Commands, and folding', async () => {
+        const { editor, container } = await open()
+        await focusNote(container)
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        await waitFor(() => labels(container).includes('Settings'), 2000)
+        for (const name of ['Open file', 'Create new file', 'Import file(s)', 'Import folder', 'Settings', 'Fold this block']) expect(labels(container)).toContain(name)
+        expect(labels(container)).not.toContain('Unfold all')
+        // Settings runs as in the plain palette: the settings mode.
+        await userEvent.keyboard('settings')
+        await waitFor(() => labels(container)[0] === 'Settings', 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => input(container).value.startsWith('settings/'), 2000)
+        expect(glyph(container)).toBe(COG_ICON)
+        await userEvent.keyboard('{Escape}')
+        // Fold this block, then Unfold all, by name.
+        await focusNote(container)
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        await userEvent.keyboard('fold this')
+        await waitFor(() => labels(container)[0] === 'Fold this block', 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => foldsOf(editor.state).length === 1, 2000)
+        await focusNote(container)
+        await userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        await userEvent.keyboard('unfold')
+        await waitFor(() => labels(container)[0] === 'Unfold all', 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => foldsOf(editor.state).length === 0, 2000)
+    })
+
+    it('offers no insertion in the plain palette either', async () => {
+        const { container } = await open()
+        await palette(container)
+        await userEvent.keyboard('heading')
+        await frames(3)
+        expect(labels(container).filter((label) => insertions.includes(label))).toEqual([])
+    })
+
+    it('leaves the insertions to `/`, which offers no action', async () => {
+        const { editor, container } = await open()
+        await focusNote(container)
+        editor.commands.focus('end')
+        await frames(1)
+        await userEvent.keyboard('{Enter}/')
+        await waitFor(() => !!document.querySelector('.ezco-mde-slash-menu .ezco-mde-slash-item'), 2000)
+        const titles = [...document.querySelectorAll('.ezco-mde-slash-item-title')].map((t) => t.textContent)
+        expect(titles).toEqual(insertions)
+        await userEvent.keyboard('save')
+        await frames(2)
+        expect([...document.querySelectorAll('.ezco-mde-slash-item-title')].map((t) => t.textContent)).not.toContain('Save')
+        await userEvent.keyboard('{Escape}')
     })
 })
 

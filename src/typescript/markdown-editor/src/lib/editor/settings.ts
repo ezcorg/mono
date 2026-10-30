@@ -16,6 +16,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { Config, defaultsOf, deviceId, fromZod, z, type ConfigFiles, type Format, type Scope } from '@joinezco/config'
 import { localFiles } from './settings-memory'
+import { normalizePath } from '@joinezco/storage'
 import { persistenceOf } from './extensions/filesystem'
 import { commentsEnabled } from './extensions/comments-feature'
 import { KEY_DEFAULTS, KEY_PATTERN, effectiveKey, type KeyPath } from './keys'
@@ -172,8 +173,37 @@ export interface SettingsStorage {
     setHostDefault<P extends SettingPath>(path: P, value: At<P>): void
     /** @internal The hosts' defaults, by path. */
     hostDefaults: Record<string, unknown>
-    /** Set a value in a scope's file (`chromeScope` by default). */
+    /** Set a value in a scope's file (`chromeScope` by default). When that
+     *  file is open in the editor's code view, the view takes the change in
+     *  under its unsaved edits (`refresh`): the file being edited is the
+     *  store, and a save of a stale view would put the choice back as it
+     *  was. */
     set<P extends SettingPath>(path: P, value: At<P>, scope?: Scope): Promise<void>
+    /** Take the choice at `path` out of a scope's file (its default again),
+     *  as `set` writes. */
+    unset(path: SettingPath, scope?: Scope): Promise<void>
+    /** @internal `set` and `unset`: `value` undefined takes it out. */
+    write(path: string, value: unknown, scope?: Scope): Promise<void>
+    /** @internal The write itself, on the file (or the view's chain). */
+    put(path: string, value: unknown, scope?: Scope): Promise<void>
+    /** @internal What was pressed, by path, while its write is under way. */
+    pressed: Record<string, { value: unknown }>
+    /** Why the last choice could not be written (the settings file does not
+     *  parse, say), until one is: shown by the save dot and the toolbar. */
+    problem: string | null
+    /** @internal The scope whose file the problem is in. */
+    problemScope: Scope | null
+    /** The settings file that does not parse made whole: its text to a
+     *  `.bak` beside it, the file written afresh from the values last read
+     *  (`Config.repair`), the problem gone. The `.bak`'s path, or null. */
+    repair(scope?: Scope): Promise<string | null>
+    /** What is wrong with the settings now, in words, if anything: a choice
+     *  not written, or a settings file that does not parse. */
+    trouble(): { message: string; scope: Scope } | null
+    /** A word for the toolbar's field, once (a file repaired). */
+    notice: string | null
+    /** @internal The editor these are of (for the file open in it). */
+    owner: Editor | null
     /** Hear every change, from the files or from here. */
     subscribe(listener: () => void): () => void
     /** The store, once the files are read. */
@@ -227,7 +257,14 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
             chromeScope: 'device',
             schema: editorSettingsJsonSchema,
             hostDefaults: {},
+            pressed: {},
+            problem: null,
+            problemScope: null,
+            notice: null,
+            owner: null,
             get(path) {
+                // A choice being written: what was pressed, at once.
+                if (path in this.pressed) return this.pressed[path].value as never
                 // The reader's choice, else the host's default, else the schema's.
                 if (path in this.hostDefaults) {
                     const chosen = this.config?.chosen(path)
@@ -239,13 +276,110 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                 this.hostDefaults[path] = value
             },
             chosen(path) {
+                if (path in this.pressed) return this.pressed[path].value as never
                 return this.config?.chosen(path) as never
             },
-            async set(path, value, scope) {
+            set(path, value, scope) {
+                return this.write(path, value, scope)
+            },
+            unset(path, scope) {
+                return this.write(path, undefined, scope)
+            },
+            async write(path, value, scope) {
+                // Optimistic: what was pressed is the setting at once (the
+                // dot, its menu and the Commands read it), while the write
+                // follows. A second press before the first lands is read as
+                // the first's result, so it flips the right way; the last
+                // press is what stays. A write that fails puts the setting
+                // back and says why (`problem`).
+                const press = { value }
+                if (value !== undefined) {
+                    this.pressed[path] = press
+                    // Told a moment later, not inside `set`: a caller setting
+                    // two choices in a row (the comments panel's layout and
+                    // anchoring) would otherwise hear the first before making
+                    // the second, and read its own choice back as it was.
+                    queueMicrotask(() => this.notify())
+                }
+                try {
+                    // A settings file being typed in may not parse for a
+                    // moment (a key written as you type before its `:`): a
+                    // choice made then waits for it to parse again, a few
+                    // times over a few seconds, before it is refused.
+                    for (let tries = 0; ; tries++) {
+                        try {
+                            await this.put(path, value, scope)
+                            break
+                        } catch (error) {
+                            const persistence = this.owner ? persistenceOf(this.owner) : undefined
+                            // Only while it is being typed in (a key written as
+                            // you type before its `:`): a file left broken
+                            // refuses the choice at once, and says why.
+                            const typing = !!persistence?.codeView && !!persistence.options.filepath && this.isSettingsFile(persistence.options.filepath) && Date.now() - (persistence.codeEditedAt ?? 0) < 3000
+                            const unparsed = /Document with errors|would not read back/.test(error instanceof Error ? error.message : String(error))
+                            if (!typing || !unparsed || tries >= 10 || this.pressed[path] !== press) throw error
+                            await new Promise((resolve) => setTimeout(resolve, 700))
+                        }
+                    }
+                    if (this.problem) this.problem = null
+                } catch (error) {
+                    console.warn('[Settings] Not saved:', error)
+                    this.problem = `Settings not saved: ${error instanceof Error ? error.message.replace(/^\[config\] /, '') : String(error)}`
+                    const wanted = scope ?? this.chromeScope
+                    this.problemScope = this.config?.scopes().includes(wanted) ? wanted : 'global'
+                } finally {
+                    if (this.pressed[path] === press) delete this.pressed[path]
+                    this.notify()
+                }
+            },
+            trouble() {
+                if (this.problem) return { message: this.problem, scope: this.problemScope ?? this.chromeScope }
+                const unread = this.config?.problems().find((p) => p.message.includes('could not be read'))
+                if (!unread) return null
+                // Said at once, on every save of the file (⌘S and as you
+                // type): a file saved broken is never shown as "Saved".
+                return { message: `Settings file not read: ${unread.message}`, scope: unread.scope }
+            },
+            async repair(scope) {
                 if (!this.config) await this.ready
-                if (!this.config) return
-                const to = scope ?? this.chromeScope
-                await this.config.set(path, value, this.config.scopes().includes(to) ? to : 'global')
+                const config = this.config
+                if (!config) return null
+                const which = scope ?? this.trouble()?.scope ?? this.chromeScope
+                const persistence = this.owner ? persistenceOf(this.owner) : undefined
+                const file = config.file(which)
+                const open = !!(persistence?.codeView && file && persistence.options.filepath && normalizePath(persistence.options.filepath) === normalizePath(file))
+                let bak: string | null = null
+                const task = async () => {
+                    bak = await config.repair(which)
+                }
+                if (open) await persistence!.writeCodeFile(task)
+                else await task()
+                if (bak) {
+                    this.problem = null
+                    this.problemScope = null
+                    this.notice = `Repaired ${file}: what did not parse was taken out; the file as it was is in ${bak}`
+                }
+                this.notify()
+                return bak
+            },
+            async put(path: string, value: unknown, scope?: Scope) {
+                if (!this.config) await this.ready
+                const config = this.config
+                if (!config) return
+                const wanted = scope ?? this.chromeScope
+                const to = config.scopes().includes(wanted) ? wanted : 'global'
+                // The scope's file open as code in this editor: written on the
+                // view's own chain (after its writes under way, none during),
+                // from the file as it is then (read again), and taken into the
+                // view under any edits not yet saved.
+                const persistence = this.owner ? persistenceOf(this.owner) : undefined
+                const file = config.file(to)
+                const open = !!(persistence?.codeView && file && persistence.options.filepath && normalizePath(persistence.options.filepath) === normalizePath(file))
+                if (!open) return config.set(path, value, to)
+                await persistence!.writeCodeFile(async () => {
+                    await config.reload()
+                    await config.set(path, value, to)
+                })
             },
             subscribe(listener) {
                 listeners.add(listener)
@@ -273,6 +407,7 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
         const storage = this.storage
         const options = this.options
         storage.chromeScope = options.chromeScope ?? 'device'
+        storage.owner = this.editor
         // The `Comments` group only while the comments work is on, `Link
         // previews` only when the host fetches them.
         const hasPreviews = this.editor.extensionManager.extensions.some((e) => e.name === 'linkPreviews')
@@ -385,7 +520,7 @@ export async function confirmSettingsInput(settings: SettingsStorage, scope: Sco
     if (!field) return false
     const path = field.path as SettingPath
     if (!raw.trim()) {
-        await settings.config?.unset(path, scope)
+        await settings.unset(path, scope)
         return true
     }
     if (field.kind === 'number') {

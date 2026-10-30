@@ -4,6 +4,8 @@ import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { getJSONSchema } from '@joinezco/codemirror-json-schema'
 import { createEditor, settingsOf, MarkdownEditor } from './index'
+import { setAutosave } from './extensions/save-indicator'
+import { parseDocument } from 'yaml'
 import { createTestContainer, mod, trackEditors, waitFor } from '../../test/utils'
 
 /**
@@ -208,6 +210,381 @@ describe('Settings', () => {
         await waitFor(() => settings.get('editor.measure') === 30, 3000)
         expect(events.filter((e) => e.type === 'error')).toEqual([])
         expect(editor.isDestroyed).toBe(false)
+    })
+
+    it('holds “Save as you type” off while its own file is typed in, says unsaved, and saves on ⌘S (the maintainer’s report)', async () => {
+        const { container, vault, settings, persistence } = await open({ 'Note.md': NOTE })
+        const path = (await settings.config!.ensure('device'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        const code = persistence.codeView!
+        const disk = () => vault.fs.readFile(path) as Promise<string>
+        const dot = () => container.querySelector('.ezco-mde-save-dot') as HTMLElement
+        const shown = () => !!dot() && !dot().hidden && dot().getBoundingClientRect().width > 0
+        expect(settings.get('files.autosave')).toBe(true)
+        // Turned off from the palette's Commands, with the file open: a click
+        // on the field (the editor's keys stay in the note), `>`, the name.
+        await userEvent.click(input(container))
+        await userEvent.keyboard('{Control>}a{/Control}>stop saving')
+        await waitFor(() => labels(container)[0] === 'Stop saving as you type', 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => settings.get('files.autosave') === false, 2000)
+        await waitFor(async () => /autosave: false/.test(await disk()), 2000)
+        // The view shows what was written.
+        await waitFor(() => /autosave: false/.test(code.state.doc.toString()), 2000)
+        // Typed in the file: nothing written, the dot says unsaved, the
+        // switch stays off. (It used to write the view's text, which had
+        // no `autosave: false`, and the setting came back on.)
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# typed')
+        await waitFor(() => shown() && dot().dataset.state === 'dirty', 2000)
+        expect(dot().title).toBe('Unsaved changes · autosave off')
+        await new Promise((resolve) => setTimeout(resolve, 900))
+        expect(await disk()).not.toContain('# typed')
+        expect(settings.get('files.autosave')).toBe(false)
+        // ⌘S writes the file, with the choice in it; the dot goes.
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).includes('# typed'), 3000)
+        expect(await disk()).toMatch(/autosave: false/)
+        await waitFor(() => dot().dataset.state === 'saved', 2000)
+        expect(settings.get('files.autosave')).toBe(false)
+        // A choice made elsewhere while edits wait: the file gets the
+        // choice alone, the view both, still unsaved; ⌘S writes both.
+        code.focus()
+        await userEvent.keyboard('{Enter}# waiting')
+        await waitFor(() => dot().dataset.state === 'dirty', 2000)
+        await settings.set('comments.step', 24, 'device')
+        await waitFor(async () => /step: 24/.test(await disk()), 3000)
+        expect(await disk()).not.toContain('# waiting')
+        await waitFor(() => /step: 24/.test(code.state.doc.toString()), 3000)
+        expect(code.state.doc.toString()).toContain('# waiting')
+        expect(code.state.doc.toString()).toMatch(/autosave: false/)
+        expect(dot().dataset.state).toBe('dirty')
+        code.focus()
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).includes('# waiting'), 3000)
+        expect(await disk()).toMatch(/step: 24/)
+        expect(await disk()).toMatch(/autosave: false/)
+        await waitFor(() => settings.get('comments.step') === 24 && settings.get('files.autosave') === false, 2000)
+        // Typed again, then the dot's switch turns it on: the edits are
+        // written with the choice, and the view shows both.
+        code.focus()
+        await userEvent.keyboard('{Enter}# more')
+        await waitFor(() => dot().dataset.state === 'dirty', 2000)
+        await userEvent.click(dot())
+        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
+        const item = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Save as you type')!
+        expect(item.getAttribute('aria-checked')).toBe('false')
+        await userEvent.click(item)
+        await waitFor(() => settings.get('files.autosave') === true, 2000)
+        await waitFor(async () => /autosave: true/.test(await disk()) && (await disk()).includes('# more'), 3000)
+        await waitFor(() => /autosave: true/.test(code.state.doc.toString()) && code.state.doc.toString().includes('# more'), 2000)
+        // On: an edit is written after a pause, and the setting holds.
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# last')
+        await waitFor(async () => (await disk()).includes('# last'), 3000)
+        expect(settings.get('files.autosave')).toBe(true)
+        await settings.unset('files.autosave', 'device')
+        await settings.unset('comments.step', 'device')
+    })
+
+    it('keeps every typed line and the choice when the settings file is typed in and autosave turned off a moment later, on a slow disk, eight times', async () => {
+        // A filesystem whose writes take a while (Firefox's OPFS on a disk:
+        // up to seconds), so the view's own save and the choice's write
+        // overlap, as they did for the maintainer.
+        const base = memoryVfs({ 'Note.md': NOTE })
+        const slow = Object.create(base) as typeof base
+        slow.writeFile = async (path: string, data: string | Uint8Array) => {
+            await new Promise((resolve) => setTimeout(resolve, 150 + Math.random() * 350))
+            return base.writeFile(path, data as string)
+        }
+        const container = createTestContainer('settings-race')
+        const editor = createEditor({ element: container, fs: { fs: slow, filepath: 'Note.md', autoSave: true }, settings: { instance: 'race' } })
+        created.push({ editor, container } as never)
+        const settings = settingsOf(editor)!
+        await settings.ready
+        const persistence = (editor.storage as any).persistence
+        const path = (await settings.config!.ensure('device'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        const code = persistence.codeView!
+        const disk = () => base.readFile(path) as Promise<string>
+        const typed: string[] = []
+        for (let round = 0; round < 8; round++) {
+            if (!settings.get('files.autosave')) await settings.set('files.autosave', true)
+            await waitFor(() => /autosave: true/.test(code.state.doc.toString()) || !/autosave/.test(code.state.doc.toString()), 4000)
+            code.focus()
+            const line = `# race ${round} ${Math.random().toString(36).slice(2, 7)}`
+            typed.push(line)
+            await userEvent.keyboard(`{Control>}{End}{/Control}{Enter}${line}`)
+            await new Promise((resolve) => setTimeout(resolve, 300 + round * 50))
+            // "Stop saving as you type", as the dot's switch and the Commands do.
+            await settings.set('files.autosave', false)
+            expect(settings.get('files.autosave')).toBe(false)
+            const lines = code.state.doc.toString().split('\n')
+            expect(typed.filter((l) => !lines.includes(l))).toEqual([])
+            expect(code.state.doc.toString()).toMatch(/autosave: false/)
+            expect(await disk()).toMatch(/autosave: false/)
+        }
+        // A moment later still off (nothing in flight brings it back), and
+        // ⌘S writes every line with the choice.
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        expect(settings.get('files.autosave')).toBe(false)
+        code.focus()
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => { const d = await disk(); return typed.every((l) => d.includes(l)) }, 5000)
+        expect(await disk()).toMatch(/autosave: false/)
+        await settings.unset('files.autosave', 'device')
+    }, 60_000)
+
+    /** An editor on a filesystem whose writes take `ms` (Firefox's OPFS on
+     *  a disk), the device settings file open as code. */
+    async function slowSettingsFile(ms: number) {
+        const base = memoryVfs({ 'Note.md': NOTE })
+        const slow = Object.create(base) as typeof base
+        slow.writeFile = async (path: string, data: string | Uint8Array) => {
+            await new Promise((resolve) => setTimeout(resolve, ms))
+            return base.writeFile(path, data as string)
+        }
+        const container = createTestContainer(`settings-slow-${Math.random().toString(36).slice(2, 6)}`)
+        const editor = createEditor({ element: container, fs: { fs: slow, filepath: 'Note.md', autoSave: true }, settings: { instance: 'slow' } })
+        created.push({ editor, container } as never)
+        const settings = settingsOf(editor)!
+        await settings.ready
+        const persistence = (editor.storage as any).persistence
+        const path = (await settings.config!.ensure('device'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        return { editor, settings, persistence, code: persistence.codeView!, path, disk: () => base.readFile(path) as Promise<string> }
+    }
+
+    it('never cuts the line being typed when a setting lands under it (F1: on, type at once, off)', async () => {
+        const { editor, settings, code, disk } = await slowSettingsFile(400)
+        await settings.set('files.autosave', false)
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# start')
+        // On from the dot's switch, then at once a new line typed key by key
+        // while "Stop saving as you type" is written under it.
+        await setAutosave(editor, true)
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
+        const off = settings.set('files.autosave', false)
+        for (const ch of '# round 1 d6xp') {
+            await userEvent.keyboard(ch)
+            await new Promise((resolve) => setTimeout(resolve, 40))
+        }
+        await off
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        const lines = code.state.doc.toString().split('\n')
+        expect(lines).toContain('# round 1 d6xp')
+        expect(lines).toContain('# start')
+        expect(settings.get('files.autosave')).toBe(false)
+        expect(settings.problem).toBeNull()
+        // ⌘S: the file parses, with the line whole and the choice.
+        code.focus()
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).includes('# round 1 d6xp'), 4000)
+        expect(parseDocument(await disk()).errors).toEqual([])
+        expect(await disk()).toMatch(/autosave: false/)
+        await settings.unset('files.autosave', 'device')
+    }, 30_000)
+
+    it('keeps every typed character whatever settings land under the typing: 50 rounds of random lines and slow writes (G1)', async () => {
+        const { settings, code, disk } = await slowSettingsFile(250)
+        // A seeded generator, so a failure can be run again.
+        let seed = 1234567
+        const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
+        const pick = (s: string) => s[Math.floor(random() * s.length)]
+        const typed: string[] = []
+        for (let round = 0; round < 50; round++) {
+            // Comment lines (so the file stays YAML whatever the view's
+            // indent after Enter), with spaces and `key: value` colons where
+            // a word ends (the flush that once lost a space).
+            const words = Array.from({ length: 2 + Math.floor(random() * 4) }, () => Array.from({ length: 1 + Math.floor(random() * 5) }, () => pick('abcdefghijklmnopqrstuvwxyz0123456789')).join(''))
+            const line = random() < 0.5 ? `# r${round} ${words.join(' ')}` : `# k${round}x: ${words.join(' ')}`
+            typed.push(line)
+            code.focus()
+            await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
+            // A settings write started at a random key of the line.
+            const at = Math.floor(random() * line.length)
+            let write: Promise<void> = Promise.resolve()
+            for (let i = 0; i < line.length; i++) {
+                if (i === at) write = random() < 0.7 ? settings.set('files.autosave', !settings.get('files.autosave')) : settings.set('comments.step', 16 + Math.floor(random() * 40))
+                await userEvent.keyboard(line[i])
+                await new Promise((resolve) => setTimeout(resolve, random() * 20))
+            }
+            await write
+            const lines = code.state.doc.toString().split('\n').map((l: string) => l.trim())
+            const lost = typed.filter((l) => !lines.includes(l))
+            if (lost.length) throw new Error(`round ${round}: ${JSON.stringify(lost)} not whole in ${JSON.stringify(code.state.doc.toString().split('\n').slice(-6))}`)
+        }
+        // A pause for any change waiting on the typing, then ⌘S: the file
+        // parses, every line in it.
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        code.focus()
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => { const d = await disk(); return typed.every((l) => d.split('\n').some((x) => x.trim() === l)) }, 8000)
+        expect(parseDocument(await disk()).errors).toEqual([])
+        expect(settings.problem).toBeNull()
+        await settings.unset('files.autosave', 'device')
+        await settings.unset('comments.step', 'device')
+    }, 180_000)
+
+    it('takes a choice in when a new line is typed right after its own line (no newline at the file’s end)', async () => {
+        const { settings, code, disk, path, persistence } = await slowSettingsFile(300)
+        await settings.set('files.autosave', false)
+        // The file as a person left it: its last line the key's, no newline.
+        code.focus()
+        await userEvent.keyboard('{Control>}a{/Control}{Backspace}')
+        await userEvent.keyboard('files:{Enter}  autosave: false')
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).trimEnd().endsWith('autosave: false'), 4000)
+        // Enter at its end and a line typed while "on" is written.
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}')
+        const on = settings.set('files.autosave', true)
+        for (const ch of '\n# typed right after it') {
+            await userEvent.keyboard(ch === '\n' ? '{Enter}' : ch)
+            await new Promise((resolve) => setTimeout(resolve, 30))
+        }
+        await on
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        const view = code.state.doc.toString()
+        expect(view).toMatch(/autosave: true/)
+        expect(view.split('\n').map((l: string) => l.trim())).toContain('# typed right after it')
+        // Saved: the choice stays, the line with it.
+        code.focus()
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).includes('# typed right after it'), 4000)
+        expect(await disk()).toMatch(/autosave: true/)
+        await waitFor(() => settings.get('files.autosave') === true, 3000)
+        void path
+        void persistence
+        await settings.unset('files.autosave', 'device')
+    }, 30_000)
+
+    it('flips at once and keeps the last of two presses within 100 ms (F2), and says when a choice cannot be written', async () => {
+        const { editor, settings, persistence, code, disk } = await slowSettingsFile(500)
+        expect(settings.get('files.autosave')).toBe(true)
+        // Two presses of the switch, each reading the state the last left.
+        const first = setAutosave(editor, !persistence.autoSave())
+        expect(settings.get('files.autosave')).toBe(false)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const second = setAutosave(editor, !persistence.autoSave())
+        expect(settings.get('files.autosave')).toBe(true)
+        await Promise.all([first, second])
+        expect(settings.get('files.autosave')).toBe(true)
+        expect(await disk()).toMatch(/autosave: true/)
+        // A file that does not parse takes no choice: nothing written, the
+        // setting back as it was, the reason in the dot's title.
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}files: [[')
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(async () => (await disk()).includes('files: ['), 4000)
+        await settings.set('files.autosave', false)
+        expect(settings.problem).toMatch(/not saved/i)
+        const dot = document.querySelector('.ezco-mde-save-dot') as HTMLElement
+        await waitFor(() => /not saved/i.test(dot.title), 2000)
+        expect(dot.hasAttribute('data-problem')).toBe(true)
+        expect(await disk()).toContain('files: [')
+        // Never stuck: the dot's menu repairs it (the text to a .bak, the
+        // file afresh), and the switch works again.
+        await userEvent.click(dot)
+        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
+        const repair = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Repair the settings file')!
+        expect(repair).toBeTruthy()
+        await userEvent.click(repair)
+        await waitFor(async () => parseDocument(await disk()).errors.length === 0, 5000)
+        expect(settings.problem).toBeNull()
+        await waitFor(() => !dot.hasAttribute('data-problem'), 2000)
+        await settings.set('files.autosave', false)
+        expect(settings.problem).toBeNull()
+        await waitFor(async () => /autosave: false/.test(await disk()), 3000)
+        await waitFor(() => /autosave: false/.test(code.state.doc.toString()), 3000)
+    }, 30_000)
+
+    it('says at once when the settings file is saved broken, and refuses a choice then (H1)', async () => {
+        const { container, settings, persistence } = await open({ 'Note.md': NOTE })
+        const path = (await settings.config!.ensure('device'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        const code = persistence.codeView!
+        const dot = () => container.querySelector('.ezco-mde-save-dot') as HTMLElement
+        await waitFor(() => !!dot() && !dot().hidden, 2000)
+        // `foo: [`, the `]` CodeMirror closes it with taken out, saved.
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}foo: [[')
+        if (code.state.doc.toString().endsWith(']')) await userEvent.keyboard('{Delete}')
+        await userEvent.keyboard('{Control>}s{/Control}')
+        await waitFor(() => dot().hasAttribute('data-problem'), 3000)
+        expect(dot().title).toMatch(/Settings file not read/)
+        await waitFor(() => /Settings file not read/.test(container.querySelector('.cm-search-results')?.textContent ?? ''), 2000)
+        // A choice now: refused at once, the setting as it was.
+        const was = settings.get('files.autosave')
+        await settings.set('files.autosave', !was)
+        expect(settings.get('files.autosave')).toBe(was)
+        expect(settings.problem).toMatch(/not saved/i)
+    }, 20_000)
+
+    it('repairs a broken settings file keeping its comment and keys, and opens a broken one with the values last read well (H2)', async () => {
+        const { container, vault, settings, persistence } = await open({ 'Note.md': NOTE })
+        const path = (await settings.config!.ensure('device'))!
+        await settings.set('files.autosave', false, 'device')
+        await vault.fs.writeFile(path, '# mine: keep me\nfiles:\n  autosave: false\n')
+        await settings.config!.reload()
+        await waitFor(async () => vault.fs.exists(path.replace(/[^/]+$/, (n) => `.${n}.good.json`)), 3000)
+        // Saved broken, then a fresh editor on the vault (a reload).
+        await vault.fs.writeFile(path, '# mine: keep me\nfiles:\n  autosave: false\nfoo: [\n')
+        const box = createTestContainer('settings-h2')
+        const editor = createEditor({ element: box, fs: { fs: vault.fs, filepath: 'Note.md', autoSave: true }, settings: { instance: 'h2', user: 'theo' } })
+        created.push({ editor, container: box } as never)
+        const fresh = settingsOf(editor)!
+        await fresh.ready
+        // Not the default: the value last read well.
+        expect(fresh.file('device')).toBe(path)
+        expect(fresh.get('files.autosave')).toBe(false)
+        const dot = () => box.querySelector('.ezco-mde-save-dot') as HTMLElement
+        await waitFor(() => !!dot() && dot().hasAttribute('data-problem'), 3000)
+        await userEvent.click(dot())
+        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
+        const repair = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Repair the settings file')!
+        // What the field says, as it says it (a status line that a later
+        // press puts away).
+        const seen: string[] = []
+        const watch = new MutationObserver((records) => {
+            for (const record of records) for (const node of record.addedNodes) seen.push(node.textContent ?? '')
+        })
+        watch.observe(box, { subtree: true, childList: true, characterData: true })
+        await userEvent.click(repair)
+        await waitFor(async () => !(await vault.fs.readFile(path)).includes('foo: ['), 3000)
+        const text = await vault.fs.readFile(path)
+        expect(text).toContain('# mine: keep me')
+        expect(text).toMatch(/autosave: false/)
+        expect(await vault.fs.readFile(`${path}.bak`)).toContain('foo: [')
+        expect(fresh.get('files.autosave')).toBe(false)
+        await waitFor(() => !dot().hasAttribute('data-problem'), 2000)
+        await waitFor(() => seen.some((t) => /\.bak/.test(t)), 2000)
+        void container
+        void persistence
+        await fresh.unset('files.autosave', 'device')
+    }, 20_000)
+
+    it('writes the settings file’s unsaved edits when another file is opened, autosave off', async () => {
+        const { vault, settings, persistence } = await open({ 'Note.md': NOTE })
+        await settings.set('files.autosave', false, 'device')
+        const path = (await settings.config!.ensure('device'))!
+        await persistence.loadFile(path)
+        await waitFor(() => !!persistence.codeView, 4000)
+        const code = persistence.codeView!
+        await waitFor(() => /autosave: false/.test(code.state.doc.toString()), 4000)
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# left unsaved')
+        await new Promise((resolve) => setTimeout(resolve, 900))
+        expect(await vault.fs.readFile(path)).not.toContain('# left unsaved')
+        await persistence.loadFile('Note.md')
+        await waitFor(async () => (await vault.fs.readFile(path)).includes('# left unsaved'), 3000)
+        expect(await vault.fs.readFile(path)).toMatch(/autosave: false/)
+        await settings.unset('files.autosave', 'device')
     })
 
     it('keeps the panel’s choices and the fold as settings; without settings, in this browser as before', async () => {

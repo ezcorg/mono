@@ -107,6 +107,14 @@ export const styleModule: StyleModule = new StyleModule({
         position: 'relative',
         'z-index': 1,
     },
+    // The editor's own place for the toolbar holds the indicators too
+    // (ui/chrome-end.ts, when the host names no place for them): in a row,
+    // right of the pill and level with it, never inside it.
+    '.ezco-mde-toolbar-slot:has(> .ezco-mde-chrome-end)': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '6px',
+    },
     '.ezco-mde-nav': {
         flex: 'none',
     },
@@ -1498,14 +1506,13 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu-item:focus .ezco-mde-context-menu-item-icon, .ezco-mde-context-menu-item:focus-visible .ezco-mde-context-menu-item-icon': {
         color: 'var(--ezco-mde-accent-fg)',
     },
-    '.ezco-mde-context-menu-item-label': {
-        flex: 1,
-    },
     // The check at the end of the chosen one of a set of items (a callout's
     // kind): there on every item of the set, shown on the chosen one, so the
-    // labels line up.
+    // labels line up. The label is the item's bare text, so the check (and
+    // the switch) is pushed to the item's end by its own `margin-left`.
     '.ezco-mde-context-menu-check': {
         flex: 'none',
+        'margin-left': 'auto',
         width: '14px',
         'text-align': 'center',
         'font-size': '12px',
@@ -1519,6 +1526,7 @@ export const styleModule: StyleModule = new StyleModule({
     // the row's text colour and the knob the accent, so it still reads.
     '.ezco-mde-context-menu-switch': {
         flex: 'none',
+        'margin-left': 'auto',
         position: 'relative',
         width: '26px',
         height: '14px',
@@ -4365,14 +4373,14 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     // The sync status line, at the note's foot in the chrome's face.
-    // The chrome's end (ui/chrome-end.ts): at the toolbar's right end, or
-    // without a toolbar in the note's top right corner; empty, nothing.
+    // The chrome's end (ui/chrome-end.ts): beside the toolbar where the host
+    // puts it (after it by default), or without a toolbar in the note's top
+    // right corner; empty, nothing.
     '.ezco-mde-chrome-end': {
         display: 'inline-flex',
         'align-items': 'center',
         gap: '6px',
         flex: 'none',
-        'margin-left': 'auto',
         padding: '0 4px 0 2px',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
@@ -4459,9 +4467,12 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-live-dot[data-state="problem"]': {
         background: 'var(--ezco-mde-danger)',
     },
-    // Saved, unsaved, saving (extensions/save-indicator.ts): a ring when
-    // saved, the warning colour when edits wait, the accent faded while a
-    // write is under way.
+    // Saved, unsaved, saving (extensions/save-indicator.ts): at rest a small
+    // filled muted dot (shown whenever a file is open, so the state is
+    // readable and the switch in reach; a dot, not a ring, so it is never
+    // taken for the live status's "waiting for a peer" ring beside it), the
+    // warning colour when edits wait, the accent faded while a write is
+    // under way, the danger colour when a setting could not be written.
     '.ezco-mde-save-dot': {
         width: '20px',
         height: '20px',
@@ -4470,16 +4481,28 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-save-dot::before': {
         content: '""',
         'margin-left': '0',
-        background: 'transparent',
-        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+        width: '6px',
+        height: '6px',
+        background: 'var(--ezco-mde-context-menu-item-color-muted)',
+        opacity: 0.7,
     },
     '.ezco-mde-save-dot[data-state="dirty"]::before': {
+        width: '8px',
+        height: '8px',
+        opacity: 1,
         background: 'var(--ezco-mde-warning)',
-        'box-shadow': 'none',
     },
     '.ezco-mde-save-dot[data-state="saving"]::before': {
+        width: '8px',
+        height: '8px',
+        opacity: 1,
         background: 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
-        'box-shadow': 'none',
+    },
+    '.ezco-mde-save-dot[data-problem]::before': {
+        width: '8px',
+        height: '8px',
+        opacity: 1,
+        background: 'var(--ezco-mde-danger)',
     },
     // The detail behind the live status: who, what is shared, the state in
     // words, the warning; then the context menu's own rows.

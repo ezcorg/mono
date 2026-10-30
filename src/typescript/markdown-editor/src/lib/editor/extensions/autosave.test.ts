@@ -4,6 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from 'tiptap-markdown'
 import { FileSystem } from './filesystem'
 import { tick } from '../../../test/utils'
+import { userEvent } from '@vitest/browser/context'
 
 /**
  * Autosave + file-navigation race.
@@ -95,6 +96,43 @@ describe('FileSystem autosave / file navigation', () => {
         expect(files['test.md']).toMatch(/Test edited/)
         expect(files['test.md']).not.toMatch(/Readme/)
         expect(files['README.md']).toBe('# Readme\n')
+    })
+
+    // "Save as you type" off means no write per keystroke, not that edits
+    // are dropped on the way out: leaving a file, closing the editor or the
+    // page going away writes them.
+    for (const [how, leave] of [
+        ['another file is opened', (ed: Editor) => (ed.storage as any).persistence.loadFile('README.md')],
+        ['the file is closed', (ed: Editor) => (ed.storage as any).persistence.close()],
+        ['the page goes away', async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        }],
+    ] as const) {
+        it(`with autosave off, writes the unsaved edits when ${how}`, async () => {
+            const { fs, files } = makeMockFs({ 'test.md': '# Test\n', 'README.md': '# Readme\n' })
+            ;({ editor, el } = makeEditor(fs, 'test.md', false))
+            await tick(150)
+            editor!.commands.focus('end')
+            await tick(30)
+            await userEvent.keyboard(' kept')
+            await tick(700)
+            // Not written as typed.
+            expect(files['test.md']).toBe('# Test\n')
+            expect((editor!.storage as any).persistence.dirty).toBe(true)
+            await leave(editor!)
+            await tick(50)
+            expect(files['test.md']).toMatch(/kept/)
+            expect(files['README.md']).toBe('# Readme\n')
+        })
+    }
+
+    it('with autosave on, still writes nothing on leaving when nothing is unsaved', async () => {
+        const { fs, writes } = makeMockFs({ 'test.md': '# Test\n', 'README.md': '# Readme\n' })
+        ;({ editor, el } = makeEditor(fs, 'test.md', true))
+        await tick(150)
+        await (editor!.storage as any).persistence.loadFile('README.md')
+        await tick(50)
+        expect(writes).toEqual([])
     })
 
     it('keeps the last edits when the open file is opened again', async () => {

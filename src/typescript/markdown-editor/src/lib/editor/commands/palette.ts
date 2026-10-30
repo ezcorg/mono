@@ -1,0 +1,81 @@
+import type { Editor } from '@tiptap/core'
+import type { SlashCommand } from '../extensions/slash-commands'
+import { persistenceOf } from '../extensions/filesystem'
+import { setAutosave } from '../extensions/save-indicator'
+import { foldsOf } from '../extensions/folding'
+
+// ==============================================================================
+// The palette's editor actions
+// ==============================================================================
+//
+// The Commands mode (⇧⌘P, ⌥⌘P, `>` in the field) lists actions only: things
+// that act on the editor (save, a panel shown or hidden), never a block put
+// into the note, which is the `/` menu's job (`kind: 'insert'`). These are
+// the editor's own, each offered only where it can act (`when`): an editor
+// with no file has nothing to save, one with no file tree no panel to show.
+// The sharing and live-mode actions are `live/commands.ts`'s; a host adds
+// its own through `toolbar.commands`.
+// The file commands and the settings (Open file, Create new file, Import,
+// Settings) are the toolbar's own (codeblock's `ToolbarCore`), offered in
+// the Commands mode after these.
+
+/** Whether `editor` has the command `name` (its extension is loaded). */
+const has = (editor: Editor, name: string) => typeof (editor.commands as unknown as Record<string, unknown>)[name] === 'function'
+
+/** A panel's toggle, offered when the panel's extension is there. */
+const panel = (title: string, description: string, name: string): SlashCommand => ({
+    title,
+    description,
+    kind: 'action',
+    when: (editor) => has(editor as Editor, name),
+    command: ({ editor }) => (editor.commands as unknown as Record<string, () => boolean>)[name](),
+})
+
+export function paletteCommands(): SlashCommand[] {
+    const writes = (editor: Editor) => !!persistenceOf(editor)?.options.filepath
+    return [
+        {
+            title: 'Save',
+            description: 'Write the note to its file now (⌘S)',
+            kind: 'action',
+            when: (editor) => writes(editor as Editor),
+            command: ({ editor }) => void persistenceOf(editor as Editor)?.save(),
+        },
+        // One of the pair, by state, as "Edit live" and "Stop editing live".
+        {
+            title: 'Save as you type',
+            description: 'Write every edit to the file as it is made (files.autosave)',
+            kind: 'action',
+            when: (editor) => writes(editor as Editor) && !persistenceOf(editor as Editor)?.autoSave(),
+            command: ({ editor }) => void setAutosave(editor as Editor, true),
+        },
+        {
+            title: 'Stop saving as you type',
+            description: 'Write edits only on Save (⌘S); the save dot shows unsaved changes (files.autosave)',
+            kind: 'action',
+            when: (editor) => writes(editor as Editor) && !!persistenceOf(editor as Editor)?.autoSave(),
+            command: ({ editor }) => void setAutosave(editor as Editor, false),
+        },
+        {
+            title: 'Fold this block',
+            description: 'Fold the block the caret is in (a heading with its section) behind its first line',
+            kind: 'action',
+            when: (editor) => has(editor as Editor, 'foldSelection'),
+            command: ({ editor }) => (editor as Editor).commands.foldSelection(),
+        },
+        {
+            title: 'Unfold all',
+            description: 'Open every fold in the note',
+            kind: 'action',
+            when: (editor) => has(editor as Editor, 'unfold') && foldsOf((editor as Editor).state).length > 0,
+            command: ({ editor }) => {
+                const ed = editor as Editor
+                for (const fold of [...foldsOf(ed.state)].reverse()) ed.commands.unfold(fold.from)
+            },
+        },
+        panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
+        panel('Toggle side panels', 'Fold or unfold the panels beside the note (⌥⌘B)', 'toggleRail'),
+        panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),
+        panel('Toggle comments panel', 'Show or hide the comments beside the note (⇧⌘M)', 'toggleCommentsPanel'),
+    ]
+}

@@ -489,3 +489,91 @@ Incidental findings, deferred (see AGENTS.md).
   have.
 - The link popover after Apply keeps the link's text selected (as
   before); a second popover opens over it at once.
+## Chrome (m3, found on the way)
+
+- `config.unset('files.autosave', scope)` throws "Expected YAML
+  collection at files" when the scope's file has no `files:` map
+  (`Config.serialize` → `deleteIn`).
+- The palette's settings mode by typing differs per engine: in Chromium
+  `setting` typed enters it, so `settings/` typed key by key leaves
+  `settings/s/` in the field; in Firefox `setting` does not enter it
+  (the "Settings" row is offered), `settings/` does.
+- The editor's keys (⌘P, ⇧⌘P/⌥⌘P) do nothing while the focus is in a
+  file shown as code (`keysPlugin` is on ProseMirror's view; ⌘S works,
+  it is caught on the root): the letters go into the file.
+- A settings file emptied by an unset becomes `{}`, and choices written
+  after are in flow style (`{ files: { autosave: false } }`).
+- With autosave off, leaving a file shown as code with unsaved edits
+  drops them (the code view is destroyed; `flushPendingSave` writes the
+  code view only with autosave on). The note's prose behaves alike?
+  Unchecked.
+- Firefox: `shortcuts.test.ts` "Panels" fails at 8ac73c9 already
+  (Escape out of the file tree leaves `editor.isFocused` false).
+- Firefox: the selection menu's "Inline code" row is 45px tall, not 31
+  (its `</>` glyph wraps in the 20px icon column).
+- The callout's kind menu, after `/callout` Enter at the note's end in
+  the `?peer` demo, opens over the note's heading, not at the caret.
+- `?peer`: after joining, the peer's toolbar field shows no file name.
+- ⌘S is caught on the editor's root (`saveKey`): with the focus on the
+  indicators, now outside the root in the title bar, it does not save
+  (the browser's Save Page may run).
+- Firefox, at 822c6f4 already (checked by running the base's sources):
+  `codeblock.test.ts` (3: the plain fence typed with ```, ArrowDown/Up
+  through a block, copy/cut/paste in CodeMirror), `front-matter.test.ts`
+  (opening by ↑/press/Tab), `selection-menu.test.ts` (the arrows, then
+  Enter: the note not focused after) fail; Chromium passes them.
+- (Acceptance F3, on the base 822c6f4 too, checked by running its
+  sources.) Chromium, `test.md`: type a line after "This editor supports
+  Markdown syntax." with autosave on, wait, reload; click the end of
+  that line, Enter, type: the keys land in the *Virtual filesystem* code
+  block's tab field (`src/App.tsxBeta line here`, its Save as/Rename
+  dropdown open) and the page scrolls there. On every load that block's
+  field takes the focus at about 0.5–1.5 s (`codeblock.ts`
+  `setSelection` focusing `cm-toolbar-input` on the transaction after
+  the click). Firefox: not seen. Probe `tmp/acc/steal2.mjs chromium on`
+  (port in the file). The maintainer would hit this.
+- Typing `settings` fast in the field gives `settings/s` (the mode is
+  entered at `setting`, the rest is the filter).
+- At rest the field's caret stands after the file name.
+- In the settings mode, `open the` finds nothing (the row is "Open the
+  settings file (…)", matched on "open settings file").
+- The palette's keys do nothing in a file shown as code; only `>` typed
+  in the field reaches the Commands there.
+- `share` in the Commands ranks "Open a peer pane" first (the host's
+  commands come before the editor's).
+- Tab from the field leaves the dropdown open.
+- Firefox on a disk profile: the first file search takes 12–15 s.
+- The comments' "Open as file" reply depends on `persistence.loadFile`'s
+  promise settling on the very tick the load does: a wrapper promise
+  settling one tick later made the note's reload take the reply
+  document's text (`comment-margin.test.ts` "drops a reply opened as a
+  file"). `loadFile` returns the load's own promise again; the ordering
+  dependency itself is not understood (a race in `comments.ts`'s
+  `openForWriting`/`discardIfLeftEmpty`?).
+- A page reload while saves are queued (seconds on a disk profile in
+  Firefox) loses them: `pagehide` starts a flush but nothing waits.
+- (Acceptance 2, G5; the lead accepts for now.) Once a peer joins, two
+  small dots stand side by side: the presence's state dot and the save
+  dot, told apart by colour only.
+- (Acceptance 2, G6.) The peer's save dot offers "Save now" for a note
+  held in memory; an avatar reads `-M` for a device key starting `-MKR`;
+  the settings error text is technical (`Document with errors cannot be
+  stringified`, the YAML parser's words); the peer's title bar is empty
+  after joining (the live-boundary stream's).
+- Firefox: `file-tree.test.ts` "shows nothing of itself until asked
+  for, and goes away on Escape" fails at 822c6f4 too (checked by running
+  its sources).
+- Firefox on a disk profile is slow with OPFS (the first open, the
+  title-bar search, saves): Firefox's bugs
+  https://bugzilla.mozilla.org/show_bug.cgi?id=2072928 and
+  https://bugzilla.mozilla.org/show_bug.cgi?id=2072923 (many fsyncs; this
+  machine's disk is encrypted). Not ours to fix; disk timing gates no item.
+- (Acceptance 3.) After Repair or a reload the editor's text and the
+  settings file differ by a blank line while the dot says "Saved".
+- (Acceptance 3.) With `global.yaml` open as code, the dot's switch
+  writes `files.autosave` to the device file (the chrome's scope, as
+  intended); nothing in the UI says which file a choice goes to.
+- (Acceptance 3.) G5's two small dots, told apart by colour only.
+- Each settings file now has a `.<name>.good.json` beside it (the values
+  last read well, `Config.keepGood`), so a file found broken at load
+  keeps them; one more file per settings file in `.settings/`.

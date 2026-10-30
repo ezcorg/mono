@@ -63,7 +63,7 @@ describe('The toolbar', () => {
         expect(document.activeElement).toBe(input(container))
         expect(input(container).value).toBe('')
         expect(input(container).placeholder).toBe('Commands')
-        await waitFor(() => results(container).some((r) => r.querySelector('.cm-search-result-label')?.textContent === 'Callout'), 3000)
+        await waitFor(() => results(container).some((r) => r.querySelector('.cm-search-result-label')?.textContent === 'Save'), 3000)
     })
 })
 

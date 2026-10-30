@@ -125,21 +125,20 @@
    search field by overriding those; only the hardcoded position/width need an
    element-level override (below). */
 .mac-titlebar-toolbar {
-  /* Centered in the titlebar (like a macOS toolbar search field) with a
-     sensible max width, rather than filling the whole bar. Absolute so it
-     centers on the titlebar regardless of the (asymmetric) lights/toggle. */
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  /* The `transform` makes this mount its own stacking context, so the
-     results dropdown (which drops down over the document) is painted at
-     the titlebar's level. Without a z-index that level sits *below* the
-     editor body — embedded codeblocks get their own positive z-indexes
-     (lower in the document = higher z) and would paint over the dropdown.
-     Lift the whole mount above the body so the dropdown is never occluded. */
+  /* The search field takes the room between the traffic lights and what
+     stands at the bar's right end (the editor's indicators, the theme
+     switch), up to 360px, centred in it (like a macOS toolbar search
+     field). In the bar's flow, not absolutely centred, so the indicators
+     beside it never overlap it. */
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 360px;
+  margin: 0 auto;
+  /* Lifted above the body: the results dropdown drops down over the
+     document, and embedded codeblocks get their own positive z-indexes
+     (lower in the document = higher z) that would paint over it. */
   z-index: 50;
-  width: min(360px, calc(100% - 210px));
   display: flex;
   align-items: center;
   --ezco-mde-toolbar-bg: rgba(127, 127, 127, 0.14);
@@ -159,6 +158,12 @@
    floating-pill behavior). In the titlebar it's a static, full-width field —
    `position: relative` keeps it the positioning context for the results
    dropdown that drops beneath it. */
+/* The editor's indicators (toolbar.indicators.mount): the slot inside is
+   the bar's flex item, so an empty one (display: none) costs no gap. */
+.mac-titlebar-indicators {
+  display: contents;
+}
+
 .cm-toolbar-panel.ezco-mde-toolbar.mac-titlebar-search {
   position: relative;
   top: auto;
@@ -186,7 +191,6 @@
 .theme-toggle {
   position: relative;
   z-index: 1;
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -349,7 +353,6 @@
 }
 
 .dev-peer-close {
-  margin-left: auto;
   font: inherit;
   font-size: 12px;
   color: inherit;

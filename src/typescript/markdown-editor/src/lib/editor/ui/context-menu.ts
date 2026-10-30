@@ -169,10 +169,10 @@ export class ContextMenu {
                 btn.appendChild(icon)
             }
 
-            const label = document.createElement('span')
-            label.className = 'ezco-mde-context-menu-item-label'
-            label.textContent = item.label
-            btn.appendChild(label)
+            // The label is the item's own text, no element of its own: the
+            // item's padding and line height set it, and a switch or check
+            // after it is pushed to the end by its own margin (styles.ts).
+            btn.append(item.label)
             if (item.checked !== undefined) {
                 btn.setAttribute('role', 'menuitemcheckbox')
                 btn.setAttribute('aria-checked', String(item.checked))

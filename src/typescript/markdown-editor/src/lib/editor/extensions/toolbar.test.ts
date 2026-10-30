@@ -5,6 +5,8 @@ import { Vault } from '@joinezco/vault'
 import { filepath, focusNote, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
 import { COMMAND_ICON } from '@joinezco/codeblock'
 import { reservingBrowser } from '../keys'
+import { persistenceOf } from './filesystem'
+import { settingsOf } from '../settings'
 
 const { make } = trackEditors()
 
@@ -36,6 +38,39 @@ describe('The toolbar as a command palette', () => {
         hit.click()
         await waitFor(() => filepath(editor) === 'notes/animals.md', 3000)
         await waitFor(() => editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to) === 'quokka', 3000)
+    })
+
+    it('makes and opens a new file as one step: the field keeps the open name, and keys typed meanwhile go into the new file, none lost', async () => {
+        const vault = await Vault.open(memoryVfs(FILES), { watch: false })
+        // A slow disk: making the file takes a while.
+        const files = { ...vault.files, create: async (...args: Parameters<typeof vault.files.create>) => {
+            await new Promise((resolve) => setTimeout(resolve, 700))
+            return vault.files.create(...args)
+        } }
+        const { editor, container } = make({ fs: { fs: vault.fs, filepath: 'index.md' }, search: vault.search, files })
+        await waitFor(() => editor.getText().includes('Start here'), 3000)
+        await userEvent.click(input(container))
+        await userEvent.clear(input(container))
+        await userEvent.type(input(container), 'fresh.md')
+        const row = () => results(container).find((r) => r.querySelector('.cm-search-result-label')?.textContent === 'Create new file "fresh.md"')
+        await waitFor(() => !!row(), 3000)
+        row()!.click()
+        // While it is made: the field names the open file, and takes no keys.
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect(input(container).value).toBe('index.md')
+        expect(input(container).readOnly).toBe(true)
+        // Typed at once, with the focus still in the field: kept.
+        await userEvent.keyboard('ab')
+        // Then in the note: kept too, Enter and Backspace with them.
+        editor.view.dom.focus()
+        await userEvent.keyboard('cd{Backspace}e{Enter}f')
+        await waitFor(() => filepath(editor) === 'fresh.md', 4000)
+        await waitFor(() => input(container).value === 'fresh.md', 2000)
+        expect(input(container).readOnly).toBe(false)
+        // Every key in the new file, in order; none in the one left.
+        await waitFor(() => editor.getText().includes('abce'), 2000).catch(() => { throw new Error(JSON.stringify(editor.getText())) })
+        expect(editor.getText().replace(/\n+/g, '|')).toContain('abce|f')
+        expect(await vault.fs.readFile('index.md')).not.toMatch(/ab|ce/)
     })
 
     it('opens on ⌘P, the input focused with nothing typed', async () => {
@@ -73,15 +108,20 @@ describe('The toolbar as a command palette', () => {
         expect(input(container).value).toBe('')
         expect(input(container).placeholder).toBe('Commands')
         const labels = () => results(container).map((r) => r.querySelector('.cm-search-result-label')?.textContent)
-        await waitFor(() => labels().includes('Callout'), 3000)
-        expect(results(container).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
-        await userEvent.keyboard('callout')
-        await waitFor(() => labels().join() === 'Callout', 3000)
+        // Actions only: saving and the like, never a block to insert
+        // (those are the `/` menu's).
+        await waitFor(() => labels().includes('Save'), 3000)
+        expect(labels()).not.toContain('Callout')
+        expect(labels()).not.toContain('Heading 1')
+        // (The toolbar's own file commands and Settings keep their glyphs.)
+        const own = ['Open file', 'Create new file', 'Import file(s)', 'Import folder', 'Settings']
+        expect(results(container).filter((r) => !own.includes(r.querySelector('.cm-search-result-label')?.textContent ?? '')).every((r) => r.querySelector('.cm-search-result-icon')?.textContent === COMMAND_ICON)).toBe(true)
+        // The host gave no `autoSave`: "Save as you type" is offered, and runs.
+        await userEvent.keyboard('save as')
+        await waitFor(() => labels().join() === 'Save as you type', 3000)
         await userEvent.keyboard('{Enter}')
-        // The command asks the kind first (callout.ts); the one selected is taken.
-        await waitFor(() => !!document.querySelector('.ezco-mde-callout-menu'), 3000)
-        await userEvent.keyboard('{Enter}')
-        await waitFor(() => editor.state.doc.lastChild?.type.name === 'callout' || editor.state.doc.child(1)?.type.name === 'callout', 3000)
+        await waitFor(() => persistenceOf(editor)?.autoSave() === true, 3000)
+        await settingsOf(editor)?.config?.unset('files.autosave', 'device')
     })
 
     it('without the host’s search, searches a vault of its own over the filesystem', async () => {

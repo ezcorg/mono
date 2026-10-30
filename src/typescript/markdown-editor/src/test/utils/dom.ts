@@ -11,23 +11,31 @@ export const tool = (el: ParentNode, label: string) =>
     [...el.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label || b.textContent === label) as HTMLButtonElement
 
 /**
+ * A menu item's label: its own text, outside its glyph, switch or check
+ * (an item holds its label as bare text, with no element of its own).
+ */
+export function itemLabel(item: Element): string {
+    return [...item.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim()
+}
+
+/** The label of the menu item holding the focus, or null. */
+export function focusedLabel(): string | null {
+    const item = (document.activeElement as HTMLElement | null)?.closest('.ezco-mde-context-menu-item')
+    return item ? itemLabel(item) : null
+}
+
+/**
  * The item of a `ContextMenu` (the block, selection and comment menus)
- * labelled `label` within `root`: its label span when it has one, else its
- * text's end (an item's text starts with its glyph). `undefined` when the
- * menu has no such item.
+ * labelled `label` within `root`. `undefined` when the menu has no such
+ * item.
  */
 export function menuItem(label: string, root: ParentNode = document): HTMLElement | undefined {
-    return [...root.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].find((item) => {
-        const own = item.querySelector('.ezco-mde-context-menu-item-label')?.textContent?.trim()
-        return own !== undefined ? own === label : (item.textContent?.trim().endsWith(label) ?? false)
-    })
+    return [...root.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].find((item) => itemLabel(item) === label)
 }
 
 /** The labels of a `ContextMenu`'s items within `root`, in order. */
 export function menuLabels(root: ParentNode = document): string[] {
-    return [...root.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map(
-        (item) => (item.querySelector('.ezco-mde-context-menu-item-label') ?? item).textContent?.trim() ?? '',
-    )
+    return [...root.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map(itemLabel)
 }
 
 /**

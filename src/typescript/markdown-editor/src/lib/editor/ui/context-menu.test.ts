@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
+import { StyleModule } from 'style-mod'
 import { ContextMenu, sectioned, type ContextMenuEntry } from './context-menu'
-import { menuItem, menuLabels } from '../../../test/utils'
+import { styleModule } from '../styles'
+import { focusedLabel, menuItem, menuLabels } from '../../../test/utils'
 
 /**
  * The menu component on its own, driven by real keys and presses: what it
@@ -38,7 +40,7 @@ describe('ContextMenu', () => {
         return menu
     }
 
-    const focused = () => (document.activeElement as HTMLElement | null)?.querySelector('.ezco-mde-context-menu-item-label')?.textContent ?? null
+    const focused = focusedLabel
 
     function items() {
         const ran: string[] = []
@@ -66,7 +68,10 @@ describe('ContextMenu', () => {
         expect(cut.getAttribute('role')).toBe('menuitem')
         expect(cut.firstElementChild?.className).toBe('ezco-mde-context-menu-item-icon')
         expect(cut.firstElementChild?.textContent).toBe('✂')
-        expect(cut.lastElementChild?.className).toBe('ezco-mde-context-menu-item-label')
+        // The label is the item's bare text after the glyph: no element of its own.
+        expect(cut.lastChild?.nodeType).toBe(Node.TEXT_NODE)
+        expect(cut.lastChild?.textContent).toBe('Cut')
+        expect(cut.querySelector('.ezco-mde-context-menu-item-label')).toBeNull()
         // The separator stands between the groups, as a separator.
         const separator = menu.dom.querySelector('.ezco-mde-context-menu-separator')!
         expect(separator.getAttribute('role')).toBe('separator')
@@ -85,6 +90,38 @@ describe('ContextMenu', () => {
         expect(wrap.querySelector('.ezco-mde-context-menu-item-icon')).toBeNull()
         const off = open([{ label: 'Off', checked: false, onSelect: () => {} }])
         expect(menuItem('Off', off.dom)?.getAttribute('aria-checked')).toBe('false')
+    })
+
+    it('lays the bare label out as the label span did: 13px rows, the text after the glyph column, a switch and a check at the end', () => {
+        StyleModule.mount(document, styleModule)
+        const menu = open([
+            { label: 'Cut', icon: '✂', onSelect: () => {} },
+            { label: 'Plain', onSelect: () => {} },
+            { label: 'Wrap lines', checked: true, onSelect: () => {} },
+            { label: 'Note', icon: '✎', selected: true, onSelect: () => {} },
+        ])
+        const box = (el: Element) => el.getBoundingClientRect()
+        /** Where an item's own text is drawn. */
+        const text = (item: Element) => {
+            const range = document.createRange()
+            range.selectNodeContents([...item.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!)
+            return range.getBoundingClientRect()
+        }
+        const [cut, plain, wrap, note] = ['Cut', 'Plain', 'Wrap lines', 'Note'].map((label) => menuItem(label, menu.dom)!)
+        // The numbers the label span gave (measured before it went, in
+        // Chromium and Firefox): rows 7px + a 1.3 line + 7px, the text 10px
+        // in, or 40px after a 20px glyph and the 10px gap.
+        for (const item of [cut, plain, wrap, note]) {
+            expect(getComputedStyle(item).fontSize).toBe('13px')
+            expect(box(item).height).toBeCloseTo(30.9, 0)
+            expect(text(item).top - box(item).top).toBeCloseTo(7, 0)
+        }
+        expect(text(cut).left - box(cut).left).toBeCloseTo(40, 0)
+        expect(text(plain).left - box(plain).left).toBeCloseTo(10, 0)
+        // The switch and the check stand at the item's end, its padding in.
+        const end = (item: Element, part: string) => box(item).right - box(item.querySelector(part)!).right
+        expect(end(wrap, '.ezco-mde-context-menu-switch')).toBeCloseTo(10, 0)
+        expect(end(note, '.ezco-mde-context-menu-check')).toBeCloseTo(10, 0)
     })
 
     it('focuses the first enabled item, and only that one is in the tab order', () => {
@@ -218,7 +255,7 @@ describe('ContextMenu, in sections', () => {
             expect(separators[0].nextElementSibling).toBe(menuItem('Dashed list', menu.dom))
             expect(separators[1].nextElementSibling).toBe(menuItem('Delete', menu.dom))
             expect(menu.dom.querySelector('.ezco-mde-context-menu-title, .ezco-mde-context-menu-heading')).toBeNull()
-            const focused = () => (document.activeElement as HTMLElement | null)?.querySelector('.ezco-mde-context-menu-item-label')?.textContent ?? null
+            const focused = focusedLabel
             expect(focused()).toBe('Numbered list')
             await userEvent.keyboard('{ArrowDown}')
             expect(focused()).toBe('Task list')

@@ -55,6 +55,14 @@ export interface ToolbarOptions {
      */
     mount?: ToolbarMount
     /**
+     * Where the chrome's small indicators stand (who else is here, whether
+     * the note is saved): beside the toolbar, never inside its field.
+     * `mount` returns the element they are appended into (a window's
+     * title bar, say), asked whenever one draws; nothing, or no option,
+     * puts them right after the toolbar, in its mount, outside it.
+     */
+    indicators?: { mount: () => HTMLElement | null }
+    /**
      * Extra class(es) added to the toolbar root, so consumers can scope
      * their own styling without fighting the defaults.
      */
@@ -77,13 +85,14 @@ export interface ToolbarOptions {
  *  contains the query; of those, the ones offered in the editor's state now
  *  (`when`), asked at every query, so the list is the state's each time the
  *  palette opens. Listed by their titles: the command mode's glyph says
- *  they are commands, not a `> ` before each. */
+ *  they are commands, not a `> ` before each. Actions only: a block
+ *  insertion (`kind: 'insert'`) is the `/` menu's, never the palette's. */
 function matchCommands(commands: SlashCommand[], query: string, editor: unknown, run: (command: SlashCommand) => void): HostCommand[] {
     const explicit = query.startsWith('>')
     const q = (explicit ? query.slice(1) : query).trim().toLowerCase()
     if (!explicit && q.length < 2) return []
     return commands
-        .filter((c) => c.when?.(editor) ?? true)
+        .filter((c) => c.kind !== 'insert' && (c.when?.(editor) ?? true))
         .filter((c) => !q || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
         .map((c) => ({ id: c.title, keywords: [c.description], run: () => run(c) }))
 }
@@ -197,6 +206,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
             commands: undefined,
             filepath: undefined,
             mount: undefined,
+            indicators: undefined,
             className: undefined,
             autoHide: false,
             joinTimeout: 20_000,
@@ -309,6 +319,12 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         files,
                         filepath,
                         ...settingsHost,
+                        // A new file being made and opened (the toolbar's
+                        // "Create new file", "Save as"): the note takes no
+                        // input meanwhile (filesystem.ts's input guard).
+                        holdInput(on: boolean) {
+                            persistenceOf(extension.editor)?.hold(on)
+                        },
                         openFile(path, options) {
                             // A content hit: reveal the text the search matched.
                             const reveal = () => {
@@ -322,10 +338,9 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             // path (the autosave file-navigation race).
                             const persistence = persistenceOf(extension.editor)
                             if (typeof persistence?.loadFile === 'function') {
-                                persistence.loadFile(path).then(reveal, (err: unknown) => {
+                                return persistence.loadFile(path).then(reveal, (err: unknown) => {
                                     console.warn(`[Toolbar] Failed to open ${path}:`, err)
                                 })
-                                return
                             }
                             // No persistence extension → plain load (nothing autosaves).
                             fs.readFile(path).then(content => {
@@ -384,9 +399,10 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     } satisfies ToolbarHost
                     const core = new ToolbarCore(host)
                     toolbarInputs.set(editor, core.input)
-                    // Its right end holds the chrome's small indicators (the
-                    // live status, the save state: ui/chrome-end.ts).
-                    setToolbarPanel(editor, core.dom)
+                    // The chrome's small indicators (the live status, the
+                    // save state) stand beside it, where the host says
+                    // (ui/chrome-end.ts).
+                    setToolbarPanel(editor, core.dom, extension.options.indicators?.mount)
                     // Show the open file however it was opened (a link, the file
                     // tree, the backlinks), not only from the toolbar itself.
                     const unsubscribe: () => void = persistenceOf(editor)?.subscribe((event) => {
@@ -406,7 +422,23 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         core.input.title = [palette && `Files, notes and commands (${palette})`, only && `commands alone: ${only} or >`].filter(Boolean).join('; ')
                     }
                     describeKeys()
-                    const unsubscribeKeys = settings?.subscribe(describeKeys) ?? (() => {})
+                    // A setting that could not be written (its file does not
+                    // parse, say): said in the field, once per problem.
+                    let toldProblem: string | null = null
+                    const tellProblem = () => {
+                        const problem = settings?.trouble()?.message ?? null
+                        // A word once (a file repaired, where its old text is).
+                        if (settings?.notice) {
+                            core.showStatus(settings.notice)
+                            settings.notice = null
+                        }
+                        if (problem && problem !== toldProblem) core.showStatus(problem)
+                        toldProblem = problem
+                    }
+                    const unsubscribeKeys = settings?.subscribe(() => {
+                        describeKeys()
+                        tellProblem()
+                    }) ?? (() => {})
                     if (className) {
                         for (const cls of className.split(/\s+/).filter(Boolean)) {
                             core.dom.classList.add(cls)

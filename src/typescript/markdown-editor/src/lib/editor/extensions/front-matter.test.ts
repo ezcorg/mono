@@ -3,7 +3,7 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs, type VfsInterface } from '@joinezco/storage'
 import { documentId, MarkdownEditor } from '../index'
 import { actionsForNode } from './block-actions'
-import { filepath, frames, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
+import { filepath, frames, getMarkdownContent, menuLabels, mod, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf } from '../settings'
 
 const editors = trackEditors()
@@ -315,7 +315,7 @@ describe('Front matter view', () => {
         const { editor, container } = make({ content: '---\nid: X1\nstatus: done\n---\n\n# Body\n\nText.' })
         await settled(editor)
         const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
-        const labels = () => [...menu()!.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item-label')].map((l) => l.textContent)
+        const labels = () => menuLabels(menu()!)
         const expected = ['Edit properties', 'Add property', 'Collapse when not editing', 'Delete']
         await userEvent.click(editor.view.dom.querySelector('h1')!)
         await waitFor(() => container.querySelectorAll('.ezco-mde-block-icon').length >= 3, 2000)

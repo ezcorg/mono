@@ -14,8 +14,8 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
     const commands: SlashCommand[] = []
     if (given.share) {
         commands.push(
-            { title: 'Share this note…', description: 'Make a link to this note: what to share, who may read, comment or edit', command: ({ editor }) => openShareDialog(editor as Editor) },
-            { title: 'Open share link…', description: 'Join a shared note from its link', command: ({ editor }) => openShareLinkDialog(editor as Editor) },
+            { title: 'Share this note…', description: 'Make a link to this note: what to share, who may read, comment or edit', kind: 'action', command: ({ editor }) => openShareDialog(editor as Editor) },
+            { title: 'Open share link…', description: 'Join a shared note from its link', kind: 'action', command: ({ editor }) => openShareLinkDialog(editor as Editor) },
         )
     }
     if (given.live) {
@@ -25,18 +25,21 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
             {
                 title: 'Edit live',
                 description: 'Edit this note with others at the same time, every change signed',
+                kind: 'action',
                 when: (editor) => !liveOf(editor as Editor)?.live,
                 command: ({ editor }) => void liveOf(editor as Editor)?.start().catch((error) => console.warn('Edit live:', error)),
             },
             {
                 title: 'Stop editing live',
                 description: 'Leave live editing; the history is kept',
+                kind: 'action',
                 when: (editor) => !!liveOf(editor as Editor)?.live,
                 command: ({ editor }) => void liveOf(editor as Editor)?.stop(),
             },
             {
                 title: 'Show who wrote what',
                 description: 'Tint each writer’s text in a live note (or stop)',
+                kind: 'action',
                 command: ({ editor }) => {
                     const settings = settingsOf(editor as Editor)
                     if (settings) void settings.set('live.showAuthors', !settings.get('live.showAuthors'))

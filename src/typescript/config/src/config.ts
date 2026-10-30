@@ -104,6 +104,8 @@ export class Config<T extends Values = Values> {
     private readonly listeners = new Set<(config: Config<T>) => void>()
     private readonly stop = new AbortController()
     private reading: Promise<void> | null = null
+    /** The last values kept beside each file (`keepGood`), as written. */
+    private goodKept = new Map<string, string>()
     private writeSchema = true
     /** Writes, one after another: two sets of one file each see the other's. */
     private writing: Promise<unknown> = Promise.resolve()
@@ -208,6 +210,9 @@ export class Config<T extends Values = Values> {
         if (!target) throw new Error(`There is no ${scope} scope here: no ${scope} was named`)
         const values = setAt(current?.values ?? {}, path, value)
         const text = this.serialize(target, current?.text, path, value)
+        // Never a file the parser cannot read back (the file kept as it
+        // was): a settings file that does not parse takes no more choices.
+        if (!this.readsBack(target, text, path, value)) throw new Error(`[config] Not written: ${target} would not read back with ${path} set`)
         this.files.set(scope, { path: target, values, text })
         this.recompute()
         this.notify()
@@ -219,7 +224,116 @@ export class Config<T extends Values = Values> {
         const dir = path.slice(0, path.lastIndexOf('/'))
         if (dir) await this.fs.mkdir(dir, { recursive: true })
         await this.fs.writeFile(path, text)
-        if (this.writeSchema) await this.keepSchema().catch((error) => console.warn('[config] The schema could not be written beside the settings', error))
+        // The schema beside the files is for other editors: a write of the
+        // settings is done once the settings file is (an editor showing that
+        // file takes it in then; on a slow filesystem, OPFS in Firefox, the
+        // schema's write took seconds more).
+        if (this.writeSchema) void this.keepSchema().catch((error) => console.warn('[config] The schema could not be written beside the settings', error))
+    }
+
+    /**
+     * A settings file that no longer parses, made whole again: its text kept
+     * beside it as `<file>.bak`, the file written afresh (block style, the
+     * schema's line) from the values last read from it. Nothing when it
+     * parses. The `.bak`'s path, or null.
+     */
+    repair(scope: Scope = 'global'): Promise<string | null> {
+        const next = this.writing.then(async () => {
+            const current = this.files.get(scope)
+            const target = current?.path ?? this.fileFor(scope)
+            if (!target || !(await this.fs.exists(target))) return null
+            const text = await this.fs.readFile(target)
+            if (target.endsWith('.json')) {
+                try {
+                    JSON.parse(text)
+                    return null
+                } catch {
+                    // Repaired below, from the values last read.
+                }
+            } else if (!parseDocument(text).errors.length) return null
+            const bak = `${target}.bak`
+            await this.fs.writeFile(bak, text)
+            const good = current?.values && Object.keys(current.values).length ? current.values : ((await this.lastGood(target)) ?? current?.values ?? {})
+            const fresh = target.endsWith('.json') ? JSON.stringify(good, null, 2) + '\n' : this.mend(target, text, good)
+            await this.write(target, fresh)
+            const read = target.endsWith('.json') ? good : (parseYaml(fresh) as Values | null) ?? {}
+            const checked = check(this.schema, read, '')
+            const values = (isObject(checked.value) ? checked.value : {}) as Values
+            this.files.set(scope, { path: target, values, text: fresh })
+            this.problemList = this.problemList.filter((problem) => problem.scope !== scope)
+            this.recompute()
+            this.notify()
+            void this.keepGood(target, values)
+            return bak
+        })
+        this.writing = next.catch(() => undefined)
+        return next
+    }
+
+    /**
+     * A YAML file that does not parse, mended: the lines the parser stops at
+     * taken out one by one (a few at most), so the comments and every key
+     * that parses stay; then any value last read that is no longer there
+     * put back, so no choice falls to its default. Block style.
+     */
+    private mend(target: string, text: string, good: Values): string {
+        const lines = text.split('\n')
+        let doc = parseDocument(text)
+        for (let dropped = 0; doc.errors.length && dropped < 8 && lines.length; dropped++) {
+            const at = doc.errors[0].linePos?.[0]?.line
+            const index = at !== undefined ? Math.min(Math.max(at - 1, 0), lines.length - 1) : lines.length - 1
+            lines.splice(index, 1)
+            doc = parseDocument(lines.join('\n'))
+        }
+        if (doc.errors.length) doc = parseDocument(this.serialize(target, undefined, '', undefined))
+        if (doc.contents == null) doc.contents = doc.createNode({}) as never
+        if (isMap(doc.contents) && doc.contents.flow) doc.contents.flow = false
+        const leaves = (value: unknown, path: string[]): [string[], unknown][] =>
+            isObject(value) && !Array.isArray(value) ? Object.entries(value as Values).flatMap(([key, inner]) => leaves(inner, [...path, key])) : [[path, value]]
+        for (const [keys, value] of leaves(good, [])) {
+            if (!keys.length || doc.hasIn(keys)) continue
+            try {
+                // A parent left empty (`comments:` after its broken line
+                // went) becomes a map again; one holding something else is
+                // left as the person wrote it.
+                let blocked = false
+                for (let i = 1; i < keys.length && !blocked; i++) {
+                    const node = doc.getIn(keys.slice(0, i), true) as { value?: unknown } | undefined
+                    if (node === undefined || isMap(node)) continue
+                    if (node === null || node.value === null || node.value === undefined) doc.setIn(keys.slice(0, i), doc.createNode({}))
+                    else blocked = true
+                }
+                if (blocked) continue
+                doc.setIn(keys, value)
+            } catch {
+                // A path through something that is not a map now: left.
+            }
+        }
+        return doc.toString()
+    }
+
+    /** Where a file's last values that read well are kept, beside it. */
+    private goodPath(target: string): string {
+        const slash = target.lastIndexOf('/')
+        return `${target.slice(0, slash + 1)}.${target.slice(slash + 1)}.good.json`
+    }
+
+    /** The values last read well from `target`, kept beside it, if any. */
+    private async lastGood(target: string): Promise<Values | null> {
+        try {
+            const kept = JSON.parse(await this.fs.readFile(this.goodPath(target)))
+            return isObject(kept) ? (kept as Values) : null
+        } catch {
+            return null
+        }
+    }
+
+    /** Keep `values` as the last read well from `target` (when they changed). */
+    private async keepGood(target: string, values: Values): Promise<void> {
+        const text = JSON.stringify(values)
+        if (this.goodKept.get(target) === text) return
+        this.goodKept.set(target, text)
+        await this.fs.writeFile(this.goodPath(target), text + '\n').catch(() => undefined)
     }
 
     async unset(path: string, scope: Scope = 'global'): Promise<void> {
@@ -269,12 +383,17 @@ export class Config<T extends Values = Values> {
             this.again = true
             return this.reading
         }
-        this.reading = (async () => {
+        // On the writes' chain: after the writes under way, before any made
+        // after it. A read that started before a write landed and finished
+        // after it put the file's old values back over the ones just set.
+        const read = this.writing.then(async () => {
             do {
                 this.again = false
                 await this.read()
             } while (this.again)
-        })().finally(() => (this.reading = null))
+        })
+        this.writing = read.catch(() => undefined)
+        this.reading = read.finally(() => (this.reading = null))
         return this.reading
     }
 
@@ -299,18 +418,27 @@ export class Config<T extends Values = Values> {
                 raw = path.endsWith('.json') ? JSON.parse(text) : parseYaml(text)
             } catch (error) {
                 problems.push({ scope, path: '', message: `${path} could not be read: ${(error as Error).message}` })
-                files.set(scope, { path, values: {}, text })
+                // The values last read from it stand meanwhile (a file broken
+                // by a slip of the keys does not turn every choice in it back
+                // to its default), and `repair` writes them afresh.
+                files.set(scope, { path, values: this.files.get(scope)?.values ?? (await this.lastGood(path)) ?? {}, text })
                 continue
             }
             const checked = check(this.schema, raw ?? {}, '')
             problems.push(...checked.problems.map((p) => ({ scope, ...p })))
-            files.set(scope, { path, values: (isObject(checked.value) ? checked.value : {}) as Values, text })
+            const values = (isObject(checked.value) ? checked.value : {}) as Values
+            files.set(scope, { path, values, text })
+            void this.keepGood(path, values)
         }
         this.files.clear()
         for (const [scope, file] of files) this.files.set(scope, file)
+        const problemsWere = JSON.stringify(this.problemList)
         this.problemList = problems
         this.recompute()
-        if (JSON.stringify([...this.files.values()].map((f) => [f.path, f.values])) !== was) this.notify()
+        // Told when the values change, and when the problems do: a file
+        // saved broken keeps its values (the last read well) but must say
+        // so at once.
+        if (JSON.stringify([...this.files.values()].map((f) => [f.path, f.values])) !== was || JSON.stringify(problems) !== problemsWere) this.notify()
     }
 
     /** The file a scope has, of any kind. */
@@ -366,17 +494,58 @@ export class Config<T extends Values = Values> {
             return JSON.stringify(dotted ? setAt(values, dotted, value) : values, null, 2) + '\n'
         }
         const parsed = text ? parseDocument(text) : null
+        const up = path.slice(this.root.length + 1).split('/').length - 1
+        const schemaLine = ` yaml-language-server: $schema=${'../'.repeat(up)}schema.json`
         let doc: Document
         if (parsed && isMap(parsed.contents)) doc = parsed
-        else {
+        else if (parsed && parsed.contents == null && !parsed.errors.length) {
+            // A file of comments alone (`# just a note to myself`): its
+            // comments kept, a map put under them.
+            doc = parsed
+            doc.contents = doc.createNode({}) as never
+            if (!/yaml-language-server/.test(doc.commentBefore ?? '')) doc.commentBefore = doc.commentBefore ? `${schemaLine}\n${doc.commentBefore}` : schemaLine
+        } else {
             doc = new Document({})
-            const up = path.slice(this.root.length + 1).split('/').length - 1
-            doc.commentBefore = ` yaml-language-server: $schema=${'../'.repeat(up)}schema.json`
+            doc.commentBefore = schemaLine
         }
+        // Block style, never `{ files: { autosave: false } }`: an emptied
+        // file reads `{}`, a flow map, and what was set into it stayed flow.
+        const block = (node: unknown) => {
+            if (isMap(node) && node.flow) node.flow = false
+        }
+        block(doc.contents)
         if (!keys.length) return doc.toString()
-        if (value === undefined) doc.deleteIn(keys)
-        else doc.setIn(keys, value)
+        if (value === undefined) {
+            // Nothing to take out where the path's parents are not there (or
+            // not maps): `deleteIn` throws on those.
+            try {
+                if (doc.hasIn(keys)) doc.deleteIn(keys)
+            } catch {
+                return doc.toString()
+            }
+        } else doc.setIn(keys, value)
+        // The maps along the path, block style too.
+        for (let i = 1; i < keys.length; i++) block(doc.getIn(keys.slice(0, i), true))
         return doc.toString()
+    }
+
+    /** Whether `text`, as `path`'s format, reads back with `value` at
+     *  `dotted`: what is written must be what the next read finds. */
+    private readsBack(path: string, text: string, dotted: string, value: unknown): boolean {
+        let read: unknown
+        if (path.endsWith('.json')) {
+            try {
+                read = JSON.parse(text)
+            } catch {
+                return false
+            }
+        } else {
+            const doc = parseDocument(text)
+            if (doc.errors.length) return false
+            read = doc.toJS()
+        }
+        if (!dotted) return true
+        return JSON.stringify(getAt(isObject(read) ? read : {}, dotted)) === JSON.stringify(value)
     }
 
     private async keepSchema() {

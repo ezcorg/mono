@@ -4,30 +4,66 @@ import type { Editor } from '@tiptap/core'
 // The chrome's end: where small indicators stand (live status, save state)
 // ==============================================================================
 //
-// At the toolbar's right end when the editor has a toolbar (its panel,
-// wherever the host mounted it: a window's title bar in the demo); without
-// one, quiet in the note's top right corner, over the note's column. The
-// slot is made on first use and shared, so the indicators line up in it in
-// the order they were added. Empty, it takes no room (styles.ts).
+// Beside the toolbar, never inside it: the toolbar's field is for input,
+// and the indicators say the window's state (who else is here, whether the
+// note is saved). With a toolbar, the slot goes where the host asks
+// (`toolbar.indicators.mount`: the demo's title bar, before its theme
+// switch); a host that names no place gets it right after the toolbar's
+// panel, in the toolbar's own mount, outside the pill. Without a toolbar it
+// stands quiet in the note's top right corner, over the note's column.
+// After the panel in the page's order, so Tab reaches the indicators after
+// the field. One slot per editor, shared by the indicators, which line up
+// in it in their `order`; empty, it takes no room (styles.ts).
 
-const panels = new WeakMap<object, HTMLElement>()
-
-/** The toolbar's panel for `editor` (toolbar.ts), or none. */
-export function setToolbarPanel(editor: object, panel: HTMLElement | null): void {
-    if (panel) panels.set(editor, panel)
-    else panels.delete(editor)
+interface ToolbarPlace {
+    panel: HTMLElement
+    /** The host's place for the indicators, if it named one. */
+    mount?: () => HTMLElement | null
 }
 
-/** The slot at the chrome's end for `editor`, or null before it is mounted. */
-export function chromeEnd(editor: Editor): HTMLElement | null {
-    const panel = panels.get(editor)
+const toolbars = new WeakMap<object, ToolbarPlace>()
+const slots = new WeakMap<object, HTMLElement>()
+
+/** The toolbar's panel for `editor` (toolbar.ts) and the host's place for
+ *  the indicators (`toolbar.indicators.mount`), or none. */
+export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount?: () => HTMLElement | null): void {
     if (panel) {
-        let slot = panel.querySelector<HTMLElement>(':scope > .ezco-mde-chrome-end')
+        toolbars.set(editor, { panel, mount })
+        return
+    }
+    toolbars.delete(editor)
+    // The toolbar gone: the slot goes with it; its parts find the corner
+    // when they next draw.
+    const slot = slots.get(editor)
+    slots.delete(editor)
+    slot?.remove()
+}
+
+/** The editor's chrome outside its root: the toolbar's panel and the
+ *  indicators' slot, where they are. Keys meant for the editor (⌘S) are
+ *  its there too. */
+export function chromeOutside(editor: object): HTMLElement[] {
+    const toolbar = toolbars.get(editor)
+    return [toolbar?.panel, slots.get(editor)].filter((el): el is HTMLElement => !!el)
+}
+
+/** The slot at the chrome's end for `editor`, placed, or null before it
+ *  can be (the toolbar not mounted yet, the editor not mounted). */
+export function chromeEnd(editor: Editor): HTMLElement | null {
+    const toolbar = toolbars.get(editor)
+    if (toolbar) {
+        let slot = slots.get(editor)
         if (!slot) {
             slot = document.createElement('span')
             slot.className = 'ezco-mde-chrome-end'
-            panel.append(slot)
+            slots.set(editor, slot)
         }
+        const host = toolbar.mount?.() ?? null
+        if (host) {
+            if (slot.parentElement !== host) host.append(slot)
+        } else if (toolbar.panel.parentElement) {
+            if (toolbar.panel.nextElementSibling !== slot) toolbar.panel.after(slot)
+        } else return null
         return slot
     }
     let host: HTMLElement | null = null

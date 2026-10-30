@@ -481,9 +481,27 @@ demo. So, for any change that shows:
   whether a read or write goes through it or straight to `fs` (codeblock,
   `filesystem.ts`). `VersionLog.head` of a hidden path still records a
   version of it (SESSION.md): never ask it for one.
+- A context menu item holds its label as bare text after its glyph (no
+  label element: the maintainer asked for `ezco-mde-context-menu-item-label`
+  to go); a switch or check is pushed to the item's end by its own
+  `margin-left: auto`. Tests read a label with `itemLabel`/`focusedLabel`
+  (`src/test/utils/dom.ts`).
+- The palette's Commands are actions, the `/` menu insertions:
+  `SlashCommand.kind` (`insert` is dropped by `matchCommands`, `action` by
+  the slash menu). The editor's own actions are `commands/palette.ts`.
+- A file shown as code (`storage.codeView`) is not saved by codeblock's
+  autosave (fixed when the view is made): `filesystem.ts` writes it after
+  a pause as `files.autosave` says at each edit, keeps `codeDirty` (the
+  save dot reads `unsaved()`), and `refresh` takes the file's change in
+  under unsaved edits (a `ChangeSet` mapped through them), after the
+  view's own load. `settings.set`/`unset` refresh it when the scope's file
+  is the one open: otherwise its next save wrote the choice away.
 - Small indicators (the live status, the save dot) stand at the chrome's
-  end (`ui/chrome-end.ts`): a slot at the toolbar panel's right end, or,
-  with no toolbar, `.is-corner` at the top right of the note's column.
+  end (`ui/chrome-end.ts`): a slot beside the toolbar, never inside it:
+  in the host's `toolbar.indicators.mount()` (the demo's title bar,
+  before its theme switch), else right after the toolbar's panel (the
+  editor's own toolbar place lays them in a row); with no toolbar,
+  `.is-corner` at the top right of the note's column.
   Each is placed by `placeAtChromeEnd(editor, part, order)` when it draws
   (the toolbar's plugin view may come after it). Quiet: hidden until there
   is something to say; the slot is `display: none` when nothing in it
