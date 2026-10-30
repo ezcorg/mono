@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "vitest.node.config.ts", "link-preview-server.ts", "link-preview-server.test.ts"]
+  "include": ["vite.config.ts", "vitest.node.config.ts", "link-preview-server.ts", "link-preview-server.test.ts", "ws-relay.ts", "ws-relay.test.ts"]
 }

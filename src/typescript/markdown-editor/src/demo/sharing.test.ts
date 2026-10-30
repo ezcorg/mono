@@ -95,8 +95,15 @@ describe('The demo page’s sharing', () => {
         expect(demoComments('?peer')).toBe(true)
         expect(demoComments('?nocomments')).toBe(false)
         expect(demoComments('?peer&nocomments')).toBe(false)
-        expect(sharingMode('?peer')).toEqual({ peer: true, iroh: false })
-        expect(sharingMode('?iroh&peer')).toEqual({ peer: true, iroh: true })
+        expect(sharingMode('?peer')).toEqual({ peer: true, iroh: false, ws: false, join: false })
+        expect(sharingMode('?iroh&peer')).toEqual({ peer: true, iroh: true, ws: false, join: false })
+        expect(sharingMode('?ws')).toEqual({ peer: false, iroh: false, ws: true, join: false })
+        expect(sharingMode('?ws&peer')).toEqual({ peer: true, iroh: false, ws: true, join: false })
+        expect(sharingMode('?join&ws')).toEqual({ peer: false, iroh: false, ws: true, join: true })
+        // `?join` alone is still a sharing page (the in-page network), and
+        // iroh wins over ws when both are asked.
+        expect(sharingMode('?join')).toEqual({ peer: false, iroh: false, ws: false, join: true })
+        expect(sharingMode('?ws&iroh')).toEqual({ peer: false, iroh: true, ws: false, join: false })
         const first = keptDevice(localStorage, 'test-demo-device')
         expect(keptDevice(localStorage, 'test-demo-device').id).toBe(first.id)
         expect(keptDevice(localStorage, 'test-demo-peer-device').id).not.toBe(first.id)

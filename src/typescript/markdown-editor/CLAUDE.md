@@ -518,3 +518,11 @@ demo. So, for any change that shows:
   not the device key: wrap it in iroh-web's `deviceTransport`. `?iroh` in
   this VM needs the proxy variables unset for the browser (as iroh-web's
   tests). Live mode's storage is `editor.storage.liveSession` (`liveOf`).
+- Two browser contexts on one share: `?ws` (host) and `?join&ws` (peer)
+  through the dev server's relay (`ws-relay.ts`); the peer's vault is
+  empty and in memory, so Firefox pays no snapshot restore there.
+  `pnpm scenarios` (`scenarios/`) drives them as a person does; a
+  persistent Firefox profile closes its window with its last page, so
+  the runner keeps one blank page open. The sharing note ends with an
+  empty paragraph after its list: a scenario that types "at the end of
+  the last paragraph" picks the last one *with text*.

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createEditor, defaultSlashCommands, MarkdownEditor } from './lib/editor';
 import { browserVfs } from '@joinezco/storage/browser';
-import { memoryNetwork, type Transport } from '@joinezco/storage';
+import { memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
 import { shareOf } from './lib/editor/live/share';
+import { relayUrl, wsTransport } from './demo/ws';
 import { IROH_NOT_BUILT, demoComments, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
@@ -20,8 +21,11 @@ if (demoComments(window.location.search)) enableComments();
 // ==============================================================================
 //
 // `?peer` opens a second editor beside the first, joined to it in memory;
-// `?iroh` puts the page's editors on iroh, so two windows sync. Without
-// either the page is the plain demo: no share option, no peer, no new command.
+// `?iroh` puts the page's editors on iroh, so two windows sync; `?ws` on the
+// dev server's relay, so two browser contexts on this machine sync without
+// the internet; `?join` gives the page an empty vault to open a link in.
+// Without any the page is the plain demo: no share option, no peer, no new
+// command.
 const SHARING = sharingMode(window.location.search);
 
 /** One side of the sharing (the page's editor, or the peer): its device,
@@ -39,13 +43,23 @@ interface Side {
 const network = memoryNetwork();
 const sides = new Map<string, Promise<Side>>();
 
-/** The side kept under `name`. Each tab is its own device with `?iroh`
- *  (sessionStorage, so two tabs of this origin are two peers), and the
- *  page's own with the in-page peer alone (localStorage). */
+/** The side kept under `name`. Each tab is its own device with `?iroh` or
+ *  `?ws` (sessionStorage, so two tabs of this origin are two peers), and
+ *  the page's own with the in-page peer alone (localStorage). */
 function sideOf(name: 'ezco-demo-device' | 'ezco-demo-peer-device'): Promise<Side> {
   if (!sides.has(name)) {
     sides.set(name, (async () => {
-      const device = keptDevice(SHARING?.iroh ? sessionStorage : localStorage, name);
+      const device = keptDevice(SHARING?.iroh || SHARING?.ws ? sessionStorage : localStorage, name);
+      if (SHARING?.ws) {
+        try {
+          const transport = await wsTransport(device, relayUrl(window.location));
+          return { device, transport, status: `ws ${device.id.slice(0, 8)} via ${window.location.host}` };
+        } catch (error) {
+          // As with iroh: a share is still made, nothing replicates.
+          console.warn('ws:', error);
+          return { device, transport: undefined, status: `ws: ${(error as Error).message}` };
+        }
+      }
       if (!SHARING?.iroh) return { device, transport: network.transport(device.id), status: 'in-page peer' };
       try {
         // Vite fails this import when the package has no `dist/` at all.
@@ -253,7 +267,13 @@ function App() {
   // The demo's files (the package's own source, as a snapshot) as a vault:
   // one index behind the palette's search, wikilinks, backlinks and renames.
   // Sharing, its log signs as the device: a share takes only signed versions.
+  // With `?join`, an empty vault in memory instead (as the peer pane's):
+  // what it holds comes by a share link, and the page pays no snapshot
+  // restore (a minute or two in Firefox's OPFS).
   async function loadVault(device?: DeviceKey) {
+    if (SHARING?.join) {
+      return Vault.open(memoryVfs({}), { identity: 'guest', ...(device ? { versions: { signer: device.signer } } : {}) });
+    }
     return new Vault(await browserVfs('codeblock', { snapshot: '/snapshot.bin' }), {
       identity: 'theo',
       ...(device ? { versions: { signer: device.signer } } : {}),
@@ -288,16 +308,18 @@ function App() {
         // How to try sharing (`?peer`, `?iroh`).
         ['sharing.md', sharingNote],
       ];
+      // An empty vault to join in (`?join`) gets none of them.
       const stamp = hashOf(seeds.map(([path, content]) => `${path}\0${content}`).join('\n'));
-      if (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md'))) {
+      if (!SHARING?.join && (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md')))) {
         await fs.mkdir('comments/test', { recursive: true });
         for (const [path, content] of seeds) await fs.writeFile(path, content);
         localStorage.setItem(SEEDS_KEY, stamp);
       }
       if (cancelled) return;
 
-      // With sharing, the page opens on the note that says how to try it.
-      const filepath = side ? 'sharing.md' : 'test.md';
+      // With sharing, the page opens on the note that says how to try it;
+      // joining, on nothing (the link opens its note).
+      const filepath = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
       ed = createEditor({
         element: editorBodyRef.current,
         fs: { fs, filepath, autoSave: true },
@@ -336,7 +358,7 @@ function App() {
         // Unnamed fences get a stand-in file in the demo's own vault.
         codeblock: { standIns: true },
         // Threads in the note, and in other notes of the vault, in the margin.
-        comments: { author: 'theo', index: vault.comments, reactions: vault.reactions },
+        comments: { author: SHARING?.join ? 'guest' : 'theo', index: vault.comments, reactions: vault.reactions },
         // The reader's settings, as files in the demo's vault (`.settings/theo/`),
         // with a scope for this editor instance.
         settings: { instance: 'demo' },

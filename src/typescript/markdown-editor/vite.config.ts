@@ -6,6 +6,7 @@ import multimatch from 'multimatch';
 import { takeSnapshot } from '@joinezco/storage';
 import { nodeVfs } from '@joinezco/storage/node';
 import { linkPreviewServer } from './link-preview-server';
+import { wsRelay } from './ws-relay';
 
 export type SnapshotProps = {
   root?: string;
@@ -115,12 +116,14 @@ export default defineConfig({
   },
   plugins: [
     snapshot({
-      exclude: ['.git', 'dist', 'build', 'coverage', 'static', 'node_modules', 'public/snapshot.bin', '.vite', '.turbo', 'fonts'],
+      exclude: ['.git', 'dist', 'build', 'coverage', 'static', 'node_modules', 'public/snapshot.bin', '.vite', '.turbo', 'fonts', 'tmp'],
       output: './public/snapshot.bin'
     }),
     react(),
     // `/__preview?url=…`: the demo's link previews (link-preview-server.ts).
     linkPreviewServer(),
+    // `/__ezco_relay`: `?ws`'s two-browser relay (ws-relay.ts).
+    wsRelay(),
   ],
   server: {
     headers: {

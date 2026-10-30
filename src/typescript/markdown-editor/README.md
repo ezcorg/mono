@@ -597,8 +597,22 @@ Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
   two machines sync (each tab is its own device). Needs
   `@joinezco/iroh-web` built (`pnpm --dir ../iroh-web build`, a Rust
   toolchain) and a direct route to the relays.
+- `?ws`: the page on the dev server's relay (`ws-relay.ts`,
+  `/__ezco_relay`, loopback only), so two browsers or two Playwright
+  contexts on this machine sync without the internet (each tab is its own
+  device). `?ws&peer` gives the peer pane a socket of its own.
+  Dev only: on `?ws` a peer's identity is claimed, not proven (any local
+  client can say hello as a key not yet held), and "live · verified"
+  says nothing about this link.
+- `?join`: the page's editor on an empty vault in memory, to open a link
+  in, with no snapshot restore (Firefox's first open of the demo's vault
+  takes a minute or two). `?join&ws` is the second browser's page.
 - `window.demo` drives it from the console or `pnpm shot --eval`:
   `await demo.all()` shares, joins and goes live.
+
+`pnpm scenarios` drives the demo in Chromium and Firefox the way a person
+does, host and peer in two contexts over `?ws` (`scenarios/README.md`);
+it needs the dev server running.
 
 Browser suites can fail cold and pass warm when Vite re-optimizes
 dependencies; run again before believing a failure.

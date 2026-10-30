@@ -23,6 +23,12 @@ import { settingsOf } from '../lib/editor/settings'
 //   through n0's public relays (`@joinezco/iroh-web`), so two windows, or
 //   two machines, sync. Loaded only then (`iroh.ts`): its wasm is built by
 //   the Rust toolchain, which the default demo should not need.
+// - `?ws`: the same through the dev server's relay (`ws.ts`,
+//   `ws-relay.ts`), so two browser contexts on one machine sync without the
+//   internet; `?ws&peer` gives the peer pane a socket of its own.
+// - `?join`: the page's editor on an empty vault in memory (as the peer
+//   pane's), to open a share link in. `?join&ws` is the second browser's
+//   page: it pays no snapshot restore (Firefox: a minute or two).
 //
 // The test (`sharing.test.ts`) mounts this wiring with stores in memory.
 
@@ -36,11 +42,26 @@ export function demoComments(search: string): boolean {
     return !new URLSearchParams(search).has('nocomments')
 }
 
-/** What the URL asks for, or null for the plain demo. */
-export function sharingMode(search: string): { peer: boolean; iroh: boolean } | null {
+/** What the URL asks for (`?peer`, `?iroh`, `?ws`, `?join`), or null for
+ *  the plain demo. */
+export interface SharingMode {
+    /** The in-page peer pane. */
+    peer: boolean
+    /** The page's editors on iroh, through n0's relays. */
+    iroh: boolean
+    /** The page's editors on the dev server's relay (`ws.ts`); with iroh
+     *  asked too, iroh wins. */
+    ws: boolean
+    /** The page's editor on an empty vault in memory, to open a share link
+     *  in, instead of the demo's snapshot vault (no OPFS restore). */
+    join: boolean
+}
+
+export function sharingMode(search: string): SharingMode | null {
     const params = new URLSearchParams(search)
-    const mode = { peer: params.has('peer'), iroh: params.has('iroh') }
-    return mode.peer || mode.iroh ? mode : null
+    const iroh = params.has('iroh')
+    const mode = { peer: params.has('peer'), iroh, ws: params.has('ws') && !iroh, join: params.has('join') }
+    return mode.peer || mode.iroh || mode.ws || mode.join ? mode : null
 }
 
 /**

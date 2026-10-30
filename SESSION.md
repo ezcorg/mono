@@ -192,6 +192,9 @@ Incidental findings, deferred (see AGENTS.md).
   each file) or showing progress would help Zen users. Later opens are
   quick (the stamp matches). Playwright's fresh profile pays it every
   launch: `/work/wt/ff-demo.mjs` keeps a persistent profile.
+  (m3 harness: measured as this VM's disk, about 22 ms an fsync, times
+  the syncs Firefox's OPFS makes per file opened: a profile on tmpfs
+  opens the demo in 1.5 s. See `docs/agent-2026-10-26/m3-harness.md` §3.)
 - (mission 2, stream chrome) In Firefox, `code-tabs.test.ts`'s two
   "keeps the caret out of hidden blocks" cases fail on the base too:
   ArrowUp from the paragraph after a group never gives the shown block's
@@ -443,3 +446,16 @@ Incidental findings, deferred (see AGENTS.md).
   as a rejection heard first and an acceptance made before it, heard
   after.
 
+
+## Harness (m3)
+
+- `src/demo/sharing.test.ts` fails in Firefox (2 of 3): its `palette`
+  helper presses Ctrl+Shift+P, which is Chromium's commands key (Firefox
+  is Ctrl+Alt+P, `reservingBrowser`); the `window.demo` case then meets
+  "share: not ready". Chromium passes.
+- The demo under a dark system scheme in Firefox (Playwright's emulated
+  `colorScheme: 'dark'`) renders light; Chromium renders dark. The page
+  outside the window stays light in Firefox even with ☾ chosen.
+- `src/typescript/markdown-editor/tmp/` was not gitignored (now is), and
+  the demo's snapshot included it (now excluded): screenshots there grew
+  `public/snapshot.bin` and Firefox's first restore.
