@@ -22,10 +22,12 @@
  * until the browser is back online). A stale preview is still shown while
  * it is fetched again. One request per URL is in flight at a time, four at
  * most in all, and each is given eight seconds (its signal aborts then).
- * The key is the URL without its `#fragment`.
+ * The key is the page (`previewKey`): `https://ogp.me/` and `https://ogp.me`
+ * are one entry, one fetch.
  */
 import { joinPath, type VfsInterface } from '@joinezco/storage'
 import type { LinkPreviewData } from './parse'
+import { previewKey } from './key'
 
 /** How long a preview is fresh. */
 export const PREVIEW_FRESH_MS = 7 * 24 * 60 * 60 * 1000
@@ -151,7 +153,9 @@ export class LinkPreviewCache {
         if (!this.stale(key)) return this.entries.get(key)?.preview ?? null
         const running = this.inFlight.get(key)
         if (running) return running
-        const result = this.slot(() => this.fetchOnce(key, fetch)).then((outcome) => {
+        const hash = url.indexOf('#')
+        const asWritten = hash < 0 ? url : url.slice(0, hash)
+        const result = this.slot(() => this.fetchOnce(asWritten, fetch)).then((outcome) => {
             this.inFlight.delete(key)
             if (outcome.ok) {
                 this.backoff.delete(key)
@@ -340,12 +344,9 @@ export function sanitize(value: unknown): LinkPreviewData | null {
     return title || description ? out : null
 }
 
-/** The cache's key for `url`: without its `#fragment`, which names a place
- *  in the page, not another page (and is never sent to the server). */
-export function previewKey(url: string): string {
-    const hash = url.indexOf('#')
-    return hash < 0 ? url : url.slice(0, hash)
-}
+/** The cache's key for `url` (`key.ts`: the fragment, a trailing slash,
+ *  the scheme, the host's case and a default port folded away). */
+export { previewKey } from './key'
 
 // ==============================================================================
 // One cache per place

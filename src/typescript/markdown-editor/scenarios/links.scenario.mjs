@@ -1,0 +1,442 @@
+// ==============================================================================
+// Links, previews and embeds, as the maintainer met them (m3 `links`)
+// ==============================================================================
+//
+// Item 3: a link preview when its target is edited in the link popover.
+// Item 4: removing a player a URL on its own line was turned into.
+// Item 6: the caret and an embed (the arrows land on it, Delete removes it).
+//
+// One side each: none of these is live. The host's page (`?ws`, the demo's
+// vault) is the reader's; the files are opened by the title bar's search as
+// a person opens them.
+
+import { markdownOf, openFile, pasteText, waitFor } from './lib.mjs'
+
+// ------------------------------------------------------------------------------
+// Reading what the reader sees
+// ------------------------------------------------------------------------------
+
+/** The note's own-line preview cards: which URL each is of. */
+const cardsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-own-line-card.ezco-mde-link-card')].map((c) => c.dataset.linkPreview))
+
+/** The link popover as shown: its input's value, whether a card stands
+ *  under it, the controls offered (by their labels). */
+const popoverOf = (page) =>
+    page.evaluate(() => {
+        const form = [...document.querySelectorAll('.ezco-mde-link-popover')].find((f) => f.getBoundingClientRect().height > 0)
+        if (!form) return null
+        const input = form.querySelector('.ezco-mde-link-popover-input')
+        const preview = form.querySelector('.ezco-mde-link-popover-preview')
+        return {
+            value: input?.value ?? null,
+            card: !!preview && !preview.hidden && !!preview.querySelector('.ezco-mde-link-card'),
+            controls: [...form.querySelectorAll('button')].filter((b) => !b.hidden && b.getBoundingClientRect().width > 0).map((b) => b.getAttribute('aria-label') || b.textContent?.trim() || ''),
+        }
+    })
+
+/** The player cards in the note (own-line and `![](…)`), loaded or not. */
+const playersOf = (page) =>
+    page.evaluate(() =>
+        [...document.querySelectorAll('.ezco-mde-body .ezco-mde-player')].map((p) => ({
+            provider: p.dataset.provider,
+            loaded: p.classList.contains('is-loaded'),
+            controls: [...p.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') || b.textContent || ''),
+        })),
+    )
+
+/** What holds the focus and the note's selection: the kind of selection,
+ *  the node selected (when a node is), the caret's block's text. */
+const caretOf = (page) =>
+    page.evaluate(() => {
+        const { selection } = window.editor.state
+        const active = document.activeElement
+        return {
+            kind: selection.constructor.name,
+            node: selection.node?.type.name ?? null,
+            from: selection.from,
+            block: selection.$from.parent.textContent.slice(0, 60),
+            focus: active === window.editor.view.dom ? 'note' : `${active?.tagName ?? ''}.${String(active?.className ?? '').split(' ')[0]}`,
+        }
+    })
+
+/** The paragraph a URL stands alone in, as a locator. */
+const ownLine = (page, href) => page.locator('.ezco-mde-body p').filter({ has: page.locator(`a[href="${href}"]`) }).first()
+
+/** Scroll `locator` into view and wait until it stands still (the note's
+ *  scroller may scroll smoothly: a point read mid-scroll is a miss). */
+async function settleScroll(page, locator) {
+    await locator.scrollIntoViewIfNeeded()
+    let last = null
+    for (let i = 0; i < 20; i++) {
+        const box = await locator.boundingBox()
+        if (last && box && Math.abs(box.y - last.y) < 0.5) return
+        last = box
+        await page.waitForTimeout(60)
+    }
+}
+
+/** Click into the middle of the link's text, as a person puts the caret in it. */
+async function clickIntoLink(page, href) {
+    const a = ownLine(page, href).locator(`a[href="${href}"]`).first()
+    await settleScroll(page, a)
+    const box = await a.boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+/** Click at the end of `locator`'s text (its last character's right edge). */
+async function clickEnd(page, locator) {
+    await settleScroll(page, locator)
+    const { x, y } = await locator.evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        let last = null
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.trim() && !node.parentElement.closest('[contenteditable="false"]')) last = node
+        const range = document.createRange()
+        range.setStart(last, Math.max(0, last.length - 1))
+        range.setEnd(last, last.length)
+        const rects = range.getClientRects()
+        const r = rects[rects.length - 1]
+        return { x: r.right - 1, y: r.top + r.height / 2 }
+    })
+    // A moment for the layout after the scroll (a click at once landed in
+    // the note's first heading in Chromium now and then).
+    await page.waitForTimeout(150)
+    const inside = () => locator.evaluate((el) => { const { node } = window.editor.view.domAtPos(window.editor.state.selection.from); return el.contains(node) })
+    await page.mouse.click(x, y)
+    await page.waitForTimeout(100)
+    // Now and then in Chromium the first click on embeds.md leaves the
+    // caret at the note's start (SESSION.md): a person clicks again, and so
+    // does this, saying so in the log.
+    if (!(await inside())) {
+        console.log(`    (the click at the end of "${(await locator.textContent()).slice(-30)}" left the caret at ${await page.evaluate(() => window.editor.state.selection.from)}: clicked again)`)
+        await page.mouse.click(x, y)
+        await page.waitForTimeout(100)
+    }
+}
+
+/** Paste `text` into the note as a person does: the clipboard, Ctrl+V; an
+ *  IME-style insertion when the engine gives the page no clipboard. Returns
+ *  which. */
+async function pasteIntoNote(page, text) {
+    const before = (await page.evaluate(() => window.editor.getText())).length
+    const written = await page.evaluate((t) => navigator.clipboard.writeText(t).then(() => true, () => false), text).catch(() => false)
+    if (written) {
+        await page.keyboard.press('Control+KeyV')
+        const arrived = await waitFor(page, async () => (await page.evaluate(() => window.editor.getText())).length > before, 2000, 'the paste').catch(() => false)
+        if (arrived) return 'paste'
+    }
+    await page.keyboard.insertText(text)
+    return 'insertText'
+}
+
+/** Open `name` by the title bar's search, as a person does, and wait for
+ *  its text (`marker`) and a moment for its first layout. */
+async function openNote(page, name, marker) {
+    await openFile(page, name)
+    await waitFor(page, () => page.evaluate((m) => window.editor.getText().includes(m), marker), 10_000, `${name} to open`)
+    await page.waitForTimeout(Number(process.env.OPEN_WAIT ?? 600))
+}
+
+/** Press `key` `times` times, logging where the caret is after each. */
+async function pressLogged(t, page, key, times = 1, shotName = null) {
+    const seen = []
+    for (let i = 0; i < times; i++) {
+        await page.keyboard.press(key)
+        await page.waitForTimeout(150)
+        const at = await caretOf(page)
+        seen.push(at)
+        t.log(`${key} ${i + 1}: ${JSON.stringify(at)}`)
+        if (shotName) await t.shot(page, `${shotName}-${i + 1}`)
+    }
+    return seen
+}
+
+/** The line of the note's Markdown holding `needle`. */
+const lineOf = async (page, needle) => (await markdownOf(page)).split('\n').find((l) => l.includes(needle)) ?? null
+
+/** Whether the note's Markdown has a line that is exactly `line`. */
+const hasLine = async (page, line) => (await markdownOf(page)).split('\n').includes(line)
+
+const YOUTUBE = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+const SOUNDCLOUD = 'https://soundcloud.com/mogotvibez/gangsta-1'
+
+// ------------------------------------------------------------------------------
+// The scenarios
+// ------------------------------------------------------------------------------
+
+export const scenarios = [
+    {
+        // Item 3, the maintainer's sequence: "Editing the target from
+        // https://ogp.me/ to https://ogp.me counted as a new link, while
+        // having an existing preview, and committing the change removed the
+        // existing preview (with no ability to add it back while editing —
+        // the pin does not show)."
+        name: 'preview-target-edited',
+        tags: ['links', 'item-3'],
+        async run(t) {
+            const host = await t.host()
+            t.step('test.md, its own-line https://ogp.me/ and its card')
+            await openNote(host, 'test.md', 'Link previews')
+            await t.within(host, async () => (await cardsOf(host)).includes('https://ogp.me/'), 20_000, 'the card under https://ogp.me/')
+            await ownLine(host, 'https://ogp.me/').scrollIntoViewIfNeeded()
+            await t.shot(host, 'card')
+
+            t.step('the caret into the link: the popover')
+            await clickIntoLink(host, 'https://ogp.me/')
+            await t.within(host, async () => (await popoverOf(host))?.value === 'https://ogp.me/', 3000, 'the popover with https://ogp.me/')
+            t.log(`popover: ${JSON.stringify(await popoverOf(host))}`)
+            await t.shot(host, 'popover')
+
+            t.step('the target edited to https://ogp.me')
+            await host.locator('.ezco-mde-link-popover-input').click()
+            await host.keyboard.press('End')
+            await host.keyboard.press('Backspace')
+            // The popover's preview follows the input after a 400 ms rest.
+            await host.waitForTimeout(900)
+            const editing = await popoverOf(host)
+            t.log(`popover while editing: ${JSON.stringify(editing)}`)
+            t.eq(editing?.value, 'https://ogp.me', 'the input says https://ogp.me')
+            // The same page: the note's card stands, no second one here.
+            t.expect(!editing?.card, 'no second card in the popover for the same page (the note shows it)')
+            t.eq(await cardsOf(host), ['https://ogp.me/'], 'the note’s card still there while editing')
+            await t.shot(host, 'editing')
+
+            t.step('Apply (Enter)')
+            await host.keyboard.press('Enter')
+            await host.waitForTimeout(800)
+            const md = await markdownOf(host)
+            const line = md.split('\n').find((l) => l.includes('ogp.me') && !l.includes('Open Graph'))
+            t.log(`the line: ${line}`)
+            t.eq(line, 'https://ogp.me', 'the note says https://ogp.me, a bare URL still')
+            t.eq(await cardsOf(host), ['https://ogp.me'], 'the card follows the link')
+            await t.shot(host, 'applied')
+
+        },
+    },
+    {
+        // Item 3, the other half: "no ability to add it back while editing
+        // — the pin does not show". The card hidden by its ×, the link's
+        // popover, its target edited: the way back stays offered.
+        name: 'preview-hidden-offered-back',
+        tags: ['links', 'item-3'],
+        async run(t) {
+            const host = await t.host()
+            t.step('test.md, its card')
+            await openNote(host, 'test.md', 'Link previews')
+            await t.within(host, async () => (await cardsOf(host)).includes('https://ogp.me/'), 20_000, 'the card under https://ogp.me/')
+            await ownLine(host, 'https://ogp.me/').scrollIntoViewIfNeeded()
+            t.step('the card hidden by its ×')
+            await host.locator('.ezco-mde-body .ezco-mde-link-card').first().hover()
+            await host.locator('.ezco-mde-body .ezco-mde-link-card .ezco-mde-link-card-hide').first().click()
+            await t.within(host, async () => (await cardsOf(host)).length === 0, 3000, 'the card hidden')
+            t.log(`line: ${(await markdownOf(host)).split('\n').find((l) => l.includes('ogp.me') && !l.includes('Open Graph'))}`)
+            await t.shot(host, 'hidden')
+
+            t.step('the popover on the plain link')
+            await clickIntoLink(host, 'https://ogp.me/')
+            await t.within(host, async () => !!(await popoverOf(host)), 3000, 'the popover on the hidden link')
+            await host.waitForTimeout(700)
+            t.log(`popover: ${JSON.stringify(await popoverOf(host))}`)
+            t.expect((await popoverOf(host))?.controls.some((c) => /show/i.test(c)), 'a "Show in note" control on the plain link')
+            await t.shot(host, 'popover')
+
+            t.step('its target edited: the control still there')
+            await host.locator('.ezco-mde-link-popover-input').click()
+            await host.keyboard.press('End')
+            await host.keyboard.press('Backspace')
+            await host.waitForTimeout(900)
+            const editing = await popoverOf(host)
+            t.log(`popover while editing: ${JSON.stringify(editing)}`)
+            t.expect(editing?.controls.some((c) => /show/i.test(c)), 'the "Show in note" control while the target is being edited')
+            await t.shot(host, 'editing')
+
+            t.step('"Show in note" pressed')
+            const show = host.locator('.ezco-mde-link-popover button[aria-label="Show in note"]').first()
+            if (await show.count()) {
+                await show.click()
+                await t.within(host, async () => (await cardsOf(host)).length === 1, 5000, 'the card back in the note')
+                const after = (await markdownOf(host)).split('\n').find((l) => l.includes('ogp.me') && !l.includes('Open Graph'))
+                t.eq(after, 'https://ogp.me', 'the edited target applied, the marker gone')
+            }
+            await t.shot(host, 'shown-again')
+        },
+    },
+    {
+        // Item 6: "Text selection/moving the cursor to a YouTube embed seemed
+        // to fail (cursor always moved beyond the embed itself in either
+        // direction, couldn't easily delete the embed)."
+        name: 'caret-and-embed',
+        tags: ['links', 'item-6'],
+        async run(t) {
+            const host = await t.host()
+            t.step('embeds.md')
+            await openNote(host, 'embeds.md', 'Players, loaded when pressed')
+            await t.within(host, async () => (await playersOf(host)).length >= 6, 15_000, 'the players drawn')
+            const above = host.locator('.ezco-mde-body p').filter({ hasText: 'Nothing is asked of the provider' }).first()
+
+            t.step('↓ from the paragraph above the YouTube line')
+            await clickEnd(host, above)
+            await host.waitForTimeout(150)
+            t.log(`start: ${JSON.stringify(await caretOf(host))}`)
+            const down = await pressLogged(t, host, 'ArrowDown', 2, 'down')
+            t.expect(down[0].block === YOUTUBE, '↓ 1 on the URL’s line')
+            t.expect(/player-card|own-line/.test(down[1].focus) || down[1].kind === 'NodeSelection', '↓ 2 on the player (selected)')
+
+            t.step('Backspace with the player selected')
+            await host.keyboard.press('Backspace')
+            await host.waitForTimeout(300)
+            t.log(`after Backspace: ${JSON.stringify(await caretOf(host))}, line: ${await lineOf(host, 'aqz-KE-bpKQ')}`)
+            t.expect(!(await hasLine(host, YOUTUBE)), 'the YouTube line removed with its player')
+            await t.shot(host, 'backspace')
+            // Back as it was, by the note's undo.
+            await host.keyboard.press('Control+KeyZ')
+            await host.waitForTimeout(300)
+            t.log(`after undo: ${await lineOf(host, 'aqz-KE-bpKQ')}`)
+
+            t.step('↑ from the Vimeo line below')
+            const vimeo = ownLine(host, 'https://vimeo.com/76979871')
+            const box = await vimeo.locator('a').first().boundingBox()
+            await host.mouse.click(box.x + 2, box.y + box.height / 2)
+            await host.keyboard.press('Home')
+            await host.waitForTimeout(150)
+            t.log(`start: ${JSON.stringify(await caretOf(host))}`)
+            const up = await pressLogged(t, host, 'ArrowUp', 3, 'up')
+            t.expect(/player-card|own-line/.test(up[0].focus) || up[0].kind === 'NodeSelection', '↑ 1 on the YouTube player')
+
+            t.step('Backspace at the start of the line under the player')
+            await settleScroll(host, vimeo)
+            const box2 = await vimeo.locator('a').first().boundingBox()
+            await host.mouse.click(box2.x + 2, box2.y + box2.height / 2)
+            await host.keyboard.press('Home')
+            await host.waitForTimeout(150)
+            t.log(`before: ${JSON.stringify(await caretOf(host))}`)
+            await host.keyboard.press('Backspace')
+            await host.waitForTimeout(300)
+            const after = await caretOf(host)
+            t.log(`after: ${JSON.stringify(after)}, YouTube line: ${await lineOf(host, 'aqz-KE-bpKQ')}`)
+            t.expect((await hasLine(host, YOUTUBE)) && (await hasLine(host, 'https://vimeo.com/76979871')), 'the two URL lines not joined')
+            await t.shot(host, 'backspace-below')
+            if (!(await hasLine(host, YOUTUBE))) {
+                await host.keyboard.press('Control+KeyZ')
+                await host.waitForTimeout(300)
+            }
+            await host.keyboard.press('Escape')
+
+            t.step('→ from the end of the YouTube URL, ← back')
+            await clickEnd(host, ownLine(host, YOUTUBE))
+            await host.keyboard.press('End')
+            await host.waitForTimeout(150)
+            t.log(`start: ${JSON.stringify(await caretOf(host))}`)
+            const right = await pressLogged(t, host, 'ArrowRight', 2, 'right')
+            t.expect(/player-card|own-line/.test(right[0].focus) || right[0].kind === 'NodeSelection', '→ at the URL’s end lands on the player')
+            const left = await pressLogged(t, host, 'ArrowLeft', 2, 'left')
+            t.expect(/player-card|own-line/.test(left[0].focus) || left[0].kind === 'NodeSelection', '← from the line below lands on the player')
+
+            t.step('the explicit form, ![…](youtube): ↓ onto it, Delete')
+            const explicitAbove = host.locator('.ezco-mde-body p').filter({ hasText: 'The explicit form is the image syntax' }).first()
+            await clickEnd(host, explicitAbove)
+            const down2 = await pressLogged(t, host, 'ArrowDown', 1, 'explicit-down')
+            t.expect(down2[0].node === 'image' || /player-card/.test(down2[0].focus), '↓ 1 selects the explicit embed')
+            await host.keyboard.press('Delete')
+            await host.waitForTimeout(300)
+            t.log(`after Delete: ${JSON.stringify(await caretOf(host))}, line: ${await lineOf(host, 'Big Buck Bunny, the trailer')}`)
+            t.expect((await lineOf(host, 'Big Buck Bunny, the trailer')) === null, 'Delete removed the explicit embed')
+            await t.shot(host, 'explicit-delete')
+        },
+    },
+    {
+        // Item 4: "For a link which is automatically converted to an embed
+        // (like https://soundcloud.com/mogotvibez/gangsta-1), there's
+        // currently no way to remove the inserted player, like there is
+        // for link previews (which there should be)."
+        name: 'embed-removed',
+        tags: ['links', 'item-4'],
+        async run(t) {
+            const host = await t.host()
+            t.step('embeds.md, a new line at its end')
+            await openNote(host, 'embeds.md', 'Players, loaded when pressed')
+            await t.within(host, async () => (await playersOf(host)).length >= 6, 15_000, 'the players drawn')
+            const last = host.locator('.ezco-mde-body p').filter({ hasText: 'stays a link' }).last()
+            await clickEnd(host, last)
+            t.log(`clicked: ${JSON.stringify(await caretOf(host))}`)
+            await host.keyboard.press('Enter')
+            t.step('the SoundCloud URL pasted on its own line')
+            const how = await pasteIntoNote(host, SOUNDCLOUD)
+            t.log(`the URL went in by ${how}`)
+            await t.within(host, async () => (await playersOf(host)).some((p) => p.provider === 'SoundCloud' && p.controls.length >= 0) && !!(await lineOf(host, 'gangsta-1')), 5000, 'its player card')
+            const card = host.locator('.ezco-mde-body .ezco-mde-player').last()
+            await card.scrollIntoViewIfNeeded()
+            await card.hover()
+            await host.waitForTimeout(300)
+            const players = await playersOf(host)
+            t.log(`players: ${JSON.stringify(players.slice(-1))}`)
+            t.expect(players.at(-1)?.controls.some((c) => /remove|hide/i.test(c)), 'an × on the player’s card to remove it')
+            await t.shot(host, 'card-hovered')
+
+            t.step('the × pressed: the player goes, the link stays')
+            await card.locator('.ezco-mde-player-remove').click()
+            await t.within(host, async () => !(await playersOf(host)).some((p) => p.provider === 'SoundCloud' && false) && (await lineOf(host, 'gangsta-1')) === `[${SOUNDCLOUD}]{.nopreview}`, 3000, 'the line written [url]{.nopreview}')
+            t.log(`line: ${await lineOf(host, 'gangsta-1')}`)
+            t.expect(!(await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player`).count()), 'no player under the URL')
+            t.expect(await host.locator(`.ezco-mde-body a[href="${SOUNDCLOUD}"]`).count() === 1, 'the link still there')
+            await t.shot(host, 'removed')
+
+            t.step('another note and back: the player stays away')
+            // (Autosave writes the note. A reload is not used: the
+            // runner's init script clears the demo's seed stamp on every
+            // load, so the seeds would be written over the note.)
+            await host.waitForTimeout(1500)
+            await openNote(host, 'test.md', 'Link previews')
+            await openNote(host, 'embeds.md', 'Players, loaded when pressed')
+            t.eq(await lineOf(host, 'gangsta-1'), `[${SOUNDCLOUD}]{.nopreview}`, 'the marker read back from the file')
+            t.expect(!(await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player`).count()), 'no player after opening the note again')
+            await ownLine(host, SOUNDCLOUD).scrollIntoViewIfNeeded()
+            await t.shot(host, 'reopened')
+
+            t.step('the popover on its link: "Show player"')
+            await clickIntoLink(host, SOUNDCLOUD)
+            await t.within(host, async () => !!(await popoverOf(host)), 3000, 'the popover')
+            await t.within(host, async () => (await popoverOf(host))?.controls.includes('Show the SoundCloud player in the note again'), 3000, 'a "Show player" control')
+            t.log(`popover: ${JSON.stringify(await popoverOf(host))}`)
+            await t.shot(host, 'popover')
+            const back = host.locator('.ezco-mde-link-popover-action').first()
+            if (await back.count()) {
+                await back.click()
+                await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === SOUNDCLOUD, 3000, 'the line a bare URL again')
+                await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player`).count()) === 1, 3000, 'the player back')
+                await t.shot(host, 'shown')
+            }
+
+            t.step('pressed: the player loads under a bar with Stop and Remove')
+            const playerCard = host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player-card`)
+            await playerCard.click()
+            await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player.is-loaded`).count()) === 1, 3000, 'the player loaded')
+            const bar = await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player-bar`).evaluate((b) => {
+                const frame = b.parentElement.querySelector('iframe').getBoundingClientRect()
+                return { controls: [...b.querySelectorAll('button')].map((x) => x.textContent), barBottom: b.getBoundingClientRect().bottom, frameTop: frame.top }
+            }).catch(() => null)
+            t.log(`bar: ${JSON.stringify(bar)}`)
+            t.eq(bar?.controls, ['Stop', 'Remove'], 'the bar’s controls')
+            t.expect(bar && bar.barBottom <= bar.frameTop + 0.5, 'no control of ours over the provider’s frame')
+            await host.waitForTimeout(1500)
+            await t.shot(host, 'loaded')
+            await host.locator('.ezco-mde-player-remove-text').first().click()
+            await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === `[${SOUNDCLOUD}]{.nopreview}`, 3000, 'Remove on the loaded player marks the line plain too')
+            await t.shot(host, 'removed-loaded')
+            // Put back for the keyboard step, by the undo.
+            await host.keyboard.press('Control+KeyZ')
+            await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === SOUNDCLOUD, 3000, 'the undo brings the player back')
+
+            t.step('the keyboard: ↓ onto the card, Delete removes the embed')
+            await clickIntoLink(host, SOUNDCLOUD)
+            await host.keyboard.press('Escape')
+            await pressLogged(t, host, 'ArrowDown', 1)
+            const at = await caretOf(host)
+            t.expect(/player-card/.test(at.focus), 'the card selected')
+            await t.shot(host, 'card-selected')
+            await host.keyboard.press('Delete')
+            await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === null, 3000, 'the URL line gone with its player')
+            t.log(`after Delete: ${JSON.stringify(await caretOf(host))}`)
+            await t.shot(host, 'deleted')
+        },
+    },
+]

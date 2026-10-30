@@ -3,6 +3,8 @@ import { InputRule } from "@tiptap/core";
 import type { Mark, Node as PMNode } from "@tiptap/pm/model";
 import type { MarkdownMarkSpec } from "tiptap-markdown";
 import { setupOnce } from "./markdown-it";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { Mapping } from "@tiptap/pm/transform";
 
 /**
  * How a link was written, so it is written back the same way:
@@ -126,6 +128,100 @@ function bareInSpan(mark: Mark, parent: PMNode, index: number): boolean {
     return !shares(index > 0 ? parent.child(index - 1) : null) && !shares(index + 1 < parent.childCount ? parent.child(index + 1) : null);
 }
 
+
+// ==============================================================================
+// A URL's text edited in the note: its target follows
+// ==============================================================================
+//
+// A link whose text is its URL (a bare URL, `<url>`, one pasted or typed) is
+// that URL: editing the text (Backspace at the end of `https://ogp.me/`)
+// edits the target with it, as the link popover's Apply edits the text with
+// the target (`retargetLink`). Otherwise the line read `https://ogp.me` but
+// was written `[https://ogp.me](https://ogp.me/)`, and its card kept the old
+// target (m3-links, acceptance). A link written `[text](href)` keeps its
+// target whatever its text says; so does one whose text was not its target
+// before the edit, or is no longer a URL after it (`[https://x.co]` edited
+// to `see` stays a link to the URL, written `[see](https://x.co)`).
+
+const retargetKey = new PluginKey("ezcoLinkTextRetarget");
+
+/** The run of text marked with `mark` around `pos` in its textblock: its
+ *  range and its text. */
+function runAround(state: EditorState, pos: number, mark: Mark): { from: number; to: number; text: string } | null {
+    const $pos = state.doc.resolve(pos);
+    const parent = $pos.parent;
+    if (!parent.isTextblock) return null;
+    const start = $pos.start();
+    type Run = { from: number; to: number; text: string };
+    let run = null as Run | null;
+    let found = null as Run | null;
+    parent.forEach((child, offset) => {
+        const at = start + offset;
+        if (found) return;
+        if (child.isText && mark.isInSet(child.marks)) {
+            run ??= { from: at, to: at, text: "" };
+            run.to = at + child.nodeSize;
+            run.text += child.text;
+            return;
+        }
+        if (run && run.from <= pos && pos <= run.to) found = run;
+        run = null;
+    });
+    const last = run;
+    if (!found && last && last.from <= pos && pos <= last.to) found = last;
+    return found;
+}
+
+/** What a link's text says its target is, when it is a URL: the text, or
+ *  `http://` before a `www.` one (linkify's completion). */
+function urlOf(text: string): string | null {
+    if (/^[a-z][a-z0-9+.-]*:\S+$/i.test(text)) return text;
+    if (/^www\.\S+$/i.test(text)) return `http://${text}`;
+    return null;
+}
+
+function retargetEditedUrls(transactions: readonly Transaction[], oldState: EditorState, newState: EditorState): Transaction | null {
+    if (!transactions.some((tr) => tr.docChanged) || transactions.some((tr) => tr.getMeta(retargetKey))) return null;
+    const linkType = newState.schema.marks.link;
+    if (!linkType) return null;
+    const mapping = new Mapping();
+    for (const tr of transactions) mapping.appendMapping(tr.mapping);
+    // What changed, in the new document.
+    const ranges: [number, number][] = [];
+    mapping.maps.forEach((map, i) => {
+        map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+            const rest = mapping.slice(i + 1);
+            ranges.push([rest.map(newStart, -1), rest.map(newEnd, 1)]);
+        });
+    });
+    const back = mapping.invert();
+    const tr = newState.tr;
+    const done = new Set<number>();
+    for (const [from, to] of ranges) {
+        newState.doc.nodesBetween(Math.max(0, from - 1), Math.min(newState.doc.content.size, to + 1), (node, pos) => {
+            if (!node.isText) return true;
+            const mark = linkType.isInSet(node.marks);
+            if (!mark || mark.attrs.form === "inline" || mark.attrs.title) return false;
+            const run = runAround(newState, pos, mark);
+            if (!run || done.has(run.from)) return false;
+            done.add(run.from);
+            const href = String(mark.attrs.href ?? "");
+            const target = urlOf(run.text);
+            if (!target || target === href) return false;
+            // Its text was its target before this edit.
+            const oldPos = back.map(run.from, 1);
+            const oldNode = oldState.doc.nodeAt(oldPos);
+            const oldMark = oldNode ? linkType.isInSet(oldNode.marks) : undefined;
+            const oldRun = oldMark && String(oldMark.attrs.href) === href ? runAround(oldState, oldPos, oldMark) : null;
+            if (!oldRun || urlOf(oldRun.text) !== href) return false;
+            tr.removeMark(run.from, run.to, linkType);
+            tr.addMark(run.from, run.to, linkType.create({ ...mark.attrs, href: target }));
+            return false;
+        });
+    }
+    return tr.docChanged ? tr.setMeta(retargetKey, true) : null;
+}
+
 export const ExtendedLink = Link.extend({
     // Not inclusive: a link ends where its text ends. Tiptap makes the mark
     // inclusive whenever `autolink` is on, so that what is typed right after
@@ -192,6 +288,13 @@ export const ExtendedLink = Link.extend({
             // Open button, or Mod-Enter) — see extensions/link-menu.ts.
             openOnClick: false,
         };
+    },
+
+    addProseMirrorPlugins() {
+        return [
+            ...(this.parent?.() ?? []),
+            new Plugin({ key: retargetKey, appendTransaction: retargetEditedUrls }),
+        ];
     },
 
     addInputRules() {

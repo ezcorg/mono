@@ -379,10 +379,28 @@ demo. So, for any change that shows:
 - ProseMirror puts an `img.ProseMirror-separator` after a widget or an
   inline atom at a textblock's end: `querySelector('img')` finds it.
   Scope image queries (`.ezco-mde-image img`).
-- The demo and the tests serve COEP `credentialless`: a cross-origin
-  iframe without the `credentialless` attribute is blocked
-  (`ERR_BLOCKED_BY_RESPONSE`). Chromium also shows no PDF in a sandboxed
-  frame, and YouTube's player refuses an embed sent no referrer.
+- The tests serve COEP `credentialless` (vitest.config.ts); the demo no
+  longer does (nothing in it needs isolation, and Firefox, which has no
+  `<iframe credentialless>`, blocked every player: NS_ERROR_DOM_COEP_FAILED).
+  Under COEP a cross-origin iframe without the `credentialless` attribute
+  is blocked (`ERR_BLOCKED_BY_RESPONSE`), and in Firefox one with it too:
+  `playerBlockedHere()` turns such a player into a card that opens a tab.
+  Chromium also shows no PDF in a sandboxed frame, and YouTube's player
+  refuses an embed sent no referrer.
+- An embed's keys (rich-embeds.ts, "An embed as a block"): Backspace and
+  Delete are asked by `RichEmbedKeys` (priority 120, added by
+  `RichEmbeds.addExtensions`) ahead of the core keymap, whose Backspace
+  joined the block under a player into its URL's line; the arrows stay in
+  the seam's own plugin (priority 100, after the menus that take them).
+  An own-line card is "selected" by holding the focus (a widget has no
+  position); `![](url)` alone in its paragraph by a `NodeSelection`.
+  Two arrows sent in one `userEvent.keyboard` call race the native
+  move's `selectionchange`: tests press them one call at a time.
+- A link whose text is its target is retargeted with its text
+  (`retargetLink` in link-menu.ts), so an edited own-line URL stays one;
+  `ownLineUrl` takes a link whose text and target are the same page
+  (`samePage`, `link-preview/key.ts`). `previewKey` folds a page's
+  spellings; the cache fetches the URL as written (less its fragment).
 - This machine's proxy re-signs TLS: `shot.mjs --ignore-https-errors` to
   load a provider's player in a shot. Resource timing keeps 250 entries
   by default and a suite loads more modules than that: a test counting

@@ -4,6 +4,10 @@ import type { EditorView } from '@tiptap/pm/view'
 import { caretRect, popover, type Popover } from '../ui/popover'
 import { LinkPopover, type LinkPopoverPreview } from '../ui/link-popover'
 import type { WikilinkStorage } from './wikilink'
+import { TextSelection } from '@tiptap/pm/state'
+import { markedPlain, markPlain, ownLineUrl, providersOf } from './rich-embeds'
+import { matchProvider } from './embed-providers'
+import { samePage } from '../link-preview/key'
 
 /**
  * Inline link affordances:
@@ -60,6 +64,40 @@ function openHref(href: string): void {
     // afterwards instead, to keep the reverse-tabnabbing protection.
     const win = window.open(href, '_blank')
     if (win) win.opener = null
+}
+
+/**
+ * Point the link at `range` to `href`. A link whose text is its target (a
+ * bare URL, `<url>`, `[url](url)`, or the text naming the same page) is
+ * that URL: its text follows the target, so the line stays a URL on its
+ * own line and keeps its card, player or preview, and the Markdown stays
+ * the form it was (`https://ogp.me/` edited is `https://ogp.me`, not
+ * `[https://ogp.me/](https://ogp.me)`). Other links keep their text. The
+ * link's other attributes (its `form`) and the text's other marks (a
+ * `{.nopreview}` span) stay. Returns the link's new range, selected.
+ */
+export function retargetLink(editor: Editor, range: { from: number; to: number }, href: string): { from: number; to: number } {
+    const { state } = editor
+    const linkType = state.schema.marks.link
+    const first = state.doc.nodeAt(range.from)
+    const old = first ? linkType.isInSet(first.marks) : undefined
+    const oldHref = String(old?.attrs.href ?? '')
+    const text = state.doc.textBetween(range.from, range.to)
+    const mark = linkType.create({ ...(old?.attrs ?? {}), href })
+    const tr = state.tr
+    let to = range.to
+    if (first?.isText && oldHref && (text === oldHref || samePage(text, oldHref))) {
+        const marks = mark.addToSet(first.marks.filter((m) => m.type !== linkType))
+        tr.replaceWith(range.from, range.to, state.schema.text(href, marks))
+        to = range.from + href.length
+    } else {
+        tr.removeMark(range.from, range.to, linkType)
+        tr.addMark(range.from, range.to, mark)
+    }
+    tr.setSelection(TextSelection.create(tr.doc, range.from, to))
+    editor.view.dispatch(tr)
+    editor.view.focus()
+    return { from: range.from, to }
 }
 
 class LinkPopoverView {
@@ -186,7 +224,40 @@ class LinkPopoverView {
             this.dismissed = true
             this.hide()
         }
-        return previews?.popoverPreview?.(range ? { ...range, href } : null, done) ?? null
+        return this.playerBack(range, href, done) ?? previews?.popoverPreview?.(range ? { ...range, href } : null, done) ?? null
+    }
+
+    /**
+     * A URL on its own line whose player the reader removed (its × marked
+     * it `{.nopreview}`): "Show player" under the input takes the marker
+     * away, with the target as the input says it (applied first when it
+     * was edited), while that target is a provider's. Not a link preview's
+     * business (it may not even be there): the player is the embeds'.
+     */
+    private playerBack(range: { from: number; to: number } | null, linkHref: string, done: () => void): LinkPopoverPreview | null {
+        if (!range) return null
+        const paragraph = this.view.state.doc.resolve(range.from).parent
+        if (!ownLineUrl(paragraph) || !markedPlain(paragraph)) return null
+        const providers = providersOf(this.editor)
+        if (!providers.length || !matchProvider(providers, linkHref)) return null
+        const editor = this.editor
+        return async (href) => {
+            const found = matchProvider(providers, href)
+            if (!found) return null
+            return {
+                action: {
+                    label: 'Show player',
+                    title: `Show the ${found.provider.name} player in the note again`,
+                    run: (target: string) => {
+                        done()
+                        const at = target && target !== linkHref ? retargetLink(editor, range, target) : range
+                        const $end = editor.state.doc.resolve(at.to)
+                        markPlain(editor.view, $end.end(), false)
+                        editor.view.focus()
+                    },
+                },
+            }
+        }
     }
 
     private selectionInCode(): boolean {
@@ -274,9 +345,10 @@ class LinkPopoverView {
 
     private save(href: string) {
         this.editing = false
-        const chain = this.editor.chain().focus().extendMarkRange('link')
-        if (href === '') chain.unsetLink().run()
-        else chain.setLink({ href }).run()
+        const range = this.linkRangeAtSelection()
+        if (href === '') this.editor.chain().focus().extendMarkRange('link').unsetLink().run()
+        else if (range && this.currentHref()) retargetLink(this.editor, range, href)
+        else this.editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
         this.hide()
     }
 

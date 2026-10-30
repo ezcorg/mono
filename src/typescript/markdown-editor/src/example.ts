@@ -133,7 +133,7 @@ A PDF, \`![[paper.pdf]]\`:
 
 ## Players, loaded when pressed
 
-Each URL on a line of its own. Nothing is asked of the provider until its card is pressed (Enter, Space or a click; Escape or × puts the card back).
+Each URL on a line of its own. Nothing is asked of the provider until its card is pressed (Enter, Space or a click; Escape or Stop puts the card back). The × on a card removes the player and keeps the link (the line is written \`[url]{.nopreview}\`; the link's popover offers *Show player*); the arrows select a card, and Backspace or Delete removes it with its line.
 
 https://www.youtube.com/watch?v=aqz-KE-bpKQ
 

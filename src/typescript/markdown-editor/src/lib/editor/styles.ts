@@ -2694,7 +2694,9 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         background: 'var(--ezco-mde-code-bg)',
     },
-    '.ProseMirror-selectednode.ezco-mde-image > img, .ProseMirror-selectednode.ezco-mde-embed': {
+    // An embed selected as a node (`![](provider-url)`, a video, a track,
+    // a PDF): the accent outline a focused own-line card shows too.
+    '.ProseMirror-selectednode.ezco-mde-image > img, .ProseMirror-selectednode.ezco-mde-embed, .ProseMirror-selectednode.ezco-mde-image > .ezco-mde-player > .ezco-mde-player-card, .ProseMirror-selectednode.ezco-mde-image > .ezco-mde-player.is-loaded, .ProseMirror-selectednode.ezco-mde-image > .ezco-mde-media, .ProseMirror-selectednode.ezco-mde-image > .ezco-mde-embed-card': {
         outline: '2px solid var(--ezco-mde-accent)',
         'outline-offset': '2px',
     },
@@ -2841,37 +2843,87 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '6px',
         background: 'color-mix(in srgb, var(--ezco-mde-bg) 85%, transparent)',
     },
-    // Pressed: the player's frame, the player's shape, a × in its corner.
+    // The × on an own-line player's card (removes the player, the link
+    // stays): the preview card's ×, at the card's corner, shown on hover or
+    // focus.
+    '.ezco-mde-player-remove': {
+        position: 'absolute',
+        top: '6px',
+        right: '6px',
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '22px',
+        height: '22px',
+        padding: 0,
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+        opacity: 0,
+    },
+    '.ezco-mde-player:hover .ezco-mde-player-remove, .ezco-mde-player:focus-within .ezco-mde-player-remove': {
+        opacity: 1,
+    },
+    '.ezco-mde-player-remove:hover, .ezco-mde-player-remove:focus-visible': {
+        color: 'var(--ezco-mde-context-menu-color)',
+        background: 'var(--ezco-mde-context-menu-bg-hover)',
+        outline: 'none',
+    },
+    '.ezco-mde-player-remove svg': {
+        width: '12px',
+        height: '12px',
+    },
+    // Pressed: a bar (the provider, Stop, Remove) over the player's frame,
+    // as a code block's window has one, so no control of ours covers the
+    // provider's own (they sit in the frame's corners).
     '.ezco-mde-player.is-loaded': {
         overflow: 'hidden',
         'border-radius': '8px',
         border: '1px solid var(--ezco-mde-divider)',
         background: 'var(--ezco-mde-code-bg)',
     },
+    '.ezco-mde-player-bar': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        padding: '3px 4px 3px 10px',
+        'border-bottom': '1px solid var(--ezco-mde-divider)',
+        background: 'var(--ezco-mde-bg)',
+        'font-size': '12px',
+        'line-height': '20px',
+    },
+    '.ezco-mde-player-bar-title': {
+        display: 'flex',
+        gap: '6px',
+        flex: '1 1 auto',
+        'min-width': 0,
+        overflow: 'hidden',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-player-bar-title .ezco-mde-player-label': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-player-close, .ezco-mde-player-remove-text': {
+        flex: 'none',
+        padding: '0 8px',
+        border: '1px solid transparent',
+        'border-radius': '6px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        font: '12px/20px var(--ezco-mde-chrome-font)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-player-close:hover, .ezco-mde-player-close:focus-visible, .ezco-mde-player-remove-text:hover, .ezco-mde-player-remove-text:focus-visible': {
+        color: 'var(--ezco-mde-context-menu-color)',
+        background: 'var(--ezco-mde-context-menu-bg-hover)',
+        outline: 'none',
+    },
     '.ezco-mde-player-frame': {
         display: 'block',
         width: '100%',
-        height: '100%',
         border: 0,
-    },
-    '.ezco-mde-player-close': {
-        position: 'absolute',
-        top: '6px',
-        right: '6px',
-        width: '24px',
-        height: '24px',
-        padding: 0,
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        'border-radius': '50%',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        color: 'var(--ezco-mde-context-menu-color)',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
-        font: '16px/1 var(--ezco-mde-chrome-font)',
-        cursor: 'pointer',
-        opacity: 0.85,
-    },
-    '.ezco-mde-player-close:hover, .ezco-mde-player-close:focus-visible': {
-        opacity: 1,
     },
     '.ezco-mde-media': {
         display: 'block',

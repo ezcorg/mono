@@ -43,8 +43,9 @@ import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { VfsInterface } from '@joinezco/storage'
 import { settingsOf } from '../settings'
-import { followHref } from '../extensions/link-menu'
-import { addOwnLineCase, configuredProviders, leaveCard, markedPlain, NO_PREVIEW_CLASS, ownLineCard, ownLines, ownLineUrl, playerCase, redrawOwnLines, type OwnLineCase } from '../extensions/rich-embeds'
+import { followHref, retargetLink } from '../extensions/link-menu'
+import { samePage } from './key'
+import { addOwnLineCase, configuredProviders, leaveCard, linkRangeBefore, markedPlain, NO_PREVIEW_CLASS, ownLineCard, ownLines, ownLineUrl, playerCase, redrawOwnLines, setPlain, type OwnLineCase } from '../extensions/rich-embeds'
 import { popover, type Popover } from '../ui/popover'
 import type { LinkPopoverPreview } from '../ui/link-popover'
 import { matchProvider } from '../extensions/embed-providers'
@@ -336,30 +337,6 @@ function hostOf(href: string): string {
 }
 
 // ==============================================================================
-// Marking a link plain, and taking the mark away
-// ==============================================================================
-
-/** The span marks over `from…to` with `nopreview` added or taken away; a
- *  span left with nothing to say goes. Returns whether anything changed. */
-function setPlain(editor: Editor, from: number, to: number, plain: boolean): boolean {
-    const { state } = editor
-    const type = state.schema.marks.span
-    if (!type || from >= to) return false
-    const tr = state.tr
-    const existing = spanOf(state.doc.resolve(from + 1).marks()) ?? spanOf(state.doc.nodeAt(from)?.marks ?? [])
-    const classes = String(existing?.attrs.classes ?? '').split(/\s+/).filter(Boolean)
-    const next = plain ? [...new Set([...classes, NO_PREVIEW_CLASS])] : classes.filter((c) => c !== NO_PREVIEW_CLASS)
-    if (next.join(' ') === classes.join(' ')) return false
-    const id = existing?.attrs.id ?? null
-    const attributes = (existing?.attrs.attributes ?? {}) as Record<string, string>
-    tr.removeMark(from, to, type)
-    // `raw: null`: the attribute list is written anew from what it says.
-    if (id || next.length || Object.keys(attributes).length) tr.addMark(from, to, type.create({ id, classes: next.join(' '), attributes, raw: null }))
-    editor.view.dispatch(tr)
-    return true
-}
-
-// ==============================================================================
 // The extension
 // ==============================================================================
 
@@ -368,22 +345,6 @@ const key = new PluginKey('linkPreviews')
 /** How long after a change the note's own-line URLs are fetched (a URL
  *  being typed or pasted settles first). */
 const FETCH_DELAY_MS = 250
-
-/** The link's text in the paragraph whose content ends at `end`: from its
- *  first linked character to its last (the spaces the rule allows at
- *  either end left out). */
-function linkRangeBefore(doc: PMNode, end: number): { from: number; to: number } | null {
-    const $end = doc.resolve(end)
-    const start = $end.start()
-    let from = -1
-    let to = -1
-    $end.parent.forEach((child, offset) => {
-        if (!child.isText || !child.marks.some((m) => m.type.name === 'link')) return
-        if (from < 0) from = start + offset
-        to = start + offset + child.nodeSize
-    })
-    return from < 0 ? null : { from, to }
-}
 
 /**
  * The seam's case for a link preview (`OwnLineCase`, after the player's):
@@ -406,7 +367,7 @@ function previewCase(cache: LinkPreviewCache): OwnLineCase {
                         const end = getPos()
                         const range = end === undefined ? null : linkRangeBefore(view.state.doc, end)
                         if (!range) return
-                        setPlain(editor, range.from, range.to, true)
+                        setPlain(view, range.from, range.to, true)
                         view.focus()
                     },
                     onEscape: () => leaveCard(view, getPos(), 'up'),
@@ -550,23 +511,30 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
                 if (matchProvider(configuredProviders(editor), href)) return null
                 // The link as the note has it: an own-line URL, its paragraph.
                 const paragraph = () => (link && link.to <= editor.state.doc.content.size ? editor.state.doc.resolve(link.from).parent : null)
-                const same = !!link && link.href === href && !!paragraph()
-                const own = same ? ownLineLink(paragraph()!) : null
+                // The input names the link's own page (`https://ogp.me` for
+                // `https://ogp.me/`: `samePage`): the same link, the same card.
+                const same = !!link && samePage(link.href, href) && !!paragraph()
+                // Whether the link being edited is a URL on its own line
+                // (whatever the input says now: it is that link's popover).
+                const own = link && paragraph() ? ownLineLink(paragraph()!) : null
                 // A card the note shows already (or will, once this fetch
                 // lands) needs no second one here.
-                const shownInNote = () => !!own && !own.nopreview && !!paragraph() && !!ownLineCard(editor, href, paragraph()!)
+                const shownInNote = () => same && !!own && !own.nopreview && !!paragraph() && !!ownLineCard(editor, own.href, paragraph()!)
                 if (shownInNote()) return null
                 // Whether the writer marked this link plain (`{.nopreview}`,
                 // on an own-line URL or a link in prose). A URL typed into
                 // the input instead is the reader's own ask.
                 const marked = same && (own ? own.nopreview : linkMarked(editor.state.doc, link!.from, link!.to))
                 // An own-line URL marked plain: the pin takes the marker
-                // away, and the card is the note's again.
+                // away, and the card is the note's again, with the target
+                // the input says (applied first when it was edited): the
+                // way back stays offered while the target is being edited.
                 const pin =
                     own?.nopreview && link
-                        ? () => {
+                        ? (target: string) => {
                               done()
-                              setPlain(editor, link.from, link.to, false)
+                              const range = target && target !== link.href && isWebUrl(target) ? retargetLink(editor, link, target) : link
+                              setPlain(editor.view, range.from, range.to, false)
                               editor.view.focus()
                           }
                         : undefined

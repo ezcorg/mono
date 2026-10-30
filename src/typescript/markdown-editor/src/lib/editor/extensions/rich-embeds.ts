@@ -27,6 +27,9 @@ import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { settingsOf } from '../settings'
 import { DEFAULT_EMBED_PROVIDERS, DEFAULT_SANDBOX, aspectOf, matchProvider, opensInTab, type EmbedContext, type EmbedMatch, type EmbedProvider } from './embed-providers'
 import type { MediaKind } from './assets'
+import { button, glyph, labelled, pressable } from '../ui/dom'
+import { CLOSE_ICON } from '../ui/icons'
+import { samePage } from '../link-preview/key'
 
 export interface RichEmbedsOptions {
     /** The providers whose URLs show as players (`DEFAULT_EMBED_PROVIDERS`
@@ -74,7 +77,8 @@ export function mediaShown(editor: Editor): boolean {
  * The URL a paragraph is, when it holds nothing else: its text, spaces
  * at either end aside, is one `http(s)` URL, and either the whole of it is
  * one link to that URL (a bare URL autolinked by the parser, `<url>`,
- * `[url](url)`, a pasted URL) or none of it is a link at all. A link whose
+ * `[url](url)`, a pasted URL; the text and the target the same page,
+ * `samePage`) or none of it is a link at all. A link whose
  * text is not its URL (`[the talk](https://youtu.be/…)`), a URL with text
  * around it, two URLs, a hard break: null, and the paragraph is what it
  * is.
@@ -97,7 +101,10 @@ export function ownLineUrl(paragraph: PMNode): string | null {
     })
     if (!whole) return null
     if (href === null || href === undefined) return url
-    return href === url ? url : null
+    // The link's text names the page its target does, spelled alike or
+    // not (`[https://ogp.me/](https://ogp.me)`, `samePage`): the target is
+    // the URL the line stands for.
+    return samePage(href, url) ? href : null
 }
 
 /**
@@ -140,7 +147,15 @@ export const playerCase: OwnLineCase = (editor, href) => {
     return {
         key: `player:${provider.name}:${href}`,
         widget(view, getPos) {
-            const card = playerCard(provider, match, (direction) => leaveCard(view, getPos(), direction))
+            const card = playerCard(provider, match, (direction) => leaveCard(view, getPos(), direction), {
+                // The × keeps the link and marks it plain (`{.nopreview}`):
+                // the player does not come back on the next load.
+                onRemove: () => {
+                    const end = getPos()
+                    if (end !== undefined) markPlain(view, end, true)
+                    view.focus()
+                },
+            })
             ;(card.dom as HTMLElement & { ezcoCard?: PlayerCard }).ezcoCard = card
             return card.dom
         },
@@ -189,6 +204,53 @@ export function markedPlain(paragraph: PMNode): boolean {
         plain &&= !!span && String(span.attrs.classes ?? '').split(/\s+/).includes(NO_PREVIEW_CLASS)
     })
     return linked && plain
+}
+
+/** The link's text in the paragraph whose content ends at `end`: from its
+ *  first linked character to its last (the spaces the rule allows at
+ *  either end left out). */
+export function linkRangeBefore(doc: PMNode, end: number): { from: number; to: number } | null {
+    const $end = doc.resolve(end)
+    const start = $end.start()
+    let from = -1
+    let to = -1
+    $end.parent.forEach((child, offset) => {
+        if (!child.isText || !child.marks.some((m) => m.type.name === 'link')) return
+        if (from < 0) from = start + offset
+        to = start + offset + child.nodeSize
+    })
+    return from < 0 ? null : { from, to }
+}
+
+/** The span marks over `from…to` with `nopreview` added or taken away; a
+ *  span left with nothing to say goes. Returns whether anything changed.
+ *  The one marker for "the link as it is": the preview card's × and the
+ *  player's × write it, the link popover's pin and "Show player" take it
+ *  away. */
+export function setPlain(view: EditorView, from: number, to: number, plain: boolean): boolean {
+    const { state } = view
+    const type = state.schema.marks.span
+    if (!type || from >= to) return false
+    const tr = state.tr
+    const spanOf = (marks: readonly { type: { name: string }; attrs: Record<string, unknown> }[]) => marks.find((m) => m.type.name === 'span')
+    const existing = spanOf(state.doc.resolve(from + 1).marks()) ?? spanOf(state.doc.nodeAt(from)?.marks ?? [])
+    const classes = String(existing?.attrs.classes ?? '').split(/\s+/).filter(Boolean)
+    const next = plain ? [...new Set([...classes, NO_PREVIEW_CLASS])] : classes.filter((c) => c !== NO_PREVIEW_CLASS)
+    if (next.join(' ') === classes.join(' ')) return false
+    const id = existing?.attrs.id ?? null
+    const attributes = (existing?.attrs.attributes ?? {}) as Record<string, string>
+    tr.removeMark(from, to, type)
+    // `raw: null`: the attribute list is written anew from what it says.
+    if (id || next.length || Object.keys(attributes).length) tr.addMark(from, to, type.create({ id, classes: next.join(' '), attributes, raw: null }))
+    view.dispatch(tr)
+    return true
+}
+
+/** Mark plain (or not) the URL whose paragraph's content ends at `end`. */
+export function markPlain(view: EditorView, end: number, plain: boolean): boolean {
+    if (view.isDestroyed) return false
+    const range = linkRangeBefore(view.state.doc, Math.min(end, view.state.doc.content.size))
+    return !!range && setPlain(view, range.from, range.to, plain)
 }
 
 /** Every URL on its own line in `doc` a card may stand under: not in a
@@ -294,14 +356,42 @@ export interface PlayerCard {
     destroy(): void
 }
 
+export interface PlayerCardOptions {
+    /** Take the player out of the note, the link kept (an own-line URL's
+     *  card: the × marks the URL plain, `markPlain`). Without it the card
+     *  has no ×. */
+    onRemove?: () => void
+}
+
+/**
+ * Whether a player from another origin cannot be framed in this page: the
+ * page isolates itself (COEP, so `crossOriginIsolated`), and this engine
+ * has no `<iframe credentialless>` to let a provider's page in anyway
+ * (Firefox, Safari). There the frame shows the browser's error page
+ * (Firefox: NS_ERROR_DOM_COEP_FAILED), so the card opens the player in a
+ * new tab instead and says why. The demo no longer isolates itself; a host
+ * that does meets this.
+ */
+export function playerBlockedHere(): boolean {
+    if (typeof window === 'undefined' || !window.crossOriginIsolated) return false
+    return !('credentialless' in HTMLIFrameElement.prototype)
+}
+
 /**
  * A provider's card, and its player once pressed. The card is drawn from
  * the match alone: the provider's name, the label (or a `title` a preview
  * filled in), the host the player would load from, and, when a preview
  * gave one, its `image` as a poster. Enter or Space (or a click) loads the
- * player; Escape or × puts the card back; the arrows leave it for the note.
+ * player; Escape or "Stop" puts the card back; the arrows leave it for the
+ * note. With `onRemove`, an × at the card's corner (and "Remove" on the
+ * loaded player's bar) takes the player out of the note.
+ *
+ * The loaded player stands under a bar of its own (the provider, the
+ * label, Stop, Remove), as a code block's window has one: the controls
+ * once floated over the frame's top right corner, over the provider's own
+ * controls there (YouTube's "Share", SoundCloud's buttons).
  */
-export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Leave): PlayerCard {
+export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Leave, options: PlayerCardOptions = {}): PlayerCard {
     const src = provider.src(match)
     let from = ''
     let sameOrigin = false
@@ -313,12 +403,16 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         from = ''
     }
     const label = match.title || match.label || match.id
-    const tab = opensInTab(provider, match)
+    // Framed nowhere here: opens in a tab (a PDF, Bandcamp's page), or a
+    // frame this page would block (`playerBlockedHere`).
+    const blocked = !sameOrigin && !opensInTab(provider, match) && playerBlockedHere()
+    const tab = opensInTab(provider, match) || blocked
 
     const dom = span('ezco-mde-player')
     dom.contentEditable = 'false'
     dom.dataset.provider = provider.name
     if (tab) dom.dataset.opens = 'tab'
+    if (blocked) dom.dataset.blocked = 'coep'
     const aspect = aspectOf(provider, match)
 
     const card = span('ezco-mde-player-card')
@@ -330,7 +424,8 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
     const what = span('ezco-mde-player-label', label)
     what.title = label
     text.append(name, what)
-    if (tab) text.append(span('ezco-mde-player-host', from ? `Opens ${from} in a new tab` : 'Opens in a new tab'))
+    if (blocked) text.append(span('ezco-mde-player-host', `This page blocks embedded players: opens ${from || 'it'} in a new tab`))
+    else if (tab) text.append(span('ezco-mde-player-host', from ? `Opens ${from} in a new tab` : 'Opens in a new tab'))
     else if (from) text.append(span('ezco-mde-player-host', `Loads from ${from} when pressed`))
     card.append(tab ? openGlyph() : playGlyph(), text)
     if (match.image) {
@@ -338,8 +433,19 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         card.style.backgroundImage = `url("${String(match.image).replace(/"/g, '%22')}")`
     }
     dom.append(card)
+    // The × at the card's corner, shown on hover or focus as the link
+    // preview card's is.
+    const remove = options.onRemove
+    const removeGlyph = remove ? glyph(CLOSE_ICON, 'Remove the player (the link stays)', 'ezco-mde-player-remove', () => remove()) : null
+    if (removeGlyph) {
+        // A button the keyboard reaches as the preview card's ×: Tab from
+        // the focused card, then Enter or Space (Backspace or Delete on the
+        // card removes the whole embed instead, line and all).
+        dom.append(removeGlyph)
+    }
 
     let frame: HTMLIFrameElement | null = null
+    let bar: HTMLElement | null = null
     const press = () => {
         if (frame) return
         if (tab) {
@@ -356,7 +462,8 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         // Sandboxed (unless the provider cannot be: a PDF), no referrer
         // unless the provider needs one, lazy, and credentialless: no
         // cookies of the provider's go with it, and a page whose host
-        // isolates it (COEP) may still load a frame that does not.
+        // isolates it (COEP) may still load a frame that does not (in
+        // Chromium; elsewhere `playerBlockedHere` keeps the frame out).
         // A player served from the note's own origin (a host's, or the
         // tests') would, with `allow-same-origin`, be the note: it gets an
         // opaque origin instead.
@@ -370,27 +477,25 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         frame.loading = 'lazy'
         frame.title = `${provider.name}: ${label}`
         frame.src = themed
-        const close = document.createElement('button')
-        close.type = 'button'
-        close.className = 'ezco-mde-player-close'
-        close.textContent = '×'
-        close.title = 'Close the player (Esc)'
-        close.setAttribute('aria-label', 'Close the player')
-        close.addEventListener('click', (e) => {
-            e.preventDefault()
-            unload()
-        })
-        dom.classList.add('is-loaded')
-        if (typeof aspect === 'number') dom.style.aspectRatio = String(aspect)
-        // The height is the frame's (a player picks its layout by it:
-        // Spotify's at 152 px is its compact one, at 150 its mini one), so
-        // the box's border goes on top.
-        else dom.style.height = `calc(${aspect.height}px + 2px)`
+        // The frame's shape: a provider's fixed `{ height }` is the
+        // frame's own (a player picks its layout by it: Spotify's at 152 px
+        // is its compact one, at 150 its mini one); else its aspect.
+        if (typeof aspect === 'number') frame.style.aspectRatio = String(aspect)
+        else frame.style.height = `${aspect.height}px`
         // A tall player (a short) is not wider than its height allows.
         if (typeof aspect === 'number' && aspect < 1) dom.style.maxWidth = `${Math.round(480 * aspect)}px`
+
+        bar = span('ezco-mde-player-bar')
+        const title = span('ezco-mde-player-bar-title')
+        title.append(span('ezco-mde-player-name', provider.name), span('ezco-mde-player-label', label))
+        const stop = pressable(labelled(button('ezco-mde-player-close', 'Stop'), 'Close the player (Esc)'), () => unload())
+        bar.append(title, stop)
+        if (remove) bar.append(pressable(labelled(button('ezco-mde-player-remove-text', 'Remove'), 'Remove the player (the link stays)'), () => remove()))
+        dom.classList.add('is-loaded')
         dom.tabIndex = -1
         card.remove()
-        dom.append(frame, close)
+        removeGlyph?.remove()
+        dom.append(bar, frame)
         dom.focus({ preventScroll: true })
     }
     const unload = () => {
@@ -398,13 +503,13 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         const hadFocus = dom.contains(document.activeElement) || document.activeElement === frame
         frame.remove()
         frame = null
-        dom.querySelector('.ezco-mde-player-close')?.remove()
+        bar?.remove()
+        bar = null
         dom.classList.remove('is-loaded')
-        dom.style.aspectRatio = ''
-        dom.style.height = ''
         dom.style.maxWidth = ''
         dom.removeAttribute('tabindex')
         dom.append(card)
+        if (removeGlyph) dom.append(removeGlyph)
         if (hadFocus) card.focus({ preventScroll: true })
     }
 
@@ -416,7 +521,7 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
     // the caret there.
     card.addEventListener('mousedown', (e) => e.stopPropagation())
     dom.addEventListener('keydown', (e) => {
-        if (e.target !== card && e.target !== dom && !(e.target as HTMLElement).classList?.contains('ezco-mde-player-close')) return
+        if (e.target !== card && e.target !== dom && !(e.target as HTMLElement).closest?.('.ezco-mde-player-bar')) return
         if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault()
             press()
@@ -503,6 +608,7 @@ function decorations(editor: Editor, state: EditorState): DecorationSet {
                 (view: EditorView, getPos: () => number | undefined) => {
                     const dom = card.widget(view, getPos)
                     dom.classList.add('ezco-mde-own-line-card')
+                    dom.addEventListener('keydown', (event) => cardKeys(view, getPos, dom, event))
                     return dom
                 },
                 {
@@ -520,16 +626,163 @@ function decorations(editor: Editor, state: EditorState): DecorationSet {
 }
 
 /** The keyboard leaves a card at `pos` (the end of its paragraph's text):
- *  up to that text's end, down to the next block's start. */
+ *  up to that text's end, down to the next block's start (or onto the
+ *  embed standing alone there, `landing`). */
 export function leaveCard(view: EditorView, pos: number | undefined, direction: 'up' | 'down'): void {
     if (pos === undefined || view.isDestroyed) return
     const { doc } = view.state
     const at = Math.min(pos, doc.content.size)
     let selection: Selection | null
     if (direction === 'up') selection = TextSelection.create(doc, at)
-    else selection = Selection.findFrom(doc.resolve(Math.min(at + 1, doc.content.size)), 1, true) ?? TextSelection.create(doc, at)
+    else selection = landing(view, doc, Math.min(at + 1, doc.content.size), 1) ?? TextSelection.create(doc, at)
     view.dispatch(view.state.tr.setSelection(selection).scrollIntoView())
     view.focus()
+}
+
+// ==============================================================================
+// An embed as a block the keys select and remove (m3-links, items 4 and 6)
+// ==============================================================================
+//
+// Two kinds of embed stand in the note as blocks:
+//
+// - a URL on its own line with its card (a player, a preview): the card is
+//   a widget, no position of its own, so "selected" is the card holding the
+//   focus (its accent outline), as ↓ from the URL's line has always done;
+// - `![title](provider-url)` (or a video, a track, a PDF) alone in its
+//   paragraph: an inline atom, selected as a node (`NodeSelection`).
+//
+// Either is reached by every arrow from the blocks beside it (↓ ↑, and → at
+// the end of the block before, ← at the start of the block after), left by
+// every arrow, and removed by Backspace or Delete once selected: the
+// embed's whole paragraph goes (the URL line and its player, or the
+// `![](…)`), as a selected code block goes, and the undo brings it back.
+// The × on a card is the other removal: the player (or the preview) goes,
+// the link stays, marked plain. Backspace at the start of the block after
+// an embed, or Delete at the end of the block before, first selects it,
+// as ProseMirror does beside any atom, rather than join the URL's line
+// with the text (which turned two URL lines into one line of two links).
+
+/** What an embed atom's view draws (image.ts, embed.ts): a player, a quiet
+ *  card, a video, a track, a PDF; not a plain image. */
+const EMBED_ATOM = '.ezco-mde-image[data-kind]:not([data-kind="image"]), .ezco-mde-embed--media'
+
+/** The position of the embed atom `paragraph` (at `pos`) holds alone, or
+ *  null. Its view is asked what it draws. */
+function embedAtomIn(view: EditorView, paragraph: PMNode, pos: number): number | null {
+    if (paragraph.type.name !== 'paragraph' || paragraph.childCount !== 1) return null
+    const child = paragraph.firstChild!
+    if (!child.isAtom || child.isText) return null
+    const dom = view.nodeDOM(pos + 1) as HTMLElement | null
+    return dom?.matches?.(EMBED_ATOM) ? pos + 1 : null
+}
+
+/** Where the caret lands moving from `pos` in direction `dir`: the next
+ *  text position, or the embed atom alone in the block there, selected. */
+function landing(view: EditorView, doc: PMNode, pos: number, dir: 1 | -1): Selection | null {
+    const found = Selection.findFrom(doc.resolve(pos), dir, true)
+    if (!found) return null
+    const $at = found.$from
+    if ($at.depth >= 1) {
+        const atom = embedAtomIn(view, $at.parent, $at.before())
+        if (atom !== null) return NodeSelection.create(doc, atom)
+    }
+    return found
+}
+
+/** Take the block at `pos` (its paragraph) out of the note, the caret to
+ *  the block after it (or before, at the note's end), the note focused. */
+function removeBlock(view: EditorView, pos: number): void {
+    const { state } = view
+    let from = pos
+    let node = state.doc.nodeAt(pos)
+    if (!node) return
+    // The embed's paragraph the only content of a list item: the item goes
+    // with it (an empty bullet would stay), and a list left with no item
+    // too, up to the note.
+    for (let $at = state.doc.resolve(from); $at.depth > 0 && $at.parent.childCount === 1 && LIST_PARTS.has($at.parent.type.name); $at = state.doc.resolve(from)) {
+        from = $at.before()
+        node = $at.parent
+    }
+    const tr = state.tr
+    const $from = state.doc.resolve(from)
+    // The only block of the note (or of a quote, a callout): an empty
+    // paragraph stays in its place.
+    if ($from.parent.childCount === 1) tr.replaceWith(from, from + node.nodeSize, state.schema.nodes.paragraph.create())
+    else tr.delete(from, from + node.nodeSize)
+    const at = Math.min(from, tr.doc.content.size)
+    tr.setSelection(Selection.findFrom(tr.doc.resolve(at), 1, true) ?? Selection.findFrom(tr.doc.resolve(at), -1, true) ?? Selection.atStart(tr.doc))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+}
+
+/** The nodes a removed embed takes with it when it was all they held. */
+const LIST_PARTS: ReadonlySet<string> = new Set(['listItem', 'taskItem', 'bulletList', 'orderedList', 'taskList'])
+
+/**
+ * The keys on an own-line card holding the focus (its root's `keydown`,
+ * after the card's own: Enter, Space, Escape, ↑ and ↓ are theirs). ← and →
+ * leave it as ↑ and ↓ do; Backspace and Delete remove the embed, its URL's
+ * line with it; a letter typed replaces it (as a selected image's). Keys in the card's controls (Stop, Remove) or a loaded
+ * player's frame are theirs.
+ */
+function cardKeys(view: EditorView, getPos: () => number | undefined, root: HTMLElement, event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+    const target = event.target as HTMLElement
+    const focusable = root.querySelector<HTMLElement>('[tabindex="0"]') ?? root
+    if (target !== focusable && target !== root) return
+    const end = getPos()
+    if (end === undefined) return
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        leaveCard(view, end, event.key === 'ArrowLeft' ? 'up' : 'down')
+    } else if (event.key === 'Backspace' || event.key === 'Delete') {
+        const $end = view.state.doc.resolve(Math.min(end, view.state.doc.content.size))
+        if ($end.depth < 1) return
+        removeBlock(view, $end.before())
+    } else if (event.key.length === 1 && event.key !== ' ' && !event.isComposing) {
+        // A letter typed on the selected card replaces the embed, as it
+        // replaces a selected image or code block: its paragraph becomes
+        // the letter typed, the caret after it.
+        const $end = view.state.doc.resolve(Math.min(end, view.state.doc.content.size))
+        if ($end.depth < 1) return
+        const { state } = view
+        const tr = state.tr.replaceWith($end.before(), $end.after(), state.schema.nodes.paragraph.create(null, state.schema.text(event.key)))
+        tr.setSelection(TextSelection.create(tr.doc, $end.before() + 2))
+        view.dispatch(tr.scrollIntoView())
+        view.focus()
+    } else return
+    event.preventDefault()
+    event.stopPropagation()
+}
+
+/** The embed beside the caret's block in direction `dir`: an own-line card
+ *  to focus (`card`), or an atom to select (`atom`), or null. `$from` is the
+ *  caret; the block beside is the one a move off this block's edge reaches. */
+function embedBeside(view: EditorView, $from: Selection['$from'], dir: 1 | -1): { card: HTMLElement } | { atom: number } | null {
+    if ($from.depth < 1) return null
+    const edge = dir > 0 ? $from.after() : $from.before()
+    const next = Selection.findFrom(view.state.doc.resolve(edge), dir, true)
+    if (!next) return null
+    const $next = next.$from
+    if (dir < 0) {
+        // The block above: its card hangs at its end.
+        const card = cardAt(view, $next.end())
+        if (card) return { card }
+    }
+    if ($next.depth >= 1) {
+        const atom = embedAtomIn(view, $next.parent, $next.before())
+        if (atom !== null) return { atom }
+    }
+    return null
+}
+
+/** Go to what `embedBeside` found: focus the card, or select the atom.
+ *  True when the key was taken. */
+function goTo(view: EditorView, beside: ReturnType<typeof embedBeside>, event: KeyboardEvent): boolean {
+    if (!beside) return false
+    if ('card' in beside) return enterCard(beside.card, event)
+    event.preventDefault()
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, beside.atom)).scrollIntoView())
+    return true
 }
 
 /** The card a paragraph ending at `end` (its content's end) carries. */
@@ -566,6 +819,114 @@ function enterCard(card: HTMLElement | null, event: KeyboardEvent): boolean {
     return true
 }
 
+/**
+ * The seam's keys: ↓ and ↑ into and out of an own-line card, ← and → too,
+ * an embed atom selected by the arrows and removed by Backspace or Delete,
+ * Enter or Space pressing a selected `![](url)` card. `which` says which
+ * of the two plugins asks (`RichEmbedKeys` the deletes, early; the seam's
+ * own plugin the rest).
+ */
+function embedKeyDown(view: EditorView, event: KeyboardEvent, which: 'arrows' | 'deletes'): boolean {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+    // Backspace and Delete are asked ahead of the editor's own keymap (which
+    // would join the blocks), the arrows where they always were (after the
+    // menus that take them while open).
+    const deletes = event.key === 'Backspace' || event.key === 'Delete'
+    if (deletes !== (which === 'deletes')) return false
+    const { selection } = view.state
+    if (selection instanceof NodeSelection) {
+        // A card held as an image (`![](url)`), selected: Enter
+        // or Space presses it.
+        if (event.key === 'Enter' || event.key === ' ') {
+            const card = (view.nodeDOM(selection.from) as HTMLElement | null)?.querySelector<HTMLElement>('.ezco-mde-player-card')
+            if (!card) return false
+            event.preventDefault()
+            card.click()
+            return true
+        }
+        // An embed alone in its paragraph, selected: the
+        // arrows leave its block, Backspace and Delete take
+        // the block out.
+        const $at = selection.$from
+        if ($at.depth < 1 || embedAtomIn(view, $at.parent, $at.before()) !== selection.from) return false
+        if (event.key === 'Backspace' || event.key === 'Delete') {
+            event.preventDefault()
+            removeBlock(view, $at.before())
+            return true
+        }
+        const dir = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
+        if (!dir) return false
+        const beside = embedBeside(view, view.state.doc.resolve(selection.from + 1), dir)
+        if (beside) return goTo(view, beside, event)
+        const next = landing(view, view.state.doc, dir > 0 ? $at.after() : $at.before(), dir)
+        if (!next) return false
+        event.preventDefault()
+        view.dispatch(view.state.tr.setSelection(next).scrollIntoView())
+        return true
+    }
+    if (!selection.empty) return false
+    const { $from } = selection
+    const atEnd = $from.pos === $from.end()
+    const atStart = $from.pos === $from.start()
+    switch (event.key) {
+        case 'ArrowDown': {
+            // Down from a URL's line goes into its card.
+            // (The card is inside the paragraph, under its
+            // text, so `endOfTextblock` would see it as a line
+            // of the paragraph: a URL's line goes down into it
+            // from anywhere on it.)
+            const own = cardAt(view, $from.end())
+            if (own) return enterCard(own, event)
+            // From the last line of a block onto an embed
+            // alone in the block below.
+            if (!view.endOfTextblock('down')) return false
+            const beside = embedBeside(view, $from, 1)
+            return !!beside && 'atom' in beside && goTo(view, beside, event)
+        }
+        case 'ArrowRight':
+        case 'Delete': {
+            // At the end of a URL's line: its card. At the end
+            // of any block: the embed alone in the next.
+            if (!atEnd) return false
+            const own = cardAt(view, $from.end())
+            if (own) return enterCard(own, event)
+            const beside = embedBeside(view, $from, 1)
+            return !!beside && 'atom' in beside && goTo(view, beside, event)
+        }
+        case 'ArrowUp': {
+            // Up from the block's first line enters the card
+            // (or the embed) of the block above. A URL's line
+            // with its own card is not asked `endOfTextblock`:
+            // the card is part of its lines (the widget right
+            // after the text), so that says false at the URL's
+            // end, and ↑ moved natively to the URL above, over
+            // its card. Its first line is read from the
+            // coordinates instead.
+            const first = cardAt(view, $from.end()) ? onFirstLine(view, $from.pos, $from.start()) : view.endOfTextblock('up')
+            if (!first) return false
+            return goTo(view, embedBeside(view, $from, -1), event)
+        }
+        case 'ArrowLeft':
+        case 'Backspace': {
+            // At a block's start: the embed before it, selected
+            // (never joined into its URL's line).
+            if (!atStart) return false
+            return goTo(view, embedBeside(view, $from, -1), event)
+        }
+    }
+    return false
+}
+
+/** The deletes of `embedKeyDown`, ahead of the editor's keymap (priority
+ *  100: its Backspace joins a block into the URL's line above). */
+const RichEmbedKeys = Extension.create({
+    name: 'richEmbedKeys',
+    priority: 120,
+    addProseMirrorPlugins() {
+        return [new Plugin({ key: new PluginKey('richEmbedKeys'), props: { handleKeyDown: (view, event) => embedKeyDown(view, event, 'deletes') } })]
+    },
+})
+
 export const RichEmbeds = Extension.create<RichEmbedsOptions, RichEmbedsStorage>({
     name: 'richEmbeds',
 
@@ -575,6 +936,10 @@ export const RichEmbeds = Extension.create<RichEmbedsOptions, RichEmbedsStorage>
 
     addStorage() {
         return { providers: DEFAULT_EMBED_PROVIDERS, cases: [playerCase] }
+    },
+
+    addExtensions() {
+        return [RichEmbedKeys]
     },
 
     onBeforeCreate() {
@@ -593,40 +958,7 @@ export const RichEmbeds = Extension.create<RichEmbedsOptions, RichEmbedsStorage>
                 },
                 props: {
                     decorations: (state) => richEmbedsKey.getState(state),
-                    handleKeyDown(view, event) {
-                        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
-                        const { selection } = view.state
-                        // A card held as an image (`![](url)`), selected: Enter
-                        // or Space presses it.
-                        if (selection instanceof NodeSelection && (event.key === 'Enter' || event.key === ' ')) {
-                            const card = (view.nodeDOM(selection.from) as HTMLElement | null)?.querySelector<HTMLElement>('.ezco-mde-player-card')
-                            if (!card) return false
-                            event.preventDefault()
-                            card.click()
-                            return true
-                        }
-                        if (!selection.empty || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return false
-                        const { $from } = selection
-                        // Down from a URL's line goes into its card; up from
-                        // the block under one, too.
-                        // (The card is inside the paragraph, under its text,
-                        // so `endOfTextblock` would see it as a line of the
-                        // paragraph: a URL's line goes down into it from
-                        // anywhere on it.)
-                        if (event.key === 'ArrowDown') return enterCard(cardAt(view, $from.end()), event)
-                        // Up from the block's first line enters the card of
-                        // the block above. A URL's line with its own card is
-                        // not asked `endOfTextblock`: the card is part of its
-                        // lines (the widget right after the text), so that
-                        // says false at the URL's end, and ↑ moved natively
-                        // to the URL above, over its card. Its first line is
-                        // read from the coordinates instead.
-                        const first = cardAt(view, $from.end()) ? onFirstLine(view, $from.pos, $from.start()) : view.endOfTextblock('up')
-                        if (!first || $from.depth < 1) return false
-                        const above = Selection.findFrom(view.state.doc.resolve($from.before()), -1, true)
-                        if (!above) return false
-                        return enterCard(cardAt(view, above.$from.end()), event)
-                    },
+                    handleKeyDown: (view, event) => embedKeyDown(view, event, 'arrows'),
                 },
                 view(view) {
                     // A reader's choice (`embeds.players`) redraws the cards.

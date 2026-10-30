@@ -125,10 +125,11 @@ export default defineConfig({
     // `/__ezco_relay`: `?ws`'s two-browser relay (ws-relay.ts).
     wsRelay(),
   ],
-  server: {
-    headers: {
-      'Cross-Origin-Embedder-Policy': 'credentialless',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-    },
-  },
+  // No cross-origin isolation (COOP/COEP): nothing in the demo needs it
+  // (no SharedArrayBuffer: the code block's workers, the OPFS vault, the
+  // live mode's wasm and the relay all run without it), and COEP
+  // `credentialless` blocked every provider's player in Firefox, which
+  // has no `<iframe credentialless>` (NS_ERROR_DOM_COEP_FAILED; m3-links).
+  // A host that does isolate itself gets the player card's notice instead
+  // (`playerBlockedHere` in rich-embeds.ts).
 })

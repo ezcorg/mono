@@ -400,14 +400,10 @@ Incidental findings, deferred (see AGENTS.md).
   `image`'s two pasted images, `embed-command`'s two pasted snippets):
   Firefox drops the event's `clipboardData`. Files that move the focus
   fail together when run in parallel there; `--no-file-parallelism`.
-- A loaded player's × sits over the player's own corner controls
-  (Spotify's share icon under it).
 - The `![…](url)` embed's paragraph shows a smaller ¶ in the gutter than
   its neighbours (an image-only paragraph's line box).
 - The tests' `commands.writeFile` paths are relative to the project root
   (the markdown-editor directory), not the test file.
-- Editing a bare own-line URL's address in the link popover writes
-  `[old](new)`: the text keeps the old URL (predates this stream).
 - `![A title *here*](url)` loses the emphasis markers in the alt on save
   (D's image alt is plain text).
 - The Apple Music, Loom and Figma players were never pressed against the
@@ -459,3 +455,37 @@ Incidental findings, deferred (see AGENTS.md).
 - `src/typescript/markdown-editor/tmp/` was not gitignored (now is), and
   the demo's snapshot included it (now excluded): screenshots there grew
   `public/snapshot.bin` and Firefox's first restore.
+
+## Links (m3)
+
+- eznote's, codeblock's and icanhaz's dev servers and ezco-web's
+  (`astro.config.mjs`) still send COEP `credentialless` (their configs; eznote's comment says
+  "SharedArrayBuffer-backed features", but nothing in codeblock uses one):
+  in WebKit (eznote on macOS) and Firefox a provider's frame is blocked
+  there; the card now says so and opens a tab. Dropping the headers there
+  as the demo did is the fix, if nothing needs isolation.
+- Two arrow keys within one event loop turn (a fast key repeat, or
+  `userEvent.keyboard('{ArrowDown}{ArrowDown}')`): the second reads the
+  selection before the first's native move reached ProseMirror
+  (`selectionchange` pending), so ↓↓ from above a URL line can skip its
+  card. Flushing the DOM observer at keydown would fix it (internal API).
+  The critic's case of it: Home then Backspace with no gap at the start
+  of the line under a player joins the two URL lines in Chromium (5/5 at
+  0 ms between the keys, 0/5 at 16 ms): Backspace reads the caret before
+  Home's move arrived. A person does not press that fast.
+- A preview card is drawn anew when its URL line's text changes (the
+  retarget replaces the text node; the widget's key is the same): no
+  refetch, but a loaded *player* whose line is edited reloads.
+- A Playwright screenshot (page or element) takes the link preview's
+  floating hover card away: it is there for 8 s under a resting pointer,
+  gone right after the shot, so a scenario's picture never shows it
+  (assert its presence before shooting). Cause not found (no mouseout,
+  blur or scroll heard).
+- The acceptance pass saw, in Firefox, the ¶ of the line under a loaded
+  SoundCloud player stay ~120 px too high (m3-acceptance.md, 5). Not
+  reproduced (short note, caret on that line, the card pressed; checked
+  at +200 ms to +4 s): if seen again, the gutter's icon pass hears only
+  the editable's resize, which a note shorter than its column does not
+  have.
+- The link popover after Apply keeps the link's text selected (as
+  before); a second popover opens over it at once.

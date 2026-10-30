@@ -17,7 +17,8 @@
  * - A feature may lend a preview of the input's URL (`LinkPopoverPreview`,
  *   the link preview's card), drawn under the input and following it as it
  *   is edited (debounced), with a pin that puts the card back into the note
- *   when there is one to put back.
+ *   when there is one to put back (with the target as edited), or a control
+ *   that puts back a removed player ("Show player").
  *
  * Why one button rather than "Save" and "Remove": fewer words in the chrome,
  * the destructive act is where the text is (the input), and "an empty target
@@ -50,10 +51,18 @@ export interface LinkPopoverCallbacks {
 
 /** A preview of a URL for the popover to show under its input: the card's
  *  element, and, when the link's card can be put back into the note, what
- *  does that (the pin). */
+ *  does that (the pin), given the input's target as it stands (the pin
+ *  applies an edited target too). */
 export interface LinkPopoverPreviewCard {
     dom: HTMLElement
-    pin?: () => void
+    pin?: (href: string) => void
+}
+
+/** Something to put back rather than a card to show: a player the reader
+ *  removed from an own-line URL ("Show player"), given the input's target
+ *  as it stands. */
+export interface LinkPopoverPreviewAction {
+    action: { label: string; title: string; run: (href: string) => void }
 }
 
 /** A preview offered rather than shown: a "Preview" button whose press
@@ -64,7 +73,7 @@ export interface LinkPopoverPreviewOffer {
 
 /** What lends the popover its preview: the card for `href` (the input's
  *  value), an offer of it, or null for none. Aborted when the input moves on. */
-export type LinkPopoverPreview = (href: string, signal: AbortSignal) => Promise<LinkPopoverPreviewCard | LinkPopoverPreviewOffer | null>
+export type LinkPopoverPreview = (href: string, signal: AbortSignal) => Promise<LinkPopoverPreviewCard | LinkPopoverPreviewOffer | LinkPopoverPreviewAction | null>
 
 /** How long the input rests before its URL is previewed. */
 export const PREVIEW_DEBOUNCE_MS = 400
@@ -222,6 +231,7 @@ export class LinkPopover {
         const card = await this.preview(href, abort.signal).catch(() => null)
         if (abort.signal.aborted) return
         if (card && 'ask' in card) return this.setOffer(card, abort.signal)
+        if (card && 'action' in card) return this.setAction(card)
         this.setPreview(card)
     }
 
@@ -246,6 +256,19 @@ export class LinkPopover {
         this.cb.onResize?.()
     }
 
+    /** A control under the input that puts something back ("Show player"). */
+    private setAction({ action }: LinkPopoverPreviewAction): void {
+        const control = labelled(button('ezco-mde-link-popover-ask ezco-mde-link-popover-action', action.label), action.title)
+        control.addEventListener('mousedown', (e) => e.preventDefault())
+        control.addEventListener('click', (e) => {
+            e.preventDefault()
+            action.run(this.inputEl.value.trim())
+        })
+        this.previewEl.replaceChildren(control)
+        this.previewEl.hidden = false
+        this.cb.onResize?.()
+    }
+
     private setPreview(card: LinkPopoverPreviewCard | null): void {
         if (!card) {
             if (this.previewEl.hidden) return
@@ -256,7 +279,7 @@ export class LinkPopover {
         }
         if (card.pin) {
             const pin = card.pin
-            card.dom.append(glyph(PIN_ICON, 'Show in note', 'ezco-mde-link-card-pin', () => pin()))
+            card.dom.append(glyph(PIN_ICON, 'Show in note', 'ezco-mde-link-card-pin', () => pin(this.inputEl.value.trim())))
         }
         this.previewEl.replaceChildren(card.dom)
         this.previewEl.hidden = false
