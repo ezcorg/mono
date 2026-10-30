@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 8711934 | 3 a link's preview follows its edited target (`previewKey` folds one page's spellings; Apply and an edit of a bare URL's text in the note keep the line bare; the pin stays while editing); 4 an auto-embed's player removable (an × reached by Tab, `[url]{.nopreview}`, "Show player" in the popover, a Stop/Remove bar over a pressed player); 6 every arrow lands on an embed, Backspace/Delete remove it (a list item's only content takes the item), a letter replaces it; the demo sends no COOP/COEP, so players load in Firefox (`credentialless` is not implemented there; nothing the demo loads needs isolation) | items 3, 4, 6 and the maintainer's COEP note | the demo's `https://ogp.me/` line; the SoundCloud URL on its own line; the Embeds note in Firefox | landed; acceptance clean (3, 4, 6 both browsers, 3 and 4 both sides) |
 | 822c6f4 | `?ws`: a WebSocket relay in the dev server (loopback only, identities claimed not proven, dev only) and a demo transport over it, so two browser contexts share a note without the internet; `?join`: the joining page with an empty vault (no OPFS restore); `scenarios/`: a Playwright suite against the running demo, host and peer contexts, real keys, clicks and a real paste, a screenshot per step from each side, `pnpm scenarios --browser both`; Firefox's first open measured (the VM's disk: fsync ~22 ms; profiles on tmpfs make it 1.5 s) | the maintainer tests with two browsers; a gate needs no relay | `pnpm dev`, then `pnpm scenarios --browser both --url http://127.0.0.1:5173/` | landed; typecheck, build, node 18, scenarios 4/6 (share-join fails honestly: the peer's title bar empty after the join, a peer click sometimes ignored in Chromium) |
 
 ## The streams
@@ -659,7 +660,7 @@ screenshots are under `shots/m3-*`.
 | live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh) | running |
-| links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh) | queued |
+| links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 
 ## Gates on the branch
 
@@ -668,8 +669,34 @@ screenshots are under `shots/m3-*`.
 | harness (822c6f4) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node` | ok; 18 passed (13 relay) |
 | harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
 | harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
+| links (8711934) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1042 passed, 5 expected failures, 135 skipped (no failures) |
+| links (8711934) | `pnpm scenarios --browser both` against `mono-demo` | 10/14 under load; alone: the four links scenarios pass in both browsers, `type-both-ways` passes in Firefox (load), `embed-removed` in Firefox needed a fresh host profile (the persistent profile kept the document as it was served before the COEP change: the player card said "this page blocks embedded players"; a gotcha now in the suite's README); `share-join` fails on the peer's title bar in both (live-boundary's) |
 
 ## Critiques and what changed because of them
+
+### links, reviewed and accepted
+
+A fresh reviewer ran the maintainer's exact sequence and its variations
+(a fragment, `http`, the host's case, a real change to another page,
+a prose link, the pin after the ×) counting preview requests, 13
+round-trip forms byte-identical, the player's × and `{.nopreview}` over a
+reload, the arrows over four stacked players and an embed in a list
+item, and confirmed the COEP finding (the demo sent `credentialless`;
+Firefox's `NS_ERROR_DOM_COEP_FAILED`; nothing the demo loads needs
+isolation, iroh-web's wasm included; `?ws` fine without). No blockers;
+sent back and fixed: no keyboard route to a player's × short of loading
+the provider (the × had `tabindex=-1`; a real button now), an embed
+deleted inside a list item leaving an empty bullet (the item goes with
+it). Noted: a keydown race (Home then Backspace with no gap joins the
+URL lines in Chromium 5/5 at 0 ms, 0/5 at 16 ms; a person will not hit
+it), the userinfo fold, four other dev servers still sending COEP. The
+acceptance pass (a third subagent, the items verbatim, both browsers,
+both sides of a share) was clean on all three; of its neighbouring
+findings, editing a bare URL's text in the note now keeps it bare with
+the target following (item 3's rule in the note), and a letter typed on
+a selected embed replaces it; the hover card on an inline link is there
+(a Playwright screenshot removes it: SESSION.md), the Firefox gutter
+mark under a loaded player did not reproduce.
 
 ### harness, reviewed
 

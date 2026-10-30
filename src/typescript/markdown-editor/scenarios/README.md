@@ -35,6 +35,11 @@ On this machine the browsers are the wrappers:
   (`ff-profile-scn-host-<port>`, so worktrees on other ports never share
   a profile lock), warmed before the first scenario. The peer is a fresh
   context (`?join` restores nothing).
+- A persistent host profile keeps what the server served it, headers
+  included: after a change to the dev server's response headers (COOP,
+  COEP) delete `/dev/shm/ff-profile-scn-host-<port>` or Firefox will go
+  on treating the page as it was (a player card saying "this page
+  blocks embedded players" after the COEP header was dropped).
 - Firefox's profiles are on tmpfs (`/dev/shm`) where there is one.
   Firefox's OPFS syncs the disk several times per file; on this
   machine's disk (about 22 ms an fsync) the demo's first open took
