@@ -725,7 +725,23 @@ the helpers' real input, the tmpfs decision.
 
 ## Unfinished or known broken
 
-(at the end)
+- **Firefox on a disk profile is slow, and that is Firefox's** (the
+  maintainer, 2026-10-30, through the operator): the demo's first open
+  (60–180 s here), the title bar's first search over OPFS (5–15 s) and
+  the stress probes the chrome stream ran on disk are a known Firefox
+  bug with OPFS, which issues a great many fsyncs; this machine's disk
+  is encrypted, which makes each slower. The maintainer has reported and
+  benchmarked it: <https://bugzilla.mozilla.org/show_bug.cgi?id=2072928>
+  and <https://bugzilla.mozilla.org/show_bug.cgi?id=2072923>. Not fixed
+  in the vault or the editor; not a gate. The scenario runner keeps
+  Firefox profiles on tmpfs by default (1.5 s first open). Where a
+  Firefox assertion failed only because of it: the live-boundary
+  stream's `accept-neighbours-{comment,edit}` scenarios on a disk
+  profile (the title bar's "Create new file" row not shown within 20 s;
+  the "same name" checks then failed as a knock-on); the chrome stream's
+  first and second acceptance passes measured the settings switch and
+  the first search on disk (the dropped-space race it found on disk was
+  a real merge bug, since fixed, not the disk).
 
 ## What I would do next
 
