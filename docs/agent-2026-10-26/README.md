@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 1431d964 | (operator messages m9, m10) `browser/idb.ts`: an IndexedDB store behind `VfsInterface`, chosen by engine (Gecko) with `storage.backend` and `?storage=`; `batch` and `rmdir` on every backend (one commit per restore, log append, created file, import, clear); Export vault (a byte-faithful zip), Import vault (empty vaults only, folder-less zips accepted, progress shown), Clear vault (a counted confirmation); the switch recipe documented and held through an import; the store in use said in the header and the settings row | Firefox's OPFS is slow per file (the maintainer's bugs 2072928, 2072923) | Firefox on a disk profile: the demo opens in ~2 s and the title bar's search answers in ms; `>` Export vault / Clear vault / Import vault | landed; critiqued; accepted by the recipe performed in Firefox on disk and in Chromium with the vault identical after |
 | b447848 | 5a suggestions drawn as the structures they are (list items, headings, quotes, callouts, tables, fences as cards, a properties card, math and cards rendered as the note does); every node and mark typed live and as a suggestion both ways in `live/components.test.ts`; a block inserted beside one of its kind converging; proposed files (a card with the name and code; ✓ creates; an existing name offers "Keep your file (contents stay private)" or a conflict copy); `detached` fences live; the fence-file writer bounded by one `covers` (the share's paths, never hidden or out-of-vault paths); 2 the ✓ × pill after the suggestion's last word, keyboard-reachable, chained and overlapping rules in the titles | items 5a and 2 | `?ws`/`?join&ws`: the peer adds items 4 and 5 under Can comment; `/code` with a name; an existing name | landed; two acceptance passes (the second nearly clean; its remainder fixed in a third round) |
 | 67dfb2f | (found on the base by an acceptance pass) nothing in a note takes the focus or scrolls the page on load: a code block's file read no longer forwards its selection into the note without the focus; a load puts the caret and focus on the first prose block, through `loadFile` too; a fence built while loading is never "created empty"; a click while a comment is open flushes ProseMirror's DOM observer before the close (Chromium) | the maintainer hits it on every reload of test.md | open test.md; reload; click a paragraph and type | landed; critiqued; accepted over two rounds |
 | a2fccc8 | 5b a live session is the note's, bounded by the grant (`persistence.leaving`; `away`/`here`; live only on a note the share covers; envelopes dropped by note; the peer keeps its note and sees the host as elsewhere; a fence naming an ungranted file empty in the CRDT; comment folders keyed by the full path; a joiner's file commands through the share and gated below contribute; a host reload keeps its share and imports nothing over the peers; newcomers seen at once); 1 the join settles ("Joining…" cleared when the note opens, the toolbar names the file, carets both ways at once, the note editable and focused, keys the instant the note shows held and replayed; a commenter's caret at its character in its suggestion; a caret in the front matter) | items 5b and 1 | `?ws`/`?join&ws` in two browsers: share, suggest, open the settings file, `/embed` elsewhere, come back | landed; three acceptance passes, the third clean on both items in both browsers |
@@ -663,7 +664,7 @@ screenshots are under `shots/m3-*`.
 | harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | landed (822c6f4) |
 | live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (a2fccc8) |
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh), two passes | landed (b447848) |
-| idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh): the recipe in both browsers | landed (1431d964) |
 | fast-suite | (operator message m8) the scenario suite made cheap: no fixed sleeps, a test surface on the editor, timing knobs, workers, one matrix per stream | [m3-fast-suite.md](m3-fast-suite.md) | Opus | Opus (fresh) | (the final pass runs on it) | running |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
@@ -678,6 +679,7 @@ screenshots are under `shots/m3-*`.
 | harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
 | harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
 | links (8711934) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1042 passed, 5 expected failures, 135 skipped (no failures) |
+| idb (1431d964) | storage (Node and Chromium); vault; codeblock; markdown-editor `pnpm typecheck`, `pnpm build`, `pnpm test:node`; `pnpm test:run` | 237; 125; 88; ok; ok; 18; (the full suite below) |
 | live-components (b447848) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; vault; codeblock; `pnpm test:run` | ok; 18; 112; 88; 1162 passed, 6 expected failures, one load flake (code-tabs) passing alone |
 | the runner fix (6cd2814) | `pnpm scenarios --browser both` against `mono-demo`, the whole suite under systemd (85 scenarios per browser, ~25 min each) | 165/170: Chromium 82/85 (`acc2-b-1-comment`, `acc3-b-1-comment`: a commenter's Enter inside its suggestion, fixed on live-components' branch; `fence-outside-share`: intermittent, the host's line reaching the peer past 5 s about half the time), Firefox 83/85 (the two b-1 cases) |
 | focus (67dfb2f) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1093 passed, 6 expected failures, one load flake (callout) passing alone |
@@ -732,6 +734,26 @@ fence field offering file commands to a commenter), fixed in a fourth
 round. The maintainer's Firefox "Joining… stuck" never reproduced; what
 cleared it was only the toolbar's rebuild, so a live start that failed
 now reports itself in the field.
+
+### idb, reviewed and accepted
+
+A fresh reviewer counted IndexedDB transactions on the thread (a batch
+of 1000 writes: one; a 1000-file restore: two; a log append: one),
+killed a worker mid-batch at eight delays (0 or all 3000 files landed,
+both engines), compared paths, sizes, depth, watchers, mtimes and the
+two-worker lock against OPFS (identical), round-tripped CRLF, binary,
+zero-byte, unicode and deep entries through the zip in both stores, and
+reproduced the Firefox numbers on a fresh disk profile (87 s → 1.8 s,
+23 s → 2 ms). It accepted the backend as it was and sent back the m10
+part: the switch recipe could reopen the cleared store on Firefox (the
+archive's settings files landing early in a non-transactional import
+overwrote the preference mid-import), a person flipping the setting
+without the recipe was told nothing, folder-less zips were refused, and
+the "identical after" check exempted too much. Fixed; the acceptance
+pass then performed the recipe in both browsers with the vault
+identical after and found the settings row reading "Auto" after a
+switch (now the store in use), no progress during a long import, a
+refusal only after the file pick: fixed in a last round.
 
 ### live-components, reviewed and accepted over two passes
 
@@ -850,7 +872,13 @@ the helpers' real input, the tmpfs decision.
   benchmarked it: <https://bugzilla.mozilla.org/show_bug.cgi?id=2072928>
   and <https://bugzilla.mozilla.org/show_bug.cgi?id=2072923>. Not fixed
   in the vault or the editor; not a gate. The scenario runner keeps
-  Firefox profiles on tmpfs by default (1.5 s first open). Where a
+  Firefox profiles on tmpfs by default (1.5 s first open). **What the
+  `idb` stream changes (1431d964):** on Firefox the vault lives in
+  IndexedDB by default, where the first open is ~2 s and the first
+  search answers in milliseconds on a disk profile; OPFS on Firefox
+  stays as slow as Firefox makes it (a person who forces `?storage=opfs`
+  or chooses it sees "Searching…" while the index loads), which is what
+  still waits on Firefox's fixes. Where a
   Firefox assertion failed only because of it: the live-boundary
   stream's `accept-neighbours-{comment,edit}` scenarios on a disk
   profile (the title bar's "Create new file" row not shown within 20 s;
