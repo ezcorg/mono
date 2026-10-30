@@ -483,9 +483,22 @@ by this device and judged by every other replica against the share's auth
 log: once it has both the auth head and the grant the change names, by the
 best role it has seen granted the author (expiry by its own clock). A
 contributor's change is applied;
-a commenter's is held as a suggestion, shown in the note as a proposed
-insertion (tinted) or deletion (struck) with Accept and Reject for a
-contributor (↓ from the end of its paragraph reaches them), and pending to
+a commenter's is held as a suggestion, shown in the note as what it is: a
+change inside a paragraph as a proposed insertion (tinted, its marks and
+inline nodes drawn) or deletion (struck); a change across blocks as whole
+blocks, the note's struck and the suggested drawn as the blocks they are
+(items added to a list are items of that list, numbered on; a fence is a
+card under its file's name or language). Beside it, for a contributor, ✓
+and × (titled "Accept suggestion by Carol" and "Reject", the suggester's
+hue around them; ↓ from the end of the block reaches ✓, ←/→ between them,
+Enter presses, ↑ or Escape go back). A suggested fence named by a file no
+fence of the note names is a proposed file ("new file"): ✓ puts the fence
+in the note and creates the file in the vault; a name the vault has is
+said on the card ("a file of this name exists") and ✓ asks which to keep
+(your file, left as it is and kept out of the note: the fence keeps the
+name with an empty body; or theirs written beside it as a conflict copy
+the fence then names): never written over. A hidden path is never
+created. Pending to
 its author (a suggester's successive edits to one stretch are one
 suggestion, what she took back shown nowhere; a rejection reaches her, her
 text leaves her note, and a notice says who rejected it); a change by a key with no grant is refused and never
@@ -499,8 +512,17 @@ change of the importing device. One replica writes the file (among the
 contributors heard from in the last 30 s: the sharer if it is one, else the
 lowest device key), so the file stays the note's render and no replica's
 write comes back as an edit. A read link's holder sees the live note and
-cannot type in it ("read only"). A fence named by a file reads and writes no
-file while live: the document is the source of truth.
+cannot type in it ("read only"). A fence named by a file holds the note's
+text while live (the document is the source of truth: it reads no file,
+and a name given in its field is the fence's, for everyone); the replica
+that writes the note writes a named fence through to its file a moment
+after it changes, only for a file the share covers (or one its person
+consented to) and never a hidden path or the note itself: a fence a peer
+names after any other file is shown to that person as a proposed file
+(✓ writes it). A file is written only while it still holds what this
+replica last read or wrote there; a file changed elsewhere is never
+written over (an edited fence's text goes to a conflict copy beside it).
+An inline node's marks (a bold wikilink) are carried with it.
 
 A live session is the note's, not the editor's. Opening another file (a
 note, the settings file, a code file) or closing the note ends it first:

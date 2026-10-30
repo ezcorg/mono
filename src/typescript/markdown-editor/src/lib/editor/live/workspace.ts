@@ -1,13 +1,22 @@
 import type { Editor } from '@tiptap/core'
-import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { covers } from '@joinezco/vault'
 import { decodeChange } from '@automerge/automerge/slim'
 import { settingsOf } from '../settings'
 import { shareOf, viewOf } from './share'
-import type { LiveStorage } from './live'
+import { hueOf, type LiveStorage } from './live'
+import { consentTo, freeCopyName, writablePath } from './fence-files'
 import type { LivePort, LiveSession, RejectionNotice } from './sync-plugin'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import { DOMSerializer, Fragment, type Node as PMNode, type Schema } from '@tiptap/pm/model'
+import { conflictCopyName } from '@joinezco/storage'
+import { persistenceOf } from '../extensions/filesystem'
+import { CHECK_ICON, CLOSE_ICON } from '../ui/icons'
+import { ContextMenu, type ContextMenuEntry } from '../ui/context-menu'
+import { menuPopover, type Popover } from '../ui/popover'
+import { katexRenderer, type MathRenderer } from '../extensions/math'
+import { ownLineCard, ownLineUrl, quietCard } from '../extensions/rich-embeds'
+import { calloutIcon, calloutType } from '../extensions/callout'
 
 // ==============================================================================
 // Suggestions as a workspace, and the others' carets
@@ -50,15 +59,63 @@ const presenceKey = new PluginKey<DecorationSet>('livePresence')
 /** What `b` changes of `a`: the range of `a` it replaces (to `toA`), its new
  *  end in `b` (`toB`), and the text it puts there. */
 function changed(a: PMNode, b: PMNode): { from: number; toA: number; toB: number; inserted: string } | null {
-    const start = a.content.findDiffStart(b.content)
-    if (start == null) return null
-    let { a: endA, b: endB } = a.content.findDiffEnd(b.content)!
-    const overlap = start - Math.min(endA, endB)
-    if (overlap > 0) {
-        endA += overlap
-        endB += overlap
+    const range = diffRange(a, b, 0)
+    return range ? { ...range, inserted: b.textBetween(range.from, range.toB, '\n') } : null
+}
+
+/**
+ * Where `b` differs from `a`, found block by block from the top: the
+ * children equal at either end are set aside; when one child differs on
+ * each side and the two are the same kind of container, the search goes
+ * into it; at a textblock, the characters are compared. A diff of the whole
+ * documents from either end independently (`findDiffStart`/`findDiffEnd`)
+ * matched an item added after item 1 against item 2 at their texts'
+ * common start and end: the new item's word was drawn glued to the start
+ * of item 2, in its bold.
+ */
+function diffRange(a: PMNode, b: PMNode, offset: number): { from: number; toA: number; toB: number } | null {
+    if (a.isTextblock && b.isTextblock) {
+        const start = a.content.findDiffStart(b.content)
+        if (start == null) return null
+        let { a: endA, b: endB } = a.content.findDiffEnd(b.content)!
+        const overlap = start - Math.min(endA, endB)
+        if (overlap > 0) {
+            endA += overlap
+            endB += overlap
+        }
+        return { from: offset + start, toA: offset + endA, toB: offset + endB }
     }
-    return { from: start, toA: endA, toB: endB, inserted: b.textBetween(start, endB, '\n') }
+    let first = 0
+    while (first < a.childCount && first < b.childCount && a.child(first).eq(b.child(first))) first++
+    let endA = a.childCount
+    let endB = b.childCount
+    while (endA > first && endB > first && a.child(endA - 1).eq(b.child(endB - 1))) {
+        endA--
+        endB--
+    }
+    if (first === endA && first === endB) return null
+    let from = offset
+    for (let i = 0; i < first; i++) from += a.child(i).nodeSize
+    if (endA - first === 1 && endB - first === 1 && a.child(first).sameMarkup(b.child(first)) && !a.child(first).isLeaf) {
+        const inner = diffRange(a.child(first), b.child(first), from + 1)
+        if (inner) return inner
+    }
+    let toA = from
+    for (let i = first; i < endA; i++) toA += a.child(i).nodeSize
+    let toB = from
+    for (let i = first; i < endB; i++) toB += b.child(i).nodeSize
+    return { from, toA, toB }
+}
+
+/** A fragment's text, its blocks on lines of their own. */
+const textOf = (content: Fragment) => {
+    const lines: string[] = []
+    let inline = ''
+    content.forEach((node) => {
+        if (node.isInline) inline += node.isText ? node.text : node.textContent
+        else lines.push(node.textBetween(0, node.content.size, '\n', ' '))
+    })
+    return inline + lines.join('\n')
 }
 
 /** A suggestion as shown: a chain of one suggester's changes. */
@@ -83,6 +140,71 @@ export interface SuggestionGroup {
     earlier: string[]
     /** The suggestions of hers built on it: Reject drops them with it. */
     later: string[]
+    /**
+     * How it is shown. `inline`: a change inside one textblock; `from`–`to`
+     * is text of the note struck, and `content` (inline nodes, with their
+     * marks) is put at `to`. `block`: a change across blocks (an item added
+     * to a list, a fence, a table, a paragraph split); `from`–`to` covers
+     * whole blocks of the note, each struck, and `content` (whole blocks of
+     * the same parent) is put after them, drawn as the blocks they are.
+     */
+    shape: 'inline' | 'block'
+    content: Fragment
+}
+
+// ------------------------------------------------------------------------------
+// What a suggestion changes, as structure
+// ------------------------------------------------------------------------------
+//
+// A suggestion used to be shown as its text (`textBetween`) in one inline
+// widget: list items a commenter added were drawn as one flat sentence
+// under the list, a fence as a line of plain words. Here the change is read
+// as ProseMirror has it. A change inside one textblock stays inline (its
+// inserted inline nodes, marks and all). Any other is widened to whole
+// blocks of the deepest parent holding both of its ends (the list, a list
+// item, the document), so what is shown is always a run of complete
+// blocks: the note's struck, the fork's drawn after them as blocks of the
+// same parent (an `<li>` in the `<ol>`, numbered by the list itself).
+// Blocks the same on both sides at either end are left out.
+
+interface Shape {
+    shape: 'inline' | 'block'
+    /** The range of `base` it replaces. */
+    from: number
+    to: number
+    content: Fragment
+}
+
+function shapeOf(base: PMNode, after: PMNode, range: { from: number; toA: number; toB: number }): Shape {
+    const $a = base.resolve(range.from)
+    const $b = after.resolve(range.from)
+    const depth = Math.min($a.sharedDepth(range.toA), $b.sharedDepth(range.toB))
+    // The diff's start is the same place in both (an equal prefix), so the
+    // ancestors at that depth are the same node's two versions.
+    if ($a.node(depth).isTextblock && $b.node(depth).isTextblock) {
+        return { shape: 'inline', from: range.from, to: range.toA, content: after.slice(range.from, range.toB).content }
+    }
+    // Whole children of the parent at `depth`, on both sides.
+    const $aEnd = base.resolve(range.toA)
+    const $bEnd = after.resolve(range.toB)
+    let from = $a.depth > depth ? $a.before(depth + 1) : range.from
+    let toA = $aEnd.depth > depth ? $aEnd.after(depth + 1) : range.toA
+    let toB = $bEnd.depth > depth ? $bEnd.after(depth + 1) : range.toB
+    // Equal blocks at either end are not part of it.
+    for (;;) {
+        const a = from < toA ? base.nodeAt(from) : null
+        const b = from < toB ? after.nodeAt(from) : null
+        if (!a || !b || !a.eq(b)) break
+        from += a.nodeSize
+    }
+    for (;;) {
+        const a = toA > from ? base.resolve(toA).nodeBefore : null
+        const b = toB > from ? after.resolve(toB).nodeBefore : null
+        if (!a || !b || !a.eq(b)) break
+        toA -= a.nodeSize
+        toB -= b.nodeSize
+    }
+    return { shape: 'block', from, to: toA, content: after.slice(from, toB).content }
 }
 
 /**
@@ -140,9 +262,11 @@ function groupSuggestions(session: LiveSession, doc: PMNode): SuggestionGroup[] 
         if (!after) return null
         const range = changed(group.base, after)
         if (!range) return null
-        const from = back(range.from, group.baseChain)
-        const to = Math.max(from, back(range.toA, group.baseChain))
-        out.push({ tip, members: group.members, author, before: group.before, from, to, inserted: range.inserted, deleted: doc.textBetween(from, to, '\n'), earlier: [], later: [], chain: group.baseChain, root: group.root })
+        const shape = shapeOf(group.base, after, range)
+        const from = back(shape.from, group.baseChain)
+        const to = Math.max(from, back(shape.to, group.baseChain))
+        const inserted = shape.content.size > 0 ? textOf(shape.content) : ''
+        out.push({ tip, members: group.members, author, before: group.before, from, to, inserted, deleted: doc.textBetween(from, to, '\n'), earlier: [], later: [], chain: group.baseChain, root: group.root, shape: shape.shape, content: shape.content })
         return range
     }
     const walk = (hash: string, group: Open, previous: PMNode) => {
@@ -212,82 +336,284 @@ export function rejectGroup(session: LiveSession, group: SuggestionGroup): void 
     session.rejectSuggestions([...out])
 }
 
-/** The bar under a suggestion: who suggested it (and, when another
- *  suggestion overlaps it, which text it is), Accept, Reject. Pointing at
- *  it outlines its text. */
-function bar(view: EditorView, storage: LiveStorage, group: SuggestionGroup, canAccept: boolean, named: boolean): HTMLElement {
+/**
+ * The controls beside a suggestion: ✓ (accept) and × (reject), two small
+ * glyph buttons in the chrome's language, at the end of what it inserts
+ * (or of what it deletes). Who suggested it, and what a press brings or
+ * drops with it ("and 1 more"), are in their `title`s; the suggester's hue
+ * is the controls' ring, so two suggesters' controls side by side are told
+ * apart; pointing at them or focusing one outlines the text it acts on.
+ * ↓ from the end of the block the suggestion stands in (or before) reaches
+ * ✓, ←/→ go between the two, Enter presses, ↑ or Escape go back.
+ */
+function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup, named: boolean, files: FileProposal[], host: HostFiles | null, all: SuggestionGroup[] = []): HTMLElement {
     const dom = document.createElement('span')
-    dom.className = 'ezco-mde-suggestion-bar'
+    dom.className = 'ezco-mde-suggestion-controls'
     dom.dataset.suggestion = group.tip
+    dom.dataset.authorHue = String(hueOf(keyOfAuthor(group.author)))
     dom.contentEditable = 'false'
-    const who = document.createElement('span')
-    who.className = 'ezco-mde-suggestion-who'
     const name = storage.nameOf(keyOfAuthor(group.author))
     const what = group.inserted ? `“${quote(group.inserted)}”` : `deleting “${quote(group.deleted)}”`
-    who.textContent = `Suggested by ${name}${named ? ` · ${what}` : ''}${canAccept ? '' : ' · pending'}`
-    dom.title = group.inserted ? `${name} suggests “${group.inserted}”${group.deleted ? ` for “${group.deleted}”` : ''}` : `${name} suggests deleting “${group.deleted}”`
-    dom.append(who)
+    const about = named ? `: ${what}` : ''
     // Outlined: the text a button would take or drop (its own, and the
-    // suggestions it brings or drops with it), or, the bar pointed at, its own.
-    const outline = (on: boolean, tips: string[] = [group.tip]) => {
-        for (const el of view.dom.querySelectorAll<HTMLElement>('[data-suggestion]:not(.ezco-mde-suggestion-bar)')) {
-            el.classList.toggle('is-pointed', on && tips.includes(el.dataset.suggestion!))
-        }
-    }
+    // suggestions it brings or drops with it), or, pointed at, its own.
+    const outline = (on: boolean, tips: string[] = [group.tip]) => pointAt(view, on ? tips : [])
     dom.addEventListener('mouseenter', () => outline(true))
     dom.addEventListener('mouseleave', () => outline(false))
-    if (canAccept) {
-        const more = (n: number) => (n > 0 ? ` and ${n} more` : '')
-        const accept = button(`Accept${more(group.earlier.length)}`, () => {
-            storage.session?.acceptSuggestion(group.tip)
-            view.focus()
-        })
-        accept.classList.add('is-accept')
-        if (group.before > 0) accept.title = `With the ${group.before === 1 ? 'suggestion' : `${group.before} suggestions`} of ${name}’s it was made on`
-        const reject = button(`Reject${more(group.later.length)}`, () => {
-            if (storage.session) rejectGroup(storage.session, group)
-            view.focus()
-        })
-        if (group.later.length > 0) reject.title = `With the ${group.later.length === 1 ? 'suggestion' : `${group.later.length} suggestions`} of ${name}’s made on it`
-        dom.append(accept, reject)
-        const affects = (b: HTMLButtonElement) => (b === accept ? [group.tip, ...group.earlier] : [group.tip, ...group.later])
-        for (const b of [accept, reject]) {
-            b.addEventListener('mouseenter', () => outline(true, affects(b)))
-            b.addEventListener('mouseleave', () => outline(true))
-            b.addEventListener('focus', () => outline(true, affects(b)))
-        }
-        dom.addEventListener('focusout', () => outline(false))
-        dom.addEventListener('keydown', (event) => {
-            const buttons = [accept, reject]
-            const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                event.preventDefault()
-                buttons[(at + 1) % 2].focus()
-            } else if (event.key === 'ArrowUp' || event.key === 'Escape') {
-                event.preventDefault()
-                view.focus()
-            }
-        })
+    // What else a press takes or drops, quoted as two suggesters' overlapping
+    // stretches are: "with Carol’s “One.” it was made on".
+    const said = (tip: string) => {
+        const other = all.find((g) => g.tip === tip)
+        return other ? (other.inserted ? `“${quote(other.inserted)}”` : `deleting “${quote(other.deleted)}”`) : 'a suggestion'
     }
+    const more = (tips: string[], how: string) => (tips.length > 0 ? `, with ${name}’s ${tips.map(said).join(', ')} ${how}` : '')
+    const conflict = files.find((file) => file.exists)
+    // The suggestion as it is at the press, not as it was when these
+    // controls were drawn: the suggester's later words may have arrived
+    // since (the group grew, its tip moved). Accepting the old tip took
+    // the first words and left the rest a new suggestion.
+    const now = () => {
+        const session = storage.session
+        if (!session) return group
+        return suggestionGroups(session, view.state.doc).find((g) => g.members.includes(group.tip)) ?? group
+    }
+    const accept = glyphButton(CHECK_ICON, 'is-accept', `Accept suggestion by ${name}${about}${more(group.earlier, 'it was made on')}${conflict ? ` (a file named ${conflict.path} exists here: choose which to keep)` : ''}`, async () => {
+        const current = now()
+        const proposed = current === group ? files : proposedFiles(current, view.state.doc, new Map())
+        // Looked up again at the press: the vault may have changed since.
+        if (host) for (const file of proposed) if (!file.hidden) file.exists = await host.fs.exists(file.path).catch(() => false)
+        if (proposed.some((file) => file.exists && !file.hidden)) chooseForFile(view, storage, current, proposed, host, accept)
+        else void acceptGroup(view, storage, current, proposed, null, host)
+    })
+    const reject = glyphButton(CLOSE_ICON, 'is-reject', `Reject${named ? ` suggestion by ${name}${about}` : ''}${more(group.later, 'made on it')}`, () => {
+        if (storage.session) rejectGroup(storage.session, now())
+        view.focus()
+    })
+    dom.append(accept, reject)
+    const affects = (b: HTMLButtonElement) => (b === accept ? [group.tip, ...group.earlier] : [group.tip, ...group.later])
+    for (const b of [accept, reject]) {
+        b.addEventListener('mouseenter', () => outline(true, affects(b)))
+        b.addEventListener('mouseleave', () => outline(true))
+        b.addEventListener('focus', () => outline(true, affects(b)))
+    }
+    dom.addEventListener('focusout', (event) => {
+        if (!dom.contains(event.relatedTarget as Node | null)) outline(false)
+    })
+    dom.addEventListener('keydown', (event) => {
+        const buttons = [accept, reject]
+        const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+            event.preventDefault()
+            buttons[(at + 1) % 2].focus()
+        } else if (event.key === 'ArrowUp' || event.key === 'Escape') {
+            event.preventDefault()
+            view.focus()
+        }
+    })
     return dom
+}
+
+/**
+ * Outline the text of the suggestions `tips` (none: no outline). A drawn
+ * insertion is a widget, whose classes may change; a struck stretch is the
+ * note's own text under a decoration, and a class set on it is a DOM change
+ * ProseMirror observes: it drew the block again, with the controls in it,
+ * between a press's mousedown and its mouseup, so no click was delivered.
+ * Struck text is outlined by a rule in a sheet of the editor's own instead.
+ */
+function pointAt(view: EditorView, tips: string[]): void {
+    let sheet = pointedSheets.get(view)
+    if (!sheet) {
+        sheet = document.createElement('style')
+        sheet.dataset.ezcoMde = 'suggestion-pointed'
+        document.head.append(sheet)
+        pointedSheets.set(view, sheet)
+    }
+    const quoted = (tip: string) => JSON.stringify(tip)
+    sheet.textContent = tips.length === 0 ? '' : `${tips.map((tip) => `.ezco-mde-suggestion-del[data-suggestion=${quoted(tip)}], .ezco-mde-suggestion-ins[data-suggestion=${quoted(tip)}]`).join(', ')} { outline: 1px solid var(--ezco-mde-comment-color); outline-offset: 1px; border-radius: 2px; }`
+}
+const pointedSheets = new WeakMap<EditorView, HTMLStyleElement>()
+
+function glyphButton(icon: string, kind: string, title: string, onPress: () => void): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `ezco-mde-suggestion-button ${kind}`
+    b.innerHTML = icon
+    b.title = title
+    b.setAttribute('aria-label', title)
+    b.addEventListener('mousedown', (event) => event.preventDefault())
+    b.addEventListener('click', onPress)
+    return b
+}
+
+// ------------------------------------------------------------------------------
+// A file proposed: a suggested fence named by a file the note does not name
+// ------------------------------------------------------------------------------
+//
+// A commenter may suggest a fence named by a file (`/code`, a name in its
+// field, its text). Shown to a contributor as the fence it is, under its
+// file's name, marked as proposed; accepting it puts the fence in the note
+// and creates the file in this replica's vault with the fence's text. The
+// commenter could not see this vault: a file of that name may exist here.
+// Then the card says so ("a file of this name exists") and ✓ asks which to
+// keep: this vault's file (left as it is, and nothing of it put into the
+// shared note: the accepted fence keeps its name with an empty body, as a
+// guessed name must not publish the file), or the suggested text written
+// beside it as a conflict copy (the fence then names the copy). Never
+// written over. A hidden path (`.settings/…`) or one out of the vault is
+// never written, whoever accepts (`writablePath`, `share-paths.ts`).
+// The files created are consented to (`consentTo`): live, the note's
+// writer goes on writing their fences through (`fence-files.ts`).
+
+/** A file a suggestion proposes. `exists`: whether this vault has a file
+ *  of that name (null until looked up). */
+export interface FileProposal {
+    path: string
+    content: string
+    exists: boolean | null
+    /** A hidden path or one out of the vault: never written. */
+    hidden: boolean
+}
+
+const FENCE = 'ezcodeBlock'
+
+/** The fences named by a file in what a suggestion inserts, whose file no
+ *  fence of the note names now (a region, `file#L2-L5`, is a view of a
+ *  file, not a new one). */
+function proposedFiles(group: SuggestionGroup, doc: PMNode, known: Map<string, boolean>): FileProposal[] {
+    const named = new Set<string>()
+    doc.descendants((node) => {
+        if (node.type.name === FENCE && node.attrs.file) named.add(node.attrs.file)
+        return !node.isTextblock
+    })
+    const out: FileProposal[] = []
+    group.content.descendants((node) => {
+        if (node.type.name === FENCE && node.attrs.file && !node.attrs.lines && !named.has(node.attrs.file)) {
+            const hidden = !writablePath(node.attrs.file)
+            out.push({ path: node.attrs.file, content: node.textContent, exists: hidden ? false : known.get(node.attrs.file) ?? null, hidden })
+        }
+        return !node.isTextblock
+    })
+    return out
+}
+
+/** The host's files, as the note's own filesystem has them. */
+interface HostFiles {
+    editor: Editor
+    fs: { exists(path: string): Promise<boolean>; readFile(path: string): Promise<string>; writeFile(path: string, data: string): Promise<void>; mkdir(path: string, options?: { recursive?: boolean }): Promise<void> }
+    versions?: { keeps(path: string): boolean; head(path: string): Promise<{ id: string } | null>; put(path: string, base: string | null, content: string): Promise<unknown> }
+}
+
+const hostFilesOf = (editor: Editor): HostFiles | null => {
+    const options = persistenceOf(editor)?.options
+    return options?.fs ? { editor, fs: options.fs as unknown as HostFiles['fs'], versions: options.versions as unknown as HostFiles['versions'] } : null
+}
+
+async function writeHostFile(files: HostFiles, path: string, content: string): Promise<void> {
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    if (parent) await files.fs.mkdir(parent, { recursive: true }).catch(() => {})
+    if (files.versions?.keeps(path)) await files.versions.put(path, (await files.versions.head(path))?.id ?? null, content)
+    else await files.fs.writeFile(path, content)
+}
+
+/** The accepted fence for `file`: named by it, holding its suggested text. */
+function fenceOf(view: EditorView, file: FileProposal): { pos: number; node: PMNode } | null {
+    let found: { pos: number; node: PMNode } | null = null
+    view.state.doc.descendants((node, pos) => {
+        if (found) return false
+        if (node.type.name === FENCE && node.attrs.file === file.path && node.textContent === file.content) found = { pos, node }
+        return !node.isTextblock
+    })
+    return found
+}
+
+/**
+ * Accept a suggestion, and create the files it proposes. `keep` decides a
+ * file that exists here: `yours` leaves it as it is and empties the
+ * accepted fence's body (nothing of the file goes into the shared note),
+ * `copy` writes the suggested text as a conflict copy beside it and names
+ * the fence by the copy. A file that exists with no choice made is never
+ * written; a hidden path never at all.
+ */
+async function acceptGroup(view: EditorView, storage: LiveStorage, group: SuggestionGroup, files: FileProposal[], keep: 'yours' | 'copy' | null = null, host: HostFiles | null = null): Promise<void> {
+    const session = storage.session
+    if (!session) return
+    session.acceptSuggestion(group.tip)
+    view.focus()
+    if (!host) return
+    for (const file of files) {
+        if (file.hidden || !writablePath(file.path)) continue
+        const exists = await host.fs.exists(file.path).catch(() => false)
+        if (!exists) {
+            await writeHostFile(host, file.path, file.content).then(() => consentTo(host.editor, file.path, file.content)).catch((error) => console.error(`suggestion: could not create ${file.path}`, error))
+            continue
+        }
+        const fence = fenceOf(view, file)
+        if (!fence) continue
+        if (keep === 'yours') {
+            // Never this vault's text into the shared note: the fence keeps
+            // the name, its body emptied (the suggested text taken out).
+            const at = fenceOf(view, file)
+            if (at && at.node.content.size > 0) view.dispatch(view.state.tr.delete(at.pos + 1, at.pos + at.node.nodeSize - 1))
+        } else if (keep === 'copy') {
+            const copy = await freeCopyName(host.fs, file.path, group.tip.slice(0, 6))
+            await writeHostFile(host, copy, file.content).then(() => consentTo(host.editor, copy, file.content)).catch((error) => console.error(`suggestion: could not write ${copy}`, error))
+            const at = fenceOf(view, file)
+            if (at) view.dispatch(view.state.tr.setNodeMarkup(at.pos, undefined, { ...at.node.attrs, file: copy }))
+        }
+    }
+}
+
+/** ✓ on a suggestion proposing a file this vault has: which to keep. */
+function chooseForFile(view: EditorView, storage: LiveStorage, group: SuggestionGroup, files: FileProposal[], host: HostFiles | null, at: HTMLElement): void {
+    const existing = files.filter((file) => file.exists).map((file) => file.path)
+    const one = existing.length === 1 ? existing[0] : `${existing.length} files`
+    let menu: Popover | null = null
+    const choose = (keep: 'yours' | 'copy') => () => {
+        menu?.hide()
+        void acceptGroup(view, storage, group, files, keep, host)
+    }
+    const items: ContextMenuEntry[] = [
+        // First and highlighted: the safe row (nothing written, nothing of
+        // the file put into the note).
+        { label: `Keep your ${one} (its contents stay private)`, onSelect: choose('yours') },
+        { label: existing.length === 1 ? `Save theirs as ${conflictCopyName(existing[0], { id: group.tip.slice(0, 6) })}` : 'Save theirs as conflict copies', onSelect: choose('copy') },
+    ]
+    menu = menuPopover(at, new ContextMenu({ items, className: 'ezco-mde-suggestion-file-menu', onClose: () => { menu?.hide(); at.focus() } }), { placement: 'bottom-start' })
 }
 
 /** How long a rejection's notice stays unless put away sooner (ms). */
 const NOTICE_MS = 15_000
 
+/** A press on drawn words (a suggestion's, not the note's text, so no caret
+ *  can go into them): the caret where they stand. Left to the browser, it
+ *  went to the nearest editable place it found: in Chromium the next item,
+ *  in Firefox nowhere the next keys reached. Buttons in them keep theirs. */
+function caretOnPress(dom: HTMLElement, view: EditorView, getPos: () => number | undefined): void {
+    dom.addEventListener('mousedown', (event) => {
+        if (event.button !== 0 || (event.target as Element).closest?.('button, .ezco-mde-suggestion-controls')) return
+        const pos = getPos()
+        if (pos === undefined) return
+        event.preventDefault()
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+    })
+}
+
 /** A rejected suggestion of one's own, where it stood: its text struck and
  *  muted, "Rejected by Alice", and a × to put it away. */
-function rejected(view: EditorView, storage: LiveStorage, notice: RejectionNotice): HTMLElement {
+function rejected(view: EditorView, storage: LiveStorage, notice: RejectionNotice, getPos: () => number | undefined): HTMLElement {
     const dom = document.createElement('span')
     dom.className = 'ezco-mde-suggestion-rejected'
     dom.contentEditable = 'false'
+    caretOnPress(dom, view, getPos)
     const by = notice.by ? storage.nameOf(keyOfAuthor(notice.by)) : 'someone'
     dom.title = `Rejected by ${by}: it was never in the note`
     const text = document.createElement('span')
     text.className = 'ezco-mde-suggestion-rejected-text'
     text.textContent = notice.text
     const bar = document.createElement('span')
-    bar.className = 'ezco-mde-suggestion-bar'
+    bar.className = 'ezco-mde-suggestion-notice'
     const who = document.createElement('span')
     who.className = 'ezco-mde-suggestion-who'
     who.textContent = `Rejected by ${by}`
@@ -309,36 +635,352 @@ function rejected(view: EditorView, storage: LiveStorage, notice: RejectionNotic
     return dom
 }
 
+/** A string's hash, for a widget's key (the same content, the same key). */
+const hashOf = (text: string) => {
+    let h = 0
+    for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0
+    return (h >>> 0).toString(36)
+}
+
+/**
+ * What a suggestion inserts, drawn: the schema's own `toDOM` for every node
+ * and mark, but a fence as a small card (its file's name, or its language,
+ * over its code): a fence's view is CodeMirror, which a widget does not run.
+ * A proposed file's card says so, and says when a file of its name exists.
+ */
+function suggestionSerializer(schema: Schema, files: FileProposal[], editor?: Editor): DOMSerializer {
+    const base = DOMSerializer.fromSchema(schema)
+    if (!schema.nodes[FENCE]) return base
+    // Math as the note draws it (KaTeX, or the host's renderer), not its TeX.
+    const renderer = (editor?.extensionManager.extensions.find((e) => e.name === 'mathInline')?.options as { renderer?: MathRenderer } | undefined)?.renderer ?? katexRenderer
+    // The formula is drawn into an element of its own: the renderer
+    // replaces what it is given, and the controls may stand beside it.
+    const math = (display: boolean) => (node: PMNode) => {
+        const outer = document.createElement(display ? 'div' : 'span')
+        outer.className = display ? 'ezco-mde-math ezco-mde-math-block' : 'ezco-mde-math'
+        const el = document.createElement('span')
+        el.textContent = node.textContent
+        outer.append(el)
+        void Promise.resolve(renderer(node.textContent, el, { displayMode: display })).catch(() => {})
+        return outer
+    }
+    const extra: Record<string, (node: PMNode) => Node> = {}
+    if (schema.nodes.mathInline) extra.mathInline = math(false)
+    if (schema.nodes.mathBlock) extra.mathBlock = math(true)
+    // A callout as its node view draws it (styles.ts lays it out as a grid
+    // of icon, content, fold): the kind's icon, then title and body.
+    if (schema.nodes.callout) {
+        extra.callout = (node: PMNode) => {
+            const dom = document.createElement('div')
+            dom.className = 'ezco-mde-callout'
+            dom.setAttribute('data-callout-type', calloutType(node.attrs.kind))
+            const icon = document.createElement('span')
+            icon.className = 'ezco-mde-callout-icon'
+            icon.textContent = calloutIcon(node.attrs.kind)
+            const content = document.createElement('div')
+            content.className = 'ezco-mde-callout-content'
+            content.append(self.serializeFragment(node.content))
+            const fold = document.createElement('span')
+            fold.className = 'ezco-mde-callout-fold'
+            dom.append(icon, content, fold)
+            return dom
+        }
+    }
+    // A note or file embedded (`![[README.md]]`): the quiet card naming it.
+    // Its contents (a note's section, an image) are what the embed's node
+    // view reads from the vault: drawn once accepted.
+    if (schema.nodes.embed) extra.embed = (node: PMNode) => quietCard(String(node.attrs.target ?? node.textContent), `Embeds ${node.attrs.target ?? ''}`)
+    // A URL on its own line: its card (a provider's player placeholder, a
+    // preview's card), as the note draws it, after the link.
+    if (editor && schema.nodes.paragraph) {
+        extra.paragraph = (node: PMNode) => {
+            // Its inline content through this serializer (an embed's card,
+            // a formula), not the schema's own.
+            const dom = document.createElement('p')
+            dom.append(self.serializeFragment(node.content))
+            const href = ownLineUrl(node)
+            const card = href ? ownLineCard(editor, href, node) : null
+            const view = viewOf(editor)
+            // A link preview not in the cache yet: asked for, as the note's own
+            // own-line card asks (the host's fetch, through the preview's
+            // cache), and the suggestion drawn again when it comes. Before,
+            // the host saw a bare link until ✓ while the peer saw the card.
+            if (href && !card && view) askPreview(editor, view, href)
+            if (card && view) {
+                const el = card.widget(view, () => undefined)
+                el.classList.add('ezco-mde-own-line-card')
+                dom.append(el)
+            }
+            return dom
+        }
+    }
+    const self: DOMSerializer = new DOMSerializer({
+        ...base.nodes,
+        ...extra,
+        [FENCE]: (node: PMNode) => {
+            const card = document.createElement('div')
+            card.className = 'ezco-mde-suggestion-fence'
+            const head = document.createElement('div')
+            head.className = 'ezco-mde-suggestion-fence-head'
+            const name = document.createElement('span')
+            name.className = 'ezco-mde-suggestion-fence-name'
+            name.textContent = node.attrs.file || node.attrs.language || 'text'
+            head.append(name)
+            const proposal = node.attrs.file ? files.find((file) => file.path === node.attrs.file) : undefined
+            if (proposal) {
+                card.dataset.file = proposal.path
+                const tag = document.createElement('span')
+                tag.className = 'ezco-mde-suggestion-fence-tag'
+                tag.textContent = proposal.hidden ? 'a hidden path: never written' : proposal.exists ? 'a file of this name exists' : 'new file'
+                if (proposal.exists || proposal.hidden) tag.classList.add('is-conflict')
+                head.append(tag)
+            }
+            const code = document.createElement('pre')
+            code.className = 'ezco-mde-suggestion-fence-code'
+            code.textContent = node.textContent
+            card.append(head, code)
+            return card
+        },
+    }, base.marks)
+    return self
+}
+
+/** Previews asked for by suggestions, per editor (each URL once). */
+const askedPreviews = new WeakMap<Editor, Set<string>>()
+/** How many such previews have come in, per editor (part of the keys). */
+const previewsIn = new WeakMap<Editor, number>()
+function askPreview(editor: Editor, view: EditorView, href: string): void {
+    const cache = (editor.storage as { linkPreviews?: { cache?: { request(href: string, fetch: unknown): Promise<unknown> } | null } }).linkPreviews?.cache
+    const host = (editor.extensionManager.extensions.find((e) => e.name === 'linkPreviews')?.options as { host?: { fetch?: unknown } | null } | undefined)?.host
+    if (!cache || !host?.fetch) return
+    if (!askedPreviews.has(editor)) askedPreviews.set(editor, new Set())
+    const asked = askedPreviews.get(editor)!
+    if (asked.has(href)) return
+    asked.add(href)
+    void cache.request(href, host.fetch).then((preview) => {
+        if (!preview || editor.isDestroyed) return
+        // A new key for the drawn blocks (widgets are kept by key).
+        previewsIn.set(editor, (previewsIn.get(editor) ?? 0) + 1)
+        redrawSuggestions(view)
+    }).catch(() => {})
+}
+
+/** Where a block's controls go: the end of its last line of text. */
+function lastLine(dom: HTMLElement): HTMLElement {
+    const lines = [...dom.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6, td, th, li, .ezco-mde-callout-title, .ezco-mde-suggestion-fence-head')]
+    // The last with text of its own: an empty paragraph after an own-line
+    // URL, an empty row of a table, left the controls standing alone.
+    const own = (el: HTMLElement) => [...el.childNodes].some((n) => (n.nodeType === 3 && n.textContent!.trim()) || (n.nodeType === 1 && !(n as HTMLElement).matches('p, ul, ol, li, div, table') && (!!(n as HTMLElement).textContent!.trim() || (n as HTMLElement).matches('img, hr, .katex, .ezco-mde-own-line-card') || !!(n as HTMLElement).querySelector('img'))))
+    const withText = lines.filter(own)
+    return withText.length > 0 ? withText[withText.length - 1] : lines.length > 0 ? lines[lines.length - 1] : dom
+}
+
+/**
+ * The controls put after a line's last word, the two kept together
+ * (`white-space: nowrap`): at the end of a full line the pill wrapped onto
+ * a line of its own, away from the text it is about.
+ */
+function attachControls(line: HTMLElement, controls: HTMLElement): void {
+    // A fence card's head is a row of its own: the pill at its end.
+    if (line.matches('.ezco-mde-suggestion-fence-head')) return void line.append(controls)
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+    let last: Text | null = null
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.textContent!.trim() && !node.parentElement!.closest('.ezco-mde-own-line-card, .ezco-mde-suggestion-controls')) last = node as Text
+    }
+    const tail = document.createElement('span')
+    tail.className = 'ezco-mde-suggestion-tail'
+    // A link, a wikilink, an embed or a formula is kept whole: the controls
+    // go after it (inside an `<a>`, a press on ✓ followed the link).
+    let atom = last?.parentElement?.closest<HTMLElement>('a, [data-wikilink], [data-embed], .ezco-mde-math, [contenteditable="false"]')
+    // The insertion's own span is not-editable too: only a formula as the
+    // line is kept whole.
+    if (atom === line && !line.matches('.ezco-mde-math')) atom = null
+    if (last && atom && line.contains(atom)) {
+        // The line is itself one (a math block): after its content.
+        if (atom === line) return void line.append(controls)
+        atom.replaceWith(tail)
+        tail.append(atom, controls)
+        return
+    }
+    if (last) {
+        const text = last.textContent!
+        const cut = text.trimEnd().search(/\S+$/)
+        const word = last.splitText(Math.max(0, cut))
+        word.replaceWith(tail)
+        tail.append(word, controls)
+        return
+    }
+    line.append(controls)
+}
+
 export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin {
+    // Whether a proposed file exists in this vault, looked up once a name
+    // is seen; the suggestions are drawn again when an answer comes.
+    const known = new Map<string, boolean>()
+    const asking = new Set<string>()
+    const lookUp = (files: FileProposal[]) => {
+        const host = hostFilesOf(editor)
+        for (const file of files) {
+            if (!host || known.has(file.path) || asking.has(file.path)) continue
+            asking.add(file.path)
+            void host.fs.exists(file.path).catch(() => false).then((exists) => {
+                asking.delete(file.path)
+                known.set(file.path, exists)
+                const view = viewOf(editor)
+                if (view) redrawSuggestions(view)
+            })
+        }
+    }
     const decorate = (state: EditorState): DecorationSet => {
         const session = storage.session
         if (!session) return DecorationSet.empty
         const share = shareOf(editor)?.state?.share
         const canAccept = !share || covers(share.role, 'contribute')
+        const host = canAccept ? hostFilesOf(editor) : null
         const decorations: Decoration[] = []
         const groups = suggestionGroups(session, state.doc)
-        // Two suggestions over one stretch (two suggesters): each bar says
-        // which text it is about.
+        // Two suggestions over one stretch (two suggesters): each one's
+        // controls say which text they are about.
         const overlaps = (g: SuggestionGroup) => groups.some((other) => other !== g && other.from <= g.to && other.to >= g.from)
         for (const group of groups) {
-            if (group.to > group.from) decorations.push(Decoration.inline(group.from, group.to, { class: 'ezco-mde-suggestion-del', 'data-suggestion': group.tip }))
-            if (group.inserted) {
-                decorations.push(Decoration.widget(group.to, () => {
-                    const ins = document.createElement('span')
-                    ins.className = 'ezco-mde-suggestion-ins'
-                    ins.contentEditable = 'false'
-                    ins.dataset.suggestion = group.tip
-                    ins.textContent = group.inserted
-                    return ins
-                }, { side: 1, key: `ins-${group.tip}-${group.inserted}` }))
-            }
+            const files = canAccept ? proposedFiles(group, state.doc, known) : []
+            lookUp(files.filter((file) => file.exists === null))
+            const name = storage.nameOf(keyOfAuthor(group.author))
+            const pending = canAccept ? '' : ' · pending'
+            const title = `Suggested by ${name}${pending}`
             const named = overlaps(group)
-            decorations.push(Decoration.widget(group.to, (view) => bar(view, storage, group, canAccept, named), { side: 2, key: `bar-${group.tip}-${canAccept}-${named}-${group.from}-${group.to}-${group.earlier.length}-${group.later.length}`, stopEvent: () => true, ignoreSelection: true }))
+            const tip = group.tip
+            const serializer = suggestionSerializer(state.schema, files, editor)
+            const makeControls = () => (canAccept ? controls(viewOf(editor)!, storage, group, named, files, host, groups) : null)
+            const others = hashOf([...group.earlier, ...group.later].map((tip) => groups.find((g) => g.tip === tip)?.inserted ?? tip).join('|'))
+            const stateKey = `${canAccept}-${named}-${group.earlier.length}-${group.later.length}-${others}-${files.map((f) => `${f.path}:${f.exists}`).join(',')}`
+            // In the front matter: its text is hidden at rest (a resting
+            // line stands in), so a suggestion drawn inside it was 0 px tall
+            // and its controls out of reach. Drawn instead as a card right
+            // after the block: the properties as they would read, the
+            // changed lines marked, ✓ and × on its head.
+            const $from = state.doc.resolve(Math.min(group.from, state.doc.content.size))
+            if ($from.parent.type.name === 'frontMatter') {
+                const block = $from.parent
+                const start = $from.start()
+                const before = block.textContent
+                const nowText = before.slice(0, group.from - start) + (group.shape === 'inline' ? textOf(group.content) : group.inserted) + before.slice(group.to - start)
+                decorations.push(Decoration.widget($from.after(), () => {
+                    const card = document.createElement('div')
+                    card.className = 'ezco-mde-suggestion-fence ezco-mde-suggestion-ins is-block ezco-mde-suggestion-properties'
+                    card.contentEditable = 'false'
+                    card.dataset.suggestion = tip
+                    card.title = title
+                    const head = document.createElement('div')
+                    head.className = 'ezco-mde-suggestion-fence-head'
+                    const name = document.createElement('span')
+                    name.className = 'ezco-mde-suggestion-fence-name'
+                    name.textContent = 'properties'
+                    head.append(name)
+                    const code = document.createElement('pre')
+                    code.className = 'ezco-mde-suggestion-fence-code'
+                    // Each line as it would read; the lines it adds or changes marked.
+                    const old = new Set(before.split('\n'))
+                    for (const [i, line] of nowText.split('\n').entries()) {
+                        if (i > 0) code.append('\n')
+                        const span = document.createElement('span')
+                        span.textContent = line
+                        if (!old.has(line)) span.className = 'is-changed'
+                        code.append(span)
+                    }
+                    const ctl = makeControls()
+                    if (ctl) head.append(ctl)
+                    card.append(head, code)
+                    return card
+                }, { side: 1, key: `fm-${tip}-${hashOf(nowText)}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
+                continue
+            }
+            if (group.shape === 'inline') {
+                if (group.to > group.from) decorations.push(Decoration.inline(group.from, group.to, { class: 'ezco-mde-suggestion-del', 'data-suggestion': tip, title }))
+                if (group.content.size > 0) {
+                    // The controls inside the insertion, after its last word.
+                    decorations.push(Decoration.widget(group.to, (view, getPos) => {
+                        const ins = document.createElement('span')
+                        ins.className = 'ezco-mde-suggestion-ins'
+                        ins.contentEditable = 'false'
+                        ins.dataset.suggestion = tip
+                        ins.title = title
+                        caretOnPress(ins, view, getPos)
+                        ins.append(serializer.serializeFragment(group.content))
+                        const ctl = makeControls()
+                        if (ctl) attachControls(ins, ctl)
+                        return ins
+                    }, { side: 1, key: `ins-${tip}-${hashOf(JSON.stringify(group.content.toJSON()))}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
+                } else if (canAccept) {
+                    decorations.push(Decoration.widget(group.to, () => makeControls()!, { side: 2, key: `controls-${tip}-${group.from}-${group.to}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
+                }
+                continue
+            }
+            // Whole blocks: the note's struck, the suggested drawn after them.
+            const struck: { pos: number; node: PMNode }[] = []
+            state.doc.nodesBetween(group.from, group.to, (node, pos) => {
+                if (pos < group.from) return true
+                struck.push({ pos, node })
+                return false
+            })
+            for (const { pos, node } of struck) decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'ezco-mde-suggestion-del is-block', 'data-suggestion': tip, title }))
+            const blocks: PMNode[] = []
+            group.content.forEach((node) => blocks.push(node))
+            // The controls go on the last block with something in it: an
+            // empty paragraph after an own-line URL (Enter) or a divider
+            // left them standing alone on a line of their own.
+            let withControls = blocks.length - 1
+            const visible = (node: PMNode) => {
+                if (node.isLeaf || node.textContent.trim()) return true
+                let leaf = false
+                node.descendants((child) => {
+                    if (child.isInline && child.isLeaf) leaf = true
+                    return !leaf
+                })
+                return leaf
+            }
+            while (withControls > 0 && !visible(blocks[withControls])) withControls--
+            blocks.forEach((node, i) => {
+                const last = i === withControls
+                decorations.push(Decoration.widget(group.to, () => {
+                    let dom = serializer.serializeNode(node) as HTMLElement
+                    // A void element (a divider) holds nothing: wrapped, so
+                    // the controls stand beside it.
+                    if (last && /^(HR|IMG|BR)$/.test(dom.tagName)) {
+                        const wrap = document.createElement('div')
+                        wrap.className = 'ezco-mde-suggestion-void'
+                        wrap.append(dom)
+                        dom = wrap
+                    }
+                    dom.classList.add('ezco-mde-suggestion-ins', 'is-block')
+                    dom.contentEditable = 'false'
+                    dom.dataset.suggestion = tip
+                    dom.title = title
+                    if (last) {
+                        const ctl = makeControls()
+                        if (ctl) attachControls(lastLine(dom), ctl)
+                    }
+                    return dom
+                }, { side: 1 + i, key: `ins-${tip}-${i}-${hashOf(JSON.stringify(node.toJSON()))}-p${previewsIn.get(editor) ?? 0}${last ? `-${stateKey}` : ''}`, stopEvent: () => true, ignoreSelection: true }))
+            })
+            // Only struck (blocks taken out): the controls at the end of the
+            // last struck block's text, or after it when it has none.
+            if (blocks.length === 0 && canAccept && struck.length > 0) {
+                let at = group.to
+                const { pos, node } = struck[struck.length - 1]
+                node.descendants((child, offset) => {
+                    if (child.isTextblock) at = pos + 1 + offset + child.nodeSize - 1
+                    return !child.isTextblock
+                })
+                if (node.isTextblock) at = pos + node.nodeSize - 1
+                decorations.push(Decoration.widget(at, () => makeControls()!, { side: 2, key: `controls-${tip}-${at}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
+            }
         }
         // A suggestion of this replica's that was rejected: shown where it
         // stood, struck and muted, with who rejected it, until put away.
         for (const notice of session.rejections()) {
-            decorations.push(Decoration.widget(Math.min(notice.from, state.doc.content.size), (view) => rejected(view, storage, notice), { side: 1, key: `rejected-${notice.time}-${notice.from}`, stopEvent: () => true, ignoreSelection: true }))
+            decorations.push(Decoration.widget(Math.min(notice.from, state.doc.content.size), (view, getPos) => rejected(view, storage, notice, getPos), { side: 1, key: `rejected-${notice.time}-${notice.from}`, stopEvent: () => true, ignoreSelection: true }))
         }
         // A commenter's own suggestions, in their own note: pending.
         if (share && !canAccept) {
@@ -360,14 +1002,73 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
         props: {
             decorations: (state) => suggestionsKey.getState(state),
             handleKeyDown: (view, event) => {
-                // ↓ at the end of the block a suggestion stands in: its bar.
-                if (event.key !== 'ArrowDown' || !view.endOfTextblock('down')) return false
+                // End on the last line of a block whose end holds a suggestion
+                // (its words and ✓/× drawn there, not editable; or one's own
+                // rejected one, struck, with its notice): the block's end. Firefox's End stopped short of that widget and did not
+                // move, so ↓ went on to the next block and ✓ was never reached.
+                if (event.key === 'End' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                    const { $head, empty } = view.state.selection
+                    if (!empty || !$head.parent.isTextblock) return false
+                    const end = $head.end()
+                    if ($head.pos === end) return false
+                    const atEnd = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls, .ezco-mde-suggestion-ins, .ezco-mde-suggestion-rejected')].some((dom) => {
+                        try {
+                            return view.posAtDOM(dom, 0) === end
+                        } catch {
+                            return false
+                        }
+                    })
+                    if (!atEnd) return false
+                    // Only from the block's last line of its own text (End is
+                    // the line's end): the caret's line and the end's are one.
+                    const here = view.coordsAtPos($head.pos)
+                    const last = view.coordsAtPos(end, -1)
+                    if (here.bottom < last.top + 1) return false
+                    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)))
+                    event.preventDefault()
+                    return true
+                }
+                // ↓ at the end of a block: the controls of a suggestion in
+                // it, or of one standing between it and the next block of
+                // text (blocks a suggestion adds after it).
+                if (event.key === 'ArrowUp') {
+                    // ↑ at the start of a block: the controls of a suggestion
+                    // standing between it and the block of text before (a
+                    // suggested property, drawn after the front matter).
+                    const { $head } = view.state.selection
+                    if ($head.parentOffset !== 0 && !view.endOfTextblock('up')) return false
+                    const previous = Selection.findFrom(view.state.doc.resolve($head.before()), -1, true)
+                    const since = previous ? previous.$from.end() : 0
+                    const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls')].find((dom) => {
+                        const pos = view.posAtDOM(dom, 0)
+                        return pos >= since && pos <= $head.start()
+                    })
+                    const first = here?.querySelector('button')
+                    if (!first) return false
+                    event.preventDefault()
+                    first.focus()
+                    return true
+                }
+                if (event.key !== 'ArrowDown') return false
                 const { $head } = view.state.selection
-                const end = $head.end()
-                const bars = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-bar')]
-                const here = bars.find((dom) => {
+                // At the block's last line. Or at its text's end: Chromium's
+                // `endOfTextblock` measures the caret's line and said no with
+                // a peer's caret drawn at the same place.
+                // Or on the line holding the block's last own words, when the
+                // lines below are a suggestion's drawn words (they wrap): ↓
+                // finds nothing editable there and stopped at the block's end.
+                const onLastOwnLine = () => {
+                    if (!$head.parent.isTextblock) return false
+                    const here = view.coordsAtPos($head.pos)
+                    const last = view.coordsAtPos($head.end(), -1)
+                    return here.bottom >= last.top + 1
+                }
+                if (!view.endOfTextblock('down') && !($head.parent.isTextblock && $head.parentOffset === $head.parent.content.size) && !onLastOwnLine()) return false
+                const next = Selection.findFrom(view.state.doc.resolve($head.after()), 1, true)
+                const until = next ? next.$from.start() - 1 : view.state.doc.content.size
+                const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls')].find((dom) => {
                     const pos = view.posAtDOM(dom, 0)
-                    return pos >= $head.start() && pos <= end
+                    return pos >= $head.start() && pos <= until
                 })
                 const first = here?.querySelector('button')
                 if (!first) return false
@@ -469,7 +1170,10 @@ function heldCaretPosition(session: LiveSession, doc: PMNode, cursor: string, ke
  */
 function offsetInGroup(session: LiveSession, members: string[], target: string): number {
     const byHash = new Map(session.suggestions().map((s) => [s.hash, s]))
-    const order: string[] = []
+    // Each element inserted, and whether it is a character (a block's
+    // marker, made by Enter, is an element of the text with no character
+    // drawn: the drawing has a new block there instead).
+    const order: { id: string; char: boolean }[] = []
     for (const hash of members) {
         const held = byHash.get(hash)
         if (!held) continue
@@ -478,16 +1182,19 @@ function offsetInGroup(session: LiveSession, members: string[], target: string):
             const id = `${decoded.startOp + i}@${decoded.actor}`
             const o = op as { action: string; insert?: boolean; elemId?: string; value?: unknown }
             if (o.action === 'del' && o.elemId) {
-                const at = order.indexOf(o.elemId)
+                const at = order.findIndex((e) => e.id === o.elemId)
                 if (at >= 0) order.splice(at, 1)
             } else if (o.insert) {
-                const after = o.elemId ? order.indexOf(o.elemId) : -1
-                order.splice(after + 1, 0, id)
+                const after = o.elemId ? order.findIndex((e) => e.id === o.elemId) : -1
+                order.splice(after + 1, 0, { id, char: o.action === 'set' && typeof o.value === 'string' })
             }
         })
     }
-    const at = order.indexOf(target)
-    return at < 0 ? order.length : at + 1
+    const at = order.findIndex((e) => e.id === target)
+    const chars = order.slice(0, at < 0 ? order.length : at + 1).filter((e) => e.char).length
+    // A marker named (the caret right after Enter): the start of its block,
+    // before the next character; a negative offset says so.
+    return at >= 0 && !order[at].char ? -(chars + 1) : chars
 }
 
 /** The end of `key`'s latest suggestion (by its tip's time), or null. */
@@ -576,21 +1283,45 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
                 if (within) {
                     const { tip, offset } = within
                     requestAnimationFrame(() => {
-                        const ins = dom.parentElement?.querySelector<HTMLElement>(`.ezco-mde-suggestion-ins[data-suggestion="${CSS.escape(tip)}"]`)
-                        const textNode = ins?.firstChild
-                        if (!ins || !textNode || textNode.nodeType !== Node.TEXT_NODE) return
-                        // After the character it follows; at the words' end
-                        // too, since the bar after them can take the empty
-                        // caret box onto its own line.
-                        const length = (textNode.textContent ?? '').length
-                        const k = Math.min(Math.max(1, offset), length)
-                        const range = document.createRange()
-                        range.setStart(textNode, k - 1)
-                        range.setEnd(textNode, k)
-                        const rects = range.getClientRects()
-                        const char = rects[rects.length - 1]
-                        if (!char) return
-                        const at = { left: char.right, top: char.top }
+                        // The suggestion's drawn text, piece by piece (an
+                        // insertion inline, or blocks: items, paragraphs),
+                        // without its controls or anyone's caret.
+                        const root = dom.closest('.ezco-mde-body') ?? document
+                        const texts: Text[] = []
+                        for (const piece of root.querySelectorAll<HTMLElement>(`.ezco-mde-suggestion-ins[data-suggestion="${CSS.escape(tip)}"]`)) {
+                            const walker = document.createTreeWalker(piece, NodeFilter.SHOW_TEXT, {
+                                acceptNode: (n) => (n.parentElement?.closest('.ezco-mde-suggestion-controls, .ezco-mde-presence') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+                            })
+                            for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent) texts.push(n as Text)
+                        }
+                        if (!texts.length) return
+                        // The k-th character (1-based) of the drawn text.
+                        const charRect = (k: number) => {
+                            let left = k
+                            for (const text of texts) {
+                                const length = text.textContent!.length
+                                if (left <= length) {
+                                    const range = document.createRange()
+                                    range.setStart(text, left - 1)
+                                    range.setEnd(text, left)
+                                    const rects = range.getClientRects()
+                                    return rects[rects.length - 1] ?? null
+                                }
+                                left -= length
+                            }
+                            return null
+                        }
+                        const total = texts.reduce((n, text) => n + text.textContent!.length, 0)
+                        let at: { left: number; top: number } | null = null
+                        if (offset < 0) {
+                            // At a block's start: before its first character.
+                            const next = charRect(Math.min(-offset, total))
+                            if (next) at = -offset <= total ? { left: next.left, top: next.top } : { left: next.right, top: next.top }
+                        } else {
+                            const char = charRect(Math.min(Math.max(1, offset), total))
+                            if (char) at = { left: char.right, top: char.top }
+                        }
+                        if (!at) return
                         const here = dom.getBoundingClientRect()
                         const shift = `translate(${at.left - here.left}px, ${at.top - here.top}px)`
                         bar.style.transform = shift

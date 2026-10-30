@@ -20,6 +20,7 @@ import {
 } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
 import { emptyUncoveredFences } from '../extensions/codeblock'
+import { writablePath } from './share-paths'
 
 // ==============================================================================
 // Sharing a note (RFC §3.1): a share made from the open note, a link, a peer
@@ -101,7 +102,10 @@ export interface ShareStorage {
      * a note the share does not hold; else only a path the share takes
      * (`inShare`). A fence naming a file it does not cover keeps the
      * file's text out of the note (5b: the note is the share's, its fence
-     * bodies travel with it, live or synced).
+     * bodies travel with it, live or synced). Under a share, never a
+     * hidden path (a `.`-segment: `.settings/…`, `.vault/…`) or one out of
+     * the vault (`../escape.md`), whoever named it (`share-paths.ts`): live
+     * mode's writer writes only what this says (`fence-files.ts`).
      */
     covers(path: string): boolean
     /**
@@ -274,6 +278,9 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         storage.covers = (path) => {
             const share = storage.state?.share
             if (!share) return true
+            // Never a path out of the vault or a hidden one, whatever the
+            // share's paths say (a peer's fence names any path it likes).
+            if (!writablePath(path)) return false
             const persistence = persistenceOf(editor)
             const note = persistence?.options.filepath
             // The editor on a note of the share (the sharer's vault or the

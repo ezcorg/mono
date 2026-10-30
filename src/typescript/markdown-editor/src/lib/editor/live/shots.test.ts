@@ -85,7 +85,7 @@ suite('Live mode, shot for the review', () => {
         await liveOf(carol.editor)!.start()
         await waitFor(() => liveOf(carol.editor)!.session!.ready, 6000)
         insert(carol, ' Perhaps ship it on Friday?', 'Second paragraph.')
-        await until([alice, carol], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'))
+        await until([alice, carol], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls'))
         carol.container.style.display = 'none'
         await shoot('suggestion')
     }, 60_000)

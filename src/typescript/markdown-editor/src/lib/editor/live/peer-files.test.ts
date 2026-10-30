@@ -171,13 +171,24 @@ describe('A fence’s field, for a joiner', () => {
         return () => [...input.closest('.cm-editor')!.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim() ?? '')
     }
 
-    it('Can comment: no command that names a file, and it says why', async () => {
-        const { bob } = await fenced('comment')
-        const rows = await inFenceField(bob, 'test.md')
-        await waitFor(() => rows().some((r) => r.startsWith('No file can be named here')), 3000).catch(() => {
+    // Reconciled with the live-components stream (its item 5a, decision
+    // (i)): live, a fence is detached (its name only; nothing is read or
+    // written), so a commenter naming one makes a suggestion, a proposed
+    // file the sharer accepts or not. The field offers the name; nothing
+    // reaches any store.
+    it('Can comment, live: a name given in the field names the fence only (a suggestion), no file written', async () => {
+        const { alice, bob } = await fenced('comment')
+        const rows = await inFenceField(bob, 'proposed.ts')
+        await waitFor(() => rows().some((r) => /^Create new file/.test(r)), 3000).catch(() => {
             throw new Error(JSON.stringify(rows()))
         })
-        expect(rows().filter((r) => /^(Create new file|Save as|Rename to|Delete)/.test(r))).toEqual([])
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => /```proposed\.ts/.test(text(bob)), 4000)
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        const store = [...bob.stores.values()][0]
+        expect(await store.exists('proposed.ts').catch(() => false)).toBe(false)
+        expect(await bob.vault.fs.exists('proposed.ts').catch(() => false)).toBe(false)
+        expect(await alice.vault.fs.exists('proposed.ts').catch(() => false)).toBe(false)
     }, 30_000)
 
     it('Can edit: the naming commands are offered as ever', async () => {

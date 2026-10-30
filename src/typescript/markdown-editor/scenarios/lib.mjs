@@ -76,18 +76,24 @@ export const caretPositionOf = (page) => page.evaluate(() => window.editor.state
 export const drawnCaretPositionsOf = (page) =>
     page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-presence')].map((el) => window.editor.view.posAtDOM(el, 0)))
 
-/** The suggestion bars in the note: who, and the buttons offered. */
+/** The suggestions' controls in the note (✓ and ×): who (from ✓'s title),
+ *  and the buttons offered (their titles). */
 export const suggestionBarsOf = (page) =>
     page.evaluate(() =>
-        [...document.querySelectorAll('.ezco-mde-body .ezco-mde-suggestion-bar')].map((bar) => ({
-            who: bar.querySelector('.ezco-mde-suggestion-who')?.textContent ?? '',
-            buttons: [...bar.querySelectorAll('button')].map((b) => b.textContent),
+        [...document.querySelectorAll('.ezco-mde-body .ezco-mde-suggestion-controls')].map((controls) => ({
+            who: controls.querySelector('.is-accept')?.getAttribute('title') ?? '',
+            buttons: [...controls.querySelectorAll('button')].map((b) => b.getAttribute('title')),
         })),
     )
 
 /** Text marked as suggested in the note (inserted or deleted, pending). */
 export const suggestedTextOf = (page) =>
-    page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body [data-suggestion]:not(.ezco-mde-suggestion-bar)')].map((el) => el.textContent).join(''))
+    page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body [data-suggestion]:not(.ezco-mde-suggestion-controls)')].map((el) => {
+        // The drawing's own text, without the controls inside a block.
+        const copy = el.cloneNode(true)
+        copy.querySelectorAll('.ezco-mde-suggestion-controls').forEach((c) => c.remove())
+        return copy.textContent
+    }).join(''))
 
 /** Which engine: the commands key differs (keys.ts, `reservingBrowser`). */
 const engineOf = (page) => page.context().browser()?.browserType().name() ?? 'firefox'
@@ -227,7 +233,10 @@ async function lastLineStartOf(locator) {
     return locator.evaluate((el) => {
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
         let last = null
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.trim()) last = node
+        // The note's own text: not a peer's name tag or a suggestion drawn
+        // in it (widgets, `contenteditable="false"`), which stand elsewhere.
+        const ownText = (node) => !el.contains(node.parentElement.closest('[contenteditable="false"]'))
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.trim() && ownText(node)) last = node
         if (!last) {
             const r = el.getBoundingClientRect()
             return { x: r.left + 4, y: r.top + r.height / 2 }

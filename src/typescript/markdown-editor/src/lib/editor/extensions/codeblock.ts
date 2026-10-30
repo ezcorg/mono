@@ -576,9 +576,23 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // fence typed live and named in its field read the file in and
             // sent it, its node never named).
             const outsideShare = (opened?: string | null) => [node.attrs.file, opened].some((path) => !!path && (editor.storage as any).share?.covers?.(path) === false)
+            // Live, the block is `detached` (its name without its file: the
+            // text is the shared document's) unless it names a file outside
+            // the share that this replica holds: that one is shown from disk,
+            // read-only, and none of it goes into the note (5b). A file this
+            // replica does not hold (a peer proposing a new one, a joiner's
+            // fence) has no private text to keep: detached, typed and sent.
+            // Settled once the filesystem is there (below); detached until.
+            let detachedHere = !!(editor.storage as any).liveSession?.live && !outsideShare()
+            const privateView = () => !detachedHere
+            // A joiner's view of a fence withheld by the vault's holder.
+            let withheld = false
             const forwardUpdate = (cmView: EditorView, update: ViewUpdate) => {
                 if (updating) return
-                if (outsideShare(update.state.field(currentFileField, false)?.path)) return
+                // A file outside the share shown from disk: nothing of it
+                // goes into the note (5b). A detached block (live, no such
+                // file here) is the note's text and goes on as any.
+                if (privateView() && outsideShare(update.state.field(currentFileField, false)?.path)) return
                 // A block hidden behind another tab (code-tabs.ts) never
                 // moves the note's caret: it may still hold the focus just
                 // after the tab was chosen, and its selection, forwarded
@@ -771,13 +785,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let shadow: string | null = null;
             const syncFileAttrs = (update: ViewUpdate) => {
                 if (updating) return;
-                // In live mode the block opened no file (below): its name
-                // and lines stay the note's, never the field's. A file the
-                // share does not cover is the exception (5b): the block
-                // shows it from disk, the note keeps its name (and none of
-                // its text), so the host's note keeps its fence named.
+                // In live mode the block holds its name without the file
+                // (codeblock's `detached`, below): a name given in the field
+                // is the fence's, and reaches the others with the note; its
+                // lines stay the note's (no region is read live). A file the
+                // share does not cover that this replica holds is shown from
+                // disk (5b: `privateView`), the note keeping its name and
+                // none of its text: its name syncs too.
                 const next = update.state.field(currentFileField, false);
-                if (live && !outsideShare(next?.path)) return;
                 if (!next || next.loading) return;
                 // A stand-in is the fence's for language services only: the
                 // fence stays unnamed in the note.
@@ -794,7 +809,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
 
                 const newFile = next.path ?? null;
                 const newLang = next.language ?? current.attrs.language ?? 'markdown';
-                const newLines = region ? formatLineRange(region) : null;
+                const newLines = live ? current.attrs.lines ?? null : region ? formatLineRange(region) : null;
                 if (current.attrs.file === newFile && current.attrs.language === newLang && current.attrs.lines === newLines) return;
                 // The same language under another name (`ts` for `javascript`)
                 // is no change: a note is not rewritten for being opened.
@@ -818,6 +833,24 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 const standIn = newFile === null && current.attrs.file === null && this.options.standIns && shadowPath(tr.doc, pos, tr.doc.nodeAt(pos)!, persistenceOf(editor)?.options.filepath) !== null;
                 if (standIn) {
                     adoptingStandIn.add(tr.doc.nodeAt(pos)!);
+                    view.dispatch(tr);
+                    return;
+                }
+                // Live, a name outside the share: the block is made again, so
+                // it is the right kind (`detachedHere`): this replica's own
+                // file shown from disk (and kept out of the note), or, named
+                // here for a file this replica does not hold, still detached
+                // (`namedHere`: the caret may be in the field, not the block).
+                if (live && newFile && current.attrs.file !== newFile && outsideShare(newFile)) {
+                    const made = tr.doc.nodeAt(pos)!;
+                    namedHere.add(made);
+                    // The caret after the block, in the note: the old view (and
+                    // its field, which held the focus) goes, and a selection
+                    // left inside the new one sent every later focus into its
+                    // field (a click elsewhere in the note typed into it). A
+                    // detached block takes the focus back into its code below.
+                    const after = Selection.findFrom(tr.doc.resolve(pos + made.nodeSize), 1, true) ?? Selection.near(tr.doc.resolve(pos + made.nodeSize), -1);
+                    tr.setSelection(after);
                     view.dispatch(tr);
                     return;
                 }
@@ -986,6 +1019,8 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 }
             }, true);
 
+            // Whether this editor's caret is in the block (a fence made here
+            // by typing or a command has it; one arriving from a peer not).
             const caretWithin = () => {
                 const at = getPos();
                 const { from } = view.state.selection;
@@ -1026,6 +1061,35 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 // file beside the note, written from the fence (the note is the
                 // source of truth) before the fence opens it.
                 // (`standInFs`: the block is built now and reads the file once written.)
+                // Live: a file outside the share that this replica holds is
+                // shown from disk; any other fence is detached.
+                // Two kinds of fence name a file outside the share: one this
+                // replica holds (shown from disk, read-only), and one that
+                // arrived from the note empty and is not being made here (a
+                // peer's view of the host's private file: empty, read-only,
+                // 5b). A fence being named here (the caret in it: a peer
+                // proposing a new file) stays detached, typed and sent.
+                if (live && outside) {
+                    const onDisk = await fs.exists(node.attrs.file).catch(() => false);
+                    const named = namedHere.has(node);
+                    // Only a joiner (its files the share's store) is shown a
+                    // fence withheld by the vault's holder; the holder itself,
+                    // not holding the file, has nothing withheld: the note's text.
+                    const arrived = inShareStore && !node.textContent && !caretWithin() && !named;
+                    namedHere.delete(node);
+                    detachedHere = !(onDisk || arrived);
+                    // Made again for the name just given, detached: the code is
+                    // where to type next, as after a stand-in is adopted (a
+                    // file shown from disk takes no focus: it is read-only).
+                    if (named && detachedHere) requestAnimationFrame(() => {
+                        if (!destroyed) cm.focus();
+                    });
+                    // What kind the block is, on its element (tests, a host's styles).
+                    dom.setAttribute('data-live-file', onDisk ? 'disk' : arrived ? 'withheld' : 'note');
+                    withheld = arrived;
+                }
+                if (destroyed || editor.isDestroyed) return;
+                const shownHere = detachedHere && live ? (editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) : shown;
                 const at = getPos();
                 shadow = !live && mayWrite && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
                 const blockFs = shadow ? standInFs(fs, shadow, node.textContent) : fs;
@@ -1040,7 +1104,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 cm.setState(EditorState.create({
                     doc: node.textContent || '',
                     extensions: [
-                        ...shown,
+                        ...shownHere,
                         hiddenCode.of(codeHidden ? notEditable : []),
                         keymap.of(codemirrorKeymap()),
                         basicSetup,
@@ -1059,7 +1123,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // text: so its field says, muted, at rest. Never
                             // written: the fence stays without an info string.
                             blankLabel: 'text',
-                            filepath: live && !outside ? undefined : shadow ?? node.attrs.file,
+                            // Live, the fence keeps its name but not its file: the
+                            // text is the note's (the shared document's), the name
+                            // only names it (codeblock's `detached`); a file outside
+                            // the share this replica holds is shown from disk (5b).
+                            filepath: detachedHere ? node.attrs.file ?? undefined : shadow ?? node.attrs.file,
+                            detached: detachedHere,
                             anonymous: shadow !== null,
                             range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
@@ -1068,7 +1137,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // The field names files as the title bar may: not
                             // where the share's grant writes none (asked at
                             // each listing).
-                            mayNameFiles: () => (editor.storage as any).share?.mayWrite?.() !== false,
+                            // Live and detached, a name only names the fence (nothing is
+                            // written): a commenter may name one, as a suggestion.
+                            mayNameFiles: () => (editor.storage as any).share?.mayWrite?.() !== false || (live && detachedHere),
                             search,
                             files,
                             // The group's tabs in the toolbar (code-tabs.ts):
@@ -1252,9 +1323,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     }
                     node = updated
                     if (updating) return true
-                    // Outside the share: the block keeps the file's text,
-                    // whatever the note's body (emptied, `emptyUncoveredFences`).
-                    if (outsideShare(cm.state.field(currentFileField, false)?.path)) return true
+                    // A fence a joiner took for one withheld (empty, naming a
+                    // file outside the share) that gets text after all: another
+                    // peer's new file, typed into. Made again, detached.
+                    if (withheld && updated.textContent) return false
+                    // Outside the share and shown from disk: the block keeps the
+                    // file's text, whatever the note's body (emptied,
+                    // `emptyUncoveredFences`). Detached, it is the note's text.
+                    if (privateView() && outsideShare(cm.state.field(currentFileField, false)?.path)) return true
 
                     let newText = updated.textContent, curText = cm.state.doc.toString()
                     // The note set again from its file (a refresh, a load of
@@ -1348,6 +1424,9 @@ const standInCleanups = new WeakMap<object, () => void>();
 /** Blocks whose view is being built again to take a stand-in file (see
  *  `syncFileAttrs`): the new view focuses the code, not the toolbar. */
 const adoptingStandIn = new WeakSet<PMNode>();
+/** Fences named in this replica's field just now (live, outside the share):
+ *  made again as their kind, a name typed here not taken for one arrived. */
+const namedHere = new WeakSet<PMNode>();
 /** Terminals just made from a fence's dropdown, whose new view takes the
  *  focus (the field that had it is gone with the old view). */
 const focusOnMount = new WeakSet<PMNode>();

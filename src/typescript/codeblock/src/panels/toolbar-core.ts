@@ -208,6 +208,10 @@ export interface ToolbarHost {
      *  false for a share held to read or comment, whose log refuses them.
      *  The commands that take a name are then not offered. */
     mayNameFiles?: () => boolean;
+    /** The block names a file without holding it (`CodeblockConfig.detached`):
+     *  creating, saving as or renaming only names the block. Nothing is
+     *  written, and a name taken in this filesystem is no overwrite. */
+    detached?: boolean;
     /** The tabs of the group the block stands in, in order, this block's
      *  `active`. Given, the field is drawn as a tab among them, with "+"
      *  after the last; the host calls `refreshTabs()` when they change. */
@@ -1949,6 +1953,12 @@ export class ToolbarCore {
     }
 
     private async checkOverwriteAndExecute(path: string, action: OverwriteMode['action'], execute: () => void | Promise<void>, oldPath?: string) {
+        // A name only: no file is written, so none is replaced.
+        if (this.host.detached) {
+            this.setResults([]);
+            this.open(path, { skipSave: true });
+            return;
+        }
         // A rename to another spelling of the same name is not a replacement,
         // even where the disk says a file of that name exists (it is this one).
         const exists = await pathTaken(this.host.fs, path, action === 'rename' ? oldPath : undefined);
@@ -1986,6 +1996,12 @@ export class ToolbarCore {
      * first (the overwrite question), as before.
      */
     private async createFlow(pathToOpen: string, action: 'save-as' | 'create-file', run: () => Promise<void>) {
+        // Detached (a live note's fence): a name only, nothing written.
+        if (this.host.detached) {
+            this.setResults([]);
+            this.open(pathToOpen, { skipSave: true });
+            return;
+        }
         this.holdSwitch(pathToOpen);
         try {
             if (await pathTaken(this.host.fs, pathToOpen)) {

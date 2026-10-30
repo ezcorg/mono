@@ -244,7 +244,12 @@ export const Embed = Node.create<EmbedOptions>({
                 if (!fs || !resolution?.exists) {
                     release()
                     dom.className = 'ezco-mde-embed is-missing'
-                    dom.replaceChildren(card(`${parts.target || 'this note'} (not written yet)`, follow))
+                    // A joiner holds only the share's files: a target it does
+                    // not hold may well be in the host's vault. Its name only,
+                    // never "not written yet".
+                    const share = (editor.storage as { share?: { state?: { share?: { store?: unknown } } | null } }).share?.state?.share
+                    const joined = !!share && !!fs && fs === share.store
+                    dom.replaceChildren(card(joined ? `${parts.target || 'this note'} · not in this share` : `${parts.target || 'this note'} (not written yet)`, follow))
                     return
                 }
                 const path = resolution.path

@@ -27,7 +27,7 @@ export interface Person {
 }
 
 /** The harness for a test file (its `afterEach` tears everyone down). */
-export function harnessFor(options: { width?: string } = {}) {
+export function harnessFor(options: { width?: string; height?: string } = {}) {
     const NOTE = ['---', 'id: plan-1', '---', '', '# Plan', '', 'First paragraph.', '', 'Second paragraph.'].join('\n')
 
 
@@ -59,6 +59,7 @@ export function harnessFor(options: { width?: string } = {}) {
         }
         const container = createTestContainer(`live-${name}`)
         if (options.width) container.style.width = options.width
+        if (options.height) container.style.height = options.height
         const editor = createEditor({
             element: container,
             fs: { fs: vault.fs, filepath: files[path] !== undefined ? path : undefined, autoSave: true },
@@ -78,17 +79,20 @@ export function harnessFor(options: { width?: string } = {}) {
 
     const text = (p: Person) => getMarkdownContent(p.editor)
 
-    /** Alice shares the plan with `rights`, Bob (and others) join by the link. */
-    async function shared(rights: 'read' | 'comment' | 'edit' = 'edit') {
-        const alice = await person('alice', { 'notes/plan.md': NOTE })
+    /** Alice shares the plan (`note`, the harness' own by default) with
+     *  `rights` (her vault holding `files` too), Bob (and others) join by
+     *  the link. */
+    async function shared(rights: 'read' | 'comment' | 'edit' = 'edit', note: string = NOTE, files: Record<string, string> = {}) {
+        const alice = await person('alice', { ...files, 'notes/plan.md': note })
         const link = await shareOf(alice.editor)!.make({ scope: 'note', rights })
         return { alice, link }
     }
 
-    async function join(name: string, link: string): Promise<Person> {
+    /** `name` joins by `link`, once the note (`arrived`: a text of it) is in. */
+    async function join(name: string, link: string, arrived = 'First paragraph.'): Promise<Person> {
         const someone = await person(name)
         await shareOf(someone.editor)!.open(link)
-        await waitFor(() => text(someone).includes('First paragraph.'), 5000)
+        await waitFor(() => text(someone).includes(arrived), 5000)
         return someone
     }
 

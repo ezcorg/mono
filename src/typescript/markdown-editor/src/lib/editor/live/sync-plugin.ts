@@ -359,7 +359,9 @@ export class LiveSession {
             // Every edit of the editor's own, mapped, until it is a change.
             state: { init: () => null, apply: (tr) => session.track(tr) },
             filterTransaction: (tr) => {
-                if (tr.getMeta(fileReadMeta)) session.fileReads++
+                // A file read into the note (a fence named by a file, given its
+                // text): never while live. A naming that reads nothing is no read.
+                if (tr.getMeta(fileReadMeta) && tr.docChanged) session.fileReads++
                 return true
             },
             view: (view) => {
@@ -924,7 +926,13 @@ export class LiveSession {
                     // Beside the document, not in it; forwarded, so whoever
                     // may accept it sees it.
                     this.inbox.delete(hash)
-                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: this.rejectedBy.has(hash), deps: decoded.deps, decoded })
+                    // Made on a suggestion dropped here (rejected, the
+                    // suggester's later words still on their way when the
+                    // rejection was made): it cannot be taken without it, so
+                    // it is dropped too, or it would stand alone as a new
+                    // suggestion showing the rejected text with it.
+                    const onDropped = decoded.deps.some((dep) => this.held.get(dep)?.dropped)
+                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: this.rejectedBy.has(hash) || onDropped, deps: decoded.deps, decoded })
                     this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
                     this.options.onChange?.(entry.change, 'suggestion')
                     this.changed()
@@ -1270,7 +1278,33 @@ export class LiveSession {
         }
         this.timings.read = performance.now() - t0
         this.timings.regionUnits = units.length
-        const tr = view.state.tr.replace(region.from + start, region.from + endA, next ? next.slice(start, endB) : Slice.empty)
+        let tr = view.state.tr.replace(region.from + start, region.from + endA, next ? next.slice(start, endB) : Slice.empty)
+        // The diff's ends are found from either side independently: with a
+        // block inserted just before one of its kind (a fence pasted before a
+        // fence), the start falls inside the old block at the two texts'
+        // common prefix ("const from|Peer", "const from|Host") and the open
+        // slice put there split it: three fences where the note had two, and
+        // the replicas never converged (the CRDT was right; the view was
+        // not). The result is checked against the region read back; when it
+        // differs, the differing top-level blocks are replaced whole.
+        const expected = fresh.size > 0 || old.size > 0 ? doc.replace(region.from, region.to, new Slice(fresh, 0, 0)) : doc
+        if (!tr.doc.eq(expected)) {
+            let first = 0
+            while (first < old.childCount && first < fresh.childCount && old.child(first).eq(fresh.child(first))) first++
+            let lastOld = old.childCount
+            let lastNew = fresh.childCount
+            while (lastOld > first && lastNew > first && old.child(lastOld - 1).eq(fresh.child(lastNew - 1))) {
+                lastOld--
+                lastNew--
+            }
+            let from = region.from
+            for (let i = 0; i < first; i++) from += old.child(i).nodeSize
+            let to = from
+            for (let i = first; i < lastOld; i++) to += old.child(i).nodeSize
+            const blocks: PMNode[] = []
+            for (let i = first; i < lastNew; i++) blocks.push(fresh.child(i))
+            tr = view.state.tr.replaceWith(from, to, blocks)
+        }
         tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
         this.baseline = tr.doc
         this.mirrored(tr.doc)

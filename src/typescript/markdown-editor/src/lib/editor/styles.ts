@@ -857,6 +857,15 @@ export const styleModule: StyleModule = new StyleModule({
         '&.ezco-mde-body > .ezco-mde-front-matter.is-blank + *': {
             'margin-top': 0,
         },
+        // A suggested property's card (live/workspace.ts) stands between the
+        // front matter and the title: the title sits under it as it would
+        // under the properties, not a heading's gap further down.
+        '&.ezco-mde-body > .ezco-mde-front-matter + .ezco-mde-suggestion-properties': {
+            'margin-top': 0,
+        },
+        '&.ezco-mde-body > .ezco-mde-suggestion-properties + *': {
+            'margin-top': '0.75rem',
+        },
     },
     // Block-action overlay — a tall narrow button that spans the full
     // height of the active block. Its right border is the visible
@@ -4583,11 +4592,6 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The text a suggestion's bar is about, while the bar is pointed at or
     // holds the focus (two suggestions over one stretch).
-    '.ezco-mde-suggestion-del.is-pointed, .ezco-mde-suggestion-ins.is-pointed': {
-        outline: '1px solid var(--ezco-mde-comment-color)',
-        'outline-offset': '1px',
-        'border-radius': '2px',
-    },
     // One's own suggestion, rejected: where it stood, struck and muted,
     // with who rejected it, until put away (live/workspace.ts).
     '.ezco-mde-suggestion-rejected': {
@@ -4602,7 +4606,136 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 18%, transparent)',
         'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
     },
-    '.ezco-mde-suggestion-bar': {
+    // A suggestion that adds or takes out whole blocks (list items, a
+    // fence, a table): the blocks it takes out struck (the line through
+    // reaches every line of text in them), the ones it adds drawn as the
+    // blocks they are, tinted, with a rule down their left edge in place of
+    // the inline insertion's dashed underline.
+    '.ezco-mde-suggestion-del.is-block': {
+        'border-radius': '2px',
+    },
+    '.ezco-mde-suggestion-ins.is-block': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 14%, transparent)',
+        'border-bottom': 'none',
+        'box-shadow': 'inset 2px 0 0 var(--ezco-mde-comment-color)',
+        'border-radius': '2px',
+    },
+    // A fence suggested, drawn as a small card: its file's name (or its
+    // language) over its code, in the code's face; a proposed file says so,
+    // and says when a file of its name exists here.
+    '.ezco-mde-suggestion-fence': {
+        margin: '4px 0',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        overflow: 'hidden',
+    },
+    '.ezco-mde-suggestion-fence-head': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        padding: '2px 8px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-context-menu-color)',
+        'border-bottom': '1px solid var(--ezco-mde-context-menu-border)',
+    },
+    '.ezco-mde-suggestion-fence-name': {
+        'font-family': 'var(--cm-font-family)',
+    },
+    '.ezco-mde-suggestion-fence-tag': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-suggestion-fence-tag.is-conflict': {
+        color: 'var(--ezco-mde-warning)',
+    },
+    '.ezco-mde-suggestion-fence-code': {
+        margin: 0,
+        padding: '6px 8px',
+        'font-family': 'var(--cm-font-family)',
+        'font-size': '14px',
+        'line-height': 1.5,
+        'white-space': 'pre-wrap',
+        background: 'transparent',
+    },
+    // A live fence naming a file the share does not cover, as its writer
+    // sees it (live/fence-files.ts): the name, why it is not written, ✓/×.
+    '.ezco-mde-file-proposal': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        margin: '4px 0 2px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-context-menu-color)',
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
+    },
+    // A suggested property (live/workspace.ts): the front matter as it
+    // would read, the lines it adds or changes tinted.
+    '.ezco-mde-suggestion-properties .is-changed': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 28%, transparent)',
+    },
+    // A line's last word and the controls after it: one unit, never wrapped
+    // apart (a pill alone on a line was about nothing next to it).
+    '.ezco-mde-suggestion-tail': {
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-suggestion-fence-head .ezco-mde-suggestion-controls': {
+        'margin-left': 'auto',
+    },
+    // The controls beside a suggestion (live/workspace.ts): ✓ and ×, two
+    // glyph buttons on the context menu's surface, ringed in the
+    // suggester's hue (two suggesters side by side are told apart). Who
+    // suggested it, and what a press brings with it, are in the titles.
+    '.ezco-mde-suggestion-controls, .ezco-mde-file-proposal-controls': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '1px',
+        'margin-left': '4px',
+        padding: '1px',
+        'vertical-align': 'text-bottom',
+        'line-height': 1,
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'text-decoration': 'none',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid color-mix(in srgb, var(--ezco-mde-suggester, var(--ezco-mde-comment-color)) 70%, var(--ezco-mde-context-menu-border))',
+        'border-radius': '6px',
+        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'user-select': 'none',
+        '-webkit-user-select': 'none',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-suggestion-controls[data-author-hue="${k}"]`,
+        { '--ezco-mde-suggester': `var(--ezco-mde-author-${k})` },
+    ])),
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '20px',
+        height: '18px',
+        padding: 0,
+        color: 'inherit',
+    },
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button svg, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button svg': {
+        width: '12px',
+        height: '12px',
+    },
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-accept:hover, .ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-accept:focus, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-accept:hover, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-accept:focus': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:focus, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:focus': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-danger)',
+    },
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button:focus-visible, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button:focus-visible': {
+        'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-accent)',
+    },
+    // A rejection's notice (the suggester's side): who rejected it and a ×.
+    '.ezco-mde-suggestion-notice': {
         display: 'inline-flex',
         'align-items': 'center',
         gap: '4px',
@@ -4634,7 +4767,7 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'pointer',
         outline: 'none',
     },
-    '.ezco-mde-suggestion-button:hover, .ezco-mde-suggestion-button:focus-visible, .ezco-mde-suggestion-button:focus': {
+    '.ezco-mde-suggestion-notice .ezco-mde-suggestion-button:hover, .ezco-mde-suggestion-notice .ezco-mde-suggestion-button:focus': {
         background: 'var(--ezco-mde-accent)',
         color: 'var(--ezco-mde-accent-fg)',
     },

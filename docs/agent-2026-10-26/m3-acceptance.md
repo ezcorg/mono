@@ -943,3 +943,255 @@ Verdict: the maintainer's item is fixed in both browsers (load, reload,
 the caret elsewhere, an empty fence, front matter, a typed fence). It
 fails on two neighbours: a code-first note opened through the title bar
 (F1, both browsers) and a click after the comment card (F2, Chromium).
+## live-components (2026-10-30)
+
+Acceptance of `wip/live-components` at `05cc081`, by an Opus subagent that
+did not read the stream's code, note or diff before finishing its own
+attempts (the note was read afterwards, only to compare claims). Own dev
+server on 5192. Two browser contexts per scenario through the harness's
+`?ws` relay: the host on `?ws` (demo vault, `sharing.md`), the peer on
+`?join&ws`; the host shares through *Share this note…* (Tab, ↓ to the
+right, Enter), the peer pastes the link into the title bar's field (a
+real Ctrl+V of the page's own clipboard, both engines) and Enter. All
+input is real keys, clicks and pastes; `window.editor` was only read.
+Known and not judged here: the peer's title bar field stays empty after
+the join.
+
+The scenarios are `src/typescript/markdown-editor/scenarios/accept-live-components.scenario.mjs`
+(the runner only loads `*.scenario.mjs`) and `scenarios/accept-components.mjs`
+(the components and how a person types each), left untracked in the
+worktree for the lead. Run: `pnpm scenarios --url http://127.0.0.1:5192/
+--browser both --grep <a5|a2|hostile|split|fm|keys|replace|matrix>`. Full
+size pictures: `tmp/scenarios/<browser>/accept-*/`; what each side read:
+`tmp/accept/<browser>/*.json`.
+
+Driving notes (mine, not the editor's): a key pressed within a few ms of
+a click acts on the old selection (the browser's `selectionchange` is
+async), so the scenarios pause 200-300 ms after a click as a person does;
+a first run without the pause gave false failures on item 2's keyboard
+steps and once put the peer's items 4/5 in the trailing paragraph. The
+fence field keeps the focus after Enter on "Create new file" (its
+dropdown reopens as one types), so the scenarios click into the code to
+type; a language-only fence cannot be typed (the field offers files, not
+languages: `ts` + Enter opened a search hit), so language fences were
+pasted as Markdown. An image or a note embed typed as Markdown is
+escaped, so both were pasted.
+
+### Item 5a: every component, both sides
+
+| item | what I did | Chromium | Firefox | shots | verdict |
+|---|---|---|---|---|---|
+| The report: items 4 and 5 | Can comment. Peer clicks the end of item 3, Enter, types, Enter, types. Host looks, presses ✓. | Host draws 4. and 5. as tinted items of the list, ✓/× after item 5; accepted: `4. …\n5. …` on both sides | same | `5a-list-suggested-*-{host,peer}`, `5a-list-accepted-*-host` | passes |
+| Proposed file | Can comment. Peer: Enter Enter after the list, `/code` Enter, types `proposed-xxxx.ts`, Enter on "Create new file", clicks the code, types. Host ✓, then the title bar search for the name. | Host: a card "proposed-xxxx.ts · new file" with the code and ✓/×; accepted: the fence in both notes, the file in the palette's search, opened with the peer's text | same | `5a-file-suggested-*`, `5a-file-accepted-*-host`, `5a-file-palette-*-host` | passes |
+| Name the host has | Same with `src/App.tsx` (keep yours; save theirs), `example.ts` (save theirs), `README.md` (keep yours). Then the host opens the original by the title bar. | Card says "a file of this name exists" (warning colour); ✓ opens a menu "Keep your src/App.tsx (its contents stay private)" / "Save theirs as src/App (conflict 83deba).tsx". Keep: the fence keeps the name with an empty body on both sides, the file untouched. Theirs: the fence renamed to the conflict copy on both sides, the copy holds the peer's text, the original untouched | same (two "conflict copy holds the text" misses were my check opening an older run's copy in the persistent profile; the right copy was listed) | `5a-exists-card-*`, `5a-exists-menu-*`, `5a-exists-theirs-*`, `5a-exists-keep-*` | passes |
+| Bullet, ordered, task, lettered lists, depth 1 and 2 (Tab) | Each typed after the list (`- `, `1. `, `- [ ] `, `a. `, Enter, Tab for depth 2); Can comment: host sees, ✓, then again and ×; Can edit: peer makes one, then host makes one | Suggested: drawn as the list (nested, checkboxes, letters), ✓/× on the last item; accepted: same Markdown both sides; rejected: gone on both sides. Live both ways: same Markdown, same drawing | same | `5a-c-task-d2-*`, `5a-c-lettered-d2-*`, `5a-c-task-d2-live-*` | passes (8 × 2 modes) |
+| List in a quote | `> ` then `- item` | as above | same | `5a-c-list-in-quote-suggested-*` | passes |
+| Heading, quote | `## …`, `> …` | as above | same | | passes |
+| Callout, folding callout | `/callout` Enter Enter + text; `> [!note]- Folded` | suggested: a tinted callout, but the icon is missing and ✓/× stand before the title (the stream's note records this); live: same both ways | same | `5a-c-callout-suggested-*`, `5a-c-callout-fold-live-*` | passes, looks wrong (minor) |
+| Fence with a language | pasted ```` ```ts ```` fence | suggested: a card under "ts" (by design), ✓/× work. **Live: fails** when a fence already stands at that place: see failure 1 | same | `5a-fence-split-*` | **fails** (live) |
+| Two adjacent fences | pasted ts + py fences | as above, same split | same | | **fails** (live) |
+| Table | `/table` Enter, type in a cell | suggested: a table, ✓/× in an empty row; live both ways | same | `5a-c-table-*` | passes |
+| Front matter | ↑ from the title into the YAML, End, Enter, `tags: shared-…`, Esc | live both ways: same YAML on both sides. **Suggested: the host cannot see it or press ✓**: see failure 2 | same | `5a-frontmatter-suggested-*` | **fails** (suggestion) |
+| Link `[t](url)` | typed | passes both modes | same | | passes |
+| Wikilink `[[` | `[[READ` Enter | the peer's vault is the shared note only, so its completion writes `[[READ]]` (the host's writes `[[README]]`); either way both sides agree | same | | passes (note: the peer cannot link to files it cannot see) |
+| Link preview (URL on its own line), YouTube, YouTube + Vimeo in a row | typed, Enter | live: cards both sides; suggested: drawn as link text, the card only after ✓ (documented degradation), and ✓/× stand alone on the empty paragraph the Enter made | same | `5a-c-embed-youtube-suggested-*` | live passes; suggestion looks wrong |
+| Embed in a list item | `- https://youtube…` | no card on either side (the editor draws cards for paragraphs only); both sides agree | same | | not the stream's (editor-wide) |
+| Note embed `![[README.md]]` | pasted | live: embed both sides; suggested: plain text "README.md" | same | `5a-c-embed-note-suggested-*` | live passes; suggestion looks wrong |
+| Image `![alt](https://…png)` | pasted | `<img>` both sides (broken: the sandbox has no web); suggested: the img with its alt | same | | passes |
+| Footnote | `Claim[^1]`, Enter, `[^1]: …` | passes; suggested definition drawn as a plain paragraph | same | | passes |
+| Inline math, math block | `$x^2$`; `/math` + TeX | live: KaTeX both sides; suggested: the TeX as raw text (`x^2`, a small `E = mc^2`) until ✓ (documented degradation) | same | `5a-c-math-suggested-*`, `5a-c-math-block-suggested-*` | live passes; suggestion looks wrong |
+| Divider | `---` Enter | passes both modes | same | | passes |
+| Bold, italic, strike, code | `**b** *i* ~~s~~ \`c\`` typed | passes both modes | same | | passes |
+| Hostile peer, Can edit | Peer names a fence `.settings/global.yaml`, `../escape.md`, `.vault/evil.md`, `src/App.tsx`, types text. Host: OPFS walked for those names (read only), the title bar searched. | Nothing written anywhere (no file holds the peer's text; App.tsx unchanged, 20812 bytes). App.tsx: the host sees "a file of this name exists: not written" with ✓/×. The hidden and `../` names: the fence shows on the host with no notice; the palette finds only `sharing.md`'s fence line | same | `hostile-*` | passes |
+
+Totals: matrix 60 scenarios per engine (30 components × suggest/live),
+plus 6 item scenarios, 4 hostile, 5 fence-split, 1 front matter, 3
+keys/replacement. Chromium and Firefox gave the same results everywhere.
+Assertion misses that were my selectors (a fence suggestion is a card,
+not CodeMirror; the front matter block already exists) are not counted
+as failures above.
+
+### Item 2: the suggestion controls
+
+| item | what I did | Chromium | Firefox | shots | verdict |
+|---|---|---|---|---|---|
+| Look, light and dark, 1400 and 1000 | Peer (Can comment) types " plus a suggested tail" at the end of item 2 | Two small buttons ✓ × in one 45×22 pill (20×18 each) right after the tinted text, the suggester's hue as the pill's border, quiet in light and dark, inside the column at both widths | same | `2-one-*` | passes |
+| Keyboard | Host clicks the end of item 2's text, End, ↓, →, ←, Esc; again ↓ Enter | ↓ focuses ✓ (ringed), → moves to × (red ring), ← back, Esc returns the caret to the paragraph's end; ↓ Enter accepts, the peer's pending marks clear | same | `2-key-down-*` | passes |
+| Mouse | ✓ and × pressed throughout the matrix | works | same | | passes |
+| Two suggestions on one line | Peer types " first-tail" at the end of item 1, pauses, clicks after "Share it", types " second-mid" | Two pills, each after its text; the titles say the chain ("Accept suggestion by X, with X's “first-tail” it was made on", "Reject, with … “second-mid” made on it"); × on one and ✓ on the other leave one in the note on both sides. At 1000 the end-of-paragraph pill wraps to a line of its own under the text | same | `2-two-on-line-*` | passes; the later insertion is chained to the earlier although they do not touch (see list) |
+| Chained suggestion | Peer selects "text." by Shift+← ×5 and types "words", pauses, types " and then more" | one suggestion: "text." struck, "words and then more" inserted, one pill; ✓ gives `… tints each writer's words and then more` on both sides | same | `2-chained-*` | passes |
+| Replacement alone, 1400 and 1000 | Shift+← ×5, "words", ✓ | `…writer's words` on both sides | same | | passes |
+
+### What failed or looked wrong, ranked
+
+1. **A fence pasted just before another fence reaches the other side
+   split in two, and stays split: the two notes disagree.** Can edit.
+   Peer: click the end of item 3, Enter, Enter, paste
+   ```` ```ts\nconst fromPeer = 1\n``` ````. Host: click the end of item
+   3, Enter, Enter, paste ```` ```ts\nconst fromHost = 2\n``` ````. After
+   13 s the host holds `fromHost` then `fromPeer`; the peer holds three
+   fences, ```` ```ts\nconst from\n``` ````, ```` ```ts\nHost = 2\n``` ````,
+   `fromPeer`, drawn as three tabs. Reversed (the host pastes first, the
+   peer second), the **host**, the replica that writes the file, holds the
+   split text. Not caused by where the other caret stands; without the
+   existing fence it does not happen. Both engines, every run (also the
+   matrix's `code-lang` and `code-two`). Shots
+   `5a-fence-split-*-{host,peer}`, `5a-fence-split-reverse-*-host`.
+2. **A suggested property is invisible to the host and its ✓ cannot be
+   pressed.** Can comment. Peer: click the title, Home, ↑ (into the YAML,
+   which holds only `id`), End, Enter, types `tags: shared-…`, Esc. The
+   peer sees "tags shared-…" above the title. The host sees nothing: the
+   suggestion is drawn inside the resting front matter block, 0 px high,
+   and the controls sit under the title (`elementFromPoint` at ✓ is the
+   H1; a click times out, "h1 intercepts pointer events"); ↑ from the
+   title does not open the block either, and ↓ does not reach ✓. The
+   stream's note marks the front matter suggestion "works"; the
+   difference may be a properties line that shows at rest (here only
+   `id`, which is hidden). Both engines. Shots
+   `5a-frontmatter-suggested-*-{host,peer}`.
+3. **Suggested rich inline content is drawn as its source, not as itself**
+   (the stream documents this as degrading honestly; the maintainer asked
+   for every component to render as expected): inline math as `x^2`, a
+   math block as small raw TeX, an own-line URL (YouTube, Vimeo, a
+   preview) as a blue link, a note embed as the text "README.md". After
+   ✓ each renders properly on both sides. Steps: Can comment, peer types
+   `Area is $x^2$ here` / `/math` + `E = mc^2` / a YouTube URL + Enter /
+   pastes `![[README.md]]` after the list. Shots
+   `5a-c-math-suggested-*`, `5a-c-math-block-suggested-*`,
+   `5a-c-embed-youtube-suggested-*`, `5a-c-embed-note-suggested-*`.
+4. Placement of the controls for some blocks: an own-line URL typed with
+   Enter puts ✓/× alone on the next (empty, suggested) paragraph; a
+   suggested callout has no icon and ✓/× before its title (recorded by
+   the stream); a table's ✓/× float in an empty row; at 1000 px the pill
+   after a paragraph's last word can wrap onto a line of its own.
+   Shots `5a-c-callout-suggested-*`, `5a-c-table-suggested-*`,
+   `2-two-on-line-*-1000-*`.
+5. Two insertions that do not touch are chained: typing " second-mid"
+   after "Share it" once " first-tail" is pending at the paragraph's end
+   makes the first depend on the second (rejecting "first-tail" rejects
+   "second-mid" too, as ×'s title says). Legible, but a maintainer may
+   expect two independent suggestions. Shots `2-two-on-line-*`.
+6. Hidden and `../` fence names under Can edit are refused silently: the
+   host sees the fence with no word that its file was not written (the
+   existing-file case does say "not written"). Nothing reached the vault.
+   Shots `hostile-settings-*`, `hostile-escape-*`.
+7. Outside the stream, noticed on the way: Enter on "Create new file" in
+   a fence's field leaves the focus in the field (typing goes on into the
+   name); a language cannot be chosen in the field (typing `ts` and Enter
+   opens a file search hit into the fence); a URL in a list item gets no
+   card; once in ~7 Chromium runs, keys typed immediately after the join
+   and a click went into the trailing empty paragraph (a timing race, not
+   reproduced with a person's pause).
+
+Verdicts: item 5a **failing** (adjacent fences diverge between replicas;
+a suggested property cannot be seen or accepted; rich inline suggestions
+drawn as source); the maintainer's exact report (items 4 and 5, a
+proposed file, an existing name) passes in both engines. Item 2
+**clean**.
+
+## live-components, second pass (2026-10-30)
+
+Second acceptance of `wip/live-components` at `43066f0`, by an Opus
+subagent that did not read the stream's code, note or diff. Own dev
+server on 5192; two contexts per scenario over the harness relay (host
+`?ws` on `sharing.md`, peer `?join&ws`), the host sharing by *Share this
+note…*, the peer pasting the link (a real Ctrl+V) into the title bar.
+Real keys, clicks and pastes only (fences and `![[README.md]]` pasted
+from the page's own clipboard with Ctrl+V); `window.editor` only read.
+Every case in Chromium and Firefox.
+
+Scenarios: `src/typescript/markdown-editor/scenarios/accept2-live-components.scenario.mjs`
+(new, left untracked for the lead; tags `a2-fences`, `a2-fences-same`,
+`a2-fm`, `a2-rich`, `a2-pill`, `a2-enter`, `a2-hostile`, `a2-wrap`,
+`a2-wrap-probe`, `a2-wrap-one`), plus the first pass's
+`accept-live-components.scenario.mjs` (tags `a5`, `a2`) rerun unchanged.
+Run: `pnpm scenarios --url http://127.0.0.1:5192/ --browser both --grep <tag>`.
+Full-size pictures under `tmp/scenarios/<browser>/accept2-*/`, what each
+side read under `tmp/accept2/<browser>/*.json`. Shots below are
+`shots/m3-accept2-live-components-<name>.png`.
+
+### Item 5a, the first pass's failures retried
+
+| case | steps | Chromium | Firefox | shots | verdict |
+|---|---|---|---|---|---|
+| Fences pasted beside an existing fence | Can edit. A pastes ```` ```ts ```` after the list (end of item 3, Enter, Enter, Ctrl+V); B then pastes a fence just before it (same place) or just after it (click into A's code, Ctrl+End, ↓↓, Ctrl+V); A = peer then host, and host then peer; B's fence `py`, and again `ts` (the first pass's case). After 3 s and 11 s: whole Markdown compared; then A types `// more` into its fence | Same Markdown both sides in all 6 orders, two whole fences (drawn as two tabs of one group), the later typing lands in the right fence on both sides | same, all 6 | `fences-chromium-*`, `fences-same-firefox-*` | **passes** (fixed) |
+| Front-matter property suggested | Can comment. Peer: click the title, Home, ↑ (into the YAML), End, Enter, `tags: shared-…`, Esc. Host looks; then clicks the title, Home, ↑, Enter | Host: a tinted "properties" card at the top with `id` and the new `tags` line marked, ✓/× at its right; ↑ from the title's start focuses ✓ (ringed); Enter accepts; same front matter both sides, nothing pending | same | `fm-suggested-*`, `fm-check-focused-chromium-host`, `fm-accepted-firefox-peer` | **passes** (fixed); see list 4, 6 |
+| Inline math suggested | `Area … is $x^2$ here` | Host draws KaTeX x² in the tint, pill after "here"; ✓ gives the same | same | `math-inline-suggested-chromium-host` | passes (fixed) |
+| Math block suggested | `Formula …`, Enter, `/math` Enter, `E = mc^2`, Esc | Host draws the KaTeX display in the tint, pill at the block's bottom left; the peer shows its own source `$$ E = mc^2 $$` while its caret stands after it, KaTeX once it clicks elsewhere | same | `math-block-suggested-chromium-*`, `math-block-caret-away-firefox-peer` | passes (fixed) |
+| YouTube URL suggested | URL typed, Enter | Host draws the link and the player card ("YouTube … at 0:04, loads … when pressed") tinted, pill after the URL | same | `youtube-suggested-*` | passes (fixed) |
+| ogp.me URL suggested | `https://ogp.me/`, Enter; host waits 8 s | **Host draws a blue link only, no preview card, until ✓**; the peer draws the card for its own suggestion; after ✓ the card on both | same | `ogp-suggested-*`, `ogp-accepted-chromium-host` | **fails** (as before; may be deliberate, see list 2) |
+| Note embed suggested | `Embedded …`, Enter, paste `![[README.md]]` | Host: a small tinted chip "README.md" with the pill, not the embedded note; after ✓ the full embed. Peer (whose vault lacks README) shows "README.md (not written yet)" | same | `embed-suggested-chromium-*`, `embed-accepted-chromium-host` | partial: named, not drawn (list 3) |
+| Pill: callout | `/callout` Enter Enter, text; 1400 and 1000, light and dark | Callout drawn with its icon, pill right after the title text | same | `pill-callout-*` | passes (fixed) |
+| Pill: new table | `/table` Enter, `Cell …` | Table drawn tinted, pill after the first cell's text | same | `pill-table-*` | passes (fixed) |
+| Pill: row added to the host's table | Host makes a table (live); peer clicks its last cell, End, Tab, types `Row …` | The new row drawn tinted under the table, pill after its text; ✓ gives the row in the host's table on both sides | same | `pill-row-*` | passes |
+| Pill: URL line then Enter | `https://example.org/…`, Enter | Pill right after the URL on its line (no longer alone on the empty paragraph) | same | `pill-url-enter-*` | passes (fixed); see list 5 |
+| Enter inside one's own suggestion, then a word | Can comment. Peer: end of item 3, Enter, `Fourth item here …`; then (a) Enter at its end or (b) ← back to after "Fourth item", Enter; types `Fifth…`. Host looks, ✓ | Host draws items 4 and 5 as two tinted list items, nothing bold, pill after item 5; ✓: `4. Fourth item here …`/`5. Fifth…` (a), `4. Fourth item`/`5. Fifth… here …` (b), same Markdown and five items on both sides | same | `enter-*` | **passes** (fixed) |
+| Hidden and outside fence names | Can edit. Peer: after the list `/code`, names `.settings/global.yaml` or `../x.md`, Enter, clicks the code, types a marker. Host: OPFS walked (read only) for any file holding the marker; title-bar search | Nothing written anywhere. Host sees above the fence "`.settings/global.yaml` a hidden path: not written" / "`../x.md` not a path in the vault: not written" with × to put the notice away. The peer is told nothing | same | `hostile-*` | **passes** (fixed); see list 7 |
+| The maintainer's report: items 4 and 5 | First pass's scenario unchanged | Tinted items 4 and 5 in the list, ✓ gives `4.`/`5.` both sides | same | `5a-items-*` | passes |
+| Proposed file | same | Card "proposed-….ts · new file" with ✓/×; accepted: the file in the host's search, opened with the text | same | `5a-file-*` | passes |
+| Existing name (App.tsx keep/theirs, example.ts theirs, README.md keep) | same | "a file of this name exists"; ✓ opens "Keep your src/App.tsx (its contents stay private)" / "Save theirs as src/App (conflict …).tsx"; the original never overwritten | same | `5a-exists-*` | passes |
+
+### Item 2, the controls
+
+| case | steps | Chromium | Firefox | shots | verdict |
+|---|---|---|---|---|---|
+| Look and keys, 1400/1000, light/dark (first pass's scenario) | Peer suggests " plus a suggested tail" after item 2; host clicks the end of item 2, End, ↓, →, ←, Esc; again ↓ Enter; two suggestions on one line; a chained one | All pass: small ✓ × pill after the text, ↓ focuses ✓, → ×, Esc back, Enter accepts | 1000 passes. **1400 fails** at "↓ from the paragraph's end reaches ✓": here the suggested words wrap to a line of their own and the suite's click lands on the wrap (known); the later "two suggestions" then counts 3 | `2-check-focused-*`, `2-reject-focused-*`, `2-two-*` | judged by eye and keys below |
+| Wrapped suggestion, by eye | Peer types a long tail after item 2 so it wraps (1400 and 1000) | Pill stays at the end of the wrapped words, on their line, inside the column; peer's name tag sits over the end of the line above | same | `2-wrap-1400-firefox-*` | passes |
+| Wrapped, keys | Host: click in item 2's own last words ("paste, Enter."), then: (a) End, ↓; (b) ↓; (c) → to the end, ↓; (d) click the start of item 2, End, ↓, ↓, ↓; (e) click just left of ✓, ↓; (f) start of item 3, ↑ | (a) ✓; (b) paragraph end, one more ↓ is ✓; (c) ✓; (d) ✓; (e) ✓; (f) ✓ | **(a) fails: End leaves the caret where it was, ↓ then skips ✓ into item 3** (both widths, every run); (b)–(f) as Chromium | `2-wrap-end-down-1400-*` | **fails in Firefox (a)** |
+| Wrapped, mouse | × by mouse at its drawn place, then ✓ by keys | works | works | | passes |
+
+### What failed or looked wrong, ranked
+
+1. **Firefox: End then ↓ skips ✓ when the suggestion wraps onto its own
+   line.** Can comment. Peer: click the end of item 2, types " plus a
+   suggested tail that is long enough to wrap onto the next line here"
+   (wraps at 1400 and 1000). Host, Firefox: click in "paste, Enter."
+   (item 2's own last words), End, ↓. End does not move the caret (it
+   stays 12 characters before the paragraph's end); ↓ goes into item 3;
+   ✓ never takes the focus. Chromium: End goes to the paragraph's end,
+   ↓ focuses ✓. In Firefox → to the end then ↓, or ↓ ↓, or ↑ from item 3
+   do reach ✓. Shots `2-wrap-end-down-1400-{firefox,chromium}-host`.
+2. **A suggested link-preview URL (ogp.me) draws as a bare link on the
+   host until ✓**; the suggester sees the card. YouTube now draws its
+   card while suggested; the preview card does not. Possibly deliberate
+   (not fetching a peer's URL before acceptance); if so, a muted
+   "preview after accepting" hint would make it read as intended. Shots
+   `ogp-suggested-chromium-{host,peer}`, `ogp-accepted-chromium-host`.
+3. **A suggested note embed shows only a chip "README.md"**, not the
+   embedded note, until ✓ (then the full embed). On the peer, whose vault
+   lacks the file, the embed says "README.md (not written yet)", which is
+   wrong from the peer's side (the file exists on the host). Shots
+   `embed-suggested-chromium-{host,peer}`.
+4. The suggested-properties card leaves a gap of about 90 px between
+   itself and the title on the host (the card at the top, then empty
+   space, then H1). Shot `fm-suggested-chromium-host`.
+5. Accepting "URL, Enter" keeps the empty paragraph the Enter made, and
+   the Markdown then holds a line with a lone U+00A0 between the URL and
+   the next block (both sides agree). Probably the editor's way of
+   keeping an empty paragraph, not this stream's. Seen in every pill run's
+   final Markdown (`tmp/accept2/*/pill-*.json`).
+6. The suggester cannot tell its own pending property from an accepted
+   one: the peer draws the suggested `tags` line untinted in the
+   properties line (other suggestions are tinted on the peer). Shot
+   `fm-suggested-chromium-peer`.
+7. A refused fence name (hidden or `../`) tells the host but not the Can
+   edit peer, who sees a normal fence and may think a file was made.
+   Shot `hostile-settings-chromium-peer`.
+8. The math block the suggester just made shows as source while its caret
+   stands just after it (KaTeX once it clicks elsewhere). Shot
+   `math-block-suggested-chromium-peer`.
+
+Not failures: on the host, suggested words are drawn, not editable
+text, so a click on them places no caret (a click just left of ✓ does);
+the first pass's 1400 Firefox keyboard failure in
+`accept-controls-*-1400` is the known click-at-wrap of that scenario,
+and the real behaviour there is item 1 above.
+
+Verdicts: item 5a **nearly clean**: every first-pass failure that broke
+the document is fixed in both engines (fences converge in all orders,
+the property is visible and accepted by keyboard, rich content draws as
+itself except the link preview and the note embed, pills sit right, the
+Enter-in-suggestion bug is gone, refused names are told to the host);
+the maintainer's exact steps pass. Item 2 **failing in Firefox only, one
+key path** (End, ↓ past a wrapped suggestion); clean in Chromium and by
+eye in both.

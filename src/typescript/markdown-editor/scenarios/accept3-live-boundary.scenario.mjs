@@ -438,7 +438,11 @@ const caseB = (rights) => ({
         t.eq(hostItems, peerItems, 'the host shows the peer\'s suggested new item as a new item (same number of list items)')
         await look(t, 'b4-peer-enter')
         for (let i = 0; i < 4; i++) await peer.keyboard.press('ArrowLeft')
-        await t.within(host, () => caretAgrees(host, peer), 3000, 'host draws the caret after the peer\'s arrows')
+        // Under Can comment the words are a suggestion, drawn beside the
+        // host's note, not in it: no position of the host's note is the
+        // peer's (caretAgrees compares positions); the caret is drawn at the
+        // character instead, as a person sees it (live-components).
+        await t.within(host, async () => (await caretAgrees(host, peer)) || (rights === 'comment' && (await caretBy(host, nl.slice(0, -4)))), 3000, 'host draws the caret after the peer\'s arrows')
         await peer.keyboard.press('ArrowUp')
         await t.within(host, () => caretAgrees(host, peer), 3000, 'host draws the caret after the peer\'s ArrowUp')
         await look(t, 'b5-peer-arrows')

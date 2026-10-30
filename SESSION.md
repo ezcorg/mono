@@ -672,3 +672,57 @@ Incidental findings, deferred (see AGENTS.md).
   held 80 ms there. `acc3-b-1-comment` fails on a2fccc8 itself in both
   browsers (the peer's suggested new item shown as 3 items, not 4; the
   host draws no caret after the peer's arrows); not this stream's.
+## Mission 3, live-components (incidental)
+
+- Firefox, live: typing at the end of a code textblock's last line where
+  a peer's caret widget stands (the front matter, after the peer typed
+  there) puts the newline after the next characters typed
+  (`k1: v1k2: v2`); with `live.presence` off it is right. The components
+  suite skips "a front matter line" in Firefox for it. Presence (the
+  widget) is the live-boundary stream's.
+- A peer's caret is drawn at a stale place on the host in the demo (in the
+  middle of item 3's text after the peer typed items 4 and 5 below it):
+  `m3-live-components-5a-comment-2-items-suggested-host-*.png`.
+- After joining (the `?peer` pane's dialog, and `?join&ws` by the title
+  bar, both engines), the peer's first click in the note does not place
+  the caret (it stays at the note's end); the second does. The
+  components scenarios log it every run ("click 1 … did not place the
+  caret") and click again, as a person would. Seen on the host too, after
+  a press on a suggestion's ✓ (the note focused, the caret left where it
+  was). A first click in a fresh demo page works.
+- Typing `- [ ] ` gives a task list written `* [ ]` (the marker typed is
+  not kept), live or not.
+- iroh-web had no worker or wasm in the mission-3 worktrees (no
+  `wasm-bindgen` on the machine): `cargo install wasm-bindgen-cli
+  --version 0.2.114 --locked --root <dir>` and the package's build with it
+  on `PATH` fixed it in 35 s.
+- `src/typescript/markdown-editor/tmp/` is not gitignored (it shows in
+  `git status` in every worktree).
+- The suggestions' controls can be drawn again while a suggester's later
+  changes arrive (the group's tip moves); a press measured on the old
+  ones misses. A person pressing while the other still types may need a
+  second press.
+- `live.test.ts`'s palette-driven cases fail in Firefox (the harness's
+  `palette()` presses Ctrl+Shift+P, which Firefox reserves; ⌥⌘P there).
+- A joiner sees the note (from the share's sync) before its live document
+  has arrived, and keys typed then are dropped without a word (the editor
+  is not editable until the session is ready): the scenario's edit run lost
+  "Fourth item…" so once. A "joining…" state, or typing kept and merged.
+- On the base (`83fd50c`, the editor's sources put back, no share, the
+  demo's `test.md`, Chromium): a click in a paragraph, End, Enter, `/table`
+  Enter, type "cell text"; then a click in another paragraph leaves the
+  selection in the cell, and End and Shift+Home do nothing
+  (`tmp/probe-table.mjs` in the live-components worktree: the selection
+  stays `22918-22918` in "cell text" through all three). Not from the
+  live-components changes (reproduced with them reverted); likely the same
+  family as the first click after a join not placing the caret.
+- `live/status.test.ts` "opens its detail on Enter…" failed once in
+  Chromium in the full parallel run of live/ plus the shared surfaces
+  (25 files, 2026-10-30 16:31: its `waitFor` at line 122 timed out) and
+  passed 3/3 alone. A timing window under load; m8's no-fixed-sleeps
+  stream should make it wait on state.
+- Firefox's kept host profile carries the shared demo note between
+  scenarios: live-boundary's `accept-hostile-*` leave their fences in
+  it, and `accept2-hostile-settings` run right after timed out clicking
+  its own fence. Scenarios on the Firefox host depend on order (m8's
+  per-worker profile or fast seed should reset the note).

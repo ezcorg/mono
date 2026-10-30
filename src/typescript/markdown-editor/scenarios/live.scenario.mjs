@@ -127,7 +127,7 @@ export const scenarios = [
             await t.shots('suggested')
 
             t.step('the host accepts')
-            const accept = host.locator('.ezco-mde-suggestion-bar .ezco-mde-suggestion-button.is-accept').first()
+            const accept = host.locator('.ezco-mde-suggestion-controls .is-accept').first()
             if (t.expect(await accept.count(), 'an Accept button on the host')) {
                 await accept.click()
                 await t.within(host, async () => !(await suggestionBarsOf(host)).length, 5000, 'the bar to go once accepted')

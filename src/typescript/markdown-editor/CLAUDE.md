@@ -600,3 +600,33 @@ demo. So, for any change that shows:
   the runner keeps one blank page open. The sharing note ends with an
   empty paragraph after its list: a scenario that types "at the end of
   the last paragraph" picks the last one *with text*.
+- A suggestion is drawn as the structure it changes (`shapeOf` in
+  `live/workspace.ts`): inside one textblock, inline (its fragment
+  serialized with marks); otherwise whole blocks of one parent, the note's
+  struck by node decorations and the suggested drawn as widgets of those
+  blocks (`DOMSerializer`, a fence as a card: its node view is CodeMirror,
+  which a widget does not run). A widget placed between `<li>`s is an
+  `<li>`, so the list numbers it. ✓/× are put inside the last such block.
+- Never set a class or attribute on an element ProseMirror draws (an
+  inline or node decoration's) from a widget's hover or focus: it is a
+  DOM change the view observes, it draws the block again, and a press on a
+  button in it loses its click (mousedown and mouseup on two elements).
+  A widget's own attributes are observed too (a class on a fence card
+  lost Firefox's click). Suggestions are outlined from a sheet of the
+  editor's own (`pointAt`), never by a class.
+- Live, a fence named by a file is opened by codeblock with `detached`:
+  the name (and its language) without the file, nothing read or written,
+  so a name typed in the field reaches the note (`syncFileAttrs`) and the
+  others. The note's writer writes named fences through to their files
+  (`live/fence-files.ts`) only for paths the share covers
+  (`ShareStorage.covers`, `share-paths.ts`) or the person consented to,
+  never a hidden path: a peer's path is never trusted. An empty fence's field takes the focus only when
+  this editor's caret is in it (a peer's new fence used to take it).
+- An inline node's marks travel in its marker's attrs (`EMBED_MARKS`,
+  `$marks`, in `index-map.ts`), read back by `fromSpans`: Automerge's marks
+  cover characters, and an inline node has none.
+- In vitest, `userEvent.click(element)` finds the element again by a
+  locator built from its label: two people's notes show the same controls
+  with the same title, and the locator is ambiguous. The components suite
+  clicks at the button's middle through the person's container (`press`),
+  with the containers `height: auto` so they do not overlap.

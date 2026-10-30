@@ -12,6 +12,7 @@ import { popover, type Popover } from '../ui/popover'
 import { initLive, liveSession, liveSessionKey, unknownContent, type LiveSession, type SignedChange, type Verdict, type Verify } from './sync-plugin'
 import { inShare, shareOf, viewOf } from './share'
 import { presence, redrawSuggestions, suggestionsPlugin, type Presence } from './workspace'
+import { fenceFilesPlugin } from './fence-files'
 
 // ==============================================================================
 // Live mode: the open note as an Automerge document, judged by the share
@@ -440,6 +441,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         let card: Popover | null = null
         return [
             suggestionsPlugin(editor, storage),
+            fenceFilesPlugin(editor, storage),
             carets.plugin,
             // The caret kept across a session's reading-in of the whole note
             // (a joiner's first sight of the live document, the same text):

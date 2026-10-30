@@ -10,7 +10,7 @@ import type { MarkdownEditor } from '../index'
 import { frames, trackEditors, waitFor } from '../../../test/utils'
 import { EDIT_NOTE, EDITS, after } from '../../../test/fixtures/live-edits'
 import { AutomergeSchema, automergeAdapter, canonicalJSON, plain } from './automerge-adapter'
-import { amIndex, amSize, collect, toSpans } from './index-map'
+import { EMBED_MARKS, amIndex, amSize, collect, toSpans } from './index-map'
 import { LiveMode, ed25519Signer, liveSession, unknownContent, verifyEd25519, type LivePort, type LiveSession, type LiveSessionOptions } from './sync-plugin'
 
 /**
@@ -28,9 +28,11 @@ const corpus: [string, string][] = Object.entries(files)
 const corpusText = (name: string) => corpus.find(([n]) => n === name)![1]
 
 /** What the session's path loses, so a document read back from the CRDT
- *  differs from the editor's: marks on inline leaves (inline math, lost by
- *  the published path, is held as an embed here: `EMBEDDED_TEXT`). */
-const LOSSY = new Set(['wikilinks', 'kitchen-sink'])
+ *  differs from the editor's: nothing any more. Inline math, lost by the
+ *  published path, is held as an embed here (`EMBEDDED_TEXT`); marks on an
+ *  inline node (a bold wikilink, the last loss) ride in its marker
+ *  (`EMBED_MARKS`). */
+const LOSSY = new Set<string>([])
 
 const { make } = trackEditors()
 const markdown = (editor: MarkdownEditor, doc: PMNode = editor.state.doc): string => (editor.storage as any).markdown.serializer.serialize(doc)
@@ -112,7 +114,10 @@ describe('The index map', () => {
             if (node.type.name === 'mathInline') math = true
             return !math
         })
-        if (!math) expect(JSON.parse(normal(toSpans(units)))).toEqual(JSON.parse(normal(pmNodeToSpans(automergeAdapter(editor.schema), doc))))
+        // An inline node's marks ride in its marker here (`EMBED_MARKS`),
+        // which the binding drops: that attr aside, the two agree.
+        const withoutMarks = (spans: string) => JSON.parse(spans, (key, value) => (key === EMBED_MARKS ? undefined : value))
+        if (!math) expect(withoutMarks(normal(toSpans(units)))).toEqual(JSON.parse(normal(pmNodeToSpans(automergeAdapter(editor.schema), doc))))
         else expect(units.filter((unit) => unit.kind === 'b' && unit.type === 'mathInline').every((unit) => unit.kind === 'b' && unit.isEmbed && typeof unit.attrs.tex === 'string')).toBe(true)
         expect(amSize(doc)).toBe(units.length)
         expect(amIndex(doc, doc.content.size)).toBe(units.length)
@@ -734,4 +739,33 @@ describe('A cursor', () => {
         await session.flush()
         expect(session.positionOf(cursor)).toBe(here)
     })
+})
+
+
+describe('A fence inserted just before a fence of its kind', () => {
+    // The acceptance pass: a fence pasted after a list, just before the
+    // other side's fence, arrived split (`const from` | `Host = 2`) and the
+    // views never converged. The diff of the region read back started
+    // inside the old fence, at the two texts' common prefix.
+    for (const order of ['the sharer inserts', 'the joiner inserts'] as const) {
+        it(`reaches the other side whole (${order})`, async () => {
+            const NOTE = '# T\n\n1. one\n2. two\n\n```ts\nconst fromPeer = 1\n```'
+            const [toBob, toAlice] = channel()
+            const a = await open(NOTE, { signer: alice, ports: [toBob] })
+            const b = await open('', { signer: bob, join: true, ports: [toAlice] })
+            await quiet([a.editor, b.editor])
+            const [writer, reader] = order === 'the sharer inserts' ? [a, b] : [b, a]
+            let fence: { pos: number; node: PMNode } | null = null
+            writer.editor.state.doc.forEach((node, offset) => {
+                if (node.type.name === 'ezcodeBlock' && !fence) fence = { pos: offset, node }
+            })
+            const { pos, node } = fence!
+            // Same kind, same attrs: only the text differs, after a common prefix.
+            writer.editor.view.dispatch(writer.editor.state.tr.insert(pos, node.type.create(node.attrs, writer.editor.schema.text('const fromHost = 2'))))
+            await until([a.session, b.session], () => a.session.heads().join() === b.session.heads().join() && markdown(reader.editor).includes('fromHost'))
+            expect(markdown(reader.editor)).toBe(markdown(writer.editor))
+            expect(markdown(reader.editor)).toContain('```ts\nconst fromHost = 2\n```\n\n```ts\nconst fromPeer = 1\n```')
+            expect(markdown(reader.editor, reader.session.read()!)).toBe(markdown(writer.editor))
+        })
+    }
 })

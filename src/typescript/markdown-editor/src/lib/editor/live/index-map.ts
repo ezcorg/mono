@@ -107,10 +107,23 @@ export function blockUnit(node: PMNode, parents: string[]): BlockUnit {
     if (node.attrs.unknownAttrs) Object.assign(attrs, node.attrs.unknownAttrs)
     if (embedsText(node)) {
         attrs[EMBEDDED_TEXT[node.type.name]] = node.textContent
+        if (node.marks.length > 0) attrs[EMBED_MARKS] = amMarks(node.marks)
         return makeBlock(node.type.name, parents, attrs, true)
     }
-    return makeBlock(node.type.name, parents, attrs, node.isInline && node.isLeaf)
+    const embed = node.isInline && node.isLeaf
+    if (embed && node.marks.length > 0) attrs[EMBED_MARKS] = amMarks(node.marks)
+    return makeBlock(node.type.name, parents, attrs, embed)
 }
+
+/**
+ * An inline node's marks, carried in its marker's attrs (name → the
+ * mark's Automerge value): Automerge's marks are over characters, and an
+ * inline node (a wikilink, an image, a formula) is one marker with no
+ * character, so `**[[link]]**` came back from a peer as `**` `[[link]]`
+ * `**`, the bold lost (the bake-off's known loss, and the components
+ * suite's "a bold wikilink"). Read back by `fromSpans`.
+ */
+export const EMBED_MARKS = '$marks'
 
 function makeBlock(type: string, parents: string[], attrs: Record<string, any>, isEmbed: boolean): BlockUnit {
     const sorted = Object.keys(attrs).sort().map((key) => [key, attrs[key]])
@@ -689,20 +702,27 @@ export function readable(spans: am.Span[], schema: Schema): am.Span[] {
  */
 export function fromSpans(adapter: SchemaAdapter, spans: am.Span[], schema: Schema): PMNode {
     const doc = pmDocFromSpans(adapter, readable(spans, schema))
-    let embeds = false
+    let restoring = false
     doc.descendants((node) => {
-        if (embeds) return false
-        if (EMBEDDED_TEXT[node.type.name] !== undefined) embeds = true
+        if (restoring) return false
+        if (EMBEDDED_TEXT[node.type.name] !== undefined || (node.isInline && node.attrs.unknownAttrs?.[EMBED_MARKS])) restoring = true
         return true
     })
-    if (!embeds) return doc
+    if (!restoring) return doc
+    const marksOf = (held: Record<string, am.MarkValue>) => Object.entries(held)
+        .filter(([name]) => schema.marks[name])
+        .map(([name, value]) => ({ type: name, ...(value === true ? {} : { attrs: parseMarkValue(value) ?? {} }) }))
     const restore = (json: any): any => {
-        const key = EMBEDDED_TEXT[json.type]
-        if (key !== undefined && json.attrs?.unknownAttrs && key in json.attrs.unknownAttrs) {
-            const { [key]: text, ...rest } = json.attrs.unknownAttrs
+        const unknown = json.attrs?.unknownAttrs
+        if (unknown && (EMBED_MARKS in unknown || EMBEDDED_TEXT[json.type] in unknown)) {
+            const key = EMBEDDED_TEXT[json.type]
+            const { [EMBED_MARKS]: held, ...rest } = unknown
+            const text = key !== undefined ? rest[key] : undefined
+            if (key !== undefined) delete rest[key]
             return {
                 ...json,
                 attrs: { ...json.attrs, unknownAttrs: Object.keys(rest).length > 0 ? rest : null },
+                ...(held ? { marks: [...(json.marks ?? []), ...marksOf(held)] } : {}),
                 ...(text ? { content: [{ type: 'text', text: String(text) }] } : {}),
             }
         }

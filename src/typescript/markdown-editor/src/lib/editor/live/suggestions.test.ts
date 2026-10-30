@@ -39,7 +39,13 @@ async function carolTypes(carol: Person, keys: string): Promise<void> {
     await liveOf(carol.editor)!.session!.settled()
 }
 
-const bars = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-bar')]
+/** A suggestion's controls (✓ and ×), and the two buttons in them. */
+const bars = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls')]
+const acceptOf = (bar: HTMLElement) => bar.querySelector<HTMLButtonElement>('.is-accept')!
+const rejectOf = (bar: HTMLElement) => bar.querySelector<HTMLButtonElement>('.is-reject')!
+/** The suggestion pieces drawn outlined now (pointed at): by their
+ *  computed style, as the outline comes from a sheet. */
+const outlined = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-ins, .ezco-mde-suggestion-del')].filter((el) => getComputedStyle(el).outlineStyle === 'solid')
 const inserted = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-ins')].map((el) => el.textContent)
 
 describe('A commenter’s successive edits to one place', () => {
@@ -63,7 +69,9 @@ describe('A commenter’s successive edits to one place', () => {
         // Bob sees the same.
         await waitFor(() => bars(bob).length === 1 && inserted(bob).join('') === ' Maybe on Friday.', 3000)
         // Accept: the final text, Carol's.
-        const accept = [...bars(alice)[0].querySelectorAll('button')].find((b) => b.textContent === 'Accept')!
+        const accept = acceptOf(bars(alice)[0])
+        expect(accept.title).toBe(`Accept suggestion by ${liveOf(alice.editor)!.nameOf(carol.device.id)}`)
+        expect(rejectOf(bars(alice)[0]).title).toBe('Reject')
         await userEvent.click(accept)
         await until([alice, bob, carol], () => text(alice).includes('Second paragraph. Maybe on Friday.') && text(bob).includes('Second paragraph. Maybe on Friday.'))
         expect(text(alice)).not.toContain('Tuesday')
@@ -108,9 +116,9 @@ describe('A commenter’s successive edits to one place', () => {
         await until([alice, carol], () => bars(alice).length === 2)
         expect(inserted(alice)).toEqual([' One.', ' Two.'])
         const [, second] = bars(alice)
-        const accept = [...second.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Accept'))!
-        expect(accept.textContent).toBe('Accept and 1 more')
-        expect(accept.title).toContain('With the suggestion')
+        const accept = acceptOf(second)
+        // The other stretch it takes, quoted.
+        expect(accept.title).toContain('’s “One.” it was made on')
         await userEvent.click(accept)
         await until([alice, carol], () => text(alice).includes('First paragraph. One.') && text(alice).includes('Second paragraph. Two.'))
         await until([alice], () => bars(alice).length === 0)
@@ -118,7 +126,7 @@ describe('A commenter’s successive edits to one place', () => {
 })
 
 describe('Two suggesters over one stretch', () => {
-    it('each bar names its text, and pointing at a bar outlines that text alone', async () => {
+    it('each one’s controls name its text, and pointing at them outlines that text alone', async () => {
         const { alice, carol } = await threeLive()
         const dave = await join('dave', await shareLink(shareOf(alice.editor)!.state!.share, { rights: 'comment', peers: [alice.transport.address], open: 'notes/plan.md' }))
         await liveOf(dave.editor)!.start()
@@ -129,17 +137,17 @@ describe('Two suggesters over one stretch', () => {
             await frames()
             await carolTypes(p, words)
         }
-        const said = () => bars(alice).map((b) => b.textContent ?? '').join('|')
+        const said = () => bars(alice).map((b) => acceptOf(b).title).join('|')
         await until([alice, carol, dave], () => bars(alice).length === 2 && said().includes('From Carol.') && said().includes('From Dave.'))
-        const labels = bars(alice).map((b) => b.querySelector('.ezco-mde-suggestion-who')!.textContent)
+        const labels = bars(alice).map((b) => acceptOf(b).title)
         expect(labels.some((l) => l!.includes('“From Carol.”')), JSON.stringify({ labels, carol: text(carol).split('\n').pop(), dave: text(dave).split('\n').pop() })).toBe(true)
         expect(labels.some((l) => l!.includes('“From Dave.”')), JSON.stringify({ labels, dave: text(dave).split('\n').pop() })).toBe(true)
-        const carols = bars(alice).find((b) => b.textContent!.includes('From Carol.'))!
+        const carols = bars(alice).find((b) => acceptOf(b).title.includes('From Carol.'))!
         await userEvent.hover(carols)
-        await waitFor(() => alice.editor.view.dom.querySelectorAll('.is-pointed').length > 0, 2000)
-        const pointed = [...alice.editor.view.dom.querySelectorAll('.is-pointed')].map((el) => el.textContent)
+        await waitFor(() => outlined(alice).length > 0, 2000)
+        const pointed = outlined(alice).map((el) => el.textContent)
         expect(pointed).toEqual([' From Carol.'])
-        expect(getComputedStyle(alice.editor.view.dom.querySelector('.is-pointed')!).outlineStyle).toBe('solid')
+        expect(getComputedStyle(outlined(alice)[0]).outlineStyle).toBe('solid')
     })
 })
 
@@ -151,7 +159,7 @@ describe('Rejecting a suggestion', () => {
         await frames()
         await carolTypes(carol, ' Not this.')
         await until([alice, bob, carol], () => bars(alice).length === 1 && bars(bob).length === 1)
-        const reject = [...bars(alice)[0].querySelectorAll('button')].find((b) => b.textContent === 'Reject')!
+        const reject = rejectOf(bars(alice)[0])
         await userEvent.click(reject)
         // Carol's note loses the text within the sync, and shows the notice.
         await until([alice, bob, carol], () => !text(carol).includes('Not this.'))
@@ -167,6 +175,21 @@ describe('Rejecting a suggestion', () => {
         await until([bob], () => bars(bob).length === 0)
         expect(liveOf(bob.editor)!.session!.suggestions().every((s) => s.dropped)).toBe(true)
         expect(bars(alice)).toEqual([])
+        // A press on her struck words puts her caret where they stood (the
+        // second acceptance pass: in Firefox her next keys went nowhere).
+        carol.editor.commands.setTextSelection(1)
+        const struck = notice.querySelector('.ezco-mde-suggestion-rejected-text')!.getBoundingClientRect()
+        const box = carol.container.getBoundingClientRect()
+        await userEvent.click(carol.container, { position: { x: struck.left - box.left + 4, y: struck.top - box.top + struck.height / 2 } })
+        await frames(2)
+        expect(carol.editor.state.selection.head).toBe(after(carol.editor, 'First paragraph.'))
+        // End from the line's start does too (Firefox's stopped short of the
+        // struck words and did not move).
+        carol.editor.commands.setTextSelection(after(carol.editor, 'First paragraph.') - 'First paragraph.'.length)
+        await frames()
+        await userEvent.keyboard('{End}')
+        await frames(2)
+        expect(carol.editor.state.selection.head).toBe(after(carol.editor, 'First paragraph.'))
         // Her × puts the notice away.
         await userEvent.click(notice.querySelector('button')!)
         await waitFor(() => !carol.editor.view.dom.querySelector('.ezco-mde-suggestion-rejected'), 2000)
@@ -188,7 +211,7 @@ describe('Rejecting a suggestion', () => {
         await until([alice, carol], () => bars(alice).length === 1)
         // Alice leaves and comes back (her sidecar): the rejection made
         // before she left is still the rejection.
-        const reject = [...bars(alice)[0].querySelectorAll('button')].find((b) => b.textContent === 'Reject')!
+        const reject = rejectOf(bars(alice)[0])
         await userEvent.click(reject)
         await until([alice, carol], () => !text(carol).includes('Not this.'))
         await liveOf(alice.editor)!.stop()
@@ -211,7 +234,7 @@ describe('A commenter’s “rejection”', () => {
         dave.editor.commands.setTextSelection(after(dave.editor, 'First paragraph.'))
         await frames()
         await carolTypes(dave, ' From Dave.')
-        await until([alice, bob, carol, dave], () => bars(alice).some((b) => b.textContent!.includes('Suggested by')) && liveOf(carol.editor)!.session!.suggestions().length > 0)
+        await until([alice, bob, carol, dave], () => bars(alice).some((b) => acceptOf(b).title.includes('Accept suggestion by')) && liveOf(carol.editor)!.session!.suggestions().length > 0)
         // Carol "rejects" Dave's changes: a change of hers naming them (her
         // editor offers no Reject; a client of her own could make one).
         const daves = liveOf(carol.editor)!.session!.suggestions().filter((s) => s.author === authorOf(dave.device.id)).map((s) => s.hash)
@@ -222,9 +245,9 @@ describe('A commenter’s “rejection”', () => {
         carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
         await frames()
         await carolTypes(carol, ' From Carol.')
-        await until([alice, bob, carol, dave], () => bars(alice).some((b) => b.textContent!.includes('From Carol.') || inserted(alice).includes(' From Carol.')))
+        await until([alice, bob, carol, dave], () => inserted(alice).includes(' From Carol.'))
         const carols = bars(alice).find((b) => b.dataset.suggestion && liveOf(alice.editor)!.session!.suggestions().find((s) => s.hash === b.dataset.suggestion)?.author === authorOf(carol.device.id))!
-        await userEvent.click([...carols.querySelectorAll('button')].find((b) => b.textContent === 'Accept')!)
+        await userEvent.click(acceptOf(carols))
         await until([alice, bob, carol, dave], () => text(alice).includes('From Carol.') && text(bob).includes('From Carol.'))
         await frames(3)
         // Dave's suggestion stands on Alice and Bob, and in Dave's note.
@@ -261,8 +284,8 @@ describe('Suggestion groups', () => {
     })
 })
 
-describe('A bar whose button takes or drops more than its own text', () => {
-    it('says “and N more”, and outlines every stretch affected, for Accept as for Reject', async () => {
+describe('Controls whose button takes or drops more than its own text', () => {
+    it('quote the other stretch in the title, and outlines every stretch affected, for Accept as for Reject', async () => {
         const { alice, carol } = await threeLive()
         carol.editor.commands.focus()
         carol.editor.commands.setTextSelection(after(carol.editor, 'First paragraph.'))
@@ -273,10 +296,12 @@ describe('A bar whose button takes or drops more than its own text', () => {
         await carolTypes(carol, ' Two.')
         await until([alice, carol], () => bars(alice).length === 2)
         const [first, second] = bars(alice)
-        const buttons = (bar: HTMLElement) => [...bar.querySelectorAll<HTMLButtonElement>('button')]
-        expect(buttons(first).map((b) => b.textContent)).toEqual(['Accept', 'Reject and 1 more'])
-        expect(buttons(second).map((b) => b.textContent)).toEqual(['Accept and 1 more', 'Reject'])
-        const pointed = () => [...alice.editor.view.dom.querySelectorAll('.is-pointed')].map((el) => el.textContent)
+        const buttons = (bar: HTMLElement) => [acceptOf(bar), rejectOf(bar)]
+        const name = liveOf(alice.editor)!.nameOf(carol.device.id)
+        // “and 1 more” is in the titles now: the buttons are glyphs.
+        expect(buttons(first).map((b) => b.title)).toEqual([`Accept suggestion by ${name}`, `Reject, with ${name}’s “Two.” made on it`])
+        expect(buttons(second).map((b) => b.title)).toEqual([`Accept suggestion by ${name}, with ${name}’s “One.” it was made on`, 'Reject'])
+        const pointed = () => outlined(alice).map((el) => el.textContent)
         // Pointing: the first's Reject drops both; its Accept takes its own.
         await userEvent.hover(buttons(first)[1])
         await waitFor(() => pointed().length === 2, 1000)
@@ -316,7 +341,7 @@ describe('An acceptance racing a rejection', () => {
         await carolTypes(carol, ' Contested.')
         // Every change of hers held on both (the whole text in each bar).
         await until([alice, bob, carol], () => [alice, bob].every((p) => bars(p).length === 1 && inserted(p).join('') === ' Contested.'))
-        const button = (p: Person, label: string) => [...bars(p)[0].querySelectorAll('button')].find((b) => b.textContent === label)!
+        const button = (p: Person, label: 'Accept' | 'Reject') => (label === 'Accept' ? acceptOf : rejectOf)(bars(p)[0])
         const hashes = liveOf(bob.editor)!.session!.suggestions().map((s) => s.hash)
         // Alice rejects: Carol hears it, her text leaves, the notice shows.
         await userEvent.click(button(alice, 'Reject'))
@@ -331,5 +356,114 @@ describe('An acceptance racing a rejection', () => {
         expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-rejected')).toBeNull()
         expect(liveOf(carol.editor)!.session!.rejections()).toEqual([])
         for (const p of [alice, bob]) expect(bars(p)).toEqual([])
+    })
+})
+
+describe('A press on controls drawn before the suggester’s last words arrived', () => {
+    it('accepts the suggestion as it is at the press, all of it', async () => {
+        const { alice, bob, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' First words')
+        await until([alice, carol], () => bars(alice).length === 1 && inserted(alice).join('') === ' First words')
+        // The controls the host sees now; then the rest of her sentence lands.
+        const drawn = acceptOf(bars(alice)[0])
+        await carolTypes(carol, ' and the rest.')
+        await until([alice, carol], () => inserted(alice).join('') === ' First words and the rest.')
+        // The press reaches the controls drawn first (a click delivered to
+        // them just as the note was drawn again): the whole sentence goes in.
+        drawn.click()
+        await until([alice, bob, carol], () => text(alice).includes('Second paragraph. First words and the rest.') && bars(alice).length === 0)
+        expect(liveOf(alice.editor)!.session!.suggestions().filter((s) => !s.dropped)).toEqual([])
+    })
+})
+
+describe('A suggester’s words arriving after the rejection', () => {
+    it('are dropped with it, not shown as a new suggestion holding the rejected text', async () => {
+        const { alice, bob, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' Not this')
+        await until([alice, carol], () => bars(alice).length === 1 && inserted(alice).join('') === ' Not this')
+        // Alice rejects; in the same moment Carol types on (she has not
+        // heard of the rejection yet: it is on its way).
+        rejectOf(bars(alice)[0]).click()
+        carol.editor.view.dispatch(carol.editor.state.tr.insertText(' either.', after(carol.editor, 'Not this')))
+        await liveOf(carol.editor)!.session!.flush()
+        await until([alice, bob, carol], () => !text(carol).includes('Not this') && liveOf(alice.editor)!.session!.suggestions().length >= 2)
+        await frames(3)
+        expect(bars(alice)).toEqual([])
+        expect(inserted(alice)).toEqual([])
+        expect(text(alice)).not.toContain('Not this')
+    })
+})
+
+describe('End, then ↓, with a suggestion at the paragraph’s end', () => {
+    // The second acceptance pass: in Firefox, End from the paragraph's own
+    // last words stopped short of the suggestion drawn at its end, and ↓
+    // went on to the next paragraph: ✓ was never reached.
+    it('End reaches the paragraph’s end past the suggestion; ↓ reaches ✓', async () => {
+        const { alice, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' plus a suggested tail long enough to wrap onto a line of its own in this note’s column, and then some more words')
+        await until([alice, carol], () => bars(alice).length === 1)
+        // Into the paragraph's own last word, by a click.
+        const p = [...alice.editor.view.dom.querySelectorAll('p')].find((el) => el.textContent!.startsWith('Second paragraph.'))!
+        const text = p.firstChild as Text
+        const range = document.createRange()
+        range.setStart(text, 'Second para'.length)
+        range.setEnd(text, 'Second para'.length + 1)
+        const r = range.getBoundingClientRect()
+        const box = alice.container.getBoundingClientRect()
+        await userEvent.click(alice.container, { position: { x: r.left - box.left + 1, y: r.top - box.top + r.height / 2 } })
+        await frames(2)
+        await userEvent.keyboard('{End}')
+        await frames(2)
+        expect(alice.editor.state.selection.head).toBe(after(alice.editor, 'Second paragraph.'))
+        await userEvent.keyboard('{ArrowDown}')
+        await waitFor(() => (document.activeElement as HTMLElement | null)?.classList.contains('is-accept') === true, 2000)
+    })
+
+    // The same pass, in Chromium: ↓ straight from the own last words (the
+    // suggestion wrapping below them) stopped at the paragraph's end; and
+    // a press on the drawn words put the caret into the next paragraph.
+    async function wrapped() {
+        const { alice, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' plus a suggested tail long enough to wrap onto a line of its own in this note’s column, and then some more words')
+        await until([alice, carol], () => bars(alice).length === 1)
+        return alice
+    }
+    const clickAt = async (alice: Awaited<ReturnType<typeof wrapped>>, r: DOMRect) => {
+        const box = alice.container.getBoundingClientRect()
+        await userEvent.click(alice.container, { position: { x: r.left - box.left + 1, y: r.top - box.top + r.height / 2 } })
+        await frames(2)
+    }
+
+    it('↓ from the paragraph’s own last words reaches ✓', async () => {
+        const alice = await wrapped()
+        const p = [...alice.editor.view.dom.querySelectorAll('p')].find((el) => el.textContent!.startsWith('Second paragraph.'))!
+        const range = document.createRange()
+        range.setStart(p.firstChild as Text, 'Second para'.length)
+        range.setEnd(p.firstChild as Text, 'Second para'.length + 1)
+        await clickAt(alice, range.getBoundingClientRect())
+        await userEvent.keyboard('{ArrowDown}')
+        await waitFor(() => (document.activeElement as HTMLElement | null)?.classList.contains('is-accept') === true, 2000)
+    })
+
+    it('a press on the drawn words puts the caret where they would go', async () => {
+        const alice = await wrapped()
+        const ins = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins')!
+        const range = document.createRange()
+        range.selectNodeContents(ins)
+        const rects = [...range.getClientRects()].filter((r) => r.width > 20)
+        await clickAt(alice, rects[rects.length - 1])
+        expect(alice.editor.state.selection.head).toBe(after(alice.editor, 'Second paragraph.'))
     })
 })

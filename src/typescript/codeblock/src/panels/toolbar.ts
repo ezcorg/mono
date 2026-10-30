@@ -280,6 +280,7 @@ export const toolbarPanel = (view: EditorView): Panel => {
         // Asked at each listing: a share may be opened over the note after
         // the block was made.
         mayNameFiles: () => view.state.facet(CodeblockFacet).mayNameFiles?.() !== false,
+        ...(view.state.facet(CodeblockFacet).detached ? { detached: true } : {}),
         // The host's commands for this block, when it has any.
         ...(view.state.facet(CodeblockFacet).commands ? { commands: view.state.facet(CodeblockFacet).commands } : {}),
         fileActions: fileActionRegistry.map(fa => ({

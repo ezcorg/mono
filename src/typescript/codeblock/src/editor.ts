@@ -151,6 +151,16 @@ export type CodeblockConfig = {
      *  for a host whose holder may not write here (a share's reader or
      *  commenter): the missing file is shown empty and nothing is written. */
     create?: boolean;
+    /**
+     * The block is named by a file but holds the host's text, not the
+     * file's: opening a path (the initial `filepath`, a name picked or typed
+     * in the field) sets the block's name and language only, reads nothing
+     * and writes nothing, and the code stays what it was. For a host whose
+     * text has another source of truth than the file (a live note's fence,
+     * whose text is the shared document's: every replica reading the file
+     * into it would be an edit by everyone who opens the note).
+     */
+    detached?: boolean;
     /** Show and edit only these lines of `filepath` (a region, as a note's
      *  ```` ```src/lib.rs#L40-L80 ```` fence is). The file is the source of
      *  truth: the lines are read from it (found again by `content`, the
@@ -432,7 +442,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -443,7 +453,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,
@@ -654,6 +664,7 @@ const codeblockView = ViewPlugin.define((view) => {
     const writeNow = (): Promise<void> => {
         save.cancel();
         const fileState = view.state.field(currentFileField);
+        if (view.state.facet(CodeblockFacet).detached) dirty = false;
         if (!fileState.path || fileState.loading || fileState.preview || !dirty) return writing;
         dirty = false;
         const path = fileState.path;
@@ -927,6 +938,25 @@ const codeblockView = ViewPlugin.define((view) => {
                 ]
             });
 
+            // Detached (`CodeblockConfig.detached`): the name and its
+            // language, nothing read, nothing written, the text kept.
+            if (view.state.facet(CodeblockFacet).detached) {
+                if (ticket !== latestOpen) return;
+                activePath = path;
+                version = null;
+                shown = null;
+                region = null;
+                removePreview();
+                safeDispatch(view, () => ({
+                    effects: [
+                        fileLoadedEffect.of({ path, content: view.state.doc.toString(), language: lang }),
+                        setRegionEffect.of(null),
+                    ],
+                    annotations: Transaction.addToHistory.of(false),
+                }));
+                return;
+            }
+
             const isRasterImage = ext ? IMAGE_EXTENSIONS.has(ext) : false;
             // Read as bytes: an image is previewed from them, and a file that
             // is not text is shown as such, never decoded into the editor.
@@ -1147,7 +1177,7 @@ const codeblockView = ViewPlugin.define((view) => {
                 const path = file.path;
                 queueMicrotask(() => emitFileEvent(view, { type: 'load', path }));
             }
-            if (edited && file.path && !file.loading && !file.preview) {
+            if (edited && file.path && !file.loading && !file.preview && !u.state.facet(CodeblockFacet).detached) {
                 dirty = true;
                 if (u.state.field(settingsField).autosave) save();
             }

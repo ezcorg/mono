@@ -164,19 +164,36 @@ describe('Live mode', () => {
         // bar to accept or reject it; Carol sees her own text pending.
         await waitFor(() => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins'), 2000)
         expect(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins')!.textContent).toBe(' Carol suggests.')
-        const aliceBar = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar') as HTMLElement
-        expect([...aliceBar.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Accept', 'Reject'])
+        // Its controls: ✓ and ×, glyphs, titled, beside the insertion's end.
+        const aliceBar = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls') as HTMLElement
+        expect([...aliceBar.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual([`Accept suggestion by ${liveOf(alice.editor)!.nameOf(carol.device.id)}`, 'Reject'])
+        expect([...aliceBar.querySelectorAll('button')].every((b) => !!b.querySelector('svg') && b.textContent === '')).toBe(true)
         expect(getComputedStyle(aliceBar).fontSize).toBe('13px')
+        // Inside the insertion, after its last word, held to it (one
+        // unit: the pill never wraps onto a line of its own).
+        const ins = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins')!
+        expect(ins.contains(aliceBar)).toBe(true)
+        const tail = aliceBar.parentElement!
+        expect(tail.classList.contains('ezco-mde-suggestion-tail')).toBe(true)
+        expect(tail.textContent).toBe('suggests.')
+        expect(getComputedStyle(tail).whiteSpace).toBe('nowrap')
+        const word = document.createRange()
+        word.selectNodeContents(tail.firstChild!)
+        const wordRect = word.getBoundingClientRect()
+        const barRect = aliceBar.getBoundingClientRect()
+        expect(barRect.left - wordRect.right).toBeGreaterThanOrEqual(0)
+        expect(barRect.left - wordRect.right).toBeLessThan(12)
+        expect(Math.abs((barRect.top + barRect.bottom) / 2 - (wordRect.top + wordRect.bottom) / 2)).toBeLessThan(wordRect.height / 2)
         await waitFor(() => !!carol.editor.view.dom.querySelector('.ezco-mde-suggestion-pending'), 2000)
         expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-pending')!.textContent).toContain('Carol suggests.')
-        expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-bar button')).toBeNull()
+        expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-controls button')).toBeNull()
         // Alice accepts by the keyboard: ↓ from the paragraph's end to the
         // bar, Enter on Accept; in her document, then in Bob's by her change.
         alice.editor.commands.focus()
         alice.editor.commands.setTextSelection(after(alice.editor, 'Second paragraph.'))
         await frames()
         await userEvent.keyboard('{ArrowDown}')
-        await waitFor(() => (document.activeElement as HTMLElement | null)?.textContent === 'Accept', 1000)
+        await waitFor(() => (document.activeElement as HTMLElement | null)?.classList.contains('is-accept') === true, 1000)
         await userEvent.keyboard('{Enter}')
         await until([alice, bob, carol], () => text(alice).includes('Carol suggests.') && text(bob).includes('Carol suggests.'))
         for (const p of [alice, bob]) {
@@ -230,17 +247,17 @@ describe('Live mode', () => {
         for (const p of [alice, carol]) await liveOf(p.editor)!.start()
         await waitFor(() => liveOf(carol.editor)!.session!.ready, 6000)
         insert(carol, ' Not this.', 'First paragraph.')
-        await until([alice, carol], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'))
-        const reject = [...alice.editor.view.dom.querySelectorAll('.ezco-mde-suggestion-bar button')].find((b) => b.textContent === 'Reject') as HTMLElement
+        await until([alice, carol], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls'))
+        const reject = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls .is-reject') as HTMLElement
         await userEvent.click(reject)
-        await waitFor(() => !alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'), 2000)
+        await waitFor(() => !alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls'), 2000)
         expect(text(alice)).not.toContain('Not this.')
         expect(liveOf(alice.editor)!.session!.suggestions()[0].dropped).toBe(true)
         // Still dropped after leaving live mode and coming back (the sidecar keeps it).
         await liveOf(alice.editor)!.stop()
         await liveOf(alice.editor)!.start()
         await until([alice, carol], () => liveOf(alice.editor)!.session!.suggestions().length === 1 && liveOf(alice.editor)!.session!.suggestions()[0].dropped)
-        expect(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar')).toBeNull()
+        expect(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls')).toBeNull()
     })
 
     it('draws each peer’s caret with its name, in its hue, and takes it away when the peer leaves', async () => {

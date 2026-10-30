@@ -264,7 +264,7 @@ describe('What the editor draws can be seen', () => {
         p.closest('[data-tippy-root]')?.remove()
     })
 
-    it('sharing and live mode: the share dialog, the status line, a writer’s tint and card, a peer’s caret, a suggestion’s bar', async () => {
+    it('sharing and live mode: the share dialog, the status line, a writer’s tint and card, a peer’s caret, a suggestion’s controls', async () => {
         await initLive()
         const { alice } = await live.shared()
         openShareDialog(alice.editor)
@@ -299,9 +299,11 @@ describe('What the editor draws can be seen', () => {
         await waitFor(() => !document.querySelector('.ezco-mde-live-pane'), 2000)
         live.insert(bob, ' A suggestion.', 'First paragraph.')
         bob.editor.commands.setTextSelection(1)
-        await live.until([alice, bob], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar') && !!alice.editor.view.dom.querySelector('.ezco-mde-presence'))
+        await live.until([alice, bob], () => !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls') && !!alice.editor.view.dom.querySelector('.ezco-mde-presence'))
         problems.push(
-            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-bar'), 'a suggestion’s bar'),
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls'), 'a suggestion’s controls'),
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls .is-accept'), 'a suggestion’s ✓'),
+            blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls .is-reject'), 'a suggestion’s ×'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins'), 'a suggestion’s insertion'),
             unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence-bar'), 'a peer’s caret'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-presence-name'), 'a peer’s name tag'),
