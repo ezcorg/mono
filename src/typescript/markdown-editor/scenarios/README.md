@@ -47,6 +47,25 @@ On this machine the browsers are the wrappers:
   `--ff-disk` puts them back on disk (`/work`, the system temp dir).
 - Timeouts per scenario: 240 s in Chromium, 600 s in Firefox
   (`timeout` on a scenario overrides).
+- A whole run takes about 25 minutes per browser. Run it in the
+  background (the Bash tool's `run_in_background`), not under a
+  `timeout` shorter than that: a `timeout` that expires signals the
+  browsers and the runner together. The runner then stops, says
+  `SIGTERM: the run stops here`, writes the report with the scenario of
+  the moment `stopped` and the rest `not run`, and exits 143. (Before,
+  Playwright's own signal handler closed the browsers and the run went
+  on: the scenario of the moment failed with "Target page, context or
+  browser has been closed" and every later one in 0 s, which read as a
+  browser dying part-way.)
+- A browser that goes away during a run for another reason (a crash, a
+  kill from outside) costs only the scenario it went away in: the runner
+  relaunches it before the next one, and the scenario's error says so.
+- `tmp/scenarios/events.log`: every page, context and browser `crash`,
+  `close` and `disconnected`, a signal, a relaunch, each scenario's
+  start and end, with the scenario and step they happened in; and every
+  ten seconds the free memory, `/dev/shm`'s use and each browser's
+  process tree (RSS, threads, processes). Look there first when a run
+  dies.
 
 ## The two sides
 

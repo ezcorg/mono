@@ -4,6 +4,17 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- Agents stop their scenario runs with `pkill -f "scenarios/run.mjs"`,
+  which matches every worktree's runner on the machine, not only their
+  own: another stream's run (or the lead's) dies with it. Match the
+  worktree's path or `--url` port instead.
+- Scenarios that fail now and then, also when run alone (so not the
+  suite's order or load): `fence-outside-share` in Chromium (2 of 4
+  alone: "the host's line on the peer (not within 5000 ms)"),
+  `acc2-e2-reload-timing-edit` in Firefox (2 of 4: the peer's words in
+  item 2 not on the host within 5 s before the 8000 ms reload), and
+  `acc3-first-keys-second-peer-comment` in Chromium (1 of 3: the
+  newcomer's first words not at the end of item 2).
 - (fixed: the note keeps an 8px inset from the row's right edge when
   nothing stands right of it; it ran to the window's edge at 1000px.)
 - (palette stream) `VersionLog.head` of a hidden path (`.settings/…`)
