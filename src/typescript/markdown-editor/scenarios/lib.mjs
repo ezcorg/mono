@@ -213,7 +213,10 @@ export async function typeAt(page, locator, text, { delay = 30 } = {}) {
     // caret label can stand over a line's end (its tag above its line) and
     // take a click there, which then typed on the wrong line.
     const { x, y } = await lastLineStartOf(locator)
-    await page.mouse.click(x, y)
+    // Held as a hand holds it: a press released in the same instant with
+    // End right after it is lost in Chromium (no selectionchange; the focus
+    // stream's SESSION.md note), and the caret stays where the load put it.
+    await page.mouse.click(x, y, { delay: 80 })
     await page.keyboard.press('End')
     await page.keyboard.type(text, { delay })
 }
@@ -313,6 +316,19 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
                 t.expect(false, `${message} (not within ${ms} ms)`)
                 return null
             }
+        },
+        /** Another context (a third person, a host of the scenario's own),
+         *  made and ended by the runner: a scenario never closes a context
+         *  or a browser (the runner shares them). */
+        async newContext() {
+            const context = await engine.newPeer()
+            contexts.push(context)
+            return context
+        },
+        /** A person leaves: their page closed (their context stays the
+         *  runner's, ended with the scenario). */
+        async leave(page) {
+            if (page && !page.isClosed()) await page.close().catch(() => {})
         },
         async lastShots() {
             for (const [page] of pages) if (!page.isClosed()) await t.shot(page, 'last')

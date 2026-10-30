@@ -172,13 +172,13 @@ async function searchRows(page, text, wait = 800) {
 
 /** A third context: a second peer joining by its title bar. */
 async function secondPeer(t, peer, link) {
-    const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...(t.browser === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
+    const context = await t.newContext()
     const page = await context.newPage()
     await page.goto(`${t.url}?join&ws`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
     await page.waitForTimeout(500)
     await joinByToolbar(page, link)
-    t._ctx2 = context
+    t._peer2page = page
     return page
 }
 
@@ -662,7 +662,7 @@ const caseReload = (rights) => ({
         // The host in a context of our own: the suite's host context reseeds
         // the demo's files on every load, a reload included.
         const peer = await t.peer()
-        const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...(t.browser === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
+        const context = await t.newContext()
         const host = await context.newPage()
         await host.goto(`${t.url}?ws`, { waitUntil: 'domcontentloaded' })
         await host.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 300_000 })
@@ -725,7 +725,7 @@ const caseReload = (rights) => ({
         await typeAt(host, host.locator('.ezco-mde-body li p').nth(2), hs)
         await t.within(peer, async () => (await textOf(peer)).includes(hs.trim()), 8000, 'the peer receives the host\'s words')
         await look(t, 'r5-both-typed')
-        await context.close()
+        await t.leave(host)
     },
 })
 
@@ -787,7 +787,7 @@ const caseCaret = (p2item, settle = 0) => ({
         await t.within(peer, () => caretBy(peer, m2.trim()), 5000, 'peer 1 draws peer 2\'s caret after its newest words')
         await t.within(peer2, () => caretBy(peer2, m1.trim()), 5000, 'peer 2 draws peer 1\'s caret after its newest words')
         await look(t, 'k4-more')
-        await t._ctx2.close()
+        await t.leave(t._peer2page)
         t._peer2 = null
     },
 })
@@ -827,7 +827,7 @@ const caseSecond = (rights) => ({
         await t.within(peer2, () => caretBy(peer2, s1.trim()), 5000, 'peer 2 draws peer 1\'s caret after its words')
         await look(t, 's2-typed')
         t.step('peer 2 closes its tab')
-        await t._ctx2.close()
+        await t.leave(t._peer2page)
         t._peer2 = null
         await t.within(peer, async () => (await visibleCarets(peer)).length === 1, 8000, 'peer 1 drops peer 2\'s caret')
         await t.within(host, async () => (await visibleCarets(host)).length === 1, 8000, 'the host drops peer 2\'s caret')
@@ -879,7 +879,7 @@ const caseFirstKeys = (rights, second, delay = 0) => ({
         await t.within(host, async () => (await itemText(host, 1)).endsWith(w.trim()), 4000, 'the host shows them at the end of item 2')
         await t.within(host, async () => (await allTextOf(host)).includes(w.trim()), 4000, 'the host gets them')
         if (second) await t.within(peer, async () => (await allTextOf(peer)).includes(w.trim()), 4000, 'peer 1 gets them')
-        if (second) { await t._ctx2.close(); t._peer2 = null }
+        if (second) { await t.leave(t._peer2page); t._peer2 = null }
     },
 })
 

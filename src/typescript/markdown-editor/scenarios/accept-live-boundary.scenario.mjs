@@ -240,13 +240,13 @@ function caretFollows(rights) {
 
 /** A third context, a second peer, joining by its title bar. */
 async function secondPeer(t, peer, link) {
-    const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true })
+    const context = await t.newContext()
     const page = await context.newPage()
     await page.goto(`${t.url}?join&ws`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
     await page.waitForTimeout(500)
     await joinByToolbar(page, link)
-    t._close = () => context.close()
+    t._close = () => t.leave(page)
     return page
 }
 
@@ -261,6 +261,7 @@ async function createNote(page, name) {
     // (Firefox: the list waits for the vault's search, seconds over OPFS.)
     const offered = await row.waitFor({ timeout: 20_000 }).then(() => true, () => false)
     if (!offered) {
+        createNote.rows = (await titleBarOf(page)).rows
         await page.keyboard.press('Escape')
         return false
     }
@@ -334,7 +335,13 @@ const neighbours = (rights) => ({
         t.expect(/live/.test(l.peer.status ?? ''), 'peer back: live again by itself')
 
         t.step('a same-named note in another folder (host)')
-        t.expect(await createNote(host, 'docs/sharing.md'), 'the host may make a note of its own')
+        // A folder of this run's own: a persistent Firefox profile keeps
+        // the note an earlier run made, and "Create new file" is not
+        // offered for a name already taken.
+        const sameName = `docs-${Math.random().toString(36).slice(2, 7)}/sharing.md`
+        const made = await createNote(host, sameName)
+        if (!made) t.log(`host rows for ${sameName}`, JSON.stringify(createNote.rows), 'field', (await titleBarOf(host)).field)
+        t.expect(made, 'the host may make a note of its own')
         const smark = `samename${Math.random().toString(36).slice(2, 7)}`
         await host.locator('.ezco-mde-body').first().click()
         await host.keyboard.type(smark, { delay: 20 })
@@ -452,7 +459,7 @@ const hostReload = (rights) => ({
         // The host in a context of our own: the suite's host context has an
         // init script that reseeds the demo on every load, reload included.
         const peer = await t.peer()
-        const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true })
+        const context = await t.newContext()
         const host = await context.newPage()
         await host.goto(`${t.url}?ws`, { waitUntil: 'domcontentloaded' })
         await host.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 300_000 })
@@ -483,7 +490,7 @@ const hostReload = (rights) => ({
         await t.within(host, async () => ((await textOf(host)) + (await suggestedTextOf(host))).includes(s2.trim().slice(0, 15)), 8000, 'the reloaded host receives the peer\'s words')
         await t.shot(host, 'host-peer-typed-after')
         await look(t, 'peer-typed-after-reload')
-        await context.close()
+        await t.leave(host)
     },
 })
 

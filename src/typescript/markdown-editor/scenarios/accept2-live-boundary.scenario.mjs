@@ -89,6 +89,12 @@ async function typeAt(page, locator, text, { delay = 30 } = {}) {
         })
         let last = null
         for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.trim()) last = node
+        // No text of its own (a paragraph holding only an embed's card): its
+        // box's end.
+        if (!last) {
+            const box = el.getBoundingClientRect()
+            return { x: box.right - 4, y: box.top + Math.min(box.height / 2, 12) }
+        }
         const range = document.createRange()
         range.setStart(last, Math.max(0, last.length - 1))
         range.setEnd(last, last.length)
@@ -96,7 +102,7 @@ async function typeAt(page, locator, text, { delay = 30 } = {}) {
         const r = rects[rects.length - 1]
         return { x: r.right - 1, y: r.top + r.height / 2 }
     })
-    await page.mouse.click(x, y)
+    await page.mouse.click(x, y, { delay: 80 }) // (held: see lib.mjs's typeAt)
     await page.keyboard.press('End')
     await page.keyboard.type(text, { delay })
 }
@@ -167,13 +173,13 @@ async function searchRows(page, text, wait = 800) {
 
 /** A third context: a second peer joining by its title bar. */
 async function secondPeer(t, peer, link) {
-    const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...(t.browser === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
+    const context = await t.newContext()
     const page = await context.newPage()
     await page.goto(`${t.url}?join&ws`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
     await page.waitForTimeout(500)
     await joinByToolbar(page, link)
-    t._ctx2 = context
+    t._peer2page = page
     return page
 }
 
@@ -654,7 +660,7 @@ const caseE = (rights) => ({
         // The host in a context of our own: the suite's host context reseeds
         // the demo's files on every load, a reload included.
         const peer = await t.peer()
-        const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...(t.browser === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
+        const context = await t.newContext()
         const host = await context.newPage()
         await host.goto(`${t.url}?ws`, { waitUntil: 'domcontentloaded' })
         await host.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 300_000 })
@@ -725,7 +731,7 @@ const caseE = (rights) => ({
         t.eq(cs.length, 0, 'host gone: no ghost caret on the peer')
         t.expect(!/synced with 1 peer/.test(st ?? ''), `host gone: the peer's status does not claim a peer (${st})`)
         await t.shot(peer, 'e5-host-closed')
-        await context.close()
+        await t.leave(host)
     },
 })
 
@@ -772,7 +778,7 @@ const caseF = (rights) => ({
         await look(t, 'f2-typed')
 
         t.step('peer 2 closes its tab')
-        await t._ctx2.close()
+        await t.leave(t._peer2page)
         t._peer2 = null
         await t.within(peer, async () => (await visibleCarets(peer)).length === 1, 8000, 'peer 1 drops peer 2\'s caret')
         await t.within(host, async () => (await visibleCarets(host)).length === 1, 8000, 'the host drops peer 2\'s caret')
@@ -864,7 +870,7 @@ const caseE2 = {
     timeout: 500_000,
     async run(t) {
         const peer = await t.peer()
-        const context = await peer.context().browser().newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...(t.browser === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
+        const context = await t.newContext()
         const host = await context.newPage()
         await host.goto(`${t.url}?ws`, { waitUntil: 'domcontentloaded' })
         await host.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 300_000 })
@@ -908,7 +914,7 @@ const caseE2 = {
         t.expect(pi.endsWith(long.trim()), 'typing through the reload: the peer keeps every key it typed')
         t.expect(hi.endsWith(long.trim()), 'typing through the reload: the host gets every key the peer typed')
         await look(t, 'e2-typed-through')
-        await context.close()
+        await t.leave(host)
     },
 }
 
