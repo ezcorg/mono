@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| b447848 | 5a suggestions drawn as the structures they are (list items, headings, quotes, callouts, tables, fences as cards, a properties card, math and cards rendered as the note does); every node and mark typed live and as a suggestion both ways in `live/components.test.ts`; a block inserted beside one of its kind converging; proposed files (a card with the name and code; ✓ creates; an existing name offers "Keep your file (contents stay private)" or a conflict copy); `detached` fences live; the fence-file writer bounded by one `covers` (the share's paths, never hidden or out-of-vault paths); 2 the ✓ × pill after the suggestion's last word, keyboard-reachable, chained and overlapping rules in the titles | items 5a and 2 | `?ws`/`?join&ws`: the peer adds items 4 and 5 under Can comment; `/code` with a name; an existing name | landed; two acceptance passes (the second nearly clean; its remainder fixed in a third round) |
 | 67dfb2f | (found on the base by an acceptance pass) nothing in a note takes the focus or scrolls the page on load: a code block's file read no longer forwards its selection into the note without the focus; a load puts the caret and focus on the first prose block, through `loadFile` too; a fence built while loading is never "created empty"; a click while a comment is open flushes ProseMirror's DOM observer before the close (Chromium) | the maintainer hits it on every reload of test.md | open test.md; reload; click a paragraph and type | landed; critiqued; accepted over two rounds |
 | a2fccc8 | 5b a live session is the note's, bounded by the grant (`persistence.leaving`; `away`/`here`; live only on a note the share covers; envelopes dropped by note; the peer keeps its note and sees the host as elsewhere; a fence naming an ungranted file empty in the CRDT; comment folders keyed by the full path; a joiner's file commands through the share and gated below contribute; a host reload keeps its share and imports nothing over the peers; newcomers seen at once); 1 the join settles ("Joining…" cleared when the note opens, the toolbar names the file, carets both ways at once, the note editable and focused, keys the instant the note shows held and replayed; a commenter's caret at its character in its suggestion; a caret in the front matter) | items 5b and 1 | `?ws`/`?join&ws` in two browsers: share, suggest, open the settings file, `/embed` elsewhere, come back | landed; three acceptance passes, the third clean on both items in both browsers |
 | d262c54 | 7 the context menu's label element and class gone (the label text in the item; share dialog and tests follow); 8 `SlashCommand.kind`: insertions in `/`, actions in Commands (Save, autosave, panels, fold/unfold, Settings, the file commands); 9 the settings file with one writer (writes and re-reads on one chain; a settings write as whole-line hunks away from the typing after pending keystrokes are read; a choice flips at once; leaving writes unsaved edits even with autosave off; a broken file says so at once and "Repair the settings file" mends it line by line with a `.bak`; last-good values kept beside each settings file; comments and block style survive); keys typed during "Create new file" kept and typed into it; the save dot shown at rest (a 6 px filled dot), ⌘S heard on the indicators; 10 `toolbar.indicators: { mount }`: presence and the save dot beside the field (option A of three) | items 7–10 | `>` in the field; the settings file from the palette's settings mode, autosave off from the dot, type, ⌘S; `?ws&peer` | landed; three acceptance passes: 7, 8, 10 clean; 9 clean on every reported fault, the repair path fixed last |
@@ -661,7 +662,9 @@ screenshots are under `shots/m3-*`.
 |---|---|---|---|---|---|---|
 | harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | landed (822c6f4) |
 | live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (a2fccc8) |
-| live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh), two passes | landed (b447848) |
+| idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| fast-suite | (operator message m8) the scenario suite made cheap: no fixed sleeps, a test surface on the editor, timing knobs, workers, one matrix per stream | [m3-fast-suite.md](m3-fast-suite.md) | Opus | Opus (fresh) | (the final pass runs on it) | running |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 | focus | (not in the brief) a code block's field taking the focus and the page scrolling on load, found on the base | [m3-focus.md](m3-focus.md) | Opus | Opus (fresh) | Opus (fresh), two rounds | landed (67dfb2f) |
@@ -674,6 +677,7 @@ screenshots are under `shots/m3-*`.
 | harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
 | harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
 | links (8711934) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1042 passed, 5 expected failures, 135 skipped (no failures) |
+| live-components (b447848) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; vault; codeblock; `pnpm test:run` | ok; 18; 112; 88; (the full suite's number below once run) |
 | the runner fix (6cd2814) | `pnpm scenarios --browser both` against `mono-demo`, the whole suite under systemd (85 scenarios per browser, ~25 min each) | 165/170: Chromium 82/85 (`acc2-b-1-comment`, `acc3-b-1-comment`: a commenter's Enter inside its suggestion, fixed on live-components' branch; `fence-outside-share`: intermittent, the host's line reaching the peer past 5 s about half the time), Firefox 83/85 (the two b-1 cases) |
 | focus (67dfb2f) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1093 passed, 6 expected failures, one load flake (callout) passing alone |
 | focus (67dfb2f) | `pnpm scenarios` groups against `mono-demo`, both browsers | focus 14/14; share-join 2/2 (the peer's title bar now named); type-both-ways 2/2; suggest 2/2 |
@@ -727,6 +731,29 @@ fence field offering file commands to a commenter), fixed in a fourth
 round. The maintainer's Firefox "Joining… stuck" never reproduced; what
 cleared it was only the toolbar's rebuild, so a live start that failed
 now reports itself in the field.
+
+### live-components, reviewed and accepted over two passes
+
+A fresh reviewer confirmed both of the maintainer's cases fixed in both
+browsers and eight neighbouring components typed by itself, and found
+three permission holes in the new file writer, each reproduced by a
+scratch test: a peer with an edit grant could create any file in the
+host's vault (the settings folder included, and `../escape.md`), the
+overwrite check could be beaten by guessing a file's content, and the
+"Keep your file" answer published the host's file to the commenter who
+guessed its name. Fixed with attack tests (the writer bounded by the
+share's paths and never a hidden or out-of-vault path; agreement by
+this replica's own read; "Keep yours" leaving an empty body and saying
+the contents stay private). The first acceptance pass found the exact
+report clean and, in the sweep, adjacent fences diverging between the
+sides (a view-update diff splitting a block that shared a prefix with
+its neighbour: fixed at the root, with a sync-plugin test in both
+orders), a suggested front-matter property invisible, rich suggestions
+drawn as source; the second found those fixed and only a Firefox key
+path past a wrapped suggestion, a suggested URL's preview not fetched
+and a misleading embed label, fixed in a third round. The commenter's
+Enter inside its own suggestion, found by the boundary stream's pass,
+passes with the block-by-block suggestion ranges.
 
 ### chrome, reviewed and accepted over three passes
 
