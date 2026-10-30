@@ -649,13 +649,13 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
-| (in progress) | | | | |
+| 822c6f4 | `?ws`: a WebSocket relay in the dev server (loopback only, identities claimed not proven, dev only) and a demo transport over it, so two browser contexts share a note without the internet; `?join`: the joining page with an empty vault (no OPFS restore); `scenarios/`: a Playwright suite against the running demo, host and peer contexts, real keys, clicks and a real paste, a screenshot per step from each side, `pnpm scenarios --browser both`; Firefox's first open measured (the VM's disk: fsync ~22 ms; profiles on tmpfs make it 1.5 s) | the maintainer tests with two browsers; a gate needs no relay | `pnpm dev`, then `pnpm scenarios --browser both --url http://127.0.0.1:5173/` | landed; typecheck, build, node 18, scenarios 4/6 (share-join fails honestly: the peer's title bar empty after the join, a peer click sometimes ignored in Chromium) |
 
 ## The streams
 
 | Stream | Items | Note | Built by | Critiqued by | Accepted by | Status |
 |---|---|---|---|---|---|---|
-| harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | running |
+| harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | landed (822c6f4) |
 | live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh) | running |
@@ -663,11 +663,34 @@ screenshots are under `shots/m3-*`.
 
 ## Gates on the branch
 
-(filled in at each landing)
+| Landing | Gate | Result |
+|---|---|---|
+| harness (822c6f4) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node` | ok; 18 passed (13 relay) |
+| harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
+| harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
 
 ## Critiques and what changed because of them
 
-(per stream, as they land)
+### harness, reviewed
+
+A fresh reviewer re-ran the suite in both browsers (the same 4/6 and
+the same single honest failure), the Node tests, and the fsync
+measurement (a fresh Firefox profile: 196 s on disk, 2.4 s on tmpfs;
+`dd oflag=dsync` ~24 ms a write), probed the relay with raw sockets and
+smoked the plain demo and each flag. Two findings sent back and fixed:
+the relay accepted a WebSocket from any page the browser visited (only
+the TCP peer was checked; `Origin: https://evil.example` was welcomed
+where Vite's own guard answers 403): it now refuses unless `Host` and
+the `Origin`'s host are loopback, with tests; and `remote` on `?ws` is a
+claim (a second hello took an identity over) that the editor gates
+grants on while the status says "verified", with nothing in the code
+saying so: written at the top of both files and in the README, and a
+held identity is now refused rather than taken over. Also fixed: the
+runner's default URL (the builder's own port), a paste fallback that
+acted through a dispatched event, five relay cases the test lacked, the
+note's account of when the peer's field empties (before any click).
+Accepted: the relay's design, close reaching the other end (~110 ms),
+the helpers' real input, the tmpfs decision.
 
 ## Acceptance
 
