@@ -96,7 +96,12 @@ async function typeAt(page, locator, text, { delay = 30 } = {}) {
         const r = rects[rects.length - 1]
         return { x: r.right - 1, y: r.top + r.height / 2 }
     })
-    await page.mouse.click(x, y)
+    // Held as a hand holds it. A press released in the same instant with
+    // End right after it is lost in Chromium (no selectionchange; SESSION.md,
+    // m3 focus): the caret stays where it was. That once passed unseen here
+    // because a loaded note's caret was at its end, by the last item; it now
+    // starts at the note's first text.
+    await page.mouse.click(x, y, { delay: 80 })
     await page.keyboard.press('End')
     await page.keyboard.type(text, { delay })
 }

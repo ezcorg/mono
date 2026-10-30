@@ -803,7 +803,17 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                             const on = state.comments.some((c) => c.target.range && !c.target.whole && c.target.range.from <= pos && pos <= c.target.range.to)
                             // (The margin closes what stands in the note itself, with its going out.)
                             const margin = (editor.storage as Record<string, any>).commentMargin as { closeAll?: () => boolean } | undefined
-                            if (!on && state.active && !margin?.closeAll?.()) view.dispatch(view.state.tr.setMeta(commentsKey, { active: null } satisfies CommentsMeta))
+                            if (!on && state.active) {
+                                // The click's caret taken first. This runs on the
+                                // release, before ProseMirror has read the caret the
+                                // browser placed (Chromium tells it a task later);
+                                // a transaction dispatched now wrote the old
+                                // selection back over the DOM, and after a comment
+                                // card had the focus the keys went where the caret
+                                // was before the card.
+                                ;(view as unknown as { domObserver: { flush(): void } }).domObserver.flush()
+                                if (!margin?.closeAll?.()) view.dispatch(view.state.tr.setMeta(commentsKey, { active: null } satisfies CommentsMeta))
+                            }
                             return false
                         }
                         // Every comment on the clicked spot, the narrowest first;

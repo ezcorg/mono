@@ -830,6 +830,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const loadContent = (content: string, focus = storage.options.focusOnLoad !== false) => {
             storage.dirty = false
             storage.loadingFile = true
+            // The note's first text (below), where its caret starts.
+            let first: number | null = null
             try {
                 const path = storage.options.filepath
                 const fs = storage.options.fs
@@ -838,6 +840,22 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 } else {
                     hideCodeEditor()
                     setDocument(editor, content)
+                    // The caret starts at the note's first text: its first
+                    // textblock that is not code. Replacing the document
+                    // leaves it at the end, and the note focused on mount
+                    // (`autofocus`, a frame later, scrolling to its
+                    // selection) then scrolled the page to the note's end,
+                    // where typing went. Not in a code block: a caret there
+                    // reaches its node view's `setSelection`, which focuses
+                    // the block's field; nor in the front matter. A note of
+                    // code alone keeps the selection it has.
+                    editor.state.doc.descendants((child, pos) => {
+                        if (first !== null || child.type.spec.code) return false
+                        if (!child.isTextblock) return true
+                        first = pos + 1
+                        return false
+                    })
+                    if (first !== null) editor.commands.setTextSelection(first)
                 }
             } finally {
                 storage.loadingFile = false
@@ -847,11 +865,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             if (loaded && !storage.codeView) emit({ type: 'load', path: loaded })
             if (didInitialLoad) {
                 scrollEditorToTop(editor.view.dom as HTMLElement)
-                // Move the caret to the start of the freshly-opened file (focus
+                // Move the caret to the freshly-opened file's first text (focus
                 // follows from the toolbar into the document), unless opted out.
+                // Not 'start': in a note that starts with a code block that is
+                // inside the block, and its node view's `setSelection` gave
+                // the block's field the focus (typing went into it). A note of
+                // code alone is not focused: the focus stays where it was.
                 if (focus) {
                     if (storage.codeView) storage.codeView.focus()
-                    else editor.commands.focus('start', { scrollIntoView: false })
+                    else if (first !== null) editor.commands.focus(first, { scrollIntoView: false })
                 }
             }
             didInitialLoad = true

@@ -624,3 +624,40 @@ Incidental findings, deferred (see AGENTS.md).
 - (Third acceptance pass, recorded) The status "synced with 1 peer · 1
   peer elsewhere in the share" reads like two people when it is one (the
   sync's count and the live note's); the wording to revisit.
+
+## Focus (m3, found on the way)
+
+- Chromium: a Playwright `mouse.click` with no hold (down and up in the
+  same instant) right after the note loads leaves the selection where it
+  was (no `selectionchange`; the base does the same); with an 80 ms hold
+  it lands. `scenarios/focus.scenario.mjs` holds its clicks. Whether a
+  quick real tap can hit it is unchecked.
+- The scenario runner's init script clears the seed stamp on every load,
+  so the demo writes its seeds again, and each write reloads `test.md`
+  (eight times in its first second in Chromium); a click then is lost to
+  the next reload. A reader meets it once, after a seeds change.
+- The note still takes the focus on mount (`autofocus` passed through as
+  `undefined`, documented in `index.ts`): after load the caret is at the
+  note's start and typing goes there. The focus brief asked that nothing
+  take the focus unless the host asks; left as designed, for the lead.
+
+- In a panel of comments, the comment looked at (`focusComment`) loses
+  `is-current` at once to the spy when another comment's text is nearer
+  the reading line (`comment-margin.ts`: the active branch sets current,
+  the same layout's `spy()` resets it; no `quietUntil`). Hidden while
+  every load scrolled the note to its end; `comment-margin.test.ts`'s
+  panel case now scrolls there itself, and an `it.fails` case at the
+  note's top keeps the bug in the suite.
+- (Acceptance of `focus`.) Chromium: `menu-label` and `commands-actions`
+  fail alone when Ctrl+End and Enter are pressed 0 ms apart (the text
+  lands at the note's start); 150 ms apart is fine. No person is that
+  fast; the harness's keys could take a small delay in those steps if
+  it recurs.
+- (Rebase on a2fccc8.) `accept3-live-boundary.scenario.mjs`'s own `typeAt`
+  clicked with no hold, then End: Chromium lost the click (the caret
+  stayed), and `acc3-c-fence-live-*` passed only because a loaded note's
+  caret was at its end, beside the last item. Now that it starts at the
+  note's first text the fence was typed into the heading; the click is
+  held 80 ms there. `acc3-b-1-comment` fails on a2fccc8 itself in both
+  browsers (the peer's suggested new item shown as 3 items, not 4; the
+  host draws no caret after the peer's arrows); not this stream's.

@@ -833,3 +833,113 @@ clean. Content, carets, presence and the wire hold in the exact sequence,
 both rights and both browsers, with 30 s away, reloads and a live fence.
 The peer-editable fence name (failure 2) leaks nothing but lets a guest
 repoint the host's fence.
+
+## focus (2026-10-30)
+
+Acceptance of `wip/focus` at 39d3c95, played as the maintainer. Own dev
+server on port 5181 (unit `wt-focus-accept-dev`); Playwright with real
+keys, clicks, wheel scrolls and pastes (`navigator.clipboard.writeText`
+then Ctrl+V, granted in Chromium, allowed in Firefox). Chromium, and
+Firefox on fresh tmpfs profiles (`/dev/shm/ff-profile-accept-focus-*`).
+A person's pause of 150 ms follows each click: in Chromium a key sent
+0 ms after a click acts on the old selection, on any note, base too
+(the builder's note says the same). Probes:
+`src/typescript/markdown-editor/tmp/accf/*.mjs`; full-size shots
+`tmp/accf/shots/`. New scenarios:
+`scenarios/accept-focus.scenario.mjs` (not committed). I did not read
+the stream's source, note or diff before finishing.
+
+Item (F3/G4 of the chrome passes): "On load, test.md scrolls to the
+Virtual filesystem code block and that block's tab field takes the
+focus. Click the end of 'This editor supports Markdown syntax.', Enter,
+Alpha., wait 1.5 s, reload; click the same place, Enter, type: the keys
+go into the code block's tab field." Expected: on load nothing in a note
+takes the focus or scrolls; a click places the caret; a typed fence
+still focuses its field.
+
+Suite: `accept-focus` 3/4 in Chromium, 3/4 in Firefox (the failures
+are F1 and F2 below). The whole suite, both browsers: the builder's
+`focus-*` pass. Elsewhere, alone: `menu-label` and `commands-actions`
+fail in Chromium (see F4), `share-join` fails in both (the peer's empty
+title bar, known since the chrome passes). Firefox's run broke after
+`focus-empty-fence-reload` ("browser has been closed") and the
+scenarios after it errored; each passes alone.
+
+| Case | Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|---|
+| The maintainer's steps | `test.md` loaded; watch 3 s; click the end of "This editor supports…", Enter, `Alpha.`, 1.5 s, reload; watch 4 s; the same click, Enter, `Beta line here` | On load and after the reload the note holds the focus, caret at the title's start; no tab field, nothing scrolled (`.mac-body` 0). Beta under the line, above Alpha; the tab still reads `src/App.tsx` | same | `1-reloaded-no-steal-chromium`, `1-beta-lands-chromium`, `-firefox` | passes |
+| Reload, the caret elsewhere | (a) caret at the end of "Lazily-loaded…", type, reload, click "Reference and change files…", Enter, type; (b) caret inside the python code, type, reload, click the top line, Enter, type; (c) focus left in the `src/App.tsx` tab field, reload, click, type | Each reload opens at the top, the note focused at its start; each click and typing lands where clicked; the tabs are untouched | same | `2-caret-far-down-reload-click-chromium`, `2-caret-in-code-reload-click-firefox` | passes |
+| An empty fence saved | Under "This editor supports…": Enter, ` ``` `, click out on "Use…", 1.5 s, reload; click, type; a click into the empty block's code, type | The fence is saved (6 of 6 reloads kept it, with the dot "Saved"); no field takes the focus; keys land where clicked; the block takes `x = 1` when clicked into | same | `3-empty-fence-reloaded-firefox`, `3-empty-fence-click-type-chromium` | passes |
+| A note that starts with a code block | (a) `test.md` given a fence above its title (click the title's start, Home, Enter, ↑, ` ```py `, Enter, Enter, code), reload; (b) title bar *Create new file* `first-xxxx.md`, ` ```js `, Enter, Enter, `let first = 1`, a click below, `After the block.`; then `sharing.md` and back through the title bar | (a) on load: the note holds the focus (after the block); click and type land. (b) **The block's tab field takes the focus on opening and keeps it; typing goes into it (`jsHello`, `pyHello`), with its Save as / Create / Rename menu open over the note's text** | (a) same; (b) same failure | `4-code-first-reloaded-firefox`, `4-code-first-by-title-bar-focus-chromium`, `4-code-first-keys-in-tab-chromium`, `-firefox`, `4-dropdown-over-text-chromium`, `4-click-picks-file-chromium` | fails (F1) |
+| Another note through the title bar, and back | `test.md` → `first-xxxx.md` → `sharing.md` → `test.md`, watch 4 s each; click, type | `test.md` and `sharing.md`: the note focused at its start, no scroll; keys land where clicked. A code-first note: F1 | same | `5-test-by-title-bar-chromium`, `5-sharing-by-title-bar-chromium` | passes but for F1 |
+| Typing ` ``` ` | Under a line, Enter, ` ``` `; also ` ```python `, Enter, Enter, `print(1)`; in a list item; in a quote | The new block's field takes the focus with its menu (Create new file, Open file…); `python` asks for a file name ("filename.py (or Enter for an unnamed py"), a second Enter puts the caret in the code: ` ```py ` / `print(1)`. List and quote: the field takes the focus | same | `6-fence-focuses-field-chromium`, `-firefox`, `9-fence-in-list-firefox` | passes |
+| Front matter | *Create new file*, paste `---/title/tags/---/Body text here.`; `sharing.md` and back; click the body, type; click the front matter, then the body, type. `test.md` given front matter (paste at the title's start), reload, click, type | Shown as one quiet line; on opening and on reload the note holds the focus after it; clicks and typing land; nothing else takes the focus | same | `7-front-matter-by-title-bar-chromium`, `7-front-matter-reloaded-firefox` | passes |
+| The comments panel, 1400 wide, `test.md` | Load, watch 3 s; caret at the end of "Use /settings…"; click alice's comment in the panel (1200, 211); wheel back to the top; click the end of "This editor supports…"; type | Load: the note holds the focus at its start, nothing scrolled, the panel shows the comment. The card scrolls the note to the comment's passage (about 15 000 px down) and the focus goes to `body`. **After the wheel and the click, the caret stays where it was before the card (after "a completion") and the keys land there** (4 of 4 runs) | The click places the caret; keys land | `8-panel-load-chromium`, `8-card-clicked-chromium`, `8-card-then-click-keys-at-old-caret-chromium`, `8-card-then-click-keys-land-firefox` | fails in Chromium (F2) |
+| Typing on load, no click | Load `test.md`, type `Z` | Goes into the title, at its start (`` # `Z@joinezco/… ``) | same | `9-typed-on-load-no-click-chromium` | observation (F3) |
+
+### Failures, ranked
+
+1. **F1. A note that starts with a code block, opened through the title
+   bar: the block's tab field takes the focus, and what you type goes
+   into it.** Both browsers, every time. Steps: title bar, type
+   `first-x.md`, ↓ to *Create new file*, Enter; type ` ```js `, Enter,
+   Enter, `let first = 1`; click below the block, type `After the
+   block.`; open `sharing.md` through the title bar, then `first-x.md`
+   again. The `js` tab field holds the focus (3 s watched; same for
+   `test.md` with a fence above its title, opened from another note).
+   Type `Hello`: the tab reads `jsHello`, and its menu (*Save as
+   "jsHello"*, *Create new file*, *Rename to*) opens over the note's
+   first lines. Worse: type `Q`, Backspace (the menu now lists files),
+   then click the end of `After the block.`, where you meant to type: the
+   click lands on the menu's file row, the block now shows
+   `docs/gap-analysis-and-platform-rfc.md`, `let first = 1` is gone from
+   the note, the field keeps the focus and ` Kappa` goes into it. The
+   load path for the same note passes (the note gets the focus, after the
+   block); only opening through the title bar fails. Shots
+   `4-code-first-by-title-bar-focus-chromium`,
+   `4-code-first-keys-in-tab-chromium`, `-firefox`,
+   `4-dropdown-over-text-chromium`, `4-click-picks-file-chromium`.
+   Scenario `accept-focus-code-first-note-by-title-bar`.
+2. **F2. Chromium: after a click on a comment in the panel, a click in
+   the note does not move the caret; typing lands at the caret from
+   before.** Steps (1400 × 900, `test.md`): click the end of "Use
+   `/settings` to configure…"; click alice's comment text in the panel
+   (the note scrolls down to the comment's passage, the focus goes to the
+   page); scroll back to the top with the wheel; click the end of "This
+   editor supports Markdown syntax."; type ` Phi`: it lands after "to
+   trigger a completion". The caret stays at 161 for at least 600 ms
+   after the click; 4 of 4. Leaving the note by a click on blank page, by
+   the title bar and Escape, or by the outline does not do it; only the
+   comment card. Firefox: correct. Shots
+   `8-card-then-click-keys-at-old-caret-chromium`,
+   `8-card-then-click-keys-land-firefox`. Scenario
+   `accept-focus-comment-card-then-click`.
+3. **F3 (observation, the lead's call).** On load and on opening a note,
+   the note itself holds the focus with the caret at its start (in the
+   title), not drawn where the eye would look. Typing without a click
+   goes into the title (`` # `Z@joinezco/markdown-editor` ``). Nothing
+   scrolls and no field takes it, so the item's words are met; whether
+   "nothing in a note takes the focus" should mean the note too is for
+   the maintainer. Shot `9-typed-on-load-no-click-chromium`.
+4. **F4 (harness, the suite).** `chrome.scenario.mjs` `menu-label` and
+   `commands-actions` fail in Chromium alone: their opening clicks the
+   heading, presses Ctrl+End and Enter 0 ms apart, and in Chromium the
+   text then goes to the note's start (`# XYZSharing a note, live`, 3 of
+   3). With 150 ms between the keys it lands at the end (3 of 3);
+   Firefox is fine either way. A person is never that fast; the
+   scenarios want the builder's 80 ms hold. Probe `tmp/accf/own.mjs`.
+   Whether this passed on the base (where the note perhaps did not hold
+   the focus on load) I did not check.
+5. **Smaller.**
+   - My scenario's reload once lost what was typed in Firefox (1 of 4):
+     the runner's init script rewrites the seed files on each load, and
+     my sessionStorage put-back lost the race. A marker word now tells
+     that from a lost fence. Not the editor (12 of 12 kept in probes
+     without the runner).
+   - ` ``` ` at the end of a list item makes an empty item, then the
+     fence nested under it (`*  \n\n  ```…`).
+
+Verdict: the maintainer's item is fixed in both browsers (load, reload,
+the caret elsewhere, an empty fence, front matter, a typed fence). It
+fails on two neighbours: a code-first note opened through the title bar
+(F1, both browsers) and a click after the comment card (F2, Chromium).

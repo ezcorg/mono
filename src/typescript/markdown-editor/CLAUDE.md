@@ -300,6 +300,26 @@ demo. So, for any change that shows:
   the toolbar asks the host (`ToolbarHost.tabs`) for the tabs again. Tab
   ids are indexes in the group, resolved against `getPos()` at the press,
   so none goes stale.
+- A code block's change forwarded to the note (`forwardUpdate`) carries
+  CodeMirror's selection only while CodeMirror holds the focus. A file's
+  text arriving later (the note's load, seconds in Firefox) once set the
+  note's caret into the block; with the note focused, ProseMirror then
+  called the node view's `setSelection`, which focuses the toolbar's
+  field: the page jumped there and typing went into the field. A loaded
+  note's caret starts at its first textblock that is not code
+  (`setContent` leaves it at the end, and the mount's autofocus scrolls
+  to it; a caret in a code block reaches `setSelection` too). An empty
+  fileless fence opens its field on mount only when it was made, not
+  read: blocks built while a note loads (`loadingFile`) or from the
+  editor's first content (before `isInitialized`) do not.
+- A `handleClick` (or anything on the release) that dispatches runs
+  before ProseMirror has read the caret the browser placed: Chromium
+  sends `selectionchange` a task later, after input. The transaction
+  writes the old selection back over the DOM, and the click is lost
+  (comments.ts flushes `view.domObserver` first when a click closes a
+  comment). A test reproduces it only with the page busy on `mousedown`
+  (input goes first), and with more than 500 ms since the last press
+  near the spot (else ProseMirror sees a double click).
 - Escape in a new empty fence's field gives the fence up (it becomes a
   paragraph): the same for a fence from "+" as for a typed one.
 - The shown block of a group is kept by position, mapped with assoc -1:

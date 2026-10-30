@@ -1220,11 +1220,83 @@ describe('What a comment shows', () => {
         await waitFor(() => !host.style.paddingBottom, 2000)
     })
 
+    // The comment looked at should be the current one wherever the note
+    // is. At the note's top it is not: the comment-margin's layout marks it
+    // current, and the same layout's spy hands the mark to the comment
+    // whose text is nearest the reading line ("First", one paragraph
+    // above). Kept failing so the bug stays visible (SESSION.md, m3 focus).
+    it.fails('marks the comment looked at the current one at the note’s top, where another is nearer the reading line', async () => {
+        const files = { ...FILES, 'Review.md': ['# Review', ...paragraphs, ...Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the longer part, nothing to say.`)].join('\n\n') + '\n' }
+        const { editor, container, comments } = await open(1400, 'panel', files)
+        await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
+        await frames()
+        expect(container.scrollTop).toBe(0)
+        const third = idOf(comments, 'Third, same line.')
+        editor.commands.focusComment(third)
+        await waitFor(() => card(container, third).classList.contains('is-active'), 2000)
+        await frames()
+        expect(card(container, third).classList.contains('is-current')).toBe(true)
+    })
+
+    it('puts the caret where the note is clicked after a card was, and the keys land there', async () => {
+        // Chromium: a click into the note after a comment card had the focus
+        // closed the comment on the release, before ProseMirror read the
+        // caret the browser placed; that transaction wrote the old caret
+        // back, and the keys went where it was before the card.
+        const files = { ...FILES, 'Review.md': ['# Review', ...paragraphs, ...Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the longer part, nothing to say.`)].join('\n\n') + '\n' }
+        const { editor, container, comments } = await open(1400, 'panel', files)
+        await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
+        await frames()
+        const paragraph = (start: string) => [...editor.view.dom.querySelectorAll('p')].find((p) => p.textContent!.startsWith(start)) as HTMLElement
+        const clickEnd = async (p: HTMLElement) => {
+            p.scrollIntoView({ block: 'center' })
+            await frames()
+            const text = p.lastChild as Text
+            const range = document.createRange()
+            range.setStart(text, text.length - 1)
+            range.setEnd(text, text.length)
+            const at = range.getBoundingClientRect()
+            const box = p.getBoundingClientRect()
+            await userEvent.click(p, { position: { x: at.right - box.left - 1, y: at.top - box.top + at.height / 2 } })
+            await frames()
+        }
+        await clickEnd(paragraph('Paragraph 8 '))
+        expect(editor.state.selection.$from.parent.textContent).toMatch(/^Paragraph 8 /)
+        const first = idOf(comments, 'First.')
+        const looked = card(container, first)
+        await userEvent.click((looked.querySelector('.ezco-mde-readonly') as HTMLElement | null) ?? looked)
+        await waitFor(() => comments.active() === first, 2000)
+        await frames(10)
+        // A moment, as a person takes: two presses within half a second
+        // near the same spot are a double click to ProseMirror.
+        await new Promise((r) => setTimeout(r, 600))
+        // A page busy as the demo is: the release reaches the page before
+        // the browser's selectionchange does (input goes first), as it did
+        // there. Without it the test's click is slow enough that ProseMirror
+        // reads the caret before the release.
+        const busy = () => {
+            const until = performance.now() + 60
+            while (performance.now() < until) {
+                // (busy)
+            }
+        }
+        document.addEventListener('mousedown', busy, { capture: true, once: true })
+        await clickEnd(paragraph('Paragraph 5 '))
+        await userEvent.keyboard(' Typed here.')
+        await waitFor(() => paragraph('Paragraph 5 ').textContent!.endsWith('number 5. Typed here.'), 2000)
+        expect(paragraph('Paragraph 8 ').textContent).toBe('Paragraph 8 says something worth a comment, number 8.')
+    })
+
     it('lists every comment in a panel, in the note’s order, marks the one being read past, and takes the note to one clicked, level with its bubble', async () => {
         // A note long enough to scroll any of its lines to the top.
         const files = { ...FILES, 'Review.md': ['# Review', ...paragraphs, ...Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the longer part, nothing to say.`)].join('\n\n') + '\n' }
         const { editor, container, comments } = await open(1100, 'panel', files)
         await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
+        // Read from the note's end, where the load once left it (the mount's
+        // focus scrolled to a caret at the end; it starts at the top now).
+        // At the top, "First" is nearest the reading line and the spy takes
+        // "current" from the comment looked at (SESSION.md, m3 focus).
+        container.scrollTop = container.scrollHeight
         await frames()
         const cards = visibleCards(container)
         expect(cards.map((c) => comments.comments().find((x) => x.id === c.dataset.comment)!.body)).toEqual(['First.', 'Second, a longer comment that wraps onto a few lines in the margin to take room.', 'Third, same line.'])

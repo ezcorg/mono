@@ -632,9 +632,15 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         tr.setMeta(fileReadMeta, true)
                     }
 
-                    // Only set selection if the editor has focus or if this is a document change without focus
-                    // (which happens during initial file loading)
-                    if (cmView.hasFocus || update.docChanged) {
+                    // The note's caret follows CodeMirror's only while CodeMirror
+                    // holds the focus. A change made without it (a file's text
+                    // arriving as the note loads, seconds later in Firefox) maps
+                    // the note's selection instead: setting it to CodeMirror's put
+                    // the caret into this block, and with the note focused (it
+                    // takes the focus on mount, or the reader had just clicked)
+                    // ProseMirror called `setSelection` below, which focused the
+                    // toolbar's field and scrolled the page to it.
+                    if (cmView.hasFocus) {
                         const finalDocLength = tr.doc.content.size
                         const clampedSelFrom = Math.max(0, Math.min(selFrom, finalDocLength))
                         const clampedSelTo = Math.max(0, Math.min(selTo, finalDocLength))
@@ -987,7 +993,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             };
             // Track whether this codeblock was created empty (e.g. via ``` input rule)
             const adopting = adoptingStandIn.has(node);
-            const wasCreatedEmpty = !node.textContent && !node.attrs.file && !adopting;
+            // Made empty by the reader (the ``` input rule, the slash
+            // command, a tab's "+"), not read from a note: a note loading
+            // (`loadingFile`, its text set) or the editor's first content
+            // (before Tiptap calls it initialized) builds its blocks too,
+            // and an empty fence there took the focus into its field and
+            // scrolled the page to it on every load.
+            const fromLoad = !editor.isInitialized || !!persistenceOf(editor)?.loadingFile;
+            const wasCreatedEmpty = !node.textContent && !node.attrs.file && !adopting && !fromLoad;
             // The group's tabs as last drawn (the decoration's `tabs`, code-tabs.ts).
             let tabsDrawn: string | undefined;
             // Whether the block is a group's hidden one, from the decoration
