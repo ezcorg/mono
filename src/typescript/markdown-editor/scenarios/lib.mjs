@@ -205,9 +205,22 @@ export async function openFile(page, name) {
     await page.keyboard.press('Enter')
 }
 
-/** Where the text of `locator`'s element ends on screen (its last
- *  character's right edge, the middle of its line). */
-async function endOf(locator) {
+/** Click into `locator`'s last line, End, and type `text` as a person
+ *  does (a delay per key). */
+export async function typeAt(page, locator, text, { delay = 30 } = {}) {
+    await locator.scrollIntoViewIfNeeded()
+    // At the start of its last line's text, then End: another person's
+    // caret label can stand over a line's end (its tag above its line) and
+    // take a click there, which then typed on the wrong line.
+    const { x, y } = await lastLineStartOf(locator)
+    await page.mouse.click(x, y)
+    await page.keyboard.press('End')
+    await page.keyboard.type(text, { delay })
+}
+
+/** Where the last line of `locator`'s text starts on screen (a little in
+ *  from its first character there, the middle of the line). */
+async function lastLineStartOf(locator) {
     return locator.evaluate((el) => {
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
         let last = null
@@ -220,19 +233,14 @@ async function endOf(locator) {
         range.setStart(last, Math.max(0, last.length - 1))
         range.setEnd(last, last.length)
         const rects = range.getClientRects()
-        const r = rects[rects.length - 1]
-        return { x: r.right - 1, y: r.top + r.height / 2 }
+        const end = rects[rects.length - 1]
+        // The line's start: the leftmost rect of the text on that line.
+        const all = document.createRange()
+        all.selectNodeContents(el)
+        const onLine = [...all.getClientRects()].filter((r) => Math.abs(r.top - end.top) < 2 && r.width > 0)
+        const left = Math.min(...onLine.map((r) => r.left), end.left)
+        return { x: left + 2, y: end.top + end.height / 2 }
     })
-}
-
-/** Click at the end of `locator`'s text and type `text` as a person does
- *  (a delay per key). */
-export async function typeAt(page, locator, text, { delay = 30 } = {}) {
-    await locator.scrollIntoViewIfNeeded()
-    const { x, y } = await endOf(locator)
-    await page.mouse.click(x, y)
-    await page.keyboard.press('End')
-    await page.keyboard.type(text, { delay })
 }
 
 // ------------------------------------------------------------------------------

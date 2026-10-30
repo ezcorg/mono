@@ -1,5 +1,5 @@
 import { Selection, TextSelection } from '@tiptap/pm/state';
-import { Node, mergeAttributes, InputRule } from '@tiptap/core';
+import { Node, mergeAttributes, InputRule, type Editor } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
 import { fileReadMeta, persistenceOf } from './filesystem';
 import { basicSetup, codeblock, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
@@ -565,8 +565,20 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let updating = false;
             let cm: EditorView;
 
+            // A fence naming a file the open share does not cover (5b): the
+            // block shows the file, read from the file, but none of its text
+            // ever goes into the note (whose fence bodies travel with the
+            // share, live or synced), and the note's body is never pushed
+            // into the block (which would write it over the file). Asked of
+            // the share at each turn: a share made after the block was.
+            // `opened`: the file the block's field opened, which the note
+            // may not name (live, the field's choice stays the block's: a
+            // fence typed live and named in its field read the file in and
+            // sent it, its node never named).
+            const outsideShare = (opened?: string | null) => [node.attrs.file, opened].some((path) => !!path && (editor.storage as any).share?.covers?.(path) === false)
             const forwardUpdate = (cmView: EditorView, update: ViewUpdate) => {
                 if (updating) return
+                if (outsideShare(update.state.field(currentFileField, false)?.path)) return
                 // A block hidden behind another tab (code-tabs.ts) never
                 // moves the note's caret: it may still hold the focus just
                 // after the tab was chosen, and its selection, forwarded
@@ -754,9 +766,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const syncFileAttrs = (update: ViewUpdate) => {
                 if (updating) return;
                 // In live mode the block opened no file (below): its name
-                // and lines stay the note's, never the field's.
-                if (live) return;
+                // and lines stay the note's, never the field's. A file the
+                // share does not cover is the exception (5b): the block
+                // shows it from disk, the note keeps its name (and none of
+                // its text), so the host's note keeps its fence named.
                 const next = update.state.field(currentFileField, false);
+                if (live && !outsideShare(next?.path)) return;
                 if (!next || next.loading) return;
                 // A stand-in is the fence's for language services only: the
                 // fence stays unnamed in the note.
@@ -826,7 +841,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // file only shows it, as an edit could not be saved. Live, the
             // fence is the note's text, which a commenter suggests changes to.
             const mayWrite = (editor.storage as any).share?.mayWrite?.() !== false;
-            const shown = editor.options.editable === false || (!mayWrite && !live && node.attrs.file) ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+            // Outside the share (above): a window on a file of this replica's
+            // own, read-only while live (an edit there would reach no one)
+            // and for anyone whose files are the share's store (a joiner:
+            // it holds no such file, sees the fence empty, writes none).
+            const outside = outsideShare();
+            const inShareStore = !!persistenceOf(editor)?.options.fs && persistenceOf(editor)?.options.fs === (editor.storage as any).share?.state?.share?.store;
+            const shown = editor.options.editable === false || (!mayWrite && !live && node.attrs.file) || (outside && (live || !mayWrite || inShareStore)) ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
             // Create initial state without codeblock extension
             const initialState = EditorState.create({
                 doc: node.textContent || '',
@@ -959,6 +980,11 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 }
             }, true);
 
+            const caretWithin = () => {
+                const at = getPos();
+                const { from } = view.state.selection;
+                return at !== undefined && from >= at && from <= at + node.nodeSize;
+            };
             // Track whether this codeblock was created empty (e.g. via ``` input rule)
             const adopting = adoptingStandIn.has(node);
             const wasCreatedEmpty = !node.textContent && !node.attrs.file && !adopting;
@@ -1020,12 +1046,16 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // text: so its field says, muted, at rest. Never
                             // written: the fence stays without an info string.
                             blankLabel: 'text',
-                            filepath: live ? undefined : shadow ?? node.attrs.file,
+                            filepath: live && !outside ? undefined : shadow ?? node.attrs.file,
                             anonymous: shadow !== null,
                             range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
                             versions: shadow ? undefined : versions,
-                            create: mayWrite,
+                            create: mayWrite && !outside,
+                            // The field names files as the title bar may: not
+                            // where the share's grant writes none (asked at
+                            // each listing).
+                            mayNameFiles: () => (editor.storage as any).share?.mayWrite?.() !== false,
                             search,
                             files,
                             // The group's tabs in the toolbar (code-tabs.ts):
@@ -1104,8 +1134,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     const { from } = view.state.selection;
                     if (focusOnMount.has(node) || (at !== undefined && from > at && from < at + node.nodeSize && view.hasFocus())) terminal.focus();
                     focusOnMount.delete(node);
-                } else if (wasCreatedEmpty) {
-                    // If created via input rule (empty), focus toolbar and open dropdown
+                } else if (wasCreatedEmpty && caretWithin()) {
+                    // If created via input rule (empty), focus toolbar and open dropdown.
+                    // Only for a fence made here, with the caret in it: an
+                    // empty fence a peer made (live) arrives with the caret
+                    // elsewhere, and took this editor's focus and opened its
+                    // dropdown.
                     requestAnimationFrame(() => {
                         const toolbarInput = cm.dom.querySelector<HTMLInputElement>('.cm-toolbar-input');
                         if (toolbarInput) {
@@ -1205,6 +1239,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     }
                     node = updated
                     if (updating) return true
+                    // Outside the share: the block keeps the file's text,
+                    // whatever the note's body (emptied, `emptyUncoveredFences`).
+                    if (outsideShare(cm.state.field(currentFileField, false)?.path)) return true
 
                     let newText = updated.textContent, curText = cm.state.doc.toString()
                     // The note set again from its file (a refresh, a load of
@@ -1314,3 +1351,33 @@ declare module '@tiptap/core' {
         }
     }
 }
+
+/**
+ * The bodies of the fences that name a file the open share does not cover
+ * (`ShareStorage.covers`) emptied in the note (5b), as a file read: not an
+ * edit, nothing saved by it, out of the history. A body read from such a
+ * file before the share was made (or the note opened under it) would go to
+ * the peers with the note's text, live or synced. The blocks keep showing
+ * their files (their node views stop syncing with the note).
+ */
+export function emptyUncoveredFences(editor: Editor): boolean {
+    const share = (editor.storage as { share?: { covers?: (path: string) => boolean } }).share
+    if (!share?.covers || editor.isDestroyed) return false
+    const ranges: { from: number; to: number }[] = []
+    editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'ezcodeBlock' && node.attrs.file && node.content.size > 0 && share.covers!(node.attrs.file) === false) ranges.push({ from: pos + 1, to: pos + node.nodeSize - 1 })
+        return true
+    })
+    if (!ranges.length) return false
+    let view
+    try {
+        view = editor.view
+    } catch {
+        return false // not mounted yet: its blocks have read nothing
+    }
+    const tr = view.state.tr
+    for (const { from, to } of ranges.reverse()) tr.delete(from, to)
+    view.dispatch(tr.setMeta('addToHistory', false).setMeta(fileReadMeta, true))
+    return true
+}
+

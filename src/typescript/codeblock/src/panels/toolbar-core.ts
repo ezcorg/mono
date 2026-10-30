@@ -204,6 +204,10 @@ export interface ToolbarHost {
      *  import, delete) is offered; the host's commands and the settings
      *  are. */
     fileless?: boolean;
+    /** Whether files may be named here (made, saved as, renamed, deleted):
+     *  false for a share held to read or comment, whose log refuses them.
+     *  The commands that take a name are then not offered. */
+    mayNameFiles?: () => boolean;
     /** The tabs of the group the block stands in, in order, this block's
      *  `active`. Given, the field is drawn as a tab among them, with "+"
      *  after the last; the host calls `refreshTabs()` when they change. */
@@ -988,8 +992,11 @@ export class ToolbarCore {
         // host's commands and the settings only.
         if (this.host.fileless) return this.hostAndSettingsCommands(query, commands);
 
+        // A holder who may write no file (a share read or commented on) is
+        // offered none of the commands that make, move or delete one.
+        const naming = this.host.mayNameFiles?.() !== false;
         // Save as
-        if (hasContent || hasValidFile) {
+        if (naming && (hasContent || hasValidFile)) {
             if (!query.trim()) {
                 commands.push({ id: 'Save as', type: 'save-as', icon: DEFAULT_FILE_ICON, query: '', requiresInput: true });
             } else if (!hasExactFileMatch) {
@@ -1003,7 +1010,10 @@ export class ToolbarCore {
         }
 
         // Create new file
-        if (!query.trim()) {
+        if (!naming) {
+            // None, and why (a name typed would otherwise seem ignored).
+            if (query.trim() && !hasExactFileMatch) commands.push({ id: 'No file can be named here: this share is read or commented on', type: 'file-action', icon: '\uf05a', query: '', action: () => {} });
+        } else if (!query.trim()) {
             commands.push({ id: 'Create new file', type: 'create-file', icon: DEFAULT_FILE_ICON, query: '', requiresInput: true });
         } else if (!hasExactFileMatch) {
             const langIcon = isLanguageQuery ? getLanguageIcon(query) : null;
@@ -1015,7 +1025,7 @@ export class ToolbarCore {
         }
 
         // Rename
-        if (query.trim() && hasValidFile && !isLanguageQuery && !hasExactFileMatch) {
+        if (naming && query.trim() && hasValidFile && !isLanguageQuery && !hasExactFileMatch) {
             commands.push({ id: `Rename to "${query}"`, type: 'rename-file', icon: '\uf044', query });
         }
 
@@ -1031,7 +1041,7 @@ export class ToolbarCore {
         // before it goes. The Delete key on a result does the same, less
         // visibly. Never first: a bare Enter on an untouched field lands on
         // "Save as".
-        if (hasExactFileMatch) {
+        if (naming && hasExactFileMatch) {
             const { file } = ToolbarCore.splitLines(query.trim());
             commands.push({ id: `Delete "${file}"`, type: 'delete-file', icon: TRASH_ICON, query: file });
         }
@@ -1759,6 +1769,15 @@ export class ToolbarCore {
         document.addEventListener("click", this.handleClickOutsideBound);
     }
 
+    /** The line `showStatus` put up, taken down: what it said is done
+     *  ("Joining…" once the note is open). Nothing when it is gone already
+     *  (put away, or the list shows rows again). */
+    clearStatus() {
+        if (!this.resultsList.querySelector(".cm-search-status")) return;
+        this.resultsList.replaceChildren();
+        this.setResults([]);
+    }
+
     /** The host's commands matching `name`, then the palette's own actions
      *  a person looks for among commands (open, create and import files,
      *  the settings), by their names: the same rows the plain palette
@@ -1770,7 +1789,8 @@ export class ToolbarCore {
         const q = name.trim().toLowerCase();
         const own: CommandResult[] = this.host.fileless ? [] : [
             { id: 'Open file', type: 'open-file', icon: FOLDER_OPEN_ICON, query: '' },
-            { id: 'Create new file', type: 'create-file', icon: DEFAULT_FILE_ICON, query: '', requiresInput: true },
+            // (None that names a file where none may be: `mayNameFiles`.)
+            ...(this.host.mayNameFiles?.() === false ? [] : [{ id: 'Create new file', type: 'create-file' as const, icon: DEFAULT_FILE_ICON, query: '', requiresInput: true }]),
             { id: 'Import file(s)', type: 'import-local-files', icon: '\uf15b', query: '' },
             { id: 'Import folder', type: 'import-local-folder', icon: FOLDER_ICON, query: '' },
         ];
@@ -1856,7 +1876,12 @@ export class ToolbarCore {
             // Put down first, so no pending save lands after the delete and
             // brings the file back.
             if (wasOpen) await this.host.closeFile();
-            await this.fileOps.remove(path).catch(e => console.warn('Delete failed:', e));
+            try {
+                await this.fileOps.remove(path);
+            } catch (error) {
+                this.exitDeleteMode();
+                return this.failed('Not deleted', error);
+            }
             this.host.notifyFileChanged?.(path, FileChangeType.Deleted);
             this.exitDeleteMode();
             this.setResults([]);
@@ -1934,6 +1959,14 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // File operations
     // -----------------------------------------------------------------------
+    /** A file command that failed, said in the field's line; the field
+     *  back on the file shown (it never names a file not open). */
+    private failed(what: string, error: unknown) {
+        console.warn(`${what}:`, error);
+        this.resetInputToCurrentFile();
+        this.showStatus(`${what}: ${String((error as Error)?.message ?? error)}`);
+    }
+
     private createBlankFile(pathToOpen: string) {
         // Reaching here with a file at the path means the overwrite was confirmed.
         return this.switchTo(pathToOpen, () => this.fileOps.create(pathToOpen, '', { overwrite: true }));
@@ -1970,7 +2003,14 @@ export class ToolbarCore {
     private async switchTo(pathToOpen: string, make: () => Promise<unknown>) {
         this.holdSwitch(pathToOpen);
         try {
-            await make().catch(console.error);
+            await make();
+        } catch (error) {
+            // Refused (a share's log, a disk): said, and the field back on
+            // the file shown; nothing opened.
+            this.releaseSwitch();
+            return this.failed('Not created', error);
+        }
+        try {
             this.host.notifyFileChanged?.(pathToOpen, FileChangeType.Created);
             await this.open(pathToOpen).catch(console.error);
         } finally {
@@ -2004,8 +2044,7 @@ export class ToolbarCore {
             if (await pathTaken(this.host.fs, newPath, oldPath)) await this.fileOps.remove(newPath);
             await this.fileOps.rename(oldPath, newPath);
         } catch (e) {
-            console.error(`Rename of ${oldPath} to ${newPath} failed:`, e);
-            return;
+            return this.failed('Not renamed', e);
         }
         this.host.notifyFileChanged?.(oldPath, FileChangeType.Deleted);
         this.host.notifyFileChanged?.(newPath, FileChangeType.Created);

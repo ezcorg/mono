@@ -7,6 +7,7 @@ import { liveOf } from '../lib/editor/live/live'
 import { shareOf } from '../lib/editor/live/share'
 import { statusText } from '../lib/editor/live/status'
 import { initLive } from '../lib/editor/live/sync-plugin'
+import { reservingBrowser } from '../lib/editor/keys'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../test/utils'
 import { after } from '../test/fixtures/live-edits'
 import { sharingNote } from '../example'
@@ -62,9 +63,15 @@ async function demoPage() {
 
 /** ⇧⌘P in `container`'s editor, `name`, Enter. */
 async function palette(editor: MarkdownEditor, container: HTMLElement, name: string) {
-    editor.commands.focus()
+    // Into the note by a click, as a person does (in Firefox the other
+    // pane's editor took the focus back from a programmatic focus).
+    if (!editor.view.hasFocus()) await userEvent.click(editor.view.dom.querySelector('p, h1') ?? editor.view.dom)
+    await waitFor(() => editor.view.hasFocus(), 2000).catch(() => {
+        throw new Error(`no focus for ${name}: active ${document.activeElement?.className}`)
+    })
     await frames()
-    await userEvent.keyboard('{Control>}{Shift>}p{/Shift}{/Control}')
+    // The commands key per engine (⌥⌘P where the browser keeps ⇧⌘P).
+    await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
     const input = container.querySelector('.cm-toolbar-input') as HTMLInputElement
     await waitFor(() => document.activeElement === input, 2000)
     await userEvent.keyboard(name)
@@ -115,8 +122,12 @@ describe('The demo page’s sharing', () => {
 
         // Left: "Share this note…", Can edit, Enter; the link is selected.
         await palette(left, leftContainer, 'Share this')
-        await waitFor(() => !!document.querySelector('.ezco-mde-share-dialog'), 2000)
-        await userEvent.keyboard('{Tab}{ArrowDown}{ArrowDown}{Enter}')
+        await waitFor(() => !!document.querySelector('.ezco-mde-share-dialog')?.contains(document.activeElement), 2000)
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement?.closest('[role=radiogroup]')?.getAttribute('aria-label') === 'Who may', 2000)
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+        await waitFor(() => document.activeElement?.getAttribute('data-value') === 'edit', 2000)
+        await userEvent.keyboard('{Enter}')
         await waitFor(() => !!document.querySelector('.ezco-mde-share-link'), 5000)
         const link = (document.querySelector('.ezco-mde-share-link') as HTMLInputElement).value
         expect(parseShareLink(link)).toMatchObject({ rights: 'edit', peers: [`memory:${device.id}`], open: 'sharing.md' })
@@ -156,6 +167,9 @@ describe('The demo page’s sharing', () => {
     it('runs the whole flow from the page’s driver (`window.demo`, what `shot.mjs --eval` calls)', async () => {
         await initLive()
         const { left, right } = await demoPage()
+        // The editors' extensions made (Tiptap's `create`, a tick after
+        // construction): the share's methods are installed then.
+        await waitFor(() => !!shareOf(left)?.options && !!shareOf(right)?.options, 3000)
         const demo = demoDriver(() => left, () => right)
         const link = await demo.all()
         expect(parseShareLink(link)?.rights).toBe('edit')

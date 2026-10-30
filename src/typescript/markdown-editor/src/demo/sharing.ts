@@ -106,13 +106,38 @@ export interface SharingSide {
  * host, a note id assigned where the note has none (live mode's document is
  * named by it), and live mode with presence and the authors' tint offered.
  */
-export function sharingOptions(side: SharingSide): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
+export function sharingOptions(side: SharingSide & { remember?: (opened: KeptShare) => void }): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
     return {
         versions: side.vault.versions,
-        share: { vault: side.vault, store: side.store, device: side.device, transport: side.transport },
+        share: { vault: side.vault, store: side.store, device: side.device, transport: side.transport, ...(side.remember ? { remember: side.remember } : {}) },
         frontMatter: { assignId: () => newNoteId() },
         live: { pause: 400 },
     }
+}
+
+/** The share the page made and has open, kept across a reload (the
+ *  key its store is kept under, and its link): the page reopens it on load
+ *  (`ShareStorage.reopen`), so a host's reload no longer ends its share. */
+export interface KeptShare {
+    store: string
+    link: string | null
+}
+
+const KEPT_SHARE = 'ezco-demo-open-share'
+
+/** The kept share in `storage` (the tab's sessionStorage), or null. */
+export function keptShare(storage: Storage): KeptShare | null {
+    try {
+        const kept = JSON.parse(storage.getItem(KEPT_SHARE) ?? 'null')
+        return kept && typeof kept.store === 'string' ? { store: kept.store, link: typeof kept.link === 'string' ? kept.link : null } : null
+    } catch {
+        return null
+    }
+}
+
+export function keepShare(storage: Storage, kept: KeptShare | null): void {
+    if (kept) storage.setItem(KEPT_SHARE, JSON.stringify(kept))
+    else storage.removeItem(KEPT_SHARE)
 }
 
 /** The peer: an empty vault in memory (what it holds comes by the link),

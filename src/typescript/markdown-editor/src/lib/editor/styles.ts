@@ -4529,6 +4529,14 @@ export const styleModule: StyleModule = new StyleModule({
         'margin-left': 'auto',
         'font-size': '12px',
     },
+    // In the share but not in this note (another file, or not live): the
+    // name muted, the circle faded.
+    '.ezco-mde-live-person.is-elsewhere': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-live-person.is-elsewhere .ezco-mde-live-avatar': {
+        opacity: '0.5',
+    },
     '.ezco-mde-live-pane-warning': {
         color: 'var(--ezco-mde-danger)',
     },

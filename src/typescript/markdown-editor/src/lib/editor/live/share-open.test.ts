@@ -135,16 +135,19 @@ describe('Opening a share under a grant that may not write', () => {
 })
 
 describe('Opening a share that may be edited', () => {
-    it('creates a missing file a fence names, as the editor always did, without an error', async () => {
+    it('creates no file a fence names outside the share: the fence shows empty and read-only, without an error', async () => {
         const { alice, holder } = await sharedWith('edit')
         expect(problems()).toEqual([])
-        // The contributor's fence made the file in the share's store. (It
-        // does not reach Alice: a share replicates the paths its metadata
-        // names, SESSION.md.)
-        await waitFor(async () => !!(await shareOf(holder.editor)!.state!.share.log.head('src/App.tsx')), 3000).catch(async () => {
-            const store = shareOf(holder.editor)!.state!.share.store
-            throw new Error(JSON.stringify({ exists: await store.exists('src/App.tsx'), logged, fs: (holder.editor.storage as any).persistence.options.fs === store, block: holder.container.querySelector('.cm-editor[data-fence]')?.textContent }))
-        })
+        // `src/App.tsx` is not the share's (its paths are the note and its
+        // comments): a contributor once made it in the share's store. Now
+        // the block is a window on a file the holder has not got (5b): it
+        // is shown empty and read-only, and nothing is written.
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        expect(await shareOf(holder.editor)!.state!.share.log.head('src/App.tsx')).toBeNull()
+        expect(await shareOf(holder.editor)!.state!.share.store.exists('src/App.tsx')).toBe(false)
+        const block = holder.container.querySelector('.cm-editor[data-fence] .cm-content') as HTMLElement
+        expect(block.getAttribute('contenteditable')).toBe('false')
+        expect(problems()).toEqual([])
         expect(alice).toBeTruthy()
     })
 })

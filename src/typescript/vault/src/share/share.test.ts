@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { VersionLog, isHidden, toBase64, versionId, memoryNetwork, memoryVfs, normalizePath, peer, restoreSnapshot, serveSync, takeSnapshot, walk, RefusedError, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '../vault.js'
-import { createShare, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareLink, verifyMetadata, type Share } from './share.js'
+import { createShare, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareCommentFolder, shareLink, verifyMetadata, type Share } from './share.js'
 import { makeGrant } from './auth.js'
 import { parseShareLink } from './link.js'
 import { deriveSecrets, deviceKey, publicIdOf, decodeKey } from './keys.js'
@@ -14,7 +14,7 @@ const NOTES: Record<string, string | Uint8Array> = {
     'notes/Other.md': '# Other\n\n![[other.png]]\n',
     'diagram.png': PNG,
     'other.png': PNG.slice(1),
-    'comments/plan/theo 2026-10-01 10.00.md': '![[plan#:~:text=Ship%20it]]\n\nWhich release?\n',
+    'comments/notes/plan/theo 2026-10-01 10.00.md': '![[plan#:~:text=Ship%20it]]\n\nWhich release?\n',
     'journal.md': 'Today I read [[plan]].\n',
     'private.md': 'Nobody else’s.\n',
 }
@@ -81,15 +81,32 @@ async function joiner(link: string, network: ReturnType<typeof memoryNetwork>, _
 describe('A share’s closure', () => {
     it('holds the note, what it embeds and the comments about it, and nothing else', async () => {
         const { share } = await sharer()
-        expect(await files(share.store)).toEqual(['comments/plan/theo 2026-10-01 10.00.md', 'diagram.png', 'notes/Details.md', 'notes/plan.md'])
+        expect(await files(share.store)).toEqual(['comments/notes/plan/theo 2026-10-01 10.00.md', 'diagram.png', 'notes/Details.md', 'notes/plan.md'])
         expect(await share.store.readBytes('diagram.png')).toEqual(PNG)
-        expect(share.metadata.paths).toContain('comments/plan/')
+        expect(share.metadata.paths).toContain('comments/notes/plan/')
+    })
+
+    it('keys the comment folder by the note’s path: comments on another plan.md stay out', async () => {
+        // A note of the same name elsewhere, unshared, with a comment of its
+        // own (the editor's `commentsFolderFor`: `comments/docs/plan/`).
+        const device = deviceKey()
+        const vault = await Vault.open(memoryVfs({ ...NOTES, 'docs/plan.md': '# Docs plan\n\nSecret plan words.\n', 'comments/docs/plan/theo 2026-10-02 10.00.md': '![[docs/plan#:~:text=Secret%20plan%20words]]\n\nNot for the share.\n' }), { versions: { signer: device.signer } })
+        const share = await createShare(vault, { entry: 'notes/plan.md', store: memoryVfs(), device, follow: false })
+        closers.push(() => {
+            share.close()
+            vault.close()
+        })
+        expect(share.metadata.paths).toContain('comments/notes/plan/')
+        expect(share.metadata.paths.some((path) => 'comments/docs/plan/theo 2026-10-02 10.00.md'.startsWith(path) || path === 'comments/docs/plan/theo 2026-10-02 10.00.md')).toBe(false)
+        expect(await files(share.store)).not.toContain('comments/docs/plan/theo 2026-10-02 10.00.md')
+        // A root note keeps its folder as before.
+        expect(shareCommentFolder({ metadata: { entry: 'plan.md' } } as Share)).toBe('comments/plan/')
     })
 
     it('follows links only when asked, and takes the vault only when asked', async () => {
         const linked = await sharer({ scope: 'linked' })
         expect(await files(linked.share.store)).toEqual([
-            'comments/plan/theo 2026-10-01 10.00.md',
+            'comments/notes/plan/theo 2026-10-01 10.00.md',
             'diagram.png',
             'notes/Details.md',
             'notes/Other.md',
@@ -213,7 +230,7 @@ describe('Rights in a share', () => {
         const { network, address: sharerAt } = serve(share)
         const commenter = await joiner(await shareLink(share, { rights: 'comment', peers: [sharerAt] }), network, 'commenter')
         await waitFor(async () => commenter.share.store.exists('notes/plan.md'))
-        const reply = 'comments/plan/ana 2026-10-27 09.00.md'
+        const reply = 'comments/notes/plan/ana 2026-10-27 09.00.md'
         expect((await commenter.share.log.put(reply, null, '![[plan#:~:text=Ship%20it]]\n\nThe next one.\n')).ok).toBe(true)
         await waitFor(async () => share.store.exists(reply))
         const head = (await commenter.share.log.head('notes/plan.md'))!
@@ -225,7 +242,7 @@ describe('Rights in a share', () => {
         const { network, address: sharerAt } = serve(share)
         const commenter = await joiner(await shareLink(share, { rights: 'comment', peers: [sharerAt] }), network, 'commenter')
         await waitFor(async () => commenter.share.store.exists('notes/plan.md'))
-        const comment = 'comments/plan/theo 2026-10-01 10.00.md'
+        const comment = 'comments/notes/plan/theo 2026-10-01 10.00.md'
         await expect(commenter.share.log.move(comment, 'notes/taken.md')).rejects.toThrow(/a comment grant may not write notes\/taken.md/)
         // Signed by the commenter and sent anyway: refused where it lands.
         const head = (await share.log.head(comment))!
@@ -340,7 +357,7 @@ describe('A share and the vault it came from', () => {
         const theirs = await Vault.open(memoryVfs({ 'mine.md': 'My own note.\n' }))
         closers.push(() => theirs.close())
         await importShare(theirs, reader.share)
-        expect(await files(theirs.fs)).toEqual(['comments/plan/theo 2026-10-01 10.00.md', 'diagram.png', 'mine.md', 'notes/Details.md', 'notes/plan.md'])
+        expect(await files(theirs.fs)).toEqual(['comments/notes/plan/theo 2026-10-01 10.00.md', 'diagram.png', 'mine.md', 'notes/Details.md', 'notes/plan.md'])
         // The share moves on; the recipient changed another file meanwhile.
         const head = (await share.log.head('notes/plan.md'))!
         await share.log.put('notes/plan.md', head.id, '# Plan, revised\n')

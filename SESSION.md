@@ -577,3 +577,50 @@ Incidental findings, deferred (see AGENTS.md).
 - Each settings file now has a `.<name>.good.json` beside it (the values
   last read well, `Config.keepGood`), so a file found broken at load
   keeps them; one more file per settings file in `.settings/`.
+## Live boundary (m3, deferred)
+
+- Firefox, the demo driven by Playwright: the title-bar field's list
+  showed no row at all for a typed path in some runs (`tmp/ffembed.mjs`,
+  the plain demo, a fresh profile: Escape, a click on the field, ⌃A,
+  `README.md` typed, no row after 3 s; `tmp/ffnav2.mjs` likewise on a
+  reused profile), while the filesystem answered at once
+  (`tmp/ffprobe.mjs`). And after `/embed` and a YouTube URL in `test.md`,
+  a click on the `sharing.md` row had not opened it 5 s later; the view
+  had scrolled to the `src/App.tsx` fence, whose field showed the search
+  glyph. Not investigated (outside the live stream); the 5b scenario
+  opens the file by `loadFile` there and says so. (A click at the note's
+  top right after opening `test.md` once landed in that fence's field as
+  its blocks loaded, renaming the fence to the typed URL: the scenario now
+  clicks until the caret is in the paragraph.)
+- A host's raw `editor.commands.setContent` on a live note is taken as
+  an edit of the note and sent to its peers; only the filesystem's
+  `loadFile`/`close` end the session first (`persistence.leaving`).
+- `tmp/` under markdown-editor is not gitignored (it shows in `git
+  status` as untracked in every worktree).
+- A peer that never answers keeps a live connection while the host is
+  away from the note (kept for the return); it is closed only by a
+  `bye`, the share changing, or the editor going.
+- `palette.test.ts` keeps its own `pasteInto`; `src/test/utils`'
+  `pasteIntoField` is the same helper for other files (left apart to keep
+  the chrome streams' file untouched).
+- (Acceptance, recorded) Typing `settings` fast in the title bar leaves
+  `settings/s/` (the settings mode entered on the word, the next keys
+  taken as a path); known, unchanged.
+- (Acceptance, recorded) "Change settings for" cycles from the scope the
+  chrome starts on (`chromeScope`, "this device" in the demo), so its
+  first press gives "this editor" (instance), not "everywhere". The
+  settings stream's to decide.
+- (Acceptance, recorded) A peer's caret's name tag stands above its line
+  and covers the line above's text where they meet: design, unchanged.
+- The scenario suite's host context writes the demo's seeds afresh on
+  every load (`SEEDS_KEY` is per context), so a reload in a scenario
+  starts the host's vault from the seeded `sharing.md`; the reopened share
+  (the demo's kept share, `keepShare`) still has the shared copy.
+- The demo keeps the share a tab made (sessionStorage) and reopens it on
+  reload (`ShareStorage.reopen`); a joining tab (`?join`) keeps nothing:
+  its vault is in memory.
+- (Third acceptance pass, recorded) The peer's note shows an empty
+  trailing paragraph after the list (`sharing.md` as joined); not traced.
+- (Third acceptance pass, recorded) The status "synced with 1 peer · 1
+  peer elsewhere in the share" reads like two people when it is one (the
+  sync's count and the live note's); the wording to revisit.

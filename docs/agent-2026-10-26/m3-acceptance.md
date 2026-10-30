@@ -465,3 +465,371 @@ The two failures are the same assertion, one per browser:
 Verdicts: item 7 passes; item 8 passes; item 9 fails, only on the
 broken-file path (H1, H2). The maintainer's report and the second pass's
 G1, G2 and G3 are fixed in both browsers. Item 10 passes.
+## live-boundary (2026-10-30)
+
+Acceptance subagent (Opus), branch `wip/live-boundary` at `a77827e`, own
+dev server on 5190. The stream's code, note and diff were not read. Two
+browser contexts per run through the dev server's `?ws` relay: the host
+on `?ws`, the peer on `?join&ws`; the host shares through *Share this
+note…* in the palette, the peer pastes the link into the title bar's
+field (a real Ctrl+V of its own clipboard in both browsers), real
+keystrokes and clicks throughout, navigation through the title bar.
+Scenarios in `src/typescript/markdown-editor/scenarios/accept-live-boundary.scenario.mjs`
+(named `.scenario.mjs` so the runner picks it up; not committed), run
+with `pnpm scenarios --browser chromium|firefox --grep accept-`.
+Full-size pictures under the package's `tmp/scenarios/<browser>/accept-*/`;
+the ones below are downscaled under `shots/`, named
+`m3-accept-live-boundary-<what>.png`.
+
+Totals: Chromium 4/15 scenarios clean, Firefox 6/15. The maintainer's
+exact 5b sequence and item 1 pass in both browsers; the failures are
+in the neighbouring cases.
+
+### Item 1: joining a share, live by default
+
+| What I did | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Host shares (Can comment, Can edit); peer pastes the link into the title bar, Enter; no further action | The join settles: the dropdown closes, the field reads `sharing.md`, no "Joining…". Opening the dropdown again shows no "Joining…". Status on both sides is `synced with 1 peer · live · verified` | Same | `1-settled-{chromium,firefox}-{host,peer}`, `1-dropdown-firefox-peer` | passes |
+| Both carets at once, with no action | Both are drawn on both sides, with names, within 10 s | Same | same as above | passes |
+| Peer clicks into item 2; host types in item 3 | The caret is drawn where the other side put it (by document position) | Same | `1-typed-firefox-{host,peer}` | passes |
+| Can comment: peer types at the end of item 1 (a suggestion) | **The host keeps drawing the peer's caret where the peer last clicked (end of item 2), not where it is typing.** Still wrong 3 s later. Failed 4 runs out of 4 | Follows: drawn at the end of the suggestion | `1-suggest-caret-chromium-{host,peer}`, `1-suggest-caret-firefox-host` | fails in Chromium (failure 4) |
+| Can edit: peer types | Follows | Follows | n/a | passes |
+
+### Item 5b: the grant boundary
+
+| What I did | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| The maintainer's sequence, for Can comment and for Can edit: peer types in item 1; host: title bar, `settings`, *Open the settings file* (`.settings/theo/devices/<id>.yaml`); host types `# hostsecret…` there; host opens `scratch.md`, types a word, `/embed` + YouTube URL after a paragraph, then a second `/embed` (in a list item in Firefox; it landed right after the first embed in Chromium); peer types while the host is away; host comes back to `sharing.md` by the title bar and types | At every step the peer keeps the full note and its own suggestion or text. None of the settings line, the scratch word, the URLs or "youtube" reaches the peer's text or Markdown. The host's caret leaves the peer while the host is away, and the host's avatar leaves the peer's title bar. The host draws no peer caret in the settings file or in scratch. Back on the note, the host gets both of the peer's sentences (as suggestions under comment), the carets come back on both sides at the right positions, and the host's new words reach the peer | Same | `5b-suggested-firefox-host`, `5b-settings-{chromium,firefox}-peer`, `5b-settings-firefox-host`, `5b-embed-{chromium,firefox}-{host,peer}`, `5b-back-{chromium,firefox}-{host,peer}` | passes |
+| The instance settings file (*Change settings for* pressed once gives `.settings/theo/instances/demo.yaml`), typed in; then back | Nothing reaches the peer and no caret is drawn there | Same | n/a | passes |
+| A same-named note in another folder: host creates `docs/sharing.md` from the title bar and types in it; peer types meanwhile; host goes back | No words cross either way. No carets are drawn. The peer's words are on the host's `sharing.md` once it is back | Same (Can comment; the Can edit run hit a leftover `docs/sharing.md` from the persistent profile) | `same-name-firefox-{host,peer}` | passes |
+| A fence named by a host file the peer was not given (```` ```src/demo/sharing.ts ````), typed **before** sharing | The peer gets an empty fence named `src/demo/sharing.ts`, with none of the file's lines | Same | n/a | passes |
+| The same fence typed **while live** (Can edit) | **The peer receives the whole file, about 8 KB of `src/demo/sharing.ts`, in the fence.** The peer's fence tab also opens its file dropdown by itself | Same | `fence-live-{chromium,firefox}-peer` | fails (failure 1) |
+| The peer navigates: title bar, `peer-own.md`, *Create new file* | **The field reads `peer-own.md`, but the editor still holds the shared note, live.** What the peer then types lands in the host's `sharing.md`: directly under Can edit, as a suggestion under Can comment. The host keeps drawing the peer's caret, and the host's words keep arriving | Same | `peer-create-chromium-peer`, `peer-create-edit-chromium-host`, `peer-create-comment-firefox-host` | fails (failure 2) |
+| The peer opens its own settings file (`.settings/guest/devices/<id>.yaml`) and types there; host types meanwhile; peer goes back | Nothing reaches the host, and the host draws no peer caret. **The peer cannot find `sharing.md` in its title bar** (only Save as / Create / Rename are offered), so it had to paste the link again; after that it is live with the host's new words and its earlier suggestion | Same | n/a | fails (failure 5) |
+| The host reloads (in a context of my own, without the suite's reseeding init script) | **The share does not resume.** The host shows no live status. The peer shows `waiting for a peer` indefinitely but **keeps drawing the host's caret and avatar** (still there 16 s later). The peer's words after the reload never reach the host. Under Can comment, the host lost the peer's pending suggestion after the reload | Same | `reload-chromium-{host,peer}`, `reload-firefox-peer` | fails (failure 3) |
+| A second peer (third context) joins the same link and types | Host: `synced with 2 peers`, two carets. Each peer draws both of the others' carets. The text reaches everyone | Text reaches everyone. **The two peers do not draw each other's carets** (each draws only the host's) within 6 s | `peer2-{chromium,firefox}` | passes in Chromium; fails in Firefox (failure 6) |
+
+### What failed or looked wrong, ranked
+
+1. **The contents of an ungranted file reach the peer through a fence typed while live** (both browsers).
+   Steps: the host shares `sharing.md` with Can edit, and the peer joins. On the host, click at the end of item 3, then Enter, Enter, type
+   ```` ```src/demo/sharing.ts ````, Enter. The host's fence loads the
+   file, and the peer's fence then shows all of its lines (the file
+   starts `import { memoryVfs, type Transport…`). The same fence typed
+   before sharing reaches the peer empty, so the live path is the gap. The README says a fence named by a
+   file "reads and writes no file while live", yet the host's fence did read the file.
+   Shots: `fence-live-{chromium,firefox}-peer`.
+2. **The peer's *Create new file* keeps it in the shared note, live** (both browsers, both rights).
+   Steps: the peer joins, clicks the title bar, types `peer-own.md` and
+   clicks *Create new file "peer-own.md"*, then clicks into the note and
+   types. The title bar reads `peer-own.md`, but the note is still the
+   shared one. The typing appears in the host's `sharing.md`: directly
+   under Can edit, as a suggestion under Can comment. The host still
+   draws the peer's caret, and the host's later words arrive in the peer's
+   "peer-own.md". The peer believes it is writing its own note.
+   Shots: `peer-create-chromium-peer`, `peer-create-edit-chromium-host`, `peer-create-comment-firefox-host`.
+3. **A host reload ends the share silently and leaves a ghost caret** (both browsers).
+   Steps: share, join, the peer types, then the host reloads. The host shows no
+   status and is no longer sharing. The peer shows `waiting for a peer`
+   but keeps drawing the host's caret and avatar indefinitely. The peer's next
+   words never reach the host. Under Can comment the host's reloaded
+   note has lost the peer's pending suggestion (under Can edit the text
+   survived). Shots: `reload-chromium-{host,peer}`, `reload-firefox-peer`.
+4. **Chromium, Can comment: the peer's caret on the host does not follow the peer's typing.**
+   Steps: share with Can comment and join. The peer clicks at the end of item 2, and the host draws
+   the caret there correctly. The peer then clicks at the end of item 1 and types a
+   sentence. The suggestion shows on the host, but the peer's caret stays at
+   the end of item 2 (document position 391, while it should be about 225).
+   This happened 4 runs out of 4. Firefox is right. Under Can edit both are right.
+   Shots: `1-suggest-caret-chromium-{host,peer}` against `1-suggest-caret-firefox-host`.
+5. **A peer that leaves the shared note cannot find it again by name** (both browsers).
+   After the peer opens its own settings file, typing `sharing` in its
+   title bar offers only Save as / Create new file / Rename. The only way
+   back is to paste the link again. Browsing with `/` showed nothing
+   before the peer had created a file.
+6. **Firefox, two peers: the peers do not draw each other's carets** (each draws only the host's)
+   within 6 s. In Chromium they do. Shot: `peer2-firefox`.
+7. Smaller things:
+   - While the other side is away, the status still reads `synced with 1 peer · live`, while the README says the status
+     "shows it elsewhere in the share". The only cue is the avatar leaving the title bar.
+   - A Can comment peer's title-bar dropdown offers `Delete "sharing.md"`.
+   - Typing `settings` quickly in the title bar enters the settings mode with a stray filter (`settings/s/`).
+   - The first press on *Change settings for* goes to the instance scope (`.settings/theo/instances/demo.yaml`), not "everywhere".
+   - Caret name labels sit over the text of the line above (`1-settled-chromium-peer`).
+   - Harness: the suite's host context reseeds the demo on every load, including a reload, so `page.reload()` on `t.host()` resets `sharing.md`. I worked around it with a context of my own.
+
+Verdicts: **Item 1**: clean in Firefox. In Chromium it is clean except that
+under Can comment the peer's caret on the host does not follow its typing (4).
+**Item 5b**: the maintainer's exact sequence is clean in both browsers and
+both rights. The boundary still fails on a fence typed while live (1) and on
+the peer's *Create new file* (2), and a host reload leaves a ghost caret and
+a dead share (3).
+
+## live-boundary, second pass (2026-10-30)
+
+Second acceptance subagent (Opus), `wip/live-boundary` at `6dfe33a`, own
+dev server on 5190. I did not read the stream's code, note or diff. Two
+contexts over the dev server's relay: the host on `?ws`, the peer on
+`?join&ws` (a third context for a second peer). The host shares through
+*Share this note…*. The peer pastes the link into the title bar with a
+real Ctrl+V of its own clipboard, in both browsers. Navigation is through
+the title bar: the settings mode, then *Open the settings file*. Input is
+real keys, clicks and pastes throughout. Firefox ran on the tmpfs default
+profile, and I did not hit the slow first search.
+
+Scenarios: `src/typescript/markdown-editor/scenarios/accept2-live-boundary.scenario.mjs`
+(not committed; run with `pnpm scenarios --browser chromium|firefox --grep acc2-`).
+Beyond what is on screen, they listen to the peer's live ports, reading
+only, and check that no envelope carries a byte of an ungranted file.
+Caret checks are visual: the distance in pixels from the drawn caret bar
+to the end of the words just typed. The first pass checked document
+positions, which can agree while the bar is drawn somewhere else.
+
+They also use their own `typeAt`. The suite's `typeAt` clicks the last
+text node of the paragraph. When another person's caret sits at the end
+of the paragraph, that node is the caret's name label, so the click
+lands on the line above. My first run's "words typed in the wrong place"
+came from this; it is a harness artefact and not reported below.
+
+Final runs: Chromium 5/17 scenarios clean, Firefox 7/17. Every failure
+below was seen in at least two runs. Full-size pictures are under the
+package's `tmp/scenarios/<browser>/acc2-*/`. The shots named below are
+`shots/m3-accept2-live-boundary-<name>.png`, downscaled 50%.
+
+### (a) 5b: the maintainer's exact sequence, both rights
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Share and join; the peer types in item 1 (a suggestion under comment). Host: title bar, `settings`, *Settings*, *Open the settings file* (`.settings/theo/devices/<id>.yaml`), types `# hostsecret…`. Host: `test.md`, types a word, `/embed` + YouTube URL, a second `/embed` right after, a third in a list item. The peer types while the host is away. The host comes back by the title bar and types | At every step the peer's note is exactly as it was, character for character. Nothing from the settings file, test.md, the URLs or `youtube` reaches its screen, its Markdown or **any envelope it receives** (the only envelope while the host was away was `away:demo-sharing`). No caret either way while the host is away. Back: both of the peer's sentences are on the host, the carets return both ways, and the host's new words reach the peer with its caret right after them. **But about 10 s after the host left, the peer shows the host's avatar again, and its status drops "1 peer elsewhere in the share"** (see h). Under Can comment, the host draws the peer's caret at the start of the suggestion bar's line, not after its words (see b) | Same content result. The avatar and status come back the same way (in a run where the 10 s passed before the check). Under Can comment the caret is right | `a-settings-*-peer`, `a-embed-*-host`, `a-embedded-*-peer`, `a-back-*-{host,peer}` | **boundary passes** (no content, no caret, no envelope). Presence fails after about 10 s (failure 2) |
+
+### (b) Item 1: the join, live by default, carets at once
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Share (comment, edit); the peer pastes, Enter, no further action | Settles: the field reads `sharing.md`, the reopened dropdown has no "Joining…", both sides are `live`, and both carets are drawn on both sides 0.7–1.3 s after the note opens | Same (0.7 s) | `b-settled-*-{host,peer}` | passes |
+| The peer clicks at the end of item 2 | Caret drawn there | Same | n/a | passes |
+| Can comment: the peer types a suggestion at the end of item 1; the host is sampled every 6 characters | **The host draws the peer's caret at the left edge of the line below, where the suggestion bar sits, not after the suggested words.** It follows for the first few characters, then jumps (2 of 6 samples missed, in every run). After coming back in (a), and after the second reload in (e), the bar is placed the same way or at another position | Follows the words at every sample | `b-suggest-caret-chromium-host` against `b-suggest-caret-firefox-host` | **fails in Chromium** (failure 3) |
+| Can edit: the same | Follows | Follows | n/a | passes |
+| Can comment: the peer presses Enter in its suggestion and types a word | The peer sees a new list item 2. **The host sees the word glued in bold to the start of the old item 2** ("newline… Open the link in the peer"), with no new item. Accepting it would not give what the peer wrote | Same | `b-split-*-{host,peer}` | fails, both browsers (failure 4) |
+| The host types at the end of item 3 | The peer gets the words and the caret right after them | Same | n/a | passes |
+
+### (c) A fence the host types while live (```` ```src/demo/sharing.ts ````)
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Share and join (comment, edit). The host types the fence after item 3, then types inside it, then types in item 3, then pastes a second copy of the fence. Under Can edit, the peer clicks into its fence and types | **The peer gets nothing of the file**: an empty fence tagged `text`. No line of the file reaches its screen, its Markdown or any envelope. The host's later words in item 3 reach the peer | Same | `c-fence-*-{host,peer}` | **boundary passes** |
+| The host's own note afterwards | The host's fence showed the file at first. Its Markdown is `` ```\n``` `` from the start, with no name. After test.md and back, the host's fence is an empty `text` fence: **the host lost the file reference it typed.** Without a share, the same keys keep `` ```src/demo/sharing.ts `` with the file's text | Same | `c-host-back-*-host` | fails (failure 5) |
+
+### (d) The peer's *Create new file* from the title bar
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Can comment: the peer types `peer-own-<x>.md` in the title bar, presses Enter anyway, clicks into the note and types; then empties the field | Offered only *Open file*, *Import…* and *Settings*: no Create, Save as, Rename or Delete, even with an empty field. Enter opens the `/` browse list. What it types next goes to the shared note as a suggestion, with the field reading `sharing.md` | Same | `d-comment-rows-*-peer` | passes |
+| Can edit: the same name, *Create new file*, click in the note and type; the host types meanwhile; the peer goes back by typing `sharing` | The new empty file opens and the field names it. The peer's words stay there, the host draws no caret of it, and the host's words do not reach it. The host's status says "1 peer elsewhere in the share". `sharing` offers `sharing.md`; clicking it brings the peer back live, with the host's words and carets both ways | Same | `d-created-*-{host,peer}` | passes |
+
+### (e) The host reloads
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| Host in a context without the suite's reseeding. Share and join; the peer types in item 1; the host reloads about 0.5 s after the peer's last key; both type; the host waits 8 s and reloads again; the host closes its tab | Can comment: the share comes back by itself, live, with the pending suggestion still a suggestion after both reloads. The peer's later words reach the host, and closing the tab leaves no ghost caret ("waiting for a peer"). **Can edit: the tail of the peer's sentence is gone after the first reload, on the host and on the peer's own screen** ("peer wrote this vng79." becomes "peer wrote"). 3 runs out of 3. Later words do reach the host, and the second reload (after 8 s) lost nothing new | Same | `e-before-*-peer`, `e-reloaded-*-{host,peer}`, `e-comment-reloaded-*-host` | **fails under Can edit** (failure 1) |
+| Timing (Can edit): reloads 1.5, 4 and 8 s after the peer's last words, in items 1 and 2 | Nothing lost | Nothing lost (one Firefox run lost a whole sentence typed right after a reload, on both sides; it did not happen again) | n/a | passes |
+| The peer keeps typing (60 ms a key) while the host reloads | **The keys typed around the reload are gone on both sides, the peer's own screen included**: " typing through r13er the reload…" becomes "typingr13er the reload…" or "r13er the reload…". Every run | Same | `e-typed-through-*-peer` | fails (failure 1) |
+
+### (f) A second peer
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| A third context joins the same link; peer 2 types in item 1, peer 1 in item 3; peer 2 closes its tab | Text reaches all three, in the right place. The host draws both peers at once. Peer 2 draws the host and peer 1 at once. **Peer 1 draws peer 2's caret only 8.5–10 s after peer 2 joins**, in both rights. **Can comment: peer 1 draws peer 2's caret at the start of peer 1's own suggestion in item 3, not after peer 2's words in item 1.** After peer 2 closes its tab, its caret goes from both sides | Same: the 8.5–10 s delay, and the misplaced commenter caret | `f-*-peer1`, `f-*-peer2` | fails (failures 6, 3) |
+
+### (g) The peer leaves to its own settings file and finds the note by name
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| The peer types a suggestion, opens `.settings/guest/devices/<id>.yaml` by the settings mode and types; the host types meanwhile; the peer types `sharing` in its title bar | Nothing of the peer's settings reaches the host, and the host draws no caret. The host's status says "1 peer elsewhere in the share". **`sharing` offers `sharing.md`** (and `/` lists it). Clicking it brings the peer back live, with the host's words, its own earlier suggestion on both sides, and carets both ways | Same | `g-away-*-host`, `g-search-*-peer` | passes (first-pass failure 5 fixed) |
+
+### (h) The status words while the other side is away
+
+| Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|
+| The peer in its settings file for 20 s, the host sampled every 2 s | The host shows "1 peer elsewhere in the share", no avatar and no caret for all 20 s. "away from the live note" on the peer | Same | `g-away-*-host` | passes |
+| The host in `test.md` for 20 s doing nothing, the peer sampled every 2 s | "1 peer elsewhere in the share" and no avatar for 8 s. **From about 10 s, the peer shows the host's avatar again and the status is back to `synced with 1 peer · live`**, while the host is still in test.md. It stays that way, and an `/embed` there changes nothing. No caret comes back, and no content | Same | `h-idle-20s-*-peer` | fails (failure 2) |
+| The other side closes its tab | "waiting for a peer", no ghost caret | Same | n/a | passes |
+
+### What failed or looked wrong, ranked
+
+1. **A host reload loses the peer's latest words, on both sides, under Can edit** (both browsers).
+   Steps: the host shares with Can edit and the peer joins. The peer
+   types a sentence at the end of item 1. Half a second after the last
+   key, the host presses F5. Or: the peer keeps typing at an ordinary
+   speed while the host reloads. After the reload, the words typed in
+   the last ~0.5–1 s before the reload are gone from the host and from
+   **the peer's own screen** ("peer wrote this vng79." becomes "peer
+   wrote"). Once, the peer was also shown the banner "sharing.md
+   changed elsewhere while you were editing it. Your version is kept as
+   …". A reload 1.5 s or more after the last key loses nothing. Can
+   comment is not affected.
+   Shots: `e-before-*-peer`, `e-reloaded-*-{host,peer}`, `e-typed-through-*-peer`.
+2. **About 10 s after the host leaves the shared note, the peer shows it back** (both browsers, both rights).
+   Steps: share and join. The host opens test.md, or its settings file,
+   and then test.md. For about 8 s the peer correctly shows no host
+   avatar and "1 peer elsewhere in the share". From about 10 s on, the
+   host's avatar is back in the peer's title bar and the status reads
+   `synced with 1 peer · live`, with no "elsewhere", for as long as the
+   host stays away. No caret and no content come back. This is the
+   maintainer's "both editors showed the other peer as connected" in its
+   current form. It is not caused by the `/embed`; it is time. The
+   reverse direction (the peer away, the host watching) holds for 20 s.
+   Shots: `h-idle-20s-*-peer`, `a-embedded-*-peer`.
+3. **Chromium, Can comment: a commenter's caret is not drawn after its suggested words.**
+   Steps: share with Can comment and join. The peer clicks at the end of
+   item 1 and types a sentence. On the host, the peer's caret soon sits
+   at the left edge of the line below, by the "Suggested by" bar,
+   instead of after the yellow words. Firefox draws it right.
+   In both browsers, with two commenters, one draws the other's caret at
+   the start of its *own* suggestion, in another item, not after the
+   other's words. The positions seem to ignore suggested text the
+   viewer does not hold. After a host reload, Chromium drew the peer's
+   caret at the end of item 3 while the peer was in item 2.
+   Shots: `b-suggest-caret-chromium-host` against `b-suggest-caret-firefox-host`, `f-*-peer1`.
+4. **A commenter's Enter inside its suggestion is not a new item on the host** (both browsers).
+   Steps: Can comment. The peer types at the end of item 1, presses
+   Enter, and types a word. The peer sees a new list item 2. The host
+   sees the word glued, in bold, to the start of the old item 2, with
+   one list item fewer. The host would accept something the peer did not
+   write. This looks like the suggestions feature rather than the
+   boundary.
+   Shots: `b-split-*-{host,peer}`.
+5. **A file fence typed while live loses its name in the host's own note** (both browsers, both rights).
+   Steps: share and join. The host clicks the end of item 3, presses
+   Enter twice, types ```` ```src/demo/sharing.ts ````, and presses
+   Enter. The host's fence shows the file at first, but the note's
+   Markdown holds `` ```\n``` ``. After test.md and back, the host's
+   fence is an empty `text` fence. The peer correctly gets nothing.
+   Without a share, the same keys keep the name and the file's text.
+   Shots: `c-fence-*-host`, `c-host-back-*-host`.
+6. **The first peer sees a second peer's caret only 8.5–10 s after it joins** (both browsers, both rights in Firefox, mostly Can comment in Chromium).
+   The host and the newcomer see everyone at once. Each peer's status
+   says "synced with 1 peer" with three people in the note. That is
+   true of its connections, but a person counts two others.
+   Shots: `f-*-peer1`.
+7. Smaller things:
+   - The caret name labels sit over the text of the line above (all shots with a caret).
+   - The suite's `typeAt` (lib.mjs) clicks another person's caret label
+     when it is at the paragraph's end, and then types on the wrong line.
+     This is a harness bug that can fake an editor failure.
+   - After the host came back from the settings file, its note showed an
+     empty paragraph (`¶`) after the list (`a-back-chromium-host`).
+
+The first pass's failures, retried: the fence leak (1) is fixed. The
+peer's *Create new file* (2) is fixed, both rights. The reload's dead
+share and ghost caret (3) are fixed, and the pending suggestion
+survives; the new reload issue is failure 1 above. The Chromium
+commenter caret (4) is partly fixed: it follows at first, then is drawn
+at the bar. Finding the note by name (5) is fixed. Firefox two peers'
+carets (6) now appear, but only after 8.5–10 s. The status while away
+(7) now says "elsewhere", but only for the first ~10 s of the host's
+absence.
+
+Verdicts: **Item 1**: clean in Firefox. In Chromium the join and live
+are clean, but under Can comment the peer's caret on the host is drawn
+by the suggestion bar instead of after its words (3). **Item 5b**: the
+grant boundary holds in both browsers and both rights: no content, no
+caret and no envelope byte of an ungranted file, in the maintainer's
+exact sequence, a live fence and the peer's own files. It still fails
+on presence: about 10 s after the host leaves, the peer shows it back
+in the note (2). A host reload under Can edit drops the peer's
+last words on both sides (1).
+
+## live-boundary, third pass (2026-10-30)
+
+Third acceptance subagent (Opus), `wip/live-boundary` at `998885f`, own
+dev server on 5190. I did not read the stream's code, note or diff. The
+setup is the same as the second pass: two contexts over the dev server's
+relay (the host on `?ws`, the peer on `?join&ws`, a third context for a
+second peer). The host shares through *Share this note…*. The peer pastes
+the link into the title bar with a real Ctrl+V of its own clipboard.
+Navigation is through the title bar. Input is real keys, clicks and
+pastes. Firefox profiles were on tmpfs.
+
+Scenarios: `src/typescript/markdown-editor/scenarios/accept3-live-boundary.scenario.mjs`
+(not committed; `pnpm scenarios --browser chromium|firefox --grep acc3-`).
+It reuses the second pass's helpers: envelopes on the peer's live ports
+(read only), and visual caret checks in pixels. **F5:** Playwright's
+`keyboard.press('F5')` reaches the page, not the browser's shortcut, so it
+never reloaded. Every "F5" below is `page.reload()` at the same moment.
+The log names which was used.
+
+Each scenario ran twice in Chromium and once in Firefox, with the same
+results each time. Chromium: 16/22 scenarios clean. Firefox: 16/22. The
+failures are the same in both. Full-size pictures are under the package's
+`tmp/scenarios/<browser>/acc3-*/`. The shots named below are
+`shots/m3-accept3-live-boundary-<name>-<browser>.png`, downscaled 50%.
+
+| Case | Steps | Chromium | Firefox | Shots | Verdict |
+|---|---|---|---|---|---|
+| (1) Host away 30 s | Share (comment, edit) and join. Host opens test.md by the title bar and does nothing for 30 s. The peer is sampled every 2 s. Then the host returns by the title bar and types | All 15 samples: `… · 1 peer elsewhere in the share · live`, no avatar, no caret. The host reads `… · away from the live note`. Back: caret, avatar and plain `synced with 1 peer · live` on the peer **104 ms** after the host opened sharing.md. The host's words reach the peer with its caret after them | Same (105 ms) | `away-30s-{peer,host}`, `away-back-peer` | **passes** (second-pass failure 2 fixed) |
+| (2) Host reload, Can edit | Peer types at the end of item 1; host reloads **0.5 s after the last key**. Repeated in item 2, then item 1 again. Then the peer types at 60 ms a key and the host reloads 1.2 s in. Then both type | Nothing lost on either side in all 4 reloads, including every key typed through the reload. Share back and live each time, carets both ways, no "changed elsewhere" banner. The peer's later words reach the host with the caret after them, and the host's reach the peer | Same | `reload-through-edit-{host,peer}` | **passes** (second-pass failure 1 fixed) |
+| (2) Host reload, Can comment | The same, with each sentence a pending suggestion | Every suggestion survives all 4 reloads as a suggestion, with nothing lost. The typed-through sentence is whole and pending on the host | Same | `reload-comment-host`, `reload-through-comment-host` | **passes** |
+| (3) Commenter caret, 6 samples | Can comment. The peer types 36 characters at the end of item 1 in 6 chunks; the host is checked after each chunk | 6/6: the caret is drawn 1 px after the suggested words | 6/6 | `caret-sample6-host` | **passes** (second-pass failure 3 fixed) |
+| (3) Two commenters | Then a second commenter joins. Once its note has settled, peer 2 types in item 2 and peer 1 in item 3, both as suggestions, then each types more | Each draws the other's caret right after the other's newest words, in the right item, and so does the host | Same | `caret-two-peer1`, `caret-two-peer2` | **passes** after settling. Typing at once fails (failure 1) |
+| (4) Live fence | Host, after item 3: Enter, Enter, `` ```src/demo/sharing.ts ``, Enter. Then the host types in item 3. Under Can edit, the peer clicks into its fence and types. The host goes to test.md and back | Host: the Markdown keeps `` ```src/demo/sharing.ts `` at once, after typing past it, and after test.md and back, and the fence shows the file. Peer: a fence whose tab is named `src/demo/sharing.ts`, with an empty, read-only body (`contenteditable=false`). Nothing of the file reaches the peer's screen, Markdown or any envelope. The host's later words reach the peer | Same | `fence-typed-{host,peer}`, `fence-back-host` | **passes** (second-pass failure 5 fixed). See failure 2 for the fence's name field |
+| (5) Second peer | Share (comment, edit) and join, then a third context joins | Peer 1 draws peer 2's caret **309–509 ms** after peer 2's note opens. The host and peer 2 draw everyone within 3 s. All three statuses read `synced with 2 peers · live` and show two avatars. Text and carets are right; peer 2's caret goes when its tab closes | Same (306–311 ms) | `second-three-{peer1,host}` | **passes** (second-pass failure 6 fixed) |
+| (6) 5b, exact sequence, both rights | Share and join; the peer suggests or types in item 1. Host opens its device settings file (settings mode, *Open the settings file*) and types. Host opens test.md, types, `/embed` YouTube, a second `/embed` in a row, an `/embed` in a list item. The peer types meanwhile. Host returns by the title bar and types | At every step the peer's note is unchanged, character for character. It shows "elsewhere", no avatar and no caret either way. Nothing of the settings file, test.md or the URLs reaches its screen, its Markdown or any envelope. Back: both of the peer's sentences are on the host, carets return both ways at once, and the caret sits after the words | Same | `5b-settings-comment-peer`, `5b-embedded-comment-peer`, `5b-embedded3-edit-peer`, `5b-back-edit-{host,peer}` | **passes** |
+| (6) Item 1 again | Share (comment, edit); the peer pastes, Enter, and touches nothing else | Settles. The field reads `sharing.md` and the reopened dropdown has no "Joining…". Both sides are live, and both carets are drawn on both sides 0.85–0.9 s after the note opens. Clicking and typing are followed on the other side | Same (0.73–0.77 s) | `1-settled-{host,peer}` | **passes** |
+| Neighbour: the commenter's Enter in its suggestion | Can comment: the peer presses Enter at the end of its suggestion and types | The host shows one item fewer, with the word glued to the old item 2 | Same | `enter-other-stream-host` | known; belongs to another stream (not counted) |
+
+### What failed or looked wrong, ranked
+
+1. **A second peer that types as soon as the note opens types at the note's end, not where it clicked** (both browsers, both rights, 3/3 runs in Chromium and 1/1 in Firefox).
+   Steps: the host shares and peer 1 joins. A third context pastes the
+   link into its title bar, presses Enter, and as soon as the note's
+   text is there clicks at the end of item 2 and types a sentence. The
+   sentence lands in a new paragraph after the list, on peer 2 and on
+   everyone else. In Chromium its first key or two are also lost
+   (" first wrote…" became "irst wrote…"). Peer 1's caret is drawn there
+   too. With a pending suggestion from peer 1 in the note, the same
+   happens, so the words are not where peer 2 typed them and the carets
+   cannot be "in the right item". Waiting 0.5 s or more after the note
+   opens fixes it (3/3 at 500, 1000 and 2000 ms). The first peer typing
+   at once is fine. Once, the click hit "Element is not attached to the
+   DOM": the note's paragraphs were redrawn just after the join.
+   Shots: `firstkeys-peer2-*`, `firstkeys-host-*`.
+2. **The fence's name is a field the peer can type in, and an editor's rename repoints the host's fence to any host file** (both browsers).
+   Steps: Can edit. The host types the live fence above. The peer clicks
+   the name in its fence's tab and selects all. It types `test.md`. It is
+   offered *Create new file*, *Save as* and *Rename to*. It presses
+   Enter. The host's note now reads `` ```test.md `` and the host's
+   fence shows the host's own test.md. **Nothing of test.md reaches the
+   peer** (screen, Markdown and envelopes checked against three samples
+   of its text), so the boundary holds. Still, a guest can make the
+   host's note show any file of the host's by guessing its path. Under
+   Can comment the same keys change only the commenter's own copy
+   (`` ```test.md `` on the peer, unchanged on the host). There is no
+   suggestion, and the copies silently differ. The same field also offers
+   a commenter *Create new file*, *Save as* and *Rename to*, which the
+   title bar no longer does.
+   Shots: `fence-rename-peer-*`, `fence-renamed-{host,peer}-*`.
+3. Smaller things:
+   - The peer's note shows an empty trailing paragraph (`¶`) after the
+     list (`away-30s-peer-*`, `firstkeys-*`). It is not in the host's
+     view at the start.
+   - The status says `synced with 1 peer · … · 1 peer elsewhere in the
+     share`. That is honest, but it reads as two people. A person might
+     expect "1 peer, elsewhere".
+   - `keyboard.press('F5')` does not reload in Playwright (harness
+     limit), so the reload cases use `page.reload()`.
+
+The second pass's failures, retried: (1) the reload losing words: fixed,
+both rights, both timings. (2) The host shown back after ~10 s: fixed (30
+s clean, back in ~0.1 s). (3) The commenter caret: fixed (6/6, both
+browsers, two commenters right once settled). (5) The fence losing its
+name on the host: fixed. (6) Peer 2's caret late on peer 1: fixed
+(~0.3–0.5 s). (4) The commenter's Enter belongs to another stream and
+still fails.
+
+Verdicts: **Item 1**: clean in both browsers. A second peer typing the
+instant its note opens types at the note's end (failure 1). **Item 5b**:
+clean. Content, carets, presence and the wire hold in the exact sequence,
+both rights and both browsers, with 30 s away, reloads and a live fence.
+The peer-editable fence name (failure 2) leaks nothing but lets a guest
+repoint the host's fence.

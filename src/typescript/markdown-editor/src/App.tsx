@@ -5,8 +5,10 @@ import { memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
 import { shareOf } from './lib/editor/live/share';
+import { liveByDefault } from './lib/editor/live/live';
+import { persistenceOf } from './lib/editor/extensions/filesystem';
 import { relayUrl, wsTransport } from './demo/ws';
-import { IROH_NOT_BUILT, demoComments, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, keepShare, keptDevice, keptShare, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
@@ -381,9 +383,34 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
-        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`) }) : {}),
+        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: (opened) => keepShare(sessionStorage, opened) }) : {}),
       });
       editorRef.current = ed;
+      // The share this tab made, open before a reload: open again, and live
+      // again by `live.auto` once its note is shown (what was held, the
+      // peers' suggestions included, comes back from its sidecar).
+      const kept = side && !SHARING?.join ? keptShare(sessionStorage) : null;
+      if (kept && ed) {
+        const opened = ed;
+        // Live once the note is in the editor (its id names the session).
+        const loaded = new Promise<void>((resolve) => {
+          const off = persistenceOf(opened)?.subscribe((event) => {
+            if (event.type !== 'load') return;
+            off?.();
+            resolve();
+          });
+        });
+        // After the editor's extensions are made (Tiptap's `create`, a tick
+        // after construction): the share's methods are installed then.
+        const made = new Promise<void>((resolve) => (opened as unknown as { isInitialized?: boolean }).isInitialized ? resolve() : opened.on('create', () => resolve()));
+        void made.then(() => shareOf(opened)!.reopen(kept.store, kept.link)).then(
+          () => loaded.then(() => liveByDefault(opened)),
+          (error) => {
+            console.warn('The share open before the reload could not be opened again:', error);
+            keepShare(sessionStorage, null);
+          },
+        );
+      }
       // Expose for manual debugging / inspection in the dev preview.
       (window as unknown as { editor?: MarkdownEditor }).editor = ed;
       if (side) (window as unknown as { demo?: unknown }).demo = demoDriver(() => editorRef.current, () => peerRef.current);

@@ -118,13 +118,18 @@ export function authorOf(path: string): { author: string; time: string } {
     return m ? { author: m[1], time: `${m[2]}T${m[3]}:${m[4]}` } : { author: stem, time: '' }
 }
 
-/** The folder a comment on `doc` goes in: the note's, or the folder the
- *  commented document already sits in when it is itself a comment. */
+/** The folder a comment on `doc` goes in: the note's (`comments/` and its
+ *  path without `.md`: `comments/plan/` for `plan.md`, `comments/docs/plan/`
+ *  for `docs/plan.md`), or the folder the commented document already sits
+ *  in when it is itself a comment. By the full path, not the name alone: a
+ *  share of `notes/plan.md` replicates its comment folder, and comments on
+ *  an unshared `docs/plan.md` once landed in it (5b). The vault's
+ *  `commentFolderOf` (share.ts) agrees. */
 export function commentsFolderFor(doc: string): string {
     const clean = normalizePath(doc)
     const dir = dirname(clean)
     if (dir === COMMENTS_DIR || dir.startsWith(`${COMMENTS_DIR}/`)) return dir
-    return joinPath(COMMENTS_DIR, basename(clean).replace(/\.md$/i, ''))
+    return joinPath(COMMENTS_DIR, clean.replace(/\.md$/i, ''))
 }
 
 /** The link to `doc` (a vault path) as a wikilink target: the path without `.md`. */

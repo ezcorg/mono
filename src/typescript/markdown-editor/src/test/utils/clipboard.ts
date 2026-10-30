@@ -37,3 +37,36 @@ export function drop(editor: Editor, payload: { files?: File[]; text?: string },
     editor.view.dom.dispatchEvent(event)
     return event
 }
+
+/**
+ * `text` pasted into `field` through the browser's clipboard, as a person's
+ * copy and ⌘V put it there (`userEvent.copy` from a scratch field, then
+ * `userEvent.paste` into the clicked field). Run beside other test files,
+ * another file's focus can take the copy's keys (Firefox then copies
+ * nothing and pastes what the clipboard held), so the copy is tried again
+ * while the field did not receive the text. (The same as `palette.test.ts`'s
+ * own, which stays there.)
+ */
+export async function pasteIntoField(field: HTMLInputElement, text: string): Promise<void> {
+    const { userEvent } = await import('vitest/browser')
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const scratch = document.createElement('input')
+        scratch.value = text
+        document.body.append(scratch)
+        scratch.focus()
+        scratch.select()
+        await frame()
+        await frame()
+        await userEvent.copy()
+        scratch.remove()
+        await userEvent.click(field)
+        await userEvent.paste()
+        await frame()
+        if (field.value.includes(text)) return
+        await userEvent.keyboard('{Escape}{Escape}')
+        await userEvent.click(field)
+        await userEvent.clear(field)
+    }
+    throw new Error('the clipboard never carried the text')
+}

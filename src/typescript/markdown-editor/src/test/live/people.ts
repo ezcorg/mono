@@ -5,6 +5,7 @@ import { Vault, deviceKey, newNoteId, type DeviceKey } from '@joinezco/vault'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../../lib/editor'
 import { shareOf } from '../../lib/editor/live/share'
 import { liveOf } from '../../lib/editor/live/live'
+import { reservingBrowser } from '../../lib/editor/keys'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../utils'
 import { after } from '../fixtures/live-edits'
 
@@ -109,7 +110,8 @@ export function harnessFor(options: { width?: string } = {}) {
     async function palette(p: Person, name: string): Promise<void> {
         p.editor.commands.focus()
         await frames()
-        await userEvent.keyboard('{Control>}{Shift>}p{/Shift}{/Control}')
+        // The commands key per engine (⌥⌘P where the browser keeps ⇧⌘P).
+        await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
         const input = p.container.querySelector('.cm-toolbar-input') as HTMLInputElement
         await waitFor(() => document.activeElement === input, 2000)
         await userEvent.keyboard(name)

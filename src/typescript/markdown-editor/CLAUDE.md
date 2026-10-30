@@ -548,6 +548,24 @@ demo. So, for any change that shows:
   adds attrs and nodes), so `share`/`live` add it at creation; "Edit live"
   only registers the session's plugin and redraws the code blocks
   (their views read `liveSession.live` when made).
+- A live session is bound to its note, not to the editor: the
+  filesystem calls `persistence.leaving` synchronously just before it
+  replaces the document (a load, the same file's included, a close), and
+  live mode ends the session there (`suspend` in `live/live.ts`), keeps
+  its connections, says `away`, and starts again on the note's `load`.
+  Anything else that replaces the document of a live note must go
+  through `loadFile`/`close` (a host's raw `setContent` is an edit of the
+  note, sent to the peers). Without it the session took the next file
+  for an edit and sent a change deleting the note (5b).
+- ProseMirror destroys and rebuilds every plugin view whenever a plugin
+  is registered or unregistered (live mode's start and end): a plugin's
+  timers belong in its `view()` (presence's heartbeat died with the first
+  view), and the toolbar is rebuilt, so its field reads the persistence's
+  filepath, not the option the editor was made with.
+- A presence is said once to whoever is connected: a peer that connects
+  later (or comes back from another file, `here`) is sent the caret again
+  (`presence.send(true, true)`), or it never sees one until the caret
+  moves.
 - The demo's sharing (`src/demo/`, `?peer`, `?iroh`): an iroh transport's
   identity is the key in hex, a vault device key the same key in
   base64url, and `replicateShare` refuses a transport whose identity is

@@ -277,6 +277,9 @@ export const toolbarPanel = (view: EditorView): Panel => {
         } : {}),
         // A block that holds no file (a terminal): no file commands.
         ...(view.state.facet(CodeblockFacet).fileless ? { fileless: true } : {}),
+        // Asked at each listing: a share may be opened over the note after
+        // the block was made.
+        mayNameFiles: () => view.state.facet(CodeblockFacet).mayNameFiles?.() !== false,
         // The host's commands for this block, when it has any.
         ...(view.state.facet(CodeblockFacet).commands ? { commands: view.state.facet(CodeblockFacet).commands } : {}),
         fileActions: fileActionRegistry.map(fa => ({

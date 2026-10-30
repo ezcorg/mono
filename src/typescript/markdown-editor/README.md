@@ -179,7 +179,7 @@ something typed keeps a mark of its own on its line, a dashed bubble in
 the accent (lit while its composer is open): a click on it brings the
 composer back on the same words; a comment whose reply is drafted carries
 a dot on its mark. Posting makes the comment's document,
-`comments/<note>/<author> <date> <time>.md`, whose name is read back as
+`comments/<note's path without .md>/<author> <date> <time>.md`, whose name is read back as
 who and when.
 
 A comment written at length is a document like any other: Open as file
@@ -449,11 +449,14 @@ its field: where the host puts `toolbar.indicators.mount`, else right
 after the toolbar; without a toolbar, the note's top right corner) shows
 who else is there:
 up to three 20px circles with their initials in each one's writer's hue
-(the name and role in the `title`), "+N" past three, and a dot for the
+(the name and role in the `title`; only those in this note: live on it,
+or, while it is not live, syncing the share it belongs to), "+N" past
+three, and a dot for the
 state (synced, syncing, waiting for a peer, a provenance problem in the
 danger colour). A press or Enter opens the detail in the menus' surface:
 what is shared and what you may do, each person with their role and when
-they were last heard from, the sync state in words ("synced with 2 peers ·
+they were last heard from (or, muted, "elsewhere in the share": another
+file, or not live), the sync state in words ("synced with 2 peers ·
 just now · live · verified"), the provenance warning, then *Edit live* or
 *Stop editing live* and *Show who wrote what*. Nothing shows otherwise
 (`share.status: true` shows it always). Comments are written as the device
@@ -498,6 +501,19 @@ lowest device key), so the file stays the note's render and no replica's
 write comes back as an edit. A read link's holder sees the live note and
 cannot type in it ("read only"). A fence named by a file reads and writes no
 file while live: the document is the source of truth.
+
+A live session is the note's, not the editor's. Opening another file (a
+note, the settings file, a code file) or closing the note ends it first:
+what was typed becomes its last change, and nothing of the other file is
+sent, no caret is drawn or sent there, and the others are told this
+holder is away (their caret of it goes; their status shows it elsewhere
+in the share). Coming back to the note, live mode starts again by itself
+from the history, on the same connections, with what the others did and
+suggested meanwhile. Live mode starts only on a note the open share
+covers (*Edit live* is not offered elsewhere), and ends at once if the
+share open in the editor changes. A peer's caret is sent to a peer who
+connects, and a caret in the hidden front matter (where an opened note
+puts it) is drawn where the note's text begins.
 
 ## Keys
 

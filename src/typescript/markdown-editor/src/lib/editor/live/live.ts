@@ -1,15 +1,16 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { decodeChange } from '@automerge/automerge/slim'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Connection, Signer, Transport, VfsInterface } from '@joinezco/storage'
 import { covers, decodeKey, ed25519Verifier, encodeKey, parseShareLink, type DeviceKey, type Role, type Share } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
+import { emptyUncoveredFences } from '../extensions/codeblock'
 import { ensureId } from '../extensions/front-matter'
 import { settingsOf } from '../settings'
 import { popover, type Popover } from '../ui/popover'
 import { initLive, liveSession, liveSessionKey, unknownContent, type LiveSession, type SignedChange, type Verdict, type Verify } from './sync-plugin'
-import { shareOf, viewOf } from './share'
+import { inShare, shareOf, viewOf } from './share'
 import { presence, redrawSuggestions, suggestionsPlugin, type Presence } from './workspace'
 
 // ==============================================================================
@@ -36,6 +37,14 @@ import { presence, redrawSuggestions, suggestionsPlugin, type Presence } from '.
 //   live and connected, else the lowest device key among the live peers,
 //   through the editor's own persistence (the others' saves are refused by
 //   `canSave`, and a file arriving is not taken back in while live).
+//
+// A session is bound to its note, not to the editor (5b): the editor that
+// leaves the note for another file (a load, the settings file, a close)
+// ends the session on it first, synchronously, before the other file is put
+// in its place (`persistence.leaving`), and starts it again from the sidecar
+// when the note is opened again. Nothing of another file is ever taken for
+// an edit of the note, no caret is sent or drawn in another file, and live
+// mode starts only on a note the share's grant covers.
 //
 // Authorship is drawn from the session (`authorsBetween`) as a tint per
 // writer when `live.showAuthors` is on, with a card on hover naming the
@@ -89,9 +98,17 @@ export interface LiveStorage {
     presenceAllowed(): boolean
     /** The others' carets drawn now (tests, a host's list of who is here). */
     carets(): { key: string; name: string }[]
-    /** The live peers connected now, by key, and when each was last heard
-     *  from (ms since the epoch; null when not yet). */
-    people(): { key: string; seen: number | null }[]
+    /** The live peers connected now, by key, when each was last heard from
+     *  (ms since the epoch; null when not yet), and whether they said they
+     *  left the note for another file (`away`: still in the share, not here). */
+    people(): { key: string; seen: number | null; away: boolean }[]
+    /** Live on a note this editor has left for another file: live again,
+     *  by itself, when the note is opened again. */
+    suspended(): boolean
+    /** Whether the note shown may go live: always without a share; with
+     *  one, only a note its grant covers (its paths), so nothing of a note
+     *  outside it travels on the share's live channel. */
+    mayGoLive(): boolean
     subscribe(listener: () => void): () => void
 }
 
@@ -103,12 +120,50 @@ export function liveOf(editor: Editor): LiveStorage | undefined {
  * Live by default (`live.auto`, on): a link made or opened by a person (the
  * share dialogs, a link pasted in the toolbar's field) starts live mode,
  * whatever the grant (a reader's live note is read-only and sees the others'
- * edits). Not `share.make`/`share.open` themselves: those are a host's
+ * edits); resolves to why it could not start, or null. Not
+ * `share.make`/`share.open` themselves: those are a host's
  * calls, which say for themselves whether to go live.
  */
-export function liveByDefault(editor: Editor): void {
-    if (settingsOf(editor)?.get('live.auto') === false) return
-    void liveOf(editor)?.start().catch((error) => console.warn('Edit live:', error))
+export async function liveByDefault(editor: Editor): Promise<Error | null> {
+    if (settingsOf(editor)?.get('live.auto') === false) return null
+    // Keys and clicks the instant the note shows (a joiner's: its live
+    // document not attached yet, then read in whole): the input is held
+    // (`persistence.hold`, the keys kept) until the session is ready and
+    // drawn, and typed then where the caret is; the caret a click put down
+    // meanwhile is kept across the session's reading-in (`keepCaret`).
+    // Typed at once, a key was lost, and the words went to a paragraph
+    // after the note's end.
+    const persistence = persistenceOf(editor)
+    persistence?.hold(true)
+    let held = true
+    const release = () => {
+        if (!held) return
+        held = false
+        requestAnimationFrame(() => persistence?.hold(false))
+    }
+    // Let go once the session is ready (its document read in and drawn),
+    // whatever else its start still waits for (peers being reached), or
+    // after 6 s at most: the hold never outlives a slow start.
+    const deadline = Date.now() + 6000
+    const watch = setInterval(() => {
+        const live = liveOf(editor)
+        if (live?.session?.ready || Date.now() > deadline || (live && !live.live && !live.suspended() && Date.now() > deadline - 5500)) {
+            clearInterval(watch)
+            release()
+        }
+    }, 30)
+    try {
+        await liveOf(editor)?.start()
+        return null
+    } catch (error) {
+        clearInterval(watch)
+        release()
+        // Said by the caller where the person is looking (the field after
+        // a join): a note opened and silently not live looked live-less
+        // with no reason given.
+        console.warn('Edit live:', error)
+        return error instanceof Error ? error : new Error(String(error))
+    }
 }
 
 const hexOf = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -123,6 +178,8 @@ export const shortKey = (id: string) => id.slice(0, 8)
 export function liveSigner(device: DeviceKey): Signer {
     return { id: authorOf(device.id), sign: (bytes) => device.signer.sign(bytes) }
 }
+
+export { inShare } from './share'
 
 /** The live channel of a share: its connections carry the live sessions. */
 export const liveChannel = (shareId: string) => `ezco/live/${shareId}`
@@ -273,13 +330,16 @@ async function writeSidecarNow(fs: VfsInterface, docId: string, change: SignedCh
 interface SidecarState {
     version?: string | null
     dropped: string[]
+    /** A session was running when this was last written: the page went
+     *  away while live (a reload, a crash), not by "Stop editing live". */
+    open?: boolean
 }
 
 async function readSidecarState(fs: VfsInterface, docId: string): Promise<SidecarState> {
     const text = await fs.readFile(`${sidecarDir(docId)}/state.json`).catch(() => null)
     try {
         const state = text ? JSON.parse(text) : {}
-        return { ...(state.version !== undefined ? { version: state.version } : {}), dropped: Array.isArray(state.dropped) ? state.dropped : [] }
+        return { ...(state.version !== undefined ? { version: state.version } : {}), dropped: Array.isArray(state.dropped) ? state.dropped : [], ...(state.open ? { open: true } : {}) }
     } catch {
         return { dropped: [] }
     }
@@ -357,6 +417,8 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             presenceAllowed: () => true,
             carets: () => [],
             people: () => [],
+            suspended: () => false,
+            mayGoLive: () => true,
             subscribe: (listener: () => void) => {
                 listeners.add(listener)
                 return () => listeners.delete(listener)
@@ -379,6 +441,23 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         return [
             suggestionsPlugin(editor, storage),
             carets.plugin,
+            // The caret kept across a session's reading-in of the whole note
+            // (a joiner's first sight of the live document, the same text):
+            // a click made just before stays where it was, not at the end.
+            new Plugin({
+                key: new PluginKey('keepCaret'),
+                appendTransaction: (transactions, before, after) => {
+                    const whole = transactions.find((tr) => tr.getMeta(liveSessionKey) === 'remote' && tr.steps.length === 1 && (tr.steps[0] as unknown as { from?: number }).from === 0 && (tr.steps[0] as unknown as { to?: number }).to === tr.before.content.size)
+                    if (!whole || before.doc.textContent !== after.doc.textContent || before.doc.content.size !== after.doc.content.size) return null
+                    const { anchor, head } = before.selection
+                    if (after.selection.anchor === anchor && after.selection.head === head) return null
+                    try {
+                        return after.tr.setSelection(TextSelection.create(after.doc, anchor, head)).setMeta('addToHistory', false)
+                    } catch {
+                        return null
+                    }
+                },
+            }),
             new Plugin<DecorationSet>({
                 key: authorsKey,
                 state: {
@@ -462,10 +541,19 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             view.setProps({ nodeViews })
         }
 
+        /** The keys of peers that said they left the note for another file
+         *  (`away`), until they say they are back (`here`, or a caret). */
+        const awayKeys = new Set<string>()
         storage.people = () => {
             const session = storage.session
             if (!session) return []
-            return connections.map((connection) => ({ key: connection.remote, seen: session.heardAt(connection) }))
+            // Only those heard from within the liveness window (or just
+            // connected, not yet heard): a port whose other end left
+            // without a close (Chromium's `MessagePort`) stops counting.
+            const live = new Set(session.livePeers())
+            return connections
+                .filter((connection) => live.has(connection) || session.heardAt(connection) === null || awayKeys.has(connection.remote))
+                .map((connection) => ({ key: connection.remote, seen: session.heardAt(connection), away: awayKeys.has(connection.remote) }))
         }
 
         const share = () => shareOf(editor)?.state?.share ?? null
@@ -494,6 +582,14 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         storage.readOnly = () => {
             const s = share()
             return !!s && !covers(s.role, 'comment')
+        }
+
+        storage.mayGoLive = () => {
+            const s = share()
+            if (!s) return true
+            const persistence = persistenceOf(editor)
+            const path = persistence?.options.filepath
+            return !!path && inShare(s, path)
         }
 
         let lastShare: Share | null = null
@@ -531,6 +627,18 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
          * opened to it, taken on the share's live channel by the one reader
          * that channel has (`acceptOn`).
          */
+        /** A connection closed: out of the list and the session; its
+         *  caret goes (`prune`, on the session's update). */
+        const dropConnection = (connection: Connection) => {
+            connections = connections.filter((c) => c !== connection)
+            // Away stays away while another connection to it stands (a
+            // second one refused or replaced is no sign it came back).
+            if (connection.remote && !connections.some((c) => c.remote === connection.remote)) awayKeys.delete(connection.remote)
+            storage.session?.disconnect(connection)
+            ;(storage as { presence?: Presence }).presence?.prune()
+            storage.notify()
+        }
+
         const take = (connection: Connection) => {
             const current = storage.session
             const s = share()
@@ -539,17 +647,49 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             if (!current || !s || !covers(s.auth.roleOf(connection.remote), 'read')) {
                 connection.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
                 connection.close?.()
+                // A holder this replica has no grant of yet (one who just
+                // joined: its grant travels by the share's sync): the share
+                // synced now, and every holder then known connected to, not
+                // a heartbeat or two later (two peers drew no caret of each
+                // other for seconds).
+                if (current && s) void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(true), () => {})
                 return
             }
+            // A second connection from a holder already connected: when the
+            // first was taken from it too, it came back (its page reloaded,
+            // the old one not yet closed): the new one stands. When this
+            // replica opened the first, the two connected both ways at once
+            // (`eager`, below): the one the lower key opened stands.
+            const t = transport()
+            const twin = connections.find((c) => c.remote === connection.remote)
+            if (twin && t) {
+                const keepNew = taken.has(twin) || connection.remote < t.identity
+                const loser = keepNew ? twin : connection
+                loser.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
+                loser.close?.()
+                if (!keepNew) return
+                dropConnection(twin)
+            }
+            taken.add(connection)
             connections.push(connection)
             current.connect(connection)
-            connection.addEventListener('close', () => {
-                connections = connections.filter((c) => c !== connection)
-                current.disconnect(connection)
-            })
+            connection.addEventListener('close', () => dropConnection(connection))
+            // The others told of the newcomer at once (`holder`): one whose
+            // share has not synced its grant yet syncs and connects to it now,
+            // not on its next heartbeat (the first peer saw a second peer's
+            // caret only after 8–10 s).
+            current.sendEphemeral({ t: 'holder', key: connection.remote })
         }
+        /** The connections taken (the other side opened them). */
+        const taken = new WeakSet<Connection>()
 
-        const connectPeers = async () => {
+        /** `eager` (a session starting): every holder known is connected to,
+         *  whichever key is lower. A joiner knows the others' grants at once,
+         *  but a holder of a lower key learned the joiner's only with its
+         *  next sync, up to a heartbeat later (two peers drew no caret of
+         *  each other for seconds in Firefox). A pair connecting both ways at
+         *  once keeps both connections; the heartbeat opens none (below). */
+        const connectPeers = async (eager = false) => {
             const s = share()
             const t = transport()
             const session = storage.session
@@ -562,31 +702,179 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const link = parseShareLink(shareOf(editor)?.state?.link ?? '')
             for (const address of link?.peers ?? []) known.add(address.startsWith('memory:') ? address.slice('memory:'.length) : address)
             known.delete(t.identity)
-            for (const remote of known) {
-                if (remote <= t.identity) continue
-                if (connections.some((c) => c.remote === remote)) continue
+            // Every holder at once, none waiting on another: a holder that
+            // does not answer (gone, or a key the relay has not seen) held
+            // up those after it.
+            await Promise.all([...known].map(async (remote) => {
+                if (!eager && remote <= t.identity) return
+                if (connections.some((c) => c.remote === remote)) return
                 try {
                     const connection = await t.connect(remote, channel)
-                    if (storage.session !== session) {
+                    if (storage.session !== session || connections.some((c) => c.remote === remote)) {
                         connection.close?.()
                         return
                     }
-                    if (connections.some((c) => c.remote === remote)) {
-                        connection.close?.()
-                        continue
-                    }
                     connections.push(connection)
                     session.connect(connection)
+                    // A peer gone (its page reloaded or closed: the relay and
+                    // iroh say so) is dropped at once, its caret and circle
+                    // with it, as for a connection taken (`take`).
+                    connection.addEventListener('close', () => dropConnection(connection))
                 } catch {
                     // Not reachable now: the next heartbeat tries again.
                 }
-            }
+            }))
         }
 
-        storage.start = async () => {
+        // ----------------------------------------------------------------------
+        // The note a session is on, and leaving it (5b)
+        // ----------------------------------------------------------------------
+        //
+        // A session is the note's, not the editor's: its id is the note's,
+        // its peers are the share's holders of that note. The editor's
+        // document is replaced whenever another file is opened (a note, the
+        // settings file, a code file) or the note is closed, and a session
+        // still attached then took the other file for an edit of the note:
+        // it made a signed change deleting the note (and inserting the other
+        // file's text), which every peer applied, and went on sending the
+        // host's caret and drawing the peers' in the other file. So:
+        //
+        // - the filesystem tells this extension, synchronously, just before
+        //   it replaces the document (`persistence.leaving`); the session
+        //   writes what was typed into the note as its last change, leaves
+        //   the editor (its plugin unregistered, so it sees no later state),
+        //   tells the peers it is away, and ends;
+        // - its live connections are kept open (and its peers told `away`,
+        //   not `bye`), so when the note is opened again (`load` of the same
+        //   note in the same store and share) the session starts again from
+        //   the sidecar on the same connections at once, without waiting
+        //   for the lower key's next heartbeat to reconnect; what the peers
+        //   did meanwhile arrives by the heads exchanged then (as on any
+        //   re-entry), suggestions included;
+        // - while away nothing is live here: no session, no caret sent or
+        //   drawn, the fences read their files, and this replica writes no
+        //   copy of the note (the peers stop counting it among the writers
+        //   once it has been silent for the liveness window).
+        //
+        // Weighed: keeping the session running unattached (its CRDT still
+        // taking the peers' changes, re-attached on return). It needs the
+        // session to re-attach to a view it was made for (sync-plugin.ts,
+        // where another stream works now), and the gain is only that the
+        // changes are already here on return; the heads exchange brings
+        // them within a round trip anyway.
+
+        /** The note the session is on: its store, its path, its id and
+         *  share, so the note opened again is recognised (by id, so a rename
+         *  meanwhile does not lose it). */
+        type Bound = { fs: VfsInterface | undefined; path: string | undefined; docId: string; share: Share | null; transport: Transport | null }
+        let bound: Bound | null = null
+        /** Live on a note left for another file: what to resume. */
+        let away: Bound | null = null
+        storage.suspended = () => !!away
+
+        const noteIdOf = () => {
+            const persistence = persistenceOf(editor)
+            const id = /^id[ \t]*:[ \t]*['"]?([^'"\s]+)/m.exec(editor.state.doc.firstChild?.type.name === 'frontMatter' ? editor.state.doc.firstChild.textContent : '')?.[1]
+            return id ?? `path:${persistence?.options.filepath ?? 'note'}`
+        }
+
+        /** The kept connections closed, with a goodbye (the share changed,
+         *  live mode stopped while away, the editor gone). */
+        const dropAway = () => {
+            // Said on the note's id, which the peers' sessions take (one
+            // with another id is dropped before it is heard).
+            const doc = away?.docId ?? ''
+            away = null
+            const closing = connections
+            connections = []
+            awayKeys.clear()
+            storage.notify()
+            // After the last change of the note has gone out on them (it is
+            // signed after `suspend` made it): closed at once, the words
+            // typed just before another share was opened never left.
+            void leaving.then(() => {
+                for (const connection of closing) {
+                    connection.postMessage({ v: 1, doc, t: 'bye' })
+                    connection.close?.()
+                }
+            })
+        }
+        /** The leaving session's last change sent (`suspend`). */
+        let leaving: Promise<unknown> = Promise.resolve()
+
+        /** The session ended because the editor leaves its note (above). */
+        const suspend = () => {
+            const session = storage.session
+            if (!session || !bound) return
+            away = bound
+            const store = bound.share?.store ?? bound.fs ?? null
+            const docId = bound.docId
+            // The note's version as it is now: the load about to replace it
+            // has read the next file but not yet taken its version.
+            const version = persistenceOf(editor)?.version ?? null
+            // What was typed becomes the last change (made now; signed and
+            // sent after), then the session sees no later state.
+            const sent = session.flush()
+            unsubscribeShare?.()
+            unsubscribeSettings?.()
+            clearInterval(peerTimer)
+            storage.session = null
+            storage.live = false
+            storage.docId = null
+            editor.unregisterPlugin(liveSessionKey)
+            // The peers' carets go with it (none is in the next file).
+            ;(storage as { presence?: Presence }).presence?.prune()
+            storage.notify()
+            redraw()
+            leaving = sent.then(() => session.settled()).catch(() => {})
+            void sent
+                .then(() => session.settled())
+                .then(() => {
+                    // Said on the note's own id: the peers' sessions take it.
+                    session.sendEphemeral({ t: 'away' })
+                    session.destroy()
+                    if (store) return writeSidecarState(store, docId, { version, open: false })
+                })
+                .catch((error) => console.warn('live: leaving the note', error))
+        }
+
+        persistenceOf(editor)?.leaving.add(() => {
+            if (storage.session) suspend()
+        })
+        persistenceOf(editor)?.subscribe((event) => {
+            if (event.type !== 'load' || !away || storage.session) return
+            const persistence = persistenceOf(editor)
+            // Another share opened here since: the note's live connections
+            // are that share's no more.
+            if ((share()?.id ?? null) !== (away.share?.id ?? null)) {
+                dropAway()
+                return
+            }
+            if (persistence?.options.fs !== away.fs || noteIdOf() !== away.docId) return
+            away = null
+            void storage.start().catch((error) => console.warn('live: back to the note', error))
+        })
+        ;(storage as { teardown?: () => void }).teardown = () => dropAway()
+
+        let starting: Promise<void> | null = null
+        storage.start = () => {
+            // One at a time: a resume on load and the join's `live.auto` can
+            // ask together.
+            starting ??= begin().finally(() => (starting = null))
+            return starting
+        }
+
+        const begin = async () => {
             if (storage.session) return
+            // Only a note the share covers: its text would travel on the
+            // share's live channel to every holder.
+            if (!storage.mayGoLive()) throw new Error('This note is not in the share')
             await initLive()
             const s = share()
+            const t = transport()
+            // A share opened here while away: the kept connections are not its.
+            if (away && (s?.id ?? null) !== (away.share?.id ?? null)) dropAway()
+            away = null
             const device = shareOf(editor)?.options?.device
             const signer = host.signer ?? (device ? liveSigner(device) : null)
             if (!signer) throw new Error('Live mode needs a signer (live.signer, or share.device)')
@@ -606,12 +894,31 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const store = s?.store ?? persistence?.options.fs ?? null
             const saved = store ? await readSidecar(store, docId) : []
             const sidecar = store ? await readSidecarState(store, docId) : null
+            // Started meanwhile (the reads above wait), or the editor moved
+            // on to another file: not on this one.
+            if (storage.session || noteIdOf() !== docId) return
+            // No fence body read from a file outside the share goes into
+            // the CRDT (5b; the share's start did the same).
+            emptyUncoveredFences(editor)
             // The note as the file has it now, and its version: on re-entry,
             // an edit made to the file while not live (or by a tool) comes in
             // as a change of this replica's (§3.2's import).
             const fileDoc = editor.state.doc
             const fileVersion = persistence?.version ?? null
+            const path = persistence?.options.filepath
+            // Who wrote the file's version: a peer's save of the live note
+            // (replicated by the share's sync) is already in the CRDT, or on
+            // its way by the live channel; taken in again as this replica's
+            // edit it would be doubled. Only this replica's own plain edits
+            // (or a version with no signer) are imported, and only by one
+            // who may edit (a reader's or commenter's note takes no typing
+            // when not live).
+            const head = path && persistence?.options.versions?.keeps(path) ? await persistence.options.versions.head(path).catch(() => null) : null
+            const ownVersion = !head?.author || head.author === (s?.device.id ?? device?.id)
+            const mayImport = ownVersion && (!s || covers(s.role, 'contribute'))
             storage.provenance = null
+            let connectedPeers = 0
+            const hadFocus = !!viewOf(editor)?.hasFocus()
             const session = liveSession({
                 signer,
                 id: docId,
@@ -626,10 +933,25 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 verify: host.verify ?? (s ? shareVerify(s, (author, hash, why) => (storage.provenance = { author, hash, why })) : undefined),
                 readOnly: () => storage.readOnly(),
                 onReady: () => {
+                    // A joiner's note takes no typing until the document has
+                    // come (`editable` false), and the browser takes the focus
+                    // off an element that stops being editable: given back,
+                    // so the person who pressed Enter on a link types on.
+                    // (A transaction first: `editable` is read on a state
+                    // update, and the session became ready after its last.)
+                    const view = viewOf(editor)
+                    if (view && !view.editable) view.dispatch(view.state.tr.setMeta('addToHistory', false))
+                    if (hadFocus && view && !view.hasFocus() && (!document.activeElement || document.activeElement === document.body)) view.focus()
                     const current = storage.session
-                    if (!current || !saved.length) return
+                    if (!current || !saved.length || !mayImport) return
                     const held = current.read()
                     const markdown = (doc: typeof fileDoc) => (editor.storage as any).markdown.serializer.serialize(doc) as string
+                    // The page went away while live (a reload): every write of
+                    // the file since was this replica's render of the CRDT (a
+                    // last save as the page went may even be one the sidecar
+                    // could not record), never a plain edit: nothing to take
+                    // in, and taking it in reverted the peers' last words.
+                    if (sidecar?.open) return
                     const changed = sidecar?.version !== undefined ? sidecar.version !== fileVersion : true
                     if (changed && held && markdown(held) !== markdown(fileDoc)) current.importDoc(fileDoc, `import:${fileVersion ?? 'file'}`)
                 },
@@ -642,6 +964,12 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     void writeSidecar(store, docId!, change, decodeChange(change.bytes).hash).catch((error) => console.warn('live: the sidecar could not be written', error))
                 },
                 onUpdate: () => {
+                    // A peer newly connected has no caret of this replica's:
+                    // said again (presence says a caret once, to whoever is
+                    // connected then, and not again until it moves).
+                    const peers = storage.session?.peers().length ?? 0
+                    const arrived = peers > connectedPeers
+                    connectedPeers = peers
                     // Suggestions dropped here before stay dropped.
                     for (const suggestion of storage.session?.suggestions() ?? []) {
                         if (!suggestion.dropped && sidecar?.dropped.includes(suggestion.hash)) storage.session!.rejectSuggestion(suggestion.hash)
@@ -649,32 +977,70 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     storage.notify()
                     redrawSoon()
                     ;(storage as { presence?: Presence }).presence?.prune()
+                    // A held change may be the one a peer's caret names
+                    // (a commenter's): drawn again, now placeable.
+                    ;(storage as { presence?: Presence }).presence?.redraw()
                     // At once: a change made here is on its way, and the
                     // others' copy of this caret should follow it, not lag
                     // a throttle behind.
-                    ;(storage as { presence?: Presence }).presence?.send(true)
+                    ;(storage as { presence?: Presence }).presence?.send(true, arrived)
                 },
                 onEphemeral: (body, from) => {
+                    const remote = (from as { remote?: string }).remote
+                    // A peer that left the note for another file (`away`) is
+                    // still connected and in the share, not here; back, it
+                    // says so (`here`) or sends its caret.
+                    if (remote && body.t === 'away') awayKeys.add(remote)
+                    if (remote && (body.t === 'here' || body.t === 'presence') && awayKeys.delete(remote)) storage.notify()
+                    // Back: it has no caret of this replica's (it dropped
+                    // them when it left, or never had one).
+                    if (body.t === 'here') (storage as { presence?: Presence }).presence?.send(true, true)
                     ;(storage as { presence?: Presence }).presence?.receive(body, from)
+                    if (body.t === 'away') storage.notify()
+                    if (body.t === 'holder' && typeof body.key === 'string' && body.key !== shareOf(editor)?.options?.device.id && !connections.some((c) => c.remote === body.key)) {
+                        void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(true), () => connectPeers(true))
+                    }
                     if (body.t === 'bye') {
                         storage.session?.disconnect(from)
                         connections = connections.filter((c) => c !== from)
+                        if (remote && !connections.some((c) => c.remote === remote)) awayKeys.delete(remote)
                     }
                 },
             })
             storage.session = session
             storage.docId = docId
             storage.live = true
+            bound = { fs: persistence?.options.fs, path, docId, share: s, transport: t }
+            // Open, as the sidecar says until the session ends by leaving the
+            // note or "Stop editing live" (read on the next start).
+            if (store) void writeSidecarState(store, docId, { open: true })
             editor.registerPlugin(session.plugin)
             rebuildFences()
+            // Back on the note: the connections kept while away carry the
+            // session again at once, and the peers hear this replica is here.
+            for (const connection of connections) session.connect(connection)
+            if (connections.length) session.sendEphemeral({ t: 'here' })
+            // This replica's caret said again once there is one to say
+            // (the session's first update sends it), even where it was.
+            ;(storage as { presence?: Presence }).presence?.send(true, true)
             // Judged again when an auth record arrives (not on every tick of
             // the share's clock); peers looked for on every heartbeat.
             let records = s?.auth.all().length ?? 0
             unsubscribeShare = shareOf(editor)?.subscribe(() => {
+                // The share open here changed under the session (another
+                // link opened, the share closed): the session is the old
+                // share's note, whose holders alone may hear it. It ends
+                // now, before anything reaches the new share's peers, and
+                // does not come back by itself.
+                if (storage.session === session && (share()?.id ?? null) !== (s?.id ?? null)) {
+                    suspend()
+                    dropAway()
+                    return
+                }
                 const now = s?.auth.all().length ?? 0
                 if (now !== records) {
                     records = now
-                    void connectPeers()
+                    void connectPeers(true)
                     void session.retry()
                 }
             }) ?? null
@@ -682,17 +1048,36 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // holders this replica has not met), then every holder known looked
             // for on the live channel.
             peerTimer = setInterval(() => {
-                void shareOf(editor)?.state?.replication?.syncAll().then(connectPeers, connectPeers)
+                void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(), () => connectPeers())
             }, host.heartbeat ?? 10_000)
             unsubscribeSettings = settingsOf(editor)?.subscribe(redrawSoon) ?? null
-            await connectPeers()
+            // Each write of the note made while live is the CRDT's render:
+            // its version kept in the sidecar's state, so a session started
+            // again (a reload) imports the file only when something else
+            // wrote it since. Without it a host's reload took its own last
+            // write for a plain edit and imported it over the peers' newer
+            // words.
+            const offSaves = persistence?.subscribe((event) => {
+                if (event.type !== 'save' || storage.session !== session || event.path !== path || !store) return
+                void writeSidecarState(store, docId!, { version: persistence.version ?? null })
+            })
+            const offSettings = unsubscribeSettings
+            unsubscribeSettings = () => {
+                offSettings?.()
+                offSaves?.()
+            }
+            await connectPeers(true)
             storage.notify()
             redrawSoon()
         }
 
         storage.stop = async () => {
             const session = storage.session
-            if (!session) return
+            // Stopped while away from the note: it does not come back.
+            if (!session) {
+                if (away) dropAway()
+                return
+            }
             await session.flush()
             await session.settled()
             unsubscribeShare?.()
@@ -706,9 +1091,11 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             session.destroy()
             for (const connection of connections) connection.close?.()
             connections = []
+            awayKeys.clear()
             editor.unregisterPlugin(liveSessionKey)
             storage.session = null
             storage.live = false
+            bound = null
             rebuildFences()
             storage.notify()
             redraw()
@@ -718,12 +1105,13 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const persistence = persistenceOf(editor)
             await persistence?.save()
             const store = s?.store ?? persistence?.options.fs ?? null
-            if (store && storage.docId) await writeSidecarState(store, storage.docId, { version: persistence?.version ?? null })
+            if (store && storage.docId) await writeSidecarState(store, storage.docId, { version: persistence?.version ?? null, open: false })
         }
     },
 
     onDestroy() {
-        const storage = this.storage as LiveStorage
+        const storage = this.storage as LiveStorage & { teardown?: () => void }
         storage.session?.destroy()
+        storage.teardown?.()
     },
 })

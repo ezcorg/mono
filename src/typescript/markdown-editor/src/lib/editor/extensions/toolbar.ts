@@ -13,7 +13,7 @@ import { Extension } from '@tiptap/core'
 import { isPageScroller, resolveMount, scrollContainerOf, type Mount } from '../ui/layout'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { ToolbarCore, type ToolbarHost, type HostCommand } from '@joinezco/codeblock'
-import type { FileOperations, FileSearch, VfsInterface } from '@joinezco/storage'
+import { fileOperations, type FileOperations, type FileSearch, type VfsInterface } from '@joinezco/storage'
 import type { SlashCommand } from './slash-commands'
 import { setToolbarPanel } from '../ui/chrome-end'
 import { revealFragment } from './fragment'
@@ -299,10 +299,18 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 // field had the focus, and a load does not take
                                 // the field from the one typing in it).
                                 if (editor.isDestroyed) return
+                                // "Joining…" taken down: the note is open. It
+                                // went before only when the toolbar happened
+                                // to be built again (live mode's start); with
+                                // `live.auto` off it stayed.
+                                core.clearStatus()
                                 if (document.activeElement === core.input) editorView.focus()
                                 core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
-                                // As from the dialogs: live at once (`live.auto`).
-                                liveByDefault(editor)
+                                // As from the dialogs: live at once (`live.auto`);
+                                // when it cannot start, the field says why.
+                                void liveByDefault(editor).then((error) => {
+                                    if (error && !editor.isDestroyed) core.showStatus(`Opened, not live: ${error.message}`)
+                                })
                             },
                             (error: unknown) => {
                                 console.warn('[Toolbar] The share link could not be opened:', error)
@@ -313,11 +321,33 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             },
                         )
                     }
+                    // A joiner's files are the share's store: its file commands
+                        // and search go to the share (through its log), asked
+                        // at each use, as the editor moves between stores.
+                    const held = () => shareOf(editor)?.held() ?? null
+                    const ownFiles = files
+                    const ownSearch = search
                     const host = {
-                        fs,
-                        search,
-                        files,
-                        filepath,
+                        get fs() {
+                            return persistenceOf(editor)?.options.fs ?? fs
+                        },
+                        search: ownSearch || shareOf(editor)?.options ? {
+                            search: (query: string, options?: Parameters<FileSearch['search']>[1]) => (held()?.search ?? ownSearch)?.search(query, options) ?? Promise.resolve([]),
+                        } : undefined,
+                        files: ownFiles || shareOf(editor)?.options ? {
+                            create: (path: string, content?: string | Uint8Array, options?: { overwrite?: boolean }) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).create(path, content, options),
+                            mkdir: (path: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).mkdir(path),
+                            rename: (from: string, to: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).rename(from, to),
+                            remove: (path: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).remove(path),
+                        } satisfies FileOperations : undefined,
+                        // No name may be made, moved or deleted where the share's
+                        // grant writes nothing (a reader's, a commenter's).
+                        mayNameFiles: () => shareOf(editor)?.mayWrite() !== false,
+                        // The file open now, not the one the editor was made
+                        // with: the toolbar is built again whenever a plugin
+                        // is registered (live mode's, as a share is joined),
+                        // and its field said the first file (or nothing).
+                        filepath: persistenceOf(editor)?.options.filepath ?? filepath,
                         ...settingsHost,
                         // A new file being made and opened (the toolbar's
                         // "Create new file", "Save as"): the note takes no
@@ -340,6 +370,11 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             if (typeof persistence?.loadFile === 'function') {
                                 return persistence.loadFile(path).then(reveal, (err: unknown) => {
                                     console.warn(`[Toolbar] Failed to open ${path}:`, err)
+                                    // The field names the file shown, never the
+                                    // one that did not open; and says why.
+                                    if (editor.isDestroyed) return
+                                    core.resetInputToCurrentFile()
+                                    core.showStatus(`Not opened: ${String((err as Error)?.message ?? err)}`)
                                 })
                             }
                             // No persistence extension → plain load (nothing autosaves).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
-import { frames, waitFor } from '../../../test/utils'
+import { frames, getMarkdownContent, waitFor } from '../../../test/utils'
 import { harnessFor, type Person } from '../../../test/live/people'
 import { after } from '../../../test/fixtures/live-edits'
 import { liveOf } from './live'
@@ -164,5 +164,68 @@ describe('A peer’s caret while they type', () => {
         // Never on another line than the paragraph's last, never past its end.
         const off = samples.filter((s) => Math.abs(s.dy) > 2 || s.pos > s.end || Math.abs(s.dx) > 3)
         expect(off, JSON.stringify(samples)).toEqual([])
+    })
+})
+
+describe('A peer’s caret in the front matter', () => {
+    /** `p` adds a YAML line as a person does: from the heading ↑ into the
+     *  properties (they open for editing), End, Enter, the line. */
+    async function yamlLine(p: Person, line: string) {
+        await userEvent.click(p.editor.view.dom.querySelector('h1')!)
+        await userEvent.keyboard('{Home}{ArrowUp}')
+        await frames(3)
+        await userEvent.keyboard('{End}')
+        await frames(1)
+        await userEvent.keyboard(`{Enter}${line}`)
+    }
+
+    it('is drawn where the note’s text begins, and a YAML line typed where it stands keeps its newline', async () => {
+        const { alice, bob } = await twoLive()
+        const bobKey = shareOf(bob.editor)!.state!.share.device.id
+        // Bob adds a line: his caret stands at the YAML's end.
+        await yamlLine(bob, 'k1: v1')
+        await until([alice, bob], () => /id: plan-1\nk1: v1\n/.test(getMarkdownContent(alice.editor)) && !!alice.editor.view.dom.querySelector(`.ezco-mde-presence[data-author="${bobKey}"]`))
+        // Drawn outside the front matter (hidden at rest), at the text's start.
+        const caret = alice.editor.view.dom.querySelector(`.ezco-mde-presence[data-author="${bobKey}"]`) as HTMLElement
+        expect(alice.editor.view.posAtDOM(caret, 0)).toBeGreaterThan(alice.editor.state.doc.firstChild!.nodeSize)
+        // Alice adds one where his caret stands. (In Firefox, with his
+        // caret drawn at the YAML's line end, the newline went after the
+        // keys typed next: `k1: v1k2: v2`.)
+        await yamlLine(alice, 'k2: v2')
+        await waitFor(() => /---\nid: plan-1\nk1: v1\nk2: v2\n/.test(getMarkdownContent(alice.editor)), 3000).catch(() => {
+            throw new Error(getMarkdownContent(alice.editor).slice(0, 80))
+        })
+        await until([alice, bob], () => /id: plan-1\nk1: v1\nk2: v2\n/.test(getMarkdownContent(bob.editor)))
+    })
+})
+
+describe('A commenter’s caret while suggesting', () => {
+    it('follows the suggestion as it is typed, wherever the caret was before', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'comment' })
+        const carol = await person('carol')
+        await shareOf(carol.editor)!.open(link)
+        await waitFor(() => text(carol).includes('First paragraph.'), 5000)
+        await liveOf(alice.editor)!.start()
+        await liveOf(carol.editor)!.start()
+        await waitFor(() => !!liveOf(carol.editor)!.session?.ready && liveOf(carol.editor)!.session!.peers().length > 0, 6000)
+        const carolKey = shareOf(carol.editor)!.state!.share.device.id
+        const caretAt = () => {
+            const el = alice.editor.view.dom.querySelector(`.ezco-mde-presence[data-author="${carolKey}"]`)
+            return el ? alice.editor.view.posAtDOM(el, 0) : null
+        }
+        // Carol at the end of the second paragraph, by a click.
+        const paragraphs = () => [...carol.editor.view.dom.querySelectorAll('p')]
+        await userEvent.click(paragraphs().find((p) => p.textContent?.includes('Second paragraph.'))!)
+        await userEvent.keyboard('{End}')
+        await until([alice, carol], () => caretAt() === after(alice.editor, 'Second paragraph.'))
+        // Then at the end of the first, typing: a suggestion.
+        await userEvent.click(paragraphs().find((p) => p.textContent?.includes('First paragraph.'))!)
+        await userEvent.keyboard('{End} Maybe so.')
+        const firstEnd = () => after(alice.editor, 'First paragraph.')
+        await until([alice, carol], () => (liveOf(alice.editor)!.session?.suggestions().length ?? 0) > 0 && caretAt() === firstEnd(), 6000).catch(() => {
+            throw new Error(`caret at ${caretAt()}, first paragraph ends at ${firstEnd()}, second at ${after(alice.editor, 'Second paragraph.')}`)
+        })
     })
 })

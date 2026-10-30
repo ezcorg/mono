@@ -149,7 +149,7 @@ export function openShareDialog(editor: Editor): void {
                 open?.update()
                 field.focus()
                 field.select()
-                liveByDefault(editor)
+                void liveByDefault(editor)
             } catch (error) {
                 made = false
                 foot.textContent = `Not shared: ${String((error as Error)?.message ?? error)}`
@@ -182,7 +182,7 @@ export function openShareLinkDialog(editor: Editor): void {
             try {
                 await share.open(field.value.trim())
                 close(editor)
-                liveByDefault(editor)
+                void liveByDefault(editor)
             } catch (error) {
                 foot.textContent = `Not opened: ${String((error as Error)?.message ?? error)}`
             }

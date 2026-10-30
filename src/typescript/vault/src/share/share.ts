@@ -42,7 +42,6 @@
  */
 import {
     VersionLog,
-    basename,
     isHidden,
     normalizePath,
     memoryNetwork,
@@ -142,9 +141,13 @@ export interface CreateShareOptions {
 const encoder = new TextEncoder()
 const COMMENTS = 'comments/'
 
-/** Where comments on `note` are written (the editor's `commentsFolderFor`). */
-function commentFolderOf(note: string): string {
-    return `${COMMENTS}${basename(note).replace(/\.md$/i, '')}/`
+/** Where comments on `note` are written (the editor's `commentsFolderFor`):
+ *  `comments/` and the note's path without `.md`, so the share of
+ *  `notes/plan.md` takes `comments/notes/plan/` and never the comments on
+ *  another `plan.md` (keyed by the name alone, they shared one folder). A
+ *  note at the root keeps `comments/<name>/`, as before. */
+export function commentFolderOf(note: string): string {
+    return `${COMMENTS}${normalizePath(note).replace(/\.md$/i, '')}/`
 }
 
 // ── The share ────────────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { covers } from '@joinezco/vault'
+import { decodeChange } from '@automerge/automerge/slim'
 import { settingsOf } from '../settings'
 import { shareOf, viewOf } from './share'
 import type { LiveStorage } from './live'
@@ -414,9 +415,87 @@ export interface Presence {
     /** The session's peers changed: carets of those gone are dropped. */
     prune(): void
     /** This replica's selection, sent (throttled; `now`, at once: a change
-     *  made here, which the others are about to show). */
-    send(now?: boolean): void
+     *  made here, which the others are about to show; `again`, even where
+     *  it was last sent: a peer back from another file has none). */
+    send(now?: boolean, again?: boolean): void
+    /** The carets drawn again (a held change arrived: a caret naming one
+     *  of its characters can be placed now). */
+    redraw(): void
     carets(): Caret[]
+}
+
+/** The changes' op ranges, by hash (a change is immutable). */
+const opRanges = new Map<string, { actor: string; from: number; to: number }>()
+
+/**
+ * Where a caret naming a character of a held suggestion is drawn: the end
+ * of the suggestion group that holds the change which inserted it, or null
+ * when no held change has it. A cursor is `<counter>@<actor>`, the op that
+ * made the character.
+ */
+function heldCaretPosition(session: LiveSession, doc: PMNode, cursor: string, key: string): { pos: number; tip: string; offset: number } | null {
+    const m = /^(\d+)@([0-9a-f]+)$/.exec(cursor)
+    if (!m) return null
+    const counter = Number(m[1])
+    const actor = m[2]
+    let hash: string | null = null
+    for (const held of session.suggestions()) {
+        if (held.dropped) continue
+        let range = opRanges.get(held.hash)
+        if (!range) {
+            const decoded = decodeChange(held.change.bytes)
+            range = { actor: decoded.actor, from: decoded.startOp, to: decoded.startOp + decoded.ops.length }
+            opRanges.set(held.hash, range)
+        }
+        if (range.actor === actor && counter >= range.from && counter < range.to) {
+            hash = held.hash
+            break
+        }
+    }
+    if (!hash) return null
+    // The suggestion of this caret's writer that holds the change (another
+    // suggester's never: their changes may build on hers).
+    const group = suggestionGroups(session, doc).find((g) => g.members.includes(hash!) && keyOfAuthor(g.author) === key)
+    if (!group) return null
+    return { pos: group.to, tip: group.tip, offset: offsetInGroup(session, group.members, `${counter}@${actor}`) }
+}
+
+/**
+ * Where, in a group's inserted text, the character an op made stands
+ * (characters before it, plus one): the group's changes replayed as a
+ * sequence (each insertion after the element it names, each deletion
+ * taken out), which is what their order makes of the text with no one
+ * else typing in it. Approximate otherwise; the caret's drawing clamps it.
+ */
+function offsetInGroup(session: LiveSession, members: string[], target: string): number {
+    const byHash = new Map(session.suggestions().map((s) => [s.hash, s]))
+    const order: string[] = []
+    for (const hash of members) {
+        const held = byHash.get(hash)
+        if (!held) continue
+        const decoded = decodeChange(held.change.bytes)
+        decoded.ops.forEach((op, i) => {
+            const id = `${decoded.startOp + i}@${decoded.actor}`
+            const o = op as { action: string; insert?: boolean; elemId?: string; value?: unknown }
+            if (o.action === 'del' && o.elemId) {
+                const at = order.indexOf(o.elemId)
+                if (at >= 0) order.splice(at, 1)
+            } else if (o.insert) {
+                const after = o.elemId ? order.indexOf(o.elemId) : -1
+                order.splice(after + 1, 0, id)
+            }
+        })
+    }
+    const at = order.indexOf(target)
+    return at < 0 ? order.length : at + 1
+}
+
+/** The end of `key`'s latest suggestion (by its tip's time), or null. */
+function latestSuggestionEnd(session: LiveSession, doc: PMNode, key: string): number | null {
+    const time = new Map(session.suggestions().map((s) => [s.hash, s.time]))
+    const theirs = suggestionGroups(session, doc).filter((group) => keyOfAuthor(group.author) === key)
+    if (!theirs.length) return null
+    return theirs.reduce((latest, group) => ((time.get(group.tip) ?? 0) >= (time.get(latest.tip) ?? 0) ? group : latest)).to
 }
 
 export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: string) => number): Presence {
@@ -434,15 +513,45 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             // Against the state being made, not the view's (a peer's change
             // being dispatched: the CRDT is ahead of the view then).
             let pos: number | null = null
+            // Drawn after a suggestion's inserted words (side 1) and before
+            // its bar (side 2) when it stands in that suggestion.
+            let inSuggestion = false
+            /** Within a suggestion's inserted words: which, and after how many characters. */
+            let within: { tip: string; offset: number } | null = null
             if (caret.next !== null) {
                 pos = session.positionOf(caret.next, state.doc)
                 if (pos !== null) {
                     caret.cursor = caret.next
                     caret.next = null
+                } else {
+                    // A commenter typing: the cursor names a character of a
+                    // suggestion held beside the note. Drawn where that
+                    // suggestion stands (its group's end), not left where
+                    // the caret was before (Chromium kept it there).
+                    const held = heldCaretPosition(session, state.doc, caret.next, caret.key)
+                    if (held) {
+                        pos = held.pos
+                        inSuggestion = true
+                        within = { tip: held.tip, offset: held.offset }
+                    }
                 }
             }
             pos ??= session.positionOf(caret.cursor, state.doc)
+            // A commenter's caret in their own pending suggestion names a
+            // character this replica holds beside the note, not in it:
+            // drawn where that suggestion stands (the end of its latest),
+            // not nowhere (the peer back from another file saw none).
+            if (pos === null) {
+                pos = latestSuggestionEnd(session, state.doc, caret.key)
+                if (pos !== null) inSuggestion = true
+            }
             if (pos === null || pos > state.doc.content.size) continue
+            // A caret in the front matter (a note opened puts it at its
+            // start, which is there) is drawn where the note's text begins:
+            // the front matter's text is hidden at rest, and a caret in it
+            // was drawn nowhere a person could see.
+            const first = state.doc.firstChild
+            if (first?.type.name === 'frontMatter' && pos <= first.nodeSize) pos = Math.min(first.nodeSize + 1, state.doc.content.size)
             const at = TextSelection.near(state.doc.resolve(pos)).head
             decorations.push(Decoration.widget(at, () => {
                 // Chrome, not content: not editable (ProseMirror ignores what
@@ -461,10 +570,37 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
                 tag.className = 'ezco-mde-presence-name'
                 tag.textContent = caret.name
                 dom.append(bar, tag)
+                // Inside a suggestion's inserted words (the caret's writer
+                // went back into them): the bar and tag moved over the
+                // character it follows, measured once both are drawn.
+                if (within) {
+                    const { tip, offset } = within
+                    requestAnimationFrame(() => {
+                        const ins = dom.parentElement?.querySelector<HTMLElement>(`.ezco-mde-suggestion-ins[data-suggestion="${CSS.escape(tip)}"]`)
+                        const textNode = ins?.firstChild
+                        if (!ins || !textNode || textNode.nodeType !== Node.TEXT_NODE) return
+                        // After the character it follows; at the words' end
+                        // too, since the bar after them can take the empty
+                        // caret box onto its own line.
+                        const length = (textNode.textContent ?? '').length
+                        const k = Math.min(Math.max(1, offset), length)
+                        const range = document.createRange()
+                        range.setStart(textNode, k - 1)
+                        range.setEnd(textNode, k)
+                        const rects = range.getClientRects()
+                        const char = rects[rects.length - 1]
+                        if (!char) return
+                        const at = { left: char.right, top: char.top }
+                        const here = dom.getBoundingClientRect()
+                        const shift = `translate(${at.left - here.left}px, ${at.top - here.top}px)`
+                        bar.style.transform = shift
+                        tag.style.transform = shift
+                    })
+                }
                 return dom
                 // `side: 1`: drawn after the position, so this editor's own
                 // caret at the same position stands before it, in the text.
-            }, { side: 1, key: `presence-${caret.key}-${caret.name}`, ignoreSelection: true }))
+            }, { side: inSuggestion ? 1.5 : 1, key: `presence-${caret.key}-${caret.name}-${inSuggestion}-${within?.tip ?? ''}-${within?.offset ?? ''}`, ignoreSelection: true }))
         }
         return DecorationSet.create(state.doc, decorations)
     }
@@ -473,7 +609,10 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
         viewOf(editor)?.dispatch(editor.state.tr.setMeta(presenceKey, true))
     }
 
-    const send = (immediately = false) => {
+    const send = (immediately = false, again = false) => {
+        // `again`: sent even if it is where it was last said to be (a peer
+        // that was away has no caret of this replica's any more).
+        if (again) sentCursor = null
         const session = storage.session
         const share = shareOf(editor)?.state?.share
         if (!session || !share || !enabled()) return
@@ -494,17 +633,26 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
     }
 
     // This replica's caret again every 10 s, so an idle peer's stays; and
-    // carets of peers silent for half a minute go.
-    const heartbeat = setInterval(() => {
-        sentCursor = null
-        send()
-    }, 10_000)
-    const sweep = setInterval(() => {
-        const cutoff = Date.now() - 30_000
-        let gone = false
-        for (const [key, caret] of carets) if (caret.seen < cutoff) gone = carets.delete(key) || gone
-        if (gone) redraw()
-    }, 5000)
+    // carets of peers silent for half a minute go. Kept by the plugin's
+    // view: ProseMirror builds every plugin view again when a plugin is
+    // registered (live mode's own, as it starts), and timers made once and
+    // cleared by the first view's `destroy` stopped for good there.
+    const startTimers = () => {
+        const heartbeat = setInterval(() => {
+            sentCursor = null
+            send()
+        }, 10_000)
+        const sweep = setInterval(() => {
+            const cutoff = Date.now() - 30_000
+            let gone = false
+            for (const [key, caret] of carets) if (caret.seen < cutoff) gone = carets.delete(key) || gone
+            if (gone) redraw()
+        }, 5000)
+        return () => {
+            clearInterval(heartbeat)
+            clearInterval(sweep)
+        }
+    }
 
     const plugin = new Plugin<DecorationSet>({
         key: presenceKey,
@@ -513,24 +661,28 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             apply: (tr, set, _old, state) => (tr.getMeta(presenceKey) || tr.docChanged ? decorate(state) : set),
         },
         props: { decorations: (state) => presenceKey.getState(state) },
-        view: () => ({
-            update: (view, previous) => {
-                if (!previous.selection.eq(view.state.selection) || previous.doc !== view.state.doc) send()
-            },
-            destroy: () => {
-                clearInterval(sweep)
-                clearInterval(heartbeat)
-                if (pending) clearTimeout(pending)
-            },
-        }),
+        view: () => {
+            const stopTimers = startTimers()
+            return {
+                update: (view, previous) => {
+                    if (!previous.selection.eq(view.state.selection) || previous.doc !== view.state.doc) send()
+                },
+                destroy: () => {
+                    stopTimers()
+                    if (pending) clearTimeout(pending)
+                    pending = null
+                },
+            }
+        },
     })
 
     return {
         plugin,
         receive(body, from) {
             // A peer leaving says so (a `MessagePort`'s close is not heard in
-            // every browser): its caret goes.
-            if (body.t === 'bye') {
+            // every browser), or that it left the note for another file
+            // (`away`, live.ts): its caret goes.
+            if (body.t === 'bye' || body.t === 'away') {
                 for (const [key, caret] of carets) if (caret.port === from) carets.delete(key)
                 redraw()
                 return
@@ -554,6 +706,9 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             if (gone) redraw()
         },
         send,
+        redraw: () => {
+            if (carets.size) redraw()
+        },
         carets: () => [...carets.values()],
     }
 }

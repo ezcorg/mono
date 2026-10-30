@@ -54,6 +54,9 @@ On this machine the browsers are the wrappers:
   context of its own. Seeds are written afresh on each load, so a
   persistent profile starts every scenario from the seeded note.
 - `t.peer()`: `?join&ws`, an empty vault in memory, another context.
+- A reload of the host's page writes the seeds again (`sharing.md` as
+  seeded); the share the host made is reopened from its store (the
+  demo's kept share), so the shared copy is the share's, not the seed.
 
 Both reach each other through the dev server's relay (`ws-relay.ts`), as
 two browsers side by side do. Each page is its own device.

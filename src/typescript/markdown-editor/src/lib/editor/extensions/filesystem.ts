@@ -19,7 +19,7 @@ import { scrollContainerOf } from '../ui/layout'
 import { keyFor, matchesKey } from '../keys'
 import { chromeOutside } from '../ui/chrome-end'
 import { lineHunks } from '../ui/line-change'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 
 // File extensions that open as prose (the normal Markdown editor). Everything
 // else opens in a standalone code editor (a @joinezco/codeblock instance that
@@ -180,6 +180,10 @@ export interface FileSystemStorage {
     /** @internal Keys typed while held: characters, `\n` (Enter), `\b`
      *  (Backspace). */
     heldKeys: string[]
+    /** @internal Where a click in the note while held put the caret (a
+     *  joiner's note may not take the focus yet), or null: the held keys
+     *  are typed there. */
+    heldClick: number | null
     /** The version the open note was loaded or last saved as, when loads
      *  and saves go through a version log. */
     version: string | null
@@ -206,6 +210,14 @@ export interface FileSystemStorage {
     /** @internal Who is subscribed (kept from the start, since plugin views
      *  subscribe before `onCreate` runs). */
     listeners: Set<(event: FileEvent) => void>
+    /**
+     * @internal Told, synchronously, just before the document is replaced by
+     * a file's (a load, the same file's included) or emptied (a close):
+     * live mode ends its session on the note shown here first, so nothing
+     * of the next file is ever taken for an edit of the shared one
+     * (live/live.ts). `next` is the path about to be shown (none on close).
+     */
+    leaving: Set<(next: string | null) => void>
     /** @internal Hand over the real methods once the editor is created;
      *  calls made before then are waiting for them. */
     install: (methods: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'writeCodeFile' | 'loadFile' | 'close'>) => void
@@ -310,6 +322,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             codeEditedAt: 0,
             hold: () => {},
             heldKeys: [],
+            heldClick: null,
             version: null,
             documentVersion: 0,
             loadFile: (path, options) => ready.then(() => methods.loadFile(path, options)),
@@ -322,6 +335,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             },
             write: () => {},
             listeners,
+            leaving: new Set(),
             install: (real) => {
                 methods = real
                 installed()
@@ -349,6 +363,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 // the file once it is open: none dropped, none into the file
                 // being left.
                 view: (view) => {
+                    // A click in the note while held: where it was, for the
+                    // keys after it (live mode holds while a joined note's
+                    // live document is attached, and a commenter's note
+                    // takes no focus until then: its keys go to the body).
+                    const onDown = (event: MouseEvent) => {
+                        if (storage.switching <= 0 || !view.dom.contains(event.target as Node)) return
+                        storage.heldClick = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
+                    }
                     const onKey = (event: KeyboardEvent) => {
                         if (storage.switching <= 0 || event.ctrlKey || event.metaKey || event.altKey) return
                         // Keys meant for the note: in it, in a file shown as
@@ -356,15 +378,25 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // of the editor's (the file tree's rename, a comment's
                         // composer), which takes its own keys.
                         const target = event.target as Node | null
-                        if (!target || !(view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeOutside(editor).some((part) => part.contains(target)))) return
-                        const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : null
+                        const afterClick = target === document.body && storage.heldClick !== null
+                        if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeOutside(editor).some((part) => part.contains(target)))) return
+                        // Caret keys too, in the note (End after a click, as a
+                        // person does), not in a field.
+                        const caretKey = ['End', 'Home', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !(target as Element).closest?.('input, .cm-editor')
+                        const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : caretKey ? event.key : null
                         if (key === null) return
                         storage.heldKeys.push(key)
                         event.preventDefault()
                         event.stopPropagation()
                     }
                     document.addEventListener('keydown', onKey, true)
-                    return { destroy: () => document.removeEventListener('keydown', onKey, true) }
+                    document.addEventListener('mousedown', onDown, true)
+                    return {
+                        destroy: () => {
+                            document.removeEventListener('keydown', onKey, true)
+                            document.removeEventListener('mousedown', onDown, true)
+                        },
+                    }
                 },
                 props: {
                     handleKeyDown: () => storage.switching > 0,
@@ -922,6 +954,17 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             })
         }
 
+        /** Those holding the document shown are told it is about to go. */
+        const leave = (next: string | null) => {
+            for (const listener of [...storage.leaving]) {
+                try {
+                    listener(next)
+                } catch (error) {
+                    console.error('[Filesystem] leaving', error)
+                }
+            }
+        }
+
         const flushPendingSave = () => {
             // Only flush when a save is actually pending — i.e. there are
             // unsaved edits. With nothing queued there's nothing to persist, so
@@ -1012,6 +1055,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             } else {
                 await flushPendingSave()
             }
+            if (closed) leave(null)
             storage.loadingFile = true
             try {
                 // Destroying the code view drops its pending save with it.
@@ -1035,6 +1079,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // that settles a tick later reordered the comments' "open as file"
         // with the note's reload, and the note took the comment's text.)
         storage.hold = (on) => {
+            if (on && storage.switching === 0) storage.heldClick = null
             storage.switching = Math.max(0, storage.switching + (on ? 1 : -1))
             if (on || storage.switching > 0) return
             // Let go: the keys kept are typed into what is open now, once
@@ -1069,6 +1114,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 if (code) {
                     code.focus()
                     for (const key of keys) {
+                        if (key.length > 1) continue // (a caret key: the note's)
                         const { from, to } = code.state.selection.main
                         if (key === '\b') {
                             if (from === to && from > 0) code.dispatch({ changes: { from: from - 1, to }, userEvent: 'delete.backward' })
@@ -1078,7 +1124,26 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     return
                 }
                 if (!editor.view.hasFocus()) editor.view.focus()
+                // Where a click while held put the caret.
+                const click = storage.heldClick
+                storage.heldClick = null
+                if (click !== null) {
+                    try {
+                        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(Math.min(click, editor.state.doc.content.size)))))
+                    } catch {
+                        // (a position the note no longer has: the caret stays)
+                    }
+                }
                 for (const key of keys) {
+                    if (key.length > 1) {
+                        // A caret key, within the line's block.
+                        const { $head } = editor.state.selection
+                        const start = $head.start()
+                        const end = $head.end()
+                        const to = key === 'End' ? end : key === 'Home' ? start : key === 'ArrowLeft' ? Math.max(start, $head.pos - 1) : Math.min(end, $head.pos + 1)
+                        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, to)))
+                        continue
+                    }
                     if (key === '\n') editor.commands.keyboardShortcut('Enter')
                     else if (key === '\b') {
                         // A character before the caret is the browser's to
@@ -1118,8 +1183,12 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             //    file that is not prose is read by the code view itself.
             const { content, version } = isProseFile(path) ? await readNote(fs, path) : { content: '', version: null }
             if (ticket !== latestLoad) return
+            // 3. Whoever holds the outgoing document lets it go first (live
+            //    mode's session, which would take the new file for an edit).
+            //    Nothing is awaited from here to the swap below.
+            leave(path)
             storage.version = version
-            // 3. Retarget autosave at the new file *before* swapping content,
+            //    Retarget autosave at the new file *before* swapping content,
             //    and load without scheduling a save.
             storage.options.filepath = path
             loadContent(content, options.focus ?? storage.options.focusOnLoad !== false)

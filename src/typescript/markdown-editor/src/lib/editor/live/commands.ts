@@ -21,12 +21,14 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
     if (given.live) {
         commands.push(
             // One of the pair, by state: "Edit live" while the note is not
-            // live, "Stop editing live" while it is.
+            // live, "Stop editing live" while it is. Not offered on a note
+            // the open share does not cover (its text would go to the
+            // share's holders).
             {
                 title: 'Edit live',
                 description: 'Edit this note with others at the same time, every change signed',
                 kind: 'action',
-                when: (editor) => !liveOf(editor as Editor)?.live,
+                when: (editor) => !liveOf(editor as Editor)?.live && liveOf(editor as Editor)?.mayGoLive() !== false,
                 command: ({ editor }) => void liveOf(editor as Editor)?.start().catch((error) => console.warn('Edit live:', error)),
             },
             {

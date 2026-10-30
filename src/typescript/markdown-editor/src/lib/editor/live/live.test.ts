@@ -8,6 +8,7 @@ import { frames, getMarkdownContent, waitFor } from '../../../test/utils'
 import { harnessFor, type Person } from '../../../test/live/people'
 import { after } from '../../../test/fixtures/live-edits'
 import { settingsOf } from '../settings'
+import { reservingBrowser } from '../keys'
 import { shareOf } from './share'
 import { authorOf, hueOf, keyOf, liveOf, liveSigner, shortKey } from './live'
 import { statusText } from './status'
@@ -30,7 +31,8 @@ describe('The share dialog', () => {
         const alice = await person('alice', { 'notes/plan.md': NOTE })
         // The palette: ⇧⌘P, the command's name, Enter.
         alice.editor.commands.focus()
-        await userEvent.keyboard('{Control>}{Shift>}p{/Shift}{/Control}')
+        await waitFor(() => alice.editor.view.hasFocus(), 2000)
+        await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
         await userEvent.keyboard('Share this')
         await waitFor(() => !!document.querySelector('.cm-search-results'), 2000)
         await userEvent.keyboard('{Enter}')
@@ -68,7 +70,8 @@ describe('The share dialog', () => {
         // Bob opens it from his palette's "Open share link…".
         const bob = await person('bob')
         bob.editor.commands.focus()
-        await userEvent.keyboard('{Control>}{Shift>}p{/Shift}{/Control}')
+        await waitFor(() => bob.editor.view.hasFocus(), 2000)
+        await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
         await userEvent.keyboard('Open share')
         await waitFor(() => !!document.querySelector('.cm-search-results'), 2000)
         await userEvent.keyboard('{Enter}')

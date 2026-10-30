@@ -44,7 +44,9 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     if (!state && !share?.options?.status && !live?.live) return null
     const parts: string[] = []
     if (state) {
-        const peers = share!.peers()
+        // Live, the people in the live note's connections (a peer syncs the
+        // share with the host alone, yet three may be in the note).
+        const peers = live?.live ? Math.max(live.people().length, share!.peers()) : share!.peers()
         if (peers === 0) parts.push('waiting for a peer')
         else {
             let synced = `synced with ${peers} peer${peers === 1 ? '' : 's'}`
@@ -56,6 +58,11 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     }
     // Opened to read or comment, not live: nothing typed here is written.
     if (state && share!.mayWrite() === false && !live?.live) parts.push(covers(state.share.role, 'comment') ? 'comment only' : 'read only')
+    // Honest about where the others are: connected, but left the note
+    // for another file (`away`); or this editor left the live note.
+    const elsewhere = live?.live ? live.people().filter((person) => person.away).length : 0
+    if (elsewhere) parts.push(`${elsewhere === 1 ? '1 peer' : `${elsewhere} peers`} elsewhere in the share`)
+    if (!live?.live && live?.suspended()) parts.push('away from the live note')
     if (live?.live && live.session) {
         const session = live.session
         const waiting = session.waiting()
@@ -110,6 +117,10 @@ export interface Peer {
     role: Role | null
     seen: number | null
     hue: number
+    /** In this note now: live on it with this editor (not away in another
+     *  file), or, while nobody here is live, a holder syncing the share
+     *  this note belongs to. Else elsewhere in the share. */
+    here: boolean
 }
 
 /** The others this note is shared with now (the live peers and the
@@ -120,15 +131,25 @@ export function peersOf(editor: Editor): Peer[] {
     const s = share?.state?.share
     const me = s?.device.id ?? shareOf(editor)?.options?.device.id
     const seen = new Map<string, number | null>()
-    for (const person of live?.people() ?? []) seen.set(person.key, Math.max(seen.get(person.key) ?? 0, person.seen ?? 0) || null)
+    // Who is in this note (5b): live, those live on it and not away in
+    // another file; not live, the share's holders while this note is one of
+    // the share's (and this editor has not just left a live note for it).
+    const here = new Set<string>()
+    const isLive = !!live?.live
+    for (const person of live?.people() ?? []) {
+        seen.set(person.key, Math.max(seen.get(person.key) ?? 0, person.seen ?? 0) || null)
+        if (isLive && !person.away) here.add(person.key)
+    }
+    const plainHere = !isLive && !live?.suspended() && live?.mayGoLive() !== false
     for (const session of share?.state?.replication?.sessions ?? []) {
         if (!session.remote) continue
         seen.set(session.remote, Math.max(seen.get(session.remote) ?? 0, share?.state?.lastSync ?? 0) || null)
+        if (plainHere) here.add(session.remote)
     }
     if (me) seen.delete(me)
     return [...seen]
-        .map(([key, at]) => ({ key, name: live?.nameOf(key) ?? shortKey(key), role: s?.auth.roleOf(key) ?? null, seen: at, hue: hueOf(key) }))
-        .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0) || a.key.localeCompare(b.key))
+        .map(([key, at]) => ({ key, name: live?.nameOf(key) ?? shortKey(key), role: s?.auth.roleOf(key) ?? null, seen: at, hue: hueOf(key), here: here.has(key) }))
+        .sort((a, b) => Number(b.here) - Number(a.here) || (b.seen ?? 0) - (a.seen ?? 0) || a.key.localeCompare(b.key))
 }
 
 /** A name's initials: the first letters of two words, else its first two. */
@@ -175,7 +196,8 @@ function openPane(editor: Editor, anchor: HTMLElement, onClose: (chosen: boolean
         name.textContent = peer.name
         const detail = document.createElement('span')
         detail.className = 'ezco-mde-live-person-detail'
-        detail.textContent = [peer.role ? ROLE[peer.role] : null, peer.seen ? ago(Date.now() - peer.seen) : null].filter(Boolean).join(' · ')
+        detail.textContent = [peer.role ? ROLE[peer.role] : null, peer.here ? (peer.seen ? ago(Date.now() - peer.seen) : null) : 'elsewhere in the share'].filter(Boolean).join(' · ')
+        if (!peer.here) row.classList.add('is-elsewhere')
         row.append(avatar(peer), name, detail)
         info.append(row)
     }
@@ -193,12 +215,14 @@ function openPane(editor: Editor, anchor: HTMLElement, onClose: (chosen: boolean
     }
     const settings = settingsOf(editor)
     const items: ContextMenuEntry[] = []
-    if (live) {
+    if (live && (live.live || live.mayGoLive())) {
         items.push(
             live.live
                 ? { label: 'Stop editing live', onSelect: () => void live.stop() }
                 : { label: 'Edit live', onSelect: () => void live.start().catch((error) => console.warn('Edit live:', error)) },
         )
+    }
+    if (live) {
         if (settings) items.push({ label: 'Show who wrote what', checked: !!settings.get('live.showAuthors'), onSelect: () => void settings.set('live.showAuthors', !settings.get('live.showAuthors')) })
     }
     let popup: Popover | null = null
@@ -258,7 +282,9 @@ export const SyncStatus = Extension.create({
             const state = liveState(editor)
             dom.hidden = state === null
             if (state === null) return
-            const peers = peersOf(editor)
+            // Circles for those in this note only; the others are in the
+            // detail, "elsewhere in the share".
+            const peers = peersOf(editor).filter((peer) => peer.here)
             const text = statusText(editor) ?? ''
             const key = JSON.stringify([state, text, peers.map((p) => [p.key, p.name, p.role])])
             if (key === drawn) return
