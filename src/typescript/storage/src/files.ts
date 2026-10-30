@@ -5,7 +5,7 @@
  * (the toolbar, a file tree) take this interface, not a VFS, so they do
  * whichever the host provides.
  */
-import { FileType, type VfsInterface } from './vfs.js'
+import { FileType, applyBatch, type VfsInterface } from './vfs.js'
 import { basename, dirname, normalizePath } from './path.js'
 
 export interface CreateOptions {
@@ -53,9 +53,9 @@ export function fileOperations(fs: VfsInterface): FileOperations {
         async create(path, content = '', options = {}) {
             const clean = normalizePath(path)
             if (!options.overwrite && (await fs.exists(clean))) throw new Error(`${clean} already exists`)
-            await ensureParent(fs, clean)
-            if (typeof content === 'string') await fs.writeFile(clean, content)
-            else await fs.writeBytes(clean, content)
+            // The folder and the file in one commit where the store has them.
+            const parent = dirname(clean)
+            await applyBatch(fs, [...(parent ? [{ op: 'mkdir', path: parent } as const] : []), { op: 'write', path: clean, data: content }])
         },
         async mkdir(path) {
             await fs.mkdir(normalizePath(path), { recursive: true })

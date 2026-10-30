@@ -8,7 +8,7 @@
  * skipped), gzipped.
  */
 import { decodeCbor, encodeCbor } from './cbor.js'
-import { FileType, type VfsInterface } from './vfs.js'
+import { FileType, applyBatch, type VfsInterface, type VfsWrite } from './vfs.js'
 import { normalizePath } from './path.js'
 
 export type SnapshotNode =
@@ -51,22 +51,42 @@ function isSecret(path: string): boolean {
  * Write the files of `snapshot` into `fs` under `path` (default: the root),
  * creating folders as needed and replacing files that are there. Resolves
  * to the number of files written.
+ *
+ * The writes go to the store in batches (`applyBatch`: 500 files or about
+ * 8 MiB each), one commit per batch where the store has transactions: a
+ * thousand-file restore into IndexedDB is two commits rather than a
+ * thousand, and into a store without them the same writes in order.
  */
-export async function restoreSnapshot(fs: VfsInterface, snapshot: Uint8Array, options: { path?: string } = {}): Promise<number> {
+export async function restoreSnapshot(fs: VfsInterface, snapshot: Uint8Array, options: { path?: string; batchFiles?: number } = {}): Promise<number> {
     const tree = decodeCbor(await gunzip(snapshot)) as SnapshotNode | null
+    const limit = options.batchFiles ?? 500
+    const byteLimit = 8 * 1024 * 1024
     let written = 0
+    let pending: VfsWrite[] = []
+    let files = 0
+    let bytes = 0
+    const flush = async () => {
+        await applyBatch(fs, pending)
+        pending = []
+        files = 0
+        bytes = 0
+    }
     const restore = async (node: SnapshotNode, path: string): Promise<void> => {
         if (node[0] === 0) {
-            if (path) await fs.mkdir(path, { recursive: true })
+            if (path) pending.push({ op: 'mkdir', path })
             for (const [name, child] of Object.entries(node[2])) {
                 if (child) await restore(child, path ? `${path}/${name}` : name)
             }
         } else if (node[0] === 1 && path) {
-            await fs.writeBytes(path, node[2])
+            pending.push({ op: 'write', path, data: node[2] })
             written++
+            files++
+            bytes += node[2].byteLength
+            if (files >= limit || bytes >= byteLimit) await flush()
         }
     }
     if (tree) await restore(tree, normalizePath(options.path ?? ''))
+    await flush()
     return written
 }
 

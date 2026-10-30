@@ -12,7 +12,7 @@
  * Both ends of a port can serve and call at once (`peer`), which is how the
  * browser workers in `./browser` ask each other for things.
  */
-import type { FileStat, VfsInterface, WatchEvent } from './vfs.js'
+import { applyBatch, type FileStat, type VfsInterface, type VfsWrite, type WatchEvent } from './vfs.js'
 
 /** What the protocol needs of a port. */
 export interface PortLike {
@@ -214,6 +214,8 @@ export function peer(port: PortLike, handlers: Record<string, Handler> = {}): Pe
 
 /** A filesystem served elsewhere. */
 export interface RemoteVfs extends VfsInterface {
+    batch(writes: VfsWrite[]): Promise<void>
+    rmdir(path: string): Promise<void>
     connect(): Promise<MessagePort>
     /** Hang up: calls in flight fail and watches end. */
     close(reason?: string): void
@@ -228,6 +230,14 @@ const CALLS = ['readFile', 'writeFile', 'readBytes', 'writeBytes', 'rename', 'mk
 export function serveVfs(fs: VfsInterface, port: PortLike): Peer {
     const handlers: Record<string, Handler> = {}
     for (const method of CALLS) handlers[method] = (...args: any[]) => (fs[method] as Handler)(...args)
+    // Where the store cannot remove folders, neither can the port.
+    handlers.rmdir = async (path: string) => {
+        if (!fs.rmdir) throw Object.assign(new Error(`ENOTSUP: this store cannot remove folders ('${path}')`), { code: 'ENOTSUP' })
+        await fs.rmdir(path)
+    }
+    // A batch crosses the port as one message and is one commit on the
+    // other side (or its writes in order, where `fs` has no transactions).
+    handlers.batch = (writes: VfsWrite[]) => applyBatch(fs, writes)
     handlers.watch = streaming((signal, path: string) => fs.watch(path, { signal }))
     handlers.connect = () => vfsPort(fs)
     return peer(port, handlers)
@@ -248,6 +258,8 @@ export function remoteVfs(port: PortLike): RemoteVfs {
         exists: (path) => call<boolean>('exists', path),
         stat: (path) => call<FileStat | null>('stat', path),
         unlink: (path) => call<void>('unlink', path),
+        rmdir: (path) => call<void>('rmdir', path),
+        batch: (writes) => call<void>('batch', writes),
         watch: (path, { signal }) => remote.stream<WatchEvent>('watch', [path], signal),
         connect: () => call<MessagePort>('connect'),
         close: (reason) => remote.close(reason),

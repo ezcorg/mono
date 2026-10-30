@@ -81,6 +81,21 @@ export const EditorSettingsSchema = z.object({
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
         })
         .meta({ title: 'Live editing' }),
+    // Offered only where the host keeps its vault in the browser and reads
+    // this before opening it (`settings: { browserStorage: true }`): the
+    // store is chosen before the vault, and so these files, can be read,
+    // so the host writes a change of the choice through to where it reads
+    // it from (storage's `setBackendPreference`), and it takes effect on
+    // the next open. Nothing moves the vault (the recipe in the
+    // description). The editor itself never reads it.
+    storage: z
+        .object({
+            backend: z
+                .enum(['auto', 'opfs', 'indexeddb'])
+                .default('auto')
+                .describe('Where this browser keeps the vault: auto (IndexedDB in Firefox, whose OPFS is slow per file; the OPFS elsewhere), opfs or indexeddb. Takes effect on the next reload, and each store holds a vault of its own: to take this one along, Export vault, Clear vault, switch this, reload, then Import vault (the Commands, ⇧⌘P).'),
+        })
+        .meta({ title: 'Storage' }),
     // Read at each key (keys.ts), so a change applies at once.
     keys: z
         .object({
@@ -130,6 +145,10 @@ export interface SettingsOptions {
      *  switches) goes: the device by default, so a choice made on a laptop
      *  stays the laptop's. */
     chromeScope?: Scope
+    /** The host keeps its vault in the browser's storage and honours
+     *  `storage.backend` when it next opens it: offer that group (left out
+     *  by default, as it means nothing to a host with a disk of its own). */
+    browserStorage?: boolean
 }
 
 /** A dotted path into the settings (`comments.openOnClick`). */
@@ -155,6 +174,7 @@ export type SettingPath =
     | 'live.auto'
     | 'live.showAuthors'
     | 'live.presence'
+    | 'storage.backend'
     | KeyPath
 
 type At<P extends string> = P extends `${infer H}.${infer R}` ? (H extends keyof EditorSettings ? At2<EditorSettings[H], R> : never) : never
@@ -173,6 +193,12 @@ export interface SettingsStorage {
     setHostDefault<P extends SettingPath>(path: P, value: At<P>): void
     /** @internal The hosts' defaults, by path. */
     hostDefaults: Record<string, unknown>
+    /** A quiet word the host puts beside a setting's row in the toolbar's
+     *  settings mode: what is in effect where only the host knows it (the
+     *  store the vault is in, for `storage.backend`). Null takes it away. */
+    setHostNote(path: SettingPath, note: string | null): void
+    /** @internal The hosts' notes, by path. */
+    hostNotes: Record<string, string>
     /** Set a value in a scope's file (`chromeScope` by default). When that
      *  file is open in the editor's code view, the view takes the change in
      *  under its unsaved edits (`refresh`): the file being edited is the
@@ -274,6 +300,11 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
             },
             setHostDefault(path, value) {
                 this.hostDefaults[path] = value
+            },
+            hostNotes: {},
+            setHostNote(path, note) {
+                if (note === null) delete this.hostNotes[path]
+                else this.hostNotes[path] = note
             },
             chosen(path) {
                 if (path in this.pressed) return this.pressed[path].value as never
@@ -412,7 +443,12 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
         // previews` only when the host fetches them.
         const hasPreviews = this.editor.extensionManager.extensions.some((e) => e.name === 'linkPreviews')
         const hasLive = this.editor.extensionManager.extensions.some((e) => e.name === 'liveSession')
-        storage.schema = schemaWithout([...(commentsEnabled() ? [] : ['comments']), ...(hasPreviews ? [] : ['linkPreviews']), ...(hasLive ? [] : ['live'])])
+        storage.schema = schemaWithout([
+            ...(commentsEnabled() ? [] : ['comments']),
+            ...(hasPreviews ? [] : ['linkPreviews']),
+            ...(hasLive ? [] : ['live']),
+            ...(options.browserStorage ? [] : ['storage']),
+        ])
         const fs = options.fs ?? (persistenceOf(this.editor)?.options.fs as ConfigFiles | undefined)
         const notify = () => (storage as SettingsStorage & { notify(): void }).notify()
         storage.ready = (async () => {
@@ -487,7 +523,7 @@ export function settingsEntries(settings: SettingsStorage, scope: Scope, filter:
         const name = [...field.group, field.label].join(' › ')
         if (q && !`${name} ${field.description ?? ''}`.toLowerCase().includes(q)) continue
         if (field.kind === 'boolean') entries.push({ id: `${name}: ${value ? 'on' : 'off'}`, settingKey: field.path, type: 'settings-toggle', icon: value ? '\u2713' : '\u2717', currentValue: String(value) })
-        else if (field.kind === 'enum') entries.push({ id: `${name}: ${field.options?.find((o) => o.value === value)?.label ?? String(value)}`, settingKey: field.path, type: 'settings-cycle', icon: '\u21BB', currentValue: String(value) })
+        else if (field.kind === 'enum') entries.push({ id: `${name}: ${field.options?.find((o) => o.value === value)?.label ?? String(value)}`, settingKey: field.path, type: 'settings-cycle', icon: '\u21BB', currentValue: String(value), ...(settings.hostNotes?.[field.path] ? { detail: settings.hostNotes[field.path] } : {}) })
         else entries.push({ id: `${name}: ${value === '' ? (field.path.startsWith('keys.') ? 'none' : 'default') : String(value)}`, settingKey: field.path, type: 'settings-input', icon: field.kind === 'number' ? '#' : 'Aa', currentValue: String(value ?? '') })
     }
     const file = settings.file(scope)

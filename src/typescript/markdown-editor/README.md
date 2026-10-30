@@ -8,7 +8,7 @@ It owns the syntax and editing of one document. Everything that spans
 documents (what a link points at, backlinks, search, moving files) comes from
 the host as an interface, most often a `Vault` from
 [`@joinezco/vault`](../vault) over a [`@joinezco/storage`](../storage)
-filesystem, so the same editor runs over OPFS in a
+filesystem, so the same editor runs over IndexedDB or the OPFS in a
 browser, the host disk in eznote, or a granted directory through the icanhaz
 daemon.
 
@@ -627,6 +627,21 @@ switches write the same files. A file edited by hand, or by a sync from
 another device, reaches the editor as it changes. `settings: false`
 leaves every choice the editor's own, and the panel's choices in this
 browser as before.
+
+## The whole vault: export, import, clear
+
+`toolbar: { vault: {} }` adds three commands to the Commands mode, after
+*Import file(s)* and *Import folder*: *Export vault* (every file, the
+version log, comments and settings, as one zip the browser downloads;
+`vault.save` takes the bytes instead), *Import vault* (a zip chosen,
+written into the vault, which must hold nothing but settings: there is no
+merge) and *Clear vault* (asks first, in the list, with what is about to
+be lost counted by kind). Off unless given: a host whose files are a
+folder on a disk may not want a command that empties it. The archive is
+storage's (`exportVault`); together they are how a vault moves from one
+browser store to the other (`storage.backend`: export, clear, switch,
+reload, import; [docs/settings.md](docs/settings.md)). In the demo, a
+cleared vault is left unseeded until an import.
 
 ## Type and theme
 

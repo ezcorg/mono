@@ -726,3 +726,45 @@ Incidental findings, deferred (see AGENTS.md).
   it, and `accept2-hostile-settings` run right after timed out clicking
   its own fence. Scenarios on the Firefox host depend on order (m8's
   per-worker profile or fast seed should reset the note).
+
+- (idb.) An enum setting's choices are labelled by `humanize` in config's
+  `schema.ts`: `storage.backend` reads `Opfs` and `Indexeddb` in the
+  toolbar's settings mode. Nothing lets a schema give an option a label
+  of its own (`OPFS`, `IndexedDB`).
+- (idb.) codeblock's own *Clear filesystem* (`panels/toolbar.ts`) deletes
+  folders with `fs.unlink`, which every store refuses: the folders stay.
+  `rmdir` (now optional on the contract) or storage's `clearVault` would
+  do it.
+- (idb.) The demo's share stores (`share-<device>-…` vaults, `storesBy`)
+  are separate browser vaults: switching `storage.backend` leaves a kept
+  share's store in the old store, and the reload looks for it in the new
+  one. The switch recipe covers the `codeblock` vault only.
+- (idb.) IndexedDB has no change notification across contexts: a second
+  store instance of a vault in another context (a page without
+  SharedWorker, a test opening `idbVfs` on its thread) does not hear the
+  store worker's writes. A BroadcastChannel per vault could carry them.
+- (idb.) The vault's Node suite cannot run in a browser (`vault.test.ts`
+  and `search.test.ts` read their fixture with `node:fs`), so the vault
+  over each browser store is held by `vault.browser.test.ts`, a smaller
+  set. Splitting the fixture cases out would let the whole file run in
+  both.
+- (idb.) `pnpm add -D` in the vault (for its browser project) moved
+  `tinyrainbow` 3.1.1 → 3.2.0 in the lockfile for vitest's browser
+  packages.
+- (idb, critique.) In IndexedDB a `stat`, and a write over a file (to
+  keep its ctime), read the file's whole record, bytes included: 33-90 ms
+  for a 20 MB attachment. A record of its own for a file's metadata would
+  avoid it (the TODO in `idb.ts`).
+- (idb, critique.) The demo's share stores (`storesBy(browserVfs, …)`)
+  follow storage's preference, not `?storage=`: a page forced to one store
+  keeps its shares in the other.
+- (idb, critique.) An import into the OPFS cut short (the tab closed
+  mid-way) leaves part of the archive, which the next import refuses as
+  not empty; Clear vault first. IndexedDB lands a batch whole.
+- (idb, critique.) eznote cannot use the vault commands yet: its
+  `tauri-vfs.ts` has no `batch` (fine: `applyBatch` falls back) and no
+  `rmdir` (Clear leaves the folders), and nothing there turns them on.
+- (idb, acceptance.) Once, after an import, `sharing.md` held a stray
+  line; not seen again. Most likely the pass's own keystrokes landing in
+  a note opened late (the search's Enter racing the note's load), not the
+  import (the archives compared equal).

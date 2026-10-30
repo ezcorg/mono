@@ -20,12 +20,14 @@ type NerdIcon = { value: string; hexCode: number; color?: string };
 
 export interface CommandResult {
     id: string;
-    type: 'create-file' | 'save-as' | 'rename-file' | 'delete-file' | 'import-local-files' | 'import-local-folder' | 'open-file' | 'settings' | 'file-action' | 'clear-filesystem' | 'host-command';
+    type: 'create-file' | 'save-as' | 'rename-file' | 'delete-file' | 'import-local-files' | 'import-local-folder' | 'open-file' | 'settings' | 'file-action' | 'clear-filesystem' | 'host-command' | 'vault-command';
     icon: string;
     iconColor?: string;
     query: string;
     requiresInput?: boolean;
     action?: () => void;
+    /** A vault command's (`ToolbarHost.vaultCommands`). */
+    vault?: VaultCommand;
     /** A host command's `lead` (`HostCommand.lead`). */
     lead?: boolean;
     /** A host command that answers the query as a whole
@@ -51,6 +53,9 @@ export interface SettingsEntry {
     type: 'settings-toggle' | 'settings-cycle' | 'settings-input' | 'settings-action';
     icon: string;
     currentValue: string;
+    /** A quiet word at the row's end, beside its label (not in it): what
+     *  is in effect where the value alone does not say (the store in use). */
+    detail?: string;
 }
 
 export interface BrowseEntry {
@@ -66,6 +71,22 @@ export type FileResult = SearchHit & { id: string };
 
 /** A command the host offers in the toolbar (the editor's, when the toolbar
  *  is its command palette). */
+/**
+ * A command on the whole vault the host offers (Export vault, Import vault,
+ * Clear vault), listed in the Commands mode after the import commands.
+ */
+export interface VaultCommand {
+    id: string;
+    icon?: string;
+    /** Asked before `run`: what a confirmation should say (shown in the
+     *  list, with Enter to go on and Escape to stop), or null to run at
+     *  once. For a command that loses something, it says what. */
+    confirm?(): Promise<string | null>;
+    /** Do it; what it did (or what stopped it) goes in the status line.
+     *  `say` puts a line there meanwhile (a long import's progress). */
+    run(say: (text: string) => void): Promise<string | void>;
+}
+
 export interface HostCommand {
     id: string;
     icon?: string;
@@ -239,6 +260,10 @@ export interface ToolbarHost {
      *  origin's other vaults are not the editor's). */
     onClearFilesystem?(): Promise<void>;
 
+    /** Commands on the whole vault (export, import, clear), offered in the
+     *  Commands mode beside the import commands. */
+    vaultCommands?(): VaultCommand[];
+
     // Navigation history (optional)
     goBack?(): boolean;
     goForward?(): boolean;
@@ -335,6 +360,10 @@ const PARENT_DIR_ICON = '\uf112';
  *  "chevron-right-box-outline" (nf-md, U+F09DB), the `>` that enters the
  *  mode in a box. Not the terminal's (U+F120), which a terminal tab shows. */
 export const COMMAND_ICON = String.fromCodePoint(0xf09db);
+
+/** How long a search may take before the list says "Searching…": past what
+ *  reads as at once, so a quick search never flashes it. */
+const SEARCHING_AFTER_MS = 300;
 
 /** FontAwesome "trash" (U+F1F8): the delete command. */
 const TRASH_ICON = String.fromCharCode(0xf1f8);
@@ -593,6 +622,14 @@ const toolbarStyleModule = new StyleModule({
             flex: 1,
             padding: '0 2px 0 6px',
             minWidth: '0',
+        },
+        // A settings row's word on what is in effect, at its end.
+        '& > .cm-search-result-aside': {
+            padding: '0 8px 0 4px',
+            opacity: '0.7',
+            fontSize: '0.85em',
+            whiteSpace: 'nowrap',
+            alignSelf: 'center',
         },
         // A content hit: the line it matched, under its path.
         '& .cm-search-result-snippet': {
@@ -1319,6 +1356,12 @@ export class ToolbarCore {
         }
         if (isCommandResult(result) && result.prompting) li.classList.add("cm-command-prompt");
         li.appendChild(resultLabel);
+        if (isSettingsEntry(result) && result.detail) {
+            const aside = document.createElement("div");
+            aside.className = "cm-search-result-aside";
+            aside.textContent = result.detail;
+            li.appendChild(aside);
+        }
 
         if (i === this.selectedIndex) li.classList.add("selected");
         li.addEventListener("mousedown", (ev) => ev.preventDefault());
@@ -1497,6 +1540,8 @@ export class ToolbarCore {
             this.triggerFileImport(false);
         } else if (command.type === 'import-local-folder') {
             this.triggerFileImport(true);
+        } else if (command.type === 'vault-command' && command.vault) {
+            void this.runVaultCommand(command.vault);
         } else if ((command.type === 'file-action' || command.type === 'host-command') && command.action) {
             if (this.commandMode.active) this.exitCommandMode();
             this.setResults([]);
@@ -1762,13 +1807,20 @@ export class ToolbarCore {
     /** One line in place of the list, saying what a command is doing or
      *  did ("Joining…", "Not opened: …"): not a row, so Enter and the
      *  arrows pass it by; Escape, a click outside or typing put it away. */
-    showStatus(text: string) {
-        this.dropSearch();
-        this.setResults([]);
+    showStatus(text: string, options: { below?: boolean } = {}) {
         const line = document.createElement("li");
         line.className = "cm-search-status";
         line.setAttribute("role", "status");
         line.textContent = text;
+        // Under the list, which stays as it is (the settings mode's rows,
+        // which a second press goes on cycling).
+        if (options.below && this.results.length) {
+            this.resultsList.querySelector(":scope > .cm-search-status")?.remove();
+            this.resultsList.appendChild(line);
+            return;
+        }
+        this.dropSearch();
+        this.setResults([]);
         this.resultsList.replaceChildren(line);
         document.addEventListener("click", this.handleClickOutsideBound);
     }
@@ -1797,6 +1849,7 @@ export class ToolbarCore {
             ...(this.host.mayNameFiles?.() === false ? [] : [{ id: 'Create new file', type: 'create-file' as const, icon: DEFAULT_FILE_ICON, query: '', requiresInput: true }]),
             { id: 'Import file(s)', type: 'import-local-files', icon: '\uf15b', query: '' },
             { id: 'Import folder', type: 'import-local-folder', icon: FOLDER_ICON, query: '' },
+            ...(this.host.vaultCommands?.() ?? []).map((vault): CommandResult => ({ id: vault.id, type: 'vault-command', icon: vault.icon ?? COMMAND_ICON, query: '', vault })),
         ];
         if (this.host.buildSettingsEntries) own.push({ id: 'Settings', type: 'settings', icon: COG_ICON, query: '' });
         return [...hosted, ...own.filter((command) => !q || command.id.toLowerCase().includes(q))];
@@ -1901,28 +1954,66 @@ export class ToolbarCore {
     // Clear filesystem confirmation
     // -----------------------------------------------------------------------
     private clearFilesystemPending = false;
+    /** What Enter does while a confirmation stands (the host's clear by
+     *  default; a vault command's own). */
+    private pendingConfirm: (() => Promise<void>) | null = null;
 
-    private enterClearFilesystemConfirm() {
+    /** Ask before acting: the field says `question` (Enter to confirm, Esc
+     *  to cancel), and `detail`, when given, stands in the list under it
+     *  (what is about to be lost, at a length a placeholder would cut). */
+    private enterClearFilesystemConfirm(question = 'Delete every file here? (Enter to confirm, Esc to cancel)', detail?: string, action?: () => Promise<void>) {
         this.clearFilesystemPending = true;
+        this.pendingConfirm = action ?? null;
         this.setGlyph('\u2717');
         this.input.value = '';
-        this.input.placeholder = 'Delete every file here? (Enter to confirm, Esc to cancel)';
+        this.input.placeholder = question;
         this.input.focus();
         this.setResults([]);
+        if (detail) this.showStatus(detail);
     }
 
     private exitClearFilesystemConfirm() {
         this.clearFilesystemPending = false;
+        this.pendingConfirm = null;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
+        this.clearStatus();
     }
 
     private async confirmClearFilesystem() {
         if (!this.clearFilesystemPending) return;
+        const action = this.pendingConfirm;
         this.exitClearFilesystemConfirm();
         this.setResults([]);
         this.resetInputToCurrentFile();
-        await this.host.onClearFilesystem?.();
+        if (action) await action();
+        else await this.host.onClearFilesystem?.();
+    }
+
+    /** A vault command: confirmed first when it asks to be, then run, what
+     *  it did (or what stopped it) put in the status line. */
+    private async runVaultCommand(command: VaultCommand) {
+        if (this.commandMode.active) this.exitCommandMode();
+        this.setResults([]);
+        const run = async () => {
+            try {
+                const said = await command.run((text) => this.showStatus(text));
+                // The field names the file open now (an import may have
+                // opened one where none was).
+                if (!this.isAnyModeActive()) this.resetInputToCurrentFile();
+                if (said) this.showStatus(said);
+            } catch (error) {
+                this.showStatus(`${command.id}: ${String((error as Error)?.message ?? error)}`);
+            }
+        };
+        const detail = await command.confirm?.();
+        if (detail) {
+            // Short, as the field is narrow; the detail says the rest.
+            this.enterClearFilesystemConfirm(`${command.id}? (Enter/Esc)`, detail, run);
+            return;
+        }
+        this.resetInputToCurrentFile();
+        await run();
     }
 
     // -----------------------------------------------------------------------
@@ -2126,8 +2217,25 @@ export class ToolbarCore {
     /** Files matching `query`, from the host's search. */
     private async searchFiles(query: string, limit: number): Promise<FileResult[]> {
         if (!this.host.search || !query.trim() || this.host.fileless) return [];
-        const hits = await this.host.search.search(query, { limit }).catch(() => []);
-        return hits.map((hit) => ({ ...hit, id: hit.path }));
+        // A search that keeps the person waiting (a vault whose index is
+        // still being read: Firefox's OPFS, many seconds) says so, in place
+        // of an empty list, until its rows come.
+        const token = this.searchToken;
+        const waiting = setTimeout(() => {
+            if (token !== this.searchToken || document.activeElement !== this.input || !this.inputTouched) return;
+            const line = document.createElement("li");
+            line.className = "cm-search-status";
+            line.setAttribute("role", "status");
+            line.textContent = "Searching…";
+            this.setResults([]);
+            this.resultsList.replaceChildren(line);
+        }, SEARCHING_AFTER_MS);
+        try {
+            const hits = await this.host.search.search(query, { limit }).catch(() => []);
+            return hits.map((hit) => ({ ...hit, id: hit.path }));
+        } finally {
+            clearTimeout(waiting);
+        }
     }
 
     private async onInputClick() {

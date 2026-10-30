@@ -11,7 +11,7 @@
  * notification for OPFS, so a store should have one owner (`browserVfs`
  * arranges that for a whole origin) and others should reach it through it.
  */
-import { FileType, type FileStat, type VfsInterface, type WatchEvent } from '../vfs.js'
+import { FileType, applyInOrder, type FileStat, type VfsInterface, type WatchEvent } from '../vfs.js'
 import { normalizePath } from '../path.js'
 import { Locks } from '../lock.js'
 
@@ -170,7 +170,7 @@ export function opfsVfs(root: FileSystemDirectoryHandle): VfsInterface {
         }
     }
 
-    return {
+    const vfs: VfsInterface = {
         async readFile(path) {
             return decoder.decode(await read(path))
         },
@@ -262,6 +262,25 @@ export function opfsVfs(root: FileSystemDirectoryHandle): VfsInterface {
             emit('rename', clean)
         },
 
+        async rmdir(path) {
+            const { parent, name, clean } = split(path)
+            if (!clean) throw Object.assign(new Error(`EBUSY: the vault root`), { code: 'EBUSY' })
+            const handle = await entry(clean)
+            if (!handle) throw enoent(path)
+            if (handle.kind !== 'directory') throw Object.assign(new Error(`ENOTDIR: '${path}'`), { code: 'ENOTDIR' })
+            for await (const _ of (handle as any).keys() as AsyncIterable<string>) {
+                throw Object.assign(new Error(`ENOTEMPTY: '${path}'`), { code: 'ENOTEMPTY' })
+            }
+            await (await dir(parent)).removeEntry(name)
+            forget(clean)
+            emit('rename', clean)
+        },
+
+        // The OPFS has no transaction over several files: a batch is its
+        // writes in order, each file its own commit (the cost Firefox pays
+        // per file, which the IndexedDB backend exists to avoid).
+        batch: (writes) => applyInOrder(vfs, writes),
+
         async *watch(path, { signal }) {
             const scope = normalizePath(path)
             const queue: WatchEvent[] = []
@@ -291,6 +310,7 @@ export function opfsVfs(root: FileSystemDirectoryHandle): VfsInterface {
             }
         },
     }
+    return vfs
 }
 
 // ── Errors, in the shape the other stores throw ──────────────────────────────

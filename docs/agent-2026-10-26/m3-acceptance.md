@@ -1195,3 +1195,108 @@ Enter-in-suggestion bug is gone, refused names are told to the host);
 the maintainer's exact steps pass. Item 2 **failing in Firefox only, one
 key path** (End, ↓ past a wrapped suggestion); clean in Chromium and by
 eye in both.
+
+## idb (2026-10-30)
+
+Acceptance pass on `wip/idb` at 3cd37936, dev server on 5186
+(`wt-idb-accept-dev`). Firefox on **disk** profiles under `/work`
+(`/work/ff-profile-accept-idb-<case>`, a fresh one per case); Chromium in
+fresh contexts. Everything driven through the title bar with real keys
+and clicks (`>` for the Commands mode, *Settings* for the settings mode,
+the file chooser for *Import vault*, the browser's download for *Export
+vault*); `window.editor` and `indexedDB.databases()` /
+`navigator.storage.getDirectory()` only read. Scripts:
+`src/typescript/markdown-editor/tmp/acc/*.mjs` (recipe, neighbours,
+wsshare, search probes); scenario
+`scenarios/accept-idb.scenario.mjs` (`idb-switch-recipe`, not committed).
+Full-size shots: `tmp/shots/accept-idb-*.png`.
+
+### Timings
+
+| | first open | first title-bar search (`sharing`, 40 ms a key) | other |
+|---|---|---|---|
+| Chromium, no flags (OPFS) | 1.7–1.8 s (4 runs) | row 100 ms after the last key; note open 50–110 ms | export 2.6 MB 1.1–1.3 s; import 325 files 2.8–3.0 s |
+| Firefox disk, no flags (IndexedDB), fresh profile | 1.7 s, 2.5 s, 1.7 s (f1, f3, f2) | row 2 ms after the last key (330 ms from the first); note open 53–112 ms | export 1.0–1.2 s; import of the folder-less zip 0.5 s |
+| Firefox disk, same profile reopened (IndexedDB) | 1.1 s | row within 1 s of typing | |
+| Firefox disk, `?storage=opfs`, fresh profile | 77 s; 134 s (another browser busy) | reopened (1.3 s open): **16.5 s** typed once and left alone; retyping or Escape every 2–10 s: no row in 5 min | |
+| Firefox disk, after the recipe (now OPFS) | reload into the empty store 2.9 s | after the import, each note by the search 6–117 s (test.md 117 s) | import 325 files 36.5 s, 45.9 s, a blank page meanwhile |
+| Firefox disk, flip to OPFS without the recipe | reload 113.5 s (the demo seeded into the OPFS) | | |
+
+### The table
+
+| case | steps | Chromium | Firefox disk | shots | verdict |
+|---|---|---|---|---|---|
+| default store | open with no flags; settings mode, `storage`; read IndexedDB/OPFS from the page | OPFS (`opfs: [codeblock]`, no database); *Storage › Backend: Auto* | IndexedDB (`ezco-storage:codeblock`, OPFS empty); *Auto* | recipe-01-open-*, recipe-04-settings-before-firefox | passes (the row says *Auto*, never which store; see 3) |
+| first open, first search | timed as above | 1.8 s / 0.1 s | 1.7 s / 2 ms (IndexedDB) | recipe-02-search-* | passes |
+| my note | title bar: name, *Create new file*; typed heading, two lines, a typo fixed with Backspace, a list, an edit; double-click a word, selection menu, *Comment*, typed, *Comment* | ok | ok | recipe-05-my-note-* | passes |
+| Export vault | `>Export vault`, Enter | `ezco-demo-vault-2026-10-30.zip`, 2.6 MB, said in the title bar | same | recipe-06-exported-chromium | passes |
+| Clear vault | `>Clear vault`, Enter: the confirmation; Enter | "Deletes all 325 files of this vault: 316 notes and other files, 3 of them comments, 2 version-log files (every note's history), 7 other hidden files, 40 folders. Nothing brings them back; Export vault first to keep a copy. Enter clears it, Escape keeps it." then "Cleared the vault: 325 files deleted" | same | recipe-07-clear-confirm-*, recipe-08-cleared-firefox | passes |
+| switch the setting | settings mode, `storage`, ↓, Enter on *Backend* until it reads the other store | Auto → Opfs (nothing said: Auto is the OPFS here) → Indexeddb: "The next reload opens IndexedDB, which holds a vault of its own: to take this one along, use Export vault and Clear vault now, then reload and use Import vault." | Auto → Opfs: the same sentence for the OPFS | flip-00-switch-said-firefox, flip-00b-switch-said-2-chromium | passes (choices read `Opfs`, `Indexeddb`: known) |
+| reload | reload | empty vault in IndexedDB, 2.9 s; field still says `test.md` (no such file) | empty vault in the OPFS, 2.9 s | recipe-10-reloaded-chromium | passes |
+| which store after the reload | settings mode, `storage` | **Backend: Auto** while on IndexedDB | **Backend: Auto** while on the OPFS | recipe-11-settings-after-* | **fails** (1) |
+| Import vault | `>Import vault`, Enter, the archive in the chooser | "Imported 325 files from export1-….zip" in 2.8 s | 36–46 s of a blank note and an empty dropdown, then the files; the message gone by then | recipe-12-importing-* | passes; Firefox shows no progress (4) |
+| identical after | `getText()` and Markdown of my note, test.md, sharing.md, README.md, docs/remaining.md before and after; my comment shown; Export again and every entry compared (sha256) | all equal; comment shown; archives equal but for `.settings/` (the switch's own file, `backend: indexeddb`) and `.vault/state/theo/link-previews.json` (a fetch time) | f3 and the scenario: all equal, comment shown; the same two differences. (f1: the comment was not drawn on one reopen, read within 1 s; not seen again) | recipe-14-my-note-after-chromium, recipe-16-reloaded-again-firefox | passes |
+| a reload after | reload once more | IndexedDB, *Backend: Indexeddb*, my note and comment | OPFS, *Backend: Opfs*, my note and comment | recipe-16-reloaded-again-firefox | passes |
+| flip without the recipe | a note of mine; switch; reload; settings; set *Auto*; reload; set the first store by name; reload; *Auto*; reload | reload opens a fresh IndexedDB vault seeded with the demo, title bar: "Your vault in the OPFS has 319 files; this is IndexedDB's. To open that one, set storage.backend to opfs and reload; …". Settings there read **Auto**; choosing Auto changes nothing and the reload stays in IndexedDB. *Opfs* by name: back, my note there; the OPFS vault's settings then read **Indexeddb** | the same both ways (OPFS seeded in 113.5 s) | flip-03-reloaded-*, flip-04-settings-*, flip-05-back-reloaded-firefox, flip-07-first-store-again-chromium | message passes; the settings row **fails** (1) |
+| Import into a non-empty vault | `>Import vault` on the demo, the archive | the chooser opens; after the pick: "Not imported: This vault is not empty: it holds 318 files (.test.1.js, .test.1.py, .vault/snapshot, …). Clear it first, or import into an empty vault." | same | nonempty-02-refused-* | passes (5, 6) |
+| zip from Python, no folder entries | `zipfile` of the 325 files of an export, no directory entries; Clear, Import, open notes, Export, compare | "Imported 325 files from nofolders.zip" 0.7 s; export equal to the original | same, 0.5 s, equal | pyzip-01-imported-* | passes |
+| `?storage=` once | `?storage=indexeddb` in Chromium, then no flag | IndexedDB vault (demo), settings *Auto*; next load without the flag: OPFS, with "Your vault in IndexedDB has 318 files; this is the OPFS's …" | `?storage=opfs`: 77 s first open, search as in the timings | force-02-settings-indexeddb-chromium, force-03-no-flag-after-indexeddb-chromium, search-missing-fo-firefox | passes (search: 2) |
+| no flags in Chromium | open | OPFS, as before | — | recipe-01-open-chromium | passes |
+| `?ws` share on each store | host `?ws` (+ `&storage=`), *Share this note…*, edit; the peer `?join&ws` pastes the link in the title bar; each types | OPFS and IndexedDB: both see each other's words | IndexedDB and OPFS: the same | ws-03-both-typed-* | passes |
+| `?peer` on each store | `?peer` (+ `&storage=`), share, paste the link in the pane's title bar, type | OPFS, IndexedDB: synced | IndexedDB, OPFS: synced | peer-01-typed-* | passes |
+| scenario `idb-switch-recipe` | the recipe in a fresh context, every step asserted | 1 assertion fails: after the reload *Backend: Auto* | the same one | (tmp/scenarios) | fails on (1) only |
+
+### Failures and oddities, ranked
+
+1. **The settings mode shows the vault's setting, not the store in use.**
+   Steps (either browser): open the demo; settings mode, `storage`, ↓,
+   Enter until *Backend* reads the other store (Chromium *Indexeddb*,
+   Firefox *Opfs*); Escape; reload. The title bar says the other store
+   holds 319 files; settings mode, `storage`: **Backend: Auto**, while the
+   page is on the store just chosen. Choosing *Auto* there (the obvious
+   way back) is no change, says nothing, and the next reload stays in the
+   chosen store; only naming the first store (*Opfs* in Chromium) goes
+   back, and that vault's settings then read the other store's name
+   (*Indexeddb* while on the OPFS). In the recipe the same *Auto* shows
+   between the reload and the import (the import puts it right). The
+   maintainer's "note which store it opened" cannot be done from the
+   settings mode. Shots: recipe-11-settings-after-*, flip-04-settings-*,
+   flip-07-first-store-again-chromium.
+2. **Firefox on the OPFS: the title-bar search shows nothing until its
+   index is read, and starting again restarts that.** Steps: Firefox,
+   disk profile, `?storage=opfs` (or after the recipe); once open, click
+   the title bar, Ctrl+A, type `sharing`: no dropdown at all (no row, no
+   "Create new file", no "searching"); Enter does nothing. Left alone,
+   the rows come after 16.5 s; retyped or Escaped every 2–10 s, none in
+   5 minutes. After the recipe's import, the notes took 6–117 s each to
+   be found. Not the default store (IndexedDB answers in 2 ms), but a
+   person who chose the OPFS sees a dead field. Shots:
+   search-missing-fo-firefox, search-once-fo-firefox (and
+   typeprobe-01-typed-f2-firefox for IndexedDB).
+3. Nothing says which store is open (the row reads *Auto*; the open
+   message names the other store only when it has files).
+4. Firefox, Import vault into the OPFS: 36–46 s of an empty note and an
+   empty dropdown, no progress, the "Imported …" line gone by the time it
+   ends; the field meanwhile names `test.md`, which the empty vault does
+   not hold (also after Clear and the reload, both browsers; console
+   `ENOENT test.md`). Shot: recipe-12-importing-firefox.
+5. Import into a non-empty vault opens the file chooser first and
+   refuses after the pick; the refusal's examples are hidden files
+   (`.test.1.js, .test.1.py, .vault/snapshot`), not notes. Shot:
+   nonempty-02-refused-*.
+6. After a switch the message replaces the settings list; a second Enter
+   (meant for the row) does nothing and the sentence stays (Firefox:
+   still "opens the OPFS"). Shot: flip-00b-switch-said-2-chromium.
+7. Seen once, not reproduced: in the first Firefox recipe run's checks
+   after the import (OPFS, the search answering after up to 117 s, my
+   script retyping names), `sharing.md` gained a line
+   `# [README.md](http://README.md)` (in the second export, not the
+   first): keys meant for the title bar reached a note that opened late.
+   Steps to try: on the OPFS, type a name, Enter when the row comes, and
+   type the next name while the note is still opening.
+
+Verdict: the IndexedDB backend, the Firefox default, the recipe and the
+identity after it pass in both browsers (Firefox on disk: first open
+1.7 s, first search 2 ms); the settings mode's *Backend* row misreports
+the store after any switch (1), and the OPFS path in Firefox leaves the
+title-bar search dead for 16 s or more (2).

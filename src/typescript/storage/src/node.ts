@@ -6,7 +6,7 @@
  */
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import { join, relative, sep } from 'node:path'
-import { FileType, type FileStat, type VfsInterface, type WatchEvent } from './vfs.js'
+import { FileType, applyInOrder, type FileStat, type VfsInterface, type WatchEvent } from './vfs.js'
 import { normalizePath } from './path.js'
 
 export function nodeVfs(root: string): VfsInterface {
@@ -14,7 +14,7 @@ export function nodeVfs(root: string): VfsInterface {
     const kind = (d: { isDirectory(): boolean; isSymbolicLink(): boolean }): FileType =>
         d.isDirectory() ? FileType.Directory : d.isSymbolicLink() ? FileType.SymbolicLink : FileType.File
 
-    return {
+    const vfs: VfsInterface = {
         readFile: (path) => fs.readFile(abs(path), 'utf8'),
         writeFile: (path, data) => fs.writeFile(abs(path), data),
         async readBytes(path) {
@@ -46,6 +46,13 @@ export function nodeVfs(root: string): VfsInterface {
             }
         },
         unlink: (path) => fs.unlink(abs(path)),
+        async rmdir(path) {
+            if (!normalizePath(path)) throw Object.assign(new Error('EBUSY: the vault root'), { code: 'EBUSY' })
+            await fs.rmdir(abs(path))
+        },
+        // A disk has no transaction over several files: a batch is its
+        // writes in order.
+        batch: (writes) => applyInOrder(vfs, writes),
         async *watch(path, { signal }) {
             const base = abs(path)
             const queue: WatchEvent[] = []
@@ -75,4 +82,5 @@ export function nodeVfs(root: string): VfsInterface {
             }
         },
     }
+    return vfs
 }

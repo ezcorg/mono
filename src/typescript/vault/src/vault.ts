@@ -24,6 +24,7 @@
 import {
     FileType,
     Locks,
+    applyBatch,
     VersionLog,
     dirname,
     isHidden,
@@ -33,6 +34,7 @@ import {
     type FileSearch,
     type VersionLogOptions,
     type VfsInterface,
+    type VfsWrite,
 } from '@joinezco/storage'
 import { SearchIndex } from './search.js'
 import { LinkGraph, linkName, syntaxOf } from './links/graph.js'
@@ -143,10 +145,10 @@ export class Vault {
             async create(path, content = '', options = {}) {
                 const clean = normalizePath(path)
                 if (!options.overwrite && (await fs.exists(clean))) throw new Error(`${clean} already exists`)
+                // The folder and the file in one commit (a new comment's
+                // document and its folder, say).
                 const parent = dirname(clean)
-                if (parent && !(await fs.exists(parent))) await fs.mkdir(parent, { recursive: true })
-                if (typeof content === 'string') await fs.writeFile(clean, content)
-                else await fs.writeBytes(clean, content)
+                await applyBatch(fs, [...(parent ? [{ op: 'mkdir', path: parent } as const] : []), { op: 'write', path: clean, data: content }])
             },
             mkdir: (path) => fs.mkdir(normalizePath(path), { recursive: true }),
             rename: async (oldPath, newPath) => (await ready(), this.rename(oldPath, newPath)),
@@ -389,10 +391,25 @@ export class Vault {
                 vault.removeFile(path)
                 vault.changed()
             },
+            ...(store.rmdir ? { rmdir: (path: string) => store.rmdir!(path) } : {}),
             async rename(oldPath, newPath) {
                 await store.rename(oldPath, newPath)
                 await vault.reindexUnder(oldPath)
                 await vault.reindexUnder(newPath)
+            },
+            // One commit in the store (`applyBatch`), then the index takes
+            // each write as it would have taken it alone.
+            async batch(writes: VfsWrite[]) {
+                await applyBatch(store, writes)
+                let touched = false
+                for (const write of writes) {
+                    if (write.op === 'mkdir' || write.op === 'rmdir' || !indexed(write.path)) continue
+                    touched = true
+                    if (write.op === 'unlink') vault.removeFile(write.path)
+                    else if (isNote(write.path)) vault.setNote(write.path, typeof write.data === 'string' ? write.data : new TextDecoder().decode(write.data))
+                    else vault.addFile(write.path)
+                }
+                if (touched) vault.changed()
             },
         }
     }

@@ -39,6 +39,25 @@ export interface WatchEvent {
     filename: string
 }
 
+/**
+ * One write of a batch (`VfsInterface.batch`): plain data, so a batch
+ * crosses a message port whole and is applied where the files are.
+ *
+ * - `write`: the file's contents replaced (text or bytes), as `writeFile`
+ *   or `writeBytes`; its folder must exist (or be made earlier in the batch).
+ * - `mkdir`: a folder and any above it, as `mkdir(path, { recursive: true })`
+ *   (nothing for one already there).
+ * - `unlink`: a file removed, as `unlink`.
+ * - `rmdir`: an empty folder removed, as `rmdir` (nothing, on a store
+ *   that cannot remove folders).
+ */
+export type VfsWrite =
+    | { op: 'write'; path: string; data: string | Uint8Array }
+    | { op: 'mkdir'; path: string }
+    | { op: 'unlink'; path: string }
+    | { op: 'rmdir'; path: string }
+// TODO: `rename` in a batch (a version log's move); nothing needs it yet.
+
 // TODO: consider changing interface to allow writes at specific offsets within files
 export interface VfsInterface {
     /**
@@ -101,11 +120,63 @@ export interface VfsInterface {
     unlink: (path: string) => Promise<void>
 
     /**
+     * Optional: removes an empty folder (an error for a file, a folder with
+     * anything in it, or the root). Clearing a vault takes its folders with
+     * it where the store has this; elsewhere they stay, empty.
+     */
+    rmdir?: (path: string) => Promise<void>
+
+    /**
+     * Optional: apply `writes` in order as one commit. A backend with
+     * transactions (IndexedDB) applies all of them or none, in one
+     * transaction, so a thousand small files cost one commit rather than a
+     * thousand; one without (memory, Node, OPFS) groups nothing and applies
+     * them one after another, stopping at the first that fails (those before
+     * it stay). Watchers hear of each write, after the commit where there is one.
+     *
+     * Call it through `applyBatch(fs, writes)`, which falls back to the
+     * single calls for a filesystem that has no `batch`.
+     */
+    batch?: (writes: VfsWrite[]) => Promise<void>
+
+    /**
      * Optional: another port reaching this same filesystem, for a worker to
      * use directly rather than through this thread. A filesystem served from
      * a worker has it (`remoteVfs`); `vfsPort` gives a port for any.
      */
     connect?: () => Promise<MessagePort>
+}
+
+/**
+ * Apply `writes` to `fs` as one commit where it can (`fs.batch`), else one
+ * after another through its single calls. The way every caller that writes
+ * several files at once (a snapshot's restore, a version log's append, a
+ * new comment's folder and file) reaches the store.
+ */
+export async function applyBatch(fs: VfsInterface, writes: VfsWrite[]): Promise<void> {
+    if (!writes.length) return
+    if (fs.batch) return fs.batch(writes)
+    await applyInOrder(fs, writes)
+}
+
+/** `writes` through `fs`'s single calls, in order: the batch of a backend
+ *  without transactions. */
+export async function applyInOrder(fs: VfsInterface, writes: VfsWrite[]): Promise<void> {
+    for (const write of writes) {
+        if (write.op === 'write') {
+            if (typeof write.data === 'string') await fs.writeFile(write.path, write.data)
+            else await fs.writeBytes(write.path, write.data)
+        } else if (write.op === 'mkdir') {
+            await fs.mkdir(write.path, { recursive: true })
+        } else if (write.op === 'unlink') {
+            await fs.unlink(write.path)
+        } else if (write.op === 'rmdir') {
+            // A store that cannot remove folders keeps them (empty).
+            if (fs.rmdir) await fs.rmdir(write.path)
+        } else {
+            throw new Error(`Unknown batch write ${JSON.stringify((write as { op: unknown }).op)}`)
+        }
+    }
 }
 
 /** Milliseconds since the epoch for a stat time, or 0 when unknown. */

@@ -11,15 +11,20 @@
  * where repeating is harmless (all but `rename` and `unlink`), and watches
  * resume.
  *
- * Without the OPFS (an insecure context) the vaults live here, in memory,
- * for as long as a page of the origin is open.
+ * A vault the page chose to keep in memory (`backend: 'memory'`: a context
+ * with neither the OPFS nor IndexedDB) lives here, for as long as a page
+ * of the origin is open.
  *
  * Pages ask:
- *   hello(lock)                register a page and the lock it holds
- *   mount(name, snapshot?)     a port serving the vault `name`, the
- *                              snapshot restored into it first
+ *   hello(lock)                       register a page and the lock it holds
+ *   mount(name, snapshot?, backend?)  { port, backend }: a port serving the
+ *                                     vault `name`, the snapshot restored
+ *                                     into it first
+ *
+ * A vault is kept per store (`backend`) and name: the same name in the
+ * OPFS and in IndexedDB are two vaults.
  */
-import { hasOpfs } from './opfs.js'
+import { resolveBackend, type Backend } from './backends.js'
 import { restoreFresh, type SnapshotSource } from './snapshots.js'
 import { memoryVfs } from '../memory.js'
 import { DISCONNECTED, peer, remoteVfs, serveVfs, type Peer, type RemoteVfs } from '../remote.js'
@@ -37,6 +42,7 @@ interface Page {
 interface Store {
     control: Peer
     host: Page
+    /** By `${backend}:${name}`. */
     vaults: Map<string, Promise<RemoteVfs>>
 }
 
@@ -45,7 +51,7 @@ let arrived: (() => void) | null = null
 let store: Store | null = null
 let recruiting: Promise<Store> | null = null
 
-const opfs = hasOpfs()
+/** By `${backend}:${name}`. */
 const vaults = new Map<string, VfsInterface>()
 
 self.addEventListener('connect', (event) => {
@@ -53,7 +59,7 @@ self.addEventListener('connect', (event) => {
     const page: Page = { control: null!, alive: true, served: [] }
     page.control = peer(port, {
         hello: (lock: string | null) => hello(page, lock),
-        mount: (name: string, snapshot?: SnapshotSource) => mount(page, name, snapshot),
+        mount: (name: string, snapshot?: SnapshotSource, backend?: Backend) => mount(page, name, snapshot, backend),
     })
 })
 
@@ -107,20 +113,21 @@ async function recruit(): Promise<Store> {
 
 const disconnected = (error: unknown) => (error as { code?: string })?.code === DISCONNECTED
 
-/** The vault `name` in whichever store is current. */
-function brokered(name: string): VfsInterface {
+/** The vault `name` in whichever store is current, kept in `backend`. */
+function brokered(name: string, backend: Backend): VfsInterface {
     const current = async (): Promise<RemoteVfs> => {
         for (;;) {
             const s = await currentStore()
-            let fs = s.vaults.get(name)
+            const key = `${backend}:${name}`
+            let fs = s.vaults.get(key)
             if (!fs) {
-                fs = s.control.call<MessagePort>('mount', name).then(remoteVfs)
-                s.vaults.set(name, fs)
+                fs = s.control.call<{ port: MessagePort }>('mount', name, undefined, backend).then(({ port }) => remoteVfs(port))
+                s.vaults.set(key, fs)
             }
             try {
                 return await fs
             } catch (error) {
-                if (s.vaults.get(name) === fs) s.vaults.delete(name)
+                if (s.vaults.get(key) === fs) s.vaults.delete(key)
                 if (!disconnected(error)) throw error
             }
         }
@@ -150,6 +157,10 @@ function brokered(name: string): VfsInterface {
         // caller hears of it.
         rename: (oldPath, newPath) => once((fs) => fs.rename(oldPath, newPath)),
         unlink: (path) => once((fs) => fs.unlink(path)),
+        rmdir: (path) => once((fs) => fs.rmdir(path)),
+        // A batch of writes and folders is safe to repeat (each lands whole,
+        // and IndexedDB's lands all or nothing); one that deletes is not.
+        batch: (writes) => (writes.some((w) => w.op === 'unlink' || w.op === 'rmdir') ? once((fs) => fs.batch(writes)) : again((fs) => fs.batch(writes))),
         async *watch(path, { signal }): AsyncGenerator<WatchEvent> {
             while (!signal.aborted) {
                 try {
@@ -164,25 +175,27 @@ function brokered(name: string): VfsInterface {
     }
 }
 
-function vaultNamed(name: string): VfsInterface {
-    let fs = vaults.get(name)
+function vaultNamed(name: string, backend: Backend): VfsInterface {
+    const key = `${backend}:${name}`
+    let fs = vaults.get(key)
     if (!fs) {
-        fs = opfs ? brokered(name) : memoryVfs()
-        vaults.set(name, fs)
+        fs = backend === 'memory' ? memoryVfs() : brokered(name, backend)
+        vaults.set(key, fs)
     }
     return fs
 }
 
-async function mount(page: Page, name: string, snapshot?: SnapshotSource): Promise<MessagePort> {
-    const fs = vaultNamed(name)
+async function mount(page: Page, name: string, snapshot?: SnapshotSource, asked?: Backend): Promise<{ port: MessagePort; backend: Backend }> {
+    const backend = asked ?? resolveBackend()
+    const fs = vaultNamed(name, backend)
     if (snapshot) {
-        if (opfs) {
+        if (backend !== 'memory') {
             // Restored in the store itself, next to the files; watchers here
             // hear of each write from there.
             for (;;) {
                 const s = await currentStore()
                 try {
-                    await s.control.call('restore', name, snapshot)
+                    await s.control.call('restore', name, snapshot, backend)
                     break
                 } catch (error) {
                     if (!disconnected(error)) throw error
@@ -194,5 +207,5 @@ async function mount(page: Page, name: string, snapshot?: SnapshotSource): Promi
     }
     const { port1, port2 } = new MessageChannel()
     page.served.push(serveVfs(fs, port1))
-    return port2
+    return { port: port2, backend }
 }

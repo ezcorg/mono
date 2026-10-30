@@ -34,7 +34,9 @@ export function removeTestContainer(container: HTMLElement): void {
 export async function createMockFS(): Promise<VfsInterface | null> {
     try {
         // Create a minimal filesystem for testing
-        const fs = await browserVfs('markdown-editor-test')
+        // The engine's store, or the one `STORAGE_BACKEND` forces.
+        const forced = __STORAGE_BACKEND__ === 'opfs' || __STORAGE_BACKEND__ === 'indexeddb' ? __STORAGE_BACKEND__ : undefined
+        const fs = await browserVfs('markdown-editor-test', forced ? { backend: forced } : {})
         return fs
     } catch (error) {
         console.warn('Failed to create filesystem for testing:', error)

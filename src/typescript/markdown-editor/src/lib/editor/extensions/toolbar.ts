@@ -24,6 +24,7 @@ import { parseShareLink } from '@joinezco/vault'
 import { shareOf } from '../live/share'
 import { liveByDefault } from '../live/live'
 import { keyFor, keyLabel, keysPlugin } from '../keys'
+import { vaultCommands, type VaultArchiveOptions } from '../vault-archive'
 
 /** Where the toolbar DOM should be placed. */
 export type ToolbarMount = Mount
@@ -78,6 +79,11 @@ export interface ToolbarOptions {
      *  take before the field says it was not opened, in ms (20 s). A link
      *  naming a share no peer holds is otherwise never answered. */
     joinTimeout?: number
+    /** Offer Export vault, Import vault and Clear vault in the Commands
+     *  mode (`vault-archive.ts`): the whole of the editor's filesystem as
+     *  one archive and back. Off unless given: a host whose files are a
+     *  folder on a disk may not want a command that empties it. */
+    vault?: VaultArchiveOptions
 }
 
 /** The editor commands matching `query`: all of them after a `>` (the
@@ -95,6 +101,33 @@ function matchCommands(commands: SlashCommand[], query: string, editor: unknown,
         .filter((c) => c.kind !== 'insert' && (c.when?.(editor) ?? true))
         .filter((c) => !q || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
         .map((c) => ({ id: c.title, keywords: [c.description], run: () => run(c) }))
+}
+
+/** Each editor's toolbar, and a line said before it was made. */
+const cores = new WeakMap<object, ToolbarCore>()
+const waiting = new WeakMap<object, string>()
+
+/**
+ * Say `text` in the editor's toolbar, as one line in place of its list
+ * (`ToolbarCore.showStatus`: Escape, a click outside or typing put it
+ * away). For a host with news about the vault (the demo's store). Said as
+ * soon as the toolbar is made when it is not yet.
+ */
+export function showToolbarStatus(editor: object, text: string): void {
+    const core = cores.get(editor)
+    // In the settings mode a press redraws the list once its write lands:
+    // the line waits for that (below), or it would be drawn over at once.
+    if (core && !core.isSettingsModeActive()) core.showStatus(text)
+    else waiting.set(editor, text)
+}
+
+/** A line said while the toolbar could not show it, shown now. */
+function sayWaiting(editor: object, core: ToolbarCore): void {
+    const said = waiting.get(editor)
+    if (!said) return
+    waiting.delete(editor)
+    // In the settings mode, under its list, which stays for the next press.
+    core.showStatus(said, { below: core.isSettingsModeActive() })
 }
 
 /** Material's "share-variant" (nf-md, U+F0497): a share link's row. */
@@ -268,6 +301,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 void applySettingsEntry(settings, scope, entry).then((next) => {
                                     scope = next
                                     core.refreshSettingsEntries()
+                                    sayWaiting(editor, core)
                                 })
                             },
                             confirmSettingsEdit: (key, raw) => {
@@ -396,6 +430,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 }),
                             ]
                             : undefined,
+                        ...(extension.options.vault ? { vaultCommands: () => vaultCommands(editor, extension.options.vault!) } : {}),
                         async persist() {
                             // The open file's unsaved edits land on its path before
                             // it moves (with autosave off, the move is what saves
@@ -434,6 +469,9 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     } satisfies ToolbarHost
                     const core = new ToolbarCore(host)
                     toolbarInputs.set(editor, core.input)
+                    cores.set(editor, core)
+                    // Once the toolbar stands in its mount (below).
+                    queueMicrotask(() => sayWaiting(editor, core))
                     // The chrome's small indicators (the live status, the
                     // save state) stand beside it, where the host says
                     // (ui/chrome-end.ts).

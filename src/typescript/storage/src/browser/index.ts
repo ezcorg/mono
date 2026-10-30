@@ -1,19 +1,25 @@
 /**
- * Storage in a browser: vaults in the Origin Private File System, kept off
- * the main thread and shared by every page and worker of an origin.
+ * Storage in a browser: vaults in the Origin Private File System or in
+ * IndexedDB, kept off the main thread and shared by every page and worker
+ * of an origin.
  *
- *     const fs = await browserVfs('notes')                  // a RemoteVfs
+ *     const fs = await browserVfs('notes')                  // a BrowserVfs
  *     const demo = await browserVfs('demo', { snapshot: '/snapshot.bin' })
  *     const vault = await Vault.open(fs)
  *
  * Page → shared worker (the broker, one per origin) → a dedicated worker
  * holding the files (the store, lent by a page; the only place synchronous
  * OPFS access exists). Where there is no shared worker the page talks to a
- * store of its own. Where there is no OPFS the vaults are in memory.
+ * store of its own. Which browser store keeps a vault is `backend`'s
+ * (IndexedDB in Firefox, the OPFS elsewhere: `./backends.ts`); where there
+ * is neither, the vaults are in memory.
  */
 import { peer, remoteVfs, type Peer, type RemoteVfs } from '../remote.js'
+import { isBackendChoice, resolveBackend, type Backend, type BackendChoice } from './backends.js'
 
 export { opfsVfs, opfsBucket, removeOpfsBucket, hasOpfs } from './opfs.js'
+export { idbVfs, openIdbVault, removeIdbVault, hasIndexedDb } from './idb.js'
+export { BACKEND_CHOICES, defaultBackend, isBackendChoice, isGecko, openVault, resolveBackend, vaultFileCount, type Backend, type BackendChoice } from './backends.js'
 
 export interface BrowserVfsOptions {
     /**
@@ -25,6 +31,50 @@ export interface BrowserVfsOptions {
      * meanwhile stay until the snapshot itself changes.
      */
     snapshot?: Uint8Array | string | URL
+    /**
+     * The browser store to keep the vault in: `indexeddb`, `opfs`, or
+     * `auto` (the engine's: IndexedDB in Firefox, the OPFS elsewhere).
+     * Unset: the choice kept in this origin's localStorage
+     * (`setBackendPreference`), else `auto`. The same name in each store
+     * is a vault of its own: nothing is moved from the other store (the
+     * README's "Switching stores").
+     */
+    backend?: BackendChoice
+}
+
+/** A vault of this origin, and the store it is in. */
+export interface BrowserVfs extends RemoteVfs {
+    readonly backend: Backend
+}
+
+/** Where a reader's choice of store is kept for the next open: the store
+ *  is chosen before the vault (and the settings in it) can be read. */
+const PREFERENCE = 'ezco-storage:backend'
+
+/** The store chosen for this origin's vaults (`setBackendPreference`), or
+ *  null for none (the engine's default). */
+export function backendPreference(): BackendChoice | null {
+    try {
+        const value = globalThis.localStorage?.getItem(PREFERENCE)
+        return isBackendChoice(value) ? value : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Keep `choice` as the store this origin's vaults open in from the next
+ * open on (null forgets it). A host that offers the choice as a setting
+ * (the editor's `storage.backend`, which lives in the vault) writes it
+ * through to here when it changes.
+ */
+export function setBackendPreference(choice: BackendChoice | null): void {
+    try {
+        if (!choice || choice === 'auto') globalThis.localStorage?.removeItem(PREFERENCE)
+        else globalThis.localStorage?.setItem(PREFERENCE, choice)
+    } catch {
+        // No localStorage (a worker, storage refused): the default stands.
+    }
 }
 
 /**
@@ -33,11 +83,12 @@ export interface BrowserVfsOptions {
  * `connect()`) reads and writes the same files and each one's `watch`
  * hears the others' writes.
  */
-export async function browserVfs(name: string, options: BrowserVfsOptions = {}): Promise<RemoteVfs> {
+export async function browserVfs(name: string, options: BrowserVfsOptions = {}): Promise<BrowserVfs> {
     const { snapshot } = options
     const source = typeof snapshot === 'string' || snapshot instanceof URL ? new URL(snapshot, location.href).href : snapshot
-    const port = await (await broker()).call<MessagePort>('mount', name, source)
-    return remoteVfs(port)
+    const asked = resolveBackend(options.backend ?? backendPreference())
+    const { port, backend } = await (await broker()).call<{ port: MessagePort; backend: Backend }>('mount', name, source, asked)
+    return Object.assign(remoteVfs(port), { backend })
 }
 
 let brokerPeer: Promise<Peer> | null = null

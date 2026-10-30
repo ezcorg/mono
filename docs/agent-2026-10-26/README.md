@@ -668,6 +668,7 @@ screenshots are under `shots/m3-*`.
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 | focus | (not in the brief) a code block's field taking the focus and the page scrolling on load, found on the base | [m3-focus.md](m3-focus.md) | Opus | Opus (fresh) | Opus (fresh), two rounds | landed (67dfb2f) |
+| idb | (m9, amended by m10) an IndexedDB store behind `VfsInterface`, chosen in Firefox, the OPFS elsewhere; `batch` on every backend (a restore, a version-log append, a new comment's document: one commit each); `storage.backend` and `?storage=`; migration dropped for *Export vault*, *Import vault*, *Clear vault* and the switch recipe; the benchmark; Firefox on disk: first open 87 s → 1.5 s, first title-bar search 18.6 s → 4 ms | [m3-idb.md](m3-idb.md) | Opus | | | built (wip/idb), not yet critiqued |
 
 ## Gates on the branch
 
@@ -832,6 +833,14 @@ the helpers' real input, the tmpfs decision.
 
 ## Unfinished or known broken
 
+- **Firefox's OPFS (the idb stream, m3-idb.md).** The demo's vault is in
+  IndexedDB in Firefox now: on this disk its first open went from 87 s to
+  1.5 s and the title bar's first search from 18.6 s to 4 ms. What still
+  waits on Firefox: anyone who chooses its OPFS (`storage.backend: opfs`,
+  `?storage=opfs`) pays the old cost (83-114 s to restore the demo, a
+  first search of 19-26 s, 88 s to import the demo's archive), and
+  IndexedDB there does not fsync each commit. The paragraph below
+  predates it.
 - **Firefox on a disk profile is slow, and that is Firefox's** (the
   maintainer, 2026-10-30, through the operator): the demo's first open
   (60–180 s here), the title bar's first search over OPFS (5–15 s) and

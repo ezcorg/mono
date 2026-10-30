@@ -13,7 +13,15 @@ The files are the truth. Their version log replicates between stores
 ## The contracts
 
 - `VfsInterface`: text and bytes, directories, stat, rename, watch. Paths
-  are vault-relative with `/` separators.
+  are vault-relative with `/` separators. Optional: `rmdir` (an empty
+  folder) and `batch(writes)`, several writes (`write`, `mkdir`, `unlink`,
+  `rmdir` records, plain data so a batch crosses a port whole) as one
+  commit where the store has transactions (IndexedDB: all or nothing) and
+  in order elsewhere. Callers write through `applyBatch(fs, writes)`,
+  which falls back to the single calls: a snapshot's restore (500 files a
+  batch), a version log's append (the file, its object, the version and
+  the head), a created file and its folder (a new comment's document), an
+  archive's import, a vault cleared.
 - `FileOperations`: create, mkdir, rename, remove, the way a host means them
   (`pathTaken` tells a rename's destination from its source on a disk that
   ignores case). `fileOperations(fs)` is the plain kind over any VFS; a
@@ -27,13 +35,15 @@ The files are the truth. Their version log replicates between stores
 |---|---|
 | `memoryVfs(files?)` | in memory, with watch: tests, scratch vaults |
 | `nodeVfs(root)` (`@joinezco/storage/node`) | Node's `fs`, jailed to `root` |
-| `browserVfs(name, { snapshot? })` (`@joinezco/storage/browser`) | a vault in the origin's OPFS (in memory without one), shared by every tab and worker of the origin |
+| `browserVfs(name, { snapshot?, backend? })` (`@joinezco/storage/browser`) | a vault in the origin's IndexedDB or OPFS (below), shared by every tab and worker of the origin |
 | `opfsVfs(dir)` (`/browser`) | one OPFS directory, on the current thread |
+| `idbVfs(db)` (`/browser`) | one IndexedDB database (`openIdbVault(name)`), on the current thread |
 | `remoteVfs(port)` / `serveVfs(fs, port)` | any of these on the other side of a `MessagePort` |
 | elsewhere | Tauri (eznote), the icanhaz daemon (icanhaz-web) |
 
 Every one is held to one contract, `src/testing/conformance.ts`: in Node
-for memory, Node and remote; in Chromium for the OPFS and the workers.
+for memory, Node and remote; in Chromium and Firefox for the OPFS,
+IndexedDB and the workers with each store forced.
 
 ## In the browser
 
@@ -52,6 +62,86 @@ current thread when it is not already remote).
 
 Consumers serve storage's built files as they are (Vite: leave it out of
 `optimizeDeps`), since the workers are found beside `browser/index.js`.
+
+### Which store: IndexedDB in Firefox, the OPFS elsewhere
+
+`browserVfs(name, { backend })` takes `'indexeddb'`, `'opfs'` or `'auto'`;
+unset, the choice kept by `setBackendPreference` (this origin's
+localStorage), else `auto`. The rule for `auto` (`browser/backends.ts`):
+
+- **Firefox (Gecko): IndexedDB.** Firefox's OPFS commits its metadata
+  database with about 21 fsyncs per file created, opened, closed or
+  deleted (Mozilla bugs 2072928 and 2072923, the maintainer's). On this
+  machine's encrypted disk (an fsync ~22 ms) that is 110-150 ms a file
+  through this package (`bench/vfs-bench.mjs`), and a vault is many small
+  files: the demo's first open took 87 s and its first title-bar search
+  19 s. An IndexedDB transaction there costs ~0.1-0.4 ms a file, and a
+  batch of 2,000 ~0.1 ms a file (the demo opens in 1.5 s, searches in
+  milliseconds). The m3-idb note has the numbers.
+- **Chromium and WebKit: the OPFS**, about a millisecond a file, the store
+  the rest of this package was built on.
+- Where the preferred store is missing, the other; where both are, memory.
+
+`indexeddb` keeps a vault in one database (`ezco-storage:<name>`), one
+object store keyed by the normalized path (each record a file's bytes as
+they are, or a folder) with a `[parent, kind]` index that lists a folder
+without reading any file's bytes. It keeps the OPFS backend's semantics:
+a write replaces the file whole, modification times move, a watch hears
+this instance's writes (the store worker is a vault's one owner for the
+origin), and IndexedDB's ordering of read-write transactions serializes
+writes to a path as the OPFS backend's `Locks` do. It runs in the store
+worker, where the OPFS backend runs.
+
+The same name in each store is a vault of its own; nothing moves a vault
+from one store to the other (the maintainer: there are no users to
+migrate). Switching is a recipe on the vault's archive:
+
+### Switching stores: export, clear, switch, reload, import
+
+1. **Export vault** (the editor's Commands, or `exportVault(fs)`): the
+   whole vault as a zip, downloaded.
+2. **Clear vault** (`clearVault(fs)`): it asks first, saying what is
+   lost.
+3. Switch the store: the editor's `storage.backend` setting (written
+   through to `setBackendPreference` by the host), or `?storage=` in the
+   demo.
+4. Reload: the vault opens in the other store, empty.
+5. **Import vault** (`importVault(fs, zip)`): the archive written back,
+   one commit per 500 files where the store has transactions.
+
+The vault is then the archive, byte for byte, except the
+`storage.backend` value that records the switch (in its settings file and
+the file's last-good copy): an import also removes the settings files
+the archive does not carry, so nothing of the store switched to stays
+behind. (What the editor writes as it is used afterwards, its link
+previews' cache in `.vault/state/`, is the editor's, not the import's.)
+An import cut short in a store without transactions (the OPFS) leaves
+part of the archive, which the next import refuses as not empty: Clear
+vault first.
+
+## Archives: export, import, clear
+
+`exportVault(fs)` packs every file and folder of any VFS (hidden ones
+too: the version log in `.vault/`, `.settings/`) into a zip; `importVault(fs,
+zip, { ignore })` writes one back (making each file's folders, so a zip
+written without folder entries, as Python's `zipfile`, `zip -D` and
+Rust's `zip` crate write them, imports too); `clearVault(fs)` empties a vault in one
+batch; `vaultContents(fs)` counts what a clear would lose. A zip rather
+than the snapshot format because a person can open it with anything (a
+file manager, `unzip`, Rust's `zip` crate), which matters for a backup.
+Each entry's bytes are kept exactly (CRC-32 checked on reading), folders
+are entries (empty ones come back), names are UTF-8, files deflated where
+that is smaller (`CompressionStream`), and every entry is dated
+1980-01-01, so an identical vault exports to identical bytes (the stores
+cannot set a modification time, so a date could not come back anyway).
+Entries outside the vault (`..`, a leading `/`) are refused. No ZIP64 yet
+(past 65,535 entries or 4 GiB: refused).
+
+An import refuses a vault holding any file `ignore` does not pass over
+(`ENOTEMPTY`, naming them): there is no merge, since merging two vaults
+file by file would leave each path's version-log head naming whichever
+side's file won while the other side's versions stayed, orphaned (the
+right merge is the version log's own `sync`).
 
 ## Snapshots
 
@@ -134,6 +224,15 @@ The request kinds and the design are in
 
 ```sh
 pnpm test:run   # Node for memory, Node and remote; then Chromium
+pnpm exec vitest run --config vitest.firefox.config.ts   # the browser suites in Firefox
 pnpm typecheck
 pnpm build
+node bench/vfs-bench.mjs --browser both   # per-file cost of each store, each engine
 ```
+
+The benchmark is the maintainer's shape (2,000 files of 4 KiB, each
+created, written, closed, deleted), raw and through each backend, in a
+dedicated worker, each browser in a fresh profile under `tmp/` (on the
+checkout's disk: a profile on tmpfs measures something else). Firefox's
+OPFS cases are capped (`--opfs-files`, 200 by default) as they cost a tenth of a
+second a file there.

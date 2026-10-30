@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>storage benchmark</title>
+<script type="module">
+    // The page only starts the worker and hands its results to the driver.
+    window.bench = (params) =>
+        new Promise((resolve) => {
+            const worker = new Worker('/bench/worker.js', { type: 'module' })
+            worker.onmessage = (event) => {
+                if (event.data.progress) console.log(`progress ${JSON.stringify(event.data.progress)}`)
+                if (event.data.results) resolve(event.data.results)
+            }
+            worker.onerror = (event) => resolve([{ error: event.message ?? 'the worker failed' }])
+            worker.postMessage(params)
+        })
+</script>

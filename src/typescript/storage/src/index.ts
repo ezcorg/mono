@@ -26,6 +26,21 @@ export {
 } from './versions.js'
 export { serveVfs, remoteVfs, vfsPort, DISCONNECTED, type RemoteVfs, type PortLike } from './remote.js'
 export { takeSnapshot, restoreSnapshot, type SnapshotNode, type TakeSnapshotOptions } from './snapshot.js'
+export {
+    exportVault,
+    importVault,
+    importBlockers,
+    clearVault,
+    vaultContents,
+    vaultEntries,
+    readZip,
+    writeZip,
+    crc32,
+    NOT_EMPTY,
+    type ArchiveEntry,
+    type ImportOptions,
+    type VaultContents,
+} from './archive.js'
 export { peer, streaming, type Peer } from './remote.js'
 export { encodeCbor, decodeCbor } from './cbor.js'
 export { memoryNetwork, messageChannelTransport, type Connection, type MemoryNetwork, type Transport } from './sync/transport.js'

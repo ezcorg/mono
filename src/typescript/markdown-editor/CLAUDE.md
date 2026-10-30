@@ -630,3 +630,19 @@ demo. So, for any change that shows:
   with the same title, and the locator is ambiguous. The components suite
   clicks at the button's middle through the person's container (`press`),
   with the containers `height: auto` so they do not overlap.
+- The demo's vault is in IndexedDB in Firefox and the OPFS elsewhere
+  (storage's `browser/backends.ts`); `?storage=opfs|indexeddb` forces one,
+  `window.storageBackend` says which. The same name in each store is a
+  vault of its own. A Firefox profile measured on disk with `?storage=opfs`
+  pays the old 60-180 s first open; without it, about 1.5 s.
+- *Clear vault* sets `ezco-demo-cleared` in localStorage, and while it is
+  set the demo restores no snapshot and writes no seeds (so the other
+  store, switched to, stays empty for *Import vault*, which clears it). A
+  persistent profile left with it shows an empty vault: remove it.
+- IndexedDB stores a typed array's whole buffer: a file sliced from a
+  larger one (a snapshot decoded in place) would store all of it, so
+  `idb.ts` copies a view that is not its buffer's whole (`own`). Inside
+  its `transact` only IndexedDB requests are awaited: a transaction
+  commits itself once no request is pending at the end of a task.
+- Typing `Setting` in the toolbar's field enters its settings mode (the
+  field reads `settings/`, the filter typed after the slash).

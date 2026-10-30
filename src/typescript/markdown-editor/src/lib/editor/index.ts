@@ -583,6 +583,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 filepath: toolbar?.filepath ?? options.fs?.filepath,
                 mount: toolbar?.mount,
                 indicators: toolbar?.indicators,
+                vault: toolbar?.vault,
                 className: toolbar?.className,
                 autoHide: toolbar?.autoHide ?? false,
                 ...(toolbar && toolbar.joinTimeout !== undefined ? { joinTimeout: toolbar.joinTimeout } : {}),
@@ -786,6 +787,8 @@ export type { FileSystemOptions, FileSystemStorage, FileEvent, LoadOptions } fro
 export { ExtendedLink } from './extensions/link';
 export { Settings, settingsOf, EditorSettingsSchema, editorSettingsJsonSchema } from './settings';
 export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } from './settings';
+export { vaultCommands, type VaultArchiveOptions } from './vault-archive';
+export { showToolbarStatus } from './extensions/toolbar';
 export { Wikilink, WikilinkKeys, wikilinkLabel } from './extensions/wikilink';
 export { LinksPanel } from './extensions/links-panel';
 export { FrontMatter, FrontMatterDocument, documentId } from './extensions/front-matter';

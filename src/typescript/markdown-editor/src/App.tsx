@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createEditor, MarkdownEditor } from './lib/editor';
-import { browserVfs } from '@joinezco/storage/browser';
-import { memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
+import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
+import { applyBatch, memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
+import { settingsOf } from './lib/editor/settings';
+import { showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
 import { shareOf } from './lib/editor/live/share';
@@ -29,6 +31,21 @@ if (demoComments(window.location.search)) enableComments();
 // Without any the page is the plain demo: no share option, no peer, no new
 // command.
 const SHARING = sharingMode(window.location.search);
+
+// ==============================================================================
+// Where the browser keeps the vault (`?storage=`, `storage.backend`)
+// ==============================================================================
+//
+// Storage picks IndexedDB in Firefox and the OPFS elsewhere (storage's
+// `browser/backends.ts`). The reader's `storage.backend` setting lives in the
+// vault, which cannot be read before the store holding it is chosen, so the
+// demo writes a change of the setting through to storage's preference in
+// localStorage, and the next open honours it. Nothing moves the vault: the
+// switch is the README's recipe (Export vault, Clear vault, switch, reload,
+// Import vault). `?storage=opfs|indexeddb|auto` overrides both for this load,
+// for tests and for trying one store against the other.
+const STORAGE_FLAG = new URLSearchParams(window.location.search).get('storage');
+const STORAGE: BackendChoice | undefined = isBackendChoice(STORAGE_FLAG) ? STORAGE_FLAG : undefined;
 
 /** One side of the sharing (the page's editor, or the peer): its device,
  *  how it is reached, and where its shares are kept. Made once per page
@@ -249,6 +266,108 @@ const notes: Note[] = [];
 
 /** Where the demo notes which seeds it wrote last. */
 const SEEDS_KEY = 'ezco-demo-seeds';
+/** Set by Clear vault, taken away by Import vault: while set, the demo puts
+ *  neither its snapshot nor its seed files into the vault as it opens, so a
+ *  cleared vault (or the other store, switched to) stays empty for an
+ *  import. */
+const CLEARED_KEY = 'ezco-demo-cleared';
+
+/** A store's name as a person reads it. */
+const STORE_NAMES: Record<string, string> = { opfs: 'the OPFS', indexeddb: 'IndexedDB', memory: 'memory' };
+
+/**
+ * The reader's `storage.backend`, written through to storage's preference
+ * when it *changes* (from the toolbar's settings, the file, another device):
+ * what the settings say as they are first read is not a change, so a vault
+ * opened in a store chosen otherwise (`?storage=`, a switch) never moves the
+ * preference by being read. A change is said in the title bar, with the
+ * recipe that takes the vault along (each store holds a vault of its own).
+ *
+ * An import is held apart: from before it writes anything (an import into
+ * the OPFS lands file by file, the archive's settings first, naming the
+ * store it was exported from) until it is done, nothing is written through;
+ * then the setting and the preference are put to the store the vault is
+ * in now (`where`), never read back from the preference.
+ */
+const keepStore = (() => {
+  let editor: MarkdownEditor | null = null;
+  let where: string | null = null;
+  let seen: string | undefined;
+  let held = false;
+  const now = () => settingsOf(editor!)?.chosen('storage.backend') as string | undefined;
+  /** What the setting means now: the reader's choice, else the host's
+   *  default (the device's preference, or `?storage=`), so the settings
+   *  mode shows the store a vault without a choice of its own is in. */
+  const effective = () => settingsOf(editor!)?.get('storage.backend') as string | undefined;
+  /** Beside the setting's row: the store in use, and the next one if a
+   *  change is waiting for a reload. */
+  const noteFor = (value: string | undefined) => {
+    if (!where) return null;
+    const to = resolveBackend(isBackendChoice(value) ? value : null);
+    return to === where ? `in use: ${STORE_NAMES[where]}` : `in use: ${STORE_NAMES[where]}; ${STORE_NAMES[to]} after a reload`;
+  };
+  return {
+    /** The store the vault was opened in, as `browserVfs` said. */
+    openedIn(backend: string) {
+      where = backend;
+    },
+    attach(ed: MarkdownEditor) {
+      editor = ed;
+      const settings = settingsOf(ed);
+      if (!settings) return;
+      settings.setHostDefault('storage.backend', STORAGE ?? backendPreference() ?? 'auto');
+      settings.setHostNote('storage.backend', noteFor(effective()));
+      void settings.ready.then(() => {
+        seen = effective();
+        settings.setHostNote('storage.backend', noteFor(seen));
+        settings.subscribe(() => {
+          const value = effective();
+          if (held || value === seen) return;
+          seen = value;
+          const next = isBackendChoice(value) ? value : null;
+          setBackendPreference(next);
+          settings.setHostNote('storage.backend', noteFor(value));
+          const to = resolveBackend(next);
+          if (where && to !== where) {
+            showToolbarStatus(ed, `The next reload opens ${STORE_NAMES[to]}, which holds a vault of its own: to take this one along, use Export vault and Clear vault now, then reload and use Import vault.`);
+          }
+        });
+      });
+      // A vault of the same name the other store holds (a switch made
+      // without the recipe): said once, at open.
+      if (where === 'opfs' || where === 'indexeddb') {
+        const here = where;
+        const other = here === 'opfs' ? 'indexeddb' : 'opfs';
+        void vaultFileCount('codeblock', other).then((n) => {
+          if (n > 0) showToolbarStatus(ed, `Your vault in ${STORE_NAMES[other]} has ${n} file${n === 1 ? '' : 's'}; this is ${STORE_NAMES[here]}'s. To open that one, set storage.backend to ${other} and reload; to bring it here, use Export vault there and Import vault here.`);
+        }, () => {});
+      }
+    },
+    importing() {
+      held = true;
+    },
+    async imported(ok: boolean) {
+      try {
+        const settings = editor ? settingsOf(editor) : null;
+        if (!ok || !settings || !where) return;
+        await settings.config?.reload();
+        if (resolveBackend(isBackendChoice(now()) ? (now() as BackendChoice) : null) !== where) {
+          // In the scope whose file says it (the most specific that does),
+          // so the line changes where it is and no file is added; else where
+          // the chrome writes.
+          const scopes = [...settings.scopes()].reverse();
+          const owner = scopes.find((scope) => (settings.config?.at(scope) as { storage?: { backend?: unknown } } | undefined)?.storage?.backend !== undefined) ?? settings.chromeScope;
+          await settings.set('storage.backend', where as BackendChoice, owner);
+        }
+        setBackendPreference(where as BackendChoice);
+        seen = effective();
+        settings.setHostNote('storage.backend', noteFor(seen));
+      } finally {
+        held = false;
+      }
+    },
+  };
+})();
 
 /** A short hash of `text` (FNV-1a), to tell the seeds apart. */
 function hashOf(text: string): string {
@@ -262,6 +381,8 @@ function App() {
   // The peer pane (`?peer`, or the palette's "Open a peer pane").
   const [peerOpen, setPeerOpen] = useState(!!SHARING?.peer);
   const [sharingStatus, setSharingStatus] = useState<string | null>(null);
+  // Which browser store the vault is in, said in the header.
+  const [storeName, setStoreName] = useState<string | null>(null);
   const peerBodyRef = useRef<HTMLDivElement>(null);
   const peerToolbarRef = useRef<HTMLDivElement>(null);
   const peerRef = useRef<MarkdownEditor | null>(null);
@@ -284,7 +405,16 @@ function App() {
     if (SHARING?.join) {
       return Vault.open(memoryVfs({}), { identity: 'guest', ...(device ? { versions: { signer: device.signer } } : {}) });
     }
-    return new Vault(await browserVfs('codeblock', { snapshot: '/snapshot.bin' }), {
+    const t0 = performance.now();
+    const cleared = localStorage.getItem(CLEARED_KEY) === '1';
+    const store = await browserVfs('codeblock', { ...(cleared ? {} : { snapshot: '/snapshot.bin' }), backend: STORAGE ?? backendPreference() ?? 'auto' });
+    // For the scenarios and anyone curious: which store, and how long the
+    // open (the snapshot's restore included) took.
+    keepStore.openedIn(store.backend);
+    setStoreName(STORE_NAMES[store.backend] ?? store.backend);
+    Object.assign(window as unknown as Record<string, unknown>, { storageBackend: store.backend, storageOpenMs: Math.round(performance.now() - t0) });
+    console.info(`[demo] the vault is in ${store.backend} (opened in ${Math.round(performance.now() - t0)} ms)`);
+    return new Vault(store, {
       identity: 'theo',
       ...(device ? { versions: { signer: device.signer } } : {}),
     });
@@ -320,16 +450,19 @@ function App() {
       ];
       // An empty vault to join in (`?join`) gets none of them.
       const stamp = hashOf(seeds.map(([path, content]) => `${path}\0${content}`).join('\n'));
-      if (!SHARING?.join && (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md')))) {
-        await fs.mkdir('comments/test', { recursive: true });
-        for (const [path, content] of seeds) await fs.writeFile(path, content);
+      if (!SHARING?.join && localStorage.getItem(CLEARED_KEY) !== '1' && (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md')))) {
+        // One commit for the lot where the store has transactions.
+        await applyBatch(fs, [{ op: 'mkdir', path: 'comments/test' }, ...seeds.map(([path, data]) => ({ op: 'write' as const, path, data }))]);
         localStorage.setItem(SEEDS_KEY, stamp);
       }
       if (cancelled) return;
 
       // With sharing, the page opens on the note that says how to try it;
       // joining, on nothing (the link opens its note).
-      const filepath = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
+      // A vault cleared (or the other store, empty) has no note to name.
+      const wanted = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
+      const filepath = wanted && (await fs.exists(wanted)) ? wanted : undefined;
+      if (cancelled) return;
       ed = createEditor({
         element: editorBodyRef.current,
         fs: { fs, filepath, autoSave: true },
@@ -346,6 +479,16 @@ function App() {
           indicators: { mount: () => indicatorsMountRef.current },
           autoHide: false,
           className: 'mac-titlebar-search',
+          // Export vault, Import vault, Clear vault in the Commands mode.
+          vault: {
+            name: 'ezco-demo-vault',
+            cleared: () => localStorage.setItem(CLEARED_KEY, '1'),
+            importing: () => keepStore.importing(),
+            imported: async (ok) => {
+              if (ok) localStorage.removeItem(CLEARED_KEY);
+              await keepStore.imported(ok);
+            },
+          },
           // The palette's one demo command, with sharing: the peer pane.
           // (The editor's own sharing commands come with `share`.)
           ...(side
@@ -371,7 +514,9 @@ function App() {
         comments: { author: SHARING?.join ? 'guest' : 'theo', index: vault.comments, reactions: vault.reactions },
         // The reader's settings, as files in the demo's vault (`.settings/theo/`),
         // with a scope for this editor instance.
-        settings: { instance: 'demo' },
+        // The vault is in the browser's storage, so `storage.backend` is
+        // offered (and written through below).
+        settings: { instance: 'demo', browserStorage: true },
         // Link previews through the dev server (link-preview-server.ts): a
         // page cannot fetch other origins, the server beside it can.
         linkPreview: {
@@ -386,6 +531,7 @@ function App() {
         ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: (opened) => keepShare(sessionStorage, opened) }) : {}),
       });
       editorRef.current = ed;
+      keepStore.attach(ed);
       // The share this tab made, open before a reload: open again, and live
       // again by `live.auto` once its note is shown (what was held, the
       // peers' suggestions included, comes back from its sidecar).
@@ -479,6 +625,7 @@ function App() {
         <div className="dev-title">
           <code>@joinezco/markdown-editor</code>
           <span className="dev-subtitle">live preview</span>
+          {storeName && <span className="dev-subtitle dev-sharing">vault in {storeName}</span>}
           {sharingStatus && <span className="dev-subtitle dev-sharing">sharing · {sharingStatus}</span>}
         </div>
       </header>

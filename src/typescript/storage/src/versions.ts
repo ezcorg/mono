@@ -44,7 +44,7 @@
  */
 import { blake3 } from '@noble/hashes/blake3'
 import { bytesToHex } from '@noble/hashes/utils'
-import { walk, type VfsInterface } from './vfs.js'
+import { applyBatch, walk, type VfsInterface, type VfsWrite } from './vfs.js'
 import { basename, dirname, isHidden, joinPath, normalizePath } from './path.js'
 import { Locks } from './lock.js'
 
@@ -426,9 +426,8 @@ export class VersionLog {
                 const copy = conflictCopyName(clean, { when: this.now(), who: shortWho(this.options.signer?.id), id: lost })
                 const version = await this.make({ path: copy, content, size: data.length, parents, conflictOf: clean })
                 await this.admitOwn(version)
-                await this.ensureDir(dirname(copy))
-                await this.fs.writeBytes(copy, data)
-                await this.store(version, data, { head: true })
+                // The copy and its log in one commit (`applyBatch`).
+                await applyBatch(this.fs, [...folderOf(copy), { op: 'write', path: copy, data }, ...(await this.storeWrites(version, data, { head: true }))])
                 this.emit(copy)
                 return { ok: false, head, conflict: { path: copy, version } }
             }
@@ -436,9 +435,12 @@ export class VersionLog {
             const parents = head ? [head.id] : await this.parentsForNew(clean)
             const version = await this.make({ path: clean, content, size: data.length, parents })
             await this.admitOwn(version)
-            await this.ensureDir(dirname(clean))
-            await this.fs.writeBytes(clean, data)
-            await this.store(version, data, { head: true })
+            // The file, its bytes' object, the version and the head in one
+            // commit where the store has transactions (IndexedDB), so an
+            // append costs one; elsewhere the same writes in this order, the
+            // file first (a crash after it leaves a change `observe` takes
+            // up as a version on the old head).
+            await applyBatch(this.fs, [...folderOf(clean), { op: 'write', path: clean, data }, ...(await this.storeWrites(version, data, { head: true }))])
             this.emit(clean)
             return { ok: true, version }
         })
@@ -772,18 +774,23 @@ export class VersionLog {
 
     /** Record `version` in the log of `at` (its own path's unless a
      *  replica's versions are applied elsewhere), bytes first when given. */
-    private async store(version: FileVersion, bytes: Uint8Array | null, { head = false, at = version.path }: { head?: boolean; at?: string }): Promise<void> {
+    private async store(version: FileVersion, bytes: Uint8Array | null, options: { head?: boolean; at?: string }): Promise<void> {
+        await applyBatch(this.fs, await this.storeWrites(version, bytes, options))
+    }
+
+    /** What recording `version` writes (`store`), as one batch: the bytes'
+     *  object when not stored yet, the version, the head. */
+    private async storeWrites(version: FileVersion, bytes: Uint8Array | null, { head = false, at = version.path }: { head?: boolean; at?: string }): Promise<VfsWrite[]> {
+        const writes: VfsWrite[] = []
         if (bytes && !version.deleted) {
             const object = this.objectPath(version.content)
-            if (!(await this.fs.exists(object))) {
-                await this.ensureDir(dirname(object))
-                await this.fs.writeBytes(object, bytes)
-            }
+            if (!(await this.fs.exists(object))) writes.push(...folderOf(object), { op: 'write', path: object, data: bytes })
         }
         const log = this.logPath(at)
-        await this.ensureDir(log)
-        await this.fs.writeFile(joinPath(log, `${version.id}${version.derived ? '.local' : ''}.json`), JSON.stringify(version))
-        if (head) await this.fs.writeFile(joinPath(log, 'HEAD'), version.id)
+        writes.push({ op: 'mkdir', path: log })
+        writes.push({ op: 'write', path: joinPath(log, `${version.id}${version.derived ? '.local' : ''}.json`), data: JSON.stringify(version) })
+        if (head) writes.push({ op: 'write', path: joinPath(log, 'HEAD'), data: version.id })
+        return writes
     }
 
     private async clearHead(path: string): Promise<void> {
@@ -957,6 +964,12 @@ export class VersionLog {
     private async ensureDir(path: string): Promise<void> {
         if (path && !(await this.fs.exists(path))) await this.fs.mkdir(path, { recursive: true })
     }
+}
+
+/** The folder `path` is in, made in a batch before it (none at the root). */
+function folderOf(path: string): VfsWrite[] {
+    const parent = dirname(path)
+    return parent ? [{ op: 'mkdir', path: parent }] : []
 }
 
 /** An id, a content hash: 64 hex digits. */

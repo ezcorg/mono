@@ -2,7 +2,7 @@
  * A vault held in memory: every method of the contract, no persistence. For
  * tests, demos, and a scratch space before a real store is chosen.
  */
-import { FileType, type FileStat, type VfsInterface, type WatchEvent } from './vfs.js'
+import { FileType, applyInOrder, type FileStat, type VfsInterface, type WatchEvent } from './vfs.js'
 import { normalizePath } from './path.js'
 
 interface MemFile {
@@ -163,6 +163,18 @@ export function memoryVfs(files: Record<string, string | Uint8Array> = {}): VfsI
             dir.mtime = now()
             emit('rename', path)
         },
+        async rmdir(path) {
+            const { dir, name } = parentOf(path, false)
+            const node = dir.entries.get(name)
+            if (!node) throw notFound(path)
+            if (node.kind !== 'dir') throw new Error(`ENOTDIR: '${path}'`)
+            if (node.entries.size) throw Object.assign(new Error(`ENOTEMPTY: '${path}'`), { code: 'ENOTEMPTY' })
+            dir.entries.delete(name)
+            dir.mtime = now()
+            emit('rename', path)
+        },
+        // No transactions here: a batch is its writes in order.
+        batch: (writes) => applyInOrder(vfs, writes),
         async *watch(path, { signal }) {
             const scope = normalizePath(path)
             const queue: WatchEvent[] = []

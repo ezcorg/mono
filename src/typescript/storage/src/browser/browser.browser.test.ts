@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { browserVfs, opfsBucket, opfsVfs, removeOpfsBucket } from './index.js'
+import { browserVfs, idbVfs, openIdbVault, opfsBucket, opfsVfs, removeIdbVault, removeOpfsBucket, type Backend } from './index.js'
 import { peer, type Peer } from '../remote.js'
 import { memoryVfs } from '../memory.js'
 import { takeSnapshot } from '../snapshot.js'
+import { clearVault, exportVault, importVault } from '../archive.js'
 import { describeVfs } from '../testing/conformance.js'
 
 let n = 0
@@ -16,7 +17,7 @@ const fresh = (label: string) => {
 }
 
 afterAll(async () => {
-    await Promise.all(buckets.map(removeOpfsBucket))
+    await Promise.all(buckets.flatMap((name) => [removeOpfsBucket(name), removeIdbVault(name)]))
 })
 
 // First, while no page of this origin has opened a vault: which page lends
@@ -108,73 +109,153 @@ describe('The OPFS store', () => {
         expect(await fs.readFile('same.md')).toBe('kept')
     })
 })
-describeVfs('browser (broker and store workers)', () => browserVfs(fresh('browser')))
+// The workers with each store forced, whatever this engine's default.
+for (const backend of ['opfs', 'indexeddb'] as const) {
+    describeVfs(`browser (broker and store workers, ${backend})`, () => browserVfs(fresh(`browser-${backend}`), { backend }), {
+        transactional: backend === 'indexeddb',
+    })
+    describeBrowserVaults(backend)
+}
 
-describe('Browser vaults', () => {
-    it('are one vault to every connection of a name: files and watches', async () => {
-        const name = fresh('shared')
-        const one = await browserVfs(name)
-        const two = await browserVfs(name)
-        const controller = new AbortController()
-        const heard: string[] = []
-        const watching = (async () => {
-            for await (const event of one.watch('', { signal: controller.signal })) {
-                heard.push(event.filename)
-                if (event.filename === 'from-two.md') return
+/** The vault straight from its store, bypassing the workers. */
+async function direct(name: string, backend: Backend) {
+    if (backend === 'opfs') return opfsVfs(await opfsBucket(name))
+    return idbVfs(await openIdbVault(name))
+}
+
+function describeBrowserVaults(backend: 'opfs' | 'indexeddb') {
+    describe(`Browser vaults (${backend})`, () => {
+        it('are one vault to every connection of a name: files and watches', async () => {
+            const name = fresh(`shared-${backend}`)
+            const one = await browserVfs(name, { backend })
+            const two = await browserVfs(name, { backend })
+            expect(one.backend).toBe(backend)
+            const controller = new AbortController()
+            const heard: string[] = []
+            const watching = (async () => {
+                for await (const event of one.watch('', { signal: controller.signal })) {
+                    heard.push(event.filename)
+                    if (event.filename === 'from-two.md') return
+                }
+            })()
+            await two.writeFile('from-two.md', 'hello')
+            await watching
+            controller.abort()
+            expect(await one.readFile('from-two.md')).toBe('hello')
+            // Another name is another vault.
+            expect(await (await browserVfs(fresh('other'), { backend })).exists('from-two.md')).toBe(false)
+        })
+
+        it('are vaults of their own in each store, under one name', async () => {
+            const name = fresh(`two-stores-${backend}`)
+            const other = backend === 'opfs' ? 'indexeddb' : 'opfs'
+            const here = await browserVfs(name, { backend })
+            await here.writeFile('a.md', 'here')
+            const there = await browserVfs(name, { backend: other })
+            expect(there.backend).toBe(other)
+            expect(await there.exists('a.md')).toBe(false)
+            await there.writeFile('a.md', 'there')
+            expect(await here.readFile('a.md')).toBe('here')
+            expect(await (await browserVfs(name, { backend })).readFile('a.md')).toBe('here')
+        })
+
+        it('hand a worker a port of its own', async () => {
+            const fs = await browserVfs(fresh(`connect-${backend}`), { backend })
+            await fs.writeFile('lib.ts', 'export {}')
+            const { remoteVfs } = await import('../remote.js')
+            const direct = remoteVfs(await fs.connect())
+            expect(await direct.readFile('lib.ts')).toBe('export {}')
+            await direct.batch([{ op: 'write', path: 'from-the-port.md', data: 'batched' }])
+            expect(await fs.readFile('from-the-port.md')).toBe('batched')
+        })
+
+        it('let two workers write one file at once, each write whole', async () => {
+            const fs = await browserVfs(fresh(`two-workers-${backend}`), { backend })
+            const size = 64 * 1024
+            const workers = [1, 2].map(() => new Worker(new URL('../testing/writer.worker.ts', import.meta.url), { type: 'module' }))
+            const results = await Promise.all(
+                workers.map(async (worker, i) => {
+                    const port = await fs.connect()
+                    return new Promise<{ torn: number; reads: number }>((resolve, reject) => {
+                        worker.onmessage = (event) => resolve(event.data)
+                        worker.onerror = (event) => reject(new Error(event.message))
+                        worker.postMessage({ port, path: 'contended.bin', fill: i + 1, size, rounds: 12 }, [port])
+                    })
+                }),
+            )
+            for (const worker of workers) worker.terminate()
+            for (const { torn, reads } of results) {
+                expect(reads).toBeGreaterThan(0)
+                expect(torn).toBe(0)
             }
-        })()
-        await two.writeFile('from-two.md', 'hello')
-        await watching
-        controller.abort()
-        expect(await one.readFile('from-two.md')).toBe('hello')
-        // Another name is another vault.
-        expect(await (await browserVfs(fresh('other'))).exists('from-two.md')).toBe(false)
+            const last = await fs.readBytes('contended.bin')
+            expect(last.byteLength).toBe(size)
+            expect(new Set(last).size).toBe(1)
+        })
+
+        it('open with a snapshot, as bytes or from a URL', async () => {
+            const snapshot = await takeSnapshot(memoryVfs({ 'readme.md': '# Demo', 'img/dot.png': new Uint8Array([137, 80, 78, 71]) }))
+            const fromBytes = await browserVfs(fresh(`snap-bytes-${backend}`), { snapshot, backend })
+            expect(await fromBytes.readFile('readme.md')).toBe('# Demo')
+            expect([...(await fromBytes.readBytes('img/dot.png'))]).toEqual([137, 80, 78, 71])
+
+            const url = URL.createObjectURL(new Blob([snapshot as Uint8Array<ArrayBuffer>]))
+            const name = fresh(`snap-url-${backend}`)
+            const first = await browserVfs(name, { snapshot: url, backend })
+            await first.writeFile('mine.md', 'kept')
+            await first.writeFile('readme.md', 'edited')
+            // Opening again with the same snapshot writes nothing: the edit stays.
+            const again = await browserVfs(name, { snapshot: url, backend })
+            expect(await again.readFile('readme.md')).toBe('edited')
+            expect(await again.readFile('mine.md')).toBe('kept')
+            // A changed snapshot is restored, over the edit, leaving the rest.
+            const changed = await takeSnapshot(memoryVfs({ 'readme.md': '# Demo, again' }))
+            const url2 = URL.createObjectURL(new Blob([changed as Uint8Array<ArrayBuffer>]))
+            const third = await browserVfs(name, { snapshot: url2, backend })
+            expect(await third.readFile('readme.md')).toBe('# Demo, again')
+            expect(await third.readFile('mine.md')).toBe('kept')
+            URL.revokeObjectURL(url)
+            URL.revokeObjectURL(url2)
+            // The same holds for bytes: the same bytes are not written twice.
+            const bytesName = fresh(`snap-bytes-again-${backend}`)
+            const one = await browserVfs(bytesName, { snapshot, backend })
+            await one.writeFile('readme.md', 'edited')
+            expect(await (await browserVfs(bytesName, { snapshot, backend })).readFile('readme.md')).toBe('edited')
+            expect(await (await browserVfs(bytesName, { snapshot: changed, backend })).readFile('readme.md')).toBe('# Demo, again')
+        })
+
+        it('persist: a vault opened again finds its files', async () => {
+            const name = fresh(`persist-${backend}`)
+            await (await browserVfs(name, { backend })).writeFile('kept.md', 'still here')
+            // Straight from the store, bypassing the workers.
+            expect(await (await direct(name, backend)).readFile('kept.md')).toBe('still here')
+        })
     })
+}
 
-    it('hand a worker a port of its own', async () => {
-        const fs = await browserVfs(fresh('connect'))
-        await fs.writeFile('lib.ts', 'export {}')
-        const { remoteVfs } = await import('../remote.js')
-        const direct = remoteVfs(await fs.connect())
-        expect(await direct.readFile('lib.ts')).toBe('export {}')
-    })
-
-    it('open with a snapshot, as bytes or from a URL', async () => {
-        const snapshot = await takeSnapshot(memoryVfs({ 'readme.md': '# Demo', 'img/dot.png': new Uint8Array([137, 80, 78, 71]) }))
-        const fromBytes = await browserVfs(fresh('snap-bytes'), { snapshot })
-        expect(await fromBytes.readFile('readme.md')).toBe('# Demo')
-        expect([...(await fromBytes.readBytes('img/dot.png'))]).toEqual([137, 80, 78, 71])
-
-        const url = URL.createObjectURL(new Blob([snapshot as Uint8Array<ArrayBuffer>]))
-        const name = fresh('snap-url')
-        const first = await browserVfs(name, { snapshot: url })
-        await first.writeFile('mine.md', 'kept')
-        await first.writeFile('readme.md', 'edited')
-        // Opening again with the same snapshot writes nothing: the edit stays.
-        const again = await browserVfs(name, { snapshot: url })
-        expect(await again.readFile('readme.md')).toBe('edited')
-        expect(await again.readFile('mine.md')).toBe('kept')
-        // A changed snapshot is restored, over the edit, leaving the rest.
-        const changed = await takeSnapshot(memoryVfs({ 'readme.md': '# Demo, again' }))
-        const url2 = URL.createObjectURL(new Blob([changed as Uint8Array<ArrayBuffer>]))
-        const third = await browserVfs(name, { snapshot: url2 })
-        expect(await third.readFile('readme.md')).toBe('# Demo, again')
-        expect(await third.readFile('mine.md')).toBe('kept')
-        URL.revokeObjectURL(url)
-        URL.revokeObjectURL(url2)
-        // The same holds for bytes: the same bytes are not written twice.
-        const bytesName = fresh('snap-bytes-again')
-        const one = await browserVfs(bytesName, { snapshot })
-        await one.writeFile('readme.md', 'edited')
-        expect(await (await browserVfs(bytesName, { snapshot })).readFile('readme.md')).toBe('edited')
-        expect(await (await browserVfs(bytesName, { snapshot: changed })).readFile('readme.md')).toBe('# Demo, again')
-    })
-
-    it('persist: a vault opened again finds its files', async () => {
-        const name = fresh('persist')
-        await (await browserVfs(name)).writeFile('kept.md', 'still here')
-        // Straight from the OPFS, bypassing the workers.
-        expect(await opfsVfs(await opfsBucket(name)).readFile('kept.md')).toBe('still here')
+describe('Switching stores by the archive (export, clear, switch, import)', () => {
+    it('brings a vault from one store into the other, identical', async () => {
+        for (const [from, to] of [['opfs', 'indexeddb'], ['indexeddb', 'opfs']] as const) {
+            const name = fresh(`switch-${from}`)
+            const source = await browserVfs(name, { backend: from })
+            await source.batch([
+                { op: 'mkdir', path: 'notes/deep' },
+                { op: 'mkdir', path: '.vault/versions/notes' },
+                { op: 'write', path: 'notes/a.md', data: '# A\n' },
+                { op: 'write', path: 'notes/deep/b.bin', data: new Uint8Array([0, 255, 7]) },
+                { op: 'write', path: '.vault/versions/notes/HEAD', data: 'abc' },
+                { op: 'mkdir', path: 'empty' },
+            ])
+            const zip = await exportVault(source)
+            await clearVault(source)
+            expect(await source.readDir('')).toEqual([])
+            // The same name in the other store: a vault of its own, empty.
+            const target = await browserVfs(name, { backend: to })
+            expect(await target.readDir('')).toEqual([])
+            expect(target.backend).toBe(to)
+            await importVault(target, zip)
+            expect([...(await exportVault(target))]).toEqual([...zip])
+        }
     })
 })
 

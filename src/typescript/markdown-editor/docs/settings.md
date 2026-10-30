@@ -147,6 +147,39 @@ Offered only where the host gave `share` or `live`:
 - `live.showAuthors` (off): tint each writer's text.
 - `live.presence` (on): the others' carets, with their names.
 
+## Storage (`storage`)
+
+Offered only where the host keeps its vault in the browser's storage and
+says so (`settings: { browserStorage: true }`; the demo does):
+
+- `storage.backend` (`auto`): which browser store keeps the vault.
+  `auto` is storage's rule: IndexedDB in Firefox (whose OPFS costs tens
+  to hundreds of milliseconds a file on a real disk, Mozilla bugs 2072928
+  and 2072923), the OPFS in Chromium and WebKit. `opfs` and `indexeddb`
+  force one.
+
+It is the one setting that cannot be read where it applies: the store is
+chosen before the vault opens, and the settings files are in the vault.
+So the editor declares it and never reads it; the host writes a *change*
+of it through to storage's preference (`setBackendPreference`, in this
+origin's localStorage, which `browserVfs` reads when no `backend` is
+given), and it takes effect on the next reload. The first read of the
+settings is not a change: a vault opened in a store chosen otherwise
+(`?storage=` in the demo) never moves the preference by being read.
+
+Each store holds a vault of its own under the vault's name: switching
+does not bring the vault along. The recipe (also in the setting's
+description and storage's README): *Export vault*, *Clear vault*, switch
+`storage.backend`, reload, *Import vault* (the Commands, `toolbar.vault`).
+The demo holds the write-through from before the import writes anything
+until it ends (an import into the OPFS lands file by file, the archive's
+settings among the first, naming the store it was exported from), then
+sets `storage.backend`, in the scope whose file holds it, and the
+preference to the store the vault is in now; so the vault equals the
+archive but for that value. A change of the setting is said in the title
+bar, with the recipe; and at open, a vault of the same name the other
+store holds (outside its settings) is said too, with its count.
+
 ## The rule for new work
 
 A feature that picks one of several reasonable behaviours declares a
