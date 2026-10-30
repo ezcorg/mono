@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| d262c54 | 7 the context menu's label element and class gone (the label text in the item; share dialog and tests follow); 8 `SlashCommand.kind`: insertions in `/`, actions in Commands (Save, autosave, panels, fold/unfold, Settings, the file commands); 9 the settings file with one writer (writes and re-reads on one chain; a settings write as whole-line hunks away from the typing after pending keystrokes are read; a choice flips at once; leaving writes unsaved edits even with autosave off; a broken file says so at once and "Repair the settings file" mends it line by line with a `.bak`; last-good values kept beside each settings file; comments and block style survive); keys typed during "Create new file" kept and typed into it; the save dot shown at rest (a 6 px filled dot), ⌘S heard on the indicators; 10 `toolbar.indicators: { mount }`: presence and the save dot beside the field (option A of three) | items 7–10 | `>` in the field; the settings file from the palette's settings mode, autosave off from the dot, type, ⌘S; `?ws&peer` | landed; three acceptance passes: 7, 8, 10 clean; 9 clean on every reported fault, the repair path fixed last |
 | 8711934 | 3 a link's preview follows its edited target (`previewKey` folds one page's spellings; Apply and an edit of a bare URL's text in the note keep the line bare; the pin stays while editing); 4 an auto-embed's player removable (an × reached by Tab, `[url]{.nopreview}`, "Show player" in the popover, a Stop/Remove bar over a pressed player); 6 every arrow lands on an embed, Backspace/Delete remove it (a list item's only content takes the item), a letter replaces it; the demo sends no COOP/COEP, so players load in Firefox (`credentialless` is not implemented there; nothing the demo loads needs isolation) | items 3, 4, 6 and the maintainer's COEP note | the demo's `https://ogp.me/` line; the SoundCloud URL on its own line; the Embeds note in Firefox | landed; acceptance clean (3, 4, 6 both browsers, 3 and 4 both sides) |
 | 822c6f4 | `?ws`: a WebSocket relay in the dev server (loopback only, identities claimed not proven, dev only) and a demo transport over it, so two browser contexts share a note without the internet; `?join`: the joining page with an empty vault (no OPFS restore); `scenarios/`: a Playwright suite against the running demo, host and peer contexts, real keys, clicks and a real paste, a screenshot per step from each side, `pnpm scenarios --browser both`; Firefox's first open measured (the VM's disk: fsync ~22 ms; profiles on tmpfs make it 1.5 s) | the maintainer tests with two browsers; a gate needs no relay | `pnpm dev`, then `pnpm scenarios --browser both --url http://127.0.0.1:5173/` | landed; typecheck, build, node 18, scenarios 4/6 (share-join fails honestly: the peer's title bar empty after the join, a peer click sometimes ignored in Chromium) |
 
@@ -659,7 +660,7 @@ screenshots are under `shots/m3-*`.
 | harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | landed (822c6f4) |
 | live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
-| chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 
 ## Gates on the branch
@@ -670,9 +671,37 @@ screenshots are under `shots/m3-*`.
 | harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
 | harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
 | links (8711934) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1042 passed, 5 expected failures, 135 skipped (no failures) |
+| chrome (d262c54) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run`; config; codeblock | ok; 18; 1064 passed, 5 expected failures, 2 load flakes (callout, code-tabs) passing alone; 12; 88 (its e2e files need `/usr/bin/google-chrome`, as always) |
+| chrome (d262c54) | `pnpm scenarios --browser both` against `mono-demo` | Firefox 20/21, Chromium 20/21 (alone; under the full suite's load Chromium's browser process died mid-run and every later scenario failed in 0 s): the only failure `share-join` on the peer's title bar (live-boundary's, fixed on its branch) |
 | links (8711934) | `pnpm scenarios --browser both` against `mono-demo` | 10/14 under load; alone: the four links scenarios pass in both browsers, `type-both-ways` passes in Firefox (load), `embed-removed` in Firefox needed a fresh host profile (the persistent profile kept the document as it was served before the COEP change: the player card said "this page blocks embedded players"; a gotcha now in the suite's README); `share-join` fails on the peer's title bar in both (live-boundary's) |
 
 ## Critiques and what changed because of them
+
+### chrome, reviewed and accepted over three passes
+
+A fresh reviewer measured every menu against the base (rows, offsets,
+the switch and check's place: identical), confirmed no label class
+remained anywhere, and found item 9 not done: the settings file still
+had two writers (the code view's save and the config's write) with no
+order between them, so on Firefox with real disk writes the toggle
+flipped back and typed lines were deleted (a data-loss blocker), and
+leaving a file with autosave off silently dropped the edits; ⌘S did
+nothing with the focus on the dot. Fixed in a round, then three
+acceptance passes by subagents that had not seen the code: the first
+found the race still alive on a Firefox disk profile by a toggle-then-
+type sequence that split a line and broke the file (the merge of a
+settings write placed a trailing newline inside a line being typed),
+the switch lagging seconds, keys lost after "Create new file", the dot
+unreachable with autosave on (decided: shown at rest); the second found
+a space dropped under a faster stress (keystrokes the browser had
+inserted but the code view had not read; and a settings change too
+wide, re-indented comments reaching the typed line), keys lost after
+Create, a comments-only file losing its comment; the third found only
+the new repair path wanting (a broken file saved still said "Saved";
+Repair threw the file away) and everything else clean. Also found and
+recorded, on the base: after a reload typing at a paragraph can land in
+a code block's tab field (`setSelection` in codeblock.ts focusing the
+field); assigned after the landings.
 
 ### links, reviewed and accepted
 
