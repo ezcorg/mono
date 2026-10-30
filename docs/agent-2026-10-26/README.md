@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| a2fccc8 | 5b a live session is the note's, bounded by the grant (`persistence.leaving`; `away`/`here`; live only on a note the share covers; envelopes dropped by note; the peer keeps its note and sees the host as elsewhere; a fence naming an ungranted file empty in the CRDT; comment folders keyed by the full path; a joiner's file commands through the share and gated below contribute; a host reload keeps its share and imports nothing over the peers; newcomers seen at once); 1 the join settles ("Joining…" cleared when the note opens, the toolbar names the file, carets both ways at once, the note editable and focused, keys the instant the note shows held and replayed; a commenter's caret at its character in its suggestion; a caret in the front matter) | items 5b and 1 | `?ws`/`?join&ws` in two browsers: share, suggest, open the settings file, `/embed` elsewhere, come back | landed; three acceptance passes, the third clean on both items in both browsers |
 | d262c54 | 7 the context menu's label element and class gone (the label text in the item; share dialog and tests follow); 8 `SlashCommand.kind`: insertions in `/`, actions in Commands (Save, autosave, panels, fold/unfold, Settings, the file commands); 9 the settings file with one writer (writes and re-reads on one chain; a settings write as whole-line hunks away from the typing after pending keystrokes are read; a choice flips at once; leaving writes unsaved edits even with autosave off; a broken file says so at once and "Repair the settings file" mends it line by line with a `.bak`; last-good values kept beside each settings file; comments and block style survive); keys typed during "Create new file" kept and typed into it; the save dot shown at rest (a 6 px filled dot), ⌘S heard on the indicators; 10 `toolbar.indicators: { mount }`: presence and the save dot beside the field (option A of three) | items 7–10 | `>` in the field; the settings file from the palette's settings mode, autosave off from the dot, type, ⌘S; `?ws&peer` | landed; three acceptance passes: 7, 8, 10 clean; 9 clean on every reported fault, the repair path fixed last |
 | 8711934 | 3 a link's preview follows its edited target (`previewKey` folds one page's spellings; Apply and an edit of a bare URL's text in the note keep the line bare; the pin stays while editing); 4 an auto-embed's player removable (an × reached by Tab, `[url]{.nopreview}`, "Show player" in the popover, a Stop/Remove bar over a pressed player); 6 every arrow lands on an embed, Backspace/Delete remove it (a list item's only content takes the item), a letter replaces it; the demo sends no COOP/COEP, so players load in Firefox (`credentialless` is not implemented there; nothing the demo loads needs isolation) | items 3, 4, 6 and the maintainer's COEP note | the demo's `https://ogp.me/` line; the SoundCloud URL on its own line; the Embeds note in Firefox | landed; acceptance clean (3, 4, 6 both browsers, 3 and 4 both sides) |
 | 822c6f4 | `?ws`: a WebSocket relay in the dev server (loopback only, identities claimed not proven, dev only) and a demo transport over it, so two browser contexts share a note without the internet; `?join`: the joining page with an empty vault (no OPFS restore); `scenarios/`: a Playwright suite against the running demo, host and peer contexts, real keys, clicks and a real paste, a screenshot per step from each side, `pnpm scenarios --browser both`; Firefox's first open measured (the VM's disk: fsync ~22 ms; profiles on tmpfs make it 1.5 s) | the maintainer tests with two browsers; a gate needs no relay | `pnpm dev`, then `pnpm scenarios --browser both --url http://127.0.0.1:5173/` | landed; typecheck, build, node 18, scenarios 4/6 (share-join fails honestly: the peer's title bar empty after the join, a peer click sometimes ignored in Chromium) |
@@ -658,7 +659,7 @@ screenshots are under `shots/m3-*`.
 | Stream | Items | Note | Built by | Critiqued by | Accepted by | Status |
 |---|---|---|---|---|---|---|
 | harness | the `?ws` two-browser transport, `?join`, the `scenarios/` suite | [m3-harness.md](m3-harness.md) | Opus | Opus (fresh) | (the suite is the harness) | landed (822c6f4) |
-| live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh) | running |
+| live-boundary | 5b the grant boundary, 1 the join and live by default | [m3-live-boundary.md](m3-live-boundary.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (a2fccc8) |
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh) | running |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
@@ -671,11 +672,40 @@ screenshots are under `shots/m3-*`.
 | harness (822c6f4) | `pnpm scenarios --browser both` against `mono-demo` | 4/6: `type-both-ways` and `suggest` pass in both; `share-join` fails in both on the joined note's name missing from the peer's field, and in Chromium on the peer's click into the heading ignored (taken by live-boundary) |
 | harness (822c6f4) | `pnpm test:run` | not re-run at this landing (no editor code changed; the builder's run on its branch: 1003 passed, 5 expected failures, two load flakes passing alone); run at the next landing |
 | links (8711934) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run` | ok; 18; 1042 passed, 5 expected failures, 135 skipped (no failures) |
+| live-boundary (a2fccc8) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run`; vault; codeblock | ok; 18; 1087 passed, 5 expected failures, none failing; 112; 88 |
+| live-boundary (a2fccc8) | `pnpm scenarios` against `mono-demo` | not whole: two acceptance scenario files close a browser context the runner shares, so in both browsers the run dies there and every later scenario fails in 0 s (a scenario-file bug, being fixed in a follow-up); run in groups: Firefox's `acc3` group and `accept3-chrome` pass but the commenter's-Enter case (live-components'); `accept-neighbours-edit` fails in Firefox on tmpfs (follow-up) |
 | chrome (d262c54) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; `pnpm test:run`; config; codeblock | ok; 18; 1064 passed, 5 expected failures, 2 load flakes (callout, code-tabs) passing alone; 12; 88 (its e2e files need `/usr/bin/google-chrome`, as always) |
 | chrome (d262c54) | `pnpm scenarios --browser both` against `mono-demo` | Firefox 20/21, Chromium 20/21 (alone; under the full suite's load Chromium's browser process died mid-run and every later scenario failed in 0 s): the only failure `share-join` on the peer's title bar (live-boundary's, fixed on its branch) |
 | links (8711934) | `pnpm scenarios --browser both` against `mono-demo` | 10/14 under load; alone: the four links scenarios pass in both browsers, `type-both-ways` passes in Firefox (load), `embed-removed` in Firefox needed a fresh host profile (the persistent profile kept the document as it was served before the COEP change: the player card said "this page blocks embedded players"; a gotcha now in the suite's README); `share-join` fails on the peer's title bar in both (live-boundary's) |
 
 ## Critiques and what changed because of them
+
+### live-boundary, reviewed and accepted over three passes
+
+A fresh reviewer could not break the note-bound session through
+navigation (undo, fast switching, two peers, a second share, reloads,
+the peer in its own settings file, pastes while away: every message
+posted in the page hooked, nothing leaked) but found two holes older
+than the stream and inside its brief: a fence naming a file outside the
+share sent that file's text to the peer once live (and the stop-live
+save wrote it into the note), and comment folders keyed by the note's
+basename replicated an unshared note's comment; also the last words
+before a second share opened were lost. Fixed, then three acceptance
+passes: the first found the maintainer's sequences clean but a fence
+TYPED while live leaking the file, a joiner's "Create new file" leaving
+it in the shared note, a host reload ending the share with a ghost
+caret, a commenter's caret misplaced in Chromium, the shared note not
+findable by name after leaving; the second found the boundary clean
+everywhere and presence wrong (the host "reappearing" on the peer ten
+seconds after leaving: a second connection's close clearing the away
+state), a reload reverting the peer's last words, carets in the wrong
+suggestion, the host's live-typed fence losing its name, a newcomer
+seen only on the heartbeat; the third was clean on both items and
+found two neighbours (a peer typing the instant its note opens; the
+fence field offering file commands to a commenter), fixed in a fourth
+round. The maintainer's Firefox "Joining… stuck" never reproduced; what
+cleared it was only the toolbar's rebuild, so a live start that failed
+now reports itself in the field.
 
 ### chrome, reviewed and accepted over three passes
 
