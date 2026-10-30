@@ -80,7 +80,7 @@ async function clickIntoLink(page, href) {
     const a = ownLine(page, href).locator(`a[href="${href}"]`).first()
     await settleScroll(page, a)
     const box = await a.boundingBox()
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 80 })
 }
 
 /** Click at the end of `locator`'s text (its last character's right edge). */
@@ -101,14 +101,16 @@ async function clickEnd(page, locator) {
     // the note's first heading in Chromium now and then).
     await page.waitForTimeout(150)
     const inside = () => locator.evaluate((el) => { const { node } = window.editor.view.domAtPos(window.editor.state.selection.from); return el.contains(node) })
-    await page.mouse.click(x, y)
+    // Held as a hand holds it: a press released at once is lost in
+    // Chromium now and then (lib.mjs's `typeAt`).
+    await page.mouse.click(x, y, { delay: 80 })
     await page.waitForTimeout(100)
     // Now and then in Chromium the first click on embeds.md leaves the
     // caret at the note's start (SESSION.md): a person clicks again, and so
     // does this, saying so in the log.
     if (!(await inside())) {
         console.log(`    (the click at the end of "${(await locator.textContent()).slice(-30)}" left the caret at ${await page.evaluate(() => window.editor.state.selection.from)}: clicked again)`)
-        await page.mouse.click(x, y)
+        await page.mouse.click(x, y, { delay: 80 })
         await page.waitForTimeout(100)
     }
 }
@@ -295,7 +297,7 @@ export const scenarios = [
             t.step('↑ from the Vimeo line below')
             const vimeo = ownLine(host, 'https://vimeo.com/76979871')
             const box = await vimeo.locator('a').first().boundingBox()
-            await host.mouse.click(box.x + 2, box.y + box.height / 2)
+            await host.mouse.click(box.x + 2, box.y + box.height / 2, { delay: 80 })
             await host.keyboard.press('Home')
             await host.waitForTimeout(150)
             t.log(`start: ${JSON.stringify(await caretOf(host))}`)
@@ -305,7 +307,7 @@ export const scenarios = [
             t.step('Backspace at the start of the line under the player')
             await settleScroll(host, vimeo)
             const box2 = await vimeo.locator('a').first().boundingBox()
-            await host.mouse.click(box2.x + 2, box2.y + box2.height / 2)
+            await host.mouse.click(box2.x + 2, box2.y + box2.height / 2, { delay: 80 })
             await host.keyboard.press('Home')
             await host.waitForTimeout(150)
             t.log(`before: ${JSON.stringify(await caretOf(host))}`)

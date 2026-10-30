@@ -17,8 +17,15 @@ const heading = (page) => page.locator('.ezco-mde-body h1').first()
 
 /** A paragraph of the scenario's own at the note's end, the caret in it. */
 async function ownParagraph(page, text) {
-    await heading(page).click()
+    // Held as a hand holds it: a press released at once, keys right after,
+    // is lost in Chromium (lib.mjs's `typeAt`).
+    await heading(page).click({ delay: 80 })
+    // A caret key's move is read by the editor a moment later in Chromium
+    // (its selectionchange): the Enter after it waits for it, as a hand
+    // does without trying.
+    await page.waitForTimeout(100)
     await page.keyboard.press('Control+End')
+    await page.waitForTimeout(100)
     await page.keyboard.press('Enter')
     // At the end of a list (the sharing note ends with one), the new empty
     // item's Enter leaves the list: a paragraph of its own.
@@ -142,7 +149,7 @@ export const scenarios = [
             // From the paragraph typed above: a new line, `/callout`, Enter;
             // the kind menu, Enter (Note); the caret in the callout.
             await host.keyboard.press('Escape')
-            await host.locator('.ezco-mde-body p', { hasText: 'A paragraph to open the menus on.' }).click()
+            await host.locator('.ezco-mde-body p', { hasText: 'A paragraph to open the menus on.' }).click({ delay: 80 })
             await host.keyboard.press('End')
             await host.keyboard.press('Enter')
             await host.keyboard.type('/callout', { delay: 30 })
@@ -201,8 +208,10 @@ export const scenarios = [
             await host.keyboard.press('Escape')
 
             t.step('`/` holds the insertions, and no action')
-            await heading(host).click()
+            await heading(host).click({ delay: 80 })
+            await host.waitForTimeout(100)
             await host.keyboard.press('Control+End')
+            await host.waitForTimeout(100) // (as in `ownParagraph`)
             await host.keyboard.press('Enter')
             await host.keyboard.type('/', { delay: 30 })
             await waitFor(host, () => host.evaluate(() => !!document.querySelector('.ezco-mde-slash-menu .ezco-mde-slash-item')), 3000, 'the / menu')
