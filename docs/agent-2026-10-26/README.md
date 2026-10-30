@@ -824,8 +824,66 @@ the helpers' real input, the tmpfs decision.
 
 ## What I would do next
 
-(at the end)
+1. **The scenario suite as a whole run.** Every scenario passes alone or
+   in groups in both browsers, but a whole run of all 85 still dies at
+   one point (the browser gone after `acc2-e-reload-comment`'s end):
+   the `harness2` stream is tracing it (see "Unfinished"). Until it runs
+   through, the gate is the groups.
+2. **The presence wording** ("synced with 1 peer · 1 peer elsewhere in
+   the share" reads like two people) and the empty trailing paragraph
+   a peer's note shows after the list (SESSION.md).
+3. **A host's raw `setContent` on a live note** is sent to the peers as an
+   edit; a guard needs a hook in the sync plugin (SESSION.md, CLAUDE.md).
+4. **Two dots side by side once joined** (the presence state dot and the
+   save dot, told apart by colour alone), and the technical wording of
+   the settings file's parse error.
+5. From the earlier parts' lists: the notes page, live mode's remaining
+   edges, attachment blobs, the sidecar's growth.
 
 ## Questions for the maintainer
 
-(at the end)
+- The peer's view of an absent host is "elsewhere in the share" (the
+  avatar and caret gone, the detail listing them muted, the compact
+  status saying "N peers elsewhere in the share"). Right, or should an
+  absent host read as gone?
+- File suggestions: a commenter's proposed file shows on the host as a
+  card (name, "new file", the code); ✓ creates it, and a name the host
+  already has offers "Keep your file (its contents stay private)" or
+  "Save theirs as … (conflict …)". A contributor's fence naming a file
+  the share does not cover is proposed the same way, never written by
+  itself: an edit grant covers the share's documents, not the host's
+  vault. As decided; say if a contributor should be able to create
+  files outside the share without the host's ✓.
+- `covers`: a share never writes a hidden path (`.settings/…`,
+  `.vault/…`) or a path outside the vault, whoever names it. Fine?
+- Comment folders are keyed by the note's full path now
+  (`comments/docs/plan/` for `docs/plan.md`; a root note keeps
+  `comments/plan/`), so a same-named note in another folder cannot share
+  a folder with a shared note. Existing comments in an old name-keyed
+  folder stay where they are. Acceptable as a format change while
+  comments are still off by default?
+- "Save as you type" off now means no write per keystroke: leaving a
+  file, closing, destroying the editor and the page's `pagehide` still
+  write the unsaved edits. Right, or should off mean the edits are the
+  reader's to save?
+- The settings file's "Repair" (the dot's menu) mends a broken file line
+  by line with a `.bak` of the original and keeps the last-good values
+  beside each settings file (`.<name>.good.json`, one more file per
+  settings file in `.settings/`). Keep, or prefer a plain refusal?
+- The indicators sit right of the title bar's pill (option A), which
+  moves the pill 14 px off centre at rest and shifts it when they
+  appear; options B (left of the pill) and C (the note's corner) are
+  shot in m3-chrome.md. Fine?
+- Commands lists actions only: Save, Save as you type, the panels, Fold
+  and Unfold all, Settings, Open/Create/Import, share, live, who wrote
+  what, a host's own. The model commands (Ask AI, Continue, Summarize)
+  count as insertions and stay in `/`. Right?
+- Editing a bare URL's text in the note keeps it bare (the target
+  follows the text); `http`/`https` of one host fold to one preview.
+  Fine?
+- The demo sends no COOP/COEP now; eznote, codeblock, icanhaz and
+  ezco-web still do, and under WebKit (eznote on macOS) players would be
+  blocked the same way. Should they drop it too?
+- The `?ws` relay cannot prove an identity (`remote` is a claim; a held
+  identity is refused rather than taken over; dev only, loopback only).
+  Keep it as the demo's two-browser mode, with `?iroh` for the real one?
