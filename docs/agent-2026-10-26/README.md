@@ -759,7 +759,17 @@ once, a commenter's pasted link never comes back, no double press; two
 edge findings went to a fifth round: a replayed first click found by
 its index among same-text blocks could tick the wrong task when the
 host split a twin task during the hold, and keys typed with the focus
-already in the note right after a join were dropped.
+already in the note right after a join were dropped. The fifth round
+was reviewed as well: the carried press never ticks another task (the
+host retyping a twin to match, both twins edited, the pressed task
+deleted), the carried caret lands the host's next keys once and sanely
+when a peer deletes the paragraph it types in, a selection survives a
+peer's tick on that task, keys after a join follow the focus (Tab, a
+click, Firefox's body focus, a commenter's link never back). One
+finding, older than the round, went to a sixth: held keys replayed at
+the mouse-down point ignore a selection made during the hold, so
+double-clicking a word and typing over it in the first second after a
+join corrupted the word on both sides.
 
 ### live-fixes, reviewed and accepted over four rounds
 
