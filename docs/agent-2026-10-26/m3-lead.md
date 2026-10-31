@@ -66,3 +66,15 @@ decisions the lead took before and between the streams.
   sending while the host is elsewhere, and envelopes are keyed by the
   share's channel and the note's id, which nothing checks against the
   file the editor shows.
+
+## The wrap-up (2026-10-31, 15:07Z and 15:39Z, operator messages m13 and m14)
+
+The operator ended the mission with the weekly quota near its limit: no
+new rounds, critiques or verifications; the third verification lands
+as its record stands; the sixth round of final-fixes lands only on a
+clean whole suite, else stays on its branch written up as unfinished.
+Its suite was 577/580 with `critic5-first-click-other-made-twin`
+failing in both browsers on its base as well, so it stays on
+`wip/final-fixes5` (5f24203d), a second ref in the bundle. The final
+tip's code is 99f7acad; the records and the review document's closing
+follow it.

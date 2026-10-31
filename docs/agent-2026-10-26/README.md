@@ -680,7 +680,7 @@ screenshots are under `shots/m3-*`.
 | idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh): the recipe in both browsers | landed (1431d964) |
 | fast-suite | (operator message m8) the scenario suite made cheap: no fixed sleeps, a test surface on the editor, timing knobs, workers, one matrix per stream | [m3-fast-suite.md](m3-fast-suite.md) | Opus | Opus (fresh) | (the final pass runs on it) | landed (b150b0a8) |
 | live-fixes | (not in the brief) the editor bugs the fast suite exposed behind items 1, 5a, 5b and 6: the live save, autolinks on a peer's change, first keys, reloads, typing beside a widget, dead connections | [m3-live-fixes.md](m3-live-fixes.md) | Opus | Opus (fresh), four rounds | (the final pass) | landed (f267d258) |
-| final-fixes | the final pass's six findings: the first click on a task box, joining over a same-named note, cut and copy of an embed, Clear vault with a share, a second share, a joined share across a reload | [m3-final-fixes.md](m3-final-fixes.md) | Opus | Opus (fresh), two rounds | a fresh re-pass on the tip (dae61cc5): clean as asked, three neighbouring findings | landed (dae61cc5, 10da65e5, 96d2deda, b1a26009, 01b00ecb, 99f7acad); a sixth and last round (held keys over a selection) running |
+| final-fixes | the final pass's six findings: the first click on a task box, joining over a same-named note, cut and copy of an embed, Clear vault with a share, a second share, a joined share across a reload | [m3-final-fixes.md](m3-final-fixes.md) | Opus | Opus (fresh), two rounds | a fresh re-pass on the tip (dae61cc5): clean as asked, three neighbouring findings | landed (dae61cc5, 10da65e5, 96d2deda, b1a26009, 01b00ecb, 99f7acad); the sixth round NOT landed: on `wip/final-fixes5` (5f24203d, in the bundle), see unfinished |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 | focus | (not in the brief) a code block's field taking the focus and the page scrolling on load, found on the base | [m3-focus.md](m3-focus.md) | Opus | Opus (fresh) | Opus (fresh), two rounds | landed (67dfb2f) |
@@ -1013,6 +1013,19 @@ note and a settings line, on a joiner and on a host with a peer joined;
 with a share open the share does not survive it, as decided and
 documented.
 
+**Where the mission ends (the operator's wrap-up, m13 and m14).** Every
+one of the maintainer's ten items passes as asked in both browsers on
+the final tip, by three fresh passes (the final pass on f267d258, the
+re-pass on dae61cc5, the verifications on 10da65e5, 01b00ecb and
+99f7acad), with every reproduction a case in the stream matrices. Of
+what those passes found in the neighbouring things, everything is fixed
+and verified except: a second share of a different note dropping the
+first share's peer (a design change, asked below), the commenter's blind
+keys after Enter on a link going nowhere without a word, the ogp.me
+card's dependence on this VM's network, and the sixth round's selection
+fix left on its branch. The whole fast suite on the final tip is
+565/566 (the one alone 6/6) with the four two-share cases `open`.
+
 ## Unfinished or known broken
 
 - **The fast suite's target (m8) is not met on this VM (the fast-suite
@@ -1039,6 +1052,26 @@ documented.
   a design change (an open share per note, an away slot per share, the
   demo keeping and reopening several shares, the 5b boundary suite
   rerun), written up in m3-final-fixes.md and asked below; not started.
+- **Round 6 of final-fixes, not landed (`wip/final-fixes5` at 5f24203d,
+  a second ref in the bundle).** The fifth round's critique found that
+  keys held while a joined note starts were replayed at the mouse-down
+  point, ignoring a selection made during the hold: double-clicking a
+  word in the first second after a join and typing over it corrupted
+  the word on both sides (`critic5-join-keys-over-selection`, `open` on
+  the branch tip). The round fixes it (a standing selection is typed
+  over once when the hold ends; Shift with Home, End, ← and → while held
+  extends the selection; a drag case, a Shift+End case and a vitest
+  case prove it in both browsers) and its gates were typecheck, build,
+  node, vitest 301/301 and 300/300, the groups 3×, and the whole suite
+  577/580. Under the operator's wrap-up rule (m13, m14: land only on a
+  clean whole suite) it stays on its branch: one of the three was
+  `critic5-first-click-other-made-twin` in both browsers, which also
+  fails on the round's base 2279ead7 (the host changing task A's text
+  to B's while the joiner presses B ends with one ticked task holding
+  two paragraphs, not traced; SESSION.md on the branch), the other two
+  pass alone. The maintainer can land it with
+  `git merge --squash wip/final-fixes5` after reading its note's
+  round-6 section.
 - **The ogp.me preview card is environment-dependent.** The dev
   server's own fetch of `https://ogp.me/` hits its 8 s timeout on this
   VM now and then (19 times in one session, while `curl` from the shell
