@@ -742,6 +742,20 @@ Recorded: a host clearing its vault with a peer joined leaves the peer's
 status unchanged; the joiner's input hold can outlast `live.ready`, so
 keys typed into the title bar during it can reach the note; the
 embed-keys cut/copy vitest case is flaky under a shared clipboard.
+The third round (the re-pass's findings) was reviewed again: the title
+bar pressed during the hold as commenter and editor at both timings held
+exactly what was typed with the pasted link never back; every spelling
+of an unshared name was refused except hidden paths, which the lead
+closed in two steps (`.hidden/plan`, then `.settings/evil`: only the
+person's own settings files are exempt), the reviewer's fifteen cases
+in the live matrix; "Rename to" an unshared name doing nothing is
+recorded. The fourth round (the verification's finding) was reviewed
+too: a click into the note then typing lands once, a second Enter joins
+once, a commenter's pasted link never comes back, no double press; two
+edge findings went to a fifth round: a replayed first click found by
+its index among same-text blocks could tick the wrong task when the
+host split a twin task during the hold, and keys typed with the focus
+already in the note right after a join were dropped.
 
 ### live-fixes, reviewed and accepted over four rounds
 
