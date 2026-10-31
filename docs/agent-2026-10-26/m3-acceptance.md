@@ -1686,3 +1686,81 @@ this verification tried is on items 1 and 5a:
    without a word (`final4-blind-keys-*`); nothing lands anywhere.
 4. Intermittent in the suite only: `accept-settings-sides-edit`,
    `accept-c-live-bullet-d2`, `accept-wrap-probe-1000` (0/6 alone each).
+
+## Final verification 3 (2026-10-31, tip 99f7acad)
+
+The same subagent, on round 5's tip: worktree `/work/wt/final5`
+(`wip/final5`), dev server `wt-final5-dev` on 5196, every run under a
+systemd unit with the wrapper browsers, the same rules. New cases are
+prefixed `final5-`, added to `accept-live-components.scenario.mjs`.
+
+### The whole suite
+
+`pnpm scenarios --browser both` (unit `wt-final5-suite`, started once
+`gate-final3` had ended): **577/580 passed in 25 min 27 s wall** (43 min
+56 s CPU, 99 min 46 s summed). The 4 open `final-two-shares-*` runs
+failed as recorded (no other case is `open` now). 4 slow timing proofs
+were not run.
+
+| case | in the suite | alone | verdict |
+|---|---|---|---|
+| `accept-c-suggest-link-preview-ogp` (Firefox) | the suggested ogp.me card not drawn on either side within 5 s | failed 10 of 13 (Chromium 5/7, Firefox 5/6) | intermittent, environment: see 3 below |
+| `accept-wrap-probe-1400` (Chromium) | one key path missed ✓ | 6/6 pass | intermittent (load) |
+| `accept-file-exists-src_App_tsx-keep` (Chromium) | failed | 6/6 pass | intermittent (load) |
+
+Ten slowest: the four `final-two-shares-*` runs (44.7–50.0 s),
+`accept-chrome-settings-file-rounds` 38.8 s (Firefox) and 38.6 s
+(Chromium), `acc3-caret-commenter-p2-item2-settled` 26.8 s and `-item2`
+26.0 s (Firefox), `accept-c-live-link-preview-ogp` 24.3 s (Firefox),
+`acc3-caret-commenter-p2-item2` 22.4 s (Chromium).
+
+Groups, three times each in both browsers (the first with `--acceptance`):
+
+| group | each run |
+|---|---|
+| `critic3` | 16/16 |
+| `critic4` | 10/10 |
+| `final-` | 62/62, and the 4 open `final-two-shares-*` failing |
+| `final2-` | 42/42 |
+| `final3-` | 20/20 |
+| `final4-` | 28/28, including `same-block-while-host-types`, no longer `open` |
+| `final5-` | 16/16, including my 7 new cases |
+
+### The items
+
+Items 2, 3, 4, 5b (but the open two shares), 6, 7, 8, 9, 10 and 11: their
+cases all pass in the suite in both browsers; verdicts unchanged.
+
+| item | what I did | Chromium | Firefox | cases | shots | verdict |
+|---|---|---|---|---|---|---|
+| 5a the kept first press | the round's twin cases: the host adds a same-text task above (`host-inserts-above`), deletes the clicked line (`host-deletes-pressed`), types in it (`host-edits-pressed`), splits a twin (`critic4-…-host-splits`), all during the join; the host typing in the clicked task's own line (`final4-…-same-block-…`); new: two peers ticking twin tasks at the same moment, the host ticking while a peer types in that line | inserted above: dropped (nothing ticked) in every run; deleted: nothing ticked; typed in: the pressed one ticked; split: the pressed one ticked; never another task in any run. Same block: ticked on both sides, the host's words whole. Two peers: both twins ticked on all three sides. Host ticks while the peer types: ticked, the peer's words whole in that line, none elsewhere | same | `final4-first-click-twin-tasks-*`, `critic4-first-click-twin-tasks-host-splits`, `final4-first-click-same-block-while-host-types`, `final5-tick-while-host-types-in-line`, `final5-two-peers-tick-twins-at-once`, `final5-host-ticks-while-peer-types-in-line` | m3-final5-5a-same-block-ticked-peer-firefox, m3-final5-5a-twin-inserted-above-dropped-host-chromium, m3-final5-5a-two-peers-twins-peer2-chromium, m3-final5-5a-host-ticks-peer-types-host-firefox | passes |
+| 1 keys during a join | the round's `critic4-join-keys-*` (click into the note, Tab as editor, Enter twice, commenter) and `final4-title-bar-keys-before-first-frame`; my `final4-blind-keys-*`; new: keys at the joined note's first frame, no click, as commenter and editor at fast and real timing; Tab then keys as a commenter | the keys follow the focus: an editor's join puts the focus in the note at its first frame, so the keys are typed once at the caret, on both sides. A commenter's focus stays in the field, so the keys reach neither note and the field ends naming the note. A commenter's Tab lands on a title-bar button, so its keys go nowhere. Keys typed before the first frame stay in the field and are dropped | same | `final5-keys-first-frame-{fast,real}-{comment,edit}`, `final5-keys-tab-comment`, `critic4-join-keys-*`, `final4-*` | m3-final5-1-first-frame-keys-edit-host-firefox, m3-final5-1-first-frame-keys-comment-peer-chromium | passes, as the round describes |
+
+### What failed or looked wrong, ranked
+
+1. **A second share of a different note drops the first share's peer**
+   (5b). Unchanged, `final-two-shares-*` open.
+2. Looked: after Enter on the link, the same blind keys land in the note
+   for an editor and nowhere for a commenter. An editor's join moves the
+   focus into the note, a commenter's does not; this is consistent with
+   "keys go where the focus is", but a person cannot tell the two apart
+   without looking. A commenter's Tab after the join lands on a title-bar
+   button, so keys typed then are dropped silently.
+3. **`accept-c-suggest-link-preview-ogp` fails most runs alone now**
+   (10 of 13, both browsers; `accept-c-live-link-preview-ogp` passes).
+   - Over this session the dev server's log shows its own fetch of
+     `https://ogp.me/` aborting on its 8 s timeout 19 times, while `curl`
+     from the shell gets ogp.me in 0.1 s and the server's `/__preview`
+     answers at once when asked directly.
+   - In the failing runs the card never comes, even after the host
+     accepts (shot in the run's output only).
+   - The dev server is also asked for previews of every partial URL
+     while the commenter types the suggestion (`https://o`, `https://og`,
+     `https://ogp.`, `https://ogp.m`: 25 such requests, several failing
+     DNS). I did not tell whether that or the server's own outbound fetch
+     is what keeps the card away; I did not try an older tip to see
+     whether round 5 changed it.
+   - Recorded as environment-dependent, not as an editor regression,
+     pending that check.
+4. Intermittent in the suite only: `accept-wrap-probe-1400`,
+   `accept-file-exists-src_App_tsx-keep` (0/6 alone each).

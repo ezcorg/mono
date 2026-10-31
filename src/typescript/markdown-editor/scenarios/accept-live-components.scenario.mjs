@@ -2386,3 +2386,124 @@ scenarios.push({
         await t.shots('ticked')
     },
 })
+
+// ------------------------------------------------------------------------------
+// Final verification 3 (2026-10-31, tip 99f7acad): two peers ticking twin
+// tasks at once; the host ticking while a peer types in that line; keys at
+// the joined note's first frame (commenter and editor, both timings) and
+// after Tab as a commenter, judged by where the focus was.
+// ------------------------------------------------------------------------------
+
+scenarios.push({
+    name: 'final5-two-peers-tick-twins-at-once',
+    tags: ['accept', 'final5', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const u = uid()
+        const twin = `Twin ${u}`
+        await newBlockAfterList(host)
+        await typeKeys(host, `- [ ] ${twin}`)
+        await host.keyboard.press('Enter')
+        await typeKeys(host, twin)
+        await idle(host)
+        const { shareNote, joinByToolbar } = await import('./lib.mjs')
+        const link = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        const a = await t.peer()
+        const b = await t.side('peer2')
+        await joinByToolbar(a, link)
+        await joinByToolbar(b, link)
+        for (const p of [a, b]) await t.within(p, async () => (await stateOf(p))?.live?.ready, 10_000, 'live')
+        await t.settled([host, a, b])
+        const twins = (p) => p.locator('.ezco-mde-body li', { hasText: twin })
+        t.step('peer A ticks the first twin, peer B the second, at once')
+        await Promise.all([twins(a).nth(0).locator('input[type=checkbox]').click(), twins(b).nth(1).locator('input[type=checkbox]').click()])
+        await Promise.all([idle(a), idle(b)])
+        await t.settled([host, a, b])
+        const lines = async (p) => (await markdownOf(p)).split('\n').filter((l) => l.includes(twin))
+        const want = await lines(host)
+        t.log(`host ${JSON.stringify(want)}`)
+        t.eq(want.length, 2, 'two twins on the host')
+        t.expect(want.every((l) => l.includes('[x]')), 'both ticked on the host')
+        for (const [side, p] of [['A', a], ['B', b]]) t.eq(await lines(p), want, `peer ${side} the same`)
+        await t.shots('ticked')
+    },
+})
+
+scenarios.push({
+    // The reverse of final5-tick-while-host-types-in-line: the peer types
+    // at the end of the host's task line while the host ticks its box.
+    name: 'final5-host-ticks-while-peer-types-in-line',
+    tags: ['accept', 'final5', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const u = uid()
+        await hostTask(t, host, u)
+        const { peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await arrived(t, host, peer)
+        const words = ` peer ${u} one peer ${u} two`
+        await clickEnd(peer, peer.locator('.ezco-mde-body li', { hasText: `Final task ${u}` }).locator('p').first())
+        const typing = typeKeys(peer, words)
+        await taskBox(host, u).click()
+        await typing
+        await idle(peer)
+        await idle(host)
+        await arrived(t, host, peer)
+        const line = (md) => md.split('\n').find((l) => l.includes(`Final task ${u}`))
+        t.log(`after: host ${JSON.stringify(line(await markdownOf(host)))} peer ${JSON.stringify(line(await markdownOf(peer)))}`)
+        for (const [side, page] of [['host', host], ['peer', peer]]) {
+            t.expect(/\[x\]/.test(line(await markdownOf(page)) ?? ''), `${side}: ticked`)
+            t.expect((line(await markdownOf(page)) ?? '').includes(words.trim()), `${side}: the peer’s words whole in the line`)
+        }
+        t.expect(!(await markdownOf(host)).split('\n').some((l) => !l.includes(`Final task ${u}`) && l.includes(`peer ${u}`)), 'none of the peer’s words in another line')
+        await t.shots('ticked')
+    },
+})
+
+for (const rights of ['comment', 'edit']) {
+    for (const how of ['first-frame-fast', 'first-frame-real', 'tab']) {
+        if (how === 'tab' && rights === 'edit') continue // critic4-join-keys-tab
+        scenarios.push({
+            // Keys at the joined note's first frame, no click (or Tab then
+            // keys): where the focus was decides. In the field: in neither
+            // note. In the note: in it once at the caret, on both sides (a
+            // suggestion for a commenter). Never split, never twice.
+            name: `final5-keys-${how}-${rights}`,
+            tags: ['accept', 'final5', 'item-1'],
+            timing: how === 'first-frame-real' ? 'real' : 'fast',
+            timeout: 120_000,
+            async run(t) {
+                const host = await t.host()
+                const peer = await t.peer()
+                const { shareNote } = await import('./lib.mjs')
+                const link = await shareNote(host, rights)
+                await host.keyboard.press('Escape')
+                const u = uid()
+                const keys = `k${u}`
+                await joinToFirstFrame(peer, link)
+                if (how === 'tab') await peer.keyboard.press('Tab')
+                const focus = await peer.evaluate(() => (document.activeElement?.closest('.ezco-mde-body') ? 'note' : document.activeElement?.classList.contains('cm-toolbar-input') ? 'field' : document.activeElement?.tagName ?? ''))
+                await peer.keyboard.type(keys)
+                await idle(peer)
+                await arrived(t, host, peer)
+                const peerCount = (await markdownOf(peer)).split(keys).length - 1
+                const onHost = (await markdownOf(host)).includes(keys) || (await suggestedTextOf(host)).includes(keys)
+                const field = await titleField(peer).inputValue()
+                t.log(`focus at the keys: ${focus}; in the peer's note ${peerCount}×; on the host ${onHost}; field ${JSON.stringify(field)}`)
+                if (focus === 'note') {
+                    t.eq(peerCount, 1, 'in the peer’s note once')
+                    t.expect(onHost, rights === 'edit' ? 'on the host' : 'on the host, as a suggestion')
+                    if (rights === 'comment') t.expect((await suggestedTextOf(host)).includes(keys), 'as a suggestion')
+                } else {
+                    t.eq(peerCount, 0, 'not in the peer’s note')
+                    t.expect(!onHost, 'not on the host')
+                }
+                // Partial keys anywhere (split between field and note).
+                t.expect(!(await markdownOf(peer)).includes(u) || peerCount === 1, 'not split')
+                await t.within(peer, async () => (await titleField(peer).inputValue()) === 'sharing.md', 8000, 'the field names the note')
+                await t.shots('keys')
+            },
+        })
+    }
+}
