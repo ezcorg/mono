@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| f267d258 | the editor bugs the fast suite exposed: a live save writes over live renders only (any other latest version kept as `<name> (conflict <id>).md` with a notice and "Open that version"; a refused save never takes the file into a live note; the base read inside the log's lock, so no stray copy at a writer handover); no autolink on a peer's change (a flush mid-URL no longer splits the link); a joined note's first keys land where clicked; a title-bar button keeps its keys while input is held; refresh takes a note in only when its file changed (typing through a host reload no longer lost); a word typed with the browser caret inside a live widget lands whole at the widget, keeping marks, ProseMirror widgets only; a connection never heard from expires, live writers expire with the liveness window, the `?ws` transport drops a connection closed before taken | the fast suite ran the maintainer's sequences hundreds of times at speed and found what the slow suite's sleeps had hidden; 5b's host back from away never got the peer's words | `pnpm scenarios --browser both` (370/370, no `open` scenario left); `acc2-a-5b-*`, `acc3-first-keys-*`, `acc3-reload-*`, `accept-c-live-url-paused`, `timing-*`; `boundary.test.ts` and `suggestions.test.ts` | landed; critiqued over four rounds; its acceptance is the final pass |
 | b150b0a8 | (operator message m8) the scenario suite made cheap: `src/lib/editor/testing.ts` exposes the editor's state as `editor.storage.testing` (`state()`, `whenIdle()`, `track()`) and every wait in the suite is on it (the note's load, the session's settling, the toolbar's search state, the popover's preview, media, carets by key, the comments panel, the host's indexing); `?timing=fast` shortens the liveness, join and flush windows for the gate, the one real-time proof of each window a `slow` scenario; the runner takes `--workers N` per engine with both browsers at once, one `accept-<stream>.scenario.mjs` per stream (older generations folded and deleted), an `open: '<why>'` marker for scenarios failing on a recorded editor bug (run and reported apart, not failing the gate), the ten slowest and an `(over 20 s)` mark; keys typed one at a time with a drawn frame each, clicks pressed until seen (m12: no person's pace); the vitest suites on a held disk and a mocked clock; the fence-file writer's timer cleared on a view rebuild, the peer list one entry per person | the whole suite took 2 h 08 min with 349 sleeps and 119 typing delays; a gate that cannot run after every change is not a gate; the maintainer's rule (m12) that every wait is on exposed state | `pnpm scenarios --browser both` (about 15.5 min at 2 workers per engine, 183 scenarios each, 14 `open`); `--slow --grep timing` for the real-time windows; `--acceptance` for a screenshot per step; the README in `scenarios/` | landed; whole runs 338/338, 337/338, 336/338 (the failures pass alone); the 10-minute target not met on this VM (4 workers finish in 10.5 min but the load breaks the editor: see unfinished) |
 | 1431d964 | (operator messages m9, m10) `browser/idb.ts`: an IndexedDB store behind `VfsInterface`, chosen by engine (Gecko) with `storage.backend` and `?storage=`; `batch` and `rmdir` on every backend (one commit per restore, log append, created file, import, clear); Export vault (a byte-faithful zip), Import vault (empty vaults only, folder-less zips accepted, progress shown), Clear vault (a counted confirmation); the switch recipe documented and held through an import; the store in use said in the header and the settings row | Firefox's OPFS is slow per file (the maintainer's bugs 2072928, 2072923) | Firefox on a disk profile: the demo opens in ~2 s and the title bar's search answers in ms; `>` Export vault / Clear vault / Import vault | landed; critiqued; accepted by the recipe performed in Firefox on disk and in Chromium with the vault identical after |
 | b447848 | 5a suggestions drawn as the structures they are (list items, headings, quotes, callouts, tables, fences as cards, a properties card, math and cards rendered as the note does); every node and mark typed live and as a suggestion both ways in `live/components.test.ts`; a block inserted beside one of its kind converging; proposed files (a card with the name and code; ✓ creates; an existing name offers "Keep your file (contents stay private)" or a conflict copy); `detached` fences live; the fence-file writer bounded by one `covers` (the share's paths, never hidden or out-of-vault paths); 2 the ✓ × pill after the suggestion's last word, keyboard-reachable, chained and overlapping rules in the titles | items 5a and 2 | `?ws`/`?join&ws`: the peer adds items 4 and 5 under Can comment; `/code` with a name; an existing name | landed; two acceptance passes (the second nearly clean; its remainder fixed in a third round) |
@@ -667,6 +668,7 @@ screenshots are under `shots/m3-*`.
 | live-components | 5a every component both sides, file suggestions, 2 the suggestion controls | [m3-live-components.md](m3-live-components.md) | Opus | Opus (fresh) | Opus (fresh), two passes | landed (b447848) |
 | idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh): the recipe in both browsers | landed (1431d964) |
 | fast-suite | (operator message m8) the scenario suite made cheap: no fixed sleeps, a test surface on the editor, timing knobs, workers, one matrix per stream | [m3-fast-suite.md](m3-fast-suite.md) | Opus | Opus (fresh) | (the final pass runs on it) | landed (b150b0a8) |
+| live-fixes | (not in the brief) the editor bugs the fast suite exposed behind items 1, 5a, 5b and 6: the live save, autolinks on a peer's change, first keys, reloads, typing beside a widget, dead connections | [m3-live-fixes.md](m3-live-fixes.md) | Opus | Opus (fresh), four rounds | (the final pass) | landed (f267d258) |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 | focus | (not in the brief) a code block's field taking the focus and the page scrolling on load, found on the base | [m3-focus.md](m3-focus.md) | Opus | Opus (fresh) | Opus (fresh), two rounds | landed (67dfb2f) |
@@ -676,6 +678,8 @@ screenshots are under `shots/m3-*`.
 
 | Landing | Gate | Result |
 |---|---|---|
+| live-fixes (f267d258) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; storage; codeblock; `pnpm test:run` | ok; ok; 19; 238; 88 (the e2e files need `/usr/bin/google-chrome`, as always); 1183 passed, 6 expected failures, one load flake (`status` opens its detail on Enter) passing alone 3/3 |
+| live-fixes (f267d258) | `pnpm scenarios --browser both` against `mono-demo`, the whole fast suite under systemd (185 scenarios per browser, 2 workers per engine), run beside the final pass's own whole suite (load average 20) | 362/370 in 19 min 14 s; no `open` scenario left. The eight failures rerun alone three times each in both browsers: 40/42 runs pass; the two that do not are the browser and the network, not the editor: Firefox's process went away mid-scenario three times (`acc3-away30-comment` once, `focus-empty-fence-reload` and `accept-focus-empty-fence-reload` once each, 'Target page, context or browser has been closed'), and `accept-c-suggest-link-preview-ogp` failed once in both browsers at the same moment on the card not drawn within 5 s (the fetch of ogp.me, as the live-fixes critic had traced to DNS timeouts on this machine) |
 | fast-suite (b150b0a8) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; codeblock; `pnpm test:run` | ok; ok; 18; 88 (the e2e files need `/usr/bin/google-chrome`, as always); 1166 passed, 6 expected failures, two load flakes (`rich-embeds` pressed from the keyboard, `status` opens its detail on Enter) passing alone 3/3 (42/42 each run) |
 | fast-suite (b150b0a8) | `pnpm scenarios --browser both` against `mono-demo`, the whole fast suite under systemd (183 scenarios per browser, 2 workers per engine) | 332/334 on the gate in 15 min 43 s wall, 27 min CPU, and 23/32 `open` ones passing; the two failures (`accept-fence-before-edit` Chromium, `storage-switch-recipe` Firefox) pass alone 6/6 each; the nine `open` failures are the recorded editor bugs (the reload races, first keys at a joined note's end, the autolink flush mid-URL, the held press after a comment card, the away count), five of them live-fixes' |
 | harness (822c6f4) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node` | ok; 18 passed (13 relay) |
@@ -694,6 +698,35 @@ screenshots are under `shots/m3-*`.
 | links (8711934) | `pnpm scenarios --browser both` against `mono-demo` | 10/14 under load; alone: the four links scenarios pass in both browsers, `type-both-ways` passes in Firefox (load), `embed-removed` in Firefox needed a fresh host profile (the persistent profile kept the document as it was served before the COEP change: the player card said "this page blocks embedded players"; a gotcha now in the suite's README); `share-join` fails on the peer's title bar in both (live-boundary's) |
 
 ## Critiques and what changed because of them
+
+### live-fixes, reviewed and accepted over four rounds
+
+A fresh reviewer took the permission and convergence review of live
+mode. Bugs 2, 3, 5 and 6 held: a URL typed with a pause, cut by
+`maxWait`, or with no word end gives one whole link and the same
+Markdown on both sides; held keys are replayed, not dropped, if live
+mode fails to start; the chrome guard is limited to text fields; a
+tool's write to an open unchanged note is taken in. The boundary could
+not be broken: a non-writer never writes, a comment grant is refused by
+the log. Bug 1's first fix (a live save on the log's head) traded the
+5b loss for a quieter one: a save made outside live mode by a third
+contributor or a tool was overwritten with no copy and no notice, and
+the history it went to has no UI; the retry path also left the very
+conflict copy it set out to avoid. The builder answered with the rule
+that stands (only a live render is written over; anything else is kept
+as a copy with a notice; the base read inside the log's lock). The
+reviewer's second pass found the widget-caret fix still splitting a
+word in two places (the first key at the widget, the rest at the stale
+editor caret) and a gap in the live-writer rule (a key heard once
+counted as live until the session ended); both fixed, the reviewer's
+cases folded into `boundary.test.ts` and `suggestions.test.ts`
+(31/31 both engines), and its last attempts to split a word, plain and
+bold, by click and by End, failed. The rebase onto the landed fast
+suite found one regression of the stream's own (a footnote's `:` typed
+by the widget path, bypassing the input rule; now ProseMirror widgets
+only). Recorded, not fixed: one unexplained wrong-block insertion in
+about nineteen runs, link previews fetched for half-typed URLs while a
+peer types one live.
 
 ### fast-suite, reviewed and accepted after a round
 
@@ -896,14 +929,20 @@ the helpers' real input, the tmpfs decision.
   critic's requirement), the caret-commenter cases on the editor's slow
   drawing of a caret inside another commenter's suggestion; marking
   them `slow` would drop them from the gate, so they stay.
-- **Scenarios `open` on editor bugs (fast-suite, then live-fixes).**
-  Fourteen scenarios run and are reported apart without failing the
-  gate: words lost on an instant F5 (`acc3-reload-*`), keys typed the
-  instant a joined note opens landing at its end (`acc3-first-keys-*`),
-  a suggested own-line URL arriving in two changes never getting its
-  card, a flush mid-URL fixing the autolink to the part typed before it,
-  a held press into the note lost right after a comment-card click, the
-  away count. The live-fixes landing says which of them it closed.
+- **Scenarios `open` on editor bugs: none left.** The fast suite's
+  fourteen `open` scenarios all pass since the live-fixes landing
+  (f267d258) and the markers are gone; the runner keeps the marker for
+  the next such bug.
+- **Intermittent under load (recorded, not fixed).** A whole run at two
+  workers per engine shows 0-2 flakes that pass alone: a fence suggestion
+  accepted before an edit, the storage switch recipe, a caret drawn late
+  inside another commenter's suggestion, the controls at 1400 px; the
+  vitest `components` file in Firefox under load ("a fence named by a
+  file", "a second fence as a tab"); `rich-embeds` pressed from the
+  keyboard and `status` opening its detail under the full `test:run`.
+  Under four workers per engine the typing peer's own note loses what
+  it typed live: an editor bug under load with no repro scenario yet
+  (SESSION.md).
 - **Firefox's OPFS (the idb stream, m3-idb.md).** The demo's vault is in
   IndexedDB in Firefox now: on this disk its first open went from 87 s to
   1.5 s and the title bar's first search from 18.6 s to 4 ms. What still
