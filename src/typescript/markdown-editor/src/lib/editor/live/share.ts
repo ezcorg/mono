@@ -458,17 +458,31 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                     // with nothing saying it is not shared
                     // (final2-first-click-wikilink-ungranted). Only the
                     // editor's own settings files are exempt: every other
-                    // hidden path (`.hidden/plan`) is a note like any other,
-                    // and letting `isHidden` through opened an empty one
-                    // (the round-3 critique, critic3-joiner-wikilink-spellings).
-                    const settingsOf = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean } }).settings
+                    // hidden path (`.hidden/plan`, `.settings/evil`) is a note
+                    // like any other, and letting `isHidden` or the whole
+                    // settings folder through opened an empty one (the round-3
+                    // critique, critic3-joiner-wikilink-spellings).
+                    // "Own" means the files the scopes name (and the schema
+                    // beside them), not the whole settings folder: a made-up
+                    // name under `.settings/` is a note like any other
+                    // (the critic's `[[.settings/evil]]`).
+                    const ownSettingsFile = (clean: string) => {
+                        const st = (editor.storage as unknown as { settings?: { file?: (scope: string) => string | null; scopes?: () => string[]; config?: { root?: string } | null } }).settings
+                        if (!st?.file || !st.scopes) return false
+                        const root = (st.config?.root ?? '.settings').replace(/^\/+/, '')
+                        if (clean === `${root}/schema.json`) return true
+                        return st.scopes().some((scope) => {
+                            const file = st.file!(scope)
+                            return !!file && normalizePath(file) === clean
+                        })
+                    }
                     persistence.refuseOpen = async (target) => {
                         const state = storage.state
                         if (!state || persistenceOf(editor)?.options.fs !== state.share.store) return null
                         const clean = normalizePath(target)
                         // What the share took, or a note made in it ("Create
                         // new file" on a contributor's share, through its log).
-                        if (inShare(state.share, clean) || settingsOf()?.isSettingsFile?.(clean)) return null
+                        if (inShare(state.share, clean) || ownSettingsFile(clean)) return null
                         const head = await state.share.log.head(clean).catch(() => null)
                         return head && !head.deleted ? null : `${clean} is not shared with you`
                     }

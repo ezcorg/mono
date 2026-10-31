@@ -858,7 +858,7 @@ scenarios.push({
     tags: ['live', 'share', 'final2', 'critic'],
     async run(t) {
         const host = await t.host()
-        const targets = ['readme', './README', '../README', 'docs/../README', 'README.MD', '.hidden/plan']
+        const targets = ['readme', './README', '../README', 'docs/../README', 'README.MD', '.hidden/plan', '.settings/evil', 'docs/.hidden/plan']
         t.step('the host writes the wikilinks, then shares')
         await typeAt(host, lastParagraph(host), ' ')
         for (const target of targets) {
@@ -884,7 +884,7 @@ scenarios.push({
             const told = await waitFor(peer, async () => (await stateOf(peer))?.toolbar?.status ?? null, 3000, 'a status').catch(() => null)
             const s = await stateOf(peer)
             t.log(`[[${label}]]: told ${JSON.stringify(told)}`)
-            if (!label.startsWith('.')) t.expect(/not shared with you/.test(told ?? ''), `[[${label}]]: the peer told it is not shared`)
+            t.expect(/not shared with you/.test(told ?? ''), `[[${label}]]: the peer told it is not shared`)
             t.log(`[[${label}]]: file ${JSON.stringify(s?.file.path)} status ${JSON.stringify(s?.toolbar?.status)}`)
             const text = await textOf(peer)
             t.expect(!readmeLines.some((l) => text.includes(l.replace(/[#*`[\]]/g, '').slice(0, 30))), `[[${label}]]: nothing of the host’s README.md on the peer`)
