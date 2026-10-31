@@ -944,3 +944,18 @@ Incidental findings, deferred (see AGENTS.md).
   (a `waitFor` at 2.2 s), 3 of 4 on 82de6a69 itself: not this round's.
 
 - (final-fixes round-3 critique) On a joiner, "Rename to <unshared name>" from the title bar does nothing and says nothing: the peer stays on its note, the field goes back, no status. It should not be offered on a joiner, or it should say why it did nothing. The suggestion ✓'s replay finds its button by selector and index; if the host accepted the same suggestion during the one-frame window between the ✓ being drawn and the hold's end, the replay could press the next suggestion's ✓ (theoretical, not reproduced).
+- (round 4.) Typing on after Enter on a pasted share link, with no click,
+  no longer puts the keys into the joined note: while the join and its
+  live start last, keys typed in the field stay the field's (its text
+  gives way to the note's name once joined: they are dropped), and keys
+  with the focus moved to the note are dropped, unless the person clicked
+  into the note first. "Create new file" still sends the keys typed on to
+  the new file.
+- (round 4, verifier.) A joiner's "Create new file README.md" makes a
+  README.md in the share without saying the host has one of its own
+  (nothing is overwritten: the host's stays its own).
+- (round 4.) A kept press is found again by the text of its block and its
+  place among controls of its kind there: a change to that block itself
+  (the host editing the task's text while the joiner clicks its box)
+  still drops the press.
+

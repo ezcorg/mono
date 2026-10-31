@@ -195,6 +195,10 @@ export interface FileSystemStorage {
      *  share's: a note it does not take, `share.ts`). `loadFile` rejects
      *  with it, before anything is held or read. */
     refuseOpen: ((path: string) => Promise<string | null>) | null
+    /** @internal A share link opened from the toolbar's field is being
+     *  joined (the join and its live start): keys typed meanwhile are not
+     *  the note's unless the person clicked into the note first. */
+    joiningFromField: boolean
     /** @internal Files being opened now (`loadFile` calls not yet done). */
     loads: number
     /** @internal The person went to a text field of the chrome while held
@@ -258,8 +262,11 @@ export interface HeldPress {
     /** The press's offset in the element's box. */
     dx: number
     dy: number
-    /** The note's text then: pressed again only on the same text. */
-    text: string
+    /** The text of the block it stands in (a task item's, a callout's, a
+     *  code block's), and its index among the controls of its selector in
+     *  blocks of that text: found again by them, wherever the block is now. */
+    anchor: string
+    among: number
     /** Being pressed again (`replayPress`): let through. */
     replaying?: boolean
 }
@@ -285,19 +292,40 @@ function heldPressOf(view: { dom: HTMLElement; state: { doc: { textContent: stri
     const selector = target.tagName.toLowerCase() + [...target.classList].map((name) => `.${CSS.escape(name)}`).join('')
     const index = [...view.dom.querySelectorAll(selector)].indexOf(target)
     if (index < 0) return null
+    const anchor = anchorText(view.dom, target)
+    const among = [...view.dom.querySelectorAll(selector)].filter((el) => anchorText(view.dom, el) === anchor).indexOf(target)
     const box = target.getBoundingClientRect()
-    return { target, selector, index, dx: event.clientX - box.left, dy: event.clientY - box.top, text: view.state.doc.textContent }
+    return { target, selector, index, dx: event.clientX - box.left, dy: event.clientY - box.top, anchor, among }
 }
 
-/** Press a kept press again, on the same control in the note as drawn now
- *  (the same text: a note read in again after it is the same note): its
- *  mousedown (a code block places its caret by it), the focus where the
- *  browser would give it, its mouseup and click (a checkbox ticks on a
- *  click, synthetic or not). Nothing when the note changed or the control
- *  is gone. */
+/** The blocks a control is found again in, by their text. */
+const ANCHOR_BLOCKS = 'li, p, h1, h2, h3, h4, h5, h6, blockquote, [data-callout], .cm-editor, td, th, figure'
+
+/** The text of the block `el` stands in (the innermost of `ANCHOR_BLOCKS`
+ *  in the note), or the note's when none: its own text only, not what
+ *  widgets draw in it (a peer's caret and its name, a suggestion, a
+ *  control's glyph), which come and go between the press and its replay
+ *  (a host's caret arriving in the task's line kept the box unticked:
+ *  final-task-ticked-edit). */
+function anchorText(root: HTMLElement, el: Element): string {
+    const found = el.closest(ANCHOR_BLOCKS)
+    const block = found && root.contains(found) ? found : root
+    const copy = block.cloneNode(true) as Element
+    copy.querySelectorAll('[contenteditable="false"]').forEach((widget) => widget.remove())
+    return copy.textContent ?? ''
+}
+
+/** Press a kept press again, on the same control in the note as drawn now:
+ *  the one of its selector in a block of the same text, by its place among
+ *  those (a note read in again, and changed since by the others, still has
+ *  it: the whole note's text once had to be the same, and a host typing
+ *  in the heading meanwhile made the replay press nothing:
+ *  final3-first-click-while-host-types). Its mousedown (a code block places
+ *  its caret by it), the focus where the browser would give it, its mouseup
+ *  and click (a checkbox ticks on a click, synthetic or not). Nothing when
+ *  the block changed or the control is gone. */
 function replayPress(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, press: HeldPress): void {
-    if (view.state.doc.textContent !== press.text) return
-    const target = view.dom.querySelectorAll(press.selector)[press.index]
+    const target = [...view.dom.querySelectorAll(press.selector)].filter((el) => anchorText(view.dom, el) === press.anchor)[press.among]
     if (!target) return
     const box = target.getBoundingClientRect()
     const init: MouseEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: box.left + press.dx, clientY: box.top + press.dy, view: target.ownerDocument.defaultView }
@@ -415,6 +443,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             heldPress: null,
             refuseOpen: null,
             loads: 0,
+            joiningFromField: false,
             fieldClaimed: false,
             holdFocus: null,
             version: null,
@@ -524,6 +553,19 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // where the field had the focus when the hold began
                         // ("Create new file": the name's field, then the
                         // new file's first words).
+                        // A share link opened by Enter in the field: keys
+                        // typed on are not the note's (the field keeps them,
+                        // and its text gives way to the note's name once
+                        // joined); unless the person clicked into the note
+                        // since (its first keys, where the click put them).
+                        if (storage.joiningFromField && storage.heldClick === null && !storage.heldPress) {
+                            if (isChromeField(target)) return
+                            if (view.dom.contains(target) || target === document.body) {
+                                event.preventDefault()
+                                event.stopPropagation()
+                                return
+                            }
+                        }
                         const chromeField = !liveReady && !storage.fieldClaimed && isChromeField(target)
                         if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeField)) return
                         // Caret keys too, in the note (End after a click, as a

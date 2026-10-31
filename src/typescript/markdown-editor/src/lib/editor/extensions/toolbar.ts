@@ -327,6 +327,14 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         if (!share) return
                         core.input.value = link
                         core.showStatus('Joining…')
+                        // Until the join and its live start are over, keys typed
+                        // on are not sent into the joined note (filesystem.ts,
+                        // `joiningFromField`): they once landed in its heading.
+                        const persistence = persistenceOf(editor)
+                        if (persistence) persistence.joiningFromField = true
+                        const joined = () => {
+                            if (persistence) persistence.joiningFromField = false
+                        }
                         const wait = extension.options.joinTimeout ?? 20_000
                         let timer: ReturnType<typeof setTimeout> | undefined
                         const late = new Promise<never>((_, reject) => {
@@ -338,7 +346,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 // the field names it (its load arrived while the
                                 // field had the focus, and a load does not take
                                 // the field from the one typing in it).
-                                if (editor.isDestroyed) return
+                                if (editor.isDestroyed) return joined()
                                 // "Joining…" taken down: the note is open. It
                                 // went before only when the toolbar happened
                                 // to be built again (live mode's start); with
@@ -349,10 +357,12 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 // As from the dialogs: live at once (`live.auto`);
                                 // when it cannot start, the field says why.
                                 void liveByDefault(editor).then((error) => {
+                                    joined()
                                     if (error && !editor.isDestroyed) core.showStatus(`Opened, not live: ${error.message}`)
-                                })
+                                }, joined)
                             },
                             (error: unknown) => {
+                                joined()
                                 console.warn('[Toolbar] The share link could not be opened:', error)
                                 if (editor.isDestroyed) return
                                 // Said while the field still holds the link: a

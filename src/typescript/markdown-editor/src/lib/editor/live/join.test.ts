@@ -243,6 +243,35 @@ describe('Typing the instant a joined note shows', () => {
         expect((bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement).checked).toBe(true)
     }, 30_000)
 
+    it('keeps keys typed on after Enter on a pasted link out of the joined note', async () => {
+        const { alice, bob, go } = await heldJoin(NOTE)
+        // No click: the person types on in the field it pasted into.
+        await userEvent.keyboard('zqx')
+        await waitFor(() => text(bob).includes('First paragraph.'), 8000, 5)
+        await userEvent.keyboard('wvk')
+        go()
+        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready, 8000)
+        await frames(4)
+        for (const p of [alice, bob]) {
+            expect(markdown(p)).not.toContain('zqx')
+            expect(markdown(p)).not.toContain('wvk')
+        }
+    }, 30_000)
+
+    it('ticks a task box clicked while the start is held though the host typed meanwhile', async () => {
+        const { alice, bob, go } = await heldJoin(`${NOTE}\n\n- [ ] Ship it\n`)
+        await waitFor(() => !!bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]'), 8000, 5)
+        await userEvent.click(bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLElement)
+        // The host's words, in the heading, before the joiner's session
+        // reads the note in: the note it sees then is not the one clicked.
+        alice.editor.commands.insertContentAt(3, 'Typed ')
+        await until([alice], () => markdown(alice).includes('Typed '), 3000)
+        go()
+        await until([alice, bob], () => /\[x\] Ship it/.test(markdown(alice)) && /\[x\] Ship it/.test(markdown(bob)) && markdown(bob).includes('Typed '), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: markdown(alice).slice(-40), bob: markdown(bob).slice(-40) }))
+        })
+    }, 30_000)
+
     it('presses a card’s icon button (the player’s ×) clicked while the start is held, once it is over', async () => {
         // A press on the × lands on its SVG icon: kept, it must be pressed
         // again on the button (final2-first-click-player-remove).

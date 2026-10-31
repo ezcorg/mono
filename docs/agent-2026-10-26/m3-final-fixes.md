@@ -390,3 +390,64 @@ under systemd: **488/490 in 19 min 23 s wall** (34 min 52 s CPU), 4 open
 `acc3-caret-commenter-p2-item2-settled` 21.4 s (Firefox),
 `settings-file-race` 21.2 s (Firefox).
 
+
+## Round 4: the verification pass (worktree final-fixes3, on 259c4418)
+
+1. **A joiner's first click on the host's task box ticked nothing while
+   the host typed live** (`final3-first-click-while-host-types`, 15/15).
+   Traced in the page (the replay's state exposed for one run): the kept
+   press found the box but did not press it, because the replay asked for
+   the whole note's text to be the one clicked, and the host's keys had
+   arrived in the heading meanwhile (`same: false, found: true`). Not the
+   timing of the hold: the replay comes when the session is ready, after
+   the joined document is read in. Fix (`filesystem.ts`): a kept press
+   records the text of the block it stands in (the task item, a callout,
+   a code block, a cell) and its place among controls of its kind in
+   blocks of that text; it is pressed again on that control in the note
+   as it is when the hold ends. Only a change to that block itself drops
+   it (SESSION.md). Proof: the case (marker removed) and
+   `final3-first-click-first-frame-task` 10/10 per run, three runs, both
+   browsers (all `final3-first-click*`); vitest `join.test.ts` "ticks a
+   task box clicked while the start is held though the host typed
+   meanwhile" fails without the fix.
+2. **Typing on after Enter on a pasted share link went into the note's
+   heading** (`final3-title-bar-first-frame-no-click`, a record of the
+   behaviour). Cause: the field kept the focus through the join and its
+   keys were held for the note (the rule meant for "Create new file"),
+   and the join then moved the focus to the note. Decision and fix: while
+   a join started from the field and its live start last
+   (`joiningFromField`, set by the toolbar), keys typed in the field are
+   the field's (its text gives way to the note's name once joined, so
+   they are dropped) and keys reaching the note are dropped, unless the
+   person clicked into the note first (the first-keys behaviour,
+   `acc3-first-keys-*` 12/12, stays). "Create new file" is unchanged. The
+   case now asserts the keys reach neither note; vitest "keeps keys typed
+   on after Enter on a pasted link out of the joined note" fails without.
+   Trade-off: keys typed blind during a join are dropped, not kept.
+3. Recorded (SESSION.md): a joiner's "Create new file README.md" makes a
+   README.md in the share without saying the host has one of its own.
+
+The first `--grep final` run on this round failed eight older first-click
+cases (`final-task-ticked-edit`, `final-first-click-fold`,
+`critic-first-click-task-slow-press`, `final2-first-click-wikilink-ungranted`,
+`final2-first-click-task-after-rejoin`): the block's text taken from the
+DOM included what widgets draw in it (the host's caret and its name
+arriving in the task's line), so the block "changed" between the press
+and its replay. The anchor is now the block's own text, widgets
+(`contenteditable="false"`) left out; each of those cases 2/2 after.
+
+Gates (round 4): typecheck, build clean; `test:node` 19/19; vitest
+`live/` and `demo/sharing`: Chromium 298/298 (135 skipped), Firefox
+295/297: `suggestions.test.ts` "in two places are two suggestions…"
+(18/18 alone three times) and sharing's "shares from the left" (failing
+on the base too, SESSION.md). `--grep final` (which takes in every
+`final2-*` and `final3-*` case) both browsers three times: 140/140 each
+run, the 4 `final-two-shares-*` open. The whole fast suite, both
+browsers, 2 workers each, under systemd once `gate-final` had ended:
+**526/526 in 20 min 26 s wall** (36 min 57 s CPU, 80 min 17 s summed),
+4 open, 4 slow not run. Ten slowest: `final-two-shares-*` 40.3-41.6 s
+(four), `accept-chrome-settings-file-rounds` 37.3 s (Firefox) and 36.8 s
+(Chromium), `acc3-caret-commenter-p2-item2-settled` 23.8 s and
+`-item2` 23.2 s (Firefox), `acc2-a-5b-edit` 21.1 s and
+`settings-file-race` 20.8 s (Chromium).
+

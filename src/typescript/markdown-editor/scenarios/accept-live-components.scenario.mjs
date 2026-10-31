@@ -1791,7 +1791,7 @@ for (const how of ['click', 'no-click']) {
     scenarios.push({
         // `click`: the field pressed, Ctrl+A, keys, at the first frame.
         // `no-click`: the keys at once, the field still holding the focus
-        // from the paste (the fix round records these as the note's).
+        // from the paste: the field's, never the note's.
         name: `final3-title-bar-first-frame-${how}`,
         tags: ['accept', 'final3', 'item-5a'],
         async run(t) {
@@ -1819,10 +1819,10 @@ for (const how of ['click', 'no-click']) {
                 t.expect(field.includes(`q${u}`), 'the field has every key typed')
                 t.expect(!inPeer && !inHost, 'none of them in the note, on either side')
             } else {
-                // Either all in the field or all in the note, nothing split
-                // or lost; said in the log which.
-                const whole = field.includes(`q${u}`) || ((await markdownOf(peer)).includes(`q${u}`) && (await markdownOf(host)).includes(`q${u}`))
-                t.expect(whole, 'the keys whole in one place (the field, or the note on both sides)')
+                // Typing on in the field the link was pasted into: the keys
+                // are the field's (dropped with its text once the join
+                // settles), never the note's (final-fixes round 4).
+                t.expect(!inPeer && !inHost, 'none of the keys in the note, on either side')
             }
             await t.shots('typed')
         },
@@ -1899,7 +1899,6 @@ for (const mode of ['typing', 'quiet']) scenarios.push({
     // `quiet`: the same first click at the joined note's first frame, the
     // host not typing (the control).
     name: mode === 'typing' ? 'final3-first-click-while-host-types' : 'final3-first-click-first-frame-task',
-    open: mode === 'typing' ? 'final verification 2026-10-31: while the host types live, a joiner’s first click on the host’s task box ticks nothing (the second does)' : undefined,
     tags: ['accept', 'final3', 'item-5a'],
     async run(t) {
         const host = await t.host()
