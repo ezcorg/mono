@@ -649,6 +649,7 @@ screenshots are under `shots/m3-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| dae61cc5 | what the final acceptance pass found: a joiner's first click on any control (task box, fold chevron, code block field, link) kept while live mode's start holds the input and pressed again when the hold ends, the kept caret mapped through an attribute-blind diff; cut and copy of an embed reached by the arrows (the card puts the block's Markdown on the clipboard; Firefox through the async clipboard); Clear vault with a share open stops live, closes and forgets the share, then clears, and says so; a joined share is joined again after the peer's reload, honouring the last live choice; a "Leave share" action; the vault commands act on the person's own vault, never a share's copy; the ogp card's cold fetch warmed in the cases' setup | the pass's six neighbouring failures, five of them real | `pnpm scenarios --grep final --browser both`; `>Leave share`; the recipe in `scenarios/README.md` | landed; the second share dropping the first share's peer stays `open` as a design change (see unfinished) |
 | 6aa670c8 | the final acceptance pass's record on f267d258: 26 new cases per browser in the stream matrices (`--grep final`), 14 of them `open` on the six findings, 26 shots | the mission's last pass, by a fresh subagent, the whole list verbatim | `pnpm scenarios --grep final --browser both` | landed; the `open` cases are the final-fixes stream's list |
 | f267d258 | the editor bugs the fast suite exposed: a live save writes over live renders only (any other latest version kept as `<name> (conflict <id>).md` with a notice and "Open that version"; a refused save never takes the file into a live note; the base read inside the log's lock, so no stray copy at a writer handover); no autolink on a peer's change (a flush mid-URL no longer splits the link); a joined note's first keys land where clicked; a title-bar button keeps its keys while input is held; refresh takes a note in only when its file changed (typing through a host reload no longer lost); a word typed with the browser caret inside a live widget lands whole at the widget, keeping marks, ProseMirror widgets only; a connection never heard from expires, live writers expire with the liveness window, the `?ws` transport drops a connection closed before taken | the fast suite ran the maintainer's sequences hundreds of times at speed and found what the slow suite's sleeps had hidden; 5b's host back from away never got the peer's words | `pnpm scenarios --browser both` (370/370, no `open` scenario left); `acc2-a-5b-*`, `acc3-first-keys-*`, `acc3-reload-*`, `accept-c-live-url-paused`, `timing-*`; `boundary.test.ts` and `suggestions.test.ts` | landed; critiqued over four rounds; its acceptance is the final pass |
 | b150b0a8 | (operator message m8) the scenario suite made cheap: `src/lib/editor/testing.ts` exposes the editor's state as `editor.storage.testing` (`state()`, `whenIdle()`, `track()`) and every wait in the suite is on it (the note's load, the session's settling, the toolbar's search state, the popover's preview, media, carets by key, the comments panel, the host's indexing); `?timing=fast` shortens the liveness, join and flush windows for the gate, the one real-time proof of each window a `slow` scenario; the runner takes `--workers N` per engine with both browsers at once, one `accept-<stream>.scenario.mjs` per stream (older generations folded and deleted), an `open: '<why>'` marker for scenarios failing on a recorded editor bug (run and reported apart, not failing the gate), the ten slowest and an `(over 20 s)` mark; keys typed one at a time with a drawn frame each, clicks pressed until seen (m12: no person's pace); the vitest suites on a held disk and a mocked clock; the fence-file writer's timer cleared on a view rebuild, the peer list one entry per person | the whole suite took 2 h 08 min with 349 sleeps and 119 typing delays; a gate that cannot run after every change is not a gate; the maintainer's rule (m12) that every wait is on exposed state | `pnpm scenarios --browser both` (about 15.5 min at 2 workers per engine, 183 scenarios each, 14 `open`); `--slow --grep timing` for the real-time windows; `--acceptance` for a screenshot per step; the README in `scenarios/` | landed; whole runs 338/338, 337/338, 336/338 (the failures pass alone); the 10-minute target not met on this VM (4 workers finish in 10.5 min but the load breaks the editor: see unfinished) |
@@ -670,7 +671,7 @@ screenshots are under `shots/m3-*`.
 | idb | (operator messages m9, m10) an IndexedDB storage backend, default on Firefox; a batch write on every VFS; `storage.backend`; Export/Import/Clear vault | [m3-idb.md](m3-idb.md) | Opus | Opus (fresh) | Opus (fresh): the recipe in both browsers | landed (1431d964) |
 | fast-suite | (operator message m8) the scenario suite made cheap: no fixed sleeps, a test surface on the editor, timing knobs, workers, one matrix per stream | [m3-fast-suite.md](m3-fast-suite.md) | Opus | Opus (fresh) | (the final pass runs on it) | landed (b150b0a8) |
 | live-fixes | (not in the brief) the editor bugs the fast suite exposed behind items 1, 5a, 5b and 6: the live save, autolinks on a peer's change, first keys, reloads, typing beside a widget, dead connections | [m3-live-fixes.md](m3-live-fixes.md) | Opus | Opus (fresh), four rounds | (the final pass) | landed (f267d258) |
-| final-fixes | the final pass's six findings: the first click on a task box, joining over a same-named note, cut and copy of an embed, Clear vault with a share, a second share, a joined share across a reload | [m3-final-fixes.md](m3-final-fixes.md) | Opus | Opus (fresh) | a fresh re-pass on the tip | running |
+| final-fixes | the final pass's six findings: the first click on a task box, joining over a same-named note, cut and copy of an embed, Clear vault with a share, a second share, a joined share across a reload | [m3-final-fixes.md](m3-final-fixes.md) | Opus | Opus (fresh), two rounds | a fresh re-pass on the tip (dae61cc5) | landed (dae61cc5) |
 | chrome | 7 the context menu label, 8 the Commands results, 9 save as you type and the dirty indicator, 10 the presence indicator's placement | [m3-chrome.md](m3-chrome.md) | Opus | Opus (fresh) | Opus (fresh), three passes | landed (d262c54) |
 | links | 3 link previews when the target is edited, 4 removing an auto-embed, 6 the caret and an embed | [m3-links.md](m3-links.md) | Opus | Opus (fresh) | Opus (fresh): clean | landed (8711934) |
 | focus | (not in the brief) a code block's field taking the focus and the page scrolling on load, found on the base | [m3-focus.md](m3-focus.md) | Opus | Opus (fresh) | Opus (fresh), two rounds | landed (67dfb2f) |
@@ -680,6 +681,8 @@ screenshots are under `shots/m3-*`.
 
 | Landing | Gate | Result |
 |---|---|---|
+| final-fixes (dae61cc5) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; storage; codeblock; `pnpm test:run` | ok; ok; 19; 238; 88 (the e2e files need `/usr/bin/google-chrome`, as always); 1194 passed, 6 expected failures, none failing |
+| final-fixes (dae61cc5) | `pnpm scenarios --browser both` against `mono-demo`, the whole fast suite under systemd (224 scenarios per browser, 2 workers per engine) | **448/448** in 18 min 18 s wall, 32 min CPU; the four `final-two-shares-*` cases `open`; fourteen runs over the 20 s budget (the settings rounds, the 5b sequence, the caret-commenter cases, the two-shares cases) |
 | live-fixes (f267d258) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; storage; codeblock; `pnpm test:run` | ok; ok; 19; 238; 88 (the e2e files need `/usr/bin/google-chrome`, as always); 1183 passed, 6 expected failures, one load flake (`status` opens its detail on Enter) passing alone 3/3 |
 | live-fixes (f267d258) | `pnpm scenarios --browser both` against `mono-demo`, the whole fast suite under systemd (185 scenarios per browser, 2 workers per engine), run beside the final pass's own whole suite (load average 20) | 362/370 in 19 min 14 s; no `open` scenario left. The eight failures rerun alone three times each in both browsers: 40/42 runs pass; the two that do not are the browser and the network, not the editor: Firefox's process went away mid-scenario three times (`acc3-away30-comment` once, `focus-empty-fence-reload` and `accept-focus-empty-fence-reload` once each, 'Target page, context or browser has been closed'), and `accept-c-suggest-link-preview-ogp` failed once in both browsers at the same moment on the card not drawn within 5 s (the fetch of ogp.me, as the live-fixes critic had traced to DNS timeouts on this machine) |
 | fast-suite (b150b0a8) | markdown-editor `pnpm typecheck`, `pnpm build`; `pnpm test:node`; codeblock; `pnpm test:run` | ok; ok; 18; 88 (the e2e files need `/usr/bin/google-chrome`, as always); 1166 passed, 6 expected failures, two load flakes (`rich-embeds` pressed from the keyboard, `status` opens its detail on Enter) passing alone 3/3 (42/42 each run) |
@@ -700,6 +703,33 @@ screenshots are under `shots/m3-*`.
 | links (8711934) | `pnpm scenarios --browser both` against `mono-demo` | 10/14 under load; alone: the four links scenarios pass in both browsers, `type-both-ways` passes in Firefox (load), `embed-removed` in Firefox needed a fresh host profile (the persistent profile kept the document as it was served before the COEP change: the player card said "this page blocks embedded players"; a gotcha now in the suite's README); `share-join` fails on the peer's title bar in both (live-boundary's) |
 
 ## Critiques and what changed because of them
+
+### final-fixes, reviewed and accepted after a round
+
+A fresh reviewer ran every fix from both sides in both browsers and
+found all eight items holding: a press whose button comes up after the
+hold ends ticks exactly once on both sides and a reader's click ticks
+nothing; the joiner's own same-named note holds neither the host's words
+nor the peer's after a rejoin, and the peer's words never reach the
+host; the cut embed's clipboard text is exactly the URL line and Ctrl+Z
+restores it; the files come back from the switch recipe and the share
+does not, as decided; the second share's cause is in the code as the
+note says (`share.ts` `start()` closing the first share's storage,
+`live.ts` `begin()` dropping its connections, `mayGoLive` false back on
+the first note). Two consequences of the fixes had to be fixed before
+the re-pass: the rejoin after a reload put back live a joiner who had
+stopped live, and a reload had been the only way out of a share (there
+was no Leave share); and Clear vault on a joiner cleared the share's
+copy, not the joiner's vault, because the archive commands read the
+persistence's file system, which a join points at the share's store. The
+round added a Leave share action, made the rejoin honour the last live
+choice, pointed the archive commands at the person's own vault, and made
+the Firefox cut look its block up again at removal (a live edit between
+the key and the async clipboard write would have shifted its position).
+Recorded: a host clearing its vault with a peer joined leaves the peer's
+status unchanged; the joiner's input hold can outlast `live.ready`, so
+keys typed into the title bar during it can reach the note; the
+embed-keys cut/copy vitest case is flaky under a shared clipboard.
 
 ### live-fixes, reviewed and accepted over four rounds
 
@@ -950,10 +980,21 @@ note and a settings line; with a share open it is failure 6 above.
   critic's requirement), the caret-commenter cases on the editor's slow
   drawing of a caret inside another commenter's suggestion; marking
   them `slow` would drop them from the gate, so they stay.
-- **Scenarios `open` on editor bugs: none left.** The fast suite's
-  fourteen `open` scenarios all pass since the live-fixes landing
-  (f267d258) and the markers are gone; the runner keeps the marker for
-  the next such bug.
+- **A second share drops the first share's peer (the final pass's
+  first finding; `final-two-shares-{edit,comment}`, `open`).** A host
+  with peer A on `sharing.md` who shares `test.md` to peer B loses
+  peer A: `share.ts` `start()` closes the first share's storage,
+  `live.ts` `begin()` drops the single away slot and says goodbye to
+  peer A, and back on `sharing.md` the editor's open share is still
+  `test.md`'s, so the host cannot go live there ("away from the live
+  note"). Nothing leaks across. Several concurrent shares per editor is
+  a design change (an open share per note, an away slot per share, the
+  demo keeping and reopening several shares, the 5b boundary suite
+  rerun), written up in m3-final-fixes.md and asked below; not started.
+- **Scenarios `open` on editor bugs: the four above only.** The fast
+  suite's fourteen `open` scenarios all pass since the live-fixes landing
+  (f267d258); the final pass's fourteen `open` cases are down to the
+  four `final-two-shares-*` since dae61cc5.
 - **Intermittent under load (recorded, not fixed).** A whole run at two
   workers per engine shows 0-2 flakes that pass alone: a fence suggestion
   accepted before an edit, the storage switch recipe, a caret drawn late
@@ -1096,3 +1137,7 @@ note and a settings line; with a share open it is failure 6 above.
   editor's real timing, the caret-commenter cases, the storage switch
   recipe in Firefox); marking them `slow` would drop them from the
   default gate. Leave them listed by the runner, or split them?
+- Several shares at once from one editor: today the newest share
+  replaces the first (its peer is dropped, nothing leaks). Is one open
+  share per editor the intended shape, or should a host hold a share
+  per note it has shared, each with its own live session?
