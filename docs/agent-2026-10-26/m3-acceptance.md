@@ -1617,3 +1617,72 @@ What this verification tried is on items 2, 5a and 5b:
 5. Intermittent: `accept-c-suggest-link-preview-ogp` (cold preview fetch,
    2 of 6 alone), four layout or file cases once each in the suite (0/6
    alone).
+
+## Final verification 2 (2026-10-31, tip 01b00ecb)
+
+The same subagent, on round 4's tip: worktree `/work/wt/final4`
+(`wip/final4`), dev server `wt-final4-dev` on 5196, every run under a
+systemd unit with the wrapper browsers, the same rules. New cases are
+prefixed `final4-`, added to `accept-live-components.scenario.mjs`.
+
+### The whole suite
+
+`pnpm scenarios --browser both` (unit `wt-final4-suite`, started once
+`gate-final2` had ended): **541/544 passed in 24 min 38 s wall** (40 min
+51 s CPU, 96 min 14 s summed). 6 open cases failed as recorded:
+`final-two-shares-{edit,comment}` and the new
+`final4-first-click-same-block-while-host-types` (round 4's recorded
+limit, below), each in both browsers. 4 slow timing proofs were not run.
+
+| case | in the suite | alone (3 × 2) | verdict |
+|---|---|---|---|
+| `accept-settings-sides-edit` (Chromium) | the host did not see the peer away within 5 s | 6/6 | intermittent (load) |
+| `accept-c-live-bullet-d2` (Chromium) | the peer's Markdown lacked the host's nested bullet at the check | 6/6 | intermittent (load) |
+| `accept-wrap-probe-1000` (Chromium) | one key path missed ✓ | 6/6 | intermittent (load), as in earlier passes |
+
+Ten slowest: the four `final-two-shares-*` runs (45.7–46.7 s),
+`acc3-caret-commenter-p2-item1` 41.8 s, `-item2` 38.8 s and
+`-item2-settled` 38.7 s (Firefox), `-item2` 38.4 s (Chromium),
+`accept-chrome-settings-file-rounds` 38.2 s (Firefox) and 37.7 s
+(Chromium).
+
+Repeated runs (both browsers, the first of each with `--acceptance`):
+
+- `final4-`: 18/18 non-open in each of three runs; the open `same-block`
+  case failed in every run.
+- `final3-`: 20/20 in each of three runs. This includes
+  `final3-first-click-while-host-types`, open before and passing every
+  time now, and the stricter `-no-click`.
+- `final2-`: 42/42 in each of three runs.
+- `final-first-click`: 8/8 in each of three runs.
+
+### The items
+
+Items 2, 3, 4, 5b (but the open two shares), 6, 7, 8, 9, 10 and 11: their
+cases all pass in the suite in both browsers; verdicts unchanged. What
+this verification tried is on items 1 and 5a:
+
+| item | what I did | Chromium | Firefox | cases | shots | verdict |
+|---|---|---|---|---|---|---|
+| 5a first click while the host types | the host's task after the list, shared Can edit; the peer pastes the link, Enter, and clicks the box as soon as it shows (its input held) while the host types: (a) in the heading (round 3's case); (b) in the heading, then in item 2, by turns; (c) on a task inside a quote; (d) on a task inside a callout; (e) in the task's own line | (a) to (d): ticked on both sides at the first click; the host's words whole, once. (e): **the first click ticks nothing** on either side, the host's words arrive; a second click ticks | same | `final3-first-click-while-host-types`, `final4-first-click-{two-blocks,quote,callout}-while-host-types`, `final4-first-click-same-block-while-host-types` (open) | m3-final4-5a-while-host-types-peer-chromium, m3-final4-5a-two-blocks-peer-chromium, m3-final4-5a-callout-task-host-firefox | passes but for the recorded limit (1 below) |
+| 1 keys during a join | keys typed at once after Enter on the link, as commenter and as editor, at fast and real timing; Enter, a click into the note at its first frame, then keys, as commenter and editor; round 3's title-bar cases | blind keys reach neither note on either side and are not suggested; the field names the note once joined. After a click into the note the keys arrive whole: live on the host for an editor, a suggestion for a commenter | same | `final4-blind-keys-{comment,edit}-{fast,real}`, `final4-click-into-note-then-type-{comment,edit}`, `final3-title-bar-first-frame-*` | m3-final4-1-blind-keys-edit-real-peer-chromium, m3-final4-1-click-then-type-comment-host-chromium | passes (keys typed blind are lost, the recorded trade-off) |
+
+### What failed or looked wrong, ranked
+
+1. **The host typing in the clicked task's own line drops the joiner's
+   first click** (5a). Host writes `- [ ] Final task …`, shares (Can
+   edit), clicks the end of that line; while the peer pastes the link and
+   joins, the host types two short phrases there; the peer clicks the box
+   as soon as it shows. After both settle the line is
+   `* [ ] Final task … typed … one typed … two` on both sides: the host's
+   words arrived, the tick did not; a second click ticks. 8 of 8 runs
+   (suite 2, repeats 6), both browsers. This is the limit round 4
+   records ("only an edit to that block itself does"); asserted as the
+   person would see it, marked `open`. Case
+   `final4-first-click-same-block-while-host-types`.
+2. **A second share of a different note drops the first share's peer**
+   (5b). Unchanged, `final-two-shares-*` open.
+3. Recorded trade-off: keys typed blind during a join are dropped
+   without a word (`final4-blind-keys-*`); nothing lands anywhere.
+4. Intermittent in the suite only: `accept-settings-sides-edit`,
+   `accept-c-live-bullet-d2`, `accept-wrap-probe-1000` (0/6 alone each).

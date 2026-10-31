@@ -2025,3 +2025,152 @@ scenarios.push({
         await t.shots('clicked')
     },
 })
+
+// ------------------------------------------------------------------------------
+// Final verification 2 (2026-10-31, tip 01b00ecb): trying to break round
+// 4. The kept first press with the host editing the very block clicked, in
+// two blocks by turns, and on a task inside a quote and a callout; keys
+// typed blind after Enter on the link (commenter and editor, fast and real
+// timing); Enter, a click into the note, then keys.
+// ------------------------------------------------------------------------------
+
+/** The host's task, made after the list: plain, in a quote, in a callout. */
+async function hostTaskIn(host, u, where) {
+    await newBlockAfterList(host)
+    if (where === 'quote') await typeKeys(host, `> - [ ] Final task ${u}`)
+    else if (where === 'callout') {
+        await typeKeys(host, '> ')
+        await typeKeys(host, `[!note] Box ${u}`)
+        await host.keyboard.press('Enter')
+        await typeKeys(host, `- [ ] Final task ${u}`)
+    } else await typeKeys(host, `- [ ] Final task ${u}`)
+    await idle(host)
+}
+
+const typingPlaces = {
+    // The heading, as in final3-first-click-while-host-types.
+    heading: async (host) => { await clickEnd(host, host.locator('.ezco-mde-body h1').first()) },
+    // The task's own line: the block the peer clicks.
+    'same-block': async (host, u) => { await clickEnd(host, host.locator('.ezco-mde-body li', { hasText: `Final task ${u}` }).locator('p').first()) },
+}
+
+for (const [id, where, place] of [['same-block', 'plain', 'same-block'], ['two-blocks', 'plain', 'two'], ['quote', 'quote', 'heading'], ['callout', 'callout', 'heading']]) {
+    scenarios.push({
+        name: `final4-first-click-${id}-while-host-types`,
+        // The round-4 limit, recorded there: an edit to the clicked block
+        // itself drops the kept press. Asserted as the person sees it.
+        open: id === 'same-block' ? 'final verification 2 2026-10-31: the host typing in the task’s own line during the join drops the joiner’s first click on it (the recorded limit)' : undefined,
+        tags: ['accept', 'final4', 'item-5a'],
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            await hostTaskIn(host, u, where)
+            t.log(`the host's task: ${JSON.stringify((await markdownOf(host)).split('\n').filter((l) => l.includes(u)))}`)
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            const peer = await t.peer()
+            const first = ` typed ${u} one`
+            const second = ` typed ${u} two`
+            if (place === 'two') await typingPlaces.heading(host, u)
+            else await typingPlaces[place](host, u)
+            const typing = (async () => {
+                await waitFor(peer, () => peer.evaluate(() => document.activeElement?.classList.contains('cm-toolbar-input')), 10_000, 'the peer at its field').catch(() => {})
+                if (place === 'two') {
+                    // By turns: the heading, then item 2's end, then the
+                    // heading again: two blocks edited through the join.
+                    await typeKeys(host, first)
+                    await clickEnd(host, host.locator('.ezco-mde-body ol > li').nth(1).locator('p').last())
+                    await typeKeys(host, second)
+                } else await typeKeys(host, first + second)
+            })()
+            await joinToFirstFrame(peer, link)
+            await waitFor(peer, async () => (await taskBox(peer, u).count()) === 1, 10_000, 'the task on the peer')
+            t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}`)
+            await taskBox(peer, u).click()
+            await typing
+            await idle(peer)
+            await idle(host)
+            await arrived(t, host, peer)
+            const line = (md) => md.split('\n').find((l) => l.includes(`Final task ${u}`))
+            t.log(`after: host ${JSON.stringify(line(await markdownOf(host)))} peer ${JSON.stringify(line(await markdownOf(peer)))}`)
+            for (const [side, page] of [['host', host], ['peer', peer]]) {
+                await t.within(page, async () => /\[x\]/.test(line(await markdownOf(page)) ?? ''), 5000, `${side}: the task ticked by the first click`)
+                const text = await textOf(page)
+                t.eq(text.split(first.trim()).length - 1, 1, `${side}: the host’s first words whole, once`)
+                t.eq(text.split(second.trim()).length - 1, 1, `${side}: the host’s second words whole, once`)
+            }
+            if (!(await taskBox(peer, u).isChecked())) {
+                await taskBox(peer, u).click()
+                await idle(peer)
+                t.log(`a second click ticks: ${await taskBox(peer, u).isChecked()}`)
+            }
+            await t.shots('ticked')
+        },
+    })
+}
+
+for (const rights of ['comment', 'edit']) {
+    for (const timing of ['fast', 'real']) {
+        scenarios.push({
+            // Keys typed blind straight after Enter on the link: in neither
+            // note, on either side; the field ends naming the note.
+            name: `final4-blind-keys-${rights}-${timing}`,
+            tags: ['accept', 'final4', 'item-1'],
+            timing,
+            timeout: 120_000,
+            async run(t) {
+                const host = await t.host()
+                const peer = await t.peer()
+                const { shareNote } = await import('./lib.mjs')
+                const link = await shareNote(host, rights)
+                await host.keyboard.press('Escape')
+                const u = uid()
+                await peer.locator('.mac-titlebar .cm-toolbar-input').first().click()
+                const { pasteText } = await import('./lib.mjs')
+                await pasteText(peer, link)
+                await waitFor(peer, () => peer.evaluate(() => [...document.querySelectorAll('.cm-search-results .cm-search-result.selected, .cm-search-results [aria-selected="true"]')].some((row) => /Open share link/.test(row.textContent ?? ''))), 5000, 'the prompt')
+                await peer.keyboard.press('Enter')
+                // At once: no wait for the note.
+                await peer.keyboard.type(`blind${u}`)
+                await waitFor(peer, async () => (await textOf(peer)).trim().length > 0, 30_000, 'the joined note')
+                await idle(peer)
+                await t.settled([host, peer])
+                const field = await titleField(peer).inputValue()
+                t.log(`field ${JSON.stringify(field)}; peer note has ${(await markdownOf(peer)).includes(u)}; host ${(await markdownOf(host)).includes(u)}; suggested on host ${(await suggestedTextOf(host)).includes(u)}`)
+                t.expect(!(await markdownOf(peer)).includes(u) && !(await textOf(peer)).includes(u), 'not in the peer’s note')
+                t.expect(!(await markdownOf(host)).includes(u) && !(await suggestedTextOf(host)).includes(u), 'not in the host’s note, nor suggested')
+                await t.within(peer, async () => (await titleField(peer).inputValue()) === 'sharing.md', 8000, 'the field names the note once joined')
+                await t.shots('blind')
+            },
+        })
+    }
+    scenarios.push({
+        // Enter on the link, a click into the note as soon as it shows, then
+        // keys: they reach the host (live for an editor, as a suggestion for
+        // a commenter).
+        name: `final4-click-into-note-then-type-${rights}`,
+        tags: ['accept', 'final4', 'item-1'],
+        async run(t) {
+            const host = await t.host()
+            const peer = await t.peer()
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, rights)
+            await host.keyboard.press('Escape')
+            const u = uid()
+            await joinToFirstFrame(peer, link)
+            t.log(`held at the click: ${(await stateOf(peer)).file.loading}`)
+            await peer.locator('.ezco-mde-body ol > li').nth(2).locator('p').last().click()
+            await peer.keyboard.press('End')
+            await peer.keyboard.type(` clicked${u}`)
+            await idle(peer)
+            await arrived(t, host, peer)
+            const onHost = async () => (await textOf(host)).includes(`clicked${u}`) || (await suggestedTextOf(host)).includes(`clicked${u}`)
+            t.log(`peer note ${(await textOf(peer)).includes(`clicked${u}`)}; host text ${(await textOf(host)).includes(`clicked${u}`)} suggested ${(await suggestedTextOf(host)).includes(`clicked${u}`)}`)
+            await t.within(peer, async () => (await textOf(peer)).includes(`clicked${u}`), 5000, 'the keys in the peer’s note, whole')
+            await t.within(host, onHost, 8000, rights === 'edit' ? 'the host shows them' : 'the host shows them as a suggestion')
+            if (rights === 'comment') await t.within(host, async () => (await suggestedTextOf(host)).includes(`clicked${u}`), 3000, 'as a suggestion')
+            await t.shots('typed')
+        },
+    })
+}
