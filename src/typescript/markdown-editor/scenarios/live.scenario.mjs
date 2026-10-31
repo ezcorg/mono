@@ -773,3 +773,199 @@ scenarios.push({
         await t.shots('reloaded')
     },
 })
+
+// ------------------------------------------------------------------------------
+// The final-fixes round-3 critic: the joiner's refusals at the boundary
+// ------------------------------------------------------------------------------
+
+/** The host's vault: its files (paths) and README.md's text. */
+const hostVault = (host) =>
+    host.evaluate(async () => {
+        const fs = window.editor.storage.share?.options?.vault?.fs ?? window.editor.storage.persistence.options.fs
+        const files = []
+        const walk = async (dir) => {
+            for (const name of await fs.readDir(dir).catch(() => [])) {
+                const entry = Array.isArray(name) ? name[0] : name
+                const full = dir ? `${dir}/${entry}` : entry
+                if (entry.startsWith('.')) continue
+                // [name, FileType]: 2 is a directory.
+                if (Array.isArray(name) && name[1] === 2) await walk(full)
+                else files.push(full)
+            }
+        }
+        await walk('')
+        return { files: files.sort(), readme: await fs.readFile('README.md').then(String).catch(() => ''), sharing: await fs.readFile('sharing.md').then(String).catch(() => '') }
+    })
+
+/** In the title bar: `name` typed, then the row starting with `row` taken. */
+async function titleBarRow(page, name, row) {
+    await page.locator('.mac-titlebar .cm-toolbar-input').first().click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, name)
+    await waitFor(page, async () => (await stateOf(page))?.toolbar?.answered === name, 5000, 'the search answered')
+    const rows = (await titleBarOf(page)).rows
+    const at = rows.findIndex((r) => r.includes(row))
+    if (at < 0) return rows
+    // By the keyboard: ↓ to the row, Enter.
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowDown')
+    const before = await page.evaluate(() => ({ active: document.activeElement?.className, selected: document.querySelector('.cm-search-results .selected, .cm-search-results [aria-selected="true"]')?.textContent }))
+    await page.keyboard.press('Enter')
+    return [...rows, `before Enter: ${JSON.stringify(before)}`]
+}
+
+for (const how of ['create', 'rename']) {
+    scenarios.push({
+        // A contributor's note of a name the host's vault holds, unshared
+        // (README.md): made in the share (Create new file, then typed in)
+        // or the shared note renamed to it. Nothing reaches the host's
+        // README.md, and the host keeps its sharing.md.
+        name: `critic3-joiner-${how}-host-name`,
+        tags: ['live', 'share', 'final2', 'critic'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            await idle(peer)
+            const before = await hostVault(host)
+            t.step(`the peer: README.md, ${how === 'create' ? 'Create new file' : 'Rename to'}`)
+            const rows = await titleBarRow(peer, 'README.md', how === 'create' ? 'Create new file' : 'Rename to')
+            t.log(`rows: ${JSON.stringify(rows)}`)
+            await idle(peer)
+            const words = sentence('Peer')
+            if (how === 'create') {
+                await peer.locator('.ezco-mde-body').first().click()
+                await typeKeys(peer, words)
+            } else await typeAt(peer, lastParagraph(peer), words)
+            await idle(peer)
+            await t.settled([host, peer]).catch((e) => t.log(e.message))
+            await idle(host)
+            const after = await hostVault(host)
+            const s = await stateOf(peer)
+            t.log(`peer: file ${JSON.stringify(s?.file.path)} bar ${JSON.stringify(s?.toolbar)}; host files added ${JSON.stringify(after.files.filter((f) => !before.files.includes(f)))} removed ${JSON.stringify(before.files.filter((f) => !after.files.includes(f)))}; host bars ${JSON.stringify(await suggestionBarsOf(host))}; host note path ${JSON.stringify((await stateOf(host))?.file.path)}`)
+            t.eq(after.readme, before.readme, 'the host’s README.md untouched')
+            t.expect(!after.readme.includes(words.trim()), 'the peer’s words not in the host’s README.md')
+            t.expect(after.files.includes('sharing.md'), 'the host keeps its sharing.md')
+            t.expect(before.files.every((f) => after.files.includes(f)), 'no file of the host’s gone')
+            await t.shots(how)
+        },
+    })
+}
+
+scenarios.push({
+    // Wikilinks the host wrote to README by other spellings, and to a
+    // hidden note: each click on the joiner opens nothing of the host's,
+    // makes nothing on the host, and says why.
+    name: 'critic3-joiner-wikilink-spellings',
+    tags: ['live', 'share', 'final2', 'critic'],
+    async run(t) {
+        const host = await t.host()
+        const targets = ['readme', './README', '../README', 'docs/../README', 'README.MD', '.hidden/plan']
+        t.step('the host writes the wikilinks, then shares')
+        await typeAt(host, lastParagraph(host), ' ')
+        for (const target of targets) {
+            await typeKeys(host, ` [[${target}`)
+            await host.keyboard.press('Escape')
+            await typeKeys(host, ']] ')
+        }
+        await idle(host)
+        t.log(`host's line: ${JSON.stringify((await markdownOf(host)).split('\n').filter((l) => l.includes('[[')).join(' / '))}`)
+        const before = await hostVault(host)
+        const { peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await idle(peer)
+        const links = peer.locator('.ezco-mde-body [class*=wikilink]')
+        const n = await links.count()
+        t.log(`the peer shows ${n} wikilinks`)
+        const readmeLines = before.readme.split('\n').map((l) => l.trim()).filter((l) => l.length > 30).slice(0, 5)
+        for (let i = 0; i < n; i++) {
+            const label = await links.nth(i).textContent()
+            t.step(`the peer clicks [[${label}]]`)
+            await links.nth(i).click()
+            await idle(peer)
+            const told = await waitFor(peer, async () => (await stateOf(peer))?.toolbar?.status ?? null, 3000, 'a status').catch(() => null)
+            const s = await stateOf(peer)
+            t.log(`[[${label}]]: told ${JSON.stringify(told)}`)
+            if (!label.startsWith('.')) t.expect(/not shared with you/.test(told ?? ''), `[[${label}]]: the peer told it is not shared`)
+            t.log(`[[${label}]]: file ${JSON.stringify(s?.file.path)} status ${JSON.stringify(s?.toolbar?.status)}`)
+            const text = await textOf(peer)
+            t.expect(!readmeLines.some((l) => text.includes(l.replace(/[#*`[\]]/g, '').slice(0, 30))), `[[${label}]]: nothing of the host’s README.md on the peer`)
+            if (!s?.file.path?.endsWith('sharing.md')) {
+                t.log(`[[${label}]] opened ${s?.file.path} on the peer, editable ${await peer.evaluate(() => window.editor.isEditable)}`)
+                const hidden = sentence('Hidden')
+                await peer.locator('.ezco-mde-body').first().click()
+                await typeKeys(peer, hidden)
+                await idle(peer)
+                await t.settled([host, peer]).catch((e) => t.log(e.message))
+                const onHost = await host.evaluate((p) => window.editor.storage.persistence.options.fs.readFile(p).then(String).catch(() => null), s.file.path)
+                t.log(`the host's ${s.file.path}: ${JSON.stringify(onHost)}`)
+                t.expect(onHost === null || !onHost.includes(hidden.trim()), `what the peer typed in ${s.file.path} not on the host`)
+                t.expect(false, `[[${label}]]: a note the share does not hold opened on the joiner (a hidden path)`)
+                await t.shots(`opened-${i}`)
+                await titleBarRow(peer, 'sharing.md', 'sharing.md')
+                await idle(peer)
+            }
+        }
+        await t.settled([host, peer]).catch((e) => t.log(e.message))
+        const after = await hostVault(host)
+        t.log(`host files added ${JSON.stringify(after.files.filter((f) => !before.files.includes(f)))}`)
+        t.eq(after.files, before.files, 'no file made on the host by the clicks')
+        t.eq(after.readme, before.readme, 'the host’s README.md untouched')
+    },
+})
+
+for (const timing of ['real', 'fast']) for (const rights of ['comment', 'edit']) {
+    scenarios.push({
+        // With the editor's own windows (real timing): the joiner goes to the
+        // title bar at once and types; the field keeps it (not the link, not
+        // the note); then the joiner types in the note and the host has it.
+        name: `critic3-join-${timing}-title-bar-${rights}`,
+        tags: ['live', 'share', 'final2', 'critic'],
+        timing,
+        async run(t) {
+            const u = Math.random().toString(36).slice(2, 6)
+            const { host, peer, link } = await sharedPair(t, rights)
+            const field = peer.locator('.mac-titlebar .cm-toolbar-input').first()
+            t.step('the peer types in the title bar at once')
+            t.log(`held at the press: ${(await stateOf(peer))?.file.loading}`)
+            await field.click()
+            await peer.keyboard.press('Control+KeyA')
+            await typeKeys(peer, `q${u}`)
+            await idle(peer)
+            const value = await field.inputValue()
+            t.log(`field ${JSON.stringify(value)}; note starts ${JSON.stringify((await textOf(peer)).slice(0, 40))}`)
+            t.eq(value, `q${u}`, 'the field holds what was typed (not the link)')
+            t.expect(!value.includes(link.slice(0, 20)), 'the link not back in the field')
+            t.expect(!(await textOf(peer)).includes(`q${u}`), 'nothing typed in the field reached the note')
+            t.step('Escape, then the peer types in the note')
+            await peer.keyboard.press('Escape')
+            const words = sentence('Peer')
+            await typeAt(peer, lastParagraph(peer), words)
+            // A commenter's words are a suggestion on the host.
+            await t.within(host, async () => (await textOf(host)).includes(words.trim()) || (await suggestedTextOf(host)).includes(words.trim()), 10_000, 'the host shows the peer’s words')
+            t.expect(!(await textOf(host)).includes(`q${u}`), 'the field’s text never reached the host')
+            await t.shots('typed')
+        },
+    })
+}
+
+scenarios.push({
+    // A contributor's "Create new file" of a name nobody has: the round's
+    // note says it stays allowed (peer-files): the new note opens on the
+    // joiner, takes its words, and reaches the host as a proposal.
+    name: 'critic3-joiner-create-new-name',
+    tags: ['live', 'share', 'final2', 'critic'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await idle(peer)
+        const name = `peer-${Math.random().toString(36).slice(2, 6)}.md`
+        t.step(`the peer: ${name}, Create new file`)
+        const rows = await titleBarRow(peer, name, 'Create new file')
+        t.log(`rows: ${JSON.stringify(rows)}`)
+        await idle(peer)
+        const told = await waitFor(peer, async () => (await stateOf(peer))?.toolbar?.status ?? null, 2000, 'a status').catch(() => null)
+        const s = await stateOf(peer)
+        t.log(`peer: file ${JSON.stringify(s?.file.path)} told ${JSON.stringify(told)} bar ${JSON.stringify(s?.toolbar)}`)
+        t.eq(s?.file.path, name, 'the new note open on the joiner')
+        await t.shots('created')
+    },
+})

@@ -943,3 +943,4 @@ Incidental findings, deferred (see AGENTS.md).
   in the peer, and both edit live" fails in Firefox about half the runs
   (a `waitFor` at 2.2 s), 3 of 4 on 82de6a69 itself: not this round's.
 
+- (final-fixes round-3 critique) On a joiner, "Rename to <unshared name>" from the title bar does nothing and says nothing: the peer stays on its note, the field goes back, no status. It should not be offered on a joiner, or it should say why it did nothing. The suggestion ✓'s replay finds its button by selector and index; if the host accepted the same suggestion during the one-frame window between the ✓ being drawn and the hold's end, the replay could press the next suggestion's ✓ (theoretical, not reproduced).

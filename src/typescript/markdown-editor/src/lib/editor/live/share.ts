@@ -456,15 +456,19 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                     // store (a wikilink, the title bar's search, a link):
                     // opened, it was an empty, editable note of that name,
                     // with nothing saying it is not shared
-                    // (final2-first-click-wikilink-ungranted). Hidden files
-                    // (the settings) are the editor's own business.
+                    // (final2-first-click-wikilink-ungranted). Only the
+                    // editor's own settings files are exempt: every other
+                    // hidden path (`.hidden/plan`) is a note like any other,
+                    // and letting `isHidden` through opened an empty one
+                    // (the round-3 critique, critic3-joiner-wikilink-spellings).
+                    const settingsOf = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean } }).settings
                     persistence.refuseOpen = async (target) => {
                         const state = storage.state
                         if (!state || persistenceOf(editor)?.options.fs !== state.share.store) return null
                         const clean = normalizePath(target)
                         // What the share took, or a note made in it ("Create
                         // new file" on a contributor's share, through its log).
-                        if (inShare(state.share, clean) || isHidden(clean)) return null
+                        if (inShare(state.share, clean) || settingsOf()?.isSettingsFile?.(clean)) return null
                         const head = await state.share.log.head(clean).catch(() => null)
                         return head && !head.deleted ? null : `${clean} is not shared with you`
                     }
