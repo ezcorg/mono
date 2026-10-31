@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { typeKeys, fileOpen, frames, idle, joinByToolbar, ready, shareNote, stateOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
+import { typeKeys, fileOpen, frames, idle, joinByToolbar, pasteText, ready, shareNote, stateOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
 
 const field = (page) => page.locator('.mac-titlebar .cm-toolbar-input').first()
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].filter((r) => r.getBoundingClientRect().height > 0).map((r) => r.textContent ?? ''))
@@ -248,7 +248,6 @@ const codeOf = (page) => page.evaluate(() => window.editor.storage.persistence.c
 
 scenarios.push({
     name: 'final-switch-recipe-share-and-settings',
-    open: 'final pass 2026-10-31: with a share open, Clear vault says nothing and the field names the deleted note; the share does not survive the recipe',
     tags: ['storage', 'idb', 'accept', 'final'],
     timeout: 900_000,
     async run(t) {
@@ -296,14 +295,20 @@ scenarios.push({
         t.log(`asked: ${asked}`)
         await host.keyboard.press('Enter')
         const cleared = await waitFor(host, async () => (await said(host)).some((r) => r.startsWith('Cleared the vault')), 30_000, 'Cleared the vault').catch(() => false)
-        if (!cleared) {
-            t.log(`after Enter the title bar says ${JSON.stringify(await titleBarOf(host))}; field ${JSON.stringify(await field(host).inputValue())}; busy ${JSON.stringify((await stateOf(host))?.busy)}; file ${JSON.stringify((await stateOf(host))?.file)}`)
-            await t.shot(host, 'clear-stuck', { force: true })
-            t.expect(false, 'Clear vault says "Cleared the vault" with a share open')
-            const empty = await waitFor(host, async () => (await stateOf(host))?.file.path === null && !(await textOf(host)).trim(), 5000, 'the vault cleared').catch(() => false)
-            if (!empty) throw new Error('Clear vault did not end')
-            t.expect((await field(host).inputValue()) !== 'sharing.md', 'the field no longer names the deleted sharing.md')
-        }
+        if (!cleared) t.log(`after Enter the title bar says ${JSON.stringify(await titleBarOf(host))}; busy ${JSON.stringify((await stateOf(host))?.busy)}; file ${JSON.stringify((await stateOf(host))?.file)}`)
+        t.expect(cleared, 'Clear vault says "Cleared the vault" with a share open')
+        // The share ends with the vault (the final-fixes decision, README
+        // "The whole vault"): live mode stopped, the presence gone, the
+        // share closed and forgotten, the note closed, the field empty.
+        const after = await stateOf(host)
+        t.log(`after the clear: share ${JSON.stringify(after?.share)} live ${JSON.stringify(after?.live && { on: after.live.on, suspended: after.live.suspended })} status ${JSON.stringify(after?.status)} file ${JSON.stringify(after?.file.path)}`)
+        t.eq(after?.share ?? null, null, 'the share closed by the clear')
+        t.expect(!after?.live?.on && !after?.live?.suspended, 'live mode stopped by the clear')
+        t.eq(after?.status ?? null, null, 'the presence ring gone')
+        t.eq(after?.file.path ?? null, null, 'the note closed')
+        t.expect((await field(host).inputValue()) !== 'sharing.md', 'the field no longer names the deleted sharing.md')
+        t.eq(await host.evaluate(() => sessionStorage.getItem('ezco-demo-open-share')), null, 'the demo no longer keeps the share for a reload')
+        await t.shot(host, 'cleared')
         let row = await backendRow(host)
         for (let i = 0; i < 4 && !row.toLowerCase().endsWith(target); i++) {
             await host.keyboard.press('ArrowDown')
@@ -336,14 +341,20 @@ scenarios.push({
         t.log(`share after: ${JSON.stringify((await stateOf(host))?.share)}`)
         await t.shot(host, 'after')
 
-        t.step('a new peer pastes the old link')
+        t.eq((await stateOf(host))?.share ?? null, null, 'no share after the recipe (it does not travel with the vault)')
+
+        t.step('a new peer pastes the old link: told it is not opened')
         const peer2 = await t.side('peer2')
-        const opened = await joinByToolbar(peer2, link).then(() => true, (e) => { t.log(`join: ${e.message}`); return false })
-        t.expect(opened, 'the old link still opens the note after the recipe')
-        if (opened) {
-            await t.within(peer2, async () => (await textOf(peer2)).includes(words.trim()), 10_000, 'the new peer shows the note with the words')
-            await t.within(peer2, async () => (await stateOf(peer2))?.live?.ready, 10_000, 'the new peer live')
-        }
+        await peer2.locator('.mac-titlebar .cm-toolbar-input').first().click()
+        await pasteText(peer2, link)
+        await waitFor(peer2, async () => (await said(peer2)).some((r) => /Open share link/.test(r)), 5000, 'the "Open share link" prompt')
+        await peer2.keyboard.press('Enter')
+        // The toolbar's join waits for a peer (2 s at the fast timing, 20 s
+        // otherwise) before it says so.
+        const told = await waitFor(peer2, async () => /^Not opened/.test((await stateOf(peer2))?.toolbar?.status ?? ''), 40_000, 'the new peer told the link opens nothing').then(() => true, () => false)
+        t.log(`the new peer's field: ${JSON.stringify((await stateOf(peer2))?.toolbar)}`)
+        t.expect(told, 'the old link opens nothing after the recipe, and the new peer is told')
+        t.expect(!(await textOf(peer2)).includes(words.trim()), 'nothing of the note reaches the new peer')
         await t.shots('rejoined')
     },
 })

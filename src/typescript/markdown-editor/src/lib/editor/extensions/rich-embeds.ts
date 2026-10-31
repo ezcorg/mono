@@ -615,7 +615,12 @@ function decorations(editor: Editor, state: EditorState): DecorationSet {
                 (view: EditorView, getPos: () => number | undefined) => {
                     const dom = card.widget(view, getPos)
                     dom.classList.add('ezco-mde-own-line-card')
-                    dom.addEventListener('keydown', (event) => cardKeys(view, getPos, dom, event))
+                    dom.addEventListener('keydown', (event) => {
+                        cardClipboardKey(view, getPos, dom, event)
+                        cardKeys(view, getPos, dom, event)
+                    })
+                    dom.addEventListener('copy', (event) => cardClipboard(view, getPos, dom, event))
+                    dom.addEventListener('cut', (event) => cardClipboard(view, getPos, dom, event))
                     return dom
                 },
                 {
@@ -759,6 +764,87 @@ function cardKeys(view: EditorView, getPos: () => number | undefined, root: HTML
     } else return
     event.preventDefault()
     event.stopPropagation()
+}
+
+/**
+ * Copy and cut on an own-line card holding the focus (selected, as by ↓
+ * from its URL's line): the embed's block on the clipboard, as ProseMirror
+ * puts a selected block there (its Markdown as the text, the slice as
+ * HTML, so a paste in the note brings the block back whole), and on cut
+ * the block taken out as Backspace takes it. The card is a widget (the
+ * view's `stopEvent` keeps its events from ProseMirror) and the note's
+ * selection a caret, so ProseMirror's own copy had nothing to copy: Ctrl+X
+ * removed nothing (final-caret-embed-cut-paste). In the card's controls or
+ * a loaded player's frame the event is theirs.
+ */
+function cardClipboard(view: EditorView, getPos: () => number | undefined, root: HTMLElement, event: ClipboardEvent): void {
+    const target = event.target as HTMLElement
+    if (event.defaultPrevented || !event.clipboardData || !onCardTarget(root, target)) return
+    const block = cardBlock(view, getPos)
+    if (!block) return
+    clipboardAsked.delete(root)
+    event.preventDefault()
+    event.clipboardData.clearData()
+    event.clipboardData.setData('text/html', block.html)
+    event.clipboardData.setData('text/plain', block.text)
+    if (event.type === 'cut' && view.editable) removeBlock(view, block.from)
+}
+
+/** The card's own focus target, or its root: not a control in it. */
+function onCardTarget(root: HTMLElement, target: HTMLElement): boolean {
+    const focusable = root.querySelector<HTMLElement>('[tabindex="0"]') ?? root
+    return target === focusable || target === root
+}
+
+/** The block of the card whose widget is at `getPos()`: where it starts,
+ *  and as the clipboard takes it from ProseMirror. */
+function cardBlock(view: EditorView, getPos: () => number | undefined): { from: number; html: string; text: string } | null {
+    const end = getPos()
+    if (end === undefined) return null
+    const $end = view.state.doc.resolve(Math.min(end, view.state.doc.content.size))
+    if ($end.depth < 1) return null
+    const from = $end.before()
+    const { dom, text } = view.serializeForClipboard(view.state.doc.slice(from, $end.after()))
+    return { from, html: dom.innerHTML, text }
+}
+
+/** Cards whose Ctrl+C or Ctrl+X waits for its clipboard event. */
+const clipboardAsked = new WeakSet<HTMLElement>()
+
+/**
+ * Ctrl+C or Ctrl+X on a focused card: the browser's own event, when it
+ * sends one (Chromium does, to the focused card), is `cardClipboard`'s.
+ * Firefox sends none with nothing selected; then, after the key, the
+ * block is written by the async clipboard (the key is the person's
+ * activation), and cut out.
+ */
+function cardClipboardKey(view: EditorView, getPos: () => number | undefined, root: HTMLElement, event: KeyboardEvent): void {
+    const key = event.key.toLowerCase()
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || (key !== 'c' && key !== 'x')) return
+    if (!onCardTarget(root, event.target as HTMLElement)) return
+    clipboardAsked.add(root)
+    setTimeout(() => {
+        if (!clipboardAsked.has(root)) return
+        clipboardAsked.delete(root)
+        const block = cardBlock(view, getPos)
+        const clipboard = navigator.clipboard
+        if (!block || !clipboard) return
+        // The block as it was copied: only that one is cut.
+        const taken = view.state.doc.nodeAt(block.from)
+        const written = typeof ClipboardItem !== 'undefined' && clipboard.write
+            ? clipboard.write([new ClipboardItem({ 'text/html': new Blob([block.html], { type: 'text/html' }), 'text/plain': new Blob([block.text], { type: 'text/plain' }) })])
+            : clipboard.writeText(block.text)
+        void written.then(
+            () => {
+                // Looked up again: a change arriving meanwhile (a peer's,
+                // live) moves the block; the card's widget moves with it
+                // (`getPos`), and a card gone took its block with it.
+                const now = key === 'x' && view.editable && !view.isDestroyed ? cardBlock(view, getPos) : null
+                if (now && taken && view.state.doc.nodeAt(now.from)?.eq(taken)) removeBlock(view, now.from)
+            },
+            (error) => console.warn('[RichEmbeds] The embed could not be put on the clipboard:', error),
+        )
+    })
 }
 
 /** The embed beside the caret's block in direction `dir`: an own-line card

@@ -3,7 +3,7 @@ import { createEditor, MarkdownEditor } from './lib/editor';
 import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
 import { applyBatch, memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
 import { settingsOf } from './lib/editor/settings';
-import { showToolbarStatus } from './lib/editor/extensions/toolbar';
+import { clearToolbarStatus, showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
 import { testingOf } from './lib/editor/testing';
@@ -11,7 +11,7 @@ import { shareOf } from './lib/editor/live/share';
 import { liveByDefault } from './lib/editor/live/live';
 import { persistenceOf } from './lib/editor/extensions/filesystem';
 import { relayUrl, wsTransport } from './demo/ws';
-import { IROH_NOT_BUILT, demoComments, demoDriver, keepShare, keptDevice, keptShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, keepLiveChoice, keepShare, keptDevice, keptShare, rememberShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
@@ -533,7 +533,7 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
-        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: (opened) => keepShare(sessionStorage, opened), timing: TIMING }) : {}),
+        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: rememberShare(sessionStorage), timing: TIMING }) : {}),
       });
       editorRef.current = ed;
       // The vault indexes in the background; what lands then (the comments
@@ -541,10 +541,17 @@ function App() {
       // (the editor's test surface, `testing.ts`).
       testingOf(ed)?.track('vault', vault.ready);
       keepStore.attach(ed);
-      // The share this tab made, open before a reload: open again, and live
-      // again by `live.auto` once its note is shown (what was held, the
-      // peers' suggestions included, comes back from its sidecar).
-      const kept = side && !SHARING?.join ? keptShare(sessionStorage) : null;
+      // The share this tab made or joined, open before a reload: open again,
+      // and live again by `live.auto` once its note is shown (what was held,
+      // the peers' suggestions included, comes back from its sidecar). A
+      // joined one is joined again by its link (its store kept its files;
+      // a `?join` page's own vault is in memory and empty again, but the
+      // share's store is the browser's); when that fails, the field says so.
+      const kept = side ? keptShare(sessionStorage) : null;
+      // What the person chose about live editing on the kept share, kept
+      // with it; a reload goes live again only when it was.
+      if (side && ed) keepLiveChoice(ed, sessionStorage);
+      const goLive = kept?.live !== false;
       if (kept && ed) {
         const opened = ed;
         // Live once the note is in the editor (its id names the session).
@@ -558,8 +565,28 @@ function App() {
         // After the editor's extensions are made (Tiptap's `create`, a tick
         // after construction): the share's methods are installed then.
         const made = new Promise<void>((resolve) => (opened as unknown as { isInitialized?: boolean }).isInitialized ? resolve() : opened.on('create', () => resolve()));
+        if (kept.joined && kept.link) {
+          const link = kept.link;
+          showToolbarStatus(opened, 'Joining the share open before the reload…');
+          void made
+            .then(() => shareOf(opened)!.open(link))
+            .then(
+              () => {
+                clearToolbarStatus(opened);
+                if (!goLive) return;
+                return liveByDefault(opened).then((error) => {
+                  if (error) showToolbarStatus(opened, `Opened again, not live: ${error.message}`);
+                });
+              },
+              (error) => {
+                console.warn('The share joined before the reload could not be joined again:', error);
+                keepShare(sessionStorage, null);
+                showToolbarStatus(opened, `The share open before the reload was not opened again: ${String((error as Error)?.message ?? error)}`);
+              },
+            );
+        } else
         void made.then(() => shareOf(opened)!.reopen(kept.store, kept.link)).then(
-          () => loaded.then(() => liveByDefault(opened)),
+          () => (goLive ? loaded.then(() => liveByDefault(opened)) : undefined),
           (error) => {
             console.warn('The share open before the reload could not be opened again:', error);
             keepShare(sessionStorage, null);

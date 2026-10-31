@@ -43,11 +43,20 @@ export const ExtendedTaskItem = TaskItem.extend<ExtendedTaskItemOptions>({
 
             // Add click handler to the checkbox
             checkbox.addEventListener('change', () => {
+                // A note that takes no edits (a reader's, a live note not
+                // ready yet) keeps its box as the document says.
+                if (!editor.isEditable) {
+                    checkbox.checked = !checkbox.checked;
+                    return;
+                }
                 const pos = getPos();
-                if (typeof pos === 'number') {
+                const current = typeof pos === 'number' ? editor.state.doc.nodeAt(pos) : null;
+                if (typeof pos === 'number' && current) {
                     const { tr } = editor.state;
+                    // The item's attributes as they are now, not as the
+                    // node view was made with.
                     tr.setNodeMarkup(pos, undefined, {
-                        ...node.attrs,
+                        ...current.attrs,
                         checked: checkbox.checked
                     });
                     editor.view.dispatch(tr);

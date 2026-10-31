@@ -110,6 +110,10 @@ the state that says what it needs, read from the editor's test surface
 - A reload of the host's page writes the seeds again (`sharing.md` as
   seeded); the share the host made is reopened from its store (the
   demo's kept share), so the shared copy is the share's, not the seed.
+- A reload of a peer's page (`?join` or `?ws`) joins its share again by
+  the kept link (sessionStorage), live as before; a joined note is the
+  share's copy in the share's own store, never the vault's file of the
+  same name.
 
 Both reach each other through the dev server's relay (`ws-relay.ts`), as
 two browsers side by side do. Each page is its own device.
@@ -179,6 +183,9 @@ Acting, with real input only:
   End, type with a delay per key.
 - `sharedPair(t, rights)`: host shares, peer joins by the title bar,
   shots after each.
+- `warmPreview(page, url)`: setup for a page whose card is fetched: the
+  dev server's `/__preview` asked until it answers (a cold fetch through
+  the proxy can outlast the route's 8 s and answer no preview).
 
 Reading, for assertions (reading `window.editor` is fine; acting through
 it is not):

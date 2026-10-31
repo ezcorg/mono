@@ -685,11 +685,12 @@ Incidental findings, deferred (see AGENTS.md).
   `m3-live-components-5a-comment-2-items-suggested-host-*.png`.
 - After joining (the `?peer` pane's dialog, and `?join&ws` by the title
   bar, both engines), the peer's first click in the note does not place
-  the caret (it stays at the note's end); the second does. The
-  components scenarios log it every run ("click 1 … did not place the
-  caret") and click again, as a person would. Seen on the host too, after
-  a press on a suggestion's ✓ (the note focused, the caret left where it
-  was). A first click in a fresh demo page works.
+  the caret (it stays at the note's end); the second does. (final-fixes:
+  the joiner's case was `keepCaret` asking for the same document size
+  across the session's reading-in; it now maps the caret through an
+  attribute-blind diff. Still to check: the host's case after a press on
+  a suggestion's ✓, and whether the components scenarios still log
+  "click 1 … did not place the caret".)
 - Typing `- [ ] ` gives a task list written `* [ ]` (the marker typed is
   not kept), live or not.
 - iroh-web had no worker or wasm in the mission-3 worktrees (no
@@ -858,3 +859,59 @@ Incidental findings, deferred (see AGENTS.md).
   Still `open`: `accept-c-suggest-link-preview-ogp` (a suggested own-line
   URL arriving in two changes gets no card; and this machine's DNS to
   ogp.me).
+
+## Final fixes (m3, found on the way)
+
+- At 720 px the document outline keeps its column beside the note and
+  the title wraps to two lines (final pass, shot
+  m3-final-10-narrow-dark-peer-firefox); the indicators are fine. The
+  outline could fold away under a width, as the comments panel floats.
+- A joiner's note read from the share's file differs from the live
+  document in attributes the CRDT does not carry the same way: a link
+  typed by the host has `form: null` in the live document and `inline`
+  when read from the file; a task list after an ordered list has
+  `gap: 1` from the file, null live; the live document ends with an
+  empty paragraph the parsed note lacks. Harmless now (the kept caret
+  and the held press ignore them) but a writer's save may write the
+  forms differently from what the file had.
+- A joiner's field names the shared note `sharing.md`, as its own vault's
+  note of that name: nothing says which store it is in (the share's).
+- Leaving a share keeps the share's store (pasting the link again joins
+  at once from it); nothing ever removes a left share's store from the
+  browser.
+- `ShareStorage.close()` is called by `start()` (a new share), the
+  editor's destroy and the peer pane's close alike; only `forget()` (Clear
+  vault, Leave share) tells the host to drop the kept share. A joiner has
+  "Leave share" now; the sharer has no "Stop sharing" command yet.
+- (critic.) The host clearing its vault with a peer joined: the peer's
+  status still says "synced with 1 peer · live · verified", and after
+  the peer's reload "waiting for a peer · live": nothing says the share
+  ended (the rejoin finds no one and stays waiting).
+- (critic.) The joiner's input hold could outlast `live.ready` by the
+  frames its release waits, and keys typed into the title-bar field then
+  were kept for the note (once in Chromium "Stop editing live" typed into
+  the palette became a heading in the shared note on both sides). Fixed
+  the one-line way: the switch guard keeps no chrome-field key once a live
+  session is ready (`liveReady` in filesystem.ts). The hold itself still
+  outlasts ready by those frames.
+- (critic.) `embed-keys.test.ts` "cut / copy (Ctrl+X, Ctrl+C) on the
+  card…" fails now and then beside other files (the clipboard is the
+  browser's, shared by parallel files: another file's copy lands between
+  this one's copy and paste); 16/16 alone.
+- The held press is replayed with synthetic events (mousedown, focus,
+  mouseup, click): enough for every control in the note today; a
+  control acting on `isTrusted` would not act.
+- `warmPreview` hides a cold preview fetch from the ogp cases. The real
+  bug under it: the dev server's `/__preview` answers `null` (200) when
+  its 8 s timeout fires, and the demo's `linkPreview.fetch` turns a
+  non-ok answer into `null` too, so the editor's cache takes a timeout for
+  the page's "no preview" and keeps it a day (`cache.ts`: only a thrown
+  fetch is a failure, retried after a minute). The route should answer an
+  error on a timeout and the demo's fetch throw on it.
+- A joiner that rejoins after a reload not live (it had stopped editing
+  live) is shown on the host for a moment as here, `seen: null` (the
+  host's heartbeat opens the holder's live channel; nothing answers):
+  `critic-rejoin-after-stop-live` saw it once in the suite, and
+  `final-leave-share-ws` (a peer that left, reloaded) 2 of 3 in Firefox
+  alone before it waited; it clears within a few seconds. A person
+  connected but never heard could be left out of `people`.

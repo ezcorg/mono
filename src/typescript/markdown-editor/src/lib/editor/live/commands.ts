@@ -3,6 +3,8 @@ import type { SlashCommand } from '../extensions/slash-commands'
 import { settingsOf } from '../settings'
 import { liveOf } from './live'
 import { openShareDialog, openShareLinkDialog } from './share-dialog'
+import { leaveShare } from './leave'
+import { shareOf } from './share'
 
 /**
  * The palette's sharing and live-mode commands (the toolbar's editor
@@ -16,6 +18,13 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
         commands.push(
             { title: 'Share this note…', description: 'Make a link to this note: what to share, who may read, comment or edit', kind: 'action', command: ({ editor }) => openShareDialog(editor as Editor) },
             { title: 'Open share link…', description: 'Join a shared note from its link', kind: 'action', command: ({ editor }) => openShareLinkDialog(editor as Editor) },
+            {
+                title: 'Leave share',
+                description: 'Close the share joined here and go back to your own files; the link joins again',
+                kind: 'action',
+                when: (editor) => !!shareOf(editor as Editor)?.joinedFrom(),
+                command: ({ editor }) => void leaveShare(editor as Editor).catch((error) => console.warn('Leave share:', error)),
+            },
         )
     }
     if (given.live) {

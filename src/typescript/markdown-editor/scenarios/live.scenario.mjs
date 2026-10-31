@@ -8,7 +8,7 @@
 // assertion is what the person should see, whether or not the editor does
 // it today (docs/agent-2026-10-26/m3-harness.md says which fail and why).
 
-import { caretPositionOf, caretsOf, drawnCaretPositionsOf, idle, joinByToolbar, ready, sentence, sharedPair, stateOf, statusOf, suggestedTextOf, suggestionBarsOf, textOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
+import { caretPositionOf, caretsOf, drawnCaretPositionsOf, idle, joinByToolbar, markdownOf, ready, runCommand, sentence, sharedPair, stateOf, statusOf, suggestedTextOf, suggestionBarsOf, textOf, titleBarOf, typeAt, typeKeys, waitFor } from './lib.mjs'
 
 /** The note's last paragraph with text (the sharing note's third step),
  *  where a person adds a sentence; the empty one the editor keeps after a
@@ -153,7 +153,6 @@ export const scenarios = [
         // time: one host, one caret each way, no "Joining…" left, live on
         // both sides without any action.
         name: 'final-join-again-then-reload',
-        open: 'final pass 2026-10-31: a ?join page reloaded comes back empty (the joined share is not kept)',
         tags: ['live', 'share', 'item-1', 'final'],
         async run(t) {
             const { host, peer, link } = await sharedPair(t, 'edit')
@@ -239,11 +238,18 @@ export const scenarios = [
         // page), joins by the title bar, then reloads: the share comes back
         // live by itself, as the host's does.
         name: 'final-join-own-vault-then-reload',
-        open: 'final pass 2026-10-31: the joined note is written over the peer’s own same-named file; the share is not reopened after a reload',
         tags: ['live', 'share', 'item-1', 'final'],
         async run(t) {
             const host = await t.host()
             const peer = await t.side('peer', '?ws')
+            // The peer's own words in its own sharing.md, saved, before it
+            // joins: they must still be in its vault afterwards.
+            t.step('the peer writes in its own sharing.md')
+            const own = sentence('Own')
+            await typeAt(peer, lastParagraph(peer), own)
+            await idle(peer)
+            const ownBefore = await peer.evaluate(() => window.editor.storage.share.options.vault.fs.readFile('sharing.md').then(String).catch(() => null))
+            t.expect(ownBefore?.includes(own.trim()), 'the peer’s own words saved in its own sharing.md')
             const { shareNote } = await import('./lib.mjs')
             const link = await shareNote(host, 'edit')
             await host.keyboard.press('Escape')
@@ -259,9 +265,15 @@ export const scenarios = [
             // The peer's vault has a sharing.md of its own (the demo's seed):
             // the joined note must not be written over it.
             await idle(peer)
-            const ownFile = await peer.evaluate(() => window.editor.storage.persistence.options.fs.readFile('sharing.md').then(String).catch(() => null))
-            t.log(`the peer's own sharing.md has the host's words: ${ownFile?.includes(words.trim())}; paths ${JSON.stringify(await peer.evaluate(() => window.editor.storage.persistence.options.filepath))}`)
+            const ownFile = await peer.evaluate(() => window.editor.storage.share.options.vault.fs.readFile('sharing.md').then(String).catch(() => null))
+            const openFs = await peer.evaluate(() => ({ isVault: window.editor.storage.persistence.options.fs === window.editor.storage.share.options.vault.fs, isShare: window.editor.storage.persistence.options.fs === window.editor.storage.share.state?.share.store }))
+            t.log(`the peer's own sharing.md has the host's words: ${ownFile?.includes(words.trim())}; the note open from ${JSON.stringify(openFs)}; path ${JSON.stringify(await peer.evaluate(() => window.editor.storage.persistence.options.filepath))}`)
             t.expect(!ownFile?.includes(words.trim()), 'the peer’s own sharing.md not overwritten by the joined note')
+            t.expect(ownFile?.includes(own.trim()), 'the peer’s own words still in its own sharing.md')
+            // The joined note is the share's copy, in the share's own store
+            // (the demo's `share-<device>-<share id>`), not the vault's file
+            // of the same name.
+            t.expect(openFs.isShare && !openFs.isVault, 'the joined note opened from the share’s store, not the peer’s vault')
             await t.shots('joined')
             t.step('the peer reloads')
             await peer.reload({ waitUntil: 'domcontentloaded' })
@@ -273,4 +285,209 @@ export const scenarios = [
             await t.shots('reloaded')
         },
     },
+    // ------------------------------------------------------------------
+    // The final-fixes critic: the consequences of a joined share kept
+    // across a reload and of Clear vault ending a share, for the bytes on
+    // each side.
+    // ------------------------------------------------------------------
+    {
+        // A peer with a vault of its own, joined, reloads and types: its
+        // own sharing.md keeps its own words only (neither the host's nor
+        // what it typed into the share after the reload), and the host
+        // never sees the peer's own file.
+        name: 'critic-rejoin-own-vault-untouched',
+        tags: ['live', 'share', 'item-1', 'final', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            const peer = await t.side('peer', '?ws')
+            const vaultFile = () => peer.evaluate(() => window.editor.storage.share.options.vault.fs.readFile('sharing.md').then(String).catch(() => null))
+            t.step('the peer writes in its own sharing.md, the host shares')
+            const own = sentence('Own')
+            await typeAt(peer, lastParagraph(peer), own)
+            await idle(peer)
+            t.expect((await vaultFile())?.includes(own.trim()), 'the peer’s own words saved in its own sharing.md')
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            const hostWords = sentence('Host')
+            await typeAt(host, lastParagraph(host), hostWords)
+            await joinByToolbar(peer, link)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            t.step('the peer reloads, rejoins, and types')
+            await peer.reload({ waitUntil: 'domcontentloaded' })
+            await ready(peer)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready && (await textOf(peer)).includes(hostWords.trim()), 15_000, 'the peer live on the shared note again')
+            const after = sentence('Rejoined')
+            await typeAt(peer, lastParagraph(peer), after)
+            await t.within(host, async () => (await textOf(host)).includes(after.trim()), 8000, 'the host shows what the peer typed after the reload')
+            await t.settled([host, peer])
+            const mine = await vaultFile()
+            t.log(`the peer's own sharing.md: ${JSON.stringify(mine?.slice(-200))}`)
+            // (Its own words are not asserted after the reload: the demo writes
+            // its seeds afresh on every load, scenarios/README.md.)
+            t.expect(!mine?.includes(hostWords.trim()), 'the host’s words not in the peer’s own sharing.md')
+            t.expect(!mine?.includes(after.trim()), 'what the peer typed in the share not in its own sharing.md')
+            t.expect(!(await markdownOf(host)).includes(own.trim()), 'the peer’s own words never reach the host')
+            await t.shots('rejoined-typed')
+        },
+    },
+    {
+        // The peer leaves live editing ("Stop editing live"), then reloads:
+        // what it chose holds; it is not live again (sending its caret and
+        // presence) without asking.
+        name: 'critic-rejoin-after-stop-live',
+        tags: ['live', 'share', 'item-1', 'final', 'critic'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            t.step('the peer stops editing live')
+            // Once the join's hold is over: keys typed in the title bar while
+            // it lasts are kept for the note (SESSION.md, the critic's note).
+            await idle(peer)
+            await runCommand(peer, 'Stop editing live')
+            await idle(peer)
+            t.log(`after the command: bar ${JSON.stringify(await titleBarOf(peer))} live ${JSON.stringify((await stateOf(peer))?.live?.on)} status ${JSON.stringify((await stateOf(peer))?.status)}`)
+            await t.shots('stopped')
+            await t.within(peer, async () => !(await stateOf(peer))?.live?.on, 5000, 'the peer not live')
+            await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host sees no one here')
+            t.step('the peer reloads')
+            await peer.reload({ waitUntil: 'domcontentloaded' })
+            await ready(peer)
+            await waitFor(peer, async () => (await stateOf(peer))?.share && !(await stateOf(peer)).share.joining && (await textOf(peer)).trim().length > 0, 15_000, 'the share open again').catch((e) => t.log(e.message))
+            await idle(peer)
+            const s = await stateOf(peer)
+            t.log(`after the reload: share ${JSON.stringify(s?.share)} live ${JSON.stringify(s?.live && { on: s.live.on, ready: s.live.ready })}; host people ${JSON.stringify((await stateOf(host))?.live?.people)}`)
+            t.expect(!s?.live?.on, 'the peer, which stopped editing live, is not live again after its reload')
+            // Joined still (its choice was live editing, not the share).
+            t.expect(!!s?.share, 'the peer has the share open again after its reload')
+            t.expect((await textOf(peer)).trim().length > 0, 'the shared note shown again')
+            // (The host may try the rejoined holder's live channel a moment,
+            // counted as here unheard, `seen: null`: SESSION.md.)
+            await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host shows no one here after the peer’s reload')
+            await t.shots('reloaded')
+        },
+    },
+    {
+        // The host clears its vault with the peer joined and live: the
+        // peer is told (the host is gone from its people at once), and its
+        // reload does not show the host as with it.
+        name: 'critic-host-clears-with-peer-joined',
+        tags: ['live', 'share', 'final', 'critic'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await stateOf(peer))?.live?.people.some((p) => !p.away), 10_000, 'the peer sees the host')
+            t.step('the host clears its vault')
+            await clearVault(host)
+            await t.within(host, async () => (await titleBarOf(host)).rows.some((r) => r.startsWith('Cleared the vault')), 30_000, 'Cleared the vault said')
+            t.log(`host after: ${JSON.stringify({ share: (await stateOf(host))?.share, live: (await stateOf(host))?.live?.on })}`)
+            await t.within(peer, async () => !(await stateOf(peer))?.live?.people.some((p) => !p.away), 8000, 'the peer told: the host is gone from its people')
+            t.log(`peer after the clear: status ${JSON.stringify((await stateOf(peer))?.status)} people ${JSON.stringify((await stateOf(peer))?.live?.people)}`)
+            await t.shots('cleared')
+            t.step('the peer reloads')
+            await peer.reload({ waitUntil: 'domcontentloaded' })
+            await ready(peer)
+            await waitFor(peer, async () => !(await stateOf(peer))?.share?.joining && !(await titleBarOf(peer)).field?.startsWith('Joining'), 20_000, 'the rejoin over').catch((e) => t.log(e.message))
+            await idle(peer).catch((e) => t.log(e.message))
+            const s = await stateOf(peer)
+            t.log(`peer after its reload: share ${JSON.stringify(s?.share)} live ${JSON.stringify(s?.live && { on: s.live.on, ready: s.live.ready, people: s.live.people })} status ${JSON.stringify(s?.status)} toolbar ${JSON.stringify(s?.toolbar)}`)
+            t.expect(!s?.live?.people.some((p) => !p.away), 'no host shown with the peer after its reload')
+            t.eq((await stateOf(host))?.share ?? null, null, 'the host has no share')
+            await t.shots('reloaded')
+        },
+    },
+    {
+        // The peer (a vault of its own) joined, runs Clear vault: what it
+        // says is what it did, to the peer's own vault; nothing of the
+        // host's note is deleted.
+        name: 'critic-joiner-clears-vault',
+        tags: ['live', 'share', 'final', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            const peer = await t.side('peer', '?ws')
+            const own = sentence('Own')
+            await typeAt(peer, lastParagraph(peer), own)
+            await idle(peer)
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            const hostText = trimmed(await textOf(host))
+            await joinByToolbar(peer, link)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            t.step('the peer clears its vault')
+            await clearVault(peer)
+            const line = await waitFor(peer, async () => (await titleBarOf(peer)).rows.find((r) => r.startsWith('Cleared the vault') || r.startsWith('The vault is empty')), 30_000, 'the clear said').catch(() => null)
+            const vaultFiles = await peer.evaluate(() => window.editor.storage.share.options.vault.fs.readDir('').then((l) => l.length).catch(() => -1))
+            const ownFile = await peer.evaluate(() => window.editor.storage.share.options.vault.fs.readFile('sharing.md').then(String).catch(() => null))
+            const openFs = await peer.evaluate(() => ({ isVault: window.editor.storage.persistence.options.fs === window.editor.storage.share.options.vault.fs }))
+            t.log(`peer said ${JSON.stringify(line)}; its vault holds ${vaultFiles} entries; own sharing.md ${ownFile === null ? 'gone' : 'there'}; editor fs is the vault: ${openFs.isVault}`)
+            if (line?.startsWith('Cleared the vault')) t.expect(ownFile === null, '"Cleared the vault" on the peer: its own vault is cleared (what the command says)')
+            t.expect(line?.startsWith('Cleared the vault'), 'the peer told its vault was cleared')
+            t.expect(openFs.isVault, 'the peer’s editor back on its own (now empty) vault, not on the share’s copy')
+            t.eq((await stateOf(peer))?.share ?? null, null, 'the peer left the share first')
+            await idle(host)
+            t.eq(trimmed(await textOf(host)), hostText, 'the host’s note untouched by the peer’s clear')
+            t.expect(await host.evaluate(() => window.editor.storage.persistence.options.fs.exists('sharing.md')), 'the host’s sharing.md still in its vault')
+            await t.shots('cleared')
+        },
+    },
 ]
+
+// The final-fixes round 2: "Leave share" (Commands), since a joined share
+// now comes back on reload.
+for (const side of ['join', 'ws']) {
+    scenarios.push({
+        name: `final-leave-share-${side}`,
+        tags: ['live', 'share', 'final', 'final-fixes'],
+        async run(t) {
+            const host = await t.host()
+            const peer = side === 'join' ? await t.peer() : await t.side('peer', '?ws')
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            await joinByToolbar(peer, link)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            await t.within(host, async () => (await stateOf(host))?.live?.people.some((p) => !p.away), 10_000, 'the host sees the peer')
+            t.step('the peer leaves the share (Commands)')
+            await idle(peer)
+            await runCommand(peer, 'Leave share')
+            await t.within(peer, async () => !(await stateOf(peer))?.share, 8000, 'the peer has no share')
+            await idle(peer)
+            const s = await stateOf(peer)
+            t.log(`peer after leaving: file ${JSON.stringify(s?.file.path)} live ${JSON.stringify(s?.live?.on)} field ${JSON.stringify((await titleBarOf(peer)).field)}`)
+            t.expect(!s?.live?.on, 'the peer not live')
+            const onVault = await peer.evaluate(() => window.editor.storage.persistence.options.fs === window.editor.storage.share.options.vault.fs)
+            t.expect(onVault, 'the peer back on its own files')
+            if (side === 'join') t.eq(s?.file.path ?? null, null, 'a ?join page left empty (its vault is)')
+            else t.eq(s?.file.path, 'sharing.md', 'the peer on its own sharing.md again')
+            await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host shows no one here')
+            await t.shots('left')
+            t.step('the peer reloads: no rejoin')
+            await peer.reload({ waitUntil: 'domcontentloaded' })
+            await ready(peer)
+            await idle(peer)
+            t.eq((await stateOf(peer))?.share ?? null, null, 'no share after the reload')
+            t.log(`host people after the peer's reload: ${JSON.stringify((await stateOf(host))?.live?.people)}`)
+            // (Waited on: see critic-rejoin-after-stop-live, SESSION.md.)
+            await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host still shows no one')
+            t.log(`host people then: ${JSON.stringify((await stateOf(host))?.live?.people)}`)
+            t.step('the old link pasted again joins again')
+            await joinByToolbar(peer, link)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live again')
+            await t.within(host, async () => (await stateOf(host))?.live?.people.some((p) => !p.away), 10_000, 'the host sees the peer again')
+            await t.shots('rejoined')
+        },
+    })
+}
+
+/** Clear vault from the title bar, confirmed with Enter. */
+async function clearVault(page) {
+    await idle(page)
+    await page.keyboard.press('Escape')
+    await page.locator('.mac-titlebar .cm-toolbar-input').first().click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, '>Clear vault')
+    await waitFor(page, async () => (await titleBarOf(page)).rows.some((r) => r.includes('Clear vault')), 10_000, 'the row "Clear vault"').catch(async (e) => { throw new Error(`${e.message}; the bar: ${JSON.stringify(await titleBarOf(page))}`) })
+    await page.keyboard.press('Enter')
+    await waitFor(page, async () => (await titleBarOf(page)).rows.some((r) => r.includes('Nothing brings them back')), 5000, 'the confirmation')
+    await page.keyboard.press('Enter')
+}

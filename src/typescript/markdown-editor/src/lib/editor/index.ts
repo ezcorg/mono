@@ -819,7 +819,7 @@ export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } fr
 export { Testing, testingOf } from './testing';
 export type { TestState, Busy } from './testing';
 export { vaultCommands, type VaultArchiveOptions } from './vault-archive';
-export { showToolbarStatus } from './extensions/toolbar';
+export { clearToolbarStatus, showToolbarStatus } from './extensions/toolbar';
 export { Wikilink, WikilinkKeys, wikilinkLabel } from './extensions/wikilink';
 export { LinksPanel } from './extensions/links-panel';
 export { FrontMatter, FrontMatterDocument, documentId } from './extensions/front-matter';

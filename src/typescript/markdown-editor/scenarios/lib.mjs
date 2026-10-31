@@ -719,5 +719,23 @@ export async function sharedPair(t, rights) {
     return { host, peer, link, how }
 }
 
+/**
+ * The dev server's preview of `url` (its `/__preview` route) asked for
+ * from `page` until it answers with one, `tries` times at most: setup for a
+ * scenario about a page whose card is fetched. A first, cold fetch through
+ * this machine's proxy can outlast the route's own 8 s (the suite's load,
+ * the proxy's DNS and TLS) and answer `null`: no card, though the editor
+ * did everything right (accept-c-suggest-link-preview-ogp, the first run
+ * in each browser). Each try is bounded by that timeout, none is a sleep.
+ * Whether a preview came.
+ */
+export async function warmPreview(page, url, tries = 3) {
+    for (let i = 0; i < tries; i++) {
+        const preview = await page.evaluate((target) => fetch(`/__preview?url=${encodeURIComponent(target)}`).then((r) => r.json()).catch(() => null), url)
+        if (preview?.title) return true
+    }
+    return false
+}
+
 /** A sentence no earlier run typed. */
 export const sentence = (who) => ` ${who} wrote this ${Math.random().toString(36).slice(2, 7)}.`

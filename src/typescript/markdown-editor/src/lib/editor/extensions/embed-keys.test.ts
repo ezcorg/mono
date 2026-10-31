@@ -89,6 +89,31 @@ describe('An own-line player as a block', () => {
         expect(getMarkdownContent(editor)).toBe(note)
     })
 
+    it.each(['cut', 'copy'] as const)('%s (Ctrl+X, Ctrl+C) on the card reached by ↓ puts its block on the clipboard as Markdown; Ctrl+V brings it back whole', async (how) => {
+        const { editor, container } = make(note, options)
+        await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)
+        await clickAt(paragraphs(editor)[0], 'end')
+        await userEvent.keyboard('{ArrowDown}')
+        await userEvent.keyboard('{ArrowDown}')
+        expect(where(editor)).toBe('card')
+        await userEvent.keyboard(how === 'cut' ? '{Control>}x{/Control}' : '{Control>}c{/Control}')
+        // Cut: the URL's line goes with its player (Firefox writes the
+        // clipboard after the key, so the block goes a moment later).
+        if (how === 'cut') await waitFor(() => getMarkdownContent(editor) === 'Above.\n\nBelow.', 3000)
+        else expect(getMarkdownContent(editor)).toBe(note)
+        // (The clipboard is not read here: Chromium denies the test page
+        // `readText`. The paste below reads it as the note does.)
+        // Pasted after "Below.": the block whole, its player drawn.
+        await clickAt(paragraphs(editor).at(-1)!, 'end')
+        await userEvent.keyboard('{Enter}')
+        await userEvent.keyboard('{Control>}v{/Control}')
+        const want = how === 'cut' ? `Above.\n\nBelow.\n\n${PLAYER_URL}` : `${note}\n\n${PLAYER_URL}`
+        await waitFor(() => getMarkdownContent(editor).trim() === want, 3000).catch(() => {
+            throw new Error(JSON.stringify(getMarkdownContent(editor)))
+        })
+        await waitFor(() => container.querySelectorAll('.ezco-mde-player-card').length === (how === 'cut' ? 1 : 2), 3000)
+    })
+
     it('a letter typed on the selected card replaces the embed, as on a selected image', async () => {
         const { editor, container } = make(note, options)
         await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)

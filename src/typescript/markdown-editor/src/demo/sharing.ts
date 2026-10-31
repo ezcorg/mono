@@ -106,7 +106,7 @@ export interface SharingSide {
  * host, a note id assigned where the note has none (live mode's document is
  * named by it), and live mode with presence and the authors' tint offered.
  */
-export function sharingOptions(side: SharingSide & { remember?: (opened: KeptShare) => void; timing?: Timing }): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
+export function sharingOptions(side: SharingSide & { remember?: (opened: KeptShare | null) => void; timing?: Timing }): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
     const fast = side.timing === 'fast'
     return {
         versions: side.vault.versions,
@@ -135,6 +135,11 @@ export function timingOf(search: string): Timing {
 export interface KeptShare {
     store: string
     link: string | null
+    /** A share this tab joined (opened by its link again), not made. */
+    joined?: boolean
+    /** False once the person stopped editing live on it: the reload opens
+     *  it again without going live. */
+    live?: boolean
 }
 
 const KEPT_SHARE = 'ezco-demo-open-share'
@@ -143,7 +148,10 @@ const KEPT_SHARE = 'ezco-demo-open-share'
 export function keptShare(storage: Storage): KeptShare | null {
     try {
         const kept = JSON.parse(storage.getItem(KEPT_SHARE) ?? 'null')
-        return kept && typeof kept.store === 'string' ? { store: kept.store, link: typeof kept.link === 'string' ? kept.link : null } : null
+        if (!kept || typeof kept.store !== 'string') return null
+        const link = typeof kept.link === 'string' ? kept.link : null
+        const live = kept.live === false ? { live: false } : {}
+        return kept.joined === true ? (link ? { store: kept.store, link, joined: true, ...live } : null) : { store: kept.store, link, ...live }
     } catch {
         return null
     }
@@ -152,6 +160,46 @@ export function keptShare(storage: Storage): KeptShare | null {
 export function keepShare(storage: Storage, kept: KeptShare | null): void {
     if (kept) storage.setItem(KEPT_SHARE, JSON.stringify(kept))
     else storage.removeItem(KEPT_SHARE)
+}
+
+/** `ShareHostOptions.remember` for the page: the share kept in `storage`,
+ *  its live choice kept when it is the same share opened again (a reload's
+ *  rejoin is no choice); null forgets it. */
+export function rememberShare(storage: Storage): (opened: KeptShare | null) => void {
+    return (opened) => {
+        const before = keptShare(storage)
+        const same = opened && before && before.store === opened.store && before.link === opened.link
+        keepShare(storage, opened && (same && before.live === false ? { ...opened, live: false } : opened))
+    }
+}
+
+/**
+ * The person's live choice on the kept share, kept with it: "Stop editing
+ * live" marks it not live, going live again marks it live, so a reload
+ * honours what was chosen (a joiner that stopped came back live and showed
+ * itself to the host again: critic-rejoin-after-stop-live). Leaving the
+ * note for another file (away) is no choice. Returns an unsubscribe.
+ */
+export function keepLiveChoice(editor: MarkdownEditor, storage: Storage): () => void {
+    const live = liveOf(editor)
+    if (!live) return () => {}
+    // Read afresh each time: an editor's storage may be a copy of the one
+    // the extension writes (its listeners shared).
+    const on = () => {
+        const current = liveOf(editor)
+        return !!current && (current.live || current.suspended())
+    }
+    let was = on()
+    return live.subscribe(() => {
+        const now = on()
+        if (now === was) return
+        was = now
+        const kept = keptShare(storage)
+        // Only while the kept share is the one open (a share being left or
+        // forgotten has its own word).
+        if (!kept || !shareOf(editor)?.state) return
+        keepShare(storage, { ...kept, live: now })
+    })
 }
 
 /** The peer: an empty vault in memory (what it holds comes by the link),

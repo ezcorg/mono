@@ -686,3 +686,19 @@ demo. So, for any change that shows:
 - `liveByDefault` holds the input until the start is over (a session
   ready, or none to wait for), 6 s at most; the switch guard holds keys
   in the chrome only for its text field (a button there keeps its own).
+- While the input is held (a joined note's live start), a press on a
+  control drawn in the note (inside `contenteditable="false"`) is kept and
+  pressed again when the hold ends (`heldPress`, `replayPress` in
+  filesystem.ts): the session's first reading-in replaces the whole note
+  and draws every block again, so a press let through then was undone.
+  `keepCaret` maps the caret by an attribute-blind diff (`keptPosition`):
+  a joiner's note and the live document differ in attributes (a link's
+  `form`, a list's `gap`) and a trailing paragraph.
+- An own-line card's copy and cut are its own (`cardClipboard`): its
+  widget's `stopEvent` keeps clipboard events from ProseMirror, and
+  Firefox sends none to a focused element with nothing selected (then the
+  async clipboard is written after the key, `cardClipboardKey`).
+- Anything that stops live mode rebuilds the plugin views, the toolbar
+  with it: a toolbar command's line is said through `showToolbarStatus`
+  when its core was replaced (Clear vault with a share open said nothing).
+

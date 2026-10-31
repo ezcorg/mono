@@ -564,14 +564,15 @@ export const scenarios = [
             await t.shots('shown-again')
         },
     },
-    {
-        // Item 6's neighbour: the player selected by the arrows, cut with
-        // Ctrl+X, pasted at the note's end with Ctrl+V: it moves, whole.
-        name: 'final-caret-embed-cut-paste',
-        open: 'final pass 2026-10-31: the player reached by the arrows is a focused card, not a node selection: Ctrl+X removes nothing',
-        tags: ['links', 'item-6', 'final'],
+    // Item 6's neighbour: the player selected by the arrows, cut with
+    // Ctrl+X (or copied with Ctrl+C), pasted at the note's end with Ctrl+V:
+    // it moves (or is doubled), whole, as a selected code block would.
+    ...['cut', 'copy'].map((how) => ({
+        name: `final-caret-embed-${how}-paste`,
+        tags: ['links', 'item-6', 'final', 'final-fixes'],
         async run(t) {
             const host = await t.host()
+            const ownLines = async () => (await markdownOf(host)).split('\n').filter((line) => line === YOUTUBE).length
             t.step('embeds.md, ↓ onto the YouTube player')
             await openNote(host, 'embeds.md', 'Players, loaded when pressed')
             await t.within(host, async () => (await playersOf(host)).length >= 6, 15_000, 'the players drawn')
@@ -582,26 +583,87 @@ export const scenarios = [
             t.expect(onPlayer, '↓ 2 on the player')
             await t.shot(host, 'selected')
 
-            t.step('Ctrl+X')
-            await host.keyboard.press('Control+KeyX')
-            await drawn(host)
-            t.log(`after cut: ${JSON.stringify(await caretOf(host))}`)
-            t.expect(!(await hasLine(host, YOUTUBE)), 'the YouTube line cut out with its player')
-            await t.shot(host, 'cut')
+            if (how === 'cut') {
+                t.step('Ctrl+X')
+                await host.keyboard.press('Control+KeyX')
+                // (Firefox sends no cut event to the card: the block goes
+                // once the async clipboard has it.)
+                await t.within(host, async () => !(await hasLine(host, YOUTUBE)), 3000, 'the YouTube line cut out with its player')
+                t.log(`after cut: ${JSON.stringify(await caretOf(host))}`)
+                t.expect((await caretOf(host)).focus === 'note', 'the note holds the focus after the cut')
+                await t.shot(host, 'cut')
+            } else {
+                t.step('Ctrl+C')
+                await host.keyboard.press('Control+KeyC')
+                await drawn(host)
+                t.eq(await ownLines(), 1, 'the YouTube line stays after a copy')
+                // The paste needs the note's caret: ↓ out of the card, as
+                // a person leaves it.
+                await host.keyboard.press('ArrowDown')
+                await drawn(host)
+            }
 
             t.step('Ctrl+End, Enter, Ctrl+V')
             await host.keyboard.press('Control+End')
             await drawn(host)
             await host.keyboard.press('Enter')
             await host.keyboard.press('Control+KeyV')
-            await drawn(host)
+            const want = how === 'cut' ? 1 : 2
+            await t.within(host, async () => (await ownLines()) === want, 3000, `the YouTube line pasted at the end, a line of its own (${want} in the note)`)
             await idle(host)
             const md = await markdownOf(host)
             t.log(`the note's end: ${JSON.stringify(md.slice(-200))}`)
-            t.expect(md.split('\n').includes(YOUTUBE), 'the YouTube line pasted at the end, a line of its own')
-            t.eq(md.split(YOUTUBE).length - 1, 1, 'the URL once in the note')
-            await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${YOUTUBE}"]) .ezco-mde-player`).count()) === 1, 3000, 'its player drawn there')
+            t.expect(md.trimEnd().endsWith(YOUTUBE), 'the pasted line ends the note')
+            // Its own lines only: the note also holds the explicit
+            // `![…](…)` form of the same URL.
+            t.eq(await ownLines(), want, `the URL’s own line ${want === 1 ? 'once' : 'twice'} in the note`)
+            await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${YOUTUBE}"]) .ezco-mde-player`).count()) === want, 3000, 'its player drawn there')
             await t.shot(host, 'pasted')
         },
-    },
+    })),
+    // The final-fixes critic: what Ctrl+C / Ctrl+X on the card reached by
+    // ↓ put on the clipboard as text (the block's Markdown: its URL line),
+    // read back by a paste into the title bar's field as a person would;
+    // a cut then taken back with Ctrl+Z.
+    ...['copy', 'cut'].map((how) => ({
+        name: `critic-caret-embed-${how}-clipboard-text`,
+        tags: ['links', 'item-6', 'final', 'final-fixes', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            t.step('embeds.md, ↓ onto the YouTube player')
+            await openNote(host, 'embeds.md', 'Players, loaded when pressed')
+            await t.within(host, async () => (await playersOf(host)).length >= 6, 15_000, 'the players drawn')
+            const above = host.locator('.ezco-mde-body p').filter({ hasText: 'Nothing is asked of the provider' }).first()
+            await clickEnd(host, above)
+            const down = await pressLogged(t, host, 'ArrowDown', 2)
+            t.expect(/player-card|own-line/.test(down[1].focus), '↓ 2 on the player')
+            // Something else on the clipboard first: what is read back is
+            // what the key put there.
+            await host.evaluate(() => navigator.clipboard.writeText('before').catch(() => {}))
+            await host.keyboard.press(how === 'cut' ? 'Control+KeyX' : 'Control+KeyC')
+            if (how === 'cut') await t.within(host, async () => !(await hasLine(host, YOUTUBE)), 3000, 'the line cut out')
+            else await drawn(host)
+            t.step('paste into the title bar’s field')
+            const field = host.locator('.mac-titlebar .cm-toolbar-input').first()
+            let pasted = ''
+            // Firefox writes the clipboard a moment after the key: pasted
+            // again until the field holds something other than before.
+            for (let i = 0; i < 5 && (!pasted || pasted === 'before'); i++) {
+                await field.click()
+                await host.keyboard.press('Control+KeyA')
+                await host.keyboard.press('Control+KeyV')
+                pasted = await waitFor(host, async () => (await field.inputValue()) || null, 2000, 'the paste in the field').catch(() => '')
+            }
+            t.log(`the clipboard's text: ${JSON.stringify(pasted)}`)
+            t.eq(pasted.trim(), YOUTUBE, 'the clipboard’s text is the block’s Markdown (its URL line)')
+            if (how === 'cut') {
+                t.step('back in the note, Ctrl+Z')
+                await host.keyboard.press('Escape')
+                await clickEnd(host, above)
+                await host.keyboard.press('Control+KeyZ')
+                await t.within(host, async () => hasLine(host, YOUTUBE), 3000, 'the cut taken back by Ctrl+Z')
+            }
+            await t.shot(host, 'pasted')
+        },
+    })),
 ]

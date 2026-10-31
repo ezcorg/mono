@@ -682,6 +682,30 @@ browser store to the other (`storage.backend`: export, clear, switch,
 reload, import; [docs/settings.md](docs/settings.md)). In the demo, a
 cleared vault is left unseeded until an import.
 
+*Clear vault* with a share open ends the share first: live mode stops
+(the peers are told the sharer left), the share is closed and its host
+told to forget it (`ShareHostOptions.remember(null)`: not opened again on
+reload), the note is closed and the field names none, then "Cleared the
+vault" is said. A share does not survive the switch recipe: its store
+(the replicated copy, the peers' grants) is kept beside the vault, not in
+it, so the archive does not carry it, and a store switched to has none.
+The files come back with the import (the peers' words in the note
+included); the old link opens nothing (a peer pasting it is told "Not
+opened"); share the note again for a new link.
+
+On a peer that joined a share the commands act on the person's own
+vault, never on the share's copy the editor shows (`ShareStorage.joinedFrom`):
+*Export vault* packs the vault, *Import vault* writes into it, and
+*Clear vault* first leaves the share (as *Leave share* does) and then
+clears the vault.
+
+*Leave share* (Commands, offered on a peer that joined one): live mode
+stopped (the host told), the share closed and forgotten (a reload does
+not join it again), the editor back on its own files, on the note it had
+open before the join when that is there. Pasting the link again joins
+again. In the demo a joined share is otherwise kept across a reload and
+joined again, live only if the person had not chosen "Stop editing live".
+
 ## Type and theme
 
 The note is set in `--ezco-mde-font`, Source Serif 4 by default. The

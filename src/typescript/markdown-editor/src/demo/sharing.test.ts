@@ -11,7 +11,7 @@ import { reservingBrowser } from '../lib/editor/keys'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../test/utils'
 import { after } from '../test/fixtures/live-edits'
 import { sharingNote } from '../example'
-import { demoComments, demoDriver, keptDevice, openPeer, sharingMode, sharingOptions, storesBy } from './sharing'
+import { demoComments, demoDriver, keepLiveChoice, keepShare, keptDevice, keptShare, openPeer, rememberShare, sharingMode, sharingOptions, storesBy, type KeptShare } from './sharing'
 
 /**
  * The demo page's sharing (`App.tsx` with `?peer`), its wiring mounted as
@@ -30,12 +30,17 @@ afterEach(() => {
         container.remove()
         close()
     }
-    for (const key of ['test-demo-device', 'test-demo-peer-device']) localStorage.removeItem(key)
+    for (const key of ['test-demo-device', 'test-demo-peer-device', 'test-demo-joiner-device']) localStorage.removeItem(key)
 })
 
 /** The page's two sides, wired as `App.tsx` wires them. */
+let currentNetwork: ReturnType<typeof memoryNetwork> | null = null
+/** A transport on the last `demoPage`'s network, for a third side. */
+const joinTransport = (id: string) => currentNetwork!.transport(id)
+
 async function demoPage() {
     const network = memoryNetwork()
+    currentNetwork = network
     const memoryStore = () => memoryVfs()
 
     const device = keptDevice(localStorage, 'test-demo-device')
@@ -114,6 +119,76 @@ describe('The demo page’s sharing', () => {
         const first = keptDevice(localStorage, 'test-demo-device')
         expect(keptDevice(localStorage, 'test-demo-device').id).toBe(first.id)
         expect(keptDevice(localStorage, 'test-demo-peer-device').id).not.toBe(first.id)
+    })
+
+    it('keeps a joined share across a reload: remembered as joined, joined again by its link', async () => {
+        await initLive()
+        const { left } = await demoPage()
+        const link = await shareOf(left)!.make({ scope: 'note', rights: 'edit' })
+        // A joiner with a vault of its own (`?ws`), its stores and device
+        // kept across the "reload" (the page's browser stores, sessionStorage).
+        const device = keptDevice(localStorage, 'test-demo-joiner-device')
+        const stores = storesBy(() => memoryVfs(), 'share-joiner-')
+        const kept: KeptShare[] = []
+        const joiner = async () => {
+            const vault = await Vault.open(memoryVfs({ 'sharing.md': '# My own sharing note\n\nMine.\n' }), { versions: { signer: device.signer } })
+            const container = createTestContainer('demo-joiner')
+            const transport = joinTransport(device.id)
+            const editor = createEditor({
+                element: container,
+                fs: { fs: vault.fs, filepath: 'sharing.md', autoSave: true },
+                ...sharingOptions({ vault, device, transport, store: stores, remember: (opened) => void (opened && kept.push(opened)) }),
+            }) as MarkdownEditor
+            made.push({ editor, container, close: () => (transport.close(), vault.close()) })
+            await frames(3)
+            return { editor, vault, transport }
+        }
+        const first = await joiner()
+        await shareOf(first.editor)!.open(link)
+        await waitFor(() => getMarkdownContent(first.editor).includes('Sharing a note'), 6000)
+        expect(kept.at(-1)).toEqual({ store: parseShareLink(link)!.share, link, joined: true })
+        // Its own file is not the share's: the joined note is in the share's store.
+        expect(String(await first.vault.fs.readFile('sharing.md'))).toContain('Mine.')
+        // Kept in the tab as the page keeps it, and read back as joined.
+        keepShare(sessionStorage, kept.at(-1)!)
+        expect(keptShare(sessionStorage)).toEqual({ store: parseShareLink(link)!.share, link, joined: true })
+        keepShare(sessionStorage, null)
+        // The page again: the kept link joined again, the note back.
+        liveOf(first.editor)?.session?.destroy()
+        shareOf(first.editor)!.close()
+        first.transport.close()
+        const second = await joiner()
+        await shareOf(second.editor)!.open(kept.at(-1)!.link!)
+        await waitFor(() => getMarkdownContent(second.editor).includes('Sharing a note'), 6000)
+        expect(shareOf(second.editor)!.state?.share.id).toBe(parseShareLink(link)!.share)
+    })
+
+    it('keeps the joiner’s live choice with the kept share: stopped live stays stopped across a rejoin', async () => {
+        await initLive()
+        const { left, right } = await demoPage()
+        const link = await shareOf(left)!.make({ scope: 'note', rights: 'edit' })
+        const remember = rememberShare(sessionStorage)
+        shareOf(right)!.options!.remember = remember
+        const off = keepLiveChoice(right, sessionStorage)
+        try {
+            await shareOf(right)!.open(link)
+            await liveOf(right)!.start()
+            // (Kept as live: `live` absent, read as not false.)
+            await waitFor(() => !!keptShare(sessionStorage) && keptShare(sessionStorage)?.live !== false, 3000).catch(() => {
+                throw new Error(`after start: ${JSON.stringify({ kept: keptShare(sessionStorage), live: liveOf(right)!.live })}`)
+            })
+            await liveOf(right)!.stop()
+            await waitFor(() => keptShare(sessionStorage)?.live === false, 3000)
+            // The reload's rejoin remembers the same share: the choice stays.
+            remember({ store: parseShareLink(link)!.share, link, joined: true })
+            expect(keptShare(sessionStorage)).toEqual({ store: parseShareLink(link)!.share, link, joined: true, live: false })
+            // Going live again is a choice too.
+            await liveOf(right)!.start()
+            await waitFor(() => keptShare(sessionStorage)?.live !== false, 3000)
+        } finally {
+            off()
+            keepShare(sessionStorage, null)
+        }
     })
 
     it('shares from the left, opens the link in the peer, and both edit live', async () => {

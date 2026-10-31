@@ -121,6 +121,12 @@ export function showToolbarStatus(editor: object, text: string): void {
     else waiting.set(editor, text)
 }
 
+/** Take down a line `showToolbarStatus` said (the news it gave is over). */
+export function clearToolbarStatus(editor: object): void {
+    waiting.delete(editor)
+    cores.get(editor)?.clearStatus()
+}
+
 /** A line said while the toolbar could not show it, shown now. */
 function sayWaiting(editor: object, core: ToolbarCore): void {
     const said = waiting.get(editor)
@@ -430,7 +436,23 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 }),
                             ]
                             : undefined,
-                        ...(extension.options.vault ? { vaultCommands: () => vaultCommands(editor, extension.options.vault!) } : {}),
+                        // What a vault command did is said by the toolbar
+                        // shown when it ends: one that stops live mode
+                        // (Clear vault with a share open) has the plugin
+                        // views, this toolbar with them, drawn again, and
+                        // the line went to the one taken down.
+                        ...(extension.options.vault
+                            ? {
+                                vaultCommands: () => vaultCommands(editor, extension.options.vault!).map((command) => ({
+                                    ...command,
+                                    run: async (say: (text: string) => void) => {
+                                        const said = await command.run((text) => (cores.get(editor) === core ? say(text) : showToolbarStatus(editor, text)))
+                                        if (said && cores.get(editor) !== core) showToolbarStatus(editor, said)
+                                        return said
+                                    },
+                                })),
+                            }
+                            : {}),
                         async persist() {
                             // The open file's unsaved edits land on its path before
                             // it moves (with autosave off, the move is what saves
@@ -480,6 +502,10 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     // tree, the backlinks), not only from the toolbar itself.
                     const unsubscribe: () => void = persistenceOf(editor)?.subscribe((event) => {
                         if (event.type === 'load' && document.activeElement !== core.input) core.setFilePath(event.path)
+                        // Closed (Clear vault, a deleted note): the field
+                        // names no file, even while it has the focus, unless
+                        // it holds something else being typed.
+                        if (event.type === 'close' && (document.activeElement !== core.input || core.input.value === event.path)) core.setFilePath(null)
                     }) ?? (() => {})
 
                     // Tag the toolbar so the rich-text editor's default styles

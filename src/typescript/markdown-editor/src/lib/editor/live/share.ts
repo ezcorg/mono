@@ -1,6 +1,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import type { EditorView } from '@tiptap/pm/view'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import type { FileVersions } from '@joinezco/codeblock'
 import { isHidden, normalizePath, walk, type FileOperations, type FileSearch, type Replication, type Transport, type VfsInterface } from '@joinezco/storage'
 import {
     covers,
@@ -59,10 +60,11 @@ export interface ShareHostOptions {
      *  default the editor's filesystem becomes the share's store and the
      *  note is loaded there. */
     open?: (share: Share, path: string) => void | Promise<void>
-    /** Told which share this editor made is open (the key it was kept
-     *  under with `store`, and its link), so a host can reopen it after a
-     *  reload (`ShareStorage.reopen`). */
-    remember?: (opened: { store: string; link: string | null }) => void
+    /** Told which share is open here (the key it was kept under with
+     *  `store`, and its link), so a host can open it again after a reload:
+     *  one this editor made by `ShareStorage.reopen`, one it joined
+     *  (`joined`) by `open(link)` again. */
+    remember?: (opened: { store: string; link: string | null; joined?: boolean } | null) => void
     /** How long a join waits for the shared note's first version before
      *  opening what has come (ms, 10 s). */
     joinTimeout?: number
@@ -80,6 +82,13 @@ export interface ShareState {
     error: string | null
 }
 
+/** The person's own files, kept while a joined share's are the editor's. */
+export interface JoinedFrom {
+    fs: VfsInterface | undefined
+    versions: FileVersions | undefined
+    path: string | undefined
+}
+
 export interface ShareStorage {
     options: ShareHostOptions | null
     state: ShareState | null
@@ -93,6 +102,19 @@ export interface ShareStorage {
     reopen(store: string, link: string | null): Promise<Share>
     /** Stop replicating (the share's store stays). */
     close(): void
+    /** Close the share and have the host forget it (`remember(null)`): it
+     *  is not opened again after a reload (the vault it was made from has
+     *  been cleared). */
+    forget(): void
+    /** Where the editor's files were before a link was joined here (the
+     *  person's own vault: its store, version log and the note it had
+     *  open), while the editor's files are a joined share's store; null on
+     *  the sharer's side or with no share joined. The vault commands act
+     *  on this, never on the share's copy; leaving the share goes back to it
+     *  (`leaveShare`, live/leave.ts). */
+    joinedFrom(): JoinedFrom | null
+    /** @internal Forget `joinedFrom` (the editor is back on its own files). */
+    leftShare(): void
     /** Whether this editor may write the files it has open: false while
      *  they are a share's (the share open here, or the last one, as an
      *  editor's last save comes after its share has stopped) held under a
@@ -176,6 +198,9 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 throw new Error('share: not ready')
             },
             close: () => {},
+            forget: () => {},
+            joinedFrom: () => null,
+            leftShare: () => {},
             mayWrite: () => true,
             covers: () => true,
             held: () => null,
@@ -269,6 +294,18 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             storage.state?.replication?.close()
             storage.state = null
             storage.notify()
+        }
+
+        let joined: JoinedFrom | null = null
+        storage.joinedFrom = () => joined
+        storage.leftShare = () => {
+            joined = null
+        }
+
+        storage.forget = () => {
+            storage.close()
+            made = null
+            host.remember?.(null)
         }
 
         let lastShare: Share | null = null
@@ -395,6 +432,9 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             const store = await host.store(parsed.share)
             const share = await joinShare(parsed, { store, device: host.device, transport: host.transport })
             start(share, link, parsed.peers)
+            // Kept by the host as the sharer's is, so a reload joins again
+            // (its store kept the share's files; the link holds the grant).
+            host.remember?.({ store: parsed.share, link, joined: true })
             const path = (parsed.open ?? share.metadata.entry).split('#')[0]
             // The note arrives with the first exchange.
             const deadline = Date.now() + (host.joinTimeout ?? 10_000)
@@ -408,6 +448,10 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 const persistence = persistenceOf(editor)
                 if (persistence) {
                     await persistence.flushPendingSave()
+                    // The person's own files, kept for the vault commands and
+                    // for leaving (a second join keeps the first's: the vault
+                    // is still the one before any share).
+                    joined ??= { fs: persistence.options.fs, versions: persistence.options.versions, path: persistence.options.filepath }
                     persistence.options.fs = share.store
                     persistence.options.versions = share.log
                     await persistence.loadFile(path)

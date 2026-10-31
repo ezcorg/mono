@@ -53,7 +53,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { typeKeys, answered, drawn, frames, idle, markdownOf, pasteIntoNote, ready, selectionRead, sharedPair, stateOf, suggestedTextOf, suggestionBarsOf, textOf, typeAt, waitFor } from './lib.mjs'
+import { typeKeys, answered, drawn, frames, idle, markdownOf, pasteIntoNote, ready, selectionRead, sharedPair, stateOf, suggestedTextOf, suggestionBarsOf, textOf, typeAt, waitFor, warmPreview } from './lib.mjs'
 
 const OUT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'tmp', 'accept')
 
@@ -436,7 +436,7 @@ export const components = [
     { id: 'link-preview', md: /^<?https:\/\/example\.org\/\w+>?$/m, sel: 'a, [class*=preview], [class*=card]', make: async (p, u) => { await type(p, `https://example.org/${u}`); await press(p, 'Enter') } },
     // Pass 2's one rich case the table lacked: a page whose preview is
     // fetched (the dev server's `/__preview`), drawn as its card.
-    { id: 'link-preview-ogp', rich: '[class*=preview], [class*=card]', md: /^<?https:\/\/ogp\.me\/>?$/m, sel: 'a[href="https://ogp.me/"]', make: async (p, u) => { await type(p, `Page ${u}`); await press(p, 'Enter'); await type(p, 'https://ogp.me/'); await press(p, 'Enter') } },
+    { id: 'link-preview-ogp', warm: 'https://ogp.me/', rich: '[class*=preview], [class*=card]', md: /^<?https:\/\/ogp\.me\/>?$/m, sel: 'a[href="https://ogp.me/"]', make: async (p, u) => { await type(p, `Page ${u}`); await press(p, 'Enter'); await type(p, 'https://ogp.me/'); await press(p, 'Enter') } },
     { id: 'embed-youtube', rich: 'iframe, [class*=embed], [class*=player], [class*=card]', md: /^<?https:\/\/www\.youtube\.com\/watch\?v=\w+>?$/m, sel: '[class*=embed], [class*=card]', make: async (p, u) => { await type(p, `https://www.youtube.com/watch?v=dQw4${u}`); await press(p, 'Enter') } },
     { id: 'embed-two', md: /youtube\.com\/watch\?v=a\w+>?\n+<?https:\/\/vimeo\.com\/\d+/m, sel: '[class*=embed], [class*=card]', make: async (p, u) => { await type(p, `https://www.youtube.com/watch?v=a${u}`); await press(p, 'Enter'); await type(p, 'https://vimeo.com/76979871'); await press(p, 'Enter') } },
     // A URL in a list item gets no card in the note itself (the base,
@@ -472,6 +472,8 @@ export const components = [
 
 /** Where a component is made: after the list, or in the front matter. */
 async function startFor(page, c) {
+    // A page whose preview is fetched: fetched once first (`warmPreview`).
+    if (c.warm && !(await warmPreview(page, c.warm))) throw new Error(`the dev server fetched no preview of ${c.warm}`)
     if (c.start === 'frontmatter') {
         if (!(await intoFrontMatter(page))) throw new Error('↑ from the title did not reach the front matter')
         return
@@ -1349,7 +1351,6 @@ const taskBox = (page, u) => page.locator('.ezco-mde-body li', { hasText: `Final
 for (const rights of ['edit', 'comment']) {
     scenarios.push({
         name: `final-task-ticked-${rights}`,
-        ...(rights === 'edit' ? { open: 'final pass 2026-10-31: the peer’s first click on a task box after joining ticks nothing' } : {}),
         tags: ['accept', 'final', 'item-5a'],
         async run(t) {
             const host = await t.host()
@@ -1366,6 +1367,7 @@ for (const rights of ['edit', 'comment']) {
             await t.within(peer, async () => (await taskBox(peer, u).count()) === 1, 8000, 'the peer shows the host’s task')
             t.step(`the peer ticks it (${rights})`)
             const disabled = await taskBox(peer, u).evaluate((b) => b.disabled || b.closest('[contenteditable="false"]') !== null && b.getAttribute('aria-disabled') === 'true').catch(() => null)
+            t.log(`the peer's input held at the click (its live session starting): ${(await stateOf(peer)).file.loading}`)
             await taskBox(peer, u).click()
             await arrived(t, host, peer)
             const first = await taskBox(peer, u).isChecked()
@@ -1399,6 +1401,114 @@ for (const rights of ['edit', 'comment']) {
                 }
             }
             await t.shots('after')
+        },
+    })
+}
+
+// The final-fixes stream: the peer's first click after joining on each kind
+// of control the note draws, made by the host before it shares. The click
+// comes as soon as the control shows, while the peer's live session starts
+// (its input held): it used to act on the note the session then read in
+// over it (the task's box above unticked again).
+const firstClickTargets = [
+    {
+        id: 'fold',
+        make: (p, u) => components.find((c) => c.id === 'callout-fold').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body .ezco-mde-callout-fold').first(),
+        what: 'the folded callout opens',
+        done: (p) => p.evaluate(() => { const c = document.querySelector('.ezco-mde-body .ezco-mde-callout-fold')?.closest('[data-callout]'); return !!c && !c.classList.contains('is-collapsed') }),
+    },
+    {
+        id: 'code-field',
+        make: (p, u) => components.find((c) => c.id === 'code-lang').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body .cm-editor[data-fence] .cm-toolbar-input').first(),
+        what: 'the code block’s field takes the focus',
+        done: (p) => p.evaluate(() => !!document.activeElement?.matches?.('.ezco-mde-body .cm-editor[data-fence] .cm-toolbar-input')),
+    },
+    {
+        id: 'code',
+        make: (p, u) => components.find((c) => c.id === 'code-lang').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body .cm-editor[data-fence] .cm-content').first(),
+        what: 'the code takes the focus and the caret',
+        done: (p) => p.evaluate(() => !!document.activeElement?.matches?.('.ezco-mde-body .cm-editor[data-fence] .cm-content')),
+    },
+    {
+        id: 'link',
+        make: (p, u) => components.find((c) => c.id === 'link').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body a[href*="example.com"]').first(),
+        what: 'the link’s popover opens',
+        done: async (p) => (await stateOf(p)).popover?.input?.includes('example.com') ?? false,
+    },
+]
+for (const target of firstClickTargets) {
+    scenarios.push({
+        name: `final-first-click-${target.id}`,
+        tags: ['accept', 'final', 'final-fixes', 'item-5a'],
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            t.step(`the host makes a ${target.id} after the list, then shares`)
+            await newBlockAfterList(host)
+            await target.make(host, u)
+            await idle(host)
+            const { peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await target.target(peer).count()) === 1, 8000, `the peer shows the host’s ${target.id}`)
+            t.step(`the peer clicks the ${target.id} at once`)
+            t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}`)
+            await target.target(peer).click()
+            await idle(peer)
+            await frames(peer)
+            await t.within(peer, target.done, 5000, `the peer’s first click: ${target.what}`)
+            await t.shots('clicked')
+            if (target.id === 'code') {
+                t.step('the peer types in the code')
+                await typeKeys(peer, `x${u}`)
+                await arrived(t, host, peer)
+                t.expect((await markdownOf(host)).includes(`x${u}`), 'the host has what the peer typed in the code')
+                t.expect(/```ts\n[^`]*x\w+/.test(await markdownOf(peer)), 'the peer’s keys went into the fence')
+            }
+        },
+    })
+}
+
+// The final-fixes critic: the held press's edges. A person's press is not
+// instant: the button may come up after the hold has ended (the press is
+// pressed again then, and the real mouseup and click must not press it a
+// second time). A reader's first click ticks nothing on either side.
+for (const how of ['slow-press', 'read']) {
+    scenarios.push({
+        name: `critic-first-click-task-${how}`,
+        tags: ['accept', 'final', 'final-fixes', 'item-5a', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            t.step('the host writes a task, then shares')
+            await hostTask(t, host, u)
+            const { peer } = await sharedPair(t, how === 'read' ? 'read' : 'edit')
+            await t.within(peer, async () => (await taskBox(peer, u).count()) === 1, 8000, 'the peer shows the host’s task')
+            // The box as drawn now (the note may be drawn again under it).
+            const box = await waitFor(peer, () => taskBox(peer, u).boundingBox().catch(() => null), 5000, 'the box drawn')
+            const heldAtDown = (await stateOf(peer)).file.loading
+            t.log(`the peer's input held at the press: ${heldAtDown}`)
+            if (how === 'slow-press') {
+                t.step('the peer presses the box, lets go once the hold is over')
+                await peer.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+                await peer.mouse.down()
+                await waitFor(peer, async () => !(await stateOf(peer)).file.loading, 10_000, 'the hold over')
+                await frames(peer)
+                await peer.mouse.up()
+            } else {
+                t.step('the reader clicks the box at once')
+                await taskBox(peer, u).click()
+            }
+            await arrived(t, host, peer)
+            const line = (md) => md.split('\n').find((l) => l.includes(`Final task ${u}`))
+            t.log(`held at the press ${heldAtDown}; host: ${line(await markdownOf(host))} peer: ${line(await markdownOf(peer))} peer box ${await taskBox(peer, u).isChecked()}`)
+            const ticked = how === 'slow-press'
+            t.eq(await taskBox(peer, u).isChecked(), ticked, `the peer’s box ${ticked ? 'ticked once (not twice)' : 'not ticked'}`)
+            t.eq((await markdownOf(host)).includes(`[x] Final task ${u}`), ticked, `the host’s task ${ticked ? 'ticked' : 'not ticked'}`)
+            t.eq((await markdownOf(peer)).includes(`[x] Final task ${u}`), ticked, `the peer’s note ${ticked ? 'ticked' : 'not ticked'}`)
+            await t.shots('pressed')
         },
     })
 }

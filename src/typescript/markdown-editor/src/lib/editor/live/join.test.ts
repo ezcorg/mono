@@ -3,7 +3,7 @@ import { userEvent } from 'vitest/browser'
 import { frames, pasteIntoField, waitFor } from '../../../test/utils'
 import { harnessFor } from '../../../test/live/people'
 import { reservingBrowser } from '../keys'
-import { liveOf } from './live'
+import { keptPosition, liveOf } from './live'
 import { shareOf } from './share'
 import { initLive } from './sync-plugin'
 import { settingsOf } from '../settings'
@@ -18,7 +18,7 @@ import { settingsOf } from '../settings'
  * clicked since.
  */
 
-const { NOTE, person, text, until, quiet } = harnessFor()
+const { NOTE, person, shared, text, until, quiet } = harnessFor()
 
 const field = (container: HTMLElement) => container.querySelector('.cm-toolbar-input') as HTMLInputElement
 const caretsIn = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.ezco-mde-presence')].map((el) => el.dataset.author)
@@ -203,4 +203,184 @@ describe('Typing the instant a joined note shows', () => {
         })
         for (const p of [alice, bob]) expect(text(p)).toMatch(/Second paragraph\.\s?Slow start/)
     }, 30_000)
+
+    /** Bob joins Alice's `note` with his live start held back by a gate
+     *  until `go()`: the window in which a joiner's first click used to be
+     *  undone by the session reading the note in. */
+    async function heldJoin(note: string) {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': note })
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob')
+        let go!: () => void
+        const gate = new Promise<void>((resolve) => (go = resolve))
+        const live = liveOf(bob.editor)!
+        const start = live.start
+        live.start = () => gate.then(() => start())
+        await pasteIntoField(field(bob.container), link)
+        const labels = () => [...bob.container.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim())
+        await waitFor(() => labels()[0] === 'Open share link', 3000)
+        await userEvent.keyboard('{Enter}')
+        return { alice, bob, go }
+    }
+    const markdown = (p: { editor: { storage: unknown } }) => (p.editor.storage as { markdown: { getMarkdown(): string } }).markdown.getMarkdown()
+
+    it('ticks a task box clicked while the start is held, once it is over, on both sides', async () => {
+        const { alice, bob, go } = await heldJoin(`${NOTE}\n\n- [ ] Ship it\n`)
+        await waitFor(() => !!bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]'), 8000, 5)
+        const box = bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement
+        await userEvent.click(box)
+        // Kept while held: nothing ticked yet, on either side.
+        expect((bob.editor.storage as any).persistence.switching).toBeGreaterThan(0)
+        expect(markdown(bob)).toMatch(/\[ \] Ship it/)
+        go()
+        // Let through, the click ticked the box and the joined document read
+        // in after it unticked it (final-task-ticked-edit).
+        await until([alice, bob], () => /\[x\] Ship it/.test(markdown(alice)) && /\[x\] Ship it/.test(markdown(bob)), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: markdown(alice).slice(-40), bob: markdown(bob).slice(-40), live: liveOf(bob.editor)!.live }))
+        })
+        expect((bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement).checked).toBe(true)
+    }, 30_000)
+
+    it('keeps a click in a link made while the start is held, though the live document differs from the file', async () => {
+        const { alice, bob, go } = await heldJoin(`${NOTE}\n\nSee [the site](https://example.com/site) here.\n`)
+        await waitFor(() => !!bob.editor.view.dom.querySelector('a[href="https://example.com/site"]'), 8000, 5)
+        const link = bob.editor.view.dom.querySelector('a[href="https://example.com/site"]') as HTMLElement
+        const box = link.getBoundingClientRect()
+        const host = bob.container.getBoundingClientRect()
+        await userEvent.click(bob.container, { position: { x: box.left - host.left + box.width / 2, y: box.top - host.top + box.height / 2 } })
+        go()
+        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready, 8000)
+        await frames(4)
+        const { from } = bob.editor.state.selection
+        expect(bob.editor.state.doc.resolve(from).marks().some((mark) => mark.type.name === 'link')).toBe(true)
+    }, 30_000)
+
+    it('maps a caret over a reading-in that differs only in attributes and a trailing paragraph', async () => {
+        const alice = await person('alice', { 'notes/plan.md': `${NOTE}\n\nSee [the site](https://example.com/site) here.\n` })
+        const before = alice.editor.state.doc
+        let inLink = -1
+        before.descendants((node, pos) => {
+            if (inLink < 0 && node.marks.some((mark) => mark.type.name === 'link')) inLink = pos + 2
+        })
+        // The live document as a joiner's first sight of it may be: the
+        // link's `form` not the file's, an empty paragraph at the end.
+        const { schema } = alice.editor
+        const tr = alice.editor.state.tr
+        const link = before.resolve(inLink).marks().find((mark) => mark.type.name === 'link')!
+        const $at = before.resolve(inLink)
+        const textStart = $at.pos - $at.textOffset
+        tr.removeMark(textStart, textStart + $at.parent.child($at.index()).nodeSize, schema.marks.link)
+        tr.addMark(textStart, textStart + $at.parent.child($at.index()).nodeSize, schema.marks.link.create({ ...link.attrs, form: null }))
+        tr.insert(tr.doc.content.size, schema.nodes.paragraph.create())
+        const kept = keptPosition(before, tr.doc)
+        expect(kept(inLink)).toBe(inLink)
+        expect(kept(1)).toBe(1)
+        // Inside text that differs: not kept; after it, moved by it.
+        const changed = alice.editor.state.tr.insertText('ZZZ', inLink, inLink + 2).doc
+        expect(keptPosition(before, changed)(inLink + 1)).toBe(null)
+        expect(keptPosition(before, changed)(before.content.size)).toBe(before.content.size + 1)
+    })
+
+    it('Clear vault with a share open ends the share: live stopped, the share forgotten, the field empty, and it says so', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', { toolbar: { vault: {} } })
+        const forgotten: unknown[] = []
+        const share = shareOf(alice.editor)!
+        // The host's options object itself (the share reads it as made).
+        share.options!.remember = (opened) => void forgotten.push(opened)
+        const link = await share.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob')
+        await shareOf(bob.editor)!.open(link)
+        await liveOf(bob.editor)!.start()
+        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready && (liveOf(alice.editor)!.session?.livePeers().length ?? 0) > 0, 8000).catch(() => {
+            throw new Error('not live on both sides')
+        })
+        // The commands key (⌥⌘P where the browser keeps ⇧⌘P), Clear vault,
+        // Enter, Enter.
+        await userEvent.click(alice.container.querySelector('.ezco-mde-body h1') as HTMLElement)
+        await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
+        await waitFor(() => document.activeElement === field(alice.container), 2000)
+        await userEvent.keyboard('Clear vault')
+        const labels = () => [...alice.container.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim())
+        await waitFor(() => labels()[0] === 'Clear vault', 3000).catch(() => {
+            throw new Error(`rows: ${JSON.stringify(labels())}`)
+        })
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => field(alice.container).placeholder.startsWith('Clear vault?'), 3000)
+        await userEvent.keyboard('{Enter}')
+        const status = () => alice.container.querySelector('.cm-search-status')?.textContent ?? ''
+        // Said by the toolbar shown now: live mode's end drew it again, and
+        // the line once went to the one taken down.
+        await waitFor(() => status().startsWith('Cleared the vault:'), 8000).catch(() => {
+            throw new Error(JSON.stringify({ status: status(), field: field(alice.container).value, live: liveOf(alice.editor)!.live, share: !!shareOf(alice.editor)!.state }))
+        })
+        expect(liveOf(alice.editor)!.session).toBeNull()
+        expect(shareOf(alice.editor)!.state).toBeNull()
+        expect(forgotten.at(-1)).toBeNull()
+        expect(field(alice.container).value).toBe('')
+        expect(text(alice).trim()).toBe('')
+    }, 30_000)
+
+    /** The commands key, `name`, Enter (Enter again when it asks first). */
+    async function commandIn(p: { container: HTMLElement }, name: string, confirm = false) {
+        await userEvent.click((p.container.querySelector('.ezco-mde-body h1, .ezco-mde-body p') ?? p.container.querySelector('.ProseMirror')) as HTMLElement)
+        await userEvent.keyboard(reservingBrowser() ? '{Control>}{Alt>}p{/Alt}{/Control}' : '{Control>}{Shift>}p{/Shift}{/Control}')
+        await waitFor(() => document.activeElement === field(p.container), 2000)
+        await userEvent.keyboard(name)
+        const labels = () => [...p.container.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim())
+        await waitFor(() => labels()[0] === name, 3000).catch(() => {
+            throw new Error(`rows: ${JSON.stringify(labels())}`)
+        })
+        await userEvent.keyboard('{Enter}')
+        if (confirm) {
+            await waitFor(() => field(p.container).placeholder.startsWith(`${name}?`), 3000)
+            await userEvent.keyboard('{Enter}')
+        }
+    }
+
+    it('"Leave share" takes a joiner back to its own note, the share closed and forgotten', async () => {
+        await initLive()
+        const { alice, link } = await shared('edit')
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob', { 'notes/plan.md': '# Plan of my own\n\nMine.\n' })
+        const kept: unknown[] = []
+        shareOf(bob.editor)!.options!.remember = (opened) => void kept.push(opened)
+        const own = (bob.editor.storage as any).persistence.options.fs
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        await liveOf(bob.editor)!.start()
+        expect(shareOf(bob.editor)!.joinedFrom()?.fs).toBe(own)
+        await commandIn(bob, 'Leave share')
+        await waitFor(() => !shareOf(bob.editor)!.state && text(bob).includes('Mine.'), 5000)
+        expect(liveOf(bob.editor)!.session).toBeNull()
+        expect(kept.at(-1)).toBeNull()
+        expect((bob.editor.storage as any).persistence.options.fs).toBe(own)
+        expect(shareOf(bob.editor)!.joinedFrom()).toBeNull()
+        // Not offered on the sharer's side, nor once left.
+        expect(shareOf(alice.editor)!.joinedFrom()).toBeNull()
+    }, 30_000)
+
+    it('Clear vault on a joiner leaves the share and clears its own vault, never the share’s copy', async () => {
+        await initLive()
+        const { alice, link } = await shared('edit')
+        const bob = await person('bob', { 'notes/plan.md': '# Plan of my own\n\nMine.\n' }, 'notes/plan.md', { toolbar: { vault: {} } })
+        const own = (bob.editor.storage as any).persistence.options.fs
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        const shareStore = shareOf(bob.editor)!.state!.share.store
+        await commandIn(bob, 'Clear vault', true)
+        const status = () => bob.container.querySelector('.cm-search-status')?.textContent ?? ''
+        await waitFor(() => status().startsWith('Cleared the vault:'), 8000).catch(() => {
+            throw new Error(JSON.stringify({ status: status() }))
+        })
+        expect(await bob.vault.fs.exists('notes/plan.md')).toBe(false)
+        expect(await shareStore.exists('notes/plan.md')).toBe(true)
+        expect(shareOf(bob.editor)!.state).toBeNull()
+        expect((bob.editor.storage as any).persistence.options.fs).toBe(own)
+        expect(await alice.vault.fs.exists('notes/plan.md')).toBe(true)
+    }, 30_000)
 })
+

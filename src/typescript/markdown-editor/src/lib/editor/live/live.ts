@@ -2,6 +2,7 @@ import { Extension, type Editor } from '@tiptap/core'
 import { decodeChange } from '@automerge/automerge/slim'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import type { Fragment, Mark, Node as PMNode } from '@tiptap/pm/model'
 import type { Connection, Signer, Transport, VfsInterface } from '@joinezco/storage'
 import { covers, decodeKey, ed25519Verifier, encodeKey, parseShareLink, type DeviceKey, type Role, type Share } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
@@ -139,6 +140,93 @@ export interface LiveStorage {
      *  outside it travels on the share's live channel. */
     mayGoLive(): boolean
     subscribe(listener: () => void): () => void
+}
+
+/** Where a position of `before` is in `after`, a document read in over it:
+ *  the same before their first difference, moved by the difference after
+ *  their last, and null inside what differs. A difference of attributes
+ *  alone (a list's spacing read from the file, not from the live document)
+ *  moves no position, so it is not one here. */
+export function keptPosition(before: PMNode, after: PMNode): (pos: number) => number | null {
+    const start = shapeDiffStart(before.content, after.content, 0)
+    if (start === null) return (pos) => pos
+    const end = shapeDiffEnd(before.content, after.content, before.content.size, after.content.size)
+    let endA = end?.a ?? before.content.size
+    let endB = end?.b ?? after.content.size
+    // The two ends may overlap the start (a repeated run): as ProseMirror's
+    // own reading of a DOM change does, the ends pushed past it.
+    const overlap = start - Math.min(endA, endB)
+    if (overlap > 0) {
+        endA += overlap
+        endB += overlap
+    }
+    return (pos) => (pos <= start ? pos : pos >= endA ? pos + endB - endA : null)
+}
+
+/** The same marks, attributes aside (a link's `form`, read from the file,
+ *  is not the live document's). */
+const sameMarks = (a: readonly Mark[], b: readonly Mark[]) => a.length === b.length && a.every((mark, i) => mark.type === b[i].type)
+/** Nodes of one shape: the same type, marks and text (attributes aside). */
+const sameShape = (a: PMNode, b: PMNode) => a.type === b.type && sameMarks(a.marks, b.marks) && (!a.isText || a.text === b.text)
+
+/** `Fragment.findDiffStart`, attributes aside. */
+function shapeDiffStart(a: Fragment, b: Fragment, pos: number): number | null {
+    for (let i = 0; ; i++) {
+        if (i === a.childCount || i === b.childCount) return a.childCount === b.childCount ? null : pos
+        const childA = a.child(i)
+        const childB = b.child(i)
+        if (childA === childB) {
+            pos += childA.nodeSize
+            continue
+        }
+        if (!sameShape(childA, childB)) {
+            if (childA.isText && childB.isText && sameMarks(childA.marks, childB.marks)) {
+                let j = 0
+                while (childA.text![j] === childB.text![j]) j++
+                return pos + j
+            }
+            return pos
+        }
+        if (childA.content.size || childB.content.size) {
+            const inner = shapeDiffStart(childA.content, childB.content, pos + 1)
+            if (inner !== null) return inner
+        }
+        pos += childA.nodeSize
+    }
+}
+
+/** `Fragment.findDiffEnd`, attributes aside. */
+function shapeDiffEnd(a: Fragment, b: Fragment, posA: number, posB: number): { a: number; b: number } | null {
+    for (let iA = a.childCount, iB = b.childCount; ; ) {
+        if (iA === 0 || iB === 0) return iA === iB ? null : { a: posA, b: posB }
+        const childA = a.child(--iA)
+        const childB = b.child(--iB)
+        const size = childA.nodeSize
+        if (childA === childB) {
+            posA -= size
+            posB -= size
+            continue
+        }
+        if (!sameShape(childA, childB)) {
+            if (childA.isText && childB.isText && sameMarks(childA.marks, childB.marks)) {
+                let same = 0
+                const min = Math.min(childA.text!.length, childB.text!.length)
+                while (same < min && childA.text![childA.text!.length - same - 1] === childB.text![childB.text!.length - same - 1]) {
+                    same++
+                    posA--
+                    posB--
+                }
+                return { a: posA, b: posB }
+            }
+            return { a: posA, b: posB }
+        }
+        if (childA.content.size || childB.content.size) {
+            const inner = shapeDiffEnd(childA.content, childB.content, posA - 1, posB - 1)
+            if (inner) return inner
+        }
+        posA -= size
+        posB -= size
+    }
 }
 
 export function liveOf(editor: Editor): LiveStorage | undefined {
@@ -585,14 +673,24 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 },
             }),
             // The caret kept across a session's reading-in of the whole note
-            // (a joiner's first sight of the live document, the same text):
-            // a click made just before stays where it was, not at the end.
+            // (a joiner's first sight of the live document): a click made
+            // just before stays where it was, not at the end. Kept where the
+            // two documents agree: before their first difference, or after
+            // their last (moved by what differs). They often differ a little
+            // (the live document ends with the empty paragraph a note is
+            // given on its first edit; a list's spacing read from the file),
+            // and asking for the same size lost every such click: the
+            // peer's first click on a link opened nothing
+            // (final-first-click-link).
             new Plugin({
                 key: new PluginKey('keepCaret'),
                 appendTransaction: (transactions, before, after) => {
                     const whole = transactions.find((tr) => tr.getMeta(liveSessionKey) === 'remote' && tr.steps.length === 1 && (tr.steps[0] as unknown as { from?: number }).from === 0 && (tr.steps[0] as unknown as { to?: number }).to === tr.before.content.size)
-                    if (!whole || before.doc.textContent !== after.doc.textContent || before.doc.content.size !== after.doc.content.size) return null
-                    const { anchor, head } = before.selection
+                    if (!whole) return null
+                    const kept = keptPosition(before.doc, after.doc)
+                    const anchor = kept(before.selection.anchor)
+                    const head = kept(before.selection.head)
+                    if (anchor === null || head === null) return null
                     if (after.selection.anchor === anchor && after.selection.head === head) return null
                     try {
                         return after.tr.setSelection(TextSelection.create(after.doc, anchor, head)).setMeta('addToHistory', false)

@@ -187,6 +187,10 @@ export interface FileSystemStorage {
      *  joiner's note may not take the focus yet), or null: the held keys
      *  are typed there. */
     heldClick: number | null
+    /** @internal A press on a control in the note while held (a task's box,
+     *  a callout's fold, a code block's bar or code), or null: pressed
+     *  again once the hold is over (`replayPress`). */
+    heldPress: HeldPress | null
     /** The version the open note was loaded or last saved as, when loads
      *  and saves go through a version log. */
     version: string | null
@@ -224,6 +228,67 @@ export interface FileSystemStorage {
     /** @internal Hand over the real methods once the editor is created;
      *  calls made before then are waiting for them. */
     install: (methods: Pick<FileSystemStorage, 'flushPendingSave' | 'save' | 'refresh' | 'writeCodeFile' | 'loadFile' | 'close'>) => void
+}
+
+// ==============================================================================
+// A press kept while the input is held
+// ==============================================================================
+
+/** A press on a control drawn in the note, kept while the input is held:
+ *  the control found again by its kind and place among its like, and the
+ *  press's point within it. */
+export interface HeldPress {
+    /** The element pressed (gone, maybe, once the note is drawn again). */
+    target: Element
+    /** Its tag and classes, and its index among the note's elements
+     *  matching them. */
+    selector: string
+    index: number
+    /** The press's offset in the element's box. */
+    dx: number
+    dy: number
+    /** The note's text then: pressed again only on the same text. */
+    text: string
+    /** Being pressed again (`replayPress`): let through. */
+    replaying?: boolean
+}
+
+/** The press of `event` as a `HeldPress` when it lands on a control the
+ *  note draws (inside a `contenteditable="false"` part of it: a node view's
+ *  box or button, a widget, a code block), or null for a press in the
+ *  note's text, whose caret the session keeps (live.ts, `keepCaret`). */
+function heldPressOf(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, event: MouseEvent): HeldPress | null {
+    const target = event.target as Element | null
+    if (!target || event.button !== 0 || !(target instanceof Element)) return null
+    const control = target.closest('[contenteditable="false"]')
+    if (!control || control === view.dom || !view.dom.contains(control)) return null
+    const selector = target.tagName.toLowerCase() + [...target.classList].map((name) => `.${CSS.escape(name)}`).join('')
+    const index = [...view.dom.querySelectorAll(selector)].indexOf(target)
+    if (index < 0) return null
+    const box = target.getBoundingClientRect()
+    return { target, selector, index, dx: event.clientX - box.left, dy: event.clientY - box.top, text: view.state.doc.textContent }
+}
+
+/** Press a kept press again, on the same control in the note as drawn now
+ *  (the same text: a note read in again after it is the same note): its
+ *  mousedown (a code block places its caret by it), the focus where the
+ *  browser would give it, its mouseup and click (a checkbox ticks on a
+ *  click, synthetic or not). Nothing when the note changed or the control
+ *  is gone. */
+function replayPress(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, press: HeldPress): void {
+    if (view.state.doc.textContent !== press.text) return
+    const target = view.dom.querySelectorAll(press.selector)[press.index]
+    if (!(target instanceof HTMLElement)) return
+    const box = target.getBoundingClientRect()
+    const init: MouseEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: box.left + press.dx, clientY: box.top + press.dy, view: target.ownerDocument.defaultView }
+    press.replaying = true
+    const down = target.dispatchEvent(new MouseEvent('mousedown', init))
+    // A synthetic press moves no focus: given as the browser would, to
+    // the focusable element pressed, unless its mousedown said not to.
+    const focusable = target.closest('input, textarea, select, button, [tabindex], [contenteditable="true"]') as HTMLElement | null
+    if (down && focusable && view.dom.contains(focusable) && target.ownerDocument.activeElement !== focusable) focusable.focus({ preventScroll: true })
+    target.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }))
+    target.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }))
 }
 
 const unfollow = new WeakMap<Editor, () => void>()
@@ -327,6 +392,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             hold: () => {},
             heldKeys: [],
             heldClick: null,
+            heldPress: null,
             version: null,
             documentVersion: 0,
             loadFile: (path, options) => ready.then(() => methods.loadFile(path, options)),
@@ -373,7 +439,31 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     // takes no focus until then: its keys go to the body).
                     const onDown = (event: MouseEvent) => {
                         if (storage.switching <= 0 || !view.dom.contains(event.target as Node)) return
+                        // A press on a control drawn in the note (not its
+                        // text) is kept and pressed again when the hold is
+                        // over. Let through, it acted on the note as it was
+                        // then: a joined note's live session, once ready,
+                        // reads its document in whole and draws every block
+                        // again, so a task's box ticked meanwhile was
+                        // unticked, a callout's fold or a code block's field
+                        // lost what the press did (final-task-ticked-edit).
+                        const press = heldPressOf(view, event)
+                        if (press) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            storage.heldPress = press
+                            storage.heldClick = null
+                            return
+                        }
                         storage.heldClick = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
+                    }
+                    // The rest of a kept press goes nowhere either (a click
+                    // on a checkbox ticks it whatever its mousedown did).
+                    const onUp = (event: MouseEvent) => {
+                        const press = storage.heldPress
+                        if (!press || press.replaying || !press.target.contains(event.target as Node)) return
+                        event.preventDefault()
+                        event.stopPropagation()
                     }
                     const onKey = (event: KeyboardEvent) => {
                         if (storage.switching <= 0 || event.ctrlKey || event.metaKey || event.altKey) return
@@ -389,7 +479,12 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // the live status in the second after sharing (live
                         // mode's hold) opened nothing and was typed into the
                         // note as a new line once the hold ended.
-                        const chromeField = chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
+                        // Not once a live session is ready (a joiner's hold
+                        // can outlast it by the frames its release waits):
+                        // keys typed into the palette then are the palette's
+                        // ("Stop editing live" became a heading in the note).
+                        const liveReady = !!(editor.storage as unknown as { liveSession?: { session?: { ready?: boolean } | null } }).liveSession?.session?.ready
+                        const chromeField = !liveReady && chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
                         if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeField)) return
                         // Caret keys too, in the note (End after a click, as a
                         // person does), not in a field.
@@ -402,10 +497,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     }
                     document.addEventListener('keydown', onKey, true)
                     document.addEventListener('mousedown', onDown, true)
+                    document.addEventListener('mouseup', onUp, true)
+                    document.addEventListener('click', onUp, true)
                     return {
                         destroy: () => {
                             document.removeEventListener('keydown', onKey, true)
                             document.removeEventListener('mousedown', onDown, true)
+                            document.removeEventListener('mouseup', onUp, true)
+                            document.removeEventListener('click', onUp, true)
                         },
                     }
                 },
@@ -1191,7 +1290,11 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 storage.switching--
                 // A hold taken meanwhile (another file being opened) keeps
                 // the keys for its own end.
-                if (storage.switching > 0 || !storage.heldKeys.length) return
+                if (storage.switching > 0) return
+                const press = storage.heldPress
+                storage.heldPress = null
+                if (press) replayPress(editor.view, press)
+                if (!storage.heldKeys.length) return
                 replay(storage.heldKeys.splice(0))
             }
             requestAnimationFrame(settle)

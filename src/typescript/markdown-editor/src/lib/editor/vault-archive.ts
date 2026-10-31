@@ -15,6 +15,9 @@ import type { Editor } from '@tiptap/core'
 import type { VaultCommand } from '@joinezco/codeblock'
 import { NOT_EMPTY, clearVault, exportVault, importBlockers, importVault, vaultContents, type VfsInterface } from '@joinezco/storage'
 import { persistenceOf } from './extensions/filesystem'
+import { liveOf } from './live/live'
+import { shareOf } from './live/share'
+import { leaveShare } from './live/leave'
 
 export interface VaultArchiveOptions {
     /** The archive's file name before its date and `.zip` (`vault`). */
@@ -49,8 +52,12 @@ const CLEAR_ICON = '\uf12d' // fa-eraser
 
 /** The three commands for `editor`, or none without a filesystem. */
 export function vaultCommands(editor: Editor, options: VaultArchiveOptions): VaultCommand[] {
+    // The person's own vault: on a joiner the editor's files are the joined
+    // share's store, and the commands never act on that copy (Clear vault
+    // there emptied the share's copy and said "Cleared the vault" while the
+    // vault kept every file: critic-joiner-clears-vault).
     const fsOf = (): VfsInterface => {
-        const fs = persistenceOf(editor)?.options.fs
+        const fs = shareOf(editor)?.joinedFrom()?.fs ?? persistenceOf(editor)?.options.fs
         if (!fs) throw new Error('the editor has no vault')
         return fs
     }
@@ -98,10 +105,11 @@ export function vaultCommands(editor: Editor, options: VaultArchiveOptions): Vau
                 } finally {
                     await options.imported?.(written >= 0)
                 }
-                // The open note, if the archive brought it, as the archive has it.
+                // The open note, if the archive brought it, as the archive has
+                // it (not on a joiner: its note is the share's, untouched).
                 const persistence = persistenceOf(editor)
                 const open = persistence?.options.filepath
-                if (persistence && open && (await fsOf().exists(open))) await persistence.loadFile(open)
+                if (persistence && open && !shareOf(editor)?.joinedFrom() && (await fsOf().exists(open))) await persistence.loadFile(open)
                 return `Imported ${written} file${written === 1 ? '' : 's'} from ${chosen.name}`
             },
         },
@@ -127,6 +135,21 @@ export function vaultCommands(editor: Editor, options: VaultArchiveOptions): Vau
             async run() {
                 const fs = fsOf()
                 if (!(await vaultContents(fs)).files && !(await fs.readDir('')).length) return 'The vault is empty already'
+                // A share open here ends with the vault it was made from (its
+                // keys and the note are in it): live mode stopped (the peers
+                // told `bye`, the presence gone), the share closed and
+                // forgotten by the host, so a reload does not open it again.
+                // Left open, the session lived on over an empty note and the
+                // command's own toolbar was drawn again under it (live
+                // mode's end rebuilds the plugin views), so "Cleared the
+                // vault" was said nowhere (final-switch-recipe-share-and-settings).
+                // An archive of the vault brings the files back, not the
+                // share: its store is not the vault's (README, the recipe).
+                // A joiner leaves the share it joined first (as "Leave share"
+                // does), back on its own vault, which is what is cleared.
+                await leaveShare(editor)
+                await liveOf(editor)?.stop()
+                shareOf(editor)?.forget()
                 // Put the open note down unsaved (it is about to go) and let a
                 // write of it under way land first, or it would bring it back.
                 await persistenceOf(editor)?.close({ discard: true })

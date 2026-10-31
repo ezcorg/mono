@@ -118,6 +118,11 @@ previews' cache in `.vault/state/`, is the editor's, not the import's.)
 An import cut short in a store without transactions (the OPFS) leaves
 part of the archive, which the next import refuses as not empty: Clear
 vault first.
+A share made from the vault does not travel with it: its store is
+another store beside the vault's (the markdown-editor README, "The whole
+vault"), so after the switch it is gone, and Clear vault ends it first.
+On a peer that joined a share, the commands act on its own vault, never
+on the share's copy (Clear vault leaves the share first).
 
 ## Archives: export, import, clear
 
