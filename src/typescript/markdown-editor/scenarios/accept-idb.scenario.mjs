@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { typeKeys, fileOpen, frames, idle, ready, titleBarOf, waitFor } from './lib.mjs'
+import { typeKeys, fileOpen, frames, idle, joinByToolbar, ready, shareNote, stateOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
 
 const field = (page) => page.locator('.mac-titlebar .cm-toolbar-input').first()
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].filter((r) => r.getBoundingClientRect().height > 0).map((r) => r.textContent ?? ''))
@@ -214,3 +214,136 @@ export const scenarios = [
         },
     },
 ]
+
+// ------------------------------------------------------------------------------
+// Final acceptance pass (2026-10-31): the recipe on a vault with a share
+// and a settings file of one's own
+// ------------------------------------------------------------------------------
+//
+// The brief's vault: a note, a settings file and a share. The host (`?ws`)
+// shares sharing.md, a peer joins and types, leaves; the host writes a line
+// of its own into its device settings file; then the recipe. After it: the
+// settings line is there, the peer's words are there, and the old link
+// still opens the note for a new peer, live.
+
+/** The device settings file by the settings mode's "Open the settings file". */
+async function openDeviceSettingsFile(page) {
+    await page.keyboard.press('Escape')
+    await field(page).click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, 'setting')
+    await waitFor(page, async () => (await field(page).inputValue()).startsWith('settings/'), 10_000, 'the settings/ mode')
+    await typeKeys(page, 'settings file')
+    await waitFor(page, async () => (await rows(page)).some((r) => r.startsWith('Open the settings file')), 5000, 'the row')
+    for (let i = 0; i < 6; i++) {
+        const sel = await page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim() ?? '')
+        if (sel.startsWith('Open the settings file')) break
+        await page.keyboard.press('ArrowDown')
+    }
+    await page.keyboard.press('Enter')
+    await waitFor(page, async () => (await field(page).inputValue()).endsWith('.yaml'), 30_000, 'the settings file')
+    await idle(page)
+}
+const codeOf = (page) => page.evaluate(() => window.editor.storage.persistence.codeView?.state.doc.toString() ?? '')
+
+scenarios.push({
+    name: 'final-switch-recipe-share-and-settings',
+    open: 'final pass 2026-10-31: with a share open, Clear vault says nothing and the field names the deleted note; the share does not survive the recipe',
+    tags: ['storage', 'idb', 'accept', 'final'],
+    timeout: 900_000,
+    async run(t) {
+        const context = await t.newContext()
+        const host = await context.newPage()
+        const dir = t.dir
+        fs.mkdirSync(dir, { recursive: true })
+        await host.goto(t.address('?ws'), { waitUntil: 'domcontentloaded' })
+        await ready(host, { withText: true, timeout: 400_000 })
+        const target = t.browser === 'firefox' ? 'opfs' : 'indexeddb'
+        const tag = `${t.browser.slice(0, 2)}${Date.now() % 100000}`
+
+        t.step('the host shares sharing.md; a peer joins and types; the peer leaves')
+        const link = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        const peer = await t.peer()
+        await joinByToolbar(peer, link)
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        const words = ` peer before the switch ${tag}`
+        await typeAt(peer, peer.locator('.ezco-mde-body h1').first(), words)
+        await t.within(host, async () => (await textOf(host)).includes(words.trim()), 5000, 'the host shows the peer’s words')
+        await idle(host)
+        await t.leave(peer)
+        t.log(`share before: ${JSON.stringify((await stateOf(host))?.share)}`)
+
+        t.step('a line of the host’s own in its device settings file, ⌘S')
+        await openDeviceSettingsFile(host)
+        const settingsPath = await host.evaluate(() => window.editor.storage.persistence.options.filepath)
+        const line = `# mine before the switch ${tag}`
+        await host.locator('.mac-window .cm-content:visible').first().click()
+        await host.keyboard.press('Control+End')
+        await host.keyboard.press('Enter')
+        for (let k = 0; k < 8 && (await codeOf(host)).split('\n').at(-1).length; k++) await host.keyboard.press('Backspace')
+        await typeKeys(host, line)
+        await host.keyboard.press('Control+KeyS')
+        await idle(host)
+        t.expect((await codeOf(host)).includes(line), 'the line in the settings file')
+        await openNote(host, 'sharing.md')
+
+        t.step('Export vault, Clear vault, the setting, reload, Import vault')
+        const archive = path.join(dir, `${t.browser}-final.zip`)
+        await download(host, t, archive)
+        await titleBar(host, '>Clear vault', 'Clear vault')
+        const asked = await waitFor(host, async () => (await said(host)).find((r) => r.includes('Nothing brings them back')), 5000, 'the confirmation')
+        t.log(`asked: ${asked}`)
+        await host.keyboard.press('Enter')
+        const cleared = await waitFor(host, async () => (await said(host)).some((r) => r.startsWith('Cleared the vault')), 30_000, 'Cleared the vault').catch(() => false)
+        if (!cleared) {
+            t.log(`after Enter the title bar says ${JSON.stringify(await titleBarOf(host))}; field ${JSON.stringify(await field(host).inputValue())}; busy ${JSON.stringify((await stateOf(host))?.busy)}; file ${JSON.stringify((await stateOf(host))?.file)}`)
+            await t.shot(host, 'clear-stuck', { force: true })
+            t.expect(false, 'Clear vault says "Cleared the vault" with a share open')
+            const empty = await waitFor(host, async () => (await stateOf(host))?.file.path === null && !(await textOf(host)).trim(), 5000, 'the vault cleared').catch(() => false)
+            if (!empty) throw new Error('Clear vault did not end')
+            t.expect((await field(host).inputValue()) !== 'sharing.md', 'the field no longer names the deleted sharing.md')
+        }
+        let row = await backendRow(host)
+        for (let i = 0; i < 4 && !row.toLowerCase().endsWith(target); i++) {
+            await host.keyboard.press('ArrowDown')
+            await host.keyboard.press('Enter')
+            const was = row
+            await waitFor(host, async () => (await backendRow(host)) !== was, 5000, 'the row to change')
+            row = await backendRow(host)
+        }
+        t.expect(row.toLowerCase().endsWith(target), `the setting reads ${target}: ${row}`)
+        await host.keyboard.press('Escape')
+        await idle(host)
+        await host.reload({ waitUntil: 'domcontentloaded' })
+        await ready(host, { timeout: 400_000 })
+        await host.keyboard.press('Escape')
+        const chooser = host.waitForEvent('filechooser', { timeout: 15_000 })
+        await titleBar(host, '>Import vault', 'Import vault')
+        await (await chooser).setFiles(archive)
+        const result = await waitFor(host, async () => (await said(host)).find((r) => /^(Imported|Not imported)/.test(r)), 600_000, 'the import to finish')
+        t.log(result)
+        t.expect(result.startsWith('Imported'), `imported: ${result}`)
+        t.eq(await host.evaluate(() => window.storageBackend), target, `the vault in ${target}`)
+        await t.shot(host, 'imported')
+
+        t.step('the settings line, the peer’s words, the share')
+        await openDeviceSettingsFile(host)
+        t.eq(await host.evaluate(() => window.editor.storage.persistence.options.filepath), settingsPath, 'the same device settings file')
+        await t.within(host, async () => (await codeOf(host)).includes(line), 10_000, 'my settings line back')
+        await openNote(host, 'sharing.md')
+        t.expect((await textOf(host)).includes(words.trim()), 'the peer’s words back in sharing.md')
+        t.log(`share after: ${JSON.stringify((await stateOf(host))?.share)}`)
+        await t.shot(host, 'after')
+
+        t.step('a new peer pastes the old link')
+        const peer2 = await t.side('peer2')
+        const opened = await joinByToolbar(peer2, link).then(() => true, (e) => { t.log(`join: ${e.message}`); return false })
+        t.expect(opened, 'the old link still opens the note after the recipe')
+        if (opened) {
+            await t.within(peer2, async () => (await textOf(peer2)).includes(words.trim()), 10_000, 'the new peer shows the note with the words')
+            await t.within(peer2, async () => (await stateOf(peer2))?.live?.ready, 10_000, 'the new peer live')
+        }
+        await t.shots('rejoined')
+    },
+})

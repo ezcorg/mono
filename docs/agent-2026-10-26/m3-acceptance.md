@@ -1300,3 +1300,123 @@ identity after it pass in both browsers (Firefox on disk: first open
 1.7 s, first search 2 ms); the settings mode's *Backend* row misreports
 the store after any switch (1), and the OPFS path in Firefox leaves the
 title-bar search dead for 16 s or more (2).
+
+## Final pass (2026-10-31, tip f267d258)
+
+Fresh Opus subagent, worktree `/work/wt/final` (`wip/final`), dev server
+`wt-final-dev` on 5190, every run under a systemd unit with the wrapper
+browsers. Two contexts per live case over the dev server's `?ws` relay
+(host `?ws`, peer `?join&ws`, or `?ws` for a peer with a vault of its
+own), real keys, clicks and pastes, every wait on the test surface.
+Every reproduction is a case in its stream's matrix (prefix `final-`, or
+rows `final-*` in the live-components table); the ones that fail on the
+editor are marked `open:` so the suite stays green and says so.
+
+### The whole suite
+
+`pnpm scenarios --browser both` (unit `wt-final-suite`, 2 workers per
+engine): **365/370 passed in 18 min 54 s wall** (30 min 54 s CPU, 74 min
+56 s summed); 4 slow timing proofs not run (`--slow`). Failures, each
+rerun alone three times per browser (`--workers 1`):
+
+| case | in the suite | alone (3 × 2) | verdict |
+|---|---|---|---|
+| `accept-c-suggest-link-preview-ogp` | both browsers: the suggested ogp.me card not drawn within 5 s on either side | run 1 failed in both (19 s), runs 2-3 passed (7 s) | intermittent 4/6 alone: the first, cold fetch of ogp.me by the dev server's preview fetcher outlasts the case's 5 s window; cached after |
+| `accept-wrap-probe-1400` | Chromium: one key path missed ✓ | 6/6 pass | intermittent (load) |
+| `join-settles` (Firefox) | browser went away at 04:39:38 | 6/6 pass | harness: both Firefox workers disconnected at the same second (`events.log`), when the lead's process was restarted |
+| `fence-outside-share` (Firefox) | same disconnect | 6/6 pass | harness, as above |
+
+Ten slowest: firefox `acc3-caret-commenter-p2-item2` 54.7 s,
+`-item1` 48.6 s, `-item2-settled` 42.8 s; chromium
+`acc3-caret-commenter-p2-item2` 39.2 s; `accept-chrome-settings-file-rounds`
+38.8 s (Chromium) and 38.7 s (Firefox); chromium
+`acc3-caret-commenter-p2-item1` 37.8 s, `-item2-settled` 33.5 s;
+chromium `acc2-a-5b-edit` 26.6 s; firefox `idb-switch-recipe` 24.9 s.
+
+The new cases (`--grep final`, 26 per browser): 38/38 pass and 14/14
+open fail as recorded below, the same in both browsers, in each of three
+runs (the reproducible ones rerun three times alone: `final-task-ticked-edit`
+6/6, `final-two-shares-*` every run).
+
+### The items
+
+Item 6's headers: the dev server sends no `Cross-Origin-Embedder-Policy`
+or `Cross-Origin-Opener-Policy` (`curl -I` on `/` and `/?ws`), so nothing
+in the demo's own config blocks Firefox's players; the embed cases pass
+in Firefox.
+
+| item | what I did | Chromium | Firefox | cases | shots | verdict |
+|---|---|---|---|---|---|---|
+| 1 join, live by default | suite's `join-settles`, `share-join`, `acc2-b-1-*`; new: paste the same link again while joined, type, reload the peer (`?join`); a peer with a vault of its own (`?ws`) joins, then reloads | join settles, field names the note, no "Joining…", live and carets both ways at once; the second paste changes nothing (one person, one caret each way, words once). Reload of a `?join` page: empty, field blank, not live. Peer with its own vault: the joined note is written over its own `sharing.md`; after a reload no share, not live | same | `join-settles`, `final-join-again-then-reload` (open), `final-join-own-vault-then-reload` (open) | m3-final-1-join-{host,peer}-{chromium,firefox}, m3-final-1-own-vault-reloaded-peer-chromium | passes as the item says; fails on the neighbours (3, 4 below) |
+| 2 suggestion controls | suite's `accept-controls-*`, `accept-pill-*`, `accept-controls-wrap-*` (✓ and × by mouse and by keys, light/dark, 1400/1000); new: a suggested deletion rejected then accepted, a suggestion undone and redone by the peer | small ✓ × beside the suggestion, reachable by keys; deletion shown struck with ✓ ×, × restores on both sides, ✓ removes on both; Ctrl+Z on the peer takes the suggestion off the host, Ctrl+Shift+Z puts it back | same | `final-item-deleted-suggested`, `final-suggestion-undone` | m3-final-2-controls-light-chromium, m3-final-2-controls-dark-firefox | passes |
+| 3 preview, target edited | suite's `preview-target-edited` (the exact sequence), `preview-hidden-offered-back`; new: `/` → `/#top` → `http://` → `HTTPS://OGP.ME`, then undo | the card follows every edit, no second card offered, never vanishes; "Show in note" offered while editing a hidden one; undo brings back `https://ogp.me/` with its card. 1 of 6 Chromium runs: the popover did not close within 3 s after Enter | same | `preview-target-edited`, `preview-hidden-offered-back`, `final-preview-equivalent-forms` | m3-final-3-target-editing-firefox, m3-final-3-equivalent-applied-chromium | passes (popover close: intermittent 1/6 in Chromium) |
+| 4 auto-embed removal | suite's `embed-removed`; new: on a live share, the host's × on a YouTube player, the peer puts it back from its popover | × writes `[url]{.nopreview}`, the link stays, the player stays away after reopening; on a share the peer's player goes too and comes back on both sides from the peer's popover | same | `embed-removed`, `final-embed-removed-live` | m3-final-4-removed-live-{host,peer}-firefox | passes |
+| 5a every component, both sides | suite's table (`accept-c-suggest-*`, `accept-c-live-*`, lists at depth 1-2 of every kind, quotes, callouts, folds, fences, tables, math, front matter, links, previews, embeds, footnotes, marks), `components-*`, file suggestions and conflicts; new rows: bullets at depth 3, a checked task, a level-3 heading, a table's second cell by Tab; new cases: a task the host wrote ticked by the peer (Can edit, Can comment) | every row passes suggested (✓ then ×) and live (both ways). The peer's (Can edit) **first click on the host's task box ticks nothing** on either side; a second click ticks it on both. A commenter's click changes nothing and says nothing | same | `accept-c-*-final-*`, `final-task-ticked-edit` (open), `final-task-ticked-comment` | m3-final-5a-items-host-firefox, m3-final-5a-file-host-chromium, m3-final-5a-task-first-click-peer-firefox | passes but for the first click (2 below) |
+| 5b grant boundary | suite's `grant-boundary`, `acc2-a-5b-*`, `acc3-*`, `accept-neighbours-*` (all pass); new: the host shares a **second** note (test.md) with peer B while peer A holds sharing.md, both type, the host comes back | nothing of test.md or peer B reaches peer A (screen and wire), nothing of sharing.md reaches peer B. But once the second link is made **peer A loses the host** (people `[]`, "waiting for a peer"), and back in sharing.md the host says "away from the live note", is not live, and its words never reach peer A | same | `grant-boundary`, `final-two-shares-{comment,edit}` (open) | m3-final-5b-settings-peer-firefox, m3-final-5b-two-shares-host-back-firefox, m3-final-5b-two-shares-peerA-firefox | boundary holds; fails: one live share at a time (1 below) |
+| 6 caret and embed | suite's `caret-and-embed` (↑↓←→ land on the player, Backspace/Delete remove it, explicit form too); new: ↓ onto the player, Ctrl+X, Ctrl+End, Enter, Ctrl+V | arrows and Backspace/Delete as asked; **Ctrl+X on the reached player removes nothing** (the focus is on the card, the editor's selection a caret in the URL line); Ctrl+V then pastes the URL a second time (Chromium; Firefox pastes nothing) | same | `caret-and-embed`, `final-caret-embed-cut-paste` (open) | m3-final-6-down-on-player-firefox, m3-final-6-cut-nothing-chromium | passes as asked; cut/copy of an embed fails (5 below) |
+| 7 menu label class | suite's `menu-label` (block, selection, callout, share dialog, presence, save menus); new: a heading's, a list item's, a quote's and a table's menu, every stylesheet rule, the whole page | no `-item-label` element in any menu or anywhere in the page, no CSS rule names it, each row's label is its own text | same | `menu-label`, `final-menus-without-label` | m3-final-7-block-menu-firefox, m3-final-7-share-dialog-chromium | passes |
+| 8 Commands | suite's `commands-actions`, `accept-chrome-commands-are-actions`; new: `>` mode with `embed`, `table`, `code`, `divider`, `front`; `/share`, `/save`, `/settings`, `/live` in the note | Commands list actions only; `/` offers insertions only, `/head` offers Heading 1 | same | `commands-actions`, `final-commands-and-slash-apart` | m3-final-8-commands-firefox, m3-final-8-slash-chromium | passes |
+| 9 save as you type, dirty dot | suite's `settings-file-autosave`, `settings-file-race`, `accept-chrome-*` rounds; new: `autosave: false` typed by hand in the device file and saved, then `true`; the host's dot while the peer types, autosave on and off | the file's own text sets the switch and it holds in sharing.md; unsaved until ⌘S with it off, written as typed with it on; on a share the host's dot says unsaved for the peer's words with autosave off (⌘S writes them) and saved with it on | same | `settings-file-autosave`, `final-autosave-by-the-file-text`, `final-dot-while-the-peer-types-{on,off}` | m3-final-9-settings-unsaved-firefox | passes |
+| 10 presence indicator | suite's `indicators-place`, `accept-chrome-indicators-two-browsers`; new: both sides dark at 1000 and 720 px | presence and save dot right of the field, inside the title bar, clear of the field and the theme switch, no overflow, the field ≥ 160 px | same | `indicators-place`, `final-indicators-narrow-dark` | m3-final-10-indicators-chromium, m3-final-10-narrow-dark-peer-firefox | passes |
+| 11 storage switch recipe | suite's `idb-switch-recipe` and `storage-switch-recipe` (pass, both browsers); new: the recipe on a vault with a share (a peer joined and typed), a line in the device settings file | settings line and the peer's words back after the import, vault in the other store. With the share open, **Clear vault clears but says nothing** and the field still names the deleted `sharing.md`; after the recipe the share is gone (`share: null`) and the old link opens nothing for a new peer (30 s) | same | `idb-switch-recipe`, `storage-switch-recipe`, `final-switch-recipe-share-and-settings` (open) | m3-final-11-clear-with-share-firefox | recipe passes; fails with a share (4, 6 below) |
+
+### What failed or looked wrong, ranked
+
+1. **A second share drops the first share's peer** (5b, 1). Both
+   browsers, every run. Host `?ws`: *Share this note…* Can comment or Can
+   edit on sharing.md; peer A (`?join&ws`) pastes the link, joins, live.
+   Host opens test.md by the title bar: peer A sees the host away (as it
+   should). Host *Share this note…* on test.md: peer A's people become
+   `[]`, its status "waiting for a peer · live". Peer B joins test.md;
+   host and peer B edit together fine. Host opens sharing.md again: its
+   status "synced with 1 peer · away from the live note", not live, no
+   caret either way, the host's typed words never reach peer A. Nothing
+   leaks across (wire and screen checked). Case `final-two-shares-edit`,
+   `-comment`; shots m3-final-5b-two-shares-host-back-firefox,
+   m3-final-5b-two-shares-peerA-firefox. Looks like one live session per
+   vault, replaced by the newest share.
+2. **The peer's first click on a task box after joining ticks nothing**
+   (5a). Host writes `- [ ] Final task …` after the list, shares Can edit;
+   peer joins, clicks the box: unticked on both sides; a second click
+   ticks it on both. 6/6 alone, both browsers. The host's own click ticks
+   at once. Likely the known "first click after the join is lost"
+   (SESSION.md), reaching checkboxes too. Case `final-task-ticked-edit`;
+   shot m3-final-5a-task-first-click-peer-firefox.
+3. **Joining writes over the peer's own same-named note** (1, 5a's
+   "a file which already exists within the vault"). Peer on `?ws` (the
+   demo's vault, which has its own `sharing.md`) pastes the host's link:
+   once joined, the peer's own `sharing.md` file holds the host's text,
+   with no question asked. (Both start from the same seed here; with a
+   real vault of one's own this is silent loss.) Case
+   `final-join-own-vault-then-reload`.
+4. **A joined share does not survive the peer's reload.** `?join` page:
+   reload, the page is empty, field blank, not live. `?ws` page: reload,
+   `share: null`, not live, the host shows no peer. The host's share is
+   reopened from its store; the joiner's is not, and nothing says so.
+   Cases `final-join-again-then-reload`, `final-join-own-vault-then-reload`;
+   shot m3-final-1-own-vault-reloaded-peer-chromium. (The runner rewrites
+   the demo's seeds on each load, so the `?ws` peer's note after reload is
+   the seed: the text check there is not evidence; `share: null` is.)
+5. **Cut and copy of an embed reached by the arrows** (6). embeds.md, end
+   of "Nothing is asked of the provider…", ↓ ↓ (the player shows selected,
+   the focus on `.ezco-mde-player-card`), Ctrl+X: the line stays. Ctrl+End,
+   Enter, Ctrl+V: Chromium pastes the URL again (two copies), Firefox
+   nothing. Backspace and Delete work. Case `final-caret-embed-cut-paste`;
+   shot m3-final-6-cut-nothing-chromium.
+6. **Clear vault with a share open** (11). After sharing and a peer's
+   visit, `>Clear vault`, Enter, Enter: the vault is cleared but "Cleared
+   the vault" is never said, the field still names `sharing.md` and the
+   presence ring stays; after Export → Clear → switch → reload → Import
+   the share is gone and the old link opens nothing (30 s). Whether a
+   share should survive the recipe is the maintainer's call; the README's
+   recipe does not say it will not. Case
+   `final-switch-recipe-share-and-settings`; shot
+   m3-final-11-clear-with-share-firefox.
+7. Intermittent: `accept-c-suggest-link-preview-ogp` fails on a cold
+   preview fetch (2 of 6 alone, the first run in each browser);
+   `accept-wrap-probe-1400` once in the suite (0/6 alone);
+   `final-preview-equivalent-forms` once in Chromium (the popover not
+   closed within 3 s after Enter; 0/6 since).
+8. Looked: at 720 px the document outline keeps its column and the title
+   wraps to two lines (m3-final-10-narrow-dark-peer-firefox); the
+   indicators themselves are fine.

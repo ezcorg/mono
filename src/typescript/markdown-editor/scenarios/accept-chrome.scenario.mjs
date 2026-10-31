@@ -28,7 +28,7 @@
 // "Saved" (fixed) and Repair throws the person's comment away (logged, not
 // asserted: what Repair should keep is the maintainer's call).
 
-import { typeKeys, answered, frames, idle, openPalette, ready, selectionRead, sharedPair, textOf, typeAt, waitFor } from './lib.mjs'
+import { typeKeys, answered, clickOn, drawn, fileOpen, frames, idle, menuShown, openFile, openPalette, ready, selectionRead, settled, sharedPair, stateOf, stillOf, textOf, typeAt, waitFor } from './lib.mjs'
 
 const BLOCKS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Quote', 'Callout', 'Table', 'Divider']
 
@@ -481,3 +481,196 @@ export const scenarios = [
         },
     },
 ]
+
+// ------------------------------------------------------------------------------
+// Final acceptance pass (2026-10-31): the neighbours of items 7, 8, 9
+// ------------------------------------------------------------------------------
+
+/** The block menu (Ctrl+/) where the caret is; its rows' own text and any
+ *  label element, then Escape. */
+async function blockMenuAt(t, page, name) {
+    await page.keyboard.press('Control+Slash')
+    const menu = page.locator('.ezco-mde-block-action-menu').last()
+    const shown = await menu.waitFor({ timeout: 3000 }).then(() => true, () => false)
+    if (!t.expect(shown, `${name}: Ctrl+/ opens the block menu`)) return
+    await stillOf(page, '.ezco-mde-block-action-menu')
+    const rows = await menu.evaluate((m) => [...m.querySelectorAll('.ezco-mde-context-menu-item')].map((i) => ({ own: [...i.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''), all: i.textContent.trim() })))
+    t.log(`${name}: ${JSON.stringify(rows)}`)
+    t.eq(await page.locator('[class*="context-menu-item-label"]').count(), 0, `${name}: no -item-label element`)
+    t.expect(rows.length > 0 && rows.every((r) => r.own.length > 0), `${name}: every row's label is the item's own text`)
+    await t.shot(page, name)
+    await page.keyboard.press('Escape')
+    await drawn(page)
+}
+
+/** A new paragraph at the note's end (out of the closing list), the caret in it. */
+async function endParagraph(page) {
+    await clickOn(page, page.locator('.ezco-mde-body h1').first())
+    await page.keyboard.press('Control+End')
+    await selectionRead(page)
+    await page.keyboard.press('Enter')
+    const inList = await page.evaluate(() => { const $h = window.editor.state.selection.$head; for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === 'listItem') return true; return false })
+    if (inList) await page.keyboard.press('Enter')
+}
+
+scenarios.push(
+    {
+        // Item 7: the menus the earlier passes did not open (a table's, a
+        // list item's, a quote's, a heading's), and the stylesheets: no
+        // rule for the class is left either.
+        name: 'final-menus-without-label',
+        tags: ['chrome', 'accept', 'final', 'item-7'],
+        async run(t) {
+            const host = await t.host()
+            t.step('no stylesheet rule names the class')
+            const rules = await host.evaluate(() => { const out = []; for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules } catch { continue } for (const r of rs) if (r.cssText.includes('context-menu-item-label')) out.push(r.cssText.slice(0, 120)) } return out })
+            t.eq(rules, [], 'no CSS rule for -item-label')
+            t.step('a heading’s menu')
+            await clickOn(host, host.locator('.ezco-mde-body h1').first())
+            await blockMenuAt(t, host, 'heading-menu')
+            t.step('a list item’s menu')
+            await typeAt(host, host.locator('.ezco-mde-body li p').first(), '')
+            await blockMenuAt(t, host, 'list-item-menu')
+            t.step('a quote’s menu')
+            await endParagraph(host)
+            await typeKeys(host, '> A quote for its menu')
+            await blockMenuAt(t, host, 'quote-menu')
+            t.step('a table’s menu')
+            await host.keyboard.press('Enter')
+            await host.keyboard.press('Enter')
+            await typeKeys(host, '/table')
+            await menuShown(host, 'table')
+            await host.keyboard.press('Enter')
+            await waitFor(host, () => host.evaluate(() => { const $h = window.editor.state.selection.$head; for (let d = $h.depth; d > 0; d--) if (/table/.test($h.node(d).type.name)) return true; return false }), 3000, 'the caret in the table')
+            await typeKeys(host, 'cell')
+            await blockMenuAt(t, host, 'table-menu')
+            t.step('the whole page: no element of the class anywhere')
+            t.eq(await host.locator('[class*="context-menu-item-label"]').count(), 0, 'none in the page')
+        },
+    },
+    {
+        // Item 8 from both ends: the Commands hold no insertion (by the
+        // palette key and by `>` in the field), and `/` holds no action.
+        name: 'final-commands-and-slash-apart',
+        tags: ['chrome', 'accept', 'final', 'item-8'],
+        async run(t) {
+            const host = await t.host()
+            const INSERTS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
+            t.step('`>` typed in the title bar: the Commands')
+            await host.locator('.mac-titlebar .cm-toolbar-input').click()
+            await host.keyboard.press('Control+KeyA')
+            await typeKeys(host, '>')
+            await answered(host)
+            const all = await rowsOf(host)
+            t.log(`> rows: ${all.join(' | ')}`)
+            t.expect(all.length > 0 && !all.some((r) => INSERTS.includes(r)), 'the `>` Commands: no insertion')
+            for (const q of ['embed', 'table', 'code', 'divider', 'front']) {
+                await host.keyboard.press('Control+KeyA')
+                await typeKeys(host, `>${q}`)
+                await answered(host)
+                const rows = await rowsOf(host)
+                t.expect(!rows.some((r) => INSERTS.includes(r)), `">${q}" offers no insertion (${rows.join(', ')})`)
+            }
+            await t.shot(host, 'commands')
+            await host.keyboard.press('Escape')
+            t.step('`/` in the note: no action')
+            await endParagraph(host)
+            for (const q of ['share', 'save', 'settings', 'live']) {
+                await typeKeys(host, `/${q}`)
+                await frames(host)
+                const titles = await host.evaluate(() => [...document.querySelectorAll('.ezco-mde-slash-menu:not(.ezco-mde-callout-menu) .ezco-mde-slash-item-title')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.textContent))
+                t.log(`/${q}: ${titles.join(', ')}`)
+                t.expect(titles.every((x) => INSERTS.includes(x)), `"/${q}" offers insertions only (${titles.join(', ')})`)
+                await host.keyboard.press('Escape')
+                for (let i = 0; i <= q.length; i++) await host.keyboard.press('Backspace')
+            }
+            await typeKeys(host, '/head')
+            await menuShown(host, 'Heading')
+            const heads = await host.evaluate(() => [...document.querySelectorAll('.ezco-mde-slash-item-title')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.textContent))
+            t.expect(heads.includes('Heading 1'), `"/head" offers Heading 1 (${heads.join(', ')})`)
+            await t.shot(host, 'slash')
+            await host.keyboard.press('Escape')
+        },
+    },
+    {
+        // Item 9: the settings file's own text governs the switch: written
+        // by hand (`autosave: false`, ⌘S), the toggle says off and holds in
+        // an ordinary note; written back to true by hand, it says on.
+        name: 'final-autosave-by-the-file-text',
+        tags: ['chrome', 'accept', 'final', 'item-9'],
+        async run(t) {
+            const host = await t.host()
+            const tag = tagOf()
+            t.step('the device settings file: autosave false, typed, ⌘S')
+            let code = await openDeviceSettings(host)
+            await replaceWith(host, code, [`# by hand ${tag}`, 'files:', '  autosave: false'])
+            await t.within(host, async () => (await autosaveOf(host)) === 'off', 5000, 'the dot says autosave off')
+            await t.shot(host, 'file-off')
+            t.step('sharing.md: typed, unsaved, still off')
+            await openFile(host, 'sharing.md')
+            await fileOpen(host, 'sharing.md')
+            const words = ` typed with the file off ${tag}`
+            await typeAt(host, host.locator('.ezco-mde-body h1').first(), words)
+            await t.within(host, async () => (await dotOf(host))?.state === 'dirty', 3000, 'the dot says unsaved')
+            await idle(host)
+            t.eq(await autosaveOf(host), 'off', 'still off after typing')
+            t.eq((await dotOf(host))?.state, 'dirty', 'still unsaved once idle')
+            const disk = () => host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('sharing.md').then(String).catch(() => ''))
+            t.expect(!(await disk()).includes(words.trim()), 'nothing written')
+            await t.shot(host, 'note-dirty')
+            await host.keyboard.press('Control+KeyS')
+            await t.within(host, async () => (await dotOf(host))?.state === 'saved', 5000, '⌘S: saved')
+            t.expect((await disk()).includes(words.trim()), '⌘S wrote the words')
+            t.step('the file again: autosave true by hand, ⌘S')
+            code = await openDeviceSettings(host)
+            t.expect(/autosave: false/.test(await codeText(host)), 'the file still says false')
+            await replaceWith(host, code, [`# by hand ${tag}`, 'files:', '  autosave: true'])
+            await t.within(host, async () => (await autosaveOf(host)) === 'on', 5000, 'the dot says autosave on')
+            t.step('sharing.md: typed, written by itself')
+            await openFile(host, 'sharing.md')
+            await fileOpen(host, 'sharing.md')
+            const more = ` typed with the file on ${tag}`
+            await typeAt(host, host.locator('.ezco-mde-body h1').first(), more)
+            await t.within(host, async () => (await disk()).includes(more.trim()), 10_000, 'written as typed')
+            await t.within(host, async () => (await dotOf(host))?.state === 'saved', 5000, 'the dot says saved')
+            await t.shot(host, 'note-saved')
+        },
+    },
+)
+
+// Item 9 on a live share: what the host's dot says while the peer types,
+// with autosave on (written, saved) and off (unsaved until ⌘S).
+for (const mode of ['on', 'off']) {
+    scenarios.push({
+        name: `final-dot-while-the-peer-types-${mode}`,
+        tags: ['chrome', 'accept', 'final', 'item-9', 'live'],
+        async run(t) {
+            const host = await t.host()
+            if ((await autosaveOf(host)) !== mode) await flip(host, 'dot', mode)
+            const { peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            await idle(host)
+            const before = (await dotOf(host))?.state
+            t.log(`host dot before: ${JSON.stringify(await dotOf(host))}; peer dot: ${JSON.stringify(await dotOf(peer))}`)
+            t.step(`the peer types (host autosave ${mode})`)
+            const words = `peer ${tagOf()} typed`
+            await typeLineInList(peer, words)
+            await t.within(host, async () => (await textOf(host)).includes(words), 5000, 'the host shows the words')
+            await settled([host, peer])
+            const disk = () => host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('sharing.md').then(String).catch(() => ''))
+            const dot = await dotOf(host)
+            t.log(`host dot after: ${JSON.stringify(dot)} (before ${before}); peer dot: ${JSON.stringify(await dotOf(peer))}`)
+            if (mode === 'on') {
+                await t.within(host, async () => (await disk()).includes(words), 10_000, 'autosave on: the peer’s words written to the host’s file')
+                await t.within(host, async () => (await dotOf(host))?.state === 'saved', 5000, 'autosave on: the dot says saved')
+            } else {
+                t.eq(dot?.state, 'dirty', 'autosave off: the host’s dot says unsaved')
+                t.expect(!(await disk()).includes(words), 'autosave off: nothing written yet')
+                await host.locator('.ezco-mde-body h1').first().click()
+                await host.keyboard.press('Control+KeyS')
+                await t.within(host, async () => (await disk()).includes(words) && (await dotOf(host))?.state === 'saved', 5000, '⌘S: written, saved')
+            }
+            await t.shots(`after-${mode}`)
+        },
+    })
+}

@@ -1514,3 +1514,95 @@ export const scenarios = [
     caseFirstKeys('edit', true, 'carets'),
     caseFirstKeys('edit', true, 'settled'),
 ]
+
+// ------------------------------------------------------------------------------
+// Final acceptance pass (2026-10-31): two shares of one vault
+// ------------------------------------------------------------------------------
+//
+// No earlier pass shared a second note. The host shares sharing.md with
+// peer A, then test.md with peer B, and moves between the two: is the
+// channel keyed by the document (each peer sees only its own note, and
+// the host only in it) or by the vault (one peer hears the other's note)?
+
+const caseTwoShares = (rights) => ({
+    name: `final-two-shares-${rights}`,
+    open: 'final pass 2026-10-31: a second share drops the first share’s peer; the host back in the first note is not live',
+    tags: ['accept', 'live-boundary', 'final', '5b'],
+    async run(t) {
+        const { host, peer, link } = await sharedPair(t, rights)
+        t._host = host
+        t._peer = peer
+        await t.within(peer, () => liveOf(peer), 10_000, 'peer A live')
+        await recordEnvelopes(peer)
+        const sharingText = squash(await textOf(host))
+        const marker = sharingText.split(' ').filter((w) => w.length > 6)[3] ?? sharingText.slice(0, 12)
+        const peerNote = squash(await textOf(peer))
+
+        t.step('the host opens test.md (not shared yet)')
+        await openFile(host, 'test.md')
+        await fileOpen(host, 'test.md')
+        await t.within(peer, () => seesAway(peer), 5000, 'peer A sees the host away (before the second share)')
+        t.log('peer A people before the second share', JSON.stringify((await stateOf(peer))?.live?.people), 'status', await statusOf(peer))
+        t.step('the host shares test.md, Can edit')
+        const link2 = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        t.expect(link2 && link2 !== link, 'a second link')
+        t.log('peer A people after the second share', JSON.stringify((await stateOf(peer))?.live?.people), 'status', await statusOf(peer))
+        await t.within(peer, () => seesAway(peer), 5000, 'peer A still sees the host (away) after the second share')
+        t.eq(squash(await textOf(peer)), peerNote, 'peer A’s note unchanged once the host is in test.md')
+
+        t.step('peer B joins test.md')
+        const peer2 = await t.side('peer2')
+        t._peer2 = peer2
+        await joinByToolbar(peer2, link2)
+        await t.within(peer2, async () => (await textOf(peer2)).includes('Link previews'), 10_000, 'peer B shows test.md')
+        await t.within(peer2, () => liveOf(peer2), 10_000, 'peer B live')
+        await recordEnvelopes(peer2)
+        await look(t, 'two-joined')
+        t.expect(!(await textOf(peer2)).includes(marker), 'peer B never shows sharing.md’s words')
+
+        t.step('the host types in test.md; peer B sees it, peer A nothing')
+        const hostWords = ` host in test ${rnd()}`
+        await typeAt(host, host.locator('.ezco-mde-body p').filter({ hasText: /\S/ }).first(), hostWords)
+        await t.within(peer2, async () => (await textOf(peer2)).includes(hostWords.trim()), 5000, 'peer B shows the host’s words')
+        await t.within(peer2, async () => (await visibleCarets(peer2)).length === 1, 5000, 'peer B draws the host’s caret')
+        await t.settled([host, peer2])
+        await idle(peer)
+        t.eq(squash(await textOf(peer)), peerNote, 'peer A’s note unchanged')
+        t.eq((await visibleCarets(peer)).length, 0, 'no caret on peer A')
+        t.expect(!(await envelopesOf(peer)).some((e) => e.body.includes(hostWords.trim())), 'the host’s test.md words in no envelope peer A received')
+        t.log('peer A people', JSON.stringify((await stateOf(peer))?.live?.people), 'peer B people', JSON.stringify((await stateOf(peer2))?.live?.people))
+        t.expect(((await stateOf(peer))?.live?.people ?? []).length <= 1, 'peer A knows of the host only, not of peer B')
+
+        t.step('peer B types in test.md; the host sees it, peer A nothing')
+        const bWords = ` peer B ${rnd()}`
+        await typeAt(peer2, peer2.locator('.ezco-mde-body p').filter({ hasText: /\S/ }).last(), bWords)
+        await t.within(host, async () => (await textOf(host)).includes(bWords.trim()), 5000, 'the host shows peer B’s words')
+        await t.settled([host, peer2])
+        await idle(peer)
+        t.expect(!(await allTextOf(peer)).includes(bWords.trim()), 'peer B’s words not on peer A')
+        t.expect(!(await envelopesOf(peer)).some((e) => e.body.includes(bWords.trim())), 'peer B’s words in no envelope of peer A’s')
+        t.eq((await visibleCarets(peer)).length, 0, 'no caret on peer A')
+        await look(t, 'b-typed')
+
+        t.step('the host goes back to sharing.md and types there')
+        await openFile(host, 'sharing.md')
+        await fileOpen(host, 'sharing.md')
+        await t.within(peer, async () => !(await seesAway(peer)) && liveOf(peer), 8000, 'peer A sees the host back')
+        await t.within(peer, async () => (await visibleCarets(peer)).length === 1, 8000, 'peer A draws the host’s caret again')
+        await t.within(host, async () => (await visibleCarets(host)).length === 1, 8000, 'the host draws one caret (peer A’s), not peer B’s')
+        await t.within(peer2, () => seesAway(peer2), 5000, 'peer B sees the host away')
+        const back = ` host back ${rnd()}`
+        await typeAt(host, host.locator('.ezco-mde-body h1').first(), back)
+        await t.within(peer, async () => (await textOf(peer)).includes(back.trim()), 5000, 'peer A shows the host’s words')
+        await t.settled([host, peer])
+        await idle(peer2)
+        t.log('host status back', await statusOf(host), 'peer A status', await statusOf(peer))
+        t.expect(!(await textOf(peer2)).includes(back.trim()), 'peer B never shows them')
+        t.expect(!(await envelopesOf(peer2)).some((e) => e.body.includes(back.trim()) || e.body.includes(marker)), 'sharing.md in no envelope of peer B’s')
+        t.eq((await visibleCarets(peer2)).length, 0, 'no caret on peer B')
+        t.expect((await textOf(peer2)).includes(bWords.trim()) && (await textOf(peer2)).includes(hostWords.trim()), 'peer B keeps test.md as it was')
+        await look(t, 'host-back')
+    },
+})
+scenarios.push(caseTwoShares('comment'), caseTwoShares('edit'))

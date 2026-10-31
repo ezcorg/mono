@@ -449,6 +449,25 @@ export const components = [
     { id: 'math', rich: '.katex', md: /\$x\^2\$/, sel: '.katex, [class*=math]', make: async (p, u) => { await type(p, `Area ${u} is $x^2$ here`) } },
     { id: 'divider', md: /^(---|\*\*\*|___)$/m, sel: 'hr', make: async (p, u) => { await type(p, `Above ${u}`); await press(p, 'Enter'); await type(p, '---'); await drawn(p); await press(p, 'Enter'); await type(p, 'Below') } },
     { id: 'marks', md: /\*\*bold\*\* \*italic\* ~~strike~~ `code`/, sel: 'strong, em, s, del, code', make: async (p, u) => { await type(p, `Marks ${u} **bold** *italic* ~~strike~~ \`code\` end`) } },
+    // Final acceptance pass (2026-10-31): what the table did not have yet.
+    // A third depth, a checked task, a
+    // third-level heading, a table's second cell reached by Tab.
+    { id: 'final-bullet-d3', md: /^- Top \w+\n\s+- Middle\n\s+- Deepest/m, sel: 'ul ul ul li', make: async (p, u) => { await type(p, `- Top ${u}`); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Middle'); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Deepest') } },
+    { id: 'final-task-checked', md: /^[-*] \[x\] Done \w+/m, sel: 'input[type=checkbox]', make: async (p, u) => { await type(p, `- [x] Done ${u}`) } },
+    { id: 'final-heading-3', md: /^### Small \w+/m, sel: 'h3', make: async (p, u) => { await type(p, `### Small ${u}`) } },
+    {
+        id: 'final-table-tab',
+        md: /Cell \w+\s*\|\s*Next \w+/,
+        sel: 'table',
+        make: async (p, u) => {
+            await slash(p, 'table')
+            await waitFor(p, async () => (await caretWhere(p)).types.some((x) => /table(Cell|Header)/.test(x)), 3000, 'the caret in the table')
+            await type(p, `Cell ${u}`)
+            await press(p, 'Tab')
+            await drawn(p)
+            await type(p, `Next ${u}`)
+        },
+    },
 ]
 
 /** Where a component is made: after the list, or in the front matter. */
@@ -1310,3 +1329,149 @@ for (const [label, target, told] of [
         },
     })
 }
+
+// ------------------------------------------------------------------------------
+// Final acceptance pass (2026-10-31): existing blocks changed by the peer
+// ------------------------------------------------------------------------------
+//
+// The table above makes new blocks. A person also changes what is there:
+// ticks a task the host wrote, deletes an item, takes back what it
+// suggested with Ctrl+Z.
+
+/** The host's own task, typed before the share, after the list. */
+async function hostTask(t, host, u) {
+    await newBlockAfterList(host)
+    await typeKeys(host, `- [ ] Final task ${u}`)
+    await idle(host)
+}
+const taskBox = (page, u) => page.locator('.ezco-mde-body li', { hasText: `Final task ${u}` }).locator('input[type=checkbox]').first()
+
+for (const rights of ['edit', 'comment']) {
+    scenarios.push({
+        name: `final-task-ticked-${rights}`,
+        ...(rights === 'edit' ? { open: 'final pass 2026-10-31: the peer’s first click on a task box after joining ticks nothing' } : {}),
+        tags: ['accept', 'final', 'item-5a'],
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            t.step('the host writes a task, ticks and unticks it itself, then shares')
+            await hostTask(t, host, u)
+            await taskBox(host, u).click()
+            await idle(host)
+            t.log(`host's own tick: ${(await markdownOf(host)).split('\n').find((l) => l.includes(`Final task ${u}`))}`)
+            t.expect((await markdownOf(host)).includes(`[x] Final task ${u}`), 'the host ticks its own task by a click')
+            await taskBox(host, u).click()
+            await idle(host)
+            const { peer } = await sharedPair(t, rights)
+            await t.within(peer, async () => (await taskBox(peer, u).count()) === 1, 8000, 'the peer shows the host’s task')
+            t.step(`the peer ticks it (${rights})`)
+            const disabled = await taskBox(peer, u).evaluate((b) => b.disabled || b.closest('[contenteditable="false"]') !== null && b.getAttribute('aria-disabled') === 'true').catch(() => null)
+            await taskBox(peer, u).click()
+            await arrived(t, host, peer)
+            const first = await taskBox(peer, u).isChecked()
+            t.log(`peer's box checked after its click: ${first}`)
+            if (rights === 'edit' && !first) {
+                // A person clicks again when the first click shows nothing.
+                await taskBox(peer, u).click()
+                await arrived(t, host, peer)
+                t.log(`peer's box checked after a second click: ${await taskBox(peer, u).isChecked()}`)
+                t.expect(false, 'the peer’s first click on the box ticked nothing')
+            }
+            await t.shots('ticked')
+            const hostMd = await markdownOf(host)
+            const peerMd = await markdownOf(peer)
+            t.log(`host: ${hostMd.split('\n').find((l) => l.includes(`Final task ${u}`))} peer: ${peerMd.split('\n').find((l) => l.includes(`Final task ${u}`))} bars ${JSON.stringify(await suggestionBarsOf(host))} disabled ${disabled}`)
+            if (rights === 'edit') {
+                t.expect(hostMd.includes(`[x] Final task ${u}`), 'the host’s task ticked')
+                t.expect(await taskBox(host, u).isChecked(), 'the host draws it ticked')
+            } else {
+                // A commenter's tick: a suggestion the host can take, or a
+                // box the commenter is shown it cannot tick. Never a tick the
+                // host does not see while the commenter's box shows it.
+                const bars = (await suggestionBarsOf(host)).length
+                const peerChecked = await taskBox(peer, u).isChecked()
+                t.expect(bars > 0 || !peerChecked, `the commenter’s tick is a suggestion on the host or is refused on the peer (bars ${bars}, peer box checked ${peerChecked})`)
+                if (bars > 0) {
+                    await pressAll(t, host, peer, 'accept')
+                    await arrived(t, host, peer)
+                    t.expect((await markdownOf(host)).includes(`[x] Final task ${u}`), 'accepted: the host’s task ticked')
+                    t.expect((await markdownOf(peer)).includes(`[x] Final task ${u}`), 'accepted: the peer’s task ticked')
+                }
+            }
+            await t.shots('after')
+        },
+    })
+}
+
+scenarios.push({
+    name: 'final-item-deleted-suggested',
+    tags: ['accept', 'final', 'item-5a', 'suggest'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'comment')
+        // Item 3 (short, one line): the end, Shift+Home, Backspace.
+        const item = (page) => page.locator('.ezco-mde-body ol > li').nth(2).locator('p').first()
+        const own = (page) => item(page).evaluate((el) => { const c = el.cloneNode(true); c.querySelectorAll('[contenteditable="false"]').forEach((w) => w.remove()); return c.textContent.trim() })
+        for (const which of ['reject', 'accept']) {
+            const before = await own(peer)
+            const hostBefore = squashed(await textOf(host))
+            t.step(`the peer selects item 3’s line and deletes it (then the host’s ${which})`)
+            await clickEnd(peer, item(peer))
+            await peer.keyboard.press('Shift+Home')
+            await selectionRead(peer)
+            const selected = await peer.evaluate(() => { const { from, to } = window.editor.state.selection; return window.editor.state.doc.textBetween(from, to) })
+            t.log(`item 3: ${JSON.stringify(before)}; selected ${JSON.stringify(selected)}`)
+            await peer.keyboard.press('Backspace')
+            await arrived(t, host, peer)
+            const gone = selected.trim()
+            t.log(`peer item now ${JSON.stringify(await own(peer))}; host suggested ${JSON.stringify(await suggestedTextOf(host))}; bars ${JSON.stringify(await suggestionBarsOf(host))}`)
+            await t.within(host, async () => (await suggestionBarsOf(host)).length > 0, 5000, `${which}: the host shows ✓ and × for the deletion`)
+            t.expect(squashed(await suggestedTextOf(host)).includes(squashed(gone).slice(0, 30)), `${which}: the host shows the deleted words as a suggested deletion`)
+            t.eq(squashed(await textOf(host)), hostBefore, `${which}: the host’s text unchanged until decided`)
+            await t.shots(`deleted-${which}`)
+            await pressAll(t, host, peer, which)
+            await arrived(t, host, peer)
+            if (which === 'reject') {
+                t.expect(squashed(await textOf(host)).includes(squashed(gone)), 'rejected: the words kept on the host')
+                await t.within(peer, async () => (await own(peer)) === before && (await pendingOf(peer)) === 0, 5000, 'rejected: the words back on the peer, nothing pending')
+            } else {
+                t.expect(!squashed(await textOf(host)).includes(squashed(gone)), 'accepted: the words gone on the host')
+                await t.within(peer, async () => !squashed(await textOf(peer)).includes(squashed(gone)), 5000, 'accepted: gone on the peer')
+            }
+            t.eq((await suggestionBarsOf(host)).length, 0, `${which}: no controls left`)
+            await t.shots(which)
+        }
+    },
+})
+const squashed = (s) => s.replace(/\s+/g, ' ').trim()
+
+scenarios.push({
+    name: 'final-suggestion-undone',
+    tags: ['accept', 'final', 'item-5a', 'suggest'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'comment')
+        const u = uid()
+        t.step('the peer suggests a sentence after item 3')
+        await endOfItem3(peer)
+        await typeKeys(peer, ` undo me ${u}`)
+        await arrived(t, host, peer)
+        await t.within(host, async () => (await suggestedTextOf(host)).includes(u), 5000, 'the host shows the suggestion')
+        await t.shots('suggested')
+        t.step('the peer presses Ctrl+Z until it is gone from its note')
+        for (let i = 0; i < 20 && (await textOf(peer)).includes(u); i++) {
+            await peer.keyboard.press('Control+KeyZ')
+            await drawn(peer)
+        }
+        t.expect(!(await textOf(peer)).includes(u), 'undone on the peer')
+        await arrived(t, host, peer)
+        await t.within(host, async () => !(await textOf(host)).includes(u) && !(await suggestedTextOf(host)).includes(u), 5000, 'gone on the host too')
+        t.eq((await suggestionBarsOf(host)).length, 0, 'no controls left on the host')
+        await t.shots('undone')
+        t.step('Ctrl+Shift+Z brings it back on both sides')
+        await peer.keyboard.press('Control+Shift+KeyZ')
+        await drawn(peer)
+        await arrived(t, host, peer)
+        t.log(`after redo: peer has ${(await textOf(peer)).includes(u)}, host suggested ${(await suggestedTextOf(host)).includes(u)}`)
+        if ((await textOf(peer)).includes(u)) await t.within(host, async () => (await suggestedTextOf(host)).includes(u), 5000, 'redone: the host shows the suggestion again')
+        await t.shots('redone')
+    },
+})

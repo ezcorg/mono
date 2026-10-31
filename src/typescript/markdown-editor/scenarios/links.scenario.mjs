@@ -10,7 +10,7 @@
 // vault) is the reader's; the files are opened by the title bar's search as
 // a person opens them.
 
-import { clickAt, drawn, fileOpen, frames, idle, markdownOf, openFile, pasteText, waitFor } from './lib.mjs'
+import { caretsOf, clickAt, drawn, fileOpen, frames, idle, markdownOf, openFile, pasteText, settled, sharedPair, stateOf, textOf, typeAt, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Reading what the reader sees
@@ -451,6 +451,157 @@ export const scenarios = [
             await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === null, 3000, 'the URL line gone with its player')
             t.log(`after Delete: ${JSON.stringify(await caretOf(host))}`)
             await t.shot(host, 'deleted')
+        },
+    },
+    // ------------------------------------------------------------------
+    // Final acceptance pass (2026-10-31): the neighbours of items 3, 4, 6
+    // ------------------------------------------------------------------
+    {
+        // Item 3: "a trailing slash, a fragment, a scheme-equivalent form
+        // should not even count as a change for the preview's identity",
+        // then a target that really changed (refetched), then the note's
+        // undo. The card must follow at every step, never vanish.
+        name: 'final-preview-equivalent-forms',
+        tags: ['links', 'item-3', 'final'],
+        async run(t) {
+            const host = await t.host()
+            t.step('test.md and its card under https://ogp.me/')
+            await openNote(host, 'test.md', 'Link previews')
+            await t.within(host, async () => (await cardsOf(host)).includes('https://ogp.me/'), 20_000, 'the card under https://ogp.me/')
+            const previewsBefore = (await stateOf(host))?.previews
+            t.log(`previews before: ${JSON.stringify(previewsBefore)}`)
+            const ogpLine = async () => (await markdownOf(host)).split('\n').find((l) => /ogp\.me/i.test(l) && !l.includes('Open Graph')) ?? null
+            /** In the link's popover: the input's text replaced by `target`
+             *  (select all, typed), the preview caught up, Enter. */
+            const retarget = async (href, target) => {
+                await clickIntoLink(host, href)
+                await t.within(host, async () => (await popoverOf(host))?.value === href, 3000, `the popover on ${href}`)
+                await host.locator('.ezco-mde-link-popover-input').click()
+                await host.keyboard.press('Control+KeyA')
+                await host.keyboard.type(target)
+                await previewCaughtUp(host)
+                const editing = await popoverOf(host)
+                t.log(`editing to ${target}: ${JSON.stringify(editing)}; cards ${JSON.stringify(await cardsOf(host))}`)
+                t.expect((await cardsOf(host)).length === 1, `${target}: the note’s card still there while editing`)
+                await t.shot(host, `editing-${target.replace(/\W+/g, '_')}`)
+                await host.keyboard.press('Enter')
+                await t.within(host, async () => !(await popoverOf(host)), 3000, `${target}: the popover closed`)
+                await idle(host)
+                return editing
+            }
+            for (const [from, to] of [['https://ogp.me/', 'https://ogp.me/#top'], ['https://ogp.me/#top', 'http://ogp.me/'], ['http://ogp.me/', 'HTTPS://OGP.ME']]) {
+                t.step(`${from} → ${to}`)
+                const editing = await retarget(from, to)
+                t.expect(!editing?.card, `${to}: no second card offered in the popover for the same page`)
+                t.expect(!editing?.controls.some((c) => /show/i.test(c)), `${to}: no "Show in note" offered while the card is shown`)
+                await t.within(host, async () => (await cardsOf(host)).length === 1, 5000, `${to}: one card after applying`)
+                t.log(`line: ${await ogpLine()} cards ${JSON.stringify(await cardsOf(host))} previews ${JSON.stringify((await stateOf(host))?.previews)}`)
+                t.expect((await ogpLine())?.toLowerCase().includes(to.toLowerCase()), `${to}: the note says the new target`)
+                await t.shot(host, `applied-${to.replace(/\W+/g, '_')}`)
+            }
+
+            t.step('the note’s undo, back to https://ogp.me/')
+            await host.locator('.ezco-mde-body').first().click({ position: { x: 40, y: 10 } })
+            for (let i = 0; i < 12 && (await ogpLine()) !== 'https://ogp.me/'; i++) {
+                await host.keyboard.press('Control+KeyZ')
+                await drawn(host)
+            }
+            t.eq(await ogpLine(), 'https://ogp.me/', 'undone to the first target')
+            await t.within(host, async () => (await cardsOf(host)).length === 1, 5000, 'the card there after the undo')
+            t.log(`after undo: cards ${JSON.stringify(await cardsOf(host))}`)
+            await t.shot(host, 'undone')
+        },
+    },
+    {
+        // Item 4 on a live share: the host removes an auto-embed's player;
+        // the peer's player goes too (the marker is in the shared Markdown);
+        // the peer puts it back from the popover; the host's comes back.
+        name: 'final-embed-removed-live',
+        tags: ['links', 'item-4', 'live', 'final'],
+        async run(t) {
+            const host = await t.host()
+            const url = `https://www.youtube.com/watch?v=final${Math.random().toString(36).slice(2, 7)}`
+            t.step('the host pastes a YouTube URL on a line of its own in sharing.md')
+            await typeAt(host, host.locator('.ezco-mde-body p').filter({ hasText: /\S/ }).last(), '')
+            await host.keyboard.press('Enter')
+            if (await host.evaluate(() => { const $h = window.editor.state.selection.$head; for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === 'listItem') return true; return false })) await host.keyboard.press('Enter')
+            await pasteIntoNote(host, url)
+            await host.keyboard.press('Enter')
+            const playerHere = (page) => page.locator(`.ezco-mde-body p:has(a[href="${url}"]) .ezco-mde-player`).count()
+            await t.within(host, async () => (await playerHere(host)) === 1, 5000, 'the host’s player under the URL')
+            const { peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+            await t.within(peer, async () => (await playerHere(peer)) === 1, 8000, 'the peer’s player under the URL')
+            await t.shots('both-players')
+
+            t.step('the host presses the player’s ×')
+            const card = host.locator(`.ezco-mde-body p:has(a[href="${url}"]) .ezco-mde-player`).first()
+            await card.scrollIntoViewIfNeeded()
+            await card.hover()
+            await frames(host)
+            await card.locator('.ezco-mde-player-remove').click()
+            const marked = `[${url}]{.nopreview}`
+            await t.within(host, async () => (await markdownOf(host)).split('\n').includes(marked), 3000, 'the host’s line marked {.nopreview}')
+            await t.within(peer, async () => (await markdownOf(peer)).split('\n').includes(marked), 5000, 'the peer’s line marked {.nopreview}')
+            await t.settled([host, peer])
+            t.eq(await playerHere(host), 0, 'no player on the host')
+            t.eq(await playerHere(peer), 0, 'no player on the peer')
+            t.eq(await peer.locator(`.ezco-mde-body a[href="${url}"]`).count(), 1, 'the link still on the peer')
+            await t.shots('removed')
+
+            t.step('the peer puts it back from the popover')
+            await clickIntoLink(peer, url)
+            await t.within(peer, async () => (await popoverOf(peer))?.controls.some((c) => /player/i.test(c)), 3000, 'the peer’s popover offers the player back')
+            t.log(`peer popover: ${JSON.stringify(await popoverOf(peer))}`)
+            await t.shot(peer, 'popover')
+            const back = peer.locator('.ezco-mde-link-popover-action').first()
+            if (await back.count()) {
+                await back.click()
+                await t.within(peer, async () => (await playerHere(peer)) === 1, 3000, 'the peer’s player back')
+                await t.within(host, async () => (await playerHere(host)) === 1, 5000, 'the host’s player back')
+                t.expect(!(await markdownOf(host)).includes(marked), 'the marker gone on the host')
+            }
+            await t.shots('shown-again')
+        },
+    },
+    {
+        // Item 6's neighbour: the player selected by the arrows, cut with
+        // Ctrl+X, pasted at the note's end with Ctrl+V: it moves, whole.
+        name: 'final-caret-embed-cut-paste',
+        open: 'final pass 2026-10-31: the player reached by the arrows is a focused card, not a node selection: Ctrl+X removes nothing',
+        tags: ['links', 'item-6', 'final'],
+        async run(t) {
+            const host = await t.host()
+            t.step('embeds.md, ↓ onto the YouTube player')
+            await openNote(host, 'embeds.md', 'Players, loaded when pressed')
+            await t.within(host, async () => (await playersOf(host)).length >= 6, 15_000, 'the players drawn')
+            const above = host.locator('.ezco-mde-body p').filter({ hasText: 'Nothing is asked of the provider' }).first()
+            await clickEnd(host, above)
+            const down = await pressLogged(t, host, 'ArrowDown', 2, 'down')
+            const onPlayer = /player-card|own-line/.test(down[1].focus) || down[1].kind === 'NodeSelection'
+            t.expect(onPlayer, '↓ 2 on the player')
+            await t.shot(host, 'selected')
+
+            t.step('Ctrl+X')
+            await host.keyboard.press('Control+KeyX')
+            await drawn(host)
+            t.log(`after cut: ${JSON.stringify(await caretOf(host))}`)
+            t.expect(!(await hasLine(host, YOUTUBE)), 'the YouTube line cut out with its player')
+            await t.shot(host, 'cut')
+
+            t.step('Ctrl+End, Enter, Ctrl+V')
+            await host.keyboard.press('Control+End')
+            await drawn(host)
+            await host.keyboard.press('Enter')
+            await host.keyboard.press('Control+KeyV')
+            await drawn(host)
+            await idle(host)
+            const md = await markdownOf(host)
+            t.log(`the note's end: ${JSON.stringify(md.slice(-200))}`)
+            t.expect(md.split('\n').includes(YOUTUBE), 'the YouTube line pasted at the end, a line of its own')
+            t.eq(md.split(YOUTUBE).length - 1, 1, 'the URL once in the note')
+            await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${YOUTUBE}"]) .ezco-mde-player`).count()) === 1, 3000, 'its player drawn there')
+            await t.shot(host, 'pasted')
         },
     },
 ]
