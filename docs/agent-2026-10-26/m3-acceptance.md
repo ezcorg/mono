@@ -1532,3 +1532,88 @@ Each item's existing cases rerun with `--acceptance` in both browsers
    leaves the share" reads as if it always does. Not tried: a Chromium
    host with a Firefox peer (the maintainer's setup): the runner runs one
    engine per scenario.
+
+## Final verification (2026-10-31, tip 10da65e5)
+
+The same subagent as the re-pass, on the fix round's tip: worktree
+`/work/wt/final3` (`wip/final3`), dev server `wt-final3-dev` on 5194,
+every run under a systemd unit with the wrapper browsers, the same rules
+(real input, waits on the test surface only). New cases are prefixed
+`final3-`, added to `accept-live-components.scenario.mjs`.
+
+### The whole suite
+
+`pnpm scenarios --browser both` (unit `wt-final3-suite`, 2 workers per
+engine, started once `gate-final-fixes2` had ended): **502/508 passed in
+23 min 36 s wall** (39 min 3 s CPU, 92 min 29 s summed). 6 open cases
+failed as recorded: `final-two-shares-{edit,comment}` and the new
+`final3-first-click-while-host-types`, each in both browsers. 4 slow
+timing proofs were not run.
+
+| case | in the suite | alone (3 × 2) | verdict |
+|---|---|---|---|
+| `accept-c-suggest-link-preview-ogp` | both browsers: the suggested ogp.me card not drawn within 5 s | 4/6 (run 2 failed in both) | intermittent: the dev server's cold `/__preview` fetch (SESSION.md, `warmPreview`) |
+| `accept-wrap-one-own-end-down-1000` (Firefox) | failed | 6/6 | intermittent (load) |
+| `accept-wrap-probe-1400` (Chromium) | failed | 6/6 | intermittent (load) |
+| `accept-file-exists-src_App_tsx-keep` (Chromium) | failed | 6/6 | intermittent (load) |
+| `accept-file-exists-README_md-keep` (Chromium) | failed | 6/6 | intermittent (load) |
+
+Ten slowest: `final-two-shares-comment` 48.4 s (Firefox) and 46.9 s
+(Chromium), `final-two-shares-edit` 46.7 s and 44.8 s,
+`acc3-caret-commenter-p2-item2-settled` 39.8 s and `-item2` 39.3 s
+(Firefox), `accept-chrome-settings-file-rounds` 38.4 s and 38.1 s,
+`acc3-caret-commenter-p2-item2-settled` 30.3 s (Chromium),
+`accept-c-suggest-link-preview-ogp` 28.8 s (Chromium).
+
+Repeated runs (both browsers, the first of each with `--acceptance`):
+
+- `final2-`: 42/42 in each of three runs. This includes the fix round's
+  `final2-first-click-preview-hide` and `final2-ungranted-by-title-bar`;
+  the three cases that were `open` before now pass every time.
+- `final-first-click`: 8/8 in each of three runs.
+- `final3-`: 18/18 non-open in each of three runs. The open
+  `while-host-types` failed in all three runs, in both browsers.
+
+### The items
+
+Items 1, 3, 4, 6, 7, 8, 9, 10 and 11: their cases all pass in the suite in
+both browsers (as listed in the re-pass's table); verdicts unchanged.
+What this verification tried is on items 2, 5a and 5b:
+
+| item | what I did | Chromium | Firefox | cases | shots | verdict |
+|---|---|---|---|---|---|---|
+| 2 suggestion controls, first press | a commenter suggests; (a) the host reloads and presses ✓ or × as soon as the control is back; (b) the host shares the note a second time, Can edit, and a third person (the editor) joins and presses ✓ at once, during its join's hold | (a) ✓ and × act at once on both sides (the host's input was not held after its reload, so this does not exercise the held press); (b) the editor is offered ✓, its first press accepts on all three sides; the commenter keeps the host and the editor as people (a second share of the *same* note does not drop the first) | same | `final3-first-click-suggestion-{accept,reject}-after-host-reload`, `final3-first-click-suggestion-editor-third` | m3-final3-2-accept-after-reload-host-firefox, m3-final3-2-editor-third-pressed-chromium | passes |
+| 5a first clicks | the re-pass's `final2-first-click-*` (player ×, preview ×, table cell, title bar, live status, task after a rejoin) and `final-first-click-*`; new: the title bar's field pressed, Ctrl+A and keys at the very first frame the joined note shows; the same keys with no click (the field still focused from the paste); the host's task ticked by the joiner's first click at the first frame, with the host quiet and with the host typing live | player ×, preview ×, title bar (clicked at the first frame: every key in the field, none in the note on either side) all act on the first press. With no click, the keys go into the shared note's heading on both sides, whole (the fix round records this case). **While the host types, the first click on the task ticks nothing on either side**; a second click ticks it; with the host quiet the same first-frame click ticks at once | same | `final2-first-click-*`, `final3-title-bar-first-frame-{click,no-click}`, `final3-first-click-first-frame-task`, `final3-first-click-while-host-types` (open) | m3-final3-5a-title-bar-first-frame-peer-chromium, m3-final3-5a-title-bar-no-click-keys-in-note-host-firefox, m3-final3-5a-player-x-first-click-host-chromium, m3-final3-5a-preview-x-first-click-peer-firefox | fails: the first click while the host types (1 below) |
+| 5b notes the share does not hold | `final2-first-click-wikilink-ungranted`, `final2-ungranted-by-title-bar`; new: "Create new file" README.md in the joiner's search, then typing there; a fence naming example.ts typed by the joiner; `[[Brand new …]]` typed and clicked by the joiner | the wikilink and a new name are refused ("Not opened: README.md is not shared with you", "… Brand new ….md is not shared with you"), the joiner stays on its note; Create new file makes a README.md in the share, and what is typed there reaches neither the host's README.md nor its note; the fence reads nothing of example.ts on the joiner; no file of the new name in the host's vault | same | `final3-ungranted-create-existing-name`, `final3-ungranted-fence`, `final3-new-name-wikilink` | m3-final3-5b-wikilink-refused-peer-firefox, m3-final3-5b-new-name-refused-peer-chromium, m3-final3-5b-create-readme-in-share-peer-chromium, m3-final3-5b-fence-unshared-peer-firefox | passes (two shares of different notes: still open) |
+| 11 Clear vault on `?join` | `final2-join-page-clears-vault` | "The vault is empty already; the share stays open (Leave share closes it)", the share kept | same | as named | – | passes |
+
+### What failed or looked wrong, ranked
+
+1. **The first click while the host types live ticks nothing.** Host
+   writes `- [ ] Final task …` after the list, shares (Can edit), clicks
+   the end of the heading; the peer pastes the link and presses Enter
+   while the host types a sentence key by key; as soon as the task shows
+   on the peer (its input held), the peer clicks the box. After both
+   settle the task is unticked on both sides; a second click ticks it. The
+   host's sentence arrives whole, once. Fails every run, 15 of 15
+   (2 in the suite, 6 in the repeats, 7 while writing the case), both
+   browsers. The same click with the host quiet
+   (`final3-first-click-first-frame-task`) ticks at once, every run. Case
+   `final3-first-click-while-host-types` (open).
+2. **A second share of a different note drops the first share's peer**
+   (5b). Unchanged, `final-two-shares-*` open.
+3. Looked: keys typed straight after pressing Enter on the share link
+   (no click, the field still focused from the paste) go into the shared
+   note's heading on both sides (`final3-title-bar-first-frame-no-click`,
+   shot m3-final3-5a-title-bar-no-click-keys-in-note-host-firefox). The
+   fix round records this as kept. A person who goes on typing in the
+   field they just pasted into would not expect it.
+4. Looked: "Create new file" README.md on a joiner makes a note of that
+   name in the share, so the share now holds a README.md that is not the
+   host's file. Nothing is overwritten and nothing reaches the host's
+   vault, but a person is not told that the host has a README.md of its
+   own (5a's "a file which already exists within the vault, but not from
+   their perspective").
+5. Intermittent: `accept-c-suggest-link-preview-ogp` (cold preview fetch,
+   2 of 6 alone), four layout or file cases once each in the suite (0/6
+   alone).

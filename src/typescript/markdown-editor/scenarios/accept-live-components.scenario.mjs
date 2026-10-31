@@ -1765,3 +1765,264 @@ scenarios.push({
         await t.shots('ticked')
     },
 })
+
+// ------------------------------------------------------------------------------
+// Final verification (2026-10-31, tip 10da65e5): trying to break the fix
+// round's claims. The title bar's field pressed at the very first frame the
+// joined note shows; a suggestion's ✓/× pressed first thing after the
+// host's reload; notes the share does not hold, asked for by a search's
+// "Create new file", a fence and a `[[new name]]`; the first click while
+// the host is typing live.
+// ------------------------------------------------------------------------------
+
+/** Paste the link into the peer's title bar and press Enter; return as
+ *  soon as the joined note has any text (its first frame), not later. */
+async function joinToFirstFrame(peer, link) {
+    const { pasteText } = await import('./lib.mjs')
+    await peer.locator('.mac-titlebar .cm-toolbar-input').first().click()
+    await pasteText(peer, link)
+    await waitFor(peer, () => peer.evaluate(() => [...document.querySelectorAll('.cm-search-results .cm-search-result.selected, .cm-search-results [aria-selected="true"]')].some((row) => /Open share link/.test(row.textContent ?? ''))), 5000, 'the "Open share link" prompt')
+    await peer.keyboard.press('Enter')
+    await waitFor(peer, async () => (await textOf(peer)).trim().length > 0, 30_000, 'the joined note’s first frame')
+}
+const titleField = (p) => p.locator('.mac-titlebar .cm-toolbar-input').first()
+
+for (const how of ['click', 'no-click']) {
+    scenarios.push({
+        // `click`: the field pressed, Ctrl+A, keys, at the first frame.
+        // `no-click`: the keys at once, the field still holding the focus
+        // from the paste (the fix round records these as the note's).
+        name: `final3-title-bar-first-frame-${how}`,
+        tags: ['accept', 'final3', 'item-5a'],
+        async run(t) {
+            const host = await t.host()
+            const peer = await t.peer()
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            const u = uid()
+            await joinToFirstFrame(peer, link)
+            const held = (await stateOf(peer)).file.loading
+            if (how === 'click') {
+                await titleField(peer).click()
+                await peer.keyboard.press('Control+KeyA')
+            }
+            await peer.keyboard.type(`q${u}`)
+            t.log(`input held at the keys: ${held}; focus then ${await peer.evaluate(() => document.activeElement?.className)}`)
+            await idle(peer)
+            await t.settled([host, peer])
+            const field = await titleField(peer).inputValue()
+            const inPeer = (await markdownOf(peer)).includes(`q${u}`) || (await markdownOf(peer)).includes(u)
+            const inHost = (await markdownOf(host)).includes(u)
+            t.log(`field ${JSON.stringify(field)}; in the peer's note ${inPeer}; in the host's ${inHost}; heading ${JSON.stringify((await textOf(peer)).slice(0, 40))}`)
+            if (how === 'click') {
+                t.expect(field.includes(`q${u}`), 'the field has every key typed')
+                t.expect(!inPeer && !inHost, 'none of them in the note, on either side')
+            } else {
+                // Either all in the field or all in the note, nothing split
+                // or lost; said in the log which.
+                const whole = field.includes(`q${u}`) || ((await markdownOf(peer)).includes(`q${u}`) && (await markdownOf(host)).includes(`q${u}`))
+                t.expect(whole, 'the keys whole in one place (the field, or the note on both sides)')
+            }
+            await t.shots('typed')
+        },
+    })
+}
+
+for (const which of ['accept', 'reject']) {
+    scenarios.push({
+        // A commenter suggests; the host reloads (its share reopened, live
+        // started again, its input held) and presses ✓ or × as soon as the
+        // control shows.
+        name: `final3-first-click-suggestion-${which}-after-host-reload`,
+        tags: ['accept', 'final3', 'item-2', 'suggest'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            const u = uid()
+            await endOfItem3(peer)
+            await typeKeys(peer, ` first press ${u}`)
+            await arrived(t, host, peer)
+            await t.within(host, async () => (await suggestedTextOf(host)).includes(u), 5000, 'the host shows the suggestion')
+            t.step('the host reloads, presses at once')
+            await host.reload({ waitUntil: 'domcontentloaded' })
+            await waitFor(host, () => host.locator(`.ezco-mde-body .ezco-mde-suggestion-controls .is-${which}`).count(), 30_000, 'the control back')
+            t.log(`the host's input held at the press: ${(await stateOf(host))?.file.loading}`)
+            await host.locator(`.ezco-mde-body .ezco-mde-suggestion-controls .is-${which}`).first().click()
+            await idle(host)
+            await arrived(t, host, peer)
+            const want = which === 'accept'
+            await t.within(host, async () => (await suggestedTextOf(host)).includes(u) === false && (await textOf(host)).includes(u) === want, 5000, `the host’s first press: ${which}ed`)
+            await t.within(peer, async () => (await suggestedTextOf(peer)).includes(u) === false && (await textOf(peer)).includes(u) === want, 5000, `the commenter sees it ${which}ed`)
+            await t.shots('pressed')
+        },
+    })
+}
+
+scenarios.push({
+    // A third person: the host shares the note a second time, Can edit, for
+    // an editor, while the commenter's suggestion stands; the editor presses
+    // ✓ as soon as it shows (when an editor is offered ✓ at all).
+    name: 'final3-first-click-suggestion-editor-third',
+    tags: ['accept', 'final3', 'item-2', 'suggest'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'comment')
+        const u = uid()
+        await endOfItem3(peer)
+        await typeKeys(peer, ` third press ${u}`)
+        await arrived(t, host, peer)
+        await t.within(host, async () => (await suggestedTextOf(host)).includes(u), 5000, 'the host shows the suggestion')
+        t.step('the host shares again, Can edit; an editor joins')
+        const { shareNote, joinByToolbar } = await import('./lib.mjs')
+        const link2 = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        const editor = await t.side('editor')
+        await joinByToolbar(editor, link2)
+        const offered = await waitFor(editor, () => editor.locator('.ezco-mde-body .ezco-mde-suggestion-controls .is-accept').count(), 8000, 'a ✓ on the editor').catch(() => 0)
+        t.log(`the editor is offered ✓: ${!!offered}; held ${(await stateOf(editor))?.file.loading}; commenter people ${JSON.stringify((await stateOf(peer))?.live?.people)}`)
+        if (offered) {
+            await editor.locator('.ezco-mde-body .ezco-mde-suggestion-controls .is-accept').first().click()
+            await idle(editor)
+            await t.settled([host, peer, editor])
+            for (const [side, page] of [['host', host], ['commenter', peer], ['editor', editor]]) {
+                await t.within(page, async () => !(await suggestedTextOf(page)).includes(u) && (await textOf(page)).includes(u), 5000, `${side}: accepted by the editor’s first press`)
+            }
+        } else {
+            t.expect((await suggestedTextOf(editor)).includes(u), 'the editor at least shows the suggestion')
+        }
+        await t.shots('pressed')
+    },
+})
+
+for (const mode of ['typing', 'quiet']) scenarios.push({
+    // The host types a sentence live while the peer joins and ticks the
+    // host's task first thing: the tick and every key arrive, once.
+    // `quiet`: the same first click at the joined note's first frame, the
+    // host not typing (the control).
+    name: mode === 'typing' ? 'final3-first-click-while-host-types' : 'final3-first-click-first-frame-task',
+    open: mode === 'typing' ? 'final verification 2026-10-31: while the host types live, a joiner’s first click on the host’s task box ticks nothing (the second does)' : undefined,
+    tags: ['accept', 'final3', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const u = uid()
+        await hostTask(t, host, u)
+        const { shareNote } = await import('./lib.mjs')
+        const link = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        const peer = await t.peer()
+        const words = ` host keeps typing ${u} through the join`
+        await clickEnd(host, host.locator('.ezco-mde-body h1').first())
+        const typing = (async () => {
+            await waitFor(peer, () => peer.evaluate(() => document.activeElement?.classList.contains('cm-toolbar-input')), 10_000, 'the peer at its field').catch(() => {})
+            if (mode === 'typing') await typeKeys(host, words)
+        })()
+        await joinToFirstFrame(peer, link)
+        await waitFor(peer, async () => (await taskBox(peer, u).count()) === 1, 10_000, 'the task on the peer')
+        t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}`)
+        await taskBox(peer, u).click()
+        await typing
+        await idle(peer)
+        await idle(host)
+        await arrived(t, host, peer)
+        const line = (md) => md.split('\n').find((l) => l.includes(`Final task ${u}`))
+        t.log(`after: host ${JSON.stringify(line(await markdownOf(host)))} peer ${JSON.stringify(line(await markdownOf(peer)))} box ${await taskBox(peer, u).isChecked()}`)
+        for (const [side, page] of [['host', host], ['peer', peer]]) {
+            await t.within(page, async () => (await markdownOf(page)).includes(`[x] Final task ${u}`), 5000, `${side}: the task ticked by the first click`)
+            if (mode === 'typing') t.eq((await textOf(page)).split(words.trim()).length - 1, 1, `${side}: the host’s sentence whole, once`)
+        }
+        // What a person does next when the first click did nothing (logged).
+        if (!(await taskBox(peer, u).isChecked())) {
+            await taskBox(peer, u).click()
+            await idle(peer)
+            t.log(`a second click ticks: ${await taskBox(peer, u).isChecked()}`)
+        }
+        await t.shots('ticked')
+    },
+})
+
+scenarios.push({
+    // A note the share does not hold, by "Create new file" in the joiner's
+    // search: README.md, which the host's vault has. Never written over the
+    // host's file.
+    name: 'final3-ungranted-create-existing-name',
+    tags: ['accept', 'final3', 'item-5b', 'item-5a'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await idle(peer)
+        const readHost = (n) => host.evaluate((name) => window.editor.storage.persistence.options.fs.readFile(name).then(String).catch(() => null), n)
+        const readme = await readHost('README.md')
+        const rows = await paletteRows(peer, 'README.md')
+        t.log(`rows ${JSON.stringify(rows)}`)
+        const row = rows.findIndex((r) => r.includes('Create new file'))
+        if (row < 0) return void t.log('no "Create new file" offered')
+        await peer.locator('.cm-search-result-label', { hasText: 'Create new file' }).first().click()
+        await idle(peer)
+        const words = `Peer’s own readme ${uid()}`
+        const s = await stateOf(peer)
+        t.log(`after Create: file ${JSON.stringify(s?.file.path)} bar ${JSON.stringify(s?.toolbar)}`)
+        if (s?.file.path?.endsWith('README.md')) {
+            await peer.locator('.ezco-mde-body').first().click()
+            await typeKeys(peer, words)
+            await idle(peer)
+        }
+        await t.settled([host, peer])
+        t.eq(await readHost('README.md'), readme, 'the host’s README.md untouched')
+        t.expect(!(await textOf(host)).includes(words), 'nothing of it in the host’s note')
+        t.log(`the host shows: ${JSON.stringify(await host.evaluate(() => document.body.innerText.match(/README[^\n]{0,80}/g)?.slice(0, 5)))}`)
+        await t.shots('created')
+    },
+})
+
+scenarios.push({
+    // A fence naming a file the share does not hold (example.ts, in the
+    // host's vault), typed by the joiner: its block reads nothing of it.
+    name: 'final3-ungranted-fence',
+    tags: ['accept', 'final3', 'item-5b'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await newBlockAfterList(peer)
+        await typeKeys(peer, '```example.ts')
+        await peer.keyboard.press('Enter')
+        await idle(peer)
+        await t.settled([host, peer])
+        const peerBlocks = await peer.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .cm-content')].map((el) => el.textContent).join('\n'))
+        t.expect(!peerBlocks.includes('interface Note'), 'example.ts’s text not on the peer')
+        t.expect(!(await textOf(peer)).includes('interface Note'), 'nor in its note')
+        t.log(`peer bar ${JSON.stringify((await stateOf(peer))?.toolbar)}; host md tail ${JSON.stringify((await markdownOf(host)).slice(-80))}`)
+        await t.shots('fence')
+    },
+})
+
+scenarios.push({
+    // `[[A new name]]` to a note nowhere: the joiner clicks it.
+    name: 'final3-new-name-wikilink',
+    tags: ['accept', 'final3', 'item-5b'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        const u = uid()
+        const name = `Brand new ${u}`
+        await newBlockAfterList(peer)
+        await typeKeys(peer, `See [[${name}`)
+        await peer.keyboard.press('Escape')
+        await typeKeys(peer, ']] here')
+        await idle(peer)
+        await t.settled([host, peer])
+        t.log(`peer md tail ${JSON.stringify((await markdownOf(peer)).slice(-80))}`)
+        const link = peer.locator('.ezco-mde-body [class*=wikilink]', { hasText: u }).first()
+        if (!(await link.count())) return void t.expect(false, 'the wikilink drawn on the peer')
+        // The caret out of the link first (a click into the link being typed
+        // edits it), as a person who finished typing clicks it later.
+        await clickEnd(peer, peer.locator('.ezco-mde-body h1').first())
+        await link.click()
+        await idle(peer)
+        const s = await stateOf(peer)
+        t.log(`after the click: file ${JSON.stringify(s?.file.path)} bar ${JSON.stringify(s?.toolbar)}`)
+        t.expect(s?.file.path?.endsWith('sharing.md') || s?.file.path?.includes(u), 'on the shared note or a new note of that name')
+        if (s?.file.path?.endsWith('sharing.md')) await t.within(peer, async () => /not shared with you/.test((await stateOf(peer))?.toolbar?.status ?? ''), 5000, 'the peer told it is not shared')
+        t.expect(!(await host.evaluate((n) => window.editor.storage.persistence.options.fs.exists(`${n}.md`), name)), 'no file of that name in the host’s vault')
+        t.expect((await stateOf(host))?.file.path?.endsWith('sharing.md'), 'the host still on its note')
+        await t.shots('clicked')
+    },
+})
