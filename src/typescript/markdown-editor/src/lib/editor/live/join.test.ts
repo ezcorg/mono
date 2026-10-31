@@ -207,12 +207,12 @@ describe('Typing the instant a joined note shows', () => {
     /** Bob joins Alice's `note` with his live start held back by a gate
      *  until `go()`: the window in which a joiner's first click used to be
      *  undone by the session reading the note in. */
-    async function heldJoin(note: string) {
+    async function heldJoin(note: string, extra: Parameters<typeof person>[3] = {}) {
         await initLive()
-        const alice = await person('alice', { 'notes/plan.md': note })
+        const alice = await person('alice', { 'notes/plan.md': note }, 'notes/plan.md', extra)
         const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
         await liveOf(alice.editor)!.start()
-        const bob = await person('bob')
+        const bob = await person('bob', {}, 'notes/plan.md', extra)
         let go!: () => void
         const gate = new Promise<void>((resolve) => (go = resolve))
         const live = liveOf(bob.editor)!
@@ -241,6 +241,22 @@ describe('Typing the instant a joined note shows', () => {
             throw new Error(JSON.stringify({ alice: markdown(alice).slice(-40), bob: markdown(bob).slice(-40), live: liveOf(bob.editor)!.live }))
         })
         expect((bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement).checked).toBe(true)
+    }, 30_000)
+
+    it('presses a card’s icon button (the player’s ×) clicked while the start is held, once it is over', async () => {
+        // A press on the × lands on its SVG icon: kept, it must be pressed
+        // again on the button (final2-first-click-player-remove).
+        const embeds = { providers: [{ name: 'Local', match: (url: URL) => (url.hostname === 'player.test' ? { id: 'abc' } : null), src: () => '/src/test/fixtures/media/player.html', aspect: 16 / 9 }] }
+        const { alice, bob, go } = await heldJoin(`${NOTE}\n\nhttps://player.test/watch/abc\n`, { embeds } as never)
+        await waitFor(() => !!bob.editor.view.dom.querySelector('.ezco-mde-player-remove svg'), 8000, 5)
+        expect((bob.editor.storage as any).persistence.switching).toBeGreaterThan(0)
+        const icon = bob.editor.view.dom.querySelector('.ezco-mde-player-remove svg') as Element
+        await userEvent.hover(bob.editor.view.dom.querySelector('.ezco-mde-player') as HTMLElement)
+        await userEvent.click(icon as HTMLElement, { force: true })
+        go()
+        await until([alice, bob], () => markdown(alice).includes('[https://player.test/watch/abc]{.nopreview}') && markdown(bob).includes('[https://player.test/watch/abc]{.nopreview}'), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: markdown(alice).slice(-60), bob: markdown(bob).slice(-60) }))
+        })
     }, 30_000)
 
     it('keeps a click in a link made while the start is held, though the live document differs from the file', async () => {
@@ -381,6 +397,22 @@ describe('Typing the instant a joined note shows', () => {
         expect(shareOf(bob.editor)!.state).toBeNull()
         expect((bob.editor.storage as any).persistence.options.fs).toBe(own)
         expect(await alice.vault.fs.exists('notes/plan.md')).toBe(true)
+    }, 30_000)
+
+    it('opens no note the joined share does not hold, by a link or by name; says why', async () => {
+        await initLive()
+        const { link } = await shared('edit', NOTE, { 'README.md': '# Readme\n\nNot shared.\n' })
+        const bob = await person('bob')
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        const persistence = (bob.editor.storage as any).persistence
+        await expect(persistence.loadFile('README.md', { create: true })).rejects.toThrow('README.md is not shared with you')
+        expect(persistence.options.filepath).toBe('notes/plan.md')
+        expect(await shareOf(bob.editor)!.state!.share.store.exists('README.md')).toBe(false)
+        // A wikilink typed and followed: said in the field, the note stays.
+        await (bob.editor.storage as any).wikilink.follow('README', null)
+        await waitFor(() => (bob.container.querySelector('.cm-search-status')?.textContent ?? '').includes('README.md is not shared with you'), 3000)
+        expect(persistence.options.filepath).toBe('notes/plan.md')
     }, 30_000)
 })
 

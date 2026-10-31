@@ -479,6 +479,39 @@ for (const side of ['join', 'ws']) {
     })
 }
 
+// The final-fixes round 3: a note the share does not take, asked for by
+// name in the joiner's title bar (the search, then Enter on what it offers).
+scenarios.push({
+    name: 'final2-ungranted-by-title-bar',
+    tags: ['live', 'share', 'final2', 'final-fixes'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await idle(peer)
+        const readme = await host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('README.md').then(String).catch(() => ''))
+        t.step('the peer types README.md in the title bar, Enter')
+        await peer.locator('.mac-titlebar .cm-toolbar-input').first().click()
+        await peer.keyboard.press('Control+KeyA')
+        await typeKeys(peer, 'README.md')
+        await waitFor(peer, async () => (await stateOf(peer))?.toolbar?.answered === 'README.md', 5000, 'the search answered')
+        const rows = (await titleBarOf(peer)).rows
+        t.log(`rows: ${JSON.stringify(rows)}`)
+        // The search is the share's: nothing names the host's README.md to
+        // open; what Enter offers is to make a note of that name in the
+        // share (a contributor's "Create new file", peer-files).
+        t.expect(!rows.some((r) => /README\.md/.test(r) && !/Create new file|Save as|Rename to/.test(r)), 'no row opening a README.md the share does not hold')
+        t.expect((rows[0] ?? '').includes('Create new file'), 'Enter would make a new note in the share')
+        await peer.keyboard.press('Enter')
+        await idle(peer)
+        const s = await stateOf(peer)
+        t.log(`after Enter: file ${JSON.stringify(s?.file.path)} bar ${JSON.stringify(s?.toolbar)}`)
+        t.expect(!readme || !(await textOf(peer)).includes(readme.split('\n').find((l) => l.trim().length > 30)?.replace(/[#*`[\]]/g, '').trim().slice(0, 30) ?? '\u0000'), 'nothing of the host’s README.md on the peer')
+        await t.settled([host, peer])
+        t.eq(await host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('README.md').then(String).catch(() => '')), readme, 'the host’s README.md untouched')
+        await t.shots('refused')
+    },
+})
+
 /** Clear vault from the title bar, confirmed with Enter. */
 async function clearVault(page) {
     await idle(page)
@@ -702,6 +735,7 @@ scenarios.push({
             // what it says is so; the share is left as it was (README: Clear
             // vault leaves the share first only when it clears).
             await idle(peer)
+            t.expect(/share stays open/.test(said ?? ''), 'it says the share stays open')
             t.expect((await stateOf(peer))?.share && (await stateOf(peer))?.live?.ready, 'the share still open and live on the peer')
             t.expect((await textOf(peer)).includes('Sharing a note'), 'the shared note still shown')
             await t.within(host, async () => (await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host still sees the peer')

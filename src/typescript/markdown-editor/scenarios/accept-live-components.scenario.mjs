@@ -1598,7 +1598,6 @@ const component = (id) => components.find((c) => c.id === id)
 const final2Targets = [
     {
         id: 'player-remove',
-        open: 'final re-pass 2026-10-31: a joiner’s first click on a player’s × removes nothing (the second does)',
         make: (p, u) => component('embed-youtube').make(p, u),
         target: (p) => p.locator('.ezco-mde-body .ezco-mde-player').first(),
         async click(p) {
@@ -1608,6 +1607,22 @@ const final2Targets = [
         },
         what: 'the player removed, its line marked {.nopreview}',
         done: async (p) => /\{\.nopreview\}/.test(await markdownOf(p)) && (await p.locator('.ezco-mde-body .ezco-mde-player').count()) === 0,
+        bothSides: true,
+    },
+    {
+        // A link preview's card, hidden by its × (an icon button too).
+        id: 'preview-hide',
+        make: async (p, u) => {
+            if (!(await warmPreview(p, 'https://ogp.me/'))) throw new Error('the dev server fetched no preview of https://ogp.me/')
+            await component('link-preview-ogp').make(p, u)
+        },
+        target: (p) => p.locator('.ezco-mde-body .ezco-mde-link-card-hide').first(),
+        async click(p) {
+            const card = p.locator('.ezco-mde-body .ezco-mde-link-card-hide').first()
+            await card.click({ force: true })
+        },
+        what: 'the preview hidden, its line marked {.nopreview}',
+        done: async (p) => /\{\.nopreview\}/.test(await markdownOf(p)) && (await p.locator('.ezco-mde-body .ezco-mde-link-card-hide').count()) === 0,
         bothSides: true,
     },
     {
@@ -1626,7 +1641,6 @@ const final2Targets = [
         // A wikilink to README.md, which the share does not grant: the
         // peer's click must show nothing of README.
         id: 'wikilink-ungranted',
-        open: 'final re-pass 2026-10-31: a joiner’s click on a wikilink to a note not granted opens an empty, editable note of that name instead of saying it is not shared',
         make: (p, u) => component('wikilink').make(p, u),
         target: (p) => p.locator('.ezco-mde-body [class*=wikilink]').first(),
         async click(p) {
@@ -1637,7 +1651,6 @@ const final2Targets = [
     },
     {
         id: 'title-bar',
-        open: 'final re-pass 2026-10-31: keys typed into the title bar right after a join go into the shared note’s heading',
         make: async () => {},
         target: (p) => p.locator('.mac-titlebar .cm-toolbar-input').first(),
         async click(p, u) {
@@ -1688,6 +1701,7 @@ for (const target of final2Targets) {
                 t.expect(lines.length > 0, 'README.md read on the host')
                 t.expect(!lines.some((l) => text.includes(l.replace(/[#*`[\]]/g, '').slice(0, 30))), 'nothing of README.md in the peer’s note')
                 t.expect((await stateOf(peer))?.file.path?.endsWith('sharing.md'), 'the peer still on the shared note')
+                await t.within(peer, async () => /not shared with you/.test((await stateOf(peer))?.toolbar?.status ?? ''), 5000, 'the peer told the note is not shared with it')
                 t.eq(await markdownOf(host), hostBefore, 'the host’s note unchanged by the click')
                 if ((await stateOf(peer))?.file.path?.endsWith('README.md')) {
                     // Where the click went: the peer types there; nothing of

@@ -28,6 +28,7 @@ import { setupOnce } from './markdown-it'
 import { revealFragment } from './fragment'
 import { frontMatterLinkAt } from './front-matter-view'
 import { openNotePath, persistenceOf } from './filesystem'
+import { showToolbarStatus } from './toolbar'
 
 export interface WikilinkOptions {
     /** Resolves links against the vault. Supplied by the host. */
@@ -244,7 +245,14 @@ export const Wikilink = Node.create<WikilinkOptions, WikilinkStorage>({
             }
             const persistence = persistenceOf(editor)
             if (typeof persistence?.loadFile !== 'function' || !persistence.options?.fs) return false
-            await persistence.loadFile(resolution.path, { create: !resolution.exists })
+            try {
+                await persistence.loadFile(resolution.path, { create: !resolution.exists })
+            } catch (error) {
+                // Not opened (a joined share's note it does not take, a
+                // read that failed): said in the field; the note stays.
+                showToolbarStatus(editor, `Not opened: ${String((error as Error)?.message ?? error)}`)
+                return true
+            }
             if (!resolution.exists) invalidate()
             if (fragment) revealFragment(editor, fragment)
             return true

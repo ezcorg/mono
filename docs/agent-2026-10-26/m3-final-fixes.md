@@ -313,3 +313,80 @@ SESSION.md records it. Ten slowest: `final-two-shares-*` 40.3-41.7 s
 and 21.9 s (Chromium), `acc2-a-5b-edit` 22.0 s (Firefox) and 21.2 s
 (Chromium).
 
+
+## Round 3: the re-pass's join-hold neighbours (worktree final-fixes2, on 82de6a69)
+
+1. **Keys typed into the title bar right after a join went into the
+   note's heading** (`final2-first-click-title-bar`, 10/11 both
+   browsers). Cause: the switch guard kept chrome-field keys for the note
+   while held (for "Create new file"), and the round-2 one-liner released
+   them only once the session was ready. Then, with the keys let through,
+   live mode's start rebuilt the toolbar and the typed text was lost.
+   Fix: a press on a chrome text field, or the focus moved to one, during
+   the hold claims its keys for the field (`fieldClaimed`); keys stay
+   kept only where the field held the focus when the hold began (the
+   "Create new file" flow, kept on purpose: SESSION.md). A focused field
+   being typed in (no file being opened, its text not the open file's
+   name) is carried across a toolbar rebuild: text, selection, focus.
+2. **A joiner's first click on a player's × did nothing**
+   (`final2-first-click-player-remove`, 9/11). Cause: the press lands on
+   the button's SVG icon (`<path>`); the kept press recorded it by its tag
+   and the replay skipped anything not an `HTMLElement`. Not the card's
+   handler: `pressable` acts on any click. Fix: the kept press is the
+   control (nearest button, link, field, label or focusable; not inside
+   text being edited, where a code line stays the target), and the replay
+   presses any element. This covers every icon button in the note (the
+   player's ×, a preview card's ×, a suggestion's ✓/×, which are buttons
+   with SVG icons too). New case `final2-first-click-preview-hide`; the
+   suggestion controls are not in a first-click case (a joiner sees them
+   only with a third, commenting person). Vitest `join.test.ts` "presses
+   a card's icon button (the player's ×) clicked while the start is held"
+   fails without the fix.
+3. **A wikilink to a note the share does not hold opened an empty,
+   editable note** (`final2-first-click-wikilink-ungranted`, every run).
+   Fix: on a joiner, `loadFile` asks the share first (`refuseOpen`, set
+   at the join): a note neither in the share's paths nor made in its log
+   is not opened: "README.md is not shared with you", said in the field
+   ("Not opened: …") by the title bar and by a wikilink; the peer stays
+   on its note. "Create new file" in the share stays as designed (a
+   contributor's, peer-files). The title bar's search offers nothing of
+   the host's note (`final2-ungranted-by-title-bar`: no row opening it;
+   Enter makes a new empty note of that name in the share, the host's
+   untouched). A fence naming such a note reads nothing (`covers`, the
+   `accept-hostile-*` cases). Vitest "opens no note the joined share does
+   not hold, by a link or by name; says why".
+4. **Recorded** (SESSION.md): the rejoin-type sentence lost once; the
+   `?join` Clear vault decision: with nothing in the vault to clear it
+   does nothing and says "The vault is empty already; the share stays
+   open (Leave share closes it)" (README says so); a joiner's title bar
+   offering Save as/Rename to an unshared name; Firefox's player cases in
+   `rich-embeds.test.ts` failing on the base too (COEP cards).
+
+Open markers removed: `final2-first-click-title-bar`, `-player-remove`,
+`-wikilink-ungranted`.
+
+The whole suite's first run on this round (457/490) caught the
+carried field taking a commenter's join: the pasted link's field kept
+the focus (a commenter's note takes none until live), the rebuild
+carried the link back with its search, and the keys never reached the
+note (`acc2-b-1-comment` and every commenter case after it). A field is
+carried now only when the person went to it during the hold
+(`fieldClaimed`). A kept press in a code block's text keeps its line as
+the target (`final-first-click-code` had regressed on the lift).
+
+Gates (round 3): typecheck, build clean; `test:node` 19/19; vitest
+`live/`, `demo/sharing`, `rich-embeds`, `embed-keys`: Chromium 344/345
+(the embed-keys clipboard case beside other files; 16/16 alone),
+Firefox 339/344 (rich-embeds' four player cases and sharing's "shares
+from the left", all failing on 82de6a69 too: SESSION.md). `--grep final`
+118/120 before the code-line fix, then the 26 first-click cases 26/26;
+`--grep final2` 42/42. The whole fast suite, both browsers, 2 workers,
+under systemd: **488/490 in 19 min 23 s wall** (34 min 52 s CPU), 4 open
+(`final-two-shares-*`); `accept-c-live-ordered-d2` and
+`storage-switch-recipe` (Chromium) each 3/3 alone. Ten slowest:
+`final-two-shares-*` 39.7-40.4 s (four), `accept-chrome-settings-file-rounds`
+37.2 s (Firefox) and 36.7 s (Chromium), `acc3-caret-commenter-p2-item2`
+22.3 s (Firefox), `acc2-a-5b-edit` 21.4 s (Chromium),
+`acc3-caret-commenter-p2-item2-settled` 21.4 s (Firefox),
+`settings-file-race` 21.2 s (Firefox).
+

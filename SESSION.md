@@ -915,3 +915,31 @@ Incidental findings, deferred (see AGENTS.md).
   `final-leave-share-ws` (a peer that left, reloaded) 2 of 3 in Firefox
   alone before it waited; it clears within a few seconds. A person
   connected but never heard could be left out of `people`.
+- (re-pass, final-fixes round 3.) `final2-leave-reload-rejoin-type` once
+  (1 of 14, Chromium, under load) lost a sentence typed right after a
+  second rejoin, after both sides had settled. Not traced.
+- (round 3.) A joiner's title bar offers "Save as" and "Rename to" a name
+  the share does not take ("README.md"): a rename moves the shared note
+  in the share's log out of what the share carries. Only opening and
+  creating such a note are refused now ("… is not shared with you").
+- (round 3.) A fence named by a note the share does not take reads
+  nothing on a joiner (`covers`, the `accept-hostile-*` cases); nothing
+  says why there either.
+- (round 3.) Keys typed into the title bar while the hold began with the
+  focus already there ("Create new file") still go into the file opened:
+  the re-pass asked that nothing typed into a chrome field ever reach the
+  note; kept for that flow, recorded here.
+- (round 3.) `rich-embeds.test.ts` in Firefox: 4 player cases fail ("loads
+  nothing until a click…", "is reached and pressed from the keyboard…",
+  "keeps a loaded player…", "plays a video and a track…"), the same on
+  82de6a69 without this round's changes: the tests' COEP turns Firefox's
+  players into cards (`playerBlockedHere`), which those cases do not
+  expect. Chromium passes.
+- (round 3.) On a joiner, Enter on a name the share does not hold makes a
+  new empty note of that name in the share ("Create new file", a
+  contributor's): it can share a name with a note of the host's vault
+  that is not shared ("README.md"), with nothing saying they differ.
+- (round 3.) `demo/sharing.test.ts` "shares from the left, opens the link
+  in the peer, and both edit live" fails in Firefox about half the runs
+  (a `waitFor` at 2.2 s), 3 of 4 on 82de6a69 itself: not this round's.
+

@@ -191,6 +191,17 @@ export interface FileSystemStorage {
      *  a callout's fold, a code block's bar or code), or null: pressed
      *  again once the hold is over (`replayPress`). */
     heldPress: HeldPress | null
+    /** @internal Why `path` may not be opened here, or null (a joined
+     *  share's: a note it does not take, `share.ts`). `loadFile` rejects
+     *  with it, before anything is held or read. */
+    refuseOpen: ((path: string) => Promise<string | null>) | null
+    /** @internal Files being opened now (`loadFile` calls not yet done). */
+    loads: number
+    /** @internal The person went to a text field of the chrome while held
+     *  (pressed it, or moved the focus there): its keys are its own. */
+    fieldClaimed: boolean
+    /** @internal What held the focus when the hold began. */
+    holdFocus: Element | null
     /** The version the open note was loaded or last saved as, when loads
      *  and saves go through a version log. */
     version: string | null
@@ -258,10 +269,19 @@ export interface HeldPress {
  *  box or button, a widget, a code block), or null for a press in the
  *  note's text, whose caret the session keeps (live.ts, `keepCaret`). */
 function heldPressOf(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, event: MouseEvent): HeldPress | null {
-    const target = event.target as Element | null
-    if (!target || event.button !== 0 || !(target instanceof Element)) return null
-    const control = target.closest('[contenteditable="false"]')
+    const pressed = event.target as Element | null
+    if (!pressed || event.button !== 0 || !(pressed instanceof Element)) return null
+    const control = pressed.closest('[contenteditable="false"]')
     if (!control || control === view.dom || !view.dom.contains(control)) return null
+    // The control itself, not the glyph drawn in it: a press on a button's
+    // icon lands on an SVG `<path>`, found again by nothing reliable (its
+    // tag alone, among every icon of the note) and no `HTMLElement`, so
+    // the replay pressed nothing (a player's ×: final2-first-click-player-remove).
+    // (Not in text being edited, a code block's: its line is the target,
+    // and its scroller, focusable, is no control.)
+    const lifted = pressed.closest('[contenteditable="true"]') ? null : (pressed.closest('button, a, input, select, textarea, label, [role="button"], [role="link"], [tabindex]') as Element | null)
+    const target = lifted ?? pressed
+    if (!control.contains(target) && target !== control) return null
     const selector = target.tagName.toLowerCase() + [...target.classList].map((name) => `.${CSS.escape(name)}`).join('')
     const index = [...view.dom.querySelectorAll(selector)].indexOf(target)
     if (index < 0) return null
@@ -278,7 +298,7 @@ function heldPressOf(view: { dom: HTMLElement; state: { doc: { textContent: stri
 function replayPress(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, press: HeldPress): void {
     if (view.state.doc.textContent !== press.text) return
     const target = view.dom.querySelectorAll(press.selector)[press.index]
-    if (!(target instanceof HTMLElement)) return
+    if (!target) return
     const box = target.getBoundingClientRect()
     const init: MouseEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: box.left + press.dx, clientY: box.top + press.dy, view: target.ownerDocument.defaultView }
     press.replaying = true
@@ -393,6 +413,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             heldKeys: [],
             heldClick: null,
             heldPress: null,
+            refuseOpen: null,
+            loads: 0,
+            fieldClaimed: false,
+            holdFocus: null,
             version: null,
             documentVersion: 0,
             loadFile: (path, options) => ready.then(() => methods.loadFile(path, options)),
@@ -465,6 +489,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         event.preventDefault()
                         event.stopPropagation()
                     }
+                    const isChromeField = (target: Node | null) => !!target && chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
+                    // The person going to a text field of the chrome while
+                    // held: its keys are the field's (above).
+                    const onClaim = (event: Event) => {
+                        if (storage.switching <= 0 || !isChromeField(event.target as Node | null)) return
+                        if (event.type === 'focusin' && event.target === storage.holdFocus) return
+                        storage.fieldClaimed = true
+                    }
                     const onKey = (event: KeyboardEvent) => {
                         if (storage.switching <= 0 || event.ctrlKey || event.metaKey || event.altKey) return
                         // Keys meant for the note: in it, in a file shown as
@@ -484,7 +516,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // keys typed into the palette then are the palette's
                         // ("Stop editing live" became a heading in the note).
                         const liveReady = !!(editor.storage as unknown as { liveSession?: { session?: { ready?: boolean } | null } }).liveSession?.session?.ready
-                        const chromeField = !liveReady && chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
+                        // Nor once the person went to the field during the
+                        // hold (a press on it, the focus moved there): the
+                        // field takes its keys from then on (a joiner's
+                        // click into the title bar typed into the note's
+                        // heading: final2-first-click-title-bar). Kept only
+                        // where the field had the focus when the hold began
+                        // ("Create new file": the name's field, then the
+                        // new file's first words).
+                        const chromeField = !liveReady && !storage.fieldClaimed && isChromeField(target)
                         if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeField)) return
                         // Caret keys too, in the note (End after a click, as a
                         // person does), not in a field.
@@ -496,12 +536,16 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         event.stopPropagation()
                     }
                     document.addEventListener('keydown', onKey, true)
+                    document.addEventListener('mousedown', onClaim, true)
+                    document.addEventListener('focusin', onClaim, true)
                     document.addEventListener('mousedown', onDown, true)
                     document.addEventListener('mouseup', onUp, true)
                     document.addEventListener('click', onUp, true)
                     return {
                         destroy: () => {
                             document.removeEventListener('keydown', onKey, true)
+                            document.removeEventListener('mousedown', onClaim, true)
+                            document.removeEventListener('focusin', onClaim, true)
                             document.removeEventListener('mousedown', onDown, true)
                             document.removeEventListener('mouseup', onUp, true)
                             document.removeEventListener('click', onUp, true)
@@ -1267,7 +1311,11 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // that settles a tick later reordered the comments' "open as file"
         // with the note's reload, and the note took the comment's text.)
         storage.hold = (on) => {
-            if (on && storage.switching === 0) storage.heldClick = null
+            if (on && storage.switching === 0) {
+                storage.heldClick = null
+                storage.fieldClaimed = false
+                storage.holdFocus = document.activeElement
+            }
             storage.switching = Math.max(0, storage.switching + (on ? 1 : -1))
             if (on || storage.switching > 0) return
             // Let go: the keys kept are typed into what is open now, once
@@ -1350,9 +1398,25 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             }
         }
         storage.loadFile = (path: string, options: LoadOptions = {}) => {
+            const refuse = storage.refuseOpen
+            if (refuse) {
+                // Asked first (a read of the share's log), then the load as
+                // ever; refused, nothing is held, read or made.
+                return refuse(path).then((refused) => {
+                    if (refused) throw new Error(refused)
+                    return loadHeld(path, options)
+                })
+            }
+            return loadHeld(path, options)
+        }
+        const loadHeld = (path: string, options: LoadOptions) => {
             storage.hold(true)
+            storage.loads++
             const loading = loadFileNow(path, options)
-            const done = () => storage.hold(false)
+            const done = () => {
+                storage.loads--
+                storage.hold(false)
+            }
             loading.then(done, done)
             return loading
         }

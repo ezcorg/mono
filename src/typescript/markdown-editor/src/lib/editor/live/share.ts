@@ -452,6 +452,22 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                     // for leaving (a second join keeps the first's: the vault
                     // is still the one before any share).
                     joined ??= { fs: persistence.options.fs, versions: persistence.options.versions, path: persistence.options.filepath }
+                    // A note the share does not hold is not opened from its
+                    // store (a wikilink, the title bar's search, a link):
+                    // opened, it was an empty, editable note of that name,
+                    // with nothing saying it is not shared
+                    // (final2-first-click-wikilink-ungranted). Hidden files
+                    // (the settings) are the editor's own business.
+                    persistence.refuseOpen = async (target) => {
+                        const state = storage.state
+                        if (!state || persistenceOf(editor)?.options.fs !== state.share.store) return null
+                        const clean = normalizePath(target)
+                        // What the share took, or a note made in it ("Create
+                        // new file" on a contributor's share, through its log).
+                        if (inShare(state.share, clean) || isHidden(clean)) return null
+                        const head = await state.share.log.head(clean).catch(() => null)
+                        return head && !head.deleted ? null : `${clean} is not shared with you`
+                    }
                     persistence.options.fs = share.store
                     persistence.options.versions = share.log
                     await persistence.loadFile(path)

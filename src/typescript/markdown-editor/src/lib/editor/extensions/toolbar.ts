@@ -600,9 +600,36 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         cleanups.push(setupAutoHide(core.dom, editorRoot, editorView.dom as HTMLElement))
                     }
 
+                    // A field being typed in when the toolbar was drawn again
+                    // (live mode's start or end rebuilds every plugin view):
+                    // its text, its selection and the focus carried over, so
+                    // what a person typed in it is not lost (a joiner typing
+                    // in the title bar as its live session started:
+                    // final2-first-click-title-bar).
+                    const carried = carriedFields.get(editor)
+                    if (carried) {
+                        carriedFields.delete(editor)
+                        core.input.value = carried.value
+                        core.input.focus({ preventScroll: true })
+                        core.input.setSelectionRange(carried.start, carried.end)
+                        core.input.dispatchEvent(new Event('input', { bubbles: true }))
+                    }
+
                     return {
                         update() { /* ToolbarCore is event-driven */ },
                         destroy() {
+                            // Only what is being typed: a field naming the
+                            // open file is drawn again naming it anyway.
+                            // Only a field the person went to during an input
+                            // hold (`fieldClaimed`: pressed or focused then),
+                            // and not while a file is being opened (the name
+                            // typed was the open's). A field left focused by
+                            // what it did (a link pasted and joined, a
+                            // commenter's note taking no focus yet) is not
+                            // being typed in: carried, the link came back and
+                            // kept the keys from the note (acc2-b-1-comment).
+                            const persistence = persistenceOf(editor)
+                            if (document.activeElement === core.input && persistence?.fieldClaimed && persistence.switching > 0 && !persistence.loads && core.input.value !== (persistence.options.filepath ?? '')) carriedFields.set(editor, { value: core.input.value, start: core.input.selectionStart ?? core.input.value.length, end: core.input.selectionEnd ?? core.input.value.length })
                             unsubscribe()
                             unsubscribeKeys()
                             toolbarInputs.delete(editor)
@@ -617,6 +644,10 @@ export const Toolbar = Extension.create<ToolbarOptions>({
         ]
     },
 })
+
+/** A focused field's text and selection, between a toolbar taken down and
+ *  the one drawn in its place. */
+const carriedFields = new WeakMap<object, { value: string; start: number; end: number }>()
 
 /** Each editor's toolbar input, for the palette shortcuts. */
 const toolbarInputs = new WeakMap<object, HTMLInputElement>()

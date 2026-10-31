@@ -134,7 +134,9 @@ export function vaultCommands(editor: Editor, options: VaultArchiveOptions): Vau
             },
             async run() {
                 const fs = fsOf()
-                if (!(await vaultContents(fs)).files && !(await fs.readDir('')).length) return 'The vault is empty already'
+                // Nothing to clear: nothing done, the share joined here
+                // (a `?join` page's vault is empty) left open, and said so.
+                if (!(await vaultContents(fs)).files && !(await fs.readDir('')).length) return shareOf(editor)?.joinedFrom() ? 'The vault is empty already; the share stays open (Leave share closes it)' : 'The vault is empty already'
                 // A share open here ends with the vault it was made from (its
                 // keys and the note are in it): live mode stopped (the peers
                 // told `bye`, the presence gone), the share closed and

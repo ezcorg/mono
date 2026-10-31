@@ -697,7 +697,8 @@ On a peer that joined a share the commands act on the person's own
 vault, never on the share's copy the editor shows (`ShareStorage.joinedFrom`):
 *Export vault* packs the vault, *Import vault* writes into it, and
 *Clear vault* first leaves the share (as *Leave share* does) and then
-clears the vault.
+clears the vault; with nothing in the vault to clear (a `?join` page's)
+it does nothing and says so, the share left open.
 
 *Leave share* (Commands, offered on a peer that joined one): live mode
 stopped (the host told), the share closed and forgotten (a reload does
