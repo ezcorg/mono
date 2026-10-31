@@ -428,6 +428,77 @@ describe('End, then ↓, with a suggestion at the paragraph’s end', () => {
         await waitFor(() => (document.activeElement as HTMLElement | null)?.classList.contains('is-accept') === true, 2000)
     })
 
+    // The fast suite (acc3-reload-through-comment, Firefox, 1 run in 2): a
+    // click on the suggestion's words at an item's end, End, and the keys
+    // went nowhere: End had put the browser's caret inside the drawn words
+    // (not editable), where Firefox types nothing. Here End stops short of
+    // them and the case passes with or without the fix (`typeBesideWidget`,
+    // live.ts); the scenario is the evidence. Kept as the person's path.
+    it('keys typed after End there go into the note', async () => {
+        const { alice, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' Maybe.')
+        await until([alice, carol], () => bars(alice).length === 1)
+        // A click on the line's end: on the suggestion's drawn words.
+        const ins = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins')!
+        const range = document.createRange()
+        range.selectNodeContents(ins)
+        const r = [...range.getClientRects()].filter((rect) => rect.width > 4).at(-1)!
+        const box = alice.container.getBoundingClientRect()
+        await userEvent.click(alice.container, { position: { x: r.right - box.left - 2, y: r.top - box.top + r.height / 2 } })
+        await frames(2)
+        await userEvent.keyboard('{End}')
+        await frames(2)
+        await userEvent.keyboard(' Mine.')
+        await until([alice, carol], () => text(carol).includes('Mine.'))
+        expect(text(alice)).toMatch(/Second paragraph\. Mine\./)
+    })
+
+    // The critique: the browser's caret inside the drawn words (where Firefox's
+    // End can leave it) while the editor's caret is elsewhere on the line
+    // (the widget ignores the selection, so the editor never reads it):
+    // a word typed there lands whole at the line's end, bold when Ctrl+B
+    // came first.
+    for (const bold of [false, true]) it(`a word typed with the browser's caret in the drawn words lands whole there${bold ? ', bold after Ctrl+B' : ''}`, async () => {
+        const { alice, carol } = await threeLive()
+        carol.editor.commands.focus()
+        carol.editor.commands.setTextSelection(after(carol.editor, 'Second paragraph.'))
+        await frames()
+        await carolTypes(carol, ' Maybe.')
+        await until([alice, carol], () => bars(alice).length === 1)
+        // Alice's caret at the line's start, read by the editor.
+        alice.editor.commands.focus()
+        alice.editor.commands.setTextSelection(after(alice.editor, 'Second paragraph.') - 'Second paragraph.'.length)
+        await frames(2)
+        if (bold) await userEvent.keyboard('{Control>}b{/Control}')
+        // ProseMirror takes no selection change for a moment after marks
+        // are stored (its cursor wrapper, Chromium): a person's next move
+        // comes after it; waited for on the view's own state.
+        await waitFor(() => !(alice.editor.view as unknown as { domObserver: { suppressingSelectionUpdates: boolean } }).domObserver.suppressingSelectionUpdates, 2000)
+        // The browser's caret put inside the drawn words, as End leaves it.
+        const ins = alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins')!
+        const walker = document.createTreeWalker(ins, NodeFilter.SHOW_TEXT)
+        let node: Node | null = null
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').length >= 3) node = n
+        document.getSelection()!.collapse(node!, 2)
+        await frames(2)
+        await userEvent.keyboard('Mine')
+        await until([alice, carol], () => text(carol).includes('M'))
+        const md = text(alice)
+        // Whole, in one place (it once came out `ineSecond paragraph.M`):
+        // at the drawn words. With marks stored, Chromium never lets the
+        // browser's caret into them: ProseMirror's cursor wrapper puts it
+        // back at the editor's caret at once (seen: the selection change
+        // reaches the page with the caret already there), so the word lands
+        // whole there, bold. Firefox keeps it in the drawn words.
+        const atWords = bold ? /Second paragraph\.\*\*Mine\*\*/ : /Second paragraph\.Mine/
+        const atCaret = /\*\*Mine\*\*Second paragraph\./
+        if (!(atWords.test(md) || (bold && !navigator.userAgent.includes('Firefox') && atCaret.test(md)))) expect({ md: md.slice(-120), stateHead: alice.editor.state.selection.head }).toEqual({})
+        expect(md.match(/Mine/g)).toHaveLength(1)
+    })
+
     // The same pass, in Chromium: ↓ straight from the own last words (the
     // suggestion wrapping below them) stopped at the paragraph's end; and
     // a press on the drawn words put the caret into the next paragraph.

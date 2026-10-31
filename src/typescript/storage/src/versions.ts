@@ -410,13 +410,19 @@ export class VersionLog {
      * was deleted follows the delete. Throws a `RefusedError` when the log's
      * `admit` refuses the version, and for a hidden path (`.vault/…`, any
      * dot-folder), which the log never keeps.
+     *
+     * `base` may be a function of the head, asked inside the path's lock:
+     * a writer that writes on whichever head it accepts (a live note's
+     * render, on the last writer's render) names it there, so a head that
+     * moves between reading it and writing makes no conflict copy.
      */
-    async put(path: string, base: string | null, bytes: Uint8Array | string): Promise<PutResult> {
+    async put(path: string, base: string | null | ((head: FileVersion | null) => string | null), bytes: Uint8Array | string): Promise<PutResult> {
         const clean = loggable(path)
         const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
         await this.recovered
         return this.locks.run(clean, async () => {
             const head = await this.observe(clean)
+            if (typeof base === 'function') base = base(head)
             const content = hash(data)
             if (!(await this.isCurrent(clean, head, base))) {
                 const parents = base ? [base] : []

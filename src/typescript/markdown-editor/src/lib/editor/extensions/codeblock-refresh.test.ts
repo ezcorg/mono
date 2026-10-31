@@ -120,3 +120,39 @@ describe('The save key in a code block', () => {
         }
     })
 })
+
+describe('A change elsewhere in the vault, the note not changed', () => {
+    // A note whose Markdown is not byte for byte its file's (here, its
+    // emphasis written with underscores, which the editor writes back with
+    // asterisks), in a vault without a version log: every change anywhere
+    // in the vault wakes `refresh` (the host's `follow`), which compared the
+    // file with the note's Markdown, found them different and read the note
+    // in again, its caret back at the start: a click made just before was
+    // lost, and the keys after it went to the note's start (the focus
+    // stream's accept-focus-empty-fence-reload, 1 run in 4).
+    it('keeps the note and the caret a click put down', async () => {
+        const vault = await Vault.open(memoryVfs({ 'note.md': '# Plan\n\nSome __strong__ words.\n\nThe last line.\n' }))
+        const container = createTestContainer('refresh-elsewhere')
+        const editor = createEditor({ element: container, fs: { fs: vault.fs, filepath: 'note.md', autoSave: true, follow: (listener) => vault.subscribe(listener) }, toolbar: false }) as MarkdownEditor
+        made.push({ editor, container, vault })
+        await frames(3)
+        await waitFor(() => editor.getText().includes('The last line.'), 3000)
+        // The precondition: the note's Markdown is not its file's text.
+        expect(editor.storage.markdown.getMarkdown()).not.toBe((await vault.fs.readFile('note.md')).trimEnd())
+        // A click at the end of the last line, as a person does.
+        const last = [...container.querySelectorAll('.ezco-mde-body p')].find((p) => p.textContent === 'The last line.')!
+        await userEvent.click(last, { position: { x: last.getBoundingClientRect().width - 2, y: 8 } })
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        const caret = editor.state.selection.head
+        const doc = editor.state.doc
+        // Another file of the vault written: the host's `follow` wakes the
+        // note's refresh, which reads its file.
+        await vault.fs.writeFile('other.md', '# Other\n')
+        await waitFor(() => vault.paths().includes('other.md'), 2000)
+        await persistenceOf(editor)!.refresh()
+        expect(editor.state.doc).toBe(doc)
+        expect(editor.state.selection.head).toBe(caret)
+        await userEvent.keyboard(' Typed.')
+        expect(editor.getText()).toContain('The last line. Typed.')
+    })
+})

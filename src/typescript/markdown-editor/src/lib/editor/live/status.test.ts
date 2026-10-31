@@ -7,7 +7,7 @@ import { harnessFor, type Person } from '../../../test/live/people'
 import { settingsOf } from '../settings'
 import { testingOf } from '../testing'
 import { shareOf } from './share'
-import { authorOf, hueOf, liveOf, liveSigner } from './live'
+import { authorOf, hueOf, liveByDefault, liveChannel, liveOf, liveSigner } from './live'
 import { peersOf } from './status'
 import { initLive } from './sync-plugin'
 
@@ -18,7 +18,7 @@ import { initLive } from './sync-plugin'
  * and a dot that says when the note is not saved.
  */
 
-const { NOTE, person, shared, join, until, text } = harnessFor()
+const { NOTE, person, shared, join, until, text, beats } = harnessFor()
 
 const part = (p: Person) => p.container.querySelector('.ezco-mde-live-status') as HTMLElement | null
 const saveDot = (p: Person) => p.container.querySelector('.ezco-mde-save-dot') as HTMLElement | null
@@ -132,6 +132,61 @@ describe('The live status', () => {
         await userEvent.keyboard('{Escape}')
         await waitFor(() => !document.querySelector('.ezco-mde-live-pane'), 1000)
         expect(document.activeElement).toBe(part(alice))
+    })
+
+    it('takes Enter while the note goes live (the input held): its detail opens, nothing typed into the note', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        // Live mode's start held back (Automerge loading, the sidecar read)
+        // until the test lets it go: the note's input is held meanwhile, as
+        // in the second after "Share this note…".
+        let go!: () => void
+        const gate = new Promise<void>((resolve) => (go = resolve))
+        const live = liveOf(alice.editor)!
+        const start = live.start
+        live.start = () => gate.then(() => start())
+        const going = liveByDefault(alice.editor)
+        await waitFor(() => shown(part(alice)), 2000)
+        const before = text(alice)
+        part(alice)!.focus()
+        await userEvent.keyboard('{Enter}')
+        // The button had the key: its detail is open.
+        await waitFor(() => !!document.querySelector('.ezco-mde-live-pane'), 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !document.querySelector('.ezco-mde-live-pane'), 1000)
+        go()
+        expect(await going).toBeNull()
+        await waitFor(() => !!live.session?.ready && !testingOf(alice.editor)!.state().file.held, 4000)
+        await testingOf(alice.editor)!.whenIdle()
+        expect(text(alice)).toBe(before)
+    })
+
+    it('counts a connection never heard from only within the liveness window', async () => {
+        // A holder of the share connects on its live channel and never says
+        // a word (a page that hangs as it connects; a connection its other
+        // end dropped unheard). It once counted as here for ever: a hung
+        // peer was never dropped under the fast windows.
+        await initLive()
+        const timing = { live: { pause: 50, heartbeat: 100, liveFor: 400 } }
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', timing)
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        // Carol joins the share (her grant reaches Alice) but not live mode.
+        const carol = await person('carol', {}, 'notes/plan.md', timing)
+        await shareOf(carol.editor)!.open(link)
+        await waitFor(() => text(carol).includes('First paragraph.'), 5000)
+        const carolKey = shareOf(carol.editor)!.state!.share.device.id
+        await waitFor(() => shareOf(alice.editor)!.state!.share.auth.all().some((r) => r.kind === 'grant' && r.subject === carolKey), 5000)
+        // Her live connection, silent.
+        const silent = await carol.transport.connect(alice.transport.address, liveChannel(shareOf(alice.editor)!.state!.share.id))
+        expect(silent.remote).toBe(alice.device.id)
+        await waitFor(() => liveOf(alice.editor)!.people().some((p) => p.key === carolKey), 3000)
+        expect(liveOf(alice.editor)!.people().find((p) => p.key === carolKey)!.seen).toBeNull()
+        // Past the liveness window, counted in Alice's heartbeats.
+        await beats(alice, 7)
+        expect(liveOf(alice.editor)!.people().map((p) => p.key)).not.toContain(carolKey)
+        silent.close?.()
     })
 
     it('says a provenance problem in the danger colour, and in the detail', async () => {

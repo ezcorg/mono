@@ -730,6 +730,45 @@ describe('Live mode’s flush rule', () => {
         expect(result.worstLagMs).toBeLessThan(2600 / 4)
     }, 40_000)
 
+    it('keeps a URL one link when a change is made in its middle (a pause there), on both sides', async () => {
+        await initLive()
+        const note = ['---', 'id: plan-1', '---', '', '# Plan', '', 'First paragraph.', '', '- An item.', '', 'Second paragraph.'].join('\n')
+        const { alice, link } = await shared('edit', note)
+        const bob = await join('bob', link)
+        await liveOf(alice.editor)!.start()
+        await liveOf(bob.editor)!.start()
+        await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
+        // Bob leaves the list for a line of his own (Enter twice, as a person
+        // does) and types a URL there with real keys, pausing in its middle:
+        // the part typed so far is a change, the paragraph made from the
+        // item with its text, which reaches Alice as a change over more than
+        // one block (Tiptap's autolink links the last word of such a change,
+        // whether it ended or not).
+        bob.editor.commands.setTextSelection(after(bob.editor, 'An item.'))
+        bob.editor.commands.focus()
+        await frames()
+        await userEvent.keyboard('{Enter}{Enter}https://exa')
+        await until([alice, bob], () => text(alice).includes('https://exa'))
+        expect(liveOf(bob.editor)!.session!.pendingOps()).toBe(0)
+        await userEvent.keyboard('mple.org/plan{Enter}')
+        await until([alice, bob], () => text(alice).includes('https://example.org/plan'))
+        await quiet([alice, bob])
+        for (const p of [alice, bob]) {
+            // One link, the whole URL its text and its target.
+            const links: { text: string; href: string }[] = []
+            p.editor.state.doc.descendants((node) => {
+                const mark = node.marks.find((m) => m.type.name === 'link')
+                if (node.isText && mark) {
+                    const last = links[links.length - 1]
+                    if (last && last.href === mark.attrs.href) last.text += node.text
+                    else links.push({ text: node.text!, href: mark.attrs.href })
+                }
+            })
+            expect(links, p.name).toEqual([{ text: 'https://example.org/plan', href: 'https://example.org/plan' }])
+            expect(getMarkdownContent(p.editor), p.name).toMatch(/^<?https:\/\/example\.org\/plan>?$/m)
+        }
+    })
+
     it('flushes a run with no word boundary within maxWait', async () => {
         const result = await typeWithoutPause('x'.repeat(60), 25, FAST)
         console.log('flush rule, no spaces at 25 ms a key:', JSON.stringify(result))

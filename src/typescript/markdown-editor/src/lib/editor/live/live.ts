@@ -116,6 +116,11 @@ export interface LiveStorage {
     stop(): Promise<void>
     /** Whether this replica writes the file. */
     owner(): boolean
+    /** Whether a version of the note's file is a live render (the CRDT's,
+     *  written by this replica or a live writer of the note): one a live
+     *  save may go on top of. Any other holds words the CRDT has not (an
+     *  editor not live, a tool), kept as a copy first (filesystem.ts). */
+    isRender(head: { id: string; author?: string | null }): boolean
     /** The writer's name: a grant's `name`, else the start of the key. */
     nameOf(author: string): string
     /** The host allows carets (`live.presence` decides beyond it). */
@@ -166,18 +171,26 @@ export async function liveByDefault(editor: Editor): Promise<Error | null> {
         requestAnimationFrame(() => persistence?.hold(false))
     }
     // Let go once the session is ready (its document read in and drawn),
-    // whatever else its start still waits for (peers being reached), or
-    // after 6 s at most: the hold never outlives a slow start.
+    // whatever else its start still waits for (peers being reached); once
+    // the start is over without a session (nothing to go live on); or after
+    // 6 s at most: the hold never outlives a slow start. Not after half a
+    // second without a session, as it was: a start slower than that (Automerge
+    // loaded, the sidecar read, under load) let the keys go, the session then
+    // made the note read-only under them (the focus taken off it, keys lost)
+    // and read the joined document in over what had been typed meanwhile,
+    // and the caret went to the note's end (acc3-first-keys-*).
     const deadline = Date.now() + 6000
+    let started = false
     const watch = setInterval(() => {
         const live = liveOf(editor)
-        if (live?.session?.ready || Date.now() > deadline || (live && !live.live && !live.suspended() && Date.now() > deadline - 5500)) {
+        if (live?.session?.ready || Date.now() > deadline || (started && !live?.session)) {
             clearInterval(watch)
             release()
         }
     }, 30)
     try {
         await liveOf(editor)?.start()
+        started = true
         return null
     } catch (error) {
         clearInterval(watch)
@@ -188,6 +201,34 @@ export async function liveByDefault(editor: Editor): Promise<Error | null> {
         console.warn('Edit live:', error)
         return error instanceof Error ? error : new Error(String(error))
     }
+}
+
+/** The not-editable inline box of the note (a widget) the browser's caret
+ *  stands in, or just after (unless `insideOnly`), where Firefox types
+ *  nothing; or null. */
+function besideWidget(root: HTMLElement, insideOnly = false): Element | null {
+    const selection = root.ownerDocument.getSelection()
+    const node = selection?.focusNode
+    if (!selection || !node || !selection.isCollapsed || !root.contains(node)) return null
+    // A widget's box (`ProseMirror-widget`: a suggestion's drawn words, a
+    // peer's caret), not an inline node of the note's own drawn not
+    // editable (a footnote's mark, a formula, a wikilink), beside which the
+    // browser types and the note's input rules read what it typed.
+    const widgetOf = (el: Element | null | undefined) => {
+        const box = el?.closest('.ProseMirror-widget')
+        return box && box !== root && root.contains(box) && box.closest('[contenteditable="false"]') ? box : null
+    }
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
+    const inside = widgetOf(element)
+    if (inside) {
+        // The outermost such box inside the note: the widget itself.
+        let widget: Element = inside
+        for (let up = widgetOf(widget.parentElement); up; up = widgetOf(up.parentElement)) widget = up
+        return widget
+    }
+    if (insideOnly) return null
+    const before = node.nodeType === Node.ELEMENT_NODE ? node.childNodes[selection.focusOffset - 1] : selection.focusOffset === 0 ? node.previousSibling : null
+    return before?.nodeType === Node.ELEMENT_NODE && (before as Element).matches('.ProseMirror-widget') && (before as Element).closest('[contenteditable="false"]') ? (before as Element) : null
 }
 
 const hexOf = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -437,6 +478,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             start: async () => {},
             stop: async () => {},
             owner: () => true,
+            isRender: () => false,
             nameOf: (author: string) => shortKey(author),
             presenceAllowed: () => true,
             carets: () => [],
@@ -466,6 +508,82 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             suggestionsPlugin(editor, storage),
             fenceFilesPlugin(editor, storage),
             carets.plugin,
+            // A key typed with the browser's caret beside one of live mode's
+            // widgets (a suggestion's words, a peer's caret: not-editable
+            // inline boxes) at a line's end, as a click there and End leave
+            // it: Firefox inserts nothing there, and the keys went nowhere
+            // (the host typing at the end of an item holding a commenter's
+            // suggestion, acc3-reload-through-comment). Typed at the
+            // editor's caret instead; elsewhere the browser types as ever.
+            new Plugin({
+                key: new PluginKey('typeBesideWidget'),
+                // The browser's caret put inside such a box (Firefox's End;
+                // a script): both carets taken to where the box stands, as a
+                // press on it does (`caretOnPress`). The editor ignores the
+                // selection inside its widgets, so it kept its caret where
+                // it was (the line's start), and in Chromium put the
+                // browser's back there before the next key.
+                view: (view) => {
+                    const onSelection = () => {
+                        if (!view.hasFocus()) return
+                        const widget = besideWidget(view.dom, true)
+                        if (!widget) return
+                        let pos: number
+                        try {
+                            pos = view.posAtDOM(widget, 0)
+                        } catch {
+                            return
+                        }
+                        // The marks chosen for the next key (Ctrl+B) kept:
+                        // a caret moved by the editor drops them.
+                        if (!view.state.selection.empty || view.state.selection.head !== pos) {
+                            // ProseMirror puts the browser's caret there (with
+                            // its cursor wrapper when marks are stored).
+                            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)).setStoredMarks(view.state.storedMarks))
+                            return
+                        }
+                        // The editor's caret there already: it writes no
+                        // selection, so the browser's is put there by hand.
+                        const at = view.domAtPos(pos, -1)
+                        view.dom.ownerDocument.getSelection()?.collapse(at.node, at.offset)
+                    }
+                    view.dom.ownerDocument.addEventListener('selectionchange', onSelection)
+                    return { destroy: () => view.dom.ownerDocument.removeEventListener('selectionchange', onSelection) }
+                },
+                props: {
+                    handleKeyDown: (view, event) => {
+                        if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || !view.editable) return false
+                        const widget = besideWidget(view.dom)
+                        if (!widget) return false
+                        // Where the widget stands, not the editor's selection:
+                        // the suggestion's and caret's widgets ignore the
+                        // selection (`ignoreSelection`), so a caret moved
+                        // into one may have left the editor's behind. (The
+                        // stored marks, Ctrl+B before the key, still apply:
+                        // `insertText` takes them at an explicit range too.)
+                        let { from, to } = view.state.selection
+                        if (from === to) {
+                            try {
+                                from = to = view.posAtDOM(widget, 0)
+                            } catch {
+                                // (a widget no longer drawn: the selection stands)
+                            }
+                        }
+                        // As ProseMirror types a key: the input rules first.
+                        // The editor's caret moved after the key: left where
+                        // it was (the widget ignores the selection, so it may
+                        // be elsewhere on the line), ProseMirror put the
+                        // browser's caret back there and the rest of the word
+                        // was typed in another place (`ineSecond paragraph.M`).
+                        const typed = () => {
+                            const tr = view.state.tr.insertText(event.key, from, to)
+                            return tr.setSelection(TextSelection.create(tr.doc, from + event.key.length))
+                        }
+                        if (!view.someProp('handleTextInput', (f) => f(view, from, to, event.key, typed))) view.dispatch(typed().scrollIntoView())
+                        return true
+                    },
+                },
+            }),
             // The caret kept across a session's reading-in of the whole note
             // (a joiner's first sight of the live document, the same text):
             // a click made just before stays where it was, not at the end.
@@ -566,22 +684,41 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             view.setProps({ nodeViews })
         }
 
+        /** The renders of the note this replica wrote (or found as its
+         *  last on starting: the sidecar's, the file it went live on). With
+         *  them, a version by a live writer of the note is a render: a key
+         *  heard on a live connection that still counts (within the liveness
+         *  window, as `people()` counts it, or away on another file, still
+         *  live). A writer out of live mode, its `bye` heard or not (a page
+         *  gone, a `bye` lost), drops out with the window, and what it
+         *  writes after is no render. */
+        const renders = new Set<string>()
+        storage.isRender = (head) => {
+            if (renders.has(head.id)) return true
+            const s = share()
+            const session = storage.session
+            if (!head.author || !s || !session || !covers(s.auth.roleOf(head.author), 'contribute')) return false
+            return connections.some((c) => c.remote === head.author && session.heardAt(c) !== null && (session.isLive(c) || awayKeys.has(c.remote)))
+        }
+
         /** The keys of peers that said they left the note for another file
          *  (`away`), until they say they are back (`here`, or a caret). */
         const awayKeys = new Set<string>()
         storage.people = () => {
             const session = storage.session
             if (!session) return []
-            // Only those heard from within the liveness window (or just
-            // connected, not yet heard): a port whose other end left
-            // without a close (Chromium's `MessagePort`) stops counting.
-            const live = new Set(session.livePeers())
+            // Only those heard from within the liveness window, or
+            // connected within it and not heard yet: a port whose other
+            // end left without a close (Chromium's `MessagePort`), or that
+            // was never heard from at all (a connection its other end
+            // dropped, a page hung), stops counting. A connection with no
+            // word from it once counted for ever.
             // One entry per person: a peer can hold two connections a
             // while (both sides opened one; one is kept), and was counted
             // twice ("2 peers", fast-suite's timing scenario).
             const byKey = new Map<string, { key: string; seen: number | null; away: boolean }>()
             for (const connection of connections) {
-                if (!(live.has(connection) || session.heardAt(connection) === null || awayKeys.has(connection.remote))) continue
+                if (!(session.isLive(connection) || awayKeys.has(connection.remote))) continue
                 const seen = session.heardAt(connection)
                 const known = byKey.get(connection.remote)
                 if (!known || (seen ?? 0) > (known.seen ?? 0)) byKey.set(connection.remote, { key: connection.remote, seen, away: awayKeys.has(connection.remote) })
@@ -743,9 +880,28 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 if (connections.some((c) => c.remote === remote)) return
                 try {
                     const connection = await t.connect(remote, channel)
-                    if (storage.session !== session || connections.some((c) => c.remote === remote)) {
+                    if (storage.session !== session) {
                         connection.close?.()
                         return
+                    }
+                    // The other side's connection taken meanwhile (both
+                    // opened one at once): the one the lower key opened
+                    // stands, on both sides, as in `take`. Closing this
+                    // one whatever its key left each side holding the
+                    // connection the other had closed: a port that heard
+                    // nothing (the relay does not always say a close), no
+                    // `away` received, the host counted for ever
+                    // (timing-fast-away-stays-counted).
+                    const twin = connections.find((c) => c.remote === remote)
+                    if (twin) {
+                        if (!taken.has(twin) || t.identity > remote) {
+                            connection.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
+                            connection.close?.()
+                            return
+                        }
+                        twin.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
+                        twin.close?.()
+                        dropConnection(twin)
                     }
                     connections.push(connection)
                     session.connect(connection)
@@ -927,6 +1083,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const store = s?.store ?? persistence?.options.fs ?? null
             const saved = store ? await readSidecar(store, docId) : []
             const sidecar = store ? await readSidecarState(store, docId) : null
+            if (sidecar?.version) renders.add(sidecar.version)
             // Started meanwhile (the reads above wait), or the editor moved
             // on to another file: not on this one.
             if (storage.session || noteIdOf() !== docId) return
@@ -938,6 +1095,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // as a change of this replica's (§3.2's import).
             const fileDoc = editor.state.doc
             const fileVersion = persistence?.version ?? null
+            // The file as it went live, and this replica's last render
+            // before (a reload): the CRDT holds both.
+            if (fileVersion) renders.add(fileVersion)
             const path = persistence?.options.filepath
             // Who wrote the file's version: a peer's save of the live note
             // (replicated by the share's sync) is already in the CRDT, or on
@@ -1092,7 +1252,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // write for a plain edit and imported it over the peers' newer
             // words.
             const offSaves = persistence?.subscribe((event) => {
-                if (event.type !== 'save' || storage.session !== session || event.path !== path || !store) return
+                if (event.type !== 'save' || storage.session !== session || event.path !== path) return
+                if (persistence.version) renders.add(persistence.version)
+                if (!store) return
                 void writeSidecarState(store, docId!, { version: persistence.version ?? null })
             })
             const offSettings = unsubscribeSettings

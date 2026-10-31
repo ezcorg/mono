@@ -63,6 +63,26 @@ async function reload(page, needle) {
     await settledNote(page)
 }
 
+/** Until the note's scroller has not moved for three frames (a smooth
+ *  scroll moves it every frame while it runs). */
+const scrollAtRest = (page) =>
+    page.evaluate(
+        () =>
+            new Promise((resolve) => {
+                const scroller = document.querySelector('.mac-body')
+                let last = scroller.scrollTop
+                let same = 0
+                const tick = () => {
+                    const now = scroller.scrollTop
+                    same = now === last ? same + 1 : 0
+                    last = now
+                    if (same >= 3) resolve()
+                    else requestAnimationFrame(tick)
+                }
+                requestAnimationFrame(tick)
+            }),
+    )
+
 /** Where the text of the paragraph starting with `start` ends on screen, scrolled into the note's view by the wheel. */
 async function clickEnd(page, start) {
     const at = () =>
@@ -79,20 +99,18 @@ async function clickEnd(page, start) {
             const box = document.querySelector('.mac-body').getBoundingClientRect()
             return { x: rr.right - 1, y: rr.top + rr.height / 2, vis: rr.top > box.top + 10 && rr.bottom < Math.min(innerHeight, box.bottom) - 10 }
         }, start)
+    // The note at rest first: a click on a comment's card scrolls the note
+    // to the comment's text (smoothly, 19 000 px in test.md), and a point
+    // measured while that ran was clicked off the screen once the scroll
+    // had moved on (accept-focus-comment-card-then-click: "the keys land
+    // where clicked (elsewhere)"). The old wait gave the scroll 20 frames.
+    await scrollAtRest(page)
     let pt = await at()
     for (let i = 0; i < 80 && !pt.vis; i++) {
         await page.mouse.move(700, 450)
         await page.mouse.wheel(0, pt.y < 0 ? Math.max(-1500, pt.y - 300) : Math.min(1500, pt.y - 300))
-        await frames(page)
+        await scrollAtRest(page)
         pt = await at()
-    }
-    // The scroll at rest: the point the same across two frames.
-    for (let i = 0; i < 20; i++) {
-        await frames(page)
-        const now = await at()
-        const still = Math.abs(now.y - pt.y) < 0.5
-        pt = now
-        if (still) break
     }
     // Pressed until the press is seen, then released (`clickAt`): a press
     // released in the same instant is lost in Chromium now and then (no
@@ -254,7 +272,6 @@ export const scenarios = [
         // into the note right after a comment card was clicked is lost:
         // the card's redraw on the press moves the note under it. An
         // instant press (the pass's harness) got through. SESSION.md.
-        open: 'editor: a held press into the note after a comment card click is lost (the card redraws on the press)',
         tags: ['focus', 'accept', 'comments'],
         async run(t) {
             const page = await openTestNote(t)

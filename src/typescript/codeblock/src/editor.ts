@@ -335,7 +335,13 @@ export type FileEvent =
     | { type: 'load' | 'save' | 'close'; path: string }
     /** A save was refused (the file changed since it was loaded): the edits
      *  are at `copy`, and the view now shows the file as it is. */
-    | { type: 'conflict'; path: string; copy: string }
+    | {
+          type: 'conflict'; path: string; copy: string;
+          /** Whose text is at `copy`: these edits (the default), or the
+           *  file's own as another writer left it, kept before a live
+           *  note's render went on top of it (`theirs`). */
+          kept?: 'mine' | 'theirs';
+      }
     | { type: 'error'; path: string; error: unknown };
 
 const fileListeners = new WeakMap<EditorView, Set<(event: FileEvent) => void>>();

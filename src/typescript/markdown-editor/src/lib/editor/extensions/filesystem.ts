@@ -11,7 +11,7 @@ import {
     type FileEvent,
     type FileVersions,
 } from '@joinezco/codeblock'
-import { dirname, normalizePath, type VfsInterface } from '@joinezco/storage'
+import { conflictCopyName, dirname, normalizePath, type VfsInterface } from '@joinezco/storage'
 import { ChangeSet, Compartment, EditorState, Text, Transaction, type Extension as CMExtension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { isDarkMode } from './codeblock'
@@ -383,7 +383,14 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // composer), which takes its own keys.
                         const target = event.target as Node | null
                         const afterClick = target === document.body && storage.heldClick !== null
-                        if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeOutside(editor).some((part) => part.contains(target)))) return
+                        // In the chrome outside the note, only its text field
+                        // (the toolbar's): a button there (the live status,
+                        // the save dot) takes its own keys. Kept, Enter on
+                        // the live status in the second after sharing (live
+                        // mode's hold) opened nothing and was typed into the
+                        // note as a new line once the hold ended.
+                        const chromeField = chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
+                        if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeField)) return
                         // Caret keys too, in the note (End after a click, as a
                         // person does), not in a field.
                         const caretKey = ['End', 'Home', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !(target as Element).closest?.('input, .cm-editor')
@@ -516,7 +523,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         let writing: Promise<void> = Promise.resolve()
         // Live mode's say over writes (live/live.ts), taken now: a save that
         // lands as the editor is destroyed finds the editor's storage gone.
-        const liveMode = (editor.storage as unknown as Record<string, { canSave?: () => boolean; unsavable?: () => string | null } | undefined>).liveSession
+        const liveMode = (editor.storage as unknown as Record<string, { live?: boolean; canSave?: () => boolean; unsavable?: () => string | null; isRender?: (head: { id: string; author?: string | null }) => boolean } | undefined>).liveSession
         // ==============================================================
         // Line endings, and the newline a file ends with
         // ==============================================================
@@ -563,11 +570,51 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     }
                     const versions = logFor(path)
                     if (versions) {
-                        const result = await versions.put(path, storage.version, content)
+                        // A live note's file is written by one replica at a
+                        // time, each write the CRDT's render, and the writer
+                        // moves (the sharer leaves the note a while: a peer
+                        // that may edit writes it then). The version a writer
+                        // loaded is then behind the one the last writer put
+                        // (it came by the share's sync and was not taken in:
+                        // the note's text is the CRDT's). That is no
+                        // conflict: the CRDT holds the last writer's words
+                        // too, so its render goes on the head. Put on the
+                        // version loaded, the write was refused (a conflict
+                        // copy in the share), the file as the last writer had
+                        // it replaced the note, and the live session sent
+                        // that as an edit, deleting every word typed since on
+                        // every side (acc2-a-5b-edit).
+                        //
+                        // Only a render, though: a head written outside live
+                        // mode (an editor not live, a tool) holds words the
+                        // CRDT has not. Its bytes are kept as a conflict copy
+                        // first, said by the notice (`kept: 'theirs'`), then
+                        // the render goes on top: nothing lost, as a refused
+                        // save keeps its own words.
+                        let result
+                        if (liveMode?.live) {
+                            const isRender = (head: { id: string; author?: string | null }) => head.id === storage.version || !!liveMode.isRender?.(head)
+                            const head = await versions.head(path).catch(() => null)
+                            if (head && !isRender(head)) {
+                                // Named by the version alone, so two replicas
+                                // keeping the same head make the same copy.
+                                const copy = conflictCopyName(path, { id: head.id })
+                                if (!(await versions.head(copy).catch(() => null))) await versions.put(copy, null, await versions.read(head))
+                                emit({ type: 'conflict', path, copy, kept: 'theirs' })
+                            }
+                            // Named inside the log's lock: a head moved since
+                            // (another writer for a moment, as the liveness
+                            // window moves the writing) is taken when it is a
+                            // render, with no conflict copy made for it.
+                            result = await versions.put(path, (now) => (now && (now.id === head?.id || isRender(now)) ? now.id : (head?.id ?? null)), content)
+                        } else {
+                            result = await versions.put(path, storage.version, content)
+                        }
                         if (result.ok === false) return conflicted(fs, path, unended, result.conflict.path)
                         storage.version = result.version.id
                     } else {
                         await fs.writeFile(path, content)
+                        onDisk.set(normalizePath(path), content.replace(/\r\n?/g, '\n'))
                     }
                     emit({ type: 'save', path })
                 } catch (error) {
@@ -589,7 +636,9 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             let latest = open ? getMarkdown(editor) : saved
             if (latest !== saved) await fs.writeFile(copy, latest).catch((e) => console.error(e))
             emit({ type: 'conflict', path, copy })
-            if (!open) return
+            // A live note's text is the CRDT's: the file is never taken in
+            // over it (that would be sent to every peer as an edit).
+            if (!open || liveMode?.live) return
             const head = await readNote(fs, path).catch(() => null)
             if (!head || storage.options.filepath !== path || storage.codeView) return
             // Typing went on while the file was read: the copy gets those
@@ -605,6 +654,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             storage.dirty = false
             takeExternal(path, head)
         }
+
+        /** A note's text as last read or written here (LF), by path: with
+         *  no version log, what tells `refresh` whether the file changed. */
+        const onDisk = new Map<string, string>()
 
         /** The note's text and the version it is, read together when there is
          *  a version log. */
@@ -623,6 +676,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             // words.
             const content = read.content.replace(/\r\n?/g, '\n')
             endings.set(normalizePath(path), { crlf: read.content.includes('\r\n'), tail: /\n*$/.exec(content)![0] })
+            onDisk.set(normalizePath(path), content)
             return { ...read, content }
         }
 
@@ -1066,10 +1120,18 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 // file one replica writes back is not taken back in as an edit.
                 if ((editor.storage as unknown as Record<string, { live?: boolean } | undefined>).liveSession?.live) return
                 const ticket = latestLoad
+                // Without a version log, the text the file had when last read
+                // or written here says whether it changed. The note itself
+                // is no measure: a note whose Markdown is not byte for byte
+                // its file's (a fence reading its file, a list marker written
+                // anew) was read in again on every change anywhere in the
+                // vault (each wakes `refresh`), its caret put back at the
+                // start, a click made meanwhile lost (accept-focus-*).
+                const known = onDisk.get(normalizePath(filepath))
                 const note = await readNote(fs, filepath).catch(() => null)
                 // Moved on, or edited, meanwhile: the newer state stands.
                 if (!note || ticket !== latestLoad || storage.dirty || storage.options.filepath !== filepath) return
-                if (note.version !== null && note.version === storage.version) return
+                if (note.version !== null ? note.version === storage.version : note.content === known) return
                 takeExternal(filepath, note)
             }))
 

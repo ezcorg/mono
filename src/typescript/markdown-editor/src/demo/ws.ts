@@ -145,6 +145,15 @@ export async function wsTransport(device: { id: string }, url: string): Promise<
             over = true
             lines.delete(id)
             held.length = 0
+            // Closed before anyone took it (its channel's reader not
+            // started yet: a joiner's live mode starts after the note
+            // opens): out of the queue, so nobody takes a dead line. Taken
+            // later, its close had been heard by no one, and live mode held
+            // it as the peer's connection for ever: nothing heard on it, the
+            // other side's `away` never received (timing-fast-away-stays-
+            // counted), and no new connection opened while it stood.
+            const box = inboxes.get(channel)
+            if (box) box.queue = box.queue.filter((queued) => queued !== connection)
             dispatch('close')
         }
         const connection: Connection = {

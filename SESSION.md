@@ -768,46 +768,10 @@ Incidental findings, deferred (see AGENTS.md).
   line; not seen again. Most likely the pass's own keystrokes landing in
   a note opened late (the search's Enter racing the note's load), not the
   import (the archives compared equal).
-- (fast-suite.) Live mode: a URL typed live is split by a flush mid-URL
-  (a pause there, or `maxWait` running out while a long URL is typed): the
-  autolink stays fixed to the part typed before the flush
-  (`<https://exa>mple.org/…`) on both sides, so no card or player is drawn.
-  `accept-c-live-url-paused` (real timing, a pause mid-URL; `open`). A
-  shortened `maxWait` (an early fast timing, 500 ms) made every typed URL
-  split; the fast timing no longer shortens the pause or `maxWait`.
-- (fast-suite.) Live mode: the host away from the note past the liveness
-  window, a peer with edit rights types; back on the note, the host does
-  not get the peer's words and draws no caret of it (`acc2-a-5b-edit`;
-  the comment variant passes; real timing with 40 s of heartbeats fails
-  the same way). Looks like the file writer's handover to the peer.
-- (fast-suite.) Chromium: keys typed at once after a joined note opens
-  land at the note's end now and then (`acc3-first-keys-*`, 1-2 of 3
-  runs): the known "first click after the join" (above).
 - (fast-suite.) Storage: no barrier for "no file sync under way":
   `replication.idle()` never resolves while live (the heartbeat keeps an
   exchange due). A count of running exchanges would let a test assert a
   file did *not* reach a peer (TODO in `src/test/live/people.ts` `quiet`).
-- (fast-suite.) `acc3-caret-commenter-*` takes 24-37 s: each caret check
-  waits 2-3 s for one commenter's caret to be drawn inside another
-  commenter's suggestion (the editor's delay, not the wait).
-- (fast-suite.) While a note goes live (the input held, `switching`, about
-  a second after "Share this note…"), a key pressed on the chrome outside
-  the note (Enter on the live status, the save dot) is taken by the
-  switch guard and kept for the note: the button never sees it, and the
-  key is typed into the note when the hold ends. The guard could let the
-  chrome's own controls (buttons) have their keys.
-- (fast-suite.) Comments: right after a click on a comment card in the
-  panel, a press into the note held as a hand holds it (down, the press
-  seen, up) does not take the focus or place the caret, in Chromium and
-  now and then in Firefox; an instant press did. Likely the card's redraw
-  on the press (comment-margin) moving the note under the pointer
-  (`accept-focus-comment-card-then-click`, `open`).
-- (fast-suite.) Live mode: the host reloads the instant a peer's last key
-  is typed (`acc3-reload-again-*` round 4, now that the scenario's F5 is
-  at once): the peer's words are lost, gone from the peer's own note too,
-  in both engines. Typing through a reload (`acc3-reload-through-*`) loses
-  the words now and then, ending in "changed elsewhere". Both `open` until
-  live-fixes.
 - (fast-suite.) Under load (4 scenario workers per engine on this 12-core
   VM) the typing peer's own note loses what it typed live (callout-fold,
   embed-in-list, task-d2, "the peer sees what it typed"), and menus open
@@ -816,3 +780,81 @@ Incidental findings, deferred (see AGENTS.md).
   whole machine loaded: `--workers 4` reproduced it in each of two whole
   runs (tmp/scn-w4/report.json in the fast-suite worktree). The runner's
   default is 2 workers per engine meanwhile.
+- (live-fixes.) `acc3-caret-commenter-p2-item2` failed once in 44 runs
+  (Firefox, two workers per engine): the two commenters never connected
+  to each other (each "synced with 1 peer", the host only) and drew no
+  caret of each other for over 10 s; the host drew both. Not reproduced
+  in 36 runs after. The holder connect (`take` refusing a key whose grant
+  has not synced, then `syncAll` and `connectPeers`) is where to look.
+  The scenario's 24-29 s under load is its typing and the machine: alone
+  it takes 16 s and each caret wait 1-670 ms (the 2-3 s waits the
+  fast-suite measured are gone).
+- (live-fixes.) `accept-c-live-callout-fold` and `accept-c-live-table`
+  failed once each in Chromium in a whole components run (the peer's
+  first keys after joining went elsewhere; the slash menu never opened),
+  passing alone. Before the first-keys fix; not seen since.
+- (live-fixes.) A live note's save goes on the version log's head only
+  when the head is a live render (written by this replica, or by a key
+  heard on a live connection that still counts: within the liveness
+  window, or away on another file); any other head (an editor not live,
+  a tool, a writer out of live mode, its `bye` heard or not) is kept first
+  as `<name> (conflict <id>).md` and the notice says "written outside live
+  mode… kept as". A writer whose page closed while live leaves its last
+  render to be kept as such a copy at the next writer's save once it is
+  out of the window: a copy of words the note holds anyway (noise, nothing
+  lost).
+- (live-fixes.) Live mode's widgets (a suggestion's drawn words, a peer's
+  caret) are not-editable inline boxes, and Firefox's End can put the
+  browser's caret inside one at a line's end; `typeBesideWidget` types
+  printable keys at the editor's caret then, but Backspace, Delete and an
+  IME's composition there are still the browser's.
+- (live-fixes.) `fence-outside-share` (Firefox) fails 1-2 runs in 3-4
+  alone, before this stream's changes too: the host types at the
+  paragraph's end while the peer's last words are still arriving there,
+  and the sentences come out interleaved on both sides (`Peer wrote  Host
+  this zphh0.wrote this 3mqrj.`). Either the scenario's own race (two
+  people at one spot at once; it could wait for the peer's words before
+  the host types) or the host's caret mapped into the remote insertion.
+- (live-fixes, critique 2.) The other transports' accept queues (the
+  memory network's, iroh's) may hand out a connection closed before it is
+  taken, as the demo's `ws.ts` did; live mode cannot tell a dead
+  connection (the `Connection` contract has no `closed`). Only `ws.ts`
+  was fixed.
+- (live-fixes, critique 2.) Under fast timing, with a dead connection
+  standing, the two sides opened and closed a new live connection every
+  heartbeat (each closing the other's in `take`); not looked into once
+  the dead line was gone.
+- (live-fixes, critique 3.) In Chromium, with marks stored (Ctrl+B),
+  ProseMirror's cursor wrapper puts the browser's caret back at the
+  editor's at once when something moves it into a live widget (a script;
+  Chromium's End does not): the next word lands whole at the editor's
+  caret, not at the drawn words. Firefox's End lands in them, and
+  `typeBesideWidget` takes both carets there.
+- (live-fixes, critique 3.) `acc3-second-peer-comment` once (1 of ~19
+  Chromium runs, the critic's) put peer 1's suggestion as a block above
+  the title instead of at the end of item 3; 6/6 alone and 12/12 traced.
+  Cause not found; a key typed at a stale selection beside a widget
+  would give it (the `posAtDOM` change above removes that path).
+- (live-fixes, critique 3.) `accept-focus-empty-fence-reload` failed 1 of
+  6 alone in Chromium for the critic (backticks typed into the title,
+  "javascript" in the field) and `fence-outside-share` 5 of 6, Chromium
+  too: left to the fast-suite stream (nothing in this stream's diff
+  explains them).
+- (live-fixes, critique 3.) Link previews are fetched for half-typed URLs
+  while a peer types one live (`https://o`, `https://og`, `https://ogp.`
+  in the dev server's log): the own-line rule takes an unlinked URL, so
+  each change arriving mid-URL is a new own-line URL and a new fetch.
+- (live-fixes, critique 3.) `live/components.test.ts` in Firefox, alone,
+  fails 0-3 cases a run under load (load 3-22): "a fence named by a file",
+  "a second fence as a tab", "a table (the slash menu's)" ("no second
+  suggestion shown"), "Attacks on the sharer's vault…". Seen with the
+  previous round's code too; not traced.
+- (live-fixes, rebased on b150b0a8.) Two fast-suite entries went with
+  their `open` markers: the press into the note after a comment card's
+  click (`accept-focus-comment-card-then-click`) and the words lost when
+  the host reloads at once or while a peer types (`acc3-reload-*`,
+  `acc3-reload-through-*`) pass in both engines on this branch (the
+  scroll-at-rest wait, the live save on renders, the widget-edge typing).
+  Still `open`: `accept-c-suggest-link-preview-ogp` (a suggested own-line
+  URL arriving in two changes gets no card; and this machine's DNS to
+  ogp.me).

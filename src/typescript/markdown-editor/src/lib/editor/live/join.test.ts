@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { frames, pasteIntoField, waitFor } from '../../../test/utils'
 import { harnessFor } from '../../../test/live/people'
@@ -160,5 +160,47 @@ describe('Typing the instant a joined note shows', () => {
             throw new Error(JSON.stringify({ alice: text(alice).slice(-60), bob: text(bob).slice(-60), held: (bob.editor.storage as any).persistence.switching, live: liveOf(bob.editor)!.live, ready: liveOf(bob.editor)!.session?.ready }))
         })
         for (const p of [alice, bob]) expect(text(p)).toMatch(/Second paragraph\.\s?Quick words/)
+    }, 30_000)
+
+    it('holds the keys until a slow start is over, then lands them where the click put the caret', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob')
+        // Live mode's start held back (as Automerge's wasm loading, the
+        // sidecar read, a page under load hold it) until the test lets it go.
+        let go!: () => void
+        const gate = new Promise<void>((resolve) => (go = resolve))
+        const live = liveOf(bob.editor)!
+        const start = live.start
+        live.start = () => gate.then(() => start())
+        await pasteIntoField(field(bob.container), link)
+        const labels = () => [...bob.container.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim())
+        await waitFor(() => labels()[0] === 'Open share link', 3000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => !![...bob.editor.view.dom.querySelectorAll('p')].find((p) => p.textContent?.includes('Second paragraph.')), 8000, 5)
+        const para = [...bob.editor.view.dom.querySelectorAll('p')].find((p) => p.textContent?.includes('Second paragraph.'))!
+        const box = para.getBoundingClientRect()
+        const host = bob.container.getBoundingClientRect()
+        await userEvent.click(bob.container, { position: { x: box.right - host.left - 2, y: box.top - host.top + box.height / 2 } })
+        await userEvent.keyboard('Slow')
+        // The start still not over a second later (the clock moved on, not
+        // waited out): the hold once let go after half a second without a
+        // session, the keys after it went into the note, and the joined
+        // document read in later took them away and put the caret at the end.
+        vi.useFakeTimers({ toFake: ['Date'] })
+        try {
+            vi.setSystemTime(Date.now() + 1000)
+            await frames(4)
+            await userEvent.keyboard(' start')
+        } finally {
+            vi.useRealTimers()
+        }
+        go()
+        await until([alice, bob], () => text(alice).includes('Slow start') && text(bob).includes('Slow start'), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: text(alice).slice(-60), bob: text(bob).slice(-60), held: (bob.editor.storage as any).persistence.switching, live: liveOf(bob.editor)!.live }))
+        })
+        for (const p of [alice, bob]) expect(text(p)).toMatch(/Second paragraph\.\s?Slow start/)
     }, 30_000)
 })

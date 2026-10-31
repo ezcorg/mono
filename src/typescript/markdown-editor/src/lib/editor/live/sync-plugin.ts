@@ -267,6 +267,23 @@ export function unknownContent(doc: PMNode): number {
 
 export const liveSessionKey = new PluginKey('liveSession')
 
+/**
+ * Tiptap's autolink skipped for a peer's change shown here (its meta
+ * `preventAutolink`). A link is its author's: their editor marks a URL
+ * once the word ends (a space, Enter), and the mark travels as their
+ * change. Autolink also links the last word of any change spanning more
+ * than one block, ended or not, and a peer's change does (a new paragraph
+ * arriving): a URL typed live and made a change in its middle (a pause, or
+ * `maxWait` on a long one) was linked here as far as it had come, that
+ * mark sent back as this replica's edit, and the rest of the URL typed
+ * after it stayed outside the link on both sides (`<https://exa>mple.org/…`:
+ * no card, no player). Weighed: merging adjacent link marks on the
+ * receiving side (the half-link still had the wrong `href`), or a flush
+ * rule holding a URL in progress (a URL waits for no space: `maxWait`
+ * still cuts it, and the receiving side would still link a part).
+ */
+const REMOTE_NO_AUTOLINK = 'preventAutolink'
+
 export class LiveSession {
     /** The Tiptap extension an editor takes (it brings `AutomergeSchema`). */
     readonly extension: Extension
@@ -340,6 +357,8 @@ export class LiveSession {
 
     /** When each peer was last heard from (any message on its port). */
     private readonly heard = new Map<LivePort, number>()
+    /** When each peer was connected. */
+    private readonly connected = new Map<LivePort, number>()
     private beat: ReturnType<typeof setInterval> | undefined
 
     constructor(readonly options: LiveSessionOptions) {
@@ -539,6 +558,20 @@ export class LiveSession {
         return this.heard.get(port) ?? null
     }
 
+    /** When a peer was connected (ms since the epoch), or null. */
+    connectedAt(port: LivePort): number | null {
+        return this.connected.get(port) ?? null
+    }
+
+    /** Whether a peer counts as here: heard from within the liveness
+     *  window, or connected within it and not heard from yet. A connection
+     *  never heard from expires like any other (a peer whose page hangs,
+     *  or a connection its other end dropped unheard). */
+    isLive(port: LivePort): boolean {
+        const cutoff = Date.now() - (this.options.liveFor ?? 30_000)
+        return (this.heard.get(port) ?? this.connected.get(port) ?? 0) >= cutoff
+    }
+
     /** Changes held waiting for their author's grant or dependencies. */
     waiting(): number {
         return this.inbox.size
@@ -667,7 +700,7 @@ export class LiveSession {
         const view = this.view
         if (!view || !this.doc.text) return
         const doc = fromSpans(this.adapter!, A.spans(this.doc, PATH), this.schema!)
-        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote').setMeta(REMOTE_NO_AUTOLINK, true)
         this.baseline = tr.doc
         this.mirrored(tr.doc)
         view.dispatch(tr)
@@ -802,6 +835,7 @@ export class LiveSession {
     connect(port: LivePort): void {
         const listener = (event: MessageEvent) => this.receive(event.data as Envelope, port)
         this.ports.set(port, listener)
+        if (!this.connected.has(port)) this.connected.set(port, Date.now())
         port.addEventListener('message', listener)
         port.start?.()
         this.send(port, { t: 'heads', heads: A.getHeads(this.doc) })
@@ -813,6 +847,7 @@ export class LiveSession {
         if (listener) port.removeEventListener?.('message', listener)
         this.ports.delete(port)
         this.heard.delete(port)
+        this.connected.delete(port)
         this.changed()
     }
 
@@ -1343,7 +1378,7 @@ export class LiveSession {
             for (let i = first; i < lastNew; i++) blocks.push(fresh.child(i))
             tr = view.state.tr.replaceWith(from, to, blocks)
         }
-        tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote')
+        tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote').setMeta(REMOTE_NO_AUTOLINK, true)
         this.baseline = tr.doc
         this.mirrored(tr.doc)
         const t1 = performance.now()

@@ -52,7 +52,13 @@ export const ConflictNotice = Extension.create({
         const off = persistence.subscribe((event: FileEvent) => {
             if (event.type === 'conflict') {
                 about = { path: event.path, copy: event.copy }
-                message.textContent = `${event.path} changed elsewhere while you were editing it. Your version is kept as ${event.copy}.`
+                // A live note's render put over a version written outside
+                // live mode: that version is the one kept.
+                const theirs = event.kept === 'theirs'
+                message.textContent = theirs
+                    ? `${event.path} was written outside live mode while it was live. That version is kept as ${event.copy}.`
+                    : `${event.path} changed elsewhere while you were editing it. Your version is kept as ${event.copy}.`
+                open.textContent = theirs ? 'Open that version' : 'Open your version'
                 dom.hidden = false
             } else if ((event.type === 'load' || event.type === 'close') && about && event.path !== about.path) {
                 hide()

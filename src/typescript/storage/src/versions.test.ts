@@ -59,6 +59,24 @@ describe('A file’s version log', () => {
         expect(again.conflict.path).not.toBe(stale.conflict.path)
     })
 
+    it('takes a base asked of the head inside its lock: a head that moved makes no conflict copy', async () => {
+        const fs = memoryVfs({ 'notes/plan.md': 'v1' })
+        const log = new VersionLog(fs)
+        const v1 = (await log.head('notes/plan.md'))!
+        const v2 = await log.put('notes/plan.md', v1.id, 'v2')
+        if (!v2.ok) throw new Error('expected a write')
+        // Written on the head as it is when the write's turn comes.
+        const seen: (string | null)[] = []
+        const on = await log.put('notes/plan.md', (head) => (seen.push(head?.id ?? null), head?.id ?? null), 'v3')
+        expect(on.ok).toBe(true)
+        expect(seen).toEqual([v2.version.id])
+        expect(await fs.readFile('notes/plan.md')).toBe('v3')
+        expect((await fs.readDir('notes')).map(([name]) => name)).toEqual(['plan.md'])
+        // A function naming a stale base is refused as a stale base is.
+        const stale = await log.put('notes/plan.md', () => v1.id, 'v4')
+        expect(stale.ok).toBe(false)
+    })
+
     it('says which paths it keeps: none hidden, which `put` refuses', async () => {
         const log = new VersionLog(memoryVfs({}))
         expect(log.keeps('notes/plan.md')).toBe(true)

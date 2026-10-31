@@ -245,6 +245,29 @@ describe('the page’s transport over the relay', () => {
         expect((await live).remote).toBe('bob')
     })
 
+    it('hands `accept` no connection closed before it was taken', async () => {
+        // Bob's reader of the channel starts late (a joiner's live mode
+        // starts after the note opens); a connection to him closed meanwhile
+        // was taken anyway, its close heard by no one, and live mode held it
+        // as Alice's connection for ever (timing-fast-away-stays-counted).
+        await start()
+        const alice = await make('alice')
+        const bob = await make('bob')
+        const gone = await alice.connect('bob', 'live-1')
+        const kept = await alice.connect('bob', 'live-1')
+        gone.close?.()
+        // Bob's socket hears the relay in order: once a connection opened
+        // after the close is in, so is the close.
+        const probe = first(bob, 'probe')
+        await alice.connect('bob', 'probe')
+        await probe
+        const taken = await first(bob, 'live-1')
+        const got = messages(taken)
+        kept.postMessage('still here')
+        await until(() => got.length === 1)
+        expect(got).toEqual(['still here'])
+    })
+
     it('refuses a connection nobody answers, or to itself, ECONNREFUSED', async () => {
         await start()
         const alice = await make('alice')

@@ -659,3 +659,30 @@ demo. So, for any change that shows:
   waited out by counting `beats`, never by the clock. A plugin view's
   timer cleared in `destroy` must be set back to null too, or a state
   read from it (`fenceFilesPending`) stays busy for ever.
+- A live note's file is written by one replica at a time (the sharer, or
+  the lowest editing key among the live peers), and the writer moves
+  when the sharer is away past the liveness window. A writer's version
+  lags the last writer's (the file arriving by the share's sync is not
+  taken in while live), so a live save is put on the log's head when the
+  head is a live render (`liveOf(editor).isRender`: written by this
+  replica, or by a key heard live on the note), named inside the log's
+  lock (`VersionLog.put` takes a base as a function of the head); any
+  other head is kept as a conflict copy first (the notice: "written
+  outside live mode"). A refused save never takes the file into a live
+  note: taken in, it was sent to every peer as an edit deleting the words
+  typed since (acc2-a-5b-edit, "changed elsewhere").
+- A peer's change is shown with `preventAutolink` (sync-plugin.ts):
+  Tiptap's autolink links the last word of any change over more than one
+  block, ended or not, and linked a URL as far as the author had typed it
+  before a flush (`<https://exa>mple.org/…` on both sides).
+- `refresh` (a change anywhere in the vault, the host's `follow`) takes
+  the open note in only when its file changed: by version with a log,
+  else against the text last read or written (`onDisk`). Compared with
+  the note's Markdown (never byte for byte the file's), the note was set
+  again on every change elsewhere, its caret back at the start.
+- The note's face (upright and italic) is asked for when the editor is
+  made (`loadNoteFace`, index.ts): a joiner's note drawn before its face
+  arrived rewrapped under the first click.
+- `liveByDefault` holds the input until the start is over (a session
+  ready, or none to wait for), 6 s at most; the switch guard holds keys
+  in the chrome only for its text field (a button there keeps its own).

@@ -40,8 +40,6 @@ const WINDOWS = {
     fast: { heartbeat: 500, liveFor: 2000, forget: 2000, join: 2000 },
 }
 
-const PEOPLE_BUG = 'editor: people() counts a connection never heard from (seen: null) as here for ever (live-fixes)'
-
 /** Until `page`'s session has beaten `n` more heartbeats than now. */
 async function beats(page, timing, n) {
     const from = (await stateOf(page)).live.beats
@@ -95,7 +93,6 @@ const awayStays = (timing) => ({
     name: `timing-${timing}-away-stays-counted`,
     tags: ['live', 'timing'],
     timing,
-    open: PEOPLE_BUG,
     async run(t) {
         const { host, peer } = await sharedPair(t, 'edit')
         await t.within(peer, async () => (await stateOf(peer)).live?.people.length === 1, 10_000, 'the peer counts the host')

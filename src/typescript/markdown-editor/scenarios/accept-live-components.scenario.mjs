@@ -477,7 +477,6 @@ export const scenarios = []
 for (const c of components) {
     scenarios.push({
         name: `accept-c-suggest-${c.id}`,
-        ...(c.id === 'link-preview-ogp' ? { open: 'editor: a suggested own-line URL that arrives in two changes never gets its card (live-fixes)' } : {}),
         tags: ['accept', 'matrix', 'suggest'],
         async run(t) {
             const { host, peer } = await sharedPair(t, 'comment')
@@ -592,7 +591,6 @@ for (const c of components) {
 scenarios.push({
     name: 'accept-c-live-url-paused',
     tags: ['accept', 'matrix', 'live'],
-    open: 'editor: a flush mid-URL fixes the autolink to the part before it (SESSION.md)',
     timing: 'real',
     async run(t) {
         const { host, peer } = await sharedPair(t, 'edit')

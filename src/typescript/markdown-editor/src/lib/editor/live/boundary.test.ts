@@ -10,6 +10,8 @@ import { shareOf } from './share'
 import { peersOf } from './status'
 import { suggestionGroups } from './workspace'
 import { initLive, type LivePort } from './sync-plugin'
+import { VersionLog } from '@joinezco/storage'
+import { ed25519Verifier } from '@joinezco/vault'
 
 /**
  * The grant boundary of a share in live mode (5b): a share grants a note,
@@ -24,7 +26,7 @@ import { initLive, type LivePort } from './sync-plugin'
  * receives is recorded as it arrives.
  */
 
-const { NOTE, person, until, quiet, text } = harnessFor()
+const { NOTE, person, until, quiet, text, beats } = harnessFor()
 
 const OTHER = ['---', 'id: other-1', '---', '', '# Other', '', 'Private words of the other note.'].join('\n')
 const CONFIG = 'theme: dark\n'
@@ -81,11 +83,11 @@ const caretsIn = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLEleme
 /** Alice shares the plan (with another note and a settings-like file of
  *  her own beside it) for `rights`; Bob joins; both live, Bob's caret in
  *  Alice's note and hers in his. */
-async function sharedLive(rights: 'comment' | 'edit') {
+async function sharedLive(rights: 'comment' | 'edit', extra: Parameters<typeof person>[3] = {}) {
     await initLive()
-    const alice = await person('alice', { 'notes/plan.md': NOTE, 'notes/other.md': OTHER, 'notes/config.yaml': CONFIG })
+    const alice = await person('alice', { 'notes/plan.md': NOTE, 'notes/other.md': OTHER, 'notes/config.yaml': CONFIG }, 'notes/plan.md', extra)
     const link = await shareOf(alice.editor)!.make({ scope: 'note', rights })
-    const bob = await person('bob')
+    const bob = await person('bob', {}, 'notes/plan.md', extra)
     await shareOf(bob.editor)!.open(link)
     await waitFor(() => text(bob).includes('First paragraph.'), 5000)
     await liveOf(alice.editor)!.start()
@@ -214,6 +216,251 @@ describe('The grant boundary of a live share', () => {
             ;(received as unknown as { stop: () => void }).stop()
         }, 40_000)
     }
+
+    it('keeps what an editing peer types while the host is away past the liveness window, and the host back gets it (acc2-a-5b-edit)', async () => {
+        // A liveness window of a few heartbeats, so the host's absence is
+        // waited out by counting them: Bob becomes the note's one writer.
+        const { alice, bob, aliceKey, bobKey } = await sharedLive('edit', { live: { pause: 50, heartbeat: 100, liveFor: 400 } })
+        // Bob writes, Alice (the writer while she is here) saves the CRDT's
+        // render: a version of the file Bob's editor has not loaded (it
+        // arrives by the share's sync and is not taken in while live).
+        bob.editor.commands.setTextSelection(after(bob.editor, 'Second paragraph.'))
+        bob.editor.commands.focus()
+        await frames()
+        await userEvent.keyboard(' Maybe on Friday.')
+        await until([alice, bob], () => text(alice).includes('Maybe on Friday.'))
+        await persistenceOf(alice.editor)!.save()
+        const store = [...bob.stores.values()][0]
+        const log = shareOf(bob.editor)!.state!.share.log
+        await waitFor(async () => (await log.head('notes/plan.md'))?.author === aliceKey && (await store.readFile('notes/plan.md')).includes('Maybe on Friday.'), 6000)
+
+        // Alice leaves for another note; past the liveness window Bob
+        // writes the file.
+        await openFromField(alice, 'notes/other.md')
+        await waitFor(() => liveOf(bob.editor)!.owner(), 6000)
+
+        // Bob types, with real keys, and his save goes on top of Alice's
+        // last version: the note keeps his words (once the file, as Alice
+        // had last written it, was taken back in and the session sent that
+        // as an edit: his words gone on every side).
+        await userEvent.click(bob.editor.view.dom.querySelector('p:last-of-type')!)
+        await userEvent.keyboard('{End} Typed while she was away.')
+        await quiet([bob])
+        await persistenceOf(bob.editor)!.save()
+        await quiet([bob])
+        expect(text(bob)).toContain('Typed while she was away.')
+        expect(text(bob)).toContain('Maybe on Friday.')
+        await waitFor(async () => (await log.head('notes/plan.md'))?.author === bobKey, 6000)
+        expect(await store.readFile('notes/plan.md')).toContain('Typed while she was away.')
+        // No conflict copy beside it (`plan (…).md`): his save was no conflict.
+        expect((await store.readDir('notes')).map(([name]) => name)).toEqual(['plan.md'])
+
+        // Alice back: the words, and Bob's caret after them.
+        await openFromField(alice, 'notes/plan.md')
+        await waitFor(() => !!liveOf(alice.editor)!.live, 4000)
+        await until([alice, bob], () => text(alice).includes('Typed while she was away.') && caretsIn(alice).includes(bobKey), 8000)
+        expect(text(alice)).toContain('Maybe on Friday.')
+        // Alice back, the writer again, saves on Bob's render (his, a live
+        // writer's): no copy, no notice.
+        await userEvent.click(alice.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Alice back.')
+        await until([alice, bob], () => text(bob).includes('Alice back.'))
+        await persistenceOf(alice.editor)!.save()
+        await quiet([alice, bob])
+        expect(await besidePlan(alice)).toEqual(['config.yaml', 'other.md', 'plan.md'])
+        expect(notice(alice)).toBeNull()
+    }, 40_000)
+
+    // ------------------------------------------------------------------
+    // A live save never loses a version written outside live mode (the
+    // vault's "nothing lost" rule): only a live render is written over.
+    // ------------------------------------------------------------------
+
+    /** Every path beside `path` in `p`'s note's store (its folder's names). */
+    const besidePlan = async (p: Person) => (await persistenceOf(p.editor)!.options.fs!.readDir('notes')).map(([name]) => name).sort()
+    const notice = (p: Person) => p.container.querySelector('.ezco-mde-conflict:not([hidden]) .ezco-mde-conflict-message')?.textContent ?? null
+
+    it('keeps a contributor’s save made outside live mode as a copy before the live writer’s render goes on it', async () => {
+        await initLive()
+        const timing = { live: { pause: 50, heartbeat: 100 } }
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', timing)
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob', {}, 'notes/plan.md', timing)
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        await liveOf(bob.editor)!.start()
+        await waitFor(() => !!liveOf(bob.editor)!.session?.ready, 6000)
+        // Carol may edit and has the note open, but is not live.
+        const carol = await person('carol', {}, 'notes/plan.md', timing)
+        await shareOf(carol.editor)!.open(link)
+        await waitFor(() => text(carol).includes('First paragraph.'), 5000)
+        expect(liveOf(carol.editor)!.live).toBe(false)
+        const carolKey = shareOf(carol.editor)!.state!.share.device.id
+        await userEvent.click(carol.editor.view.dom.querySelector('p:last-of-type')!)
+        await userEvent.keyboard('{End} Carol, not live.')
+        await persistenceOf(carol.editor)!.save()
+        // Her version reaches the live writer's (Alice's) file, not read in.
+        const log = () => persistenceOf(alice.editor)!.options.versions!
+        await waitFor(async () => (await log().head('notes/plan.md'))?.author === carolKey, 6000)
+        // Bob types live; Alice, the writer, saves the render.
+        await userEvent.click(bob.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Bob, live.')
+        await until([alice, bob], () => text(alice).includes('Bob, live.'))
+        await persistenceOf(alice.editor)!.save()
+        // The render on the file; Carol's words kept beside it, and said.
+        const store = persistenceOf(alice.editor)!.options.fs!
+        await waitFor(async () => (await store.readFile('notes/plan.md')).includes('Bob, live.'), 4000)
+        const copies = (await besidePlan(alice)).filter((name) => /^plan \(/.test(name))
+        expect(copies, JSON.stringify(copies)).toHaveLength(1)
+        expect(await store.readFile(`notes/${copies[0]}`)).toContain('Carol, not live.')
+        expect(notice(alice)).toMatch(/written outside live mode.*kept as/)
+    }, 40_000)
+
+    it('keeps a tool’s write of the file while live as a copy before the next render goes on it', async () => {
+        const { alice } = await sharedLive('edit')
+        await persistenceOf(alice.editor)!.save()
+        // A tool writes the note's file on the live writer's own replica.
+        const fs = persistenceOf(alice.editor)!.options.fs!
+        const tooled = (await fs.readFile('notes/plan.md')) + '\n\nWritten by a tool.\n'
+        await fs.writeFile('notes/plan.md', tooled)
+        // Alice types on, live, and saves.
+        await userEvent.click(alice.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Alice types on.')
+        await persistenceOf(alice.editor)!.save()
+        await waitFor(async () => (await fs.readFile('notes/plan.md')).includes('Alice types on.'), 4000)
+        const copies = (await besidePlan(alice)).filter((name) => /^plan \(/.test(name))
+        expect(copies, JSON.stringify(copies)).toHaveLength(1)
+        expect(await fs.readFile(`notes/${copies[0]}`)).toContain('Written by a tool.')
+        expect(notice(alice)).toMatch(/written outside live mode.*kept as/)
+    }, 40_000)
+
+    // A writer heard live, then out of live mode (its `bye` heard, or not:
+    // a page gone, a `bye` lost), saving outside it: its version is no
+    // render once it is out of the liveness window, and is kept.
+    async function carolLiveThen(leave: 'bye' | 'no-bye') {
+        await initLive()
+        const timing = { live: { pause: 50, heartbeat: 100, liveFor: 400 } }
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', timing)
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const carol = await person('carol', {}, 'notes/plan.md', timing)
+        await shareOf(carol.editor)!.open(link)
+        await waitFor(() => text(carol).includes('First paragraph.'), 5000)
+        await liveOf(carol.editor)!.start()
+        await waitFor(() => !!liveOf(carol.editor)!.session?.ready, 6000)
+        const carolKey = shareOf(carol.editor)!.state!.share.device.id
+        // Carol is heard live (she types).
+        await userEvent.click(carol.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Carol live.')
+        await until([alice, carol], () => text(alice).includes('Carol live.'))
+        await persistenceOf(alice.editor)!.save()
+        // Out of live mode: with its bye, or as a page gone without one.
+        if (leave === 'no-bye') (liveOf(carol.editor)!.session as unknown as { sendEphemeral: () => void }).sendEphemeral = () => {}
+        await liveOf(carol.editor)!.stop()
+        expect(liveOf(carol.editor)!.live).toBe(false)
+        await frames(5)
+        await userEvent.click(carol.editor.view.dom.querySelector('p:last-of-type')!)
+        await userEvent.keyboard('{End} Carol after live.')
+        await persistenceOf(carol.editor)!.save()
+        const log = () => persistenceOf(alice.editor)!.options.versions!
+        await waitFor(async () => (await log().head('notes/plan.md'))?.author === carolKey, 6000)
+        // Past the liveness window, counted in Alice's heartbeats.
+        await beats(alice, 7)
+        await userEvent.click(alice.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Alice on.')
+        await persistenceOf(alice.editor)!.save()
+        const store = persistenceOf(alice.editor)!.options.fs!
+        await waitFor(async () => (await store.readFile('notes/plan.md')).includes('Alice on.'), 4000)
+        const copies = (await besidePlan(alice)).filter((name) => /^plan \(/.test(name))
+        return { alice, carol, copies, store }
+    }
+
+    it('keeps the save of a writer heard live who then left live mode with a bye', async () => {
+        const { copies, store, alice } = await carolLiveThen('bye')
+        expect(copies).toHaveLength(1)
+        expect(await store.readFile(`notes/${copies[0]}`)).toContain('Carol after live.')
+        expect(notice(alice)).toMatch(/written outside live mode/)
+    }, 40_000)
+
+    it('keeps the save of a writer heard live who then left live mode without its bye heard', async () => {
+        const { copies, store, alice } = await carolLiveThen('no-bye')
+        expect(copies).toHaveLength(1)
+        expect(await store.readFile(`notes/${copies[0]}`)).toContain('Carol after live.')
+        expect(notice(alice)).toMatch(/written outside live mode/)
+    }, 40_000)
+
+    it('two writers keep the same copy of a version written outside live mode', async () => {
+        await initLive()
+        const timing = { live: { pause: 50, heartbeat: 100 } }
+        const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', timing)
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(alice.editor)!.start()
+        const bob = await person('bob', {}, 'notes/plan.md', timing)
+        await shareOf(bob.editor)!.open(link)
+        await waitFor(() => text(bob).includes('First paragraph.'), 5000)
+        await liveOf(bob.editor)!.start()
+        await waitFor(() => !!liveOf(bob.editor)!.session?.ready, 6000)
+        const carol = await person('carol', {}, 'notes/plan.md', timing)
+        await shareOf(carol.editor)!.open(link)
+        await waitFor(() => text(carol).includes('First paragraph.'), 5000)
+        const carolKey = shareOf(carol.editor)!.state!.share.device.id
+        await userEvent.click(carol.editor.view.dom.querySelector('p:last-of-type')!)
+        await userEvent.keyboard('{End} Carol, not live.')
+        await persistenceOf(carol.editor)!.save()
+        await waitFor(async () => (await persistenceOf(alice.editor)!.options.versions!.head('notes/plan.md'))?.author === carolKey, 6000)
+        await waitFor(async () => (await persistenceOf(bob.editor)!.options.versions!.head('notes/plan.md'))?.author === carolKey, 6000)
+        // Both write for a moment (a handover), each on Carol's version.
+        await userEvent.click(bob.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Bob, live.')
+        await until([alice, bob], () => text(alice).includes('Bob, live.'))
+        ;(liveOf(bob.editor) as unknown as { canSave: () => boolean }).canSave = () => true
+        await Promise.all([persistenceOf(alice.editor)!.save(), persistenceOf(bob.editor)!.save()])
+        await quiet([alice, bob])
+        const a = (await besidePlan(alice)).filter((name) => /^plan \(/.test(name))
+        const b = (await besidePlan(bob)).filter((name) => /^plan \(/.test(name))
+        expect(a).toHaveLength(1)
+        expect(b).toEqual(a)
+    }, 40_000)
+
+    it('a comment grant still may not put a version, on the head or as a copy', async () => {
+        const { bob } = await sharedLive('comment')
+        const log = shareOf(bob.editor)!.state!.share.log
+        const head = await log.head('notes/plan.md')
+        await expect(log.put('notes/plan.md', head!.id, NOTE + '\n\nCommenter wrote.')).rejects.toThrow(/comment grant may not write/)
+        await expect(log.put('notes/plan (conflict abc).md', null, 'x')).rejects.toThrow(/comment grant may not write/)
+        expect(liveOf(bob.editor)!.unsavable()).toBe('role')
+    }, 40_000)
+
+    it('makes no conflict copy when another live writer’s render lands between reading the head and writing', async () => {
+        const { alice, bob } = await sharedLive('edit')
+        // Bob writes; Alice's render (a live writer's) reaches his store just
+        // after his save has read the head: the head moved under it.
+        const share = shareOf(bob.editor)!.state!.share
+        const asAlice = new VersionLog(share.store, { signer: alice.device.signer, verifier: ed25519Verifier })
+        const versions = persistenceOf(bob.editor)!.options.versions!
+        const head = versions.head.bind(versions)
+        let moved = false
+        versions.head = async (path: string) => {
+            const before = await head(path)
+            if (!moved && path === 'notes/plan.md' && before) {
+                moved = true
+                const render = await asAlice.put(path, before.id, new TextDecoder().decode(await versions.read(before)) + '\n\nAlice’s render.\n')
+                expect(render.ok).toBe(true)
+            }
+            return before
+        }
+        await userEvent.click(bob.editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard('{End} Bob writes.')
+        await until([alice, bob], () => text(alice).includes('Bob writes.'))
+        // Bob saves as the writer would (Alice is the writer while live; the
+        // handover is what puts Bob here), on whichever render is the head.
+        ;(liveOf(bob.editor) as unknown as { canSave: () => boolean }).canSave = () => true
+        await persistenceOf(bob.editor)!.save()
+        expect(moved).toBe(true)
+        expect(await besidePlan(bob)).toEqual(['plan.md'])
+        expect(await share.store.readFile('notes/plan.md')).toContain('Bob writes.')
+    }, 40_000)
 
     it('ends the session when another share is opened over the live note, sending neither note to the other share', async () => {
         const { alice, bob, aliceKey } = await sharedLive('edit')

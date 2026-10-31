@@ -773,7 +773,33 @@ export function createEditor(options: MarkdownEditorOptions = {}): MarkdownEdito
     if (!bodyHost) editor.view.dom.classList.add('ezco-mde');
 
     mountStyles();
+    loadNoteFace(editor);
     return editor as MarkdownEditor;
+}
+
+/**
+ * The note's face asked for as the editor is made, not when the first text
+ * set in it is drawn (the browser's way): a note that arrives later (a
+ * joiner's, into an empty editor) was drawn in the fallback face, then
+ * reflowed a moment later when its own face had loaded, its lines
+ * rewrapped under a click made in between, and the person's first keys
+ * went to whatever line had moved there (the end of the list, in the
+ * acc3-first-keys scenarios). Whatever face the note is set in (a host's
+ * own included) is the one asked for, so a host that sets its own still
+ * never downloads ours.
+ */
+function loadNoteFace(editor: Editor): void {
+    if (typeof document === 'undefined' || !document.fonts?.load) return
+    const ask = () => {
+        if (editor.isDestroyed || !editor.view.dom.isConnected) return
+        const style = getComputedStyle(editor.view.dom)
+        // Upright and italic (a face of its own in ours; bold is the same
+        // variable file): a note's emphasis reflowed its line as well.
+        for (const slant of ['', 'italic ']) void document.fonts.load(`${slant}${style.fontSize} ${style.fontFamily}`).catch(() => {})
+    }
+    // A host's element may join the page after the editor is made.
+    if (editor.view.dom.isConnected) ask()
+    else requestAnimationFrame(ask)
 }
 
 // ── Individual extensions ───────────────────────────────────────────────────

@@ -422,6 +422,10 @@ const caseA = (rights) => ({
         const said2 = sentence('peer-away')
         await typeAt(peer, peer.locator('.ezco-mde-body li p').last(), said2)
         await quiet(t, host, peer, { away: 'host' })
+        // The peer writes the file while the host is away (it is the one
+        // writer left): its save over the host's last version once took the
+        // file back into the note and deleted these words on every side.
+        t.expect((await allTextOf(peer)).includes(said2.trim()), 'the peer keeps its own words, written to the file')
         t.expect(!(await allTextOf(host)).includes(said2.trim()), 'the host\'s test.md does not receive the peer\'s words')
         t.expect((await allTextOf(peer)).includes(said2.trim()), 'the peer still holds the words it typed while the host was away')
         t.eq((await visibleCarets(host)).length, 0, 'no peer caret drawn in test.md')
@@ -465,7 +469,6 @@ const caseA = (rights) => ({
 const caseAwayPast = (rights) => ({
     name: `acc2-a-5b-away-past-${rights}`,
     tags: ['accept', 'live-boundary', '5b', 'liveness'],
-    open: 'editor: the host back after the liveness window misses what an editing peer typed (live-fixes)',
     async run(t) {
         const { host, peer } = await sharedPair(t, rights)
         await t.within(peer, async () => (await stateOf(peer)).live?.ready && (await stateOf(host)).live?.people.length === 1, 10_000, 'both live')
@@ -1263,7 +1266,6 @@ const caseReload = (rights, part) => ({
     // F5 the instant the peer's last key is typed: the peer's own words
     // are lost now and then (gone from the peer too, "changed elsewhere"),
     // in either part. An editor bug for live-fixes (SESSION.md).
-    open: 'editor: words a peer typed just before the host reloads are lost, on the peer too (live-fixes)',
     tags: ['accept', 'live-boundary', 'reload'],
     timing: 'real',
     async run(t) {
@@ -1287,7 +1289,6 @@ const caseReload = (rights, part) => ({
 /** F5 while the peer types; then both type; then the host closes its tab. */
 const caseReloadThrough = (rights) => ({
     name: `acc3-reload-through-${rights}`,
-    open: 'editor: typing through a host reload is lost now and then, ending in "changed elsewhere" (live-fixes)',
     tags: ['accept', 'live-boundary', 'reload'],
     timing: 'real',
     async run(t) {
@@ -1462,7 +1463,6 @@ const caseFirstKeys = (rights, second, after = null) => ({
     tags: ['accept', 'live-boundary', 'first'],
     // Keys typed the instant a joined note opens land at its end now and
     // then: the known "first click after the join" (SESSION.md).
-    ...(after ? {} : { open: 'editor: keys typed the instant a joined note opens land at its end now and then (SESSION.md)' }),
     async run(t) {
         const { host, peer, link } = await sharedPair(t, rights)
         t._host = host
