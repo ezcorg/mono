@@ -977,21 +977,34 @@ the helpers' real input, the tmpfs decision.
 
 ## What I would do next
 
-1. **The scenario suite as a whole run.** Every scenario passes alone or
-   in groups in both browsers, but a whole run of all 85 still dies at
-   one point (the browser gone after `acc2-e-reload-comment`'s end):
-   the `harness2` stream is tracing it (see "Unfinished"). Until it runs
-   through, the gate is the groups.
-2. **The presence wording** ("synced with 1 peer · 1 peer elsewhere in
-   the share" reads like two people) and the empty trailing paragraph
-   a peer's note shows after the list (SESSION.md).
-3. **A host's raw `setContent` on a live note** is sent to the peers as an
-   edit; a guard needs a hook in the sync plugin (SESSION.md, CLAUDE.md).
-4. **Two dots side by side once joined** (the presence state dot and the
-   save dot, told apart by colour alone), and the technical wording of
-   the settings file's parse error.
-5. From the earlier parts' lists: the notes page, live mode's remaining
-   edges, attachment blobs, the sidecar's growth.
+1. **The editor under load.** At four workers per engine the typing
+   peer's own note loses what it typed live and menus open late
+   (m3-fast-suite.md, SESSION.md); throttling one peer's CPU did not
+   reproduce it, so the cause is still unknown. Finding it is what
+   would bring the whole suite under the 10-minute target (m8) on this
+   VM, and it may be a real bug on a slow machine.
+2. **The caret drawn late inside another commenter's suggestion**
+   (`acc3-caret-commenter-*`, 21-46 s under load, the slowest cases
+   after the settings rounds) and the one unexplained wrong-block
+   insertion in `acc3-second-peer-comment` (once in about nineteen
+   runs; the critic's candidate cause is the stale editor caret beside
+   a widget, since changed).
+3. **Dead connections in the other transports.** Only the demo's `?ws`
+   transport drops a connection that closed before anyone took it; the
+   memory network's and iroh's accept queues may have the same gap, and
+   live mode cannot tell a dead connection from a live one because
+   `Connection` has no closed flag (SESSION.md).
+4. **Link previews fetched for half-typed URLs** while a peer types one
+   live (the own-line rule accepts an unlinked URL, so each arriving
+   fragment is fetched); a debounce on the receiving side.
+5. **Firefox's process going away** mid-scenario, three times in the
+   last reruns on the tip and once in a whole run; the runner charges
+   its worker only the one scenario, but the cause (memory, the
+   wrapper's libraries, Playwright's Firefox build) is not known.
+6. **The presence wording and the two dots side by side**, the settings
+   file's parse-error wording, a host's raw `setContent` on a live note
+   (SESSION.md); from the earlier parts' lists: the notes page, live
+   mode's remaining edges, attachment blobs, the sidecar's growth.
 
 ## Questions for the maintainer
 
@@ -1040,3 +1053,25 @@ the helpers' real input, the tmpfs decision.
 - The `?ws` relay cannot prove an identity (`remote` is a claim; a held
   identity is refused rather than taken over; dev only, loopback only).
   Keep it as the demo's two-browser mode, with `?iroh` for the real one?
+- A live save writes over the file's latest version only when that
+  version is a live render (this replica's, or a key heard on the note's
+  live connections within the liveness window); anything else (a third
+  contributor's save outside live mode, a tool's write) is kept as
+  `<name> (conflict <id>).md` with a notice and "Open that version". The
+  cost: a writer whose page closes while live gets its last render kept
+  as a copy at the next save after the window, words the note already
+  holds. Right, or should a render by a key that merely went silent be
+  written over?
+- The fast suite's default is two workers per engine, about 15.5 min
+  for both browsers on this VM; four workers finish in 10.5 min (m8's
+  target) but break the editor under load. Keep two until the
+  under-load loss is found, or make the gate four and let the load
+  failures stand as findings?
+- Scenarios marked `open: '<why>'` run and are reported apart without
+  failing the gate (none is marked today). Keep the marker for the next
+  such bug, or should a scenario failing on a recorded bug fail the run?
+- Eleven to thirteen runs are over the 20 s budget without being marked
+  `slow` (the 16-toggle settings rounds, the 5b sequence on the
+  editor's real timing, the caret-commenter cases, the storage switch
+  recipe in Firefox); marking them `slow` would drop them from the
+  default gate. Leave them listed by the runner, or split them?
