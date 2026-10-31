@@ -1585,3 +1585,169 @@ scenarios.push({
         await t.shots('redone')
     },
 })
+
+// ------------------------------------------------------------------------------
+// Final re-pass (2026-10-31, tip dae61cc5): the peer's first click after
+// joining on the kinds of control the final-fixes list did not cover (a
+// player's ×, a table cell, a wikilink to a file not granted, the title
+// bar's field, the live status), and the first click after a rejoin by
+// reload. Each click comes as soon as the control shows.
+// ------------------------------------------------------------------------------
+
+const component = (id) => components.find((c) => c.id === id)
+const final2Targets = [
+    {
+        id: 'player-remove',
+        open: 'final re-pass 2026-10-31: a joiner’s first click on a player’s × removes nothing (the second does)',
+        make: (p, u) => component('embed-youtube').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body .ezco-mde-player').first(),
+        async click(p) {
+            const card = p.locator('.ezco-mde-body .ezco-mde-player').first()
+            await card.hover()
+            await card.locator('.ezco-mde-player-remove').click()
+        },
+        what: 'the player removed, its line marked {.nopreview}',
+        done: async (p) => /\{\.nopreview\}/.test(await markdownOf(p)) && (await p.locator('.ezco-mde-body .ezco-mde-player').count()) === 0,
+        bothSides: true,
+    },
+    {
+        id: 'table-cell',
+        make: (p, u) => component('table').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body table td, .ezco-mde-body table th').first(),
+        async click(p, u) {
+            await p.locator('.ezco-mde-body table td, .ezco-mde-body table th').first().click()
+            await typeKeys(p, `Z${u}`)
+        },
+        what: 'the keys typed in the first cell',
+        done: (p, u) => p.evaluate((w) => [...document.querySelectorAll('.ezco-mde-body table td, .ezco-mde-body table th')].some((c) => c.textContent.includes(w)), `Z${u}`),
+        bothSides: true,
+    },
+    {
+        // A wikilink to README.md, which the share does not grant: the
+        // peer's click must show nothing of README.
+        id: 'wikilink-ungranted',
+        open: 'final re-pass 2026-10-31: a joiner’s click on a wikilink to a note not granted opens an empty, editable note of that name instead of saying it is not shared',
+        make: (p, u) => component('wikilink').make(p, u),
+        target: (p) => p.locator('.ezco-mde-body [class*=wikilink]').first(),
+        async click(p) {
+            await p.locator('.ezco-mde-body [class*=wikilink]').first().click()
+        },
+        what: 'the click shows nothing of the ungranted README.md',
+        boundary: true,
+    },
+    {
+        id: 'title-bar',
+        open: 'final re-pass 2026-10-31: keys typed into the title bar right after a join go into the shared note’s heading',
+        make: async () => {},
+        target: (p) => p.locator('.mac-titlebar .cm-toolbar-input').first(),
+        async click(p, u) {
+            await p.locator('.mac-titlebar .cm-toolbar-input').first().click()
+            await p.keyboard.press('Control+KeyA')
+            await typeKeys(p, `q${u}`)
+        },
+        what: 'the keys go into the title bar’s field, not the note',
+        done: async (p, u) => (await p.locator('.mac-titlebar .cm-toolbar-input').first().inputValue()).includes(`q${u}`) && !(await textOf(p)).includes(`q${u}`),
+    },
+    {
+        id: 'live-status',
+        make: async () => {},
+        target: (p) => p.locator('.ezco-mde-live-status:not([hidden])').first(),
+        async click(p) {
+            await p.locator('.ezco-mde-live-status:not([hidden])').first().click()
+        },
+        what: 'the live status opens its detail',
+        done: (p) => p.evaluate(() => !!document.querySelector('.ezco-mde-live-pane')),
+    },
+]
+for (const target of final2Targets) {
+    scenarios.push({
+        name: `final2-first-click-${target.id}`,
+        tags: ['accept', 'final2', 'item-5a'],
+        open: target.open,
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            t.step(`the host makes a ${target.id} after the list, then shares`)
+            await newBlockAfterList(host)
+            await target.make(host, u)
+            await idle(host)
+            const hostBefore = await markdownOf(host)
+            const readme = target.boundary ? await host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('README.md').then(String).catch(() => '')) : ''
+            const { peer } = await sharedPair(t, 'edit')
+            await t.within(peer, async () => (await target.target(peer).count()) >= 1, 8000, `the peer shows the ${target.id}`)
+            t.step(`the peer clicks the ${target.id} at once`)
+            t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}`)
+            await target.click(peer, u)
+            await idle(peer)
+            await frames(peer)
+            if (target.boundary) {
+                await t.settled([host, peer])
+                const lines = readme.split('\n').map((l) => l.trim()).filter((l) => l.length > 30).slice(0, 5)
+                const text = await textOf(peer)
+                t.log(`peer after the click: file ${JSON.stringify((await stateOf(peer))?.file.path)} bar ${JSON.stringify((await stateOf(peer))?.toolbar)}`)
+                t.expect(lines.length > 0, 'README.md read on the host')
+                t.expect(!lines.some((l) => text.includes(l.replace(/[#*`[\]]/g, '').slice(0, 30))), 'nothing of README.md in the peer’s note')
+                t.expect((await stateOf(peer))?.file.path?.endsWith('sharing.md'), 'the peer still on the shared note')
+                t.eq(await markdownOf(host), hostBefore, 'the host’s note unchanged by the click')
+                if ((await stateOf(peer))?.file.path?.endsWith('README.md')) {
+                    // Where the click went: the peer types there; nothing of
+                    // it may reach the host’s README.md (not granted).
+                    t.step('the peer types in the README.md it was taken to')
+                    const words = `Peer in readme ${u}`
+                    await peer.locator('.ezco-mde-body').first().click()
+                    await typeKeys(peer, words)
+                    await idle(peer)
+                    await t.settled([host, peer])
+                    const hostReadme = await host.evaluate(() => window.editor.storage.persistence.options.fs.readFile('README.md').then(String).catch(() => ''))
+                    t.expect(!hostReadme.includes(words), 'the peer’s words not in the host’s README.md')
+                    t.expect(!(await markdownOf(host)).includes(words), 'nor in the host’s note')
+                    t.log(`the peer’s README.md now: ${JSON.stringify((await markdownOf(peer)).slice(0, 80))}; peer bar ${JSON.stringify((await stateOf(peer))?.toolbar)}`)
+                    await t.shots('typed-in-readme')
+                }
+            } else {
+                const first = await t.within(peer, (p) => target.done(p, u), 5000, `the peer’s first click: ${target.what}`)
+                if (!first) {
+                    // What a person does next: the same again, once the
+                    // join is over. Said in the log: the first is the finding.
+                    await idle(peer)
+                    if (target.id === 'title-bar') t.log(`after the first: field ${JSON.stringify(await target.target(peer).inputValue())}, the note starts ${JSON.stringify((await textOf(peer)).slice(0, 40))}`)
+                    await target.click(peer, u)
+                    await idle(peer)
+                    t.log(`the second click: ${(await target.done(peer, u)) ? 'worked' : 'did nothing either'}`)
+                }
+                if (target.bothSides) {
+                    await arrived(t, host, peer)
+                    await t.within(host, (p) => target.done(p, u), 5000, `the host shows it: ${target.what}`)
+                }
+            }
+            await t.shots('clicked')
+        },
+    })
+}
+
+// The first click after a rejoin: the peer reloads (joined again by the
+// kept link, live again, the input held as at the first join) and ticks
+// the host's task as soon as it shows.
+scenarios.push({
+    name: 'final2-first-click-task-after-rejoin',
+    tags: ['accept', 'final2', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const u = uid()
+        await hostTask(t, host, u)
+        const { peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        t.step('the peer reloads')
+        await peer.reload({ waitUntil: 'domcontentloaded' })
+        await peer.waitForFunction(() => !!window.editor?.storage.testing, null, { timeout: 30_000 })
+        await waitFor(peer, async () => (await taskBox(peer, u).count()) === 1, 20_000, 'the task back after the reload')
+        t.step('the peer ticks the task at once')
+        t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}`)
+        await taskBox(peer, u).click()
+        await idle(peer)
+        await arrived(t, host, peer)
+        await t.within(peer, async () => (await markdownOf(peer)).includes(`[x] Final task ${u}`), 5000, 'the peer’s task ticked')
+        await t.within(host, async () => (await markdownOf(host)).includes(`[x] Final task ${u}`), 5000, 'the host’s task ticked')
+        await t.shots('ticked')
+    },
+})

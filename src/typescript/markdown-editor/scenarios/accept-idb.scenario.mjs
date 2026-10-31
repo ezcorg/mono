@@ -358,3 +358,230 @@ scenarios.push({
         await t.shots('rejoined')
     },
 })
+
+// ------------------------------------------------------------------------------
+// Final re-pass (2026-10-31, tip dae61cc5): the vault commands on a joiner
+// (a vault of its own, `?ws`) and on a host with a peer joined, and the
+// switch recipe done by a joiner (the final-fixes: "the vault commands act
+// on the person's own vault").
+// ------------------------------------------------------------------------------
+
+const lastParagraph = (page) => page.locator('.ezco-mde-body p').filter({ hasText: /\S/ }).last()
+const fresh = (who) => `${who} wrote this ${Math.random().toString(36).slice(2, 7)}.`
+const ownFile = (page, name = 'sharing.md') => page.evaluate((n) => window.editor.storage.share.options.vault.fs.readFile(n).then(String).catch(() => null), name)
+
+/** One file's text out of a zip archive (null when it is not there). */
+function archiveFile(zip, name) {
+    const code = `import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = [n for n in z.namelist() if n == sys.argv[2] or n.endswith('/' + sys.argv[2])]
+sys.stdout.write(z.read(names[0]).decode('utf8') if names else '\\0')`
+    const run = spawnSync('python3', ['-I', '-c', code, zip, name], { encoding: 'utf8' })
+    if (run.status !== 0) throw new Error(`reading the archive: ${run.stderr}`)
+    return run.stdout === '\0' ? null : run.stdout
+}
+
+/** Import vault from `archive`; a question on the way answered with Enter;
+ *  the line it ends with. */
+async function importVault(page, archive) {
+    await page.keyboard.press('Escape')
+    let chosen = null
+    const chooser = page.waitForEvent('filechooser', { timeout: 60_000 }).then((c) => (chosen = c), () => null)
+    await titleBar(page, '>Import vault', 'Import vault')
+    // Into a vault that has files the command may ask first: what it says
+    // is logged by the caller (returned with the result), Enter answers.
+    let asked = null
+    await waitFor(page, async () => {
+        if (chosen) return true
+        const lines = await said(page)
+        // Refused before any file is asked for (a vault with files).
+        if (lines.some((r) => /^Not imported/.test(r))) return true
+        const question = lines.find((r) => /\?|Replace|Overwrite|Nothing brings|Enter/i.test(r))
+        if (question && !asked) {
+            asked = question
+            await page.keyboard.press('Enter')
+        }
+        return false
+    }, 30_000, 'the file chooser').catch(async (e) => { throw new Error(`${e.message}; the bar: ${JSON.stringify(await titleBarOf(page))}`) })
+    if (!chosen) return (await said(page)).find((r) => /^Not imported/.test(r))
+    await chosen.setFiles(archive)
+    let answered = false
+    return waitFor(page, async () => {
+        const lines = await said(page)
+        const done = lines.find((r) => /^(Imported|Not imported)/.test(r))
+        if (done) return done
+        if (!answered && lines.some((r) => /\?|Replace|Overwrite|Nothing brings/i.test(r))) {
+            answered = true
+            await page.keyboard.press('Enter')
+        }
+        return null
+    }, 300_000, 'the import to finish').then((line) => (asked ? `asked "${asked}"; ${line}` : line))
+}
+
+/** The peer (`?ws`, a vault of its own) writes in its own sharing.md, the
+ *  host shares and writes, the peer joins by the title bar. */
+async function joinerWithOwnVault(t) {
+    const host = await t.host()
+    const peer = await t.side('peer', '?ws')
+    const own = fresh('Own')
+    await typeAt(peer, lastParagraph(peer), ` ${own}`)
+    await idle(peer)
+    t.expect((await ownFile(peer))?.includes(own), 'the peer’s own words in its own sharing.md')
+    const link = await shareNote(host, 'edit')
+    await host.keyboard.press('Escape')
+    const hostWords = fresh('Host')
+    await typeAt(host, lastParagraph(host), ` ${hostWords}`)
+    await idle(host)
+    await joinByToolbar(peer, link)
+    await t.within(peer, async () => (await stateOf(peer))?.live?.ready && (await textOf(peer)).includes(hostWords), 10_000, 'the peer live on the host’s note')
+    return { host, peer, link, own, hostWords }
+}
+
+scenarios.push(
+    {
+        name: 'final2-joiner-export-import',
+        tags: ['storage', 'accept', 'final2', 'share'],
+        timeout: 300_000,
+        async run(t) {
+            const { host, peer, own, hostWords } = await joinerWithOwnVault(t)
+            fs.mkdirSync(t.dir, { recursive: true })
+            const hostBefore = await textOf(host)
+            t.step('the joiner exports its vault')
+            const archive = path.join(t.dir, `${t.browser}-joiner.zip`)
+            await download(peer, t, archive)
+            const inZip = archiveFile(archive, 'sharing.md')
+            t.log(`the archive's sharing.md ends ${JSON.stringify(inZip?.slice(-120))}`)
+            t.expect(inZip?.includes(own), 'the archive holds the joiner’s own sharing.md')
+            t.expect(!inZip?.includes(hostWords), 'not the share’s copy (no host words in it)')
+            t.log(`still joined after the export: ${JSON.stringify((await stateOf(peer))?.share)} live ${(await stateOf(peer))?.live?.ready}`)
+            t.expect((await stateOf(peer))?.live?.ready, 'the joiner still live after the export')
+            await t.shots('exported')
+            t.step('the joiner imports it back (into its own vault, which has files)')
+            const result = await importVault(peer, archive)
+            t.log(result)
+            // Import goes into an empty vault only (README, "The whole
+            // vault"): refused here, and the count must be the joiner's
+            // own vault's, not the share's one-note copy.
+            const count = Number(/holds (\d+) files/.exec(result ?? '')?.[1] ?? 0)
+            t.expect(/^Not imported/.test(result ?? '') && count > 10, `refused, counting the joiner’s own vault: ${result}`)
+            t.expect((await stateOf(peer))?.live?.ready, 'the joiner still live after the refusal')
+            await idle(peer)
+            const s = await stateOf(peer)
+            t.log(`after the import: share ${JSON.stringify(s?.share)} live ${s?.live?.ready} file ${JSON.stringify(s?.file.path)} shows host words ${(await textOf(peer)).includes(hostWords)} own words ${(await textOf(peer)).includes(own)}`)
+            const mine = await ownFile(peer)
+            t.expect(mine?.includes(own) && !mine?.includes(hostWords), 'the joiner’s own sharing.md is its own after the import')
+            await idle(host)
+            t.eq(await textOf(host), hostBefore, 'the host’s note untouched by the joiner’s export and import')
+            if (s?.share) {
+                t.step('still joined: the joiner types, the host sees it')
+                const words = fresh('After import')
+                await typeAt(peer, lastParagraph(peer), ` ${words}`)
+                await t.within(host, async () => (await textOf(host)).includes(words), 8000, 'the host shows what the joiner typed after the import')
+                t.expect(!(await ownFile(peer))?.includes(words), 'not written into the joiner’s own sharing.md')
+            }
+            await t.shots('imported')
+        },
+    },
+    {
+        name: 'final2-host-export-import-with-peer',
+        tags: ['storage', 'accept', 'final2', 'share'],
+        timeout: 300_000,
+        async run(t) {
+            const { host, peer } = await (async () => {
+                const host = await t.host()
+                const link = await shareNote(host, 'edit')
+                await host.keyboard.press('Escape')
+                const peer = await t.peer()
+                await joinByToolbar(peer, link)
+                await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+                return { host, peer }
+            })()
+            fs.mkdirSync(t.dir, { recursive: true })
+            const words = fresh('Peer')
+            await typeAt(peer, lastParagraph(peer), ` ${words}`)
+            await t.within(host, async () => (await textOf(host)).includes(words), 8000, 'the host shows the peer’s words')
+            await t.settled([host, peer])
+            t.step('the host exports its vault')
+            const archive = path.join(t.dir, `${t.browser}-host.zip`)
+            await download(host, t, archive)
+            const inZip = archiveFile(archive, 'sharing.md')
+            t.expect(inZip?.includes(words), 'the archive’s sharing.md holds the peer’s words')
+            t.expect((await stateOf(peer))?.live?.people.some((p) => !p.away), 'the peer still sees the host after the export')
+            t.step('the host imports the archive back, the peer joined')
+            const result = await importVault(host, archive)
+            t.log(result)
+            t.expect(/^Not imported/.test(result ?? ''), `refused into a vault with files: ${result}`)
+            await idle(host)
+            const hs = await stateOf(host)
+            t.log(`host after the import: share ${JSON.stringify(hs?.share)} live ${hs?.live?.ready} file ${JSON.stringify(hs?.file.path)}; peer people ${JSON.stringify((await stateOf(peer))?.live?.people)}`)
+            await t.shots('imported')
+            t.step('the host types in sharing.md')
+            if (!hs?.file.path) await openNote(host, 'sharing.md')
+            const after = fresh('Host after import')
+            await typeAt(host, lastParagraph(host), ` ${after}`)
+            await idle(host)
+            for (const [side, page] of [['host', host], ['peer', peer]]) t.eq((await textOf(page)).split(words).length - 1, 1, `the peer’s words once on the ${side}`)
+            if ((await stateOf(host))?.share && (await stateOf(host))?.live?.ready) {
+                await t.within(peer, async () => (await textOf(peer)).includes(after), 8000, 'the share still live: the peer shows what the host typed')
+            } else {
+                await t.within(peer, async () => !(await stateOf(peer))?.live?.people.some((p) => !p.away), 8000, 'the share ended: the peer sees the host gone')
+            }
+            await t.shots('typed')
+        },
+    },
+    {
+        // The recipe on a joiner with a vault of its own: Export, Clear
+        // (which leaves the share), the setting, reload, Import; its own
+        // words back; the link pasted again joins again, live.
+        name: 'final2-joiner-switch-recipe',
+        tags: ['storage', 'idb', 'accept', 'final2', 'share'],
+        timeout: 900_000,
+        async run(t) {
+            const { host, peer, link, own, hostWords } = await joinerWithOwnVault(t)
+            fs.mkdirSync(t.dir, { recursive: true })
+            const target = t.browser === 'firefox' ? 'opfs' : 'indexeddb'
+            const hostBefore = await textOf(host)
+            t.step('Export, Clear vault on the joiner')
+            const archive = path.join(t.dir, `${t.browser}-joiner-recipe.zip`)
+            await download(peer, t, archive)
+            await titleBar(peer, '>Clear vault', 'Clear vault')
+            await waitFor(peer, async () => (await said(peer)).some((r) => r.includes('Nothing brings them back')), 5000, 'the confirmation')
+            await peer.keyboard.press('Enter')
+            const cleared = await waitFor(peer, async () => (await said(peer)).some((r) => r.startsWith('Cleared the vault')), 30_000, 'Cleared the vault').catch(() => false)
+            t.expect(cleared, 'the joiner told its vault was cleared')
+            t.eq((await stateOf(peer))?.share ?? null, null, 'the joiner left the share')
+            await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host sees the joiner gone')
+            await idle(host)
+            t.eq(await textOf(host), hostBefore, 'the host’s note untouched')
+            t.step(`the setting to ${target}, reload, Import`)
+            let row = await backendRow(peer)
+            for (let i = 0; i < 4 && !row.toLowerCase().endsWith(target); i++) {
+                await peer.keyboard.press('ArrowDown')
+                await peer.keyboard.press('Enter')
+                const was = row
+                await waitFor(peer, async () => (await backendRow(peer)) !== was, 5000, 'the row to change')
+                row = await backendRow(peer)
+            }
+            t.expect(row.toLowerCase().endsWith(target), `the setting reads ${target}: ${row}`)
+            await peer.keyboard.press('Escape')
+            await idle(peer)
+            await peer.reload({ waitUntil: 'domcontentloaded' })
+            await ready(peer, { timeout: 400_000 })
+            t.eq((await stateOf(peer))?.share ?? null, null, 'no share after the reload (it was left)')
+            const result = await importVault(peer, archive)
+            t.log(result)
+            t.expect(/(^|; )Imported/.test(result), `imported: ${result}`)
+            t.eq(await peer.evaluate(() => window.storageBackend), target, `the vault in ${target}`)
+            t.expect((await ownFile(peer))?.includes(own), 'the joiner’s own words back in its own sharing.md')
+            t.step('the link pasted again')
+            await joinByToolbar(peer, link)
+            await t.within(peer, async () => (await stateOf(peer))?.live?.ready && (await textOf(peer)).includes(hostWords), 10_000, 'joined again, live, the host’s note shown')
+            await t.within(host, async () => (await stateOf(host))?.live?.people.filter((p) => !p.away).length === 1, 10_000, 'the host sees the joiner again')
+            const words = fresh('Back')
+            await typeAt(peer, lastParagraph(peer), ` ${words}`)
+            await t.within(host, async () => (await textOf(host)).includes(words), 8000, 'the host shows what the joiner typed')
+            t.expect(!(await ownFile(peer))?.includes(hostWords), 'the share’s words not in the joiner’s own sharing.md')
+            await t.shots('rejoined')
+        },
+    },
+)

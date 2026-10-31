@@ -1420,3 +1420,115 @@ in Firefox.
 8. Looked: at 720 px the document outline keeps its column and the title
    wraps to two lines (m3-final-10-narrow-dark-peer-firefox); the
    indicators themselves are fine.
+
+## Final re-pass (2026-10-31, tip dae61cc5)
+
+Fresh Opus subagent, worktree `/work/wt/final2` (`wip/final2`), dev
+server `wt-final2-dev` on 5193, every run under a systemd unit with the
+wrapper browsers. Two contexts per live case over the dev server's `?ws`
+relay, real keys, clicks and pastes, every wait on the test surface. New
+cases are prefixed `final2-`, added to the existing matrices
+(`live.scenario.mjs`, `links.scenario.mjs`, `accept-live-components`,
+`accept-idb`); the ones failing on the editor are marked `open:`.
+
+### The whole suite
+
+`pnpm scenarios --browser both` (unit `wt-final2-suite`, 2 workers per
+engine, started once `gate-final-fixes` had ended): **471/482 passed in
+20 min 5 s wall** (36 min 42 s CPU, 78 min 56 s summed), 4 open ones
+failing as recorded (`final-two-shares-{edit,comment}`, both browsers), 4
+slow timing proofs not run. The run already held my first `final2-` cases
+(34); without them: **447/448** of the existing cases passed.
+
+| case | in the suite | alone (3 × 2) | verdict |
+|---|---|---|---|
+| `accept-focus-empty-fence-reload` (Firefox) | the typed fence's field did not take the focus within 3 s; the empty fence not in the note after the reload | 6/6 pass | intermittent (load), 1 in the suite |
+| `final2-first-click-{player-remove,title-bar,wikilink-ungranted}` | failed, both browsers | see the ranked list | findings, marked `open` since |
+| `final2-{joiner,host}-export-import*` | my case's harness error (Import into a vault with files is refused before any file chooser; the case waited for one) | fixed in the case, 8/8 since | not the editor |
+
+Ten slowest: `final-two-shares-comment` 41.2 s (Firefox) and 40.9 s
+(Chromium), `final2-joiner-export-import` 40.8 s (Chromium, the harness
+error above), `final-two-shares-edit` 40.4 s and 40.0 s,
+`final2-joiner-export-import` 39.8 s (Firefox), `final2-host-export-import-with-peer`
+39.1 s and 38.2 s, `accept-chrome-settings-file-rounds` 37.4 s (Firefox)
+and 36.8 s (Chromium).
+
+The `final2-` set (19 cases × 2 browsers) then ran three more times
+(`--grep final2-`, the first with `--acceptance`): 32/32 non-open pass in
+each run; the 6 open ones fail in runs 2 and 3; in the acceptance run
+(slower, a shot per step) `player-remove` passed in both browsers and
+`title-bar` in Chromium.
+
+Item 6's headers: `curl -I` on `/` and `/?ws` shows no
+`Cross-Origin-Embedder-Policy` or `-Opener-Policy`; the embed cases pass
+in Firefox.
+
+### The items
+
+Each item's existing cases rerun with `--acceptance` in both browsers
+(all pass but the open `final-two-shares-*`), plus the new neighbours.
+
+| item | what I did | Chromium | Firefox | cases | shots | verdict |
+|---|---|---|---|---|---|---|
+| 1 join, live by default | suite's `join-settles`, `share-join`, `final-join-*`; new: the whole join and a rejoin by reload with the editor's own windows (`timing: 'real'`); Leave share → reload → paste the link again → type both ways → reload again; Stop editing live → reload → *Edit live* → reload | settles, no "Joining…", live both sides, one caret each way at once, both with real timing and after every rejoin; Stop editing live holds across the reload, *Edit live* brings it back and the reload keeps that; after the second reload of the leave/rejoin case the words typed vanished from both sides once (1 of 14 runs) | same; the vanishing not seen (0/5) | `join-settles`, `final2-join-and-rejoin-real-timing`, `final2-leave-reload-rejoin-type`, `final2-stop-live-reload-start-again` | m3-final2-1-join-{host,peer}-firefox, m3-final2-1-real-timing-rejoined-peer-chromium, m3-final2-1-leave-rejoin-peer-firefox, m3-final2-1-live-again-peer-chromium | passes; intermittent 1/14 (Chromium): words typed just after a rejoin lost (4 below) |
+| 2 suggestion controls | suite's `accept-controls-*` (light/dark, 1400/1000, ✓ × by mouse and keys), `final-item-deleted-suggested`, `final-suggestion-undone` | ✓ × beside the suggestion, by keys; accepted on both sides | same | `accept-controls-*` | m3-final2-2-controls-light-chromium, m3-final2-2-controls-dark-firefox | passes |
+| 3 preview, target edited | suite's `preview-target-edited` (the exact sequence), `preview-hidden-offered-back`, `final-preview-equivalent-forms` | the card follows, never vanishes; "Show in note" offered while editing | same | as named | m3-final2-3-editing-firefox | passes |
+| 4 auto-embed removal | suite's `embed-removed`, `final-embed-removed-live` | × writes `{.nopreview}`, link stays, back from the popover, on both sides of a share | same | as named | m3-final2-4-removed-firefox | passes |
+| 5a every component, first clicks | suite's component table (`accept-c-*`, all pass) and `final-first-click-*`, `critic-first-click-*`; new: the joiner's first click, while its input is held, on a player's ×, a table cell (then typing), a wikilink, the title bar's field (then typing), the live status; the first tick of a task after a rejoin by reload | table cell, live status, task after rejoin: work at once. **Player ×: the first click removes nothing** (the second does). **Title bar: keys typed go into the shared note's heading**, on both sides | same | `final2-first-click-*` (3 open) | m3-final2-5a-player-x-first-click-peer-chromium, m3-final2-5a-title-bar-keys-in-heading-host-firefox | fails on two controls (2, 3 below) |
+| 5b grant boundary | suite's `grant-boundary`, `acc2-a-5b-*`, `acc3-*`, `accept-neighbours-*`; `final-two-shares-*` (open); new: the joiner clicks a wikilink to README.md (not granted), types there | nothing of README reaches the peer, nothing it types there reaches the host's README or note; but the peer is taken to an **empty, editable "README.md"**, off the shared note, nothing said. Two shares: still drops the first share's peer | same | `grant-boundary`, `final-two-shares-*` (open), `final2-first-click-wikilink-ungranted` (open) | m3-final2-5b-host-embed-elsewhere-peer-firefox, m3-final2-5b-two-shares-peerA-host-back-firefox, m3-final2-5b-wikilink-readme-peer-chromium | boundary holds; fails: two shares (1), wikilink (5) |
+| 6 caret and embed | suite's `caret-and-embed`, `final-caret-embed-*`, `critic-caret-embed-*`; new: cut → Ctrl+Z → Ctrl+Shift+Z → Ctrl+Z; a preview card (test.md's ogp.me) cut and pasted; an embed copied into another note; cut on a live share by the host and by the peer, pasted after the heading | each step once, as expected; the other side follows (line and player gone, back once at the new place, same Markdown both sides) | same | `final2-embed-cut-undo-redo`, `final2-card-cut-paste`, `final2-embed-copy-other-note`, `final2-embed-cut-live-{host,peer}` | m3-final2-6-cut-pasted-firefox, m3-final2-6-cut-live-host-firefox | passes |
+| 7 menu label class | suite's `menu-label`, `final-menus-without-label` | no `-item-label` anywhere | same | as named | m3-final2-7-block-menu-firefox | passes |
+| 8 Commands | suite's `commands-actions`, `final-commands-and-slash-apart` | actions only; `/` insertions only | same | as named | m3-final2-8-commands-chromium | passes |
+| 9 save as you type, dot | suite's `settings-file-autosave`, `-race`, `accept-chrome-*`, `final-autosave-by-the-file-text`, `final-dot-while-the-peer-types-*` | the toggle holds; unsaved until ⌘S | same | as named | m3-final2-9-unsaved-firefox | passes |
+| 10 presence indicator | suite's `indicators-place`, `final-indicators-narrow-dark` | outside the field, in the title bar | same | as named | m3-final2-10-indicators-chromium | passes |
+| 11 storage switch / vault commands | suite's `idb-switch-recipe`, `storage-switch-recipe`, `final-switch-recipe-share-and-settings`, `critic-*-clears-*`, `final-leave-share-*`; new: a joiner (own vault) exports (its own files, not the share's copy), imports (refused: "this vault holds 314 files", its own count; still live); a host with a peer joined exports (the peer's words in it) and imports (refused, the share live, the peer gets the host's next words); a joiner does the whole recipe (Clear leaves the share, import back, the link joins again, live); a `?join` page's Clear vault ("The vault is empty already", the share kept) | as said | same | `final2-joiner-export-import`, `final2-host-export-import-with-peer`, `final2-joiner-switch-recipe`, `final2-join-page-clears-vault` | m3-final2-11-joiner-recipe-rejoined-peer-chromium, m3-final2-11-recipe-share-after-firefox | passes |
+
+### What failed or looked wrong, ranked
+
+1. **A second share drops the first share's peer** (5b). Unchanged, the
+   recorded design change: `final-two-shares-{edit,comment}` fail in
+   every run, both browsers. Shot m3-final2-5b-two-shares-peerA-host-back-firefox.
+2. **Keys typed in the title bar right after a join go into the shared
+   note** (5a, the first click). Host shares sharing.md (Can edit); the
+   peer pastes the link, Enter; as soon as the note shows, the peer
+   clicks the title bar's field, Ctrl+A, types `q` and four letters: the
+   field keeps "sharing.md", the first letters land at the start of the
+   heading ("qSharing a note, live") on the peer **and the host**; a
+   second try, once the join is over, works. Fails 10 of 11 runs (passed
+   once in Chromium with the acceptance run's slower pace). SESSION.md's
+   critic note says the guard drops chrome keys only once the session is
+   ready; before ready they still reach the note. Case
+   `final2-first-click-title-bar` (open); shot
+   m3-final2-5a-title-bar-keys-in-heading-host-firefox.
+3. **A joiner's first click on a player's × removes nothing** (5a, the
+   first click). Host types a YouTube URL on its own line after the list,
+   shares (Can edit); the peer joins; as soon as the player shows, hover,
+   click its ×: the × takes the focus, the player and the line stay,
+   no `{.nopreview}` on either side; a second click works. Fails 9 of 11
+   runs, both browsers (passed in the acceptance run). Likely the held
+   press's synthetic replay (SESSION.md: "a control acting on `isTrusted`
+   would not act"). Case `final2-first-click-player-remove` (open); shot
+   m3-final2-5a-player-x-first-click-peer-chromium.
+4. **Words typed right after a rejoin vanished, once** (1). In
+   `final2-leave-reload-rejoin-type`, after the peer's second reload
+   (rejoined by itself), the peer typed a sentence: the host showed it,
+   then after both settled neither side had it (nor the host's sentence
+   typed after). 1 of 14 runs (Chromium, under the lead's gate load); not
+   seen again in 13. Recorded as intermittent, no shot (the step's shots
+   are taken only with `--acceptance`).
+5. **A wikilink to a note not granted opens an empty note** (5b,
+   looked wrong). Host writes `[[README` → README.md in sharing.md,
+   shares; the peer clicks the link: its field says README.md, the note
+   is empty and editable, the shared note gone from view, nothing says
+   README is not shared. Nothing leaks (what the peer types there reaches
+   neither the host's README nor its note), but a person reads "README is
+   empty". Every run, both browsers. Case `final2-first-click-wikilink-ungranted`
+   (open); shot m3-final2-5b-wikilink-readme-peer-chromium.
+6. Intermittent: `accept-focus-empty-fence-reload` (Firefox) once in the
+   suite, 0/6 alone.
+7. Looked: on a `?join` page, Clear vault says "The vault is empty
+   already" and keeps the share; consistent with "the commands act on
+   the person's own vault", though the README's "Clear vault first
+   leaves the share" reads as if it always does. Not tried: a Chromium
+   host with a Firefox peer (the maintainer's setup): the runner runs one
+   engine per scenario.
