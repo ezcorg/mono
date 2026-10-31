@@ -1,12 +1,13 @@
 import { Extension } from '@tiptap/core'
 import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model'
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { Mapping } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import * as A from '@automerge/automerge/slim'
 import type { SchemaAdapter } from '@automerge/prosemirror'
 import type { Signer } from '@joinezco/storage'
 import { fileReadMeta } from '../extensions/filesystem'
+import { keptPosition } from '../extensions/doc-diff'
 import { AutomergeSchema, UNKNOWN_BLOCK, automergeAdapter } from './automerge-adapter'
 import { amIndex, applyPatches, collect, diffOps, fromSpans, patchWindow, pmPosition, toSpans, topLevelRegion, unitSchema, type Op, type UnitSchema } from './index-map'
 
@@ -1379,6 +1380,25 @@ export class LiveSession {
             tr = view.state.tr.replaceWith(from, to, blocks)
         }
         tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote').setMeta(REMOTE_NO_AUTOLINK, true)
+        // This replica's caret kept where it was when the block it stands in
+        // was replaced only for an attribute (a peer ticking the task the host
+        // types in): mapped through the replacement it fell out of the block,
+        // and the host's next keys went into the paragraph after
+        // (final5-tick-while-host-types-in-line). Carried by where the two
+        // documents agree, attributes aside, as a whole note read in is.
+        const selection = view.state.selection
+        if (selection instanceof TextSelection && (tr.mapping.mapResult(selection.anchor).deleted || tr.mapping.mapResult(selection.head).deleted)) {
+            const kept = keptPosition(view.state.doc, tr.doc)
+            const anchor = kept(selection.anchor)
+            const head = kept(selection.head)
+            if (anchor !== null && head !== null) {
+                try {
+                    tr.setSelection(TextSelection.create(tr.doc, anchor, head))
+                } catch {
+                    // (a position no longer in text: the mapped one stands)
+                }
+            }
+        }
         this.baseline = tr.doc
         this.mirrored(tr.doc)
         const t1 = performance.now()

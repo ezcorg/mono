@@ -4,6 +4,7 @@ import { frames, pasteIntoField, waitFor } from '../../../test/utils'
 import { harnessFor } from '../../../test/live/people'
 import { reservingBrowser } from '../keys'
 import { keptPosition, liveOf } from './live'
+import { mapHeldPress, type HeldPress } from '../extensions/filesystem'
 import { shareOf } from './share'
 import { initLive } from './sync-plugin'
 import { settingsOf } from '../settings'
@@ -18,7 +19,7 @@ import { settingsOf } from '../settings'
  * clicked since.
  */
 
-const { NOTE, person, shared, text, until, quiet } = harnessFor()
+const { NOTE, person, shared, join, text, until, quiet } = harnessFor()
 
 const field = (container: HTMLElement) => container.querySelector('.cm-toolbar-input') as HTMLInputElement
 const caretsIn = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.ezco-mde-presence')].map((el) => el.dataset.author)
@@ -243,18 +244,22 @@ describe('Typing the instant a joined note shows', () => {
         expect((bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement).checked).toBe(true)
     }, 30_000)
 
-    it('keeps keys typed on after Enter on a pasted link out of the joined note', async () => {
+    it('after Enter on a pasted link: keys in the field stay out of the note, keys once the focus is in the note go in once', async () => {
         const { alice, bob, go } = await heldJoin(NOTE)
-        // No click: the person types on in the field it pasted into.
+        // No click, the field still focused: the field's.
+        expect(document.activeElement).toBe(field(bob.container))
         await userEvent.keyboard('zqx')
         await waitFor(() => text(bob).includes('First paragraph.'), 8000, 5)
+        // The join put the focus in the note: the note's, at the caret.
+        await waitFor(() => bob.editor.view.hasFocus(), 3000)
         await userEvent.keyboard('wvk')
         go()
-        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready, 8000)
-        await frames(4)
+        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready && markdown(alice).includes('wvk'), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: markdown(alice).slice(0, 60), bob: markdown(bob).slice(0, 60) }))
+        })
         for (const p of [alice, bob]) {
             expect(markdown(p)).not.toContain('zqx')
-            expect(markdown(p)).not.toContain('wvk')
+            expect(markdown(p).split('wvk').length - 1).toBe(1)
         }
     }, 30_000)
 
@@ -442,6 +447,85 @@ describe('Typing the instant a joined note shows', () => {
         await (bob.editor.storage as any).wikilink.follow('README', null)
         await waitFor(() => (bob.container.querySelector('.cm-search-status')?.textContent ?? '').includes('README.md is not shared with you'), 3000)
         expect(persistence.options.filepath).toBe('notes/plan.md')
+    }, 30_000)
+
+    it('carries a kept press to the task pressed through the changes that arrive, and drops it when twins make it unknowable', async () => {
+        const alice = await person('alice', { 'notes/plan.md': `${NOTE}\n\n- [ ] Twin\n- [ ] Twin\n` })
+        const { state } = alice.editor
+        const items: number[] = []
+        state.doc.descendants((node, pos) => {
+            if (node.type.name === 'taskItem' && node.textContent === 'Twin') items.push(pos)
+            return true
+        })
+        expect(items).toHaveLength(2)
+        const press = (): HeldPress => ({ target: document.body, selector: 'input', inBlock: 0, dx: 0, dy: 0, pos: items[1], type: 'taskItem', text: 'Twin' })
+        const twinNode = state.doc.nodeAt(items[0])!
+        // A twin inserted above (a change with a mapping): carried to the
+        // task pressed, now the third.
+        const inserted = state.tr.insert(items[0], twinNode)
+        const carried = press()
+        mapHeldPress(carried, inserted)
+        expect(carried.pos).toBe(items[1] + twinNode.nodeSize)
+        expect(inserted.doc.nodeAt(carried.pos!)?.textContent).toBe('Twin')
+        // The pressed task itself deleted: dropped.
+        const deleted = state.tr.delete(items[1], items[1] + twinNode.nodeSize)
+        const gone = press()
+        mapHeldPress(gone, deleted)
+        expect(gone.pos).toBeNull()
+        // The whole note read in with a twin more: which one was pressed
+        // cannot be told; dropped rather than guessed.
+        const readIn = state.tr.replaceWith(0, state.doc.content.size, inserted.doc.content)
+        const unknowable = press()
+        mapHeldPress(unknowable, readIn)
+        expect(unknowable.pos).toBeNull()
+        // Read in the same (no twin more): carried.
+        const same = state.tr.replaceWith(0, state.doc.content.size, state.doc.content)
+        const kept = press()
+        mapHeldPress(kept, same)
+        expect(kept.pos).toBe(items[1])
+        // Its own text typed in (a change, then a note read in with it):
+        // still the task pressed.
+        const typedEnd = items[1] + twinNode.nodeSize - 2
+        const typed = state.tr.insertText(' and more', typedEnd)
+        const edited = press()
+        mapHeldPress(edited, typed)
+        expect(edited.pos).toBe(items[1])
+        const readTyped = state.tr.replaceWith(0, state.doc.content.size, typed.doc.content)
+        const editedReadIn = press()
+        mapHeldPress(editedReadIn, readTyped)
+        expect(editedReadIn.pos).toBe(items[1])
+        // Deleted, in a note read in whole: not the next block in its place.
+        const readDeleted = state.tr.replaceWith(0, state.doc.content.size, deleted.doc.content)
+        const goneReadIn = press()
+        mapHeldPress(goneReadIn, readDeleted)
+        expect(goneReadIn.pos).toBeNull()
+    })
+
+    it('keeps the caret in a task the other side ticks', async () => {
+        await initLive()
+        const { alice, link } = await shared('edit', `${NOTE}\n\n- [ ] Ship it\n`)
+        await liveOf(alice.editor)!.start()
+        const bob = await join('bob', link)
+        await liveOf(bob.editor)!.start()
+        await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready, 8000)
+        const taskAt = (p: typeof alice) => {
+            let at = -1
+            p.editor.state.doc.descendants((node, pos) => {
+                if (node.type.name === 'taskItem' && node.textContent === 'Ship it') at = pos
+                return true
+            })
+            return at
+        }
+        // Alice's caret at the end of the task's text.
+        const end = taskAt(alice) + alice.editor.state.doc.nodeAt(taskAt(alice))!.nodeSize - 2
+        alice.editor.commands.setTextSelection(end)
+        // Bob ticks it.
+        const pos = taskAt(bob)
+        bob.editor.view.dispatch(bob.editor.state.tr.setNodeMarkup(pos, undefined, { ...bob.editor.state.doc.nodeAt(pos)!.attrs, checked: true }))
+        await until([alice, bob], () => /\[x\] Ship it/.test(markdown(alice)), 8000)
+        const { $head } = alice.editor.state.selection
+        expect($head.parent.textContent).toBe('Ship it')
+        expect($head.parentOffset).toBe('Ship it'.length)
     }, 30_000)
 })
 

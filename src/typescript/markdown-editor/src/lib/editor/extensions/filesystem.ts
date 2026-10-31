@@ -19,7 +19,10 @@ import { scrollContainerOf } from '../ui/layout'
 import { keyFor, matchesKey } from '../keys'
 import { chromeOutside } from '../ui/chrome-end'
 import { lineHunks } from '../ui/line-change'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Transaction as PMTransaction } from '@tiptap/pm/state'
+import type { EditorView as PMView } from '@tiptap/pm/view'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import { diffRange, keptPosition } from './doc-diff'
 
 // File extensions that open as prose (the normal Markdown editor). Everything
 // else opens in a standalone code editor (a @joinezco/codeblock instance that
@@ -204,6 +207,9 @@ export interface FileSystemStorage {
     /** @internal The person went to a text field of the chrome while held
      *  (pressed it, or moved the focus there): its keys are its own. */
     fieldClaimed: boolean
+    /** @internal The note had the focus and lost it to nothing while held
+     *  (made not editable): keys on the page's body are the note's. */
+    noteFocusLost: boolean
     /** @internal What held the focus when the hold began. */
     holdFocus: Element | null
     /** The version the open note was loaded or last saved as, when loads
@@ -255,77 +261,161 @@ export interface FileSystemStorage {
 export interface HeldPress {
     /** The element pressed (gone, maybe, once the note is drawn again). */
     target: Element
-    /** Its tag and classes, and its index among the note's elements
-     *  matching them. */
+    /** Its tag and classes, and its index among the elements matching them
+     *  inside its block's DOM. */
     selector: string
-    index: number
+    inBlock: number
     /** The press's offset in the element's box. */
     dx: number
     dy: number
-    /** The text of the block it stands in (a task item's, a callout's, a
-     *  code block's), and its index among the controls of its selector in
-     *  blocks of that text: found again by them, wherever the block is now. */
-    anchor: string
-    among: number
+    /** The position before the block it stands in (the task item, the
+     *  callout, the code block, the paragraph), mapped through every change
+     *  of the note while held (`mapHeldPress`), or null once it cannot be
+     *  (the block deleted, or the note read in whole and the block's text
+     *  ambiguous there). */
+    pos: number | null
+    /** The block's type and own text: the mapped block must still be it. */
+    type: string
+    text: string
     /** Being pressed again (`replayPress`): let through. */
     replaying?: boolean
 }
+
+type PressView = Pick<PMView, 'dom' | 'state' | 'posAtDOM' | 'nodeDOM'>
 
 /** The press of `event` as a `HeldPress` when it lands on a control the
  *  note draws (inside a `contenteditable="false"` part of it: a node view's
  *  box or button, a widget, a code block), or null for a press in the
  *  note's text, whose caret the session keeps (live.ts, `keepCaret`). */
-function heldPressOf(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, event: MouseEvent): HeldPress | null {
+function heldPressOf(view: PressView, event: MouseEvent): HeldPress | null {
     const pressed = event.target as Element | null
     if (!pressed || event.button !== 0 || !(pressed instanceof Element)) return null
     const control = pressed.closest('[contenteditable="false"]')
     if (!control || control === view.dom || !view.dom.contains(control)) return null
     // The control itself, not the glyph drawn in it: a press on a button's
-    // icon lands on an SVG `<path>`, found again by nothing reliable (its
-    // tag alone, among every icon of the note) and no `HTMLElement`, so
-    // the replay pressed nothing (a player's ×: final2-first-click-player-remove).
+    // icon lands on an SVG `<path>`, found again by nothing reliable and no
+    // `HTMLElement` (a player's ×: final2-first-click-player-remove).
     // (Not in text being edited, a code block's: its line is the target,
     // and its scroller, focusable, is no control.)
     const lifted = pressed.closest('[contenteditable="true"]') ? null : (pressed.closest('button, a, input, select, textarea, label, [role="button"], [role="link"], [tabindex]') as Element | null)
     const target = lifted ?? pressed
     if (!control.contains(target) && target !== control) return null
+    // The block: the innermost node of the note whose DOM holds the control.
+    let at: number
+    try {
+        at = view.posAtDOM(target, 0)
+    } catch {
+        return null
+    }
+    const $at = view.state.doc.resolve(Math.min(at, view.state.doc.content.size))
+    let pos: number | null = null
+    let blockDom: Element | null = null
+    for (let depth = $at.depth; depth >= 1 && pos === null; depth--) {
+        const dom = view.nodeDOM($at.before(depth))
+        if (dom instanceof Element && (dom === target || dom.contains(target))) {
+            pos = $at.before(depth)
+            blockDom = dom
+        }
+    }
+    // A node right after the position (an atom, a node view starting there).
+    if (pos === null) {
+        const dom = view.nodeDOM(at)
+        if (dom instanceof Element && dom.contains(target)) {
+            pos = at
+            blockDom = dom
+        }
+    }
+    const node = pos === null ? null : view.state.doc.nodeAt(pos)
+    if (pos === null || !blockDom || !node) return null
     const selector = target.tagName.toLowerCase() + [...target.classList].map((name) => `.${CSS.escape(name)}`).join('')
-    const index = [...view.dom.querySelectorAll(selector)].indexOf(target)
-    if (index < 0) return null
-    const anchor = anchorText(view.dom, target)
-    const among = [...view.dom.querySelectorAll(selector)].filter((el) => anchorText(view.dom, el) === anchor).indexOf(target)
+    const inBlock = [...blockDom.querySelectorAll(selector)].indexOf(target)
+    if (inBlock < 0 && blockDom !== target) return null
     const box = target.getBoundingClientRect()
-    return { target, selector, index, dx: event.clientX - box.left, dy: event.clientY - box.top, anchor, among }
+    return { target, selector, inBlock, dx: event.clientX - box.left, dy: event.clientY - box.top, pos, type: node.type.name, text: node.textContent }
 }
 
-/** The blocks a control is found again in, by their text. */
-const ANCHOR_BLOCKS = 'li, p, h1, h2, h3, h4, h5, h6, blockquote, [data-callout], .cm-editor, td, th, figure'
+/** Whether `tr` reads the whole note in (live mode's first sight of a joined
+ *  note: one step from 0 to the end), which maps no position. */
+const readsWholeNote = (tr: PMTransaction) => tr.steps.length === 1 && (tr.steps[0] as unknown as { from?: number }).from === 0 && (tr.steps[0] as unknown as { to?: number }).to === tr.before.content.size
 
-/** The text of the block `el` stands in (the innermost of `ANCHOR_BLOCKS`
- *  in the note), or the note's when none: its own text only, not what
- *  widgets draw in it (a peer's caret and its name, a suggestion, a
- *  control's glyph), which come and go between the press and its replay
- *  (a host's caret arriving in the task's line kept the box unticked:
- *  final-task-ticked-edit). */
-function anchorText(root: HTMLElement, el: Element): string {
-    const found = el.closest(ANCHOR_BLOCKS)
-    const block = found && root.contains(found) ? found : root
-    const copy = block.cloneNode(true) as Element
-    copy.querySelectorAll('[contenteditable="false"]').forEach((widget) => widget.remove())
-    return copy.textContent ?? ''
+/** How many nodes of `type` with `text` the document holds. */
+function twins(doc: PMNode, type: string, text: string): number {
+    let count = 0
+    doc.descendants((node) => {
+        if (node.type.name === type && node.textContent === text) count++
+        return true
+    })
+    return count
 }
 
-/** Press a kept press again, on the same control in the note as drawn now:
- *  the one of its selector in a block of the same text, by its place among
- *  those (a note read in again, and changed since by the others, still has
- *  it: the whole note's text once had to be the same, and a host typing
- *  in the heading meanwhile made the replay press nothing:
- *  final3-first-click-while-host-types). Its mousedown (a code block places
- *  its caret by it), the focus where the browser would give it, its mouseup
- *  and click (a checkbox ticks on a click, synthetic or not). Nothing when
- *  the block changed or the control is gone. */
-function replayPress(view: { dom: HTMLElement; state: { doc: { textContent: string } } }, press: HeldPress): void {
-    const target = [...view.dom.querySelectorAll(press.selector)].filter((el) => anchorText(view.dom, el) === press.anchor)[press.among]
+/**
+ * Carry a kept press's block across `tr`. A change is mapped (a block added
+ * above moves it, text typed in it leaves it where it is, the block deleted
+ * drops it). A whole note read in maps nothing, so the block is carried by
+ * where the two documents agree (`diffRange`), and kept only when that is
+ * certain:
+ *
+ * - the block's text the same, and no block of its type and text appeared
+ *   or went (or it is the only one now): with twins changing, which one was
+ *   pressed cannot be told, and a guess pressed another task
+ *   (critic4-first-click-twin-tasks-host-splits);
+ * - the block's text changed (the host typing in the clicked task's own
+ *   line: final4-first-click-same-block-while-host-types) only when every
+ *   difference lies inside it, so the block there is the one pressed,
+ *   edited, and not the next one moved into its place (the line deleted).
+ *
+ * Otherwise the press is dropped.
+ */
+export function mapHeldPress(press: HeldPress, tr: PMTransaction): void {
+    if (press.pos === null || !tr.docChanged) return
+    if (readsWholeNote(tr)) {
+        const pos = press.pos
+        press.pos = null
+        const node = tr.before.nodeAt(pos)
+        if (!node) return
+        const range = diffRange(tr.before, tr.doc)
+        if (!range) {
+            press.pos = pos
+            return
+        }
+        const kept = keptPosition(tr.before, tr.doc)(pos)
+        const now = kept === null ? null : tr.doc.nodeAt(kept)
+        if (kept === null || !now || now.type.name !== press.type) return
+        if (now.textContent === node.textContent) {
+            const before = twins(tr.before, press.type, node.textContent)
+            const after = twins(tr.doc, press.type, node.textContent)
+            if (before === after || after === 1) press.pos = kept
+            return
+        }
+        // Edited: every difference inside the block's content.
+        if (range.start > pos && range.endA < pos + node.nodeSize - 1 && kept === pos) press.pos = kept
+        return
+    }
+    // Its inside, not the boundary before it: a block deleted whole leaves
+    // that boundary standing (it maps to the next block's), while every
+    // position inside it is deleted.
+    const inside = tr.mapping.mapResult(press.pos + 1, -1)
+    press.pos = inside.deleted ? null : inside.pos - 1
+}
+
+/** Press a kept press again, on the same control: in the block it was
+ *  pressed in, found by its position mapped through what changed meanwhile
+ *  (the session's reading-in, the others' changes; `mapHeldPress`) and
+ *  confirmed by its type and a control of the kind pressed in it. Nothing
+ *  when the block is gone or could not be told from twins: a press on
+ *  another control is never made. Its mousedown (a code block places its caret by it), the
+ *  focus where the browser would give it, its mouseup and click (a
+ *  checkbox ticks on a click, synthetic or not). */
+function replayPress(view: PressView, press: HeldPress): void {
+    if (press.pos === null) return
+    // The block the position was carried to: still a block of that kind
+    // (its text may have changed: the mapping, not the text, says it is the
+    // one pressed), holding a control of the kind pressed.
+    const node = view.state.doc.nodeAt(press.pos)
+    if (!node || node.type.name !== press.type) return
+    const blockDom = view.nodeDOM(press.pos)
+    if (!(blockDom instanceof Element)) return
+    const target = press.inBlock < 0 ? blockDom : blockDom.querySelectorAll(press.selector)[press.inBlock]
     if (!target) return
     const box = target.getBoundingClientRect()
     const init: MouseEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: box.left + press.dx, clientY: box.top + press.dy, view: target.ownerDocument.defaultView }
@@ -445,6 +535,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             loads: 0,
             joiningFromField: false,
             fieldClaimed: false,
+            noteFocusLost: false,
             holdFocus: null,
             version: null,
             documentVersion: 0,
@@ -521,6 +612,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     const isChromeField = (target: Node | null) => !!target && chromeOutside(editor).some((part) => part.contains(target)) && !!(target as Element).closest?.('input, textarea, [contenteditable="true"]')
                     // The person going to a text field of the chrome while
                     // held: its keys are the field's (above).
+                    const onFocusOut = (event: FocusEvent) => {
+                        if (storage.switching > 0 && !event.relatedTarget) storage.noteFocusLost = true
+                    }
+                    view.dom.addEventListener('focusout', onFocusOut)
                     const onClaim = (event: Event) => {
                         if (storage.switching <= 0 || !isChromeField(event.target as Node | null)) return
                         if (event.type === 'focusin' && event.target === storage.holdFocus) return
@@ -533,7 +628,12 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // of the editor's (the file tree's rename, a comment's
                         // composer), which takes its own keys.
                         const target = event.target as Node | null
-                        const afterClick = target === document.body && storage.heldClick !== null
+                        // On the page's body: the note's when the person clicked
+                        // into it, or when it had the focus and lost it to the
+                        // hold (a joined note made not editable until its live
+                        // document is in: Chromium drops the focus then, and the
+                        // keys typed on after Tab went nowhere: critic4-join-keys-tab).
+                        const afterClick = target === document.body && (storage.heldClick !== null || storage.noteFocusLost)
                         // In the chrome outside the note, only its text field
                         // (the toolbar's): a button there (the live status,
                         // the save dot) takes its own keys. Kept, Enter on
@@ -553,19 +653,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // where the field had the focus when the hold began
                         // ("Create new file": the name's field, then the
                         // new file's first words).
-                        // A share link opened by Enter in the field: keys
-                        // typed on are not the note's (the field keeps them,
-                        // and its text gives way to the note's name once
-                        // joined); unless the person clicked into the note
-                        // since (its first keys, where the click put them).
-                        if (storage.joiningFromField && storage.heldClick === null && !storage.heldPress) {
-                            if (isChromeField(target)) return
-                            if (view.dom.contains(target) || target === document.body) {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                return
-                            }
-                        }
+                        // A share link opened by Enter in the field: while the
+                        // field still has the focus, its keys are the field's
+                        // (its text gives way to the note's name once joined);
+                        // once the focus is in the note (the join put it there,
+                        // or Tab or a click moved it) they are the note's, kept
+                        // and typed at the caret as a joiner's first keys are
+                        // (critic4-join-keys-tab: dropped, they reached
+                        // neither).
+                        if (storage.joiningFromField && isChromeField(target)) return
                         const chromeField = !liveReady && !storage.fieldClaimed && isChromeField(target)
                         if (!target || !(afterClick || view.dom.contains(target) || !!storage.codeHost?.contains(target) || chromeField)) return
                         // Caret keys too, in the note (End after a click, as a
@@ -585,6 +681,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     document.addEventListener('click', onUp, true)
                     return {
                         destroy: () => {
+                            view.dom.removeEventListener('focusout', onFocusOut)
                             document.removeEventListener('keydown', onKey, true)
                             document.removeEventListener('mousedown', onClaim, true)
                             document.removeEventListener('focusin', onClaim, true)
@@ -593,6 +690,13 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                             document.removeEventListener('click', onUp, true)
                         },
                     }
+                },
+                // A kept press's block carried through every change while
+                // held: the joined note read in, the others' changes after.
+                appendTransaction: (transactions) => {
+                    const press = storage.heldPress
+                    if (press) for (const tr of transactions) mapHeldPress(press, tr)
+                    return null
                 },
                 props: {
                     handleKeyDown: () => storage.switching > 0,
@@ -1356,6 +1460,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             if (on && storage.switching === 0) {
                 storage.heldClick = null
                 storage.fieldClaimed = false
+                storage.noteFocusLost = false
                 storage.holdFocus = document.activeElement
             }
             storage.switching = Math.max(0, storage.switching + (on ? 1 : -1))

@@ -451,3 +451,94 @@ browsers, 2 workers each, under systemd once `gate-final` had ended:
 `-item2` 23.2 s (Firefox), `acc2-a-5b-edit` 21.1 s and
 `settings-file-race` 20.8 s (Chromium).
 
+
+## Round 5: the round-4 critic's two edges (worktree final-fixes4, on 7d785467)
+
+The critic's six cases are in the matrix (`critic4-*`); both `open`
+markers are gone.
+
+1. **A kept press could tick another task of the same text**
+   (`critic4-first-click-twin-tasks-host-splits`, 3/3 both browsers:
+   Chromium ticked the middle twin, Firefox none). Cause: `replayPress`
+   found the box by its index among blocks of the same text; a twin added
+   above shifted it, a half-typed one left the index past the end. Fix
+   (`filesystem.ts`): the kept press records the position of the block it
+   stands in, with its type and own text, and maps it through every
+   change of the note while held (`mapHeldPress`, the switch guard's
+   `appendTransaction`): a change moves it, the block deleted drops it.
+   The session's first reading-in replaces the whole note and maps
+   nothing: there the block is carried by where the documents agree
+   (`keptPosition`, now in `extensions/doc-diff.ts`) only while no block
+   of the same type and text appeared or went; with twins changing, which
+   one was pressed cannot be told, and the press is dropped. At the
+   replay the block at the mapped position must still have that type and
+   text, or nothing is pressed. Proof: the critic's case and two more,
+   `final4-first-click-twin-tasks-host-inserts-above` and
+   `-host-edits-pressed`, assert "the pressed task ticked or nothing,
+   never another twin" (and "nothing" when the pressed task itself
+   changed); in these runs the host's change always landed in the
+   read-in, so the press was dropped every time (logged). Vitest
+   `join.test.ts` "carries a kept press to the task pressed through the
+   changes that arrive, and drops it when twins make it unknowable"
+   (a twin inserted above: carried to the third; the task deleted:
+   dropped; read in with a twin more: dropped; read in the same: carried).
+   Trade-off: such a first press does nothing; a second works.
+2. **Keys at the joined note's first frame, or after Tab, went nowhere**
+   (`critic4-join-keys-tab`). Cause: round 4 dropped every key reaching
+   the note while a join from the field lasted, and by the first frame
+   the join has put the focus in the note. Rule now: while the field has
+   the focus its keys are the field's (dropped when it switches to the
+   note's name); once the focus is in the note, they are the note's,
+   kept and typed once at the caret. Proof: the critic's case asserts the
+   keys once in the note on both sides; `final3-title-bar-first-frame-no-click`
+   asserts by where the focus was (the note, in every run seen: once in
+   the heading); new `final4-title-bar-keys-before-first-frame` types
+   straight after Enter with the field focused (the keys stay out);
+   `acc3-first-keys-*` 12/12. Vitest "after Enter on a pasted link: keys
+   in the field stay out of the note, keys once the focus is in the note
+   go in once".
+
+### Round 5, amended (the coordinator, after the verifier's second pass)
+
+- **An edit to the clicked block itself no longer drops the press**
+  (`final4-first-click-same-block-while-host-types`, from the record
+  504e5bd1, cherry-picked here; marker removed). A change maps the block by
+  its inside (a block deleted whole drops it; its boundary would have
+  mapped to the next block). A whole note read in carries it when its text
+  is unchanged and its twins did not change, or when every difference lies
+  inside the block (edited, not deleted); the replay needs only a block of
+  the same type there holding a control of the kind pressed. The twin
+  cases now tick the pressed task in these runs (the host's change landed
+  after the read-in, mapped) or drop it, never another; `host-edits-pressed`
+  ticks; new `host-deletes-pressed` drops (nothing ticked).
+- **A remote tick moved the typing host's caret out of its task**: found
+  while proving the above (new `final5-tick-while-host-types-in-line`,
+  0/4 before): the patch replaced the task item for its `checked`
+  attribute, the caret mapped out of it, and the host's next keys went
+  into the paragraph after, on both sides. `patchEditor` (sync-plugin.ts)
+  now carries a caret whose position the patch deleted by where the two
+  documents agree, attributes aside. Vitest "keeps the caret in a task the
+  other side ticks" fails without.
+- **Keys after Tab at the first frame, Chromium**: `critic4-join-keys-tab`
+  failed once in the round's runs and then every run alone: the note had
+  the focus at the first frame, the session's start made it not editable,
+  Chromium dropped the focus to the body mid-typing, and body keys were
+  kept only after a click. The note losing its focus to nothing while held
+  now counts (`noteFocusLost`). 8/8 three runs both browsers.
+
+Gates (round 5): typecheck, build clean; `test:node` 19/19; vitest
+`live/` and `demo/sharing`: Chromium 300/300 (135 skipped), Firefox
+298/299 (sharing's "shares from the left", failing on the base too).
+`--grep final` (every generation: 170 cases with the verifier's) and
+`--grep critic` (48), both browsers, three times: 170/170, 170/170,
+169/170 (`final2-card-cut-paste` in Firefox, 3/3 alone) and 48/48 each.
+The whole fast suite, both browsers, 2 workers, under systemd once
+`wt-final4-suite` had ended: **565/566 in 21 min 40 s wall** (40 min 30 s
+CPU, 85 min 36 s summed), 4 open (`final-two-shares-*`); the failure,
+`storage-switch-recipe` in Chromium (its 3 s wait for the Commands
+mode), 8 of 9 alone. Ten slowest: `final-two-shares-*` 40.1-41.2 s
+(four), `accept-chrome-settings-file-rounds` 37.4 s (Firefox) and 36.8 s
+(Chromium), `acc3-caret-commenter-p2-item1` 26.3 s (Firefox),
+`acc3-caret-commenter-p2-item2` 24.2 s (Firefox) and 21.1 s (Chromium),
+`acc3-caret-commenter-p2-item2-settled` 21.0 s (Firefox).
+

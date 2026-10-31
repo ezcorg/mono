@@ -1803,6 +1803,7 @@ for (const how of ['click', 'no-click']) {
             const u = uid()
             await joinToFirstFrame(peer, link)
             const held = (await stateOf(peer)).file.loading
+            const focusAtKeys = await peer.evaluate(() => (document.activeElement?.classList.contains('cm-toolbar-input') ? 'field' : document.activeElement?.closest('.ProseMirror') ? 'note' : 'other'))
             if (how === 'click') {
                 await titleField(peer).click()
                 await peer.keyboard.press('Control+KeyA')
@@ -1819,15 +1820,52 @@ for (const how of ['click', 'no-click']) {
                 t.expect(field.includes(`q${u}`), 'the field has every key typed')
                 t.expect(!inPeer && !inHost, 'none of them in the note, on either side')
             } else {
-                // Typing on in the field the link was pasted into: the keys
-                // are the field's (dropped with its text once the join
-                // settles), never the note's (final-fixes round 4).
-                t.expect(!inPeer && !inHost, 'none of the keys in the note, on either side')
+                // Where the focus is (final-fixes round 5): still the field's,
+                // the keys are the field's (dropped with its text once the
+                // join settles), never the note's; already in the note (the
+                // join puts it there by the first frame), the note's, once,
+                // at the caret, on both sides.
+                t.log(`the focus at the keys: ${focusAtKeys}`)
+                if (focusAtKeys === 'field') t.expect(!inPeer && !inHost, 'none of the keys in the note, on either side')
+                else {
+                    t.expect(inPeer && inHost, 'the keys in the note, on both sides')
+                    t.eq((await markdownOf(peer)).split(`q${u}`).length - 1, 1, 'once')
+                }
             }
             await t.shots('typed')
         },
     })
 }
+
+scenarios.push({
+    // Keys typed straight after Enter on the pasted link, before the joined
+    // note shows: the field still has the focus, so they are the field's,
+    // and never reach the note (final-fixes round 5).
+    name: 'final4-title-bar-keys-before-first-frame',
+    tags: ['accept', 'final3', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const peer = await t.peer()
+        const { shareNote, pasteText } = await import('./lib.mjs')
+        const link = await shareNote(host, 'edit')
+        await host.keyboard.press('Escape')
+        const u = uid()
+        await titleField(peer).click()
+        await pasteText(peer, link)
+        await waitFor(peer, () => peer.evaluate(() => [...document.querySelectorAll('.cm-search-results .cm-search-result.selected, .cm-search-results [aria-selected="true"]')].some((row) => /Open share link/.test(row.textContent ?? ''))), 5000, 'the "Open share link" prompt')
+        await peer.keyboard.press('Enter')
+        const focus = await peer.evaluate(() => (document.activeElement?.classList.contains('cm-toolbar-input') ? 'field' : 'elsewhere'))
+        await peer.keyboard.type(`b${u}`)
+        await waitFor(peer, async () => (await textOf(peer)).trim().length > 0, 30_000, 'the joined note')
+        await idle(peer)
+        await t.settled([host, peer])
+        t.log(`the focus at the keys: ${focus}; field ${JSON.stringify(await titleField(peer).inputValue())}`)
+        t.eq(focus, 'field', 'the field had the focus at the keys')
+        t.expect(!(await markdownOf(peer)).includes(`b${u}`) && !(await markdownOf(host)).includes(`b${u}`), 'none of the keys in the note, on either side')
+        t.eq(await titleField(peer).inputValue(), 'sharing.md', 'the field names the note')
+        await t.shots('typed')
+    },
+})
 
 for (const which of ['accept', 'reject']) {
     scenarios.push({
@@ -2027,6 +2065,150 @@ scenarios.push({
 })
 
 // ------------------------------------------------------------------------------
+// The final-fixes round-4 critic: the kept press found again by its block's
+// text, and the keys typed on after a join's Enter in the title bar
+// ------------------------------------------------------------------------------
+
+// Two task items of the same text; the peer presses the second at the
+// joined note's first frame while the host changes the twins:
+// `host-splits` splits the first into two of that same text (a third twin
+// above), `host-inserts-above` makes a new task of that text above them
+// without splitting, `host-edits-pressed` types into the very task pressed.
+// `host-deletes-pressed` deletes the task pressed.
+// The rule (final-fixes round 5): the box ticked is the one the peer
+// pressed, found by its position mapped through what arrived (its own text
+// typed in included); when that cannot be told (a twin appeared or went in
+// the note read in whole) or the task is gone, nothing is pressed. Never
+// another task.
+for (const variant of ['host-splits', 'host-inserts-above', 'host-edits-pressed', 'host-deletes-pressed']) {
+    scenarios.push({
+        name: variant === 'host-splits' ? 'critic4-first-click-twin-tasks-host-splits' : `final4-first-click-twin-tasks-${variant}`,
+        tags: ['accept', 'final3', 'item-5a', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            const u = uid()
+            const twin = `Twin ${u}`
+            await newBlockAfterList(host)
+            await typeKeys(host, `- [ ] ${twin}`)
+            await host.keyboard.press('Enter')
+            await typeKeys(host, twin)
+            await idle(host)
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, 'edit')
+            await host.keyboard.press('Escape')
+            const peer = await t.peer()
+            const twins = (p) => p.locator('.ezco-mde-body li', { hasText: twin })
+            const lines = async (p) => (await markdownOf(p)).split('\n').filter((l) => l.includes(twin))
+            // The host's caret: the start of the first twin, or the end of
+            // the second (the one the peer presses).
+            if (variant === 'host-edits-pressed' || variant === 'host-deletes-pressed') await clickEnd(host, twins(host).nth(1).locator('p').first())
+            else {
+                await twins(host).first().locator('p').first().click()
+                await host.keyboard.press('Home')
+            }
+            const changing = (async () => {
+                await waitFor(peer, () => peer.evaluate(() => document.activeElement?.classList.contains('cm-toolbar-input')), 10_000, 'the peer at its field').catch(() => {})
+                if (variant === 'host-splits') {
+                    await typeKeys(host, twin)
+                    await host.keyboard.press('Enter')
+                } else if (variant === 'host-inserts-above') {
+                    await host.keyboard.press('Enter')
+                    await host.keyboard.press('ArrowUp')
+                    await typeKeys(host, twin)
+                } else if (variant === 'host-deletes-pressed') {
+                    // The line's text, then the emptied item.
+                    await host.keyboard.press('Shift+Home')
+                    await host.keyboard.press('Backspace')
+                    await host.keyboard.press('Backspace')
+                } else await typeKeys(host, ' edited')
+            })()
+            await joinToFirstFrame(peer, link)
+            await waitFor(peer, async () => (await twins(peer).count()) >= 2, 10_000, 'the twins on the peer')
+            t.log(`the peer's input held at the click: ${(await stateOf(peer)).file.loading}; twins drawn ${await twins(peer).count()}`)
+            await twins(peer).nth(1).locator('input[type=checkbox]').click()
+            await changing
+            await idle(peer)
+            await idle(host)
+            await arrived(t, host, peer)
+            const hostLines = await lines(host)
+            t.log(`host: ${JSON.stringify(hostLines)} peer: ${JSON.stringify(await lines(peer))}`)
+            const pressed = variant === 'host-edits-pressed' ? 1 : variant === 'host-deletes-pressed' ? -1 : 2
+            t.eq(hostLines.length, variant === 'host-edits-pressed' ? 2 : variant === 'host-deletes-pressed' ? 1 : 3, 'the twins on the host')
+            t.expect(!hostLines.some((l, i) => i !== pressed && l.includes('[x]')), 'no task ticked but the one pressed')
+            // The pressed task typed in meanwhile: still it, pressed (its
+            // position mapped through the edit).
+            if (variant === 'host-edits-pressed') t.expect(hostLines[pressed]?.includes('[x]'), 'the pressed task, typed in meanwhile, ticked by the first click')
+            t.log(`the pressed task ${hostLines[pressed]?.includes('[x]') ? 'ticked' : 'not ticked (the press dropped)'}`)
+            t.eq(JSON.stringify(await lines(peer)), JSON.stringify(hostLines), 'the peer the same')
+            await t.shots('ticked')
+        },
+    })
+}
+
+for (const how of ['click-note', 'tab', 'enter-twice', 'comment']) {
+    scenarios.push({
+        // After Enter on the link in the title bar, at the joined note's
+        // first frame: `click-note` clicks the heading's end and types;
+        // `tab` presses Tab and types; `enter-twice` presses Enter again;
+        // `comment` (a commenter's link) does nothing more. What was meant
+        // for the note is in it on both sides, nothing is lost silently, the
+        // field ends naming the note.
+        name: `critic4-join-keys-${how}`,
+        tags: ['accept', 'final3', 'item-5a', 'critic'],
+        async run(t) {
+            const host = await t.host()
+            const peer = await t.peer()
+            const { shareNote } = await import('./lib.mjs')
+            const link = await shareNote(host, how === 'comment' ? 'comment' : 'edit')
+            await host.keyboard.press('Escape')
+            const u = uid()
+            const keys = `k${u}`
+            await joinToFirstFrame(peer, link)
+            t.log(`held at the first frame: ${(await stateOf(peer)).file.loading}; focus ${await peer.evaluate(() => document.activeElement?.className)}`)
+            if (how === 'click-note') {
+                await clickEnd(peer, peer.locator('.ezco-mde-body h1').first()).catch(async () => peer.locator('.ezco-mde-body h1').first().click())
+                await typeKeys(peer, keys)
+            } else if (how === 'tab') {
+                await peer.keyboard.press('Tab')
+                await typeKeys(peer, keys)
+            } else if (how === 'enter-twice') {
+                await peer.keyboard.press('Enter')
+            }
+            await idle(peer)
+            await arrived(t, host, peer)
+            const field = await titleField(peer).inputValue()
+            const inPeer = (await markdownOf(peer)).includes(keys)
+            const inHost = (await markdownOf(host)).includes(keys) || (await suggestedTextOf(host)).includes(keys)
+            t.log(`field ${JSON.stringify(field)}; keys in peer ${inPeer} host ${inHost}; focus ${await peer.evaluate(() => document.activeElement?.className)}; live ${JSON.stringify((await stateOf(peer))?.live?.ready)}`)
+            if (how === 'click-note') {
+                t.expect(inPeer && inHost, 'the keys typed after a click into the note are in it, on both sides')
+                t.eq((await markdownOf(peer)).split(keys).length - 1, 1, 'once')
+            }
+            if (how === 'tab') {
+                // The focus in the note (the join put it there, Tab kept it
+                // or moved it): the keys are the note's, typed once at the
+                // caret, on both sides (final-fixes round 5).
+                t.expect(inPeer && inHost, 'the keys typed after Tab are in the note, on both sides')
+                t.eq((await markdownOf(peer)).split(keys).length - 1, 1, 'once')
+            }
+            t.eq(field, 'sharing.md', 'the field names the note (not the link)')
+            if (how === 'enter-twice' || how === 'comment') {
+                t.step('the peer types in the note')
+                const words = ` peer ${u} after the join`
+                await typeAt(peer, peer.locator('.ezco-mde-body p').filter({ hasText: /\S/ }).last(), words)
+                await t.within(host, async () => (await textOf(host)).includes(words.trim()) || (await suggestedTextOf(host)).includes(words.trim()), 8000, 'the host shows the peer’s words')
+                await arrived(t, host, peer)
+                const count = ((await textOf(host)) + (await suggestedTextOf(host))).split(words.trim()).length - 1
+                t.log(`host has the words ${count} time(s); people ${JSON.stringify((await stateOf(host))?.live?.people)}`)
+                t.expect(count >= 1 && !(await textOf(host)).split(words.trim())[2], 'the words once on the host')
+                t.eq((await stateOf(host))?.live?.people.filter((p) => !p.away).length, 1, 'one peer on the host')
+            }
+            await t.shots(how)
+        },
+    })
+}
+
+// ------------------------------------------------------------------------------
 // Final verification 2 (2026-10-31, tip 01b00ecb): trying to break round
 // 4. The kept first press with the host editing the very block clicked, in
 // two blocks by turns, and on a task inside a quote and a callout; keys
@@ -2057,9 +2239,8 @@ const typingPlaces = {
 for (const [id, where, place] of [['same-block', 'plain', 'same-block'], ['two-blocks', 'plain', 'two'], ['quote', 'quote', 'heading'], ['callout', 'callout', 'heading']]) {
     scenarios.push({
         name: `final4-first-click-${id}-while-host-types`,
-        // The round-4 limit, recorded there: an edit to the clicked block
-        // itself drops the kept press. Asserted as the person sees it.
-        open: id === 'same-block' ? 'final verification 2 2026-10-31: the host typing in the task’s own line during the join drops the joiner’s first click on it (the recorded limit)' : undefined,
+        // An edit to the clicked block itself once dropped the kept press
+        // (round 4's limit); its position mapped, it is pressed (round 5).
         tags: ['accept', 'final4', 'item-5a'],
         async run(t) {
             const host = await t.host()
@@ -2174,3 +2355,34 @@ for (const rights of ['comment', 'edit']) {
         },
     })
 }
+
+// The final-fixes round 5: the same concurrency without a join. Both sides
+// live and settled; the host types at the end of its task's line while the
+// peer ticks the box: the tick and every word of the host's, on both sides.
+scenarios.push({
+    name: 'final5-tick-while-host-types-in-line',
+    tags: ['accept', 'final4', 'item-5a'],
+    async run(t) {
+        const host = await t.host()
+        const u = uid()
+        await hostTask(t, host, u)
+        const { peer } = await sharedPair(t, 'edit')
+        await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
+        await arrived(t, host, peer)
+        const words = ` typed ${u} one typed ${u} two`
+        await clickEnd(host, host.locator('.ezco-mde-body li', { hasText: `Final task ${u}` }).locator('p').first())
+        const typing = typeKeys(host, words)
+        await taskBox(peer, u).click()
+        await typing
+        await idle(peer)
+        await idle(host)
+        await arrived(t, host, peer)
+        const line = (md) => md.split('\n').find((l) => l.includes(`Final task ${u}`))
+        t.log(`after: host ${JSON.stringify(line(await markdownOf(host)))} peer ${JSON.stringify(line(await markdownOf(peer)))}`)
+        for (const [side, page] of [['host', host], ['peer', peer]]) {
+            t.expect(/\[x\]/.test(line(await markdownOf(page)) ?? ''), `${side}: ticked`)
+            t.expect((line(await markdownOf(page)) ?? '').includes(words.trim()), `${side}: the host’s words whole`)
+        }
+        await t.shots('ticked')
+    },
+})

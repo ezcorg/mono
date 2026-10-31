@@ -944,13 +944,14 @@ Incidental findings, deferred (see AGENTS.md).
   (a `waitFor` at 2.2 s), 3 of 4 on 82de6a69 itself: not this round's.
 
 - (final-fixes round-3 critique) On a joiner, "Rename to <unshared name>" from the title bar does nothing and says nothing: the peer stays on its note, the field goes back, no status. It should not be offered on a joiner, or it should say why it did nothing. The suggestion ✓'s replay finds its button by selector and index; if the host accepted the same suggestion during the one-frame window between the ✓ being drawn and the hold's end, the replay could press the next suggestion's ✓ (theoretical, not reproduced).
-- (round 4.) Typing on after Enter on a pasted share link, with no click,
-  no longer puts the keys into the joined note: while the join and its
-  live start last, keys typed in the field stay the field's (its text
-  gives way to the note's name once joined: they are dropped), and keys
-  with the focus moved to the note are dropped, unless the person clicked
-  into the note first. "Create new file" still sends the keys typed on to
-  the new file.
+- (round 5, replacing round 4's rule.) After Enter on a pasted share link
+  the keys go where the focus is: while the title bar's field has it, the
+  field's (dropped when it switches to the note's name); once the focus is
+  in the note (the join puts it there by the first frame, or Tab or a
+  click moves it), the note's, kept and typed once at the caret as a
+  joiner's first keys are. Typing blind straight after Enter (before the
+  note shows) stays out of the note; typing on at the first frame lands at
+  the heading's start, where the join puts the caret.
 - (round 4, verifier.) A joiner's "Create new file README.md" makes a
   README.md in the share without saying the host has one of its own
   (nothing is overwritten: the host's stays its own).
@@ -958,4 +959,22 @@ Incidental findings, deferred (see AGENTS.md).
   place among controls of its kind there: a change to that block itself
   (the host editing the task's text while the joiner clicks its box)
   still drops the press.
+- (round 5.) A first press on one of several identical tasks (the same
+  text), made while the host adds, splits or removes such a task before
+  the joined note is read in, is dropped: which one was pressed cannot be
+  told across the whole read-in (only changes after it map). A second
+  press works; another task is never pressed. A press on a task the host
+  types in is carried through the edit and pressed; one on a task the
+  host deletes is dropped.
+- (round 5.) A remote patch replaces a whole block for an attribute (a
+  task ticked): the editor's caret in it is now carried across by
+  `keptPosition`; anything else that keys on node identity there (a node
+  view's own state, a widget) is still drawn afresh.
+- (round 5.) `storage-switch-recipe` (Chromium) fails now and then on its
+  own wait for the Commands mode (3 s, `scenarios/storage.scenario.mjs`
+  `command`): 1 in the whole suite, then 8 of 9 alone; seen once in round
+  3 too ("the row Export vault"). The wait could be on the toolbar's
+  `answered` state rather than a 3 s bound. `final2-card-cut-paste`
+  (Firefox) once in nine `--grep final` runs ("at the note's end"), 3/3
+  alone.
 
