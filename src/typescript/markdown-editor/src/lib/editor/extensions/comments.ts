@@ -832,6 +832,17 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     let token = 0
                     let destroyed = false
                     const read = async () => {
+                        // Reads under way, for the test surface (testing.ts,
+                        // `comments`): the comments arriving move the note.
+                        const counter = storage as unknown as { reading?: number }
+                        counter.reading = (counter.reading ?? 0) + 1
+                        try {
+                            await readNow()
+                        } finally {
+                            counter.reading! -= 1
+                        }
+                    }
+                    const readNow = async () => {
                         const path = openNotePath(editor)
                         const ix = options.index
                         const mine = ++token

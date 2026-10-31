@@ -78,6 +78,11 @@ export function cachePath(identity: string, stateDir = '.vault'): string {
 export class LinkPreviewCache {
     private entries = new Map<string, CachedPreview>()
     private inFlight = new Map<string, Promise<LinkPreviewData | null>>()
+
+    /** Fetches in flight (tests wait for none: testing.ts). */
+    get pending(): number {
+        return this.inFlight.size
+    }
     private listeners = new Set<(url: string) => void>()
     private loaded: Promise<void> | null = null
     private writeTimer: ReturnType<typeof setTimeout> | null = null

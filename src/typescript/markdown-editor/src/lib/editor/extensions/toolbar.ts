@@ -594,3 +594,6 @@ export const Toolbar = Extension.create<ToolbarOptions>({
 
 /** Each editor's toolbar input, for the palette shortcuts. */
 const toolbarInputs = new WeakMap<object, HTMLInputElement>()
+
+/** The toolbar's field of `editor`, if it has one (the test surface). */
+export const toolbarFieldFor = (editor: object): HTMLInputElement | undefined => toolbarInputs.get(editor)

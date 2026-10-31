@@ -17,7 +17,7 @@ import { initLive } from './sync-plugin'
  * network is MessageChannels), so a secret in any of them left its editor.
  */
 
-const { NOTE, person, until, text } = harnessFor()
+const { NOTE, person, until, text, quiet } = harnessFor()
 
 
 const posted: string[] = []
@@ -60,7 +60,8 @@ describe('The grant boundary’s holes', () => {
         const note = ['---', 'id: plan-1', '---', '', '# Plan', '', 'First paragraph.', '', '```notes/secret.ts', '```', '', 'Second paragraph.'].join('\n')
         await initLive()
         const alice = await person('alice', { 'notes/plan.md': note, 'notes/secret.ts': 'const FENCESECRET = 42\n' })
-        await new Promise((r) => setTimeout(r, 800))
+        // (Was an 800 ms sleep: the note loaded, its block reading its file.)
+        await quiet([alice])
         const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
         expect(shareOf(alice.editor)!.state!.share.metadata.paths).not.toContain('notes/secret.ts')
         const bob = await person('bob')
@@ -69,7 +70,8 @@ describe('The grant boundary’s holes', () => {
         await liveOf(alice.editor)!.start()
         await liveOf(bob.editor)!.start()
         await waitFor(() => !!liveOf(bob.editor)!.session?.ready, 6000)
-        await new Promise((r) => setTimeout(r, 800))
+        // (Was an 800 ms sleep: whatever going live sends has arrived.)
+        await quiet([alice, bob])
         await until([alice, bob], () => true)
         expect(leaked('FENCESECRET').map((m) => m.slice(0, 600))).toEqual([])
         expect(text(bob)).not.toContain('FENCESECRET')
@@ -84,7 +86,8 @@ describe('The grant boundary’s holes', () => {
         expect(peerBlock.textContent ?? '').not.toContain('FENCESECRET')
         expect(peerBlock.getAttribute('contenteditable')).toBe('false')
         await liveOf(alice.editor)!.stop()
-        await new Promise((r) => setTimeout(r, 800))
+        // (Was an 800 ms sleep: the note saved as it is after live mode.)
+        await quiet([alice])
         expect(await alice.vault.fs.readFile('notes/plan.md')).not.toContain('FENCESECRET')
         // And the file itself untouched.
         expect(await alice.vault.fs.readFile('notes/secret.ts')).toBe('const FENCESECRET = 42\n')
@@ -104,7 +107,9 @@ describe('The grant boundary’s holes', () => {
         alice.editor.commands.setTextSelection({ from: at - 'Secret plan words'.length, to: at })
         expect((alice.editor.commands as any).addComment({ body: 'COMMENTSECRET on the unshared docs/plan' })).toBe(true)
         const store = [...bob.stores.values()][0]
-        await new Promise((r) => setTimeout(r, 3000))
+        // (Was a 3 s sleep: the comment written and the share's sync done,
+        // so anything it would replicate has reached Bob's store.)
+        await quiet([alice, bob])
         // Written beside the note it is about, by its path.
         await waitFor(async () => (await alice.vault.fs.readDir('comments/docs/plan').catch(() => [])).length > 0, 3000)
         let all = ''
@@ -163,7 +168,9 @@ describe('The grant boundary’s holes', () => {
         await waitFor(() => (alice.container.querySelector('.cm-content')?.textContent ?? '').includes('TYPEDSECRET'), 8000).catch(() => {
             throw new Error(`the host's block: ${alice.container.querySelector('.cm-content')?.textContent} md: ${text(alice).slice(-80)}`)
         })
-        await new Promise((r) => setTimeout(r, 1500))
+        // (Was a 1.5 s sleep: the fence's file read and anything it sends
+        // arrived.)
+        await quiet([alice, bob])
         await until([alice, bob], () => text(bob).includes('notes/secret.ts') || true)
         expect(leaked('TYPEDSECRET').map((m) => m.slice(0, 300))).toEqual([])
         expect(text(bob)).not.toContain('TYPEDSECRET')
@@ -178,7 +185,9 @@ describe('The grant boundary’s holes', () => {
         // Typing on in the note leaves the file as it is.
         await userEvent.click(alice.editor.view.dom.querySelector('p')!)
         await userEvent.keyboard('{End} more')
-        await new Promise((r) => setTimeout(r, 1000))
+        // (Was a 1 s sleep: the typing a change, the note and the fence's
+        // files written.)
+        await quiet([alice, bob])
         expect(await alice.vault.fs.readFile('notes/secret.ts')).toBe('const TYPEDSECRET = 7\n')
         expect(leaked('TYPEDSECRET').map((m) => m.slice(0, 300))).toEqual([])
     }, 40_000)

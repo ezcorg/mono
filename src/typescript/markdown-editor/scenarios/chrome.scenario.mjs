@@ -7,7 +7,7 @@
 // bar's field. Reading `window.editor` and the vault's files is how a
 // scenario checks what is there; every action is real input.
 
-import { openPalette, runCommand, shareNote, waitFor } from './lib.mjs'
+import { typeKeys, clickOn, idle, openPalette, runCommand, selectionRead, shareNote, stateOf, stillOf, waitFor } from './lib.mjs'
 
 /** The block insertions (`kind: 'insert'`): the `/` menu's, never the Commands'. */
 const INSERTIONS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
@@ -19,19 +19,19 @@ const heading = (page) => page.locator('.ezco-mde-body h1').first()
 async function ownParagraph(page, text) {
     // Held as a hand holds it: a press released at once, keys right after,
     // is lost in Chromium (lib.mjs's `typeAt`).
-    await heading(page).click({ delay: 80 })
+    await clickOn(page, heading(page))
     // A caret key's move is read by the editor a moment later in Chromium
     // (its selectionchange): the Enter after it waits for it, as a hand
     // does without trying.
-    await page.waitForTimeout(100)
+    await selectionRead(page)
     await page.keyboard.press('Control+End')
-    await page.waitForTimeout(100)
+    await selectionRead(page)
     await page.keyboard.press('Enter')
     // At the end of a list (the sharing note ends with one), the new empty
     // item's Enter leaves the list: a paragraph of its own.
     const inList = await page.evaluate(() => { const $h = window.editor.state.selection.$head; for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === 'listItem') return true; return false })
     if (inList) await page.keyboard.press('Enter')
-    await page.keyboard.type(text, { delay: 10 })
+    await typeKeys(page, text)
 }
 
 /** The open menu's rows as drawn: the label (the item's own text), its
@@ -61,7 +61,7 @@ const menuRows = (page, selector) =>
 /** Item 7's checks on one open menu. */
 async function checkMenu(t, page, selector, name) {
     await page.locator(selector).last().waitFor({ timeout: 5000 })
-    await page.waitForTimeout(250)
+    await stillOf(page, selector)
     const items = await menuRows(page, selector)
     t.log(`${name}: ${JSON.stringify(items)}`)
     t.eq(await page.locator('.ezco-mde-context-menu-item-label').count(), 0, `${name}: no label element`)
@@ -82,19 +82,22 @@ async function checkMenu(t, page, selector, name) {
 async function settingsRow(page, filter, row) {
     await page.locator('.mac-titlebar .cm-toolbar-input').first().click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type('setting', { delay: 20 })
-    await page.waitForTimeout(400)
+    await typeKeys(page, 'setting')
     const inMode = () => page.evaluate(() => document.querySelector('.mac-titlebar .cm-toolbar-input').value.startsWith('settings/'))
-    if (!(await inMode())) await page.keyboard.type('s/', { delay: 20 })
+    // The field has answered what was typed: the mode entered, or rows
+    // for "setting" (the Settings row among them).
+    await waitFor(page, async () => (await inMode()) || (await rows(page)).some((r) => /^Settings$|Change settings for/.test(r)), 5000, 'the field to answer "setting"')
+    if (!(await inMode())) await typeKeys(page, 's/')
     await waitFor(page, inMode, 3000, 'the settings mode')
-    await page.keyboard.type(filter, { delay: 20 })
+    await typeKeys(page, filter)
     await waitFor(page, async () => (await rows(page)).some((r) => r.includes(row)), 5000, `the settings row "${row}"`)
     const labels = await rows(page)
     const at = labels.findIndex((r) => r.includes(row))
     const selected = await page.evaluate(() => [...document.querySelectorAll('.cm-search-results li')].findIndex((li) => li.classList.contains('selected')))
     for (let i = Math.max(selected, 0); i < at; i++) await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
-    await page.waitForTimeout(500)
+    // (What the row does is waited for by the caller: the file open, the
+    // choice written.)
 }
 
 /** What the person can see of saving, and what the files say. */
@@ -122,7 +125,7 @@ async function typeInCode(page, text) {
     await page.locator('.ezco-mde-code-host .cm-content').first().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.press('Enter')
-    await page.keyboard.type(text, { delay: 25 })
+    await typeKeys(page, text)
 }
 
 export const scenarios = [
@@ -149,17 +152,17 @@ export const scenarios = [
             // From the paragraph typed above: a new line, `/callout`, Enter;
             // the kind menu, Enter (Note); the caret in the callout.
             await host.keyboard.press('Escape')
-            await host.locator('.ezco-mde-body p', { hasText: 'A paragraph to open the menus on.' }).click({ delay: 80 })
+            await clickOn(host, host.locator('.ezco-mde-body p', { hasText: 'A paragraph to open the menus on.' }))
             await host.keyboard.press('End')
             await host.keyboard.press('Enter')
-            await host.keyboard.type('/callout', { delay: 30 })
+            await typeKeys(host, '/callout')
             await waitFor(host, () => host.evaluate(() => document.querySelector('.ezco-mde-slash-item.is-selected .ezco-mde-slash-item-title')?.textContent === 'Callout'), 3000, 'the / menu on Callout')
             await host.keyboard.press('Enter')
             await host.locator('.ezco-mde-callout-menu').waitFor({ timeout: 3000 })
             await host.keyboard.press('Enter')
             const inCallout = () => host.evaluate(() => { const $h = window.editor.state.selection.$head; for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === 'callout') return true; return false })
             await waitFor(host, inCallout, 3000, 'the caret in the callout')
-            await host.keyboard.type('Callout body', { delay: 15 })
+            await typeKeys(host, 'Callout body')
             await host.keyboard.press('Control+Slash')
             await host.locator('.ezco-mde-block-action-menu').last().waitFor({ timeout: 3000 })
             const kinds = await menuRows(host, '.ezco-mde-block-action-menu')
@@ -200,20 +203,21 @@ export const scenarios = [
             await t.shot(host, 'commands')
 
             t.step('an insertion’s name finds nothing')
-            await host.keyboard.type('heading', { delay: 20 })
-            await host.waitForTimeout(400)
+            await typeKeys(host, 'heading')
+            // The rows filtered by what was typed: "Save" no longer listed.
+            await waitFor(host, async () => !(await rows(host)).includes('Save'), 5000, 'the Commands filtered by "heading"')
             t.eq((await rows(host)).filter((r) => INSERTIONS.includes(r)), [], '"heading" finds no insertion')
             await t.shot(host, 'commands-heading')
             await host.keyboard.press('Escape')
             await host.keyboard.press('Escape')
 
             t.step('`/` holds the insertions, and no action')
-            await heading(host).click({ delay: 80 })
-            await host.waitForTimeout(100)
+            await clickOn(host, heading(host))
+            await selectionRead(host)
             await host.keyboard.press('Control+End')
-            await host.waitForTimeout(100) // (as in `ownParagraph`)
+            await selectionRead(host) // (as in `ownParagraph`)
             await host.keyboard.press('Enter')
-            await host.keyboard.type('/', { delay: 30 })
+            await typeKeys(host, '/')
             await waitFor(host, () => host.evaluate(() => !!document.querySelector('.ezco-mde-slash-menu .ezco-mde-slash-item')), 3000, 'the / menu')
             const slash = await host.evaluate(() => [...document.querySelectorAll('.ezco-mde-slash-item-title')].map((e) => e.textContent))
             t.eq(slash, INSERTIONS, 'the / menu lists the insertions')
@@ -256,7 +260,9 @@ export const scenarios = [
             t.step('typed in the file: unsaved, the switch stays off')
             await typeInCode(host, OFF)
             await t.within(host, async () => (await saveState(host)).dot === 'dirty', 3000, 'the dot to say unsaved')
-            await host.waitForTimeout(2000)
+            // Idle: no save scheduled or under way (autosave's pause would
+            // have scheduled one), so none is coming.
+            await idle(host)
             s = await saveState(host)
             t.eq(s.autosave, false, 'autosave still off after typing')
             t.eq(s.file, 'false', 'the file still says autosave: false')
@@ -280,7 +286,7 @@ export const scenarios = [
             await host.locator('.ezco-mde-save-menu').waitFor({ timeout: 3000 })
             await t.shot(host, 'dot-menu')
             await host.locator('.ezco-mde-save-menu .ezco-mde-context-menu-item', { hasText: 'Save as you type' }).click()
-            await host.waitForTimeout(1500)
+            await idle(host)
             { const st = await saveState(host); t.log(`after the dot's switch: ${JSON.stringify({ autosave: st.autosave, file: st.file, title: st.title, disk: st.disk.slice(0, 400) })}`) }
             await t.within(host, async () => (await saveState(host)).file === 'true' && (await saveState(host)).disk.includes(DOT), 20_000, 'the file to have the edits and autosave: true')
             await t.within(host, async () => /autosave: true/.test((await saveState(host)).view ?? ''), 10_000, 'the view to show autosave: true')
@@ -297,8 +303,11 @@ export const scenarios = [
         name: 'settings-file-race',
         tags: ['chrome', 'item-9'],
         // The critic's race: typed in the settings file with autosave on,
-        // "Stop saving as you type" from the field within a second, eight
-        // rounds. Every typed line must survive, in the view and (after
+        // "Stop saving as you type" from the field, eight rounds: at once
+        // (the save's pause still running), or once the typing's save has
+        // landed. (The rounds used to wait 200-800 ms of the clock before
+        // the command; the two states those times fell on are waited for
+        // instead.) Every typed line must survive, in the view and (after
         // ⌘S) in the file, and the setting must stay off.
         async run(t) {
             const host = await t.host()
@@ -308,7 +317,7 @@ export const scenarios = [
             const command = async (name) => {
                 await host.locator('.mac-titlebar .cm-toolbar-input').first().click()
                 await host.keyboard.press('Control+KeyA')
-                await host.keyboard.type(`>${name}`)
+                await typeKeys(host, `>${name}`)
                 await waitFor(host, async () => (await rows(host)).includes(name), 5000, `the command "${name}"`)
                 await host.keyboard.press('Enter')
             }
@@ -316,17 +325,17 @@ export const scenarios = [
             await settingsRow(host, 'open settings', 'Open the settings file')
             await waitFor(host, async () => ((await saveState(host)).view ?? '').length > 0, 30_000, 'the settings file open as code')
             const typed = []
-            for (const [round, wait] of [450, 450, 300, 600, 450, 200, 800, 450].entries()) {
-                t.step(`round ${round}: typed with autosave on, off ${wait} ms later`)
+            for (const [round, when] of ['at once', 'saved', 'at once', 'saved', 'at once', 'saved', 'at once', 'saved'].entries()) {
+                t.step(`round ${round}: typed with autosave on, off ${when}`)
                 if (!(await saveState(host)).autosave) await command('Save as you type')
                 await t.within(host, async () => !/autosave: false/.test((await saveState(host)).view ?? ''), 20_000, 'the view not to say autosave: false')
                 const line = `# race ${round} ${run}`
                 typed.push(line)
                 await typeInCode(host, line)
-                await host.waitForTimeout(wait)
+                if (when === 'saved') await waitFor(host, async () => !(await stateOf(host)).file.unsaved, 10_000, 'the line saved')
                 await command('Stop saving as you type')
                 await t.within(host, async () => { const s = await saveState(host); return s.file === 'false' && /autosave: false/.test(s.view ?? '') }, 20_000, 'the file and the view to say autosave: false')
-                await host.waitForTimeout(1500)
+                await idle(host)
                 const s = await saveState(host)
                 t.eq(s.autosave, false, `round ${round}: the setting stays off`)
                 t.eq(s.file, 'false', `round ${round}: the file says off`)
@@ -404,8 +413,7 @@ export const scenarios = [
             const focused = await host.evaluate(() => document.activeElement?.className ?? '')
             t.expect(/ezco-mde-live-status/.test(focused), `Tab from the field reaches the presence (got "${focused}")`)
             await host.keyboard.press('Enter')
-            await host.locator('.ezco-mde-context-menu').last().waitFor({ timeout: 3000 }).catch(() => {})
-            t.expect(await host.locator('.ezco-mde-context-menu').count() > 0, 'Enter on it opens the detail')
+            await t.within(host, async () => (await host.locator('.ezco-mde-context-menu').count()) > 0, 3000, 'Enter on it opens the detail')
             await t.shot(host, 'detail-by-keys')
             await host.keyboard.press('Escape')
         },

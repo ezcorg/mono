@@ -5,6 +5,7 @@ import { deviceKey } from '@joinezco/vault'
 import { frames, getMarkdownContent, waitFor } from '../../../test/utils'
 import { harnessFor, type Person } from '../../../test/live/people'
 import { settingsOf } from '../settings'
+import { testingOf } from '../testing'
 import { shareOf } from './share'
 import { authorOf, hueOf, liveOf, liveSigner } from './live'
 import { peersOf } from './status'
@@ -284,7 +285,10 @@ describe('The save indicator', () => {
         await waitFor(() => saveDot(alice)!.dataset.state === 'dirty', 2000)
         expect(saveDot(alice)!.dataset.state).toBe('dirty')
         expect(saveDot(alice)!.title).toBe('Unsaved changes · autosave off')
-        await new Promise((resolve) => setTimeout(resolve, 800))
+        // (Was an 800 ms sleep, past autosave's 500 ms pause.) Idle: no save
+        // scheduled or under way, so none is coming.
+        await testingOf(alice.editor)!.whenIdle()
+        expect(testingOf(alice.editor)!.state().file.saving).toBe(false)
         expect(await alice.vault.fs.readFile('notes/plan.md')).not.toContain('kept')
         // Its menu: Save now.
         await userEvent.click(saveDot(alice)!)
@@ -337,7 +341,10 @@ describe('The save indicator', () => {
             expect(settingsOf(editor)!.get('files.autosave')).toBe(false)
             editor.commands.focus('end')
             await userEvent.keyboard(' typed')
-            await new Promise((resolve) => setTimeout(resolve, 800))
+            // (Was an 800 ms sleep, past autosave's pause.) Idle: no save
+            // scheduled or under way, so none is coming.
+            await testingOf(editor)!.whenIdle()
+            expect(testingOf(editor)!.state().file.saving).toBe(false)
             expect(await vault.fs.readFile('note.md')).not.toContain('typed')
             const dot = container.querySelector('.ezco-mde-save-dot') as HTMLElement
             await waitFor(() => !dot.hidden, 2000).catch(() => {

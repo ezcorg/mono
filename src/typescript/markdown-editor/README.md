@@ -537,6 +537,45 @@ share open in the editor changes. A peer's caret is sent to a peer who
 connects, and a caret in the hidden front matter (where an opened note
 puts it) is drawn where the note's text begins.
 
+## The test surface
+
+`editor.storage.testing` (`src/lib/editor/testing.ts`, `testingOf(editor)`)
+is what a test waits on instead of sleeping. Read-only; nothing in it
+changes the editor.
+
+    const { busy, live } = editor.storage.testing.state()
+    await editor.storage.testing.whenIdle({ timeout: 10_000 })
+
+`state()` gives `file` (path, loading, held input, unsaved, saving, shown
+as code, version), `blocks` (code blocks, and those still reading their
+file), `save` (the dot's state and words), `status` (the live status's
+words), `live` (on, suspended, ready, readOnly, owner, `pending` edits
+not yet a change, `working`, `waiting`, `changes` held, `heads`,
+`lastFlush`, `beats`, `people` here or away, `carets` known and
+`drawnCarets` (whose, where), `presencePending`, `suggestions` held and
+drawn, `refused`), `toolbar` (the field's text, the text its list last
+answered, whether a search runs, its status line: "Joining…", "Not
+opened…"), `popover` (the link popover's input, the URL its preview shows,
+whether one is pending), `media` (players drawn and loaded, their frames
+loaded, images and those loading: not part of `busy`), `share` (id, role,
+peers, joining), `previews` in flight and `busy`: the reasons it is not
+idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
+`live-work`, `presence`, `joining`, `preview`, `fence-files`, and
+`host:<name>` for a host's work). Two pages are in step when both are
+idle and their `live.changes` agree.
+
+A host's own work that moves what the editor shows (the demo's vault
+indexing, after which the comments panel lands) is counted as busy with
+`testingOf(editor).track(name, promise)` (`host:<name>`) until it settles.
+
+Live mode's timing windows are host options (`LiveHostOptions`: `pause`,
+`maxWait`, `heartbeat`, `liveFor`, `presenceTiming: { throttle,
+heartbeat, forget, sweep }`; `ShareHostOptions.joinTimeout`), the
+editor's defaults unchanged; `FAST_LIVE_TIMING` holds small ones (the
+heartbeat, liveness and presence windows; not the flush pause), which
+the demo takes with `?timing=fast` (the scenarios' default). They are not
+settings: nothing a reader would choose.
+
 ## Keys
 
 - ⌘P / Ctrl+P: the toolbar as a command palette (files by name, notes by

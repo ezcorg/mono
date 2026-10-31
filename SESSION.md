@@ -768,3 +768,51 @@ Incidental findings, deferred (see AGENTS.md).
   line; not seen again. Most likely the pass's own keystrokes landing in
   a note opened late (the search's Enter racing the note's load), not the
   import (the archives compared equal).
+- (fast-suite.) Live mode: a URL typed live is split by a flush mid-URL
+  (a pause there, or `maxWait` running out while a long URL is typed): the
+  autolink stays fixed to the part typed before the flush
+  (`<https://exa>mple.org/…`) on both sides, so no card or player is drawn.
+  `accept-c-live-url-paused` (real timing, a pause mid-URL; `open`). A
+  shortened `maxWait` (an early fast timing, 500 ms) made every typed URL
+  split; the fast timing no longer shortens the pause or `maxWait`.
+- (fast-suite.) Live mode: the host away from the note past the liveness
+  window, a peer with edit rights types; back on the note, the host does
+  not get the peer's words and draws no caret of it (`acc2-a-5b-edit`;
+  the comment variant passes; real timing with 40 s of heartbeats fails
+  the same way). Looks like the file writer's handover to the peer.
+- (fast-suite.) Chromium: keys typed at once after a joined note opens
+  land at the note's end now and then (`acc3-first-keys-*`, 1-2 of 3
+  runs): the known "first click after the join" (above).
+- (fast-suite.) Storage: no barrier for "no file sync under way":
+  `replication.idle()` never resolves while live (the heartbeat keeps an
+  exchange due). A count of running exchanges would let a test assert a
+  file did *not* reach a peer (TODO in `src/test/live/people.ts` `quiet`).
+- (fast-suite.) `acc3-caret-commenter-*` takes 24-37 s: each caret check
+  waits 2-3 s for one commenter's caret to be drawn inside another
+  commenter's suggestion (the editor's delay, not the wait).
+- (fast-suite.) While a note goes live (the input held, `switching`, about
+  a second after "Share this note…"), a key pressed on the chrome outside
+  the note (Enter on the live status, the save dot) is taken by the
+  switch guard and kept for the note: the button never sees it, and the
+  key is typed into the note when the hold ends. The guard could let the
+  chrome's own controls (buttons) have their keys.
+- (fast-suite.) Comments: right after a click on a comment card in the
+  panel, a press into the note held as a hand holds it (down, the press
+  seen, up) does not take the focus or place the caret, in Chromium and
+  now and then in Firefox; an instant press did. Likely the card's redraw
+  on the press (comment-margin) moving the note under the pointer
+  (`accept-focus-comment-card-then-click`, `open`).
+- (fast-suite.) Live mode: the host reloads the instant a peer's last key
+  is typed (`acc3-reload-again-*` round 4, now that the scenario's F5 is
+  at once): the peer's words are lost, gone from the peer's own note too,
+  in both engines. Typing through a reload (`acc3-reload-through-*`) loses
+  the words now and then, ending in "changed elsewhere". Both `open` until
+  live-fixes.
+- (fast-suite.) Under load (4 scenario workers per engine on this 12-core
+  VM) the typing peer's own note loses what it typed live (callout-fold,
+  embed-in-list, task-d2, "the peer sees what it typed"), and menus open
+  late. Not reproduced by slowing the typing peer's CPU alone (Chromium's
+  throttling at 6x and 20x: the three components pass), so it needs the
+  whole machine loaded: `--workers 4` reproduced it in each of two whole
+  runs (tmp/scn-w4/report.json in the fast-suite worktree). The runner's
+  default is 2 workers per engine meanwhile.

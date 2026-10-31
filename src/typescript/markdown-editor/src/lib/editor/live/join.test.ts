@@ -18,7 +18,7 @@ import { settingsOf } from '../settings'
  * clicked since.
  */
 
-const { NOTE, person, text, until } = harnessFor()
+const { NOTE, person, text, until, quiet } = harnessFor()
 
 const field = (container: HTMLElement) => container.querySelector('.cm-toolbar-input') as HTMLInputElement
 const caretsIn = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.ezco-mde-presence')].map((el) => el.dataset.author)
@@ -111,7 +111,9 @@ describe('Joining a share from the toolbar field', () => {
         await waitFor(() => text(bob).includes('First paragraph.'), 6000)
         await waitFor(() => field(bob.container).value === 'notes/plan.md', 3000)
         await waitFor(() => !bob.container.querySelector('.cm-search-status'), 2000)
-        await new Promise((resolve) => setTimeout(resolve, 300))
+        // (Was a 300 ms sleep: had the join gone live by itself, it would
+        // have by the time both are quiet.)
+        await quiet([alice, bob])
         expect(liveOf(bob.editor)!.live).toBe(false)
     }, 30_000)
 

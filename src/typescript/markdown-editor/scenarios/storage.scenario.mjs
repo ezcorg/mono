@@ -18,7 +18,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { waitFor } from './lib.mjs'
+import { typeKeys, clickOn, waitFor } from './lib.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const { readZip } = await import(path.join(here, '..', '..', 'storage', 'dist', 'index.js'))
@@ -44,7 +44,7 @@ async function openDemo(t, query) {
 async function search(page, query, t) {
     await field(page).click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(query, { delay: 30 })
+    await typeKeys(page, query)
     const t0 = Date.now()
     let searching = false
     await waitFor(page, async () => {
@@ -72,7 +72,7 @@ async function command(page, name) {
     await page.locator('.ezco-mde-body').first().click({ position: { x: 30, y: 10 } })
     await page.keyboard.press(engineOf(page) === 'firefox' ? 'Control+Alt+KeyP' : 'Control+Shift+KeyP')
     await waitFor(page, () => page.evaluate(() => document.activeElement?.placeholder === 'Commands'), 3000, 'the Commands mode')
-    await page.keyboard.type(name, { delay: 20 })
+    await typeKeys(page, name)
     await waitFor(page, async () => (await labels(page))[0] === name, 3000, `the row ${name}`)
 }
 
@@ -99,9 +99,9 @@ async function chooseStore(page, backend, beforeLeaving) {
         await waitFor(page, atRest, 3000, 'the field at rest')
         await field(page).click()
         await page.keyboard.press('Control+KeyA')
-        await page.keyboard.type('Setting', { delay: 20 })
+        await typeKeys(page, 'Setting')
         await waitFor(page, () => page.evaluate(() => document.activeElement?.value === 'settings/'), 3000, 'the settings mode')
-        await page.keyboard.type('backend', { delay: 20 })
+        await typeKeys(page, 'backend')
         const rowAt = async () => (await labels(page)).findIndex((l) => l.startsWith('Storage › Backend'))
         await waitFor(page, async () => (await rowAt()) >= 0, 3000, 'the backend row')
         const selected = () => page.evaluate(() => [...document.querySelectorAll('.mac-titlebar .cm-search-result')].findIndex((r) => r.classList.contains('selected') || r.getAttribute('aria-selected') === 'true'))
@@ -197,12 +197,12 @@ export const scenarios = [
             for (let i = 0; i < 3; i++) {
                 // The note's own last paragraph (a comment card is an
                 // `.ezco-mde-body` too).
-                await page.locator('.mac-editor .tiptap.ProseMirror').first().locator(':scope > p').filter({ hasText: /\S/ }).last().click({ delay: 80 })
+                await clickOn(page, page.locator('.mac-editor .tiptap.ProseMirror').first().locator(':scope > p').filter({ hasText: /\S/ }).last())
                 if (await page.evaluate(() => document.activeElement === window.editor.view.dom)) break
             }
             await page.keyboard.press('Control+End')
             await page.keyboard.press('Enter')
-            await page.keyboard.type(words, { delay: 15 })
+            await typeKeys(page, words)
             await waitFor(page, () => page.evaluate(() => !window.editor.storage.persistence.unsaved()), 15_000, 'the note saved')
             t.expect(await page.evaluate((w) => window.editor.getText().includes(w), words), 'the line is in the note')
             t.log(`the note is ${await page.evaluate(() => window.editor.storage.persistence.options.filepath)}`)
@@ -241,9 +241,9 @@ export const scenarios = [
             // The settings mode says which store is in use, beside the row.
             await field(page).click()
             await page.keyboard.press('Control+KeyA')
-            await page.keyboard.type('Setting', { delay: 20 })
+            await typeKeys(page, 'Setting')
             await waitFor(page, () => page.evaluate(() => document.activeElement?.value === 'settings/'), 3000, 'the settings mode')
-            await page.keyboard.type('backend', { delay: 20 })
+            await typeKeys(page, 'backend')
             const aside = await waitFor(page, () => page.evaluate(() => [...document.querySelectorAll('.mac-titlebar .cm-search-result')].find((r) => r.querySelector('.cm-search-result-label')?.textContent?.startsWith('Storage › Backend'))?.querySelector('.cm-search-result-aside')?.textContent ?? null), 3000, 'the row and its word')
             const backendLabel = (await labels(page)).find((l) => l.startsWith('Storage › Backend'))
             t.log(`${backendLabel} · ${aside}`)
@@ -274,7 +274,7 @@ export const scenarios = [
                 if (await status(page)) await page.keyboard.press('Escape')
                 await field(page).click()
                 await page.keyboard.press('Control+KeyA')
-                await page.keyboard.type('test.md', { delay: 15 })
+                await typeKeys(page, 'test.md')
                 // Up to a minute: a search over Firefox's OPFS on a disk reads
                 // every hit's file (~13 s here), and typing again restarts it.
                 const row = await waitFor(page, async () => (await labels(page)).some((l) => l.startsWith('test.md')), 60_000, 'the row test.md').catch(() => false)

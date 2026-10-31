@@ -171,6 +171,9 @@ export interface FileSystemStorage {
     autoSaveKnown: () => boolean
     /** @internal When the code view was last typed in (ms), or 0. */
     codeEditedAt: number
+    /** @internal Whether the code view's autosave has a save scheduled
+     *  (its pause running): read by the test surface. */
+    codeSaveScheduled: () => boolean
     /** @internal Loads under way: while any is, the note takes no input
      *  (keys typed meanwhile are kept, and typed into the file opened). */
     switching: number
@@ -320,6 +323,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             autoSaveKnown: () => true,
             switching: 0,
             codeEditedAt: 0,
+            codeSaveScheduled: () => false,
             hold: () => {},
             heldKeys: [],
             heldClick: null,
@@ -468,6 +472,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const settingsOfEditor = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean; config?: { reload(): Promise<void> } | null } }).settings
         // The code view's pending write, saving as you type.
         let codeSave: ReturnType<typeof setTimeout> | null = null
+        storage.codeSaveScheduled = () => codeSave !== null
         // What the code view's file held when last read, written or taken in
         // (`codeBase`), and the person's edits since (`codeEdits`): so a
         // change to the file from elsewhere (a setting chosen from the

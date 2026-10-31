@@ -24,7 +24,7 @@ import { initLive, type LivePort } from './sync-plugin'
  * receives is recorded as it arrives.
  */
 
-const { NOTE, person, until, text } = harnessFor()
+const { NOTE, person, until, quiet, text } = harnessFor()
 
 const OTHER = ['---', 'id: other-1', '---', '', '# Other', '', 'Private words of the other note.'].join('\n')
 const CONFIG = 'theme: dark\n'
@@ -132,7 +132,9 @@ describe('The grant boundary of a live share', () => {
             await userEvent.click(alice.editor.view.dom.querySelector('p:last-of-type')!)
             await userEvent.keyboard('{End} LEAKED text, typed in another note.')
             await persistenceOf(alice.editor)!.save()
-            await new Promise((resolve) => setTimeout(resolve, 600))
+            // (Was a 600 ms sleep: whatever Alice's typing elsewhere would
+            // have sent has been sent and taken in.)
+            await quiet([alice, bob])
 
             // Alice, in the other note: no caret of Bob's drawn, nobody in
             // this note, Bob elsewhere in the share.
@@ -235,7 +237,9 @@ describe('The grant boundary of a live share', () => {
         await userEvent.click(alice.editor.view.dom.querySelector('p')!)
         await userEvent.keyboard('{End} Alice in Carol’s note.')
         await until([alice, carol], () => text(carol).includes('Alice in Carol’s note.'))
-        await new Promise((resolve) => setTimeout(resolve, 500))
+        // (Was a 500 ms sleep: anything of Carol's note on its way to Bob
+        // has arrived.)
+        await quiet([alice, bob, carol])
         // Bob: his note as it was, with Alice's last words, nothing of
         // Carol's; no envelope but the plan's; Alice's caret gone.
         expect(text(bob)).toBe(before.replace('First paragraph.', 'First paragraph. Last words here.'))

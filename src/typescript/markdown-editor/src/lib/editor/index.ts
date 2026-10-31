@@ -57,6 +57,7 @@ import { ShareFeature, type ShareHostOptions } from './live/share';
 import { Live, shortKey, type LiveHostOptions } from './live/live';
 import { SyncStatus } from './live/status';
 import { SaveIndicator } from './extensions/save-indicator';
+import { Testing } from './testing';
 import { AutomergeSchema } from './live/automerge-adapter';
 import { liveCommands } from './live/commands';
 import { paletteCommands } from './commands/palette';
@@ -482,6 +483,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
         // Saved, unsaved, saving: a dot at the chrome's end, quiet until
         // there is something to say (extensions/save-indicator.ts).
         ...(services.fs ? [SaveIndicator] : []),
+        // The test surface (`editor.storage.testing`, testing.ts): read-only.
+        Testing,
         // The reader's settings, over the editor's own (read where each
         // choice is made). First: what follows may read them as it is made.
         ...(options.settings !== false
@@ -787,6 +790,8 @@ export type { FileSystemOptions, FileSystemStorage, FileEvent, LoadOptions } fro
 export { ExtendedLink } from './extensions/link';
 export { Settings, settingsOf, EditorSettingsSchema, editorSettingsJsonSchema } from './settings';
 export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } from './settings';
+export { Testing, testingOf } from './testing';
+export type { TestState, Busy } from './testing';
 export { vaultCommands, type VaultArchiveOptions } from './vault-archive';
 export { showToolbarStatus } from './extensions/toolbar';
 export { Wikilink, WikilinkKeys, wikilinkLabel } from './extensions/wikilink';

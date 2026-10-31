@@ -128,6 +128,10 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
     let timer: ReturnType<typeof setTimeout> | null = null
     let writing: Promise<void> = Promise.resolve()
 
+    let syncing = 0
+    // Whether a write waits or runs (the test surface's `fence-files`).
+    pendingWrites.set(editor, () => timer !== null || syncing > 0)
+
     const filesOf = () => persistenceOf(editor)?.options.fs as unknown as Files | undefined
     const writer = () => storage.live && storage.owner() && !storage.readOnly()
     const covered = (path: string) => !!shareOf(editor)?.covers?.(path) || !!consented.get(editor)?.has(path)
@@ -189,7 +193,8 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
         if (timer) clearTimeout(timer)
         timer = setTimeout(() => {
             timer = null
-            writing = writing.then(() => sync(doc))
+            syncing++
+            writing = writing.then(() => sync(doc)).finally(() => syncing--)
         }, SETTLE_MS)
     }
 
@@ -330,6 +335,8 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
                 },
                 destroy: () => {
                     if (timer) clearTimeout(timer)
+                    // Cleared, not only stopped: `fenceFilesPending` reads it.
+                    timer = null
                 },
             }
         },
@@ -349,5 +356,8 @@ function renameFence(view: EditorView, from: string, to: string): void {
     view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, file: to }))
 }
 
-/** Written so far, for tests: wait for the writes scheduled to land. */
-export const fenceFilesSettle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, SETTLE_MS + 50))
+const pendingWrites = new WeakMap<Editor, () => boolean>()
+
+/** Whether the live writer of `editor`'s fence files has a write waiting
+ *  (its settle pause) or running: what a test waits on (testing.ts). */
+export const fenceFilesPending = (editor: Editor): boolean => pendingWrites.get(editor)?.() ?? false

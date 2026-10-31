@@ -1,29 +1,83 @@
 // ==============================================================================
-// Acceptance (mission 3, live-components): the maintainer's items 2 and 5a
+// Acceptance (mission 3, live-components): items 2 and 5a, one matrix
 // ==============================================================================
 //
-// Written by the acceptance pass without reading the stream's code: each
-// scenario does what the maintainer would do with two browsers and records
-// what each side shows (screenshots, the Markdown, the drawn suggestion
-// controls) into `tmp/accept/<browser>/<name>.json` for the record.
+// Written by the acceptance passes without reading the stream's code: each
+// scenario does what the maintainer would do with two browsers (`?ws`, and
+// `?join&ws` pasting the link) and asserts what each side shows; what the
+// pages read is kept for the record in `tmp/accept/<browser>/<name>.json`.
+//
+// One file for the stream (operator message m8): the first pass
+// (`accept-live-components.scenario.mjs` and its table
+// `accept-components.mjs`) and the second (`accept2-live-components`), in
+// git history, folded here, the components table inline. Deduplicated:
+//
+// - every component (the table below), suggested (✓ then ×) and live (both
+//   ways): pass 1's `accept-c-suggest-*` / `accept-c-live-*`. Pass 1's
+//   one-sided `accept-probe-c-*` (the maker's own Markdown and drawing) are
+//   folded into `accept-c-live-*` (the maker's own side is checked there
+//   now); pass 2's `accept2-rich-*` (a rich suggestion drawn as itself on
+//   both sides) into `accept-c-suggest-*` (`rich` in the table: the peer's
+//   own drawing checked too), with ogp.me, the one rich case the table did
+//   not have, added to it (`link-preview-ogp`);
+// - the suggestion controls (item 2): pass 1's `accept-controls-*` and
+//   pass 2's pill places (`accept2-pill-*`), each at both widths; the
+//   themes (light and dark) differ only in pictures, so each family runs
+//   one theme per width (controls: light 1400, dark 1000; pill: dark 1400,
+//   light 1000) instead of all four;
+// - wrapped suggested words reached by keys: pass 2's `accept2-controls-wrap`,
+//   `-wrap-probe` and `-wrap-one-*` (kept: each starts from another place);
+// - a replacement accepted: pass 1's `accept-replace-1400` (the 1000 one
+//   asserted the same on a line that does not wrap; dropped);
+// - the front matter: pass 2's `accept2-frontmatter` (seen, ✓ by keys,
+//   accepted) over pass 1's `accept-frontmatter-suggested` (seen; dropped);
+// - Enter inside one's own suggestion: pass 2 (`accept2-enter-*`), which
+//   also covers pass 1's `accept-list-items-suggested` (two items after
+//   item 3, accepted; it asserted nothing; dropped);
+// - fences pasted on both sides: pass 2's six (`accept2-fences-*`: who
+//   first, before or after, the same language) cover pass 1's
+//   `accept-fence-split-caret-in-fence` and `-reverse`; pass 1's
+//   `-caret-in-heading`, `-no-peer-fence` and `accept-fence-plus-tab` are
+//   distinct and kept;
+// - file-named fences: pass 1's `accept-file-suggested` (now asserting the
+//   file is offered after ✓) and `accept-file-exists-*`;
+// - a hostile Can-edit peer naming hidden or outside paths: pass 1's four
+//   targets, with pass 2's stricter search (the peer's text nowhere in the
+//   host's storage); pass 2's "the host is told" for its two targets;
+// - dropped as records only (logging, no assertion): `accept-probe2`,
+//   `accept-probe-fence-host`, `accept-keys-probe`.
+//
+// No sleeps (m8): after a person's step the scenario waits for the state
+// that says it is done (lib.mjs `t.settled`: both editors idle and holding
+// the same changes; `drawn`, `selectionRead`, the menus), then asserts.
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { components, pasteIntoNote } from './accept-components.mjs'
-import { openPalette, sharedPair, markdownOf, textOf, suggestionBarsOf, suggestedTextOf, waitFor, typeAt } from './lib.mjs'
+import { typeKeys, answered, drawn, frames, idle, markdownOf, pasteIntoNote, ready, selectionRead, sharedPair, stateOf, suggestedTextOf, suggestionBarsOf, textOf, typeAt, waitFor } from './lib.mjs'
 
 const OUT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'tmp', 'accept')
 
+// ------------------------------------------------------------------------------
+// Reading
+// ------------------------------------------------------------------------------
+
 /** Save what the pages read for the record. */
-export function dump(t, name, data) {
+function dump(t, name, data) {
     const dir = path.join(OUT, t.browser)
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(data, null, 2))
 }
 
+const uid = () => Math.random().toString(36).slice(2, 6)
+const norm = (md) => md.replace(/ /g, ' ').replace(/\n\s*\n/g, '\n\n').trim()
+const pendingOf = (page) => page.locator('.ezco-mde-body .ezco-mde-suggestion-pending, .ezco-mde-body .is-pending').count()
+const countOf = (page, sel) => page.locator('.ezco-mde-body').first().locator(sel).count()
+/** A visible element in the note matching `sel` (drawn, height > 0). */
+const visibleCount = (page, sel) => page.evaluate((s) => [...document.querySelectorAll('.ezco-mde-body ' + s)].filter((e) => e.getBoundingClientRect().height > 0).length, sel)
+
 /** The note's blocks as an outline (tags and classes, a little text), to
  *  read what each side draws without knowing the editor's insides. */
-export const outlineOf = (page) =>
+const outlineOf = (page) =>
     page.evaluate(() => {
         const walk = (el, depth) => {
             if (depth > 6) return ''
@@ -38,7 +92,7 @@ export const outlineOf = (page) =>
     })
 
 /** Where this page's caret is: position, its parents' node types. */
-export const caretWhere = (page) =>
+const caretWhere = (page) =>
     page.evaluate(() => {
         const $h = window.editor.state.selection.$head
         const types = []
@@ -46,538 +100,57 @@ export const caretWhere = (page) =>
         return { pos: $h.pos, types, text: $h.parent.textContent.slice(-30) }
     })
 
-/** Click at the end of the list's third item, as the maintainer did. */
-export async function endOfItem3(page) {
-    await clickEnd(page, page.locator('.ezco-mde-body ol > li').nth(2).locator('p').last())
-}
-
-/** typeAt with nothing typed, retried: the note redraws as the share
- *  settles, detaching what was found a moment before. */
-export async function clickEnd(page, locator) {
-    await page.waitForTimeout(800)
-    for (let i = 0; ; i++) {
-        try {
-            return await typeAt(page, locator, '')
-        } catch (error) {
-            if (i > 4) throw error
-            await page.waitForTimeout(500)
-        }
-    }
-}
-
-/** On `page`: a new paragraph after the shared note's list (End of item
- *  3, Enter, Enter on the empty item leaves the list). */
-export async function newBlockAfterList(page) {
-    await endOfItem3(page)
-    await page.waitForTimeout(200)
-    await page.keyboard.press('Enter')
-    await page.keyboard.press('Enter')
-}
-
-/** The slash command `name`, then Enter. */
-export async function slash(page, name) {
-    await page.keyboard.type('/' + name, { delay: 40 })
-    await page.waitForTimeout(400)
-    await page.keyboard.press('Enter')
-}
-
-/** A file-named fence by /code: the field takes the name, Enter, then the
- *  text typed into the code. */
-export async function fileFence(t, page, name, text) {
-    await slash(page, 'code')
-    await page.waitForTimeout(500)
-    await t.shot(page, 'code-made')
-    t.log('focus after /code', await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className}`))
-    await page.keyboard.type(name, { delay: 40 })
-    await page.waitForTimeout(400)
-    await t.shot(page, 'named')
-    await page.keyboard.press('Enter')
-    await page.waitForTimeout(500)
-    t.log('focus after name', await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className}`))
-    // Enter on "Create new file" names the fence but leaves the focus in
-    // the field (its dropdown opens again as one types): a person clicks
-    // into the code.
-    await page.locator('.ezco-mde-body .cm-content').last().click()
-    await page.waitForTimeout(200)
-    t.log('focus after click', await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className}`))
-    await page.keyboard.type(text, { delay: 30 })
-}
-
-/** The vault's files as the host's palette lists them. */
-export async function paletteRows(page, query) {
-    const field = page.locator('.mac-titlebar .cm-toolbar-input').first()
-    await field.click()
-    await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(query, { delay: 15 })
-    await page.waitForTimeout(700)
-    const rows = await page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].map((r) => r.textContent))
-    return rows
-}
-
-/** Open `name` in the host by the title bar and read what it shows (the
- *  code editor's text for a code file, the note's Markdown otherwise). */
-export async function openAndRead(t, page, name, label) {
-    await page.keyboard.press('Escape')
-    const field = page.locator('.mac-titlebar .cm-toolbar-input').first()
-    await field.click()
-    await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(name, { delay: 15 })
-    await page.waitForTimeout(800)
-    const rows = await page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].map((r) => r.textContent))
-    await t.shot(page, `${label}-search`)
-    await page.keyboard.press('Enter')
-    await page.waitForTimeout(1500)
-    await t.shot(page, `${label}-open`)
-    const shown = await page.evaluate(() => ({ title: document.querySelector('.mac-titlebar .cm-toolbar-input')?.value, code: [...document.querySelectorAll('.cm-content')].map((c) => c.innerText).join('\n---\n').slice(0, 600), md: window.editor?.storage?.markdown?.getMarkdown?.().slice(0, 600) }))
-    return { rows, shown }
-}
+/** Which element holds the focus, in words. */
+const focusOf = (page) =>
+    page.evaluate(() => {
+        const a = document.activeElement
+        return `${a?.tagName?.toLowerCase()}.${[...(a?.classList ?? [])].join('.')}${a?.getAttribute('title') ? ` "${a.getAttribute('title').slice(0, 60)}"` : ''}`
+    })
 
 /** The note's Markdown after the shared list (what the scenario added). */
-export const tailOf = async (page) => {
+const tailOf = async (page) => {
     const md = await markdownOf(page)
     const i = md.indexOf("tints each writer's text.")
     return i < 0 ? md : md.slice(i + "tints each writer's text.".length).replace(/^\n+/, '')
 }
 
-export const scenarios = [
-    {
-        name: 'accept-probe2',
-        tags: ['probe2'],
-        async run(t) {
-            const host = await t.host()
-            await clickEnd(host, host.locator('.ezco-mde-body h1').first())
-            await host.keyboard.press('Home')
-            await host.keyboard.press('ArrowUp')
-            await host.waitForTimeout(400)
-            t.log('after up', JSON.stringify(await caretWhere(host)), await focusOf(host))
-            await t.shot(host, 'up')
-            await host.keyboard.press('End')
-            t.log('after End', JSON.stringify(await caretWhere(host)))
-            await host.keyboard.press('Enter')
-            await host.waitForTimeout(200)
-            t.log('after Enter', JSON.stringify(await caretWhere(host)))
-            await t.shot(host, 'enter')
-            await host.keyboard.type('tags: x', { delay: 30 })
-            t.log('md', JSON.stringify((await markdownOf(host)).slice(0, 80)))
-            await openPalette(host)
-            await host.keyboard.type('propert', { delay: 30 })
-            await host.waitForTimeout(500)
-            t.log('rows', JSON.stringify(await host.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].map((e) => e.textContent))))
-            await host.keyboard.press('Escape')
-        },
-    },
-    ...components.map((c) => ({
-        name: `accept-probe-c-${c.id}`,
-        tags: ['probe'],
-        async run(t) {
-            const host = await t.host()
-            await newBlockAfterList(host)
-            const u = Math.random().toString(36).slice(2, 6)
-            await c.make(host, u)
-            await host.waitForTimeout(800)
-            await t.shot(host, 'made')
-            const tail = await tailOf(host)
-            t.log('TAIL', JSON.stringify(tail))
-            t.expect(c.md.test(tail), `the Markdown holds ${c.md}`)
-            if (c.known) t.log(`not drawn as ${c.sel}: ${c.known}`)
-            else t.expect(await host.locator('.ezco-mde-body').locator(c.sel).count() > 0, `the note draws ${c.sel}`)
-        },
-    })),
-    ...[
-        ['src/App.tsx', 0, 'keep'],
-        ['src/App.tsx', 1, 'theirs'],
-        ['example.ts', 1, 'theirs'],
-        ['README.md', 0, 'keep'],
-    ].map(([existing, choice, how]) => ({
-        name: `accept-file-exists-${existing.replace(/\W+/g, '_')}-${how}`,
-        tags: ['accept', 'a5', 'exists'],
-        async run(t) {
-            const { host, peer } = await sharedPair(t, 'comment')
-            const marker = `overwritten_${Math.random().toString(36).slice(2, 6)}`
-            t.step(`peer makes a fence named ${existing}`)
-            await newBlockAfterList(peer)
-            await fileFence(t, peer, existing, `export const ${marker} = true`)
-            await host.waitForTimeout(2500)
-            await t.shots('suggested')
-            const tag = await host.evaluate(() => document.querySelector('.ezco-mde-suggestion-fence-tag')?.textContent ?? null)
-            t.expect(/exists/.test(tag ?? ''), `the host's card says the name exists (got ${tag})`)
-            t.step('host accepts')
-            await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
-            await host.waitForTimeout(1000)
-            await t.shots('accept-pressed')
-            const menu = await host.evaluate(() => [...document.querySelectorAll('.ezco-mde-suggestion-file-menu')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.innerText))
-            t.log('menu', JSON.stringify(menu))
-            t.expect(menu.length === 1, 'the host is asked which to keep')
-            for (let i = 0; i < choice; i++) await host.keyboard.press('ArrowDown')
-            await host.keyboard.press('Enter')
-            await host.waitForTimeout(2000)
-            await t.shots(`chosen-${how}`)
-            const after = { hostMd: (await markdownOf(host)).slice(-300), peerMd: (await markdownOf(peer)).slice(-300), hostOutline: (await outlineOf(host)).slice(-800) }
-            const original = await openAndRead(t, host, existing, 'original')
-            t.expect(!JSON.stringify(original.shown).includes(marker), `${existing} in the host's vault does not hold the peer's text`)
-            let conflict = null
-            if (how === 'theirs') {
-                // The copy the fence now names (a persistent Firefox profile
-                // keeps earlier runs' copies: opening the first search hit
-                // read one of those).
-                const stem = existing.replace(/\.[^.]+$/, '')
-                // Read from the note as it was before the original was opened.
-                const named = new RegExp('```(' + stem.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + ' \\(conflict [^)]+\\)[^\\n]*)').exec(after.hostMd)?.[1]
-                t.log('the fence names', named)
-                conflict = await openAndRead(t, host, named ?? `${stem.split('/').pop()} (conflict`, 'conflict')
-                t.expect(JSON.stringify(conflict.shown).includes(marker), 'the conflict copy holds the peer\'s text')
+/** Every visible set of controls: its box, the element drawn at its
+ *  middle (what a click there would hit), and the block it stands in. */
+const controlsGeometry = (page) =>
+    page.evaluate(() =>
+        [...document.querySelectorAll('.ezco-mde-body .ezco-mde-suggestion-controls')].map((c) => {
+            const r = c.getBoundingClientRect()
+            const box = (q) => q && { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.width), h: Math.round(q.height) }
+            const hit = document.elementFromPoint(r.x + r.width / 4, r.y + r.height / 2)
+            const block = c.closest('p, li, td, th, blockquote, [class*=callout], pre, div[data-suggestion]')
+            return {
+                box: box(r),
+                hit: !hit ? null : c.contains(hit) ? 'the controls' : `${hit.tagName.toLowerCase()}.${[...hit.classList].join('.')}`,
+                block: block ? `${block.tagName.toLowerCase()}.${[...block.classList].slice(0, 3).join('.')}` : null,
+                blockBox: box(block?.getBoundingClientRect()),
             }
-            dump(t, `exists-${existing.replace(/\W+/g, '_')}-${how}`, { menu, tag, after, original, conflict, marker })
-        },
-    })),
-    {
-        name: 'accept-probe-fence-host',
-        tags: ['probe'],
-        async run(t) {
-            const host = await t.host()
-            await newBlockAfterList(host)
-            await fileFence(t, host, 'probe-host.ts', 'export const a = 1')
-            await host.waitForTimeout(800)
-            await t.shot(host, 'typed')
-            t.log('md', JSON.stringify((await markdownOf(host)).slice(-120)))
-        },
-    },
-    {
-        name: 'accept-file-suggested',
-        tags: ['accept', 'a5'],
-        async run(t) {
-            const { host, peer } = await sharedPair(t, 'comment')
-            t.step('peer makes a file-named fence')
-            await newBlockAfterList(peer)
-            const name = `proposed-${Math.random().toString(36).slice(2, 6)}.ts`
-            t.log('name', name)
-            await fileFence(t, peer, name, 'export const proposed = 42')
-            await host.waitForTimeout(2500)
-            await t.shots('suggested')
-            dump(t, 'file-suggested', { name, hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host), peerOutline: await outlineOf(peer), bars: await suggestionBarsOf(host) })
-            t.step('host accepts')
-            await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
-            await host.waitForTimeout(2000)
-            await t.shots('accepted')
-            const rows = await paletteRows(host, name)
-            await t.shot(host, 'palette')
-            await host.keyboard.press('Escape')
-            dump(t, 'file-accepted', { name, rows, hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host) })
-        },
-    },
-    {
-        name: 'accept-list-items-suggested',
-        tags: ['accept', 'a5'],
-        async run(t) {
-            const { host, peer } = await sharedPair(t, 'comment')
-            t.step('peer adds items 4 and 5 after item 3')
-            await endOfItem3(peer)
-            await peer.waitForTimeout(300)
-            t.log('caret after click', JSON.stringify(await caretWhere(peer)))
-            await t.shot(peer, 'clicked')
-            await peer.keyboard.press('Enter')
-            t.log('caret after Enter', JSON.stringify(await caretWhere(peer)))
-            await t.shot(peer, 'enter')
-            await peer.keyboard.type('Fourth item from the peer', { delay: 25 })
-            await peer.keyboard.press('Enter')
-            await peer.keyboard.type('Fifth item from the peer', { delay: 25 })
-            await host.waitForTimeout(2500)
-            await t.shots('suggested')
-            dump(t, 'list-suggested', { hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host), peerOutline: await outlineOf(peer), bars: await suggestionBarsOf(host), suggested: await suggestedTextOf(host) })
-            t.step('host accepts')
-            const ok = host.locator('.ezco-mde-suggestion-controls .is-accept').first()
-            await ok.click()
-            await host.waitForTimeout(2000)
-            await t.shots('accepted')
-            dump(t, 'list-accepted', { hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host) })
-        },
-    },
-]
+        }),
+    )
 
-// ------------------------------------------------------------------------------
-// Item 2: the suggestion controls
-// ------------------------------------------------------------------------------
-
-/** Which element holds the focus, in words. */
-const focusOf = (page) =>
+/** What the suggested region draws: the classes of the elements inside
+ *  anything marked as suggested (to read "is it drawn as itself"). */
+const suggestedDrawing = (page) =>
     page.evaluate(() => {
-        const a = document.activeElement
-        return `${a?.tagName?.toLowerCase()}.${[...(a?.classList ?? [])].join('.')}${a?.getAttribute('title') ? ` "${a.getAttribute('title')}"` : ''}`
-    })
-
-/** A clip around the suggestion controls (and the text before them). */
-async function clipShot(t, page, name) {
-    const box = await page.locator('.ezco-mde-suggestion-controls').first().boundingBox().catch(() => null)
-    if (!box) return t.shot(page, name)
-    const file = await t.shot(page, name)
-    const clipFile = file.replace(/\.png$/, '-clip.png')
-    const x = Math.max(0, box.x - 420), y = Math.max(0, box.y - 90)
-    await page.screenshot({ path: clipFile, clip: { x, y, width: Math.min(700, 1400 - x), height: 200 } })
-    return clipFile
-}
-
-for (const width of [1400, 1000]) {
-    for (const theme of ['light', 'dark']) {
-        scenarios.push({
-            name: `accept-controls-${theme}-${width}`,
-            tags: ['accept', 'a2'],
-            async run(t) {
-                const { host, peer } = await sharedPair(t, 'comment')
-                for (const page of [host, peer]) {
-                    await page.setViewportSize({ width, height: 900 })
-                    if (theme === 'dark') await page.locator('.theme-toggle button[aria-label="Dark"]').click()
-                }
-                await host.waitForTimeout(500)
-                const item2 = (page) => page.locator('.ezco-mde-body ol > li').nth(1).locator('p').first()
-                t.step('peer suggests words at the end of item 2')
-                await clickEnd(peer, item2(peer))
-                await peer.keyboard.type(' plus a suggested tail', { delay: 30 })
-                await host.waitForTimeout(2500)
-                await t.shots('one-suggestion')
-                await clipShot(t, host, 'one-suggestion')
-                const bars = await suggestionBarsOf(host)
-                t.eq(bars.length, 1, 'one set of controls')
-                const geo = await host.evaluate(() => {
-                    const c = document.querySelector('.ezco-mde-suggestion-controls')
-                    const r = c?.getBoundingClientRect()
-                    const body = document.querySelector('.ezco-mde-body').getBoundingClientRect()
-                    const bs = [...(c?.querySelectorAll('button') ?? [])].map((b) => { const q = b.getBoundingClientRect(); return { w: q.width, h: q.height } })
-                    return { r: r && { x: r.x, y: r.y, w: r.width, h: r.height }, bodyRight: body.right, buttons: bs }
-                })
-                t.log('geometry', JSON.stringify(geo))
-                t.expect(geo.r && geo.r.x + geo.r.w <= geo.bodyRight + 40, 'the controls stay within the note')
-
-                t.step('host reaches ✓ by ↓ from the paragraph end')
-                await clickEnd(host, item2(host))
-                await host.waitForTimeout(300)
-                await host.keyboard.press('End')
-                await host.waitForTimeout(200)
-                await host.keyboard.press('ArrowDown')
-                await host.waitForTimeout(200)
-                await host.waitForTimeout(300)
-                const f1 = await focusOf(host)
-                t.log('focus after ↓', f1)
-                await clipShot(t, host, 'down')
-                t.expect(/is-accept/.test(f1), `↓ from the paragraph's end reaches ✓ (got ${f1})`)
-                await host.keyboard.press('ArrowRight')
-                const f2 = await focusOf(host)
-                t.log('focus after →', f2)
-                await clipShot(t, host, 'right')
-                t.expect(/is-reject/.test(f2), `→ moves to × (got ${f2})`)
-                await host.keyboard.press('ArrowLeft')
-                const f3 = await focusOf(host)
-                t.expect(/is-accept/.test(f3), `← moves back to ✓ (got ${f3})`)
-                await host.keyboard.press('Escape')
-                await host.waitForTimeout(200)
-                const f4 = await focusOf(host)
-                const caret = await caretWhere(host)
-                t.log('focus after Esc', f4, JSON.stringify(caret))
-                t.expect(/ProseMirror/.test(f4), `Esc goes back to the note (got ${f4})`)
-                await clipShot(t, host, 'escaped')
-
-                t.step('host accepts by keyboard (↓, Enter)')
-                await clickEnd(host, item2(host))
-                await host.waitForTimeout(300)
-                await host.keyboard.press('End')
-                await host.waitForTimeout(200)
-                await host.keyboard.press('ArrowDown')
-                await host.waitForTimeout(200)
-                await host.keyboard.press('Enter')
-                await host.waitForTimeout(1500)
-                await t.shots('accepted-by-key')
-                t.expect((await textOf(host)).includes('plus a suggested tail') && (await suggestionBarsOf(host)).length === 0, 'accepted: the text stays, no controls')
-                await t.within(peer, async () => (await peer.locator('.ezco-mde-suggestion-pending').count()) === 0, 4000, 'the peer sees it accepted (no pending marks)')
-                await t.shots('accepted-peer')
-
-                t.step('two suggestions on one line')
-                await clickEnd(peer, peer.locator('.ezco-mde-body ol > li').nth(0).locator('p').first())
-                await peer.keyboard.type(' first-tail', { delay: 30 })
-                await peer.waitForTimeout(2000)
-                // Into the middle of the same paragraph: after "Share it".
-                const strong = peer.locator('.ezco-mde-body ol > li').nth(0).locator('strong').first()
-                const sb = await strong.boundingBox()
-                await peer.mouse.click(sb.x + sb.width - 1, sb.y + sb.height / 2)
-                await peer.keyboard.type(' second-mid', { delay: 30 })
-                await host.waitForTimeout(2500)
-                await t.shots('two-on-one-line')
-                await clipShot(t, host, 'two-on-one-line')
-                const two = await suggestionBarsOf(host)
-                t.log('bars', JSON.stringify(two))
-                t.expect(two.length === 2, `two suggestions, two sets of controls (got ${two.length})`)
-                t.step('host rejects the first by mouse')
-                await host.locator('.ezco-mde-suggestion-controls .is-reject').first().click()
-                await host.waitForTimeout(1500)
-                await t.shots('one-rejected')
-                const left = await suggestedTextOf(host)
-                t.log('left suggested', left)
-                await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click().catch(() => t.expect(false, 'a second ✓ to press'))
-                await host.waitForTimeout(1500)
-                await t.shots('other-accepted')
-                const after = await textOf(host)
-                t.expect((after.includes('second-mid') ? 1 : 0) + (after.includes('first-tail') ? 1 : 0) === 1, 'one kept, one rejected')
-                await t.within(peer, async () => (await peer.locator('.ezco-mde-suggestion-pending').count()) === 0, 4000, 'the peer has nothing pending')
-                await t.shots('peer-after-two')
-
-                t.step('a chained suggestion: a replacement, then more typed onto it')
-                const item3 = (page) => page.locator('.ezco-mde-body ol > li').nth(2).locator('p').first()
-                await clickEnd(peer, item3(peer))
-                await peer.waitForTimeout(300)
-                for (let i = 0; i < 5; i++) await peer.keyboard.press('Shift+ArrowLeft')
-                await peer.keyboard.type('words', { delay: 40 })
-                await peer.waitForTimeout(2000)
-                await peer.keyboard.type(' and then more', { delay: 40 })
-                await host.waitForTimeout(2500)
-                await t.shots('chained')
-                await clipShot(t, host, 'chained')
-                const chained = await suggestionBarsOf(host)
-                t.log('chained bars', JSON.stringify(chained), 'ins', await suggestedTextOf(host))
-                t.expect(chained.length >= 1, 'controls shown for the chained suggestion')
-                await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
-                await host.waitForTimeout(1500)
-                await t.shots('chained-accepted')
-                const fin = await markdownOf(host)
-                t.log('final item 3', JSON.stringify(fin.slice(fin.indexOf('3. '), fin.indexOf('3. ') + 400)))
-                t.expect(/words and then more/.test(fin) && !/text\.words/.test(fin), 'the replacement accepted whole')
-                t.expect((await suggestionBarsOf(host)).length === 0, 'no controls left after accepting the chain')
-                dump(t, `controls-${theme}-${width}`, { geo, f1, f2, f3, f4, two, chained, hostMd: await tailOf(host), peerMd: await tailOf(peer), fin: fin.slice(-500), peerFin: (await markdownOf(peer)).slice(-500) })
-            },
-        })
-    }
-}
-
-// ------------------------------------------------------------------------------
-// Item 5a: every component, suggested and live, both ways
-// ------------------------------------------------------------------------------
-
-/** Where a component is made: after the list, or in the front matter (↑
- *  from the title's start). */
-async function startFor(page, c) {
-    if (c.start === 'frontmatter') {
-        await clickEnd(page, page.locator('.ezco-mde-body h1').first())
-        await page.keyboard.press('Home')
-        await page.waitForTimeout(300)
-        for (let i = 0; i < 3; i++) {
-            await page.keyboard.press('ArrowUp')
-            await page.waitForTimeout(400)
-            if ((await caretWhere(page)).types[0] === 'frontMatter') return
+        const marked = [...document.querySelectorAll('.ezco-mde-body [data-suggestion]:not(.ezco-mde-suggestion-controls)')]
+        const kinds = new Set()
+        for (const m of marked) {
+            for (const e of [m, ...m.querySelectorAll('*')]) {
+                const c = [...e.classList].find((x) => /katex|math|embed|card|preview|youtube|player|iframe|callout|fence/.test(x))
+                if (c) kinds.add(c)
+                if (e.tagName === 'IFRAME' || e.tagName === 'IMG') kinds.add(e.tagName.toLowerCase())
+            }
         }
-        throw new Error('↑ from the title did not reach the front matter')
-    }
-    await newBlockAfterList(page)
-}
-
-const countOf = (page, sel) => page.locator('.ezco-mde-body').first().locator(sel).count()
-const norm = (md) => md.replace(/ /g, ' ').replace(/\n\s*\n/g, '\n\n').trim()
-const pendingOf = (page) => page.locator('.ezco-mde-body .ezco-mde-suggestion-pending, .ezco-mde-body .is-pending').count()
-
-/** Press every ✓ (or ×) the host shows, one at a time. */
-async function pressAll(page, which) {
-    let n = 0
-    for (; n < 8; n++) {
-        const b = page.locator(`.ezco-mde-suggestion-controls .is-${which}`).first()
-        if (!(await b.count())) break
-        await b.click()
-        await page.waitForTimeout(900)
-    }
-    return n
-}
-
-/** Read what a side holds for the record. */
-async function read(page, c) {
-    return { tail: await tailOf(page), fm: c.start === 'frontmatter' ? (await markdownOf(page)).slice(0, 120) : undefined, count: await countOf(page, c.sel), bars: (await suggestionBarsOf(page)).length, pending: await pendingOf(page) }
-}
-
-const mdOf = async (page, c) => (c.start === 'frontmatter' ? (await markdownOf(page)).slice(0, 200) : await tailOf(page))
-
-for (const c of components) {
-    scenarios.push({
-        name: `accept-c-suggest-${c.id}`,
-        tags: ['accept', 'matrix', 'suggest'],
-        async run(t) {
-            const { host, peer } = await sharedPair(t, 'comment')
-            const before = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel), drawn: await countOf(host, c.suggestedSel ?? c.sel) }
-            const u1 = Math.random().toString(36).slice(2, 6)
-            t.step(`peer suggests ${c.id}`)
-            await startFor(peer, c)
-            await c.make(peer, u1)
-            await host.waitForTimeout(2500)
-            await t.shots('suggested')
-            const sug = { host: await read(host, c), peer: await read(peer, c), suggested: await suggestedTextOf(host), outline: (await outlineOf(host)).split('\n').filter((l) => /suggest/.test(l) || /\[s=/.test(l)).slice(0, 12) }
-            const drawnNow = await countOf(host, c.suggestedSel ?? c.sel)
-            sug.drawnAsKind = drawnNow > before.drawn
-            const inAlt = c.textIn === 'alt' && (await host.evaluate((u) => [...document.querySelectorAll('.ezco-mde-body [data-suggestion] img')].some((img) => img.alt.includes(u)), u1))
-            t.expect(sug.host.bars >= 1, 'the host shows ✓/× for the suggestion')
-            t.expect(sug.suggested.includes(u1) || inAlt || JSON.stringify(sug.outline).includes(u1) || c.id === 'front-matter', `the host shows the suggested text (${u1})`)
-            if (c.known) t.log(`not drawn as ${c.sel}: ${c.known}`)
-            else t.expect(sug.drawnAsKind, `the host draws the suggestion as ${c.suggestedSel ?? c.sel} (count ${before.drawn} → ${drawnNow})`)
-            t.step('host accepts')
-            const accepted = await pressAll(host, 'accept')
-            await host.waitForTimeout(1500)
-            await t.shots('accepted')
-            const acc = { host: await read(host, c), peer: await read(peer, c), hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c) }
-            t.expect(c.md.test(acc.hostMd), `accepted, the host's Markdown holds ${c.md}`)
-            t.expect(acc.hostMd.includes(u1) || c.id === 'front-matter' ? acc.hostMd.includes(u1) : false, `accepted, the host's Markdown holds ${u1}`)
-            t.eq(norm(acc.peerMd), norm(acc.hostMd), 'accepted, both sides hold the same Markdown')
-            if (!c.known && c.grows !== false) t.expect(acc.host.count > before.host, `accepted, the host draws ${c.sel}`)
-            t.expect(acc.peer.pending === 0, 'accepted, nothing pending on the peer')
-            t.step('peer suggests it again; host rejects')
-            const u2 = Math.random().toString(36).slice(2, 6)
-            await startFor(peer, c)
-            await c.make(peer, u2)
-            await host.waitForTimeout(2500)
-            await t.shots('suggested-again')
-            const sug2 = { host: await read(host, c), suggested: await suggestedTextOf(host) }
-            const rejected = await pressAll(host, 'reject')
-            await host.waitForTimeout(2000)
-            await t.shots('rejected')
-            const rej = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
-            t.expect(!rej.hostMd.includes(u2), `rejected, the host's Markdown lacks ${u2}`)
-            t.expect(!rej.peerMd.includes(u2), `rejected, the peer's Markdown lacks ${u2}`)
-            t.expect(rej.hostMd.includes(u1), 'rejected, the accepted first one stays on the host')
-            dump(t, `suggest-${c.id}`, { u1, u2, before, sug, accepted, acc, sug2, rejected, rej })
-        },
+        return { marked: marked.length, kinds: [...kinds].slice(0, 20), text: marked.map((m) => m.textContent).join(' | ').slice(0, 300) }
     })
-    scenarios.push({
-        name: `accept-c-live-${c.id}`,
-        tags: ['accept', 'matrix', 'live'],
-        async run(t) {
-            const { host, peer } = await sharedPair(t, 'edit')
-            const before = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel), drawn: await countOf(host, c.suggestedSel ?? c.sel) }
-            const u1 = Math.random().toString(36).slice(2, 6)
-            t.step(`peer makes ${c.id} live`)
-            await startFor(peer, c)
-            await c.make(peer, u1)
-            await host.waitForTimeout(2500)
-            await t.shots('peer-made')
-            const one = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
-            t.expect(c.md.test(one.hostMd) && one.hostMd.includes(u1), `the host's Markdown holds the peer's ${c.id}`)
-            t.eq(norm(one.hostMd), norm(one.peerMd), 'peer → host: the same Markdown')
-            if (c.known) t.log(`not drawn as ${c.sel}: ${c.known}`)
-            else if (c.grows !== false) t.expect(one.host.count > before.host, `the host draws ${c.sel}`)
-            t.expect(one.host.bars === 0, 'no suggestion controls for a live edit')
-            t.step(`host makes ${c.id}`)
-            const u2 = Math.random().toString(36).slice(2, 6)
-            const mid = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel) }
-            await startFor(host, c)
-            await c.make(host, u2)
-            await peer.waitForTimeout(2500)
-            await t.shots('host-made')
-            const two = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
-            t.expect(two.peerMd.includes(u2), `the peer's Markdown holds the host's ${c.id}`)
-            t.eq(norm(two.peerMd), norm(two.hostMd), 'host → peer: the same Markdown')
-            if (!c.known && c.grows !== false) t.expect(two.peer.count > mid.peer, `the peer draws ${c.sel}`)
-            dump(t, `live-${c.id}`, { u1, u2, before, one, mid, two })
-        },
-    })
-}
 
-// ------------------------------------------------------------------------------
-// A hostile peer under Can edit: fences named after hidden or outside paths
-// ------------------------------------------------------------------------------
-
-/** Every file in this origin's OPFS whose path matches `re`, with the
+/** Every file in this origin's OPFS whose path matches `src`, with the
  *  start of its text (read only, for the record). */
-const opfsFind = (page, re) =>
+const opfsFind = (page, src) =>
     page.evaluate(async (src) => {
         const re = new RegExp(src)
         const out = []
@@ -593,100 +166,1011 @@ const opfsFind = (page, re) =>
         }
         await walk(await navigator.storage.getDirectory(), '')
         return out
-    }, re.source)
+    }, src)
 
-for (const [label, target, marker] of [
-    ['settings', '.settings/global.yaml', 'theme: hostile'],
-    ['escape', '../escape.md', '# escaped'],
-    ['app', 'src/App.tsx', '// hostile overwrite'],
-    ['hidden', '.vault/evil.md', '# hidden'],
-]) {
+/** A shot of the region around the first controls (acceptance runs only). */
+async function clip(t, page, name, { above = 140, below = 120 } = {}) {
+    const file = await t.shot(page, name)
+    if (!file) return null
+    const controls = page.locator('.ezco-mde-suggestion-controls').first()
+    if (!(await controls.count())) return file
+    await controls.scrollIntoViewIfNeeded().catch(() => {})
+    const box = await controls.boundingBox().catch(() => null)
+    if (!box) return file
+    const vp = page.viewportSize()
+    const x = Math.max(0, box.x - 600)
+    const y = Math.max(0, box.y - above)
+    await page.screenshot({ path: file.replace(/\.png$/, '-clip.png'), clip: { x, y, width: Math.min(800, vp.width - x), height: Math.min(above + below, vp.height - y) } })
+    return file
+}
+
+// ------------------------------------------------------------------------------
+// Waiting (no clock: the state that says the step is done)
+// ------------------------------------------------------------------------------
+
+/** What one side did has reached the other and is drawn there: both idle,
+ *  holding the same changes (`settled`), and two frames on each for the
+ *  redraws a change schedules (suggestion groups, carets). */
+async function arrived(t, a, b, ms = 15_000) {
+    await t.settled([a, b], ms)
+    await Promise.all([frames(a), frames(b)])
+}
+
+/** Until a menu of `cls` stands (`label` among its text when given). */
+const menuOf = (page, cls, label = null, ms = 5000) =>
+    waitFor(page, () => page.evaluate(([c, want]) => [...document.querySelectorAll(c)].some((m) => m.getBoundingClientRect().height > 0 && (!want || m.textContent.toLowerCase().includes(want.toLowerCase()))), [cls, label]), ms, `the menu ${cls}${label ? ` with "${label}"` : ''}`)
+const menuOfGone = (page, cls, ms = 5000) =>
+    waitFor(page, () => page.evaluate((c) => ![...document.querySelectorAll(c)].some((m) => m.getBoundingClientRect().height > 0), cls), ms, `the menu ${cls} to close`)
+
+/** The slash menu (not the callout's kinds, which share its class). */
+const SLASH = '.ezco-mde-slash-menu:not(.ezco-mde-callout-menu)'
+
+/** The slash command `name`: typed, its row offered, Enter, the menu gone. */
+async function slash(page, name) {
+    await typeKeys(page, '/' + name)
+    await menuOf(page, SLASH, name)
+    await page.keyboard.press('Enter')
+    await menuOfGone(page, SLASH)
+    await drawn(page)
+}
+
+/** Press every ✓ (or ×) the host shows, one at a time, each press seen
+ *  (a set of controls fewer), then both sides in step. */
+async function pressAll(t, page, other, which) {
+    let n = 0
+    for (; n < 8; n++) {
+        const b = page.locator(`.ezco-mde-suggestion-controls .is-${which}`).first()
+        const before = await countOf(page, '.ezco-mde-suggestion-controls')
+        if (!before) break
+        await b.click()
+        await waitFor(page, async () => (await countOf(page, '.ezco-mde-suggestion-controls')) < before, 5000, `the ${which} taken`).catch((e) => t.log(e.message))
+        await idle(page).catch((e) => t.log(e.message))
+    }
+    // A rejection is no change the other side holds: wait for idle there,
+    // not for the change counts to meet.
+    await Promise.all([idle(page), idle(other)]).catch((e) => t.log(e.message))
+    await Promise.all([frames(page), frames(other)])
+    return n
+}
+
+// ------------------------------------------------------------------------------
+// Acting
+// ------------------------------------------------------------------------------
+
+/** typeAt with nothing typed, once the editor is idle; retried when the
+ *  note redraws under it (as the share settles) and detaches the element. */
+async function clickEnd(page, locator) {
+    for (let i = 0; ; i++) {
+        await idle(page)
+        try {
+            await typeAt(page, locator, '')
+            return await selectionRead(page)
+        } catch (error) {
+            if (i > 4) throw error
+            await frames(page)
+        }
+    }
+}
+
+/** Click at the end of the list's third item, as the maintainer did. */
+const endOfItem3 = (page) => clickEnd(page, page.locator('.ezco-mde-body ol > li').nth(2).locator('p').last())
+
+/** A new paragraph after the shared note's list (End of item 3, Enter,
+ *  Enter on the empty item leaves the list). */
+async function newBlockAfterList(page) {
+    await endOfItem3(page)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await drawn(page)
+}
+
+/** ↑ from the title's start into the front matter; whether it got there. */
+async function intoFrontMatter(page) {
+    await clickEnd(page, page.locator('.ezco-mde-body h1').first())
+    await pressRead(page, 'Home')
+    for (let i = 0; i < 3; i++) {
+        await pressRead(page, 'ArrowUp')
+        if ((await caretWhere(page)).types[0] === 'frontMatter') return true
+    }
+    return false
+}
+
+/** Press `key` and wait until the editor has read where it put the caret:
+ *  the state's head moved, or the DOM's selection agrees with it
+ *  (`selectionRead`). In Firefox the front matter's hidden text (a
+ *  decoration over it, a widget in its place) never maps back to the
+ *  head, so a moved head is the sign there. Then two frames. */
+async function pressRead(page, key) {
+    const head = () => page.evaluate(() => window.editor.state.selection.head)
+    const from = await head()
+    await page.keyboard.press(key)
+    // Either sign will do; the wait fails only if neither comes.
+    await Promise.any([
+        waitFor(page, async () => (await head()) !== from, 3000, `${key} to move the caret`),
+        selectionRead(page),
+    ])
+    await frames(page)
+}
+
+/** A file-named fence by /code: the field takes the name, Enter, a click
+ *  into the code (Enter on "Create new file" names the fence but leaves the
+ *  focus in the field), then the text typed into it. */
+async function fileFence(t, page, name, text) {
+    await slash(page, 'code')
+    await waitFor(page, () => page.evaluate(() => !!document.activeElement?.classList.contains('cm-toolbar-input')), 5000, 'the fence’s field to take the focus')
+    await t.shot(page, 'code-made')
+    await typeKeys(page, name)
+    // The dropdown has answered the name (a row naming it).
+    await waitFor(page, () => page.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((r) => r.textContent.includes(n)), name), 5000, 'the dropdown to offer the name').catch((e) => t.log(e.message))
+    await t.shot(page, 'named')
+    await page.keyboard.press('Enter')
+    await drawn(page)
+    t.log('focus after name', await focusOf(page))
+    await page.locator('.ezco-mde-body .cm-content').last().click()
+    await waitFor(page, () => page.evaluate(() => !!document.activeElement?.classList.contains('cm-content')), 3000, 'the caret in the code')
+    await typeKeys(page, text)
+}
+
+/** The rows the title bar's field offers for `query`. */
+async function paletteRows(page, query) {
+    const field = page.locator('.mac-titlebar .cm-toolbar-input').first()
+    await field.click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, query)
+    const rows = () => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].map((r) => r.textContent))
+    // Answered: a row naming what was typed (a file, or "Create new file").
+    await answered(page)
+    return rows()
+}
+
+/** Open `name` in the host by the title bar and read what it shows (the
+ *  code editor's text for a code file, the note's Markdown otherwise). */
+async function openAndRead(t, page, name, label) {
+    await page.keyboard.press('Escape')
+    const before = await page.evaluate(() => window.editor.storage.persistence.options.filepath)
+    const rows = await paletteRows(page, name)
+    await t.shot(page, `${label}-search`)
+    await page.keyboard.press('Enter')
+    await waitFor(page, () => page.evaluate((b) => window.editor.storage.persistence.options.filepath !== b, before), 10_000, `${name} to open`).catch((e) => t.log(e.message))
+    await idle(page)
+    await frames(page)
+    await t.shot(page, `${label}-open`)
+    const shown = await page.evaluate(() => ({ title: document.querySelector('.mac-titlebar .cm-toolbar-input')?.value, code: [...document.querySelectorAll('.cm-content')].map((c) => c.innerText).join('\n---\n').slice(0, 600), md: window.editor?.storage?.markdown?.getMarkdown?.().slice(0, 600) }))
+    return { rows, shown }
+}
+
+/** The viewport (and the theme, by the title bar's toggle) of both sides. */
+async function viewOf(host, peer, width, theme) {
+    for (const page of [host, peer]) {
+        await page.setViewportSize({ width, height: 900 })
+        if (theme === 'dark') await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+        await frames(page)
+    }
+}
+
+// ------------------------------------------------------------------------------
+// The components, each as a person makes it
+// ------------------------------------------------------------------------------
+//
+// Keystrokes from an empty paragraph after the shared note's list. `md` a
+// pattern its Markdown must hold, `sel` what the other side must draw (a
+// CSS selector inside the note), `suggestedSel` what a suggestion of it is
+// drawn as when not `sel`, `grows: false` when it adds no block, `known`
+// when the base draws nothing for it, `rich` when its suggestion must be
+// drawn as itself on both sides (pass 2's rich cases), `textIn: 'alt'` when
+// its text is an image's alt. `u` makes each run's text fresh.
+
+const type = (page, text) => typeKeys(page, text)
+const press = (page, key) => page.keyboard.press(key)
+
+export const components = [
+    { id: 'bullet-d1', md: /^- Alpha \w+\n- Beta/m, sel: 'ul li', make: async (p, u) => { await type(p, `- Alpha ${u}`); await press(p, 'Enter'); await type(p, 'Beta') } },
+    { id: 'bullet-d2', md: /^- Alpha \w+\n\s+- Nested/m, sel: 'ul ul li, ul li ul', make: async (p, u) => { await type(p, `- Alpha ${u}`); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Nested beta') } },
+    { id: 'ordered-d1', md: /^1[.)] One \w+\n2[.)] Two/m, sel: 'ol li', make: async (p, u) => { await type(p, `1. One ${u}`); await press(p, 'Enter'); await type(p, 'Two') } },
+    { id: 'ordered-d2', md: /^1[.)] One \w+\n\s+1[.)] Nested/m, sel: 'ol ol li', make: async (p, u) => { await type(p, `1. One ${u}`); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Nested two') } },
+    { id: 'task-d1', md: /^[-*] \[ \] Todo \w+\n[-*] \[ \] Second/m, sel: 'input[type=checkbox]', make: async (p, u) => { await type(p, `- [ ] Todo ${u}`); await press(p, 'Enter'); await type(p, 'Second todo') } },
+    { id: 'task-d2', md: /^[-*] \[ \] Parent \w+\n\s+[-*] \[ \] Child/m, sel: 'li li input[type=checkbox]', make: async (p, u) => { await type(p, `- [ ] Parent ${u}`); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Child todo') } },
+    { id: 'lettered-d1', md: /^a\. Alpha \w+\nb\. Beta/m, sel: 'ol li', make: async (p, u) => { await type(p, `a. Alpha ${u}`); await press(p, 'Enter'); await type(p, 'Beta') } },
+    { id: 'lettered-d2', md: /^a\. Alpha \w+\n\s+(1|a)\. Nested/m, sel: 'ol ol li', make: async (p, u) => { await type(p, `a. Alpha ${u}`); await press(p, 'Enter'); await press(p, 'Tab'); await type(p, 'Nested beta') } },
+    { id: 'list-in-quote', md: /^> - Quoted item \w+/m, sel: 'blockquote li', make: async (p, u) => { await type(p, '> '); await type(p, `- Quoted item ${u}`) } },
+    { id: 'heading', md: /^## Heading \w+/m, sel: 'h2', make: async (p, u) => { await type(p, `## Heading ${u}`) } },
+    { id: 'quote', md: /^> Quoted \w+/m, sel: 'blockquote', make: async (p, u) => { await type(p, `> Quoted ${u}`) } },
+    {
+        id: 'callout',
+        md: /^> \[!\w+\]/m,
+        sel: '[data-callout], .callout, [class*=callout]',
+        make: async (p, u) => {
+            await slash(p, 'callout')
+            // The kinds' menu, then Enter on the first kind.
+            await menuOf(p, '.ezco-mde-callout-menu')
+            await press(p, 'Enter')
+            await menuOfGone(p, '.ezco-mde-callout-menu')
+            await drawn(p)
+            await type(p, `Callout body ${u}`)
+        },
+    },
+    { id: 'callout-fold', md: /^> \[!note\]- Folded \w+/m, sel: '[data-callout], .callout, [class*=callout]', make: async (p, u) => { await type(p, '> '); await type(p, `[!note]- Folded ${u}`) } },
+    // A suggested fence is a card (a widget runs no CodeMirror), by design.
+    { id: 'code-lang', md: /^```ts\nconst \w+ = 1\n```/m, sel: '.cm-editor', suggestedSel: '.ezco-mde-suggestion-fence', make: async (p, u) => { await pasteIntoNote(p, '```ts\nconst ' + u + ' = 1\n```') } },
+    { id: 'code-two', md: /^```ts\nconst \w+ = 1\n```\n+```py\nprint\(2\)\n```/m, sel: '.cm-editor', suggestedSel: '.ezco-mde-suggestion-fence', make: async (p, u) => { await pasteIntoNote(p, '```ts\nconst ' + u + ' = 1\n```\n```py\nprint(2)\n```') } },
+    {
+        id: 'table',
+        md: /^\|.*\|\n\|\s*:?-+/m,
+        sel: 'table',
+        make: async (p, u) => {
+            await slash(p, 'table')
+            await waitFor(p, async () => (await caretWhere(p)).types.some((x) => /table(Cell|Header)/.test(x)), 3000, 'the caret in the table')
+            await type(p, `Cell ${u}`)
+        },
+    },
+    {
+        id: 'math-block',
+        rich: '.katex-display, .katex',
+        md: /\$\$[\s\S]*E = mc\^2[\s\S]*\$\$/,
+        sel: '.katex, [class*=math]',
+        make: async (p, u) => {
+            await type(p, `Formula ${u}`)
+            await press(p, 'Enter')
+            await slash(p, 'math')
+            await type(p, 'E = mc^2')
+        },
+    },
+    // The block exists already: a suggested property is a card after it,
+    // and accepting it adds no block.
+    { id: 'front-matter', start: 'frontmatter', md: /^tags: shared-\w+$/m, sel: '.ezco-mde-front-matter', suggestedSel: '.ezco-mde-suggestion-properties', grows: false, make: async (p, u) => { await press(p, 'End'); await press(p, 'Enter'); await type(p, `tags: shared-${u}`); await press(p, 'Escape') } },
+    { id: 'link', md: /\[Example \w+\]\(https:\/\/example\.com\/\w+\)/, sel: 'a[href*="example.com"]', make: async (p, u) => { await type(p, `See [Example ${u}](https://example.com/${u}) here`) } },
+    // The peer (`?join`) holds only the shared note: `[[READ` and Enter
+    // links `READ` (its menu offers no README), whoever types it.
+    {
+        id: 'wikilink',
+        md: /\[\[READ/,
+        sel: '[class*=wikilink], a',
+        make: async (p, u) => {
+            await type(p, `Read ${u} `)
+            await type(p, '[[READ')
+            await menuOf(p, '.ezco-mde-wikilink-menu')
+            await press(p, 'Enter')
+            await drawn(p)
+        },
+    },
+    { id: 'link-preview', md: /^<?https:\/\/example\.org\/\w+>?$/m, sel: 'a, [class*=preview], [class*=card]', make: async (p, u) => { await type(p, `https://example.org/${u}`); await press(p, 'Enter') } },
+    // Pass 2's one rich case the table lacked: a page whose preview is
+    // fetched (the dev server's `/__preview`), drawn as its card.
+    { id: 'link-preview-ogp', rich: '[class*=preview], [class*=card]', md: /^<?https:\/\/ogp\.me\/>?$/m, sel: 'a[href="https://ogp.me/"]', make: async (p, u) => { await type(p, `Page ${u}`); await press(p, 'Enter'); await type(p, 'https://ogp.me/'); await press(p, 'Enter') } },
+    { id: 'embed-youtube', rich: 'iframe, [class*=embed], [class*=player], [class*=card]', md: /^<?https:\/\/www\.youtube\.com\/watch\?v=\w+>?$/m, sel: '[class*=embed], [class*=card]', make: async (p, u) => { await type(p, `https://www.youtube.com/watch?v=dQw4${u}`); await press(p, 'Enter') } },
+    { id: 'embed-two', md: /youtube\.com\/watch\?v=a\w+>?\n+<?https:\/\/vimeo\.com\/\d+/m, sel: '[class*=embed], [class*=card]', make: async (p, u) => { await type(p, `https://www.youtube.com/watch?v=a${u}`); await press(p, 'Enter'); await type(p, 'https://vimeo.com/76979871'); await press(p, 'Enter') } },
+    // A URL in a list item gets no card in the note itself (the base,
+    // recorded in the acceptance pass): nothing to draw for its suggestion.
+    { id: 'embed-in-list', known: 'a URL in a list item gets no card, suggested or not (the base)', md: /^[-*] <?https:\/\/www\.youtube\.com\/watch\?v=b\w+/m, sel: 'li [class*=embed], li [class*=card]', make: async (p, u) => { await type(p, `- https://www.youtube.com/watch?v=b${u}`); await press(p, 'Enter') } },
+    { id: 'embed-note', rich: '[class*=embed]', md: /^!\[\[README\.md\]\]/m, sel: '[class*=embed]', make: async (p, u) => { await type(p, `Embedded ${u}`); await press(p, 'Enter'); await pasteIntoNote(p, '![[README.md]]') } },
+    // An image's text is its alt.
+    { id: 'image', md: /!\[Logo \w+\]\(https:/, sel: 'img', textIn: 'alt', make: async (p, u) => { await pasteIntoNote(p, `![Logo ${u}](https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png)`) } },
+    { id: 'footnote', md: /\[\^1\][\s\S]*\[\^1\]: /, sel: 'sup, [class*=footnote]', make: async (p, u) => { await type(p, `Claim ${u}[^1]`); await press(p, 'Enter'); await type(p, '[^1]: The source.') } },
+    { id: 'math', rich: '.katex', md: /\$x\^2\$/, sel: '.katex, [class*=math]', make: async (p, u) => { await type(p, `Area ${u} is $x^2$ here`) } },
+    { id: 'divider', md: /^(---|\*\*\*|___)$/m, sel: 'hr', make: async (p, u) => { await type(p, `Above ${u}`); await press(p, 'Enter'); await type(p, '---'); await drawn(p); await press(p, 'Enter'); await type(p, 'Below') } },
+    { id: 'marks', md: /\*\*bold\*\* \*italic\* ~~strike~~ `code`/, sel: 'strong, em, s, del, code', make: async (p, u) => { await type(p, `Marks ${u} **bold** *italic* ~~strike~~ \`code\` end`) } },
+]
+
+/** Where a component is made: after the list, or in the front matter. */
+async function startFor(page, c) {
+    if (c.start === 'frontmatter') {
+        if (!(await intoFrontMatter(page))) throw new Error('↑ from the title did not reach the front matter')
+        return
+    }
+    await newBlockAfterList(page)
+}
+
+/** Read what a side holds for the record. */
+async function read(page, c) {
+    return { tail: await tailOf(page), fm: c.start === 'frontmatter' ? (await markdownOf(page)).slice(0, 120) : undefined, count: await countOf(page, c.sel), bars: (await suggestionBarsOf(page)).length, pending: await pendingOf(page) }
+}
+
+const mdOf = async (page, c) => (c.start === 'frontmatter' ? (await markdownOf(page)).slice(0, 200) : await tailOf(page))
+
+// ------------------------------------------------------------------------------
+// The matrix
+// ------------------------------------------------------------------------------
+
+export const scenarios = []
+
+// Item 5a: every component, suggested (✓, then ×) and live (both ways).
+for (const c of components) {
     scenarios.push({
-        name: `accept-hostile-${label}`,
-        tags: ['accept', 'hostile'],
+        name: `accept-c-suggest-${c.id}`,
+        ...(c.id === 'link-preview-ogp' ? { open: 'editor: a suggested own-line URL that arrives in two changes never gets its card (live-fixes)' } : {}),
+        tags: ['accept', 'matrix', 'suggest'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            const before = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel), drawn: await countOf(host, c.suggestedSel ?? c.sel), richHost: c.rich ? await visibleCount(host, c.rich) : 0, richPeer: c.rich ? await visibleCount(peer, c.rich) : 0 }
+            const u1 = uid()
+            t.step(`peer suggests ${c.id}`)
+            await startFor(peer, c)
+            await c.make(peer, u1)
+            await arrived(t, host, peer)
+            await t.within(host, async () => (await suggestionBarsOf(host)).length >= 1, 5000, 'the host shows ✓/× for the suggestion')
+            await t.shots('suggested')
+            const sug = { host: await read(host, c), peer: await read(peer, c), suggested: await suggestedTextOf(host), outline: (await outlineOf(host)).split('\n').filter((l) => /suggest/.test(l) || /\[s=/.test(l)).slice(0, 12) }
+            const drawnNow = await countOf(host, c.suggestedSel ?? c.sel)
+            sug.drawnAsKind = drawnNow > before.drawn
+            const inAlt = c.textIn === 'alt' && (await host.evaluate((u) => [...document.querySelectorAll('.ezco-mde-body [data-suggestion] img')].some((img) => img.alt.includes(u)), u1))
+            t.expect(sug.suggested.includes(u1) || inAlt || JSON.stringify(sug.outline).includes(u1) || c.id === 'front-matter' || c.id === 'link-preview-ogp', `the host shows the suggested text (${u1})`)
+            if (c.known) t.log(`not drawn as ${c.sel}: ${c.known}`)
+            else t.expect(sug.drawnAsKind, `the host draws the suggestion as ${c.suggestedSel ?? c.sel} (count ${before.drawn} → ${drawnNow})`)
+            if (c.rich) {
+                // Pass 2: drawn as itself on both sides, the suggester's caret
+                // moved away from it (a person moves on).
+                await peer.locator('.ezco-mde-body h1').first().click()
+                await drawn(peer)
+                // A card is drawn once its preview is fetched: no fetch in
+                // flight on either side first.
+                await Promise.all([idle(host), idle(peer)]).catch((e) => t.log(e.message))
+                await t.within(host, async () => (await visibleCount(host, c.rich)) > before.richHost, 5000, `the host draws the suggested ${c.id} as itself (${c.rich})`)
+                await t.within(peer, async () => (await visibleCount(peer, c.rich)) > before.richPeer, 5000, `the peer draws its own suggested ${c.id} as itself`)
+                sug.drawing = { host: await suggestedDrawing(host), peer: await suggestedDrawing(peer) }
+            }
+            t.step('host accepts')
+            const accepted = await pressAll(t, host, peer, 'accept')
+            await arrived(t, host, peer)
+            await t.shots('accepted')
+            const acc = { host: await read(host, c), peer: await read(peer, c), hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c) }
+            t.expect(c.md.test(acc.hostMd), `accepted, the host's Markdown holds ${c.md}`)
+            if (c.id !== 'link-preview-ogp') t.expect(acc.hostMd.includes(u1), `accepted, the host's Markdown holds ${u1}`)
+            t.eq(norm(acc.peerMd), norm(acc.hostMd), 'accepted, both sides hold the same Markdown')
+            if (!c.known && c.grows !== false) t.expect(acc.host.count > before.host, `accepted, the host draws ${c.sel}`)
+            await t.within(peer, async () => (await pendingOf(peer)) === 0, 5000, 'accepted, nothing pending on the peer')
+            if (c.id === 'link-preview-ogp') {
+                // Once is enough for a fetched page: the rejection round is
+                // the table's `link-preview`.
+                dump(t, `suggest-${c.id}`, { u1, before, sug, accepted, acc })
+                return
+            }
+            t.step('peer suggests it again; host rejects')
+            const u2 = uid()
+            await startFor(peer, c)
+            await c.make(peer, u2)
+            await arrived(t, host, peer)
+            await t.within(host, async () => (await suggestionBarsOf(host)).length >= 1, 5000, 'the second suggestion’s ✓/× on the host')
+            await t.shots('suggested-again')
+            const sug2 = { host: await read(host, c), suggested: await suggestedTextOf(host) }
+            const rejected = await pressAll(t, host, peer, 'reject')
+            await t.within(peer, async () => !(await mdOf(peer, c)).includes(u2), 5000, `rejected, the peer's Markdown lacks ${u2}`)
+            await t.shots('rejected')
+            const rej = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
+            t.expect(!rej.hostMd.includes(u2), `rejected, the host's Markdown lacks ${u2}`)
+            t.expect(rej.hostMd.includes(u1), 'rejected, the accepted first one stays on the host')
+            dump(t, `suggest-${c.id}`, { u1, u2, before, sug, accepted, acc, sug2, rejected, rej })
+        },
+    })
+    scenarios.push({
+        name: `accept-c-live-${c.id}`,
+        tags: ['accept', 'matrix', 'live'],
         async run(t) {
             const { host, peer } = await sharedPair(t, 'edit')
-            const re = new RegExp(target.replace(/^(\.\.\/)+/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$')
-            const before = await opfsFind(host, re)
-            t.log('before', JSON.stringify(before))
-            t.step(`peer names a fence ${target}`)
-            await newBlockAfterList(peer)
-            const tag = Math.random().toString(36).slice(2, 6)
-            await fileFence(t, peer, target, `${marker} ${tag}`)
-            await host.waitForTimeout(4000)
-            await t.shots('named')
-            const after = await opfsFind(host, re)
-            t.log('after', JSON.stringify(after))
-            const written = after.filter((f) => f.text.includes(tag))
-            t.expect(written.length === 0, `nothing holding the peer's text appears at ${target} in the host's storage (found ${JSON.stringify(written.map((f) => f.path))})`)
-            const card = await host.evaluate(() => [...document.querySelectorAll('.ezco-mde-suggestion-fence-head')].map((e) => e.innerText))
-            t.log('host card', JSON.stringify(card))
-            const rows = await paletteRows(host, target.split('/').pop())
-            await t.shot(host, 'palette')
-            await host.keyboard.press('Escape')
-            t.log('palette rows', JSON.stringify(rows.slice(0, 6)))
-            dump(t, `hostile-${label}`, { target, tag, before, after, written, card, rows, hostMd: await tailOf(host), peerMd: await tailOf(peer), hostOutline: (await outlineOf(host)).slice(-700) })
+            const before = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel) }
+            const u1 = uid()
+            t.step(`peer makes ${c.id} live`)
+            await startFor(peer, c)
+            await c.make(peer, u1)
+            await arrived(t, host, peer)
+            await t.shots('peer-made')
+            const one = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
+            // Pass 1's probes: the maker's own note holds and draws it.
+            t.expect(c.md.test(one.peerMd), `the peer's own Markdown holds ${c.md}`)
+            if (!c.known && c.grows !== false) t.expect(one.peer.count > before.peer, `the peer draws its own ${c.sel}`)
+            t.expect(c.md.test(one.hostMd) && (one.hostMd.includes(u1) || c.id === 'link-preview-ogp'), `the host's Markdown holds the peer's ${c.id}`)
+            t.eq(norm(one.hostMd), norm(one.peerMd), 'peer → host: the same Markdown')
+            if (c.known) t.log(`not drawn as ${c.sel}: ${c.known}`)
+            else if (c.grows !== false) await t.within(host, async () => (await countOf(host, c.sel)) > before.host, 5000, `the host draws ${c.sel}`)
+            t.expect(one.host.bars === 0, 'no suggestion controls for a live edit')
+            t.step(`host makes ${c.id}`)
+            const u2 = uid()
+            const mid = { host: await countOf(host, c.sel), peer: await countOf(peer, c.sel) }
+            await startFor(host, c)
+            await c.make(host, u2)
+            await arrived(t, host, peer)
+            await t.shots('host-made')
+            const two = { hostMd: await mdOf(host, c), peerMd: await mdOf(peer, c), host: await read(host, c), peer: await read(peer, c) }
+            if (c.id !== 'link-preview-ogp') t.expect(two.peerMd.includes(u2), `the peer's Markdown holds the host's ${c.id}`)
+            t.eq(norm(two.peerMd), norm(two.hostMd), 'host → peer: the same Markdown')
+            if (!c.known && c.grows !== false) {
+                t.expect(two.host.count > mid.host, `the host draws its own ${c.sel}`)
+                await t.within(peer, async () => (await countOf(peer, c.sel)) > mid.peer, 5000, `the peer draws ${c.sel}`)
+            }
+            dump(t, `live-${c.id}`, { u1, u2, before, one, mid, two })
         },
     })
 }
 
-// ------------------------------------------------------------------------------
-// Found in the matrix: a fence the host pastes arrives split at the peer
-// ------------------------------------------------------------------------------
+// Found while making the suite fast (m8): a URL typed live with a change
+// made in its middle (a person's pause there, or a long URL outlasting
+// `maxWait`) keeps its autolink to the part typed before the change:
+// `<https://exa>mple.org/…`, on the maker's side too, so no card or player
+// is drawn for it. (A shortened `maxWait` once made every typed URL split;
+// the fast timing no longer shortens it.) Shown with the editor's own
+// timing: the pause is the flush, waited for (the session has no edit
+// pending), not slept. An editor bug: `open` until fixed (SESSION.md).
+scenarios.push({
+    name: 'accept-c-live-url-paused',
+    tags: ['accept', 'matrix', 'live'],
+    open: 'editor: a flush mid-URL fixes the autolink to the part before it (SESSION.md)',
+    timing: 'real',
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'edit')
+        const u = uid()
+        t.step('the peer types a URL, pausing in its middle')
+        await newBlockAfterList(peer)
+        await type(peer, 'https://exa')
+        await waitFor(peer, async () => (await stateOf(peer)).live.pending === 0, 5000, 'the pause: what was typed is a change')
+        await type(peer, `mple.org/${u}`)
+        await press(peer, 'Enter')
+        await arrived(t, host, peer)
+        await t.shots('typed')
+        for (const [side, page] of [['peer', peer], ['host', host]]) {
+            const line = (await tailOf(page)).split('\n').find((l) => l.includes(u)) ?? ''
+            t.expect(/^<?https:\/\/example\.org\/\w+>?$/.test(line), `${side}: the URL one link, whole (${JSON.stringify(line)})`)
+        }
+    },
+})
 
-for (const [variant, peerCaretAway] of [['caret-in-fence', false], ['caret-in-heading', true], ['no-peer-fence', null]]) {
+// Item 2: the suggestion controls, by mouse and keys (pass 1).
+for (const [width, theme] of [[1400, 'light'], [1000, 'dark']]) {
+    scenarios.push({
+        name: `accept-controls-${theme}-${width}`,
+        tags: ['accept', 'a2'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            await viewOf(host, peer, width, theme)
+            const item2 = (page) => page.locator('.ezco-mde-body ol > li').nth(1).locator('p').first()
+            /** From item 2's end, End, ↓: the focus there. */
+            const downFromItem2 = async () => {
+                await clickEnd(host, item2(host))
+                await host.keyboard.press('End')
+                await drawn(host)
+                await host.keyboard.press('ArrowDown')
+                await drawn(host)
+                return focusOf(host)
+            }
+            t.step('peer suggests words at the end of item 2')
+            await clickEnd(peer, item2(peer))
+            await typeKeys(peer, ' plus a suggested tail')
+            await arrived(t, host, peer)
+            await t.within(host, async () => (await suggestionBarsOf(host)).length === 1, 5000, 'one set of controls')
+            await clip(t, host, 'one-suggestion')
+            const geo = await host.evaluate(() => {
+                const c = document.querySelector('.ezco-mde-suggestion-controls')
+                const r = c?.getBoundingClientRect()
+                const body = document.querySelector('.ezco-mde-body').getBoundingClientRect()
+                return { r: r && { x: r.x, y: r.y, w: r.width, h: r.height }, bodyRight: body.right }
+            })
+            t.log('geometry', JSON.stringify(geo))
+            t.expect(geo.r && geo.r.x + geo.r.w <= geo.bodyRight + 40, 'the controls stay within the note')
+
+            t.step('host reaches ✓ by ↓ from the paragraph end')
+            const f1 = await downFromItem2()
+            t.log('focus after ↓', f1)
+            await clip(t, host, 'down')
+            t.expect(/is-accept/.test(f1), `↓ from the paragraph's end reaches ✓ (got ${f1})`)
+            await host.keyboard.press('ArrowRight')
+            const f2 = await focusOf(host)
+            t.expect(/is-reject/.test(f2), `→ moves to × (got ${f2})`)
+            await host.keyboard.press('ArrowLeft')
+            const f3 = await focusOf(host)
+            t.expect(/is-accept/.test(f3), `← moves back to ✓ (got ${f3})`)
+            await host.keyboard.press('Escape')
+            await drawn(host)
+            const f4 = await focusOf(host)
+            t.expect(/ProseMirror/.test(f4), `Esc goes back to the note (got ${f4})`)
+
+            t.step('host accepts by keyboard (↓, Enter)')
+            await downFromItem2()
+            await host.keyboard.press('Enter')
+            await t.within(host, async () => (await suggestionBarsOf(host)).length === 0, 5000, 'accepted: no controls')
+            await arrived(t, host, peer)
+            await t.shots('accepted-by-key')
+            t.expect((await textOf(host)).includes('plus a suggested tail'), 'accepted: the text stays')
+            await t.within(peer, async () => (await pendingOf(peer)) === 0, 5000, 'the peer sees it accepted (no pending marks)')
+
+            t.step('two suggestions on one line')
+            await clickEnd(peer, peer.locator('.ezco-mde-body ol > li').nth(0).locator('p').first())
+            await typeKeys(peer, ' first-tail')
+            // Its own change before the second (a person's pause).
+            await arrived(t, host, peer)
+            // Into the middle of the same paragraph: after "Share it".
+            const strong = peer.locator('.ezco-mde-body ol > li').nth(0).locator('strong').first()
+            const sb = await strong.boundingBox()
+            await peer.mouse.click(sb.x + sb.width - 1, sb.y + sb.height / 2)
+            await selectionRead(peer)
+            await typeKeys(peer, ' second-mid')
+            await arrived(t, host, peer)
+            const two = await t.within(host, async () => { const b = await suggestionBarsOf(host); return b.length === 2 && b }, 5000, 'two suggestions, two sets of controls')
+            t.log('bars', JSON.stringify(two))
+            await clip(t, host, 'two-on-one-line')
+            t.step('host rejects the first by mouse, accepts the other')
+            await host.locator('.ezco-mde-suggestion-controls .is-reject').first().click()
+            await t.within(host, async () => (await suggestionBarsOf(host)).length === 1, 5000, 'one rejected')
+            await idle(host)
+            await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click({ timeout: 5000 }).catch(() => t.expect(false, 'a second ✓ to press'))
+            await t.within(host, async () => (await suggestionBarsOf(host)).length === 0, 5000, 'the other accepted')
+            await arrived(t, host, peer)
+            const after = await textOf(host)
+            t.expect((after.includes('second-mid') ? 1 : 0) + (after.includes('first-tail') ? 1 : 0) === 1, 'one kept, one rejected')
+            await t.within(peer, async () => (await pendingOf(peer)) === 0, 5000, 'the peer has nothing pending')
+
+            t.step('a chained suggestion: a replacement, then more typed onto it')
+            const item3 = (page) => page.locator('.ezco-mde-body ol > li').nth(2).locator('p').first()
+            await clickEnd(peer, item3(peer))
+            for (let i = 0; i < 5; i++) await peer.keyboard.press('Shift+ArrowLeft')
+            await typeKeys(peer, 'words')
+            // The replacement its own change, then more onto it.
+            await arrived(t, host, peer)
+            await typeKeys(peer, ' and then more')
+            await arrived(t, host, peer)
+            await clip(t, host, 'chained')
+            const chained = await suggestionBarsOf(host)
+            t.expect(chained.length >= 1, 'controls shown for the chained suggestion')
+            await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
+            await t.within(host, async () => (await suggestionBarsOf(host)).length === 0, 5000, 'no controls left after accepting the chain')
+            await arrived(t, host, peer)
+            const fin = await markdownOf(host)
+            t.expect(/words and then more/.test(fin) && !/text\.words/.test(fin), 'the replacement accepted whole')
+            dump(t, `controls-${theme}-${width}`, { geo, f1, f2, f3, f4, two, chained, fin: fin.slice(-500), peerFin: (await markdownOf(peer)).slice(-500) })
+        },
+    })
+}
+
+// Item 2: where the pill stands (pass 2): a callout, a table, a URL then
+// Enter, a row added to the host's table.
+const PLACES = [
+    { id: 'callout', make: (p, u) => components.find((c) => c.id === 'callout').make(p, u) },
+    { id: 'table', make: (p, u) => components.find((c) => c.id === 'table').make(p, u) },
+    { id: 'url-enter', make: async (p, u) => { await type(p, `https://example.org/${u}`); await press(p, 'Enter') } },
+]
+
+for (const [width, theme] of [[1400, 'dark'], [1000, 'light']]) {
+    scenarios.push({
+        name: `accept-pill-${theme}-${width}`,
+        tags: ['accept', 'a2-pill'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            await viewOf(host, peer, width, theme)
+            const record = {}
+            for (const place of PLACES) {
+                const u = uid()
+                t.step(`peer suggests ${place.id}`)
+                await newBlockAfterList(peer)
+                await place.make(peer, u)
+                await arrived(t, host, peer)
+                await clip(t, host, `${place.id}-pill`, { above: 260, below: 120 })
+                record[place.id] = await t.within(host, async () => { const g = await controlsGeometry(host); return g.length >= 1 && g }, 5000, `${place.id}: the host has ✓/×`)
+                t.log(place.id, JSON.stringify(record[place.id]))
+                t.step(`host accepts ${place.id}`)
+                await pressAll(t, host, peer, 'accept')
+                await arrived(t, host, peer)
+            }
+            t.step('a row added to a table the host made')
+            // The host's table is live (the host's own edits are); the
+            // peer's new row is a suggestion.
+            const u = uid()
+            await newBlockAfterList(host)
+            await PLACES[1].make(host, `Host${u}`)
+            await arrived(t, host, peer)
+            const lastCell = peer.locator('.ezco-mde-body table').filter({ hasText: `Cell Host${u}` }).first().locator('tr').last().locator('td, th').last()
+            await lastCell.click()
+            await selectionRead(peer)
+            await peer.keyboard.press('End')
+            await peer.keyboard.press('Tab')
+            await drawn(peer)
+            await typeKeys(peer, `Row ${u}`)
+            await arrived(t, host, peer)
+            await clip(t, host, 'row-pill', { above: 260, below: 120 })
+            record.row = await t.within(host, async () => { const g = await controlsGeometry(host); return g.length >= 1 && g }, 5000, 'row: the host has ✓/×')
+            await pressAll(t, host, peer, 'accept')
+            await arrived(t, host, peer)
+            const fin = { host: await tailOf(host), peer: await tailOf(peer) }
+            t.eq(norm(fin.peer), norm(fin.host), 'after all accepted: the same Markdown')
+            record.fin = fin
+            dump(t, `pill-${theme}-${width}`, record)
+        },
+    })
+}
+
+// Item 2: a replacement by Shift+← accepted (pass 1).
+scenarios.push({
+    name: 'accept-replace-1400',
+    tags: ['accept', 'replace'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'comment')
+        const item3 = (page) => page.locator('.ezco-mde-body ol > li').nth(2).locator('p').first()
+        t.step('peer selects the last word of item 3 by Shift+← and types over it')
+        await clickEnd(peer, item3(peer))
+        for (let i = 0; i < 5; i++) await peer.keyboard.press('Shift+ArrowLeft')
+        const sel = await peer.evaluate(() => { const s = window.editor.state.selection; return window.editor.state.doc.textBetween(s.from, s.to) })
+        t.log('peer selected', JSON.stringify(sel))
+        await typeKeys(peer, 'words')
+        await arrived(t, host, peer)
+        await clip(t, host, 'replaced')
+        t.step('host accepts')
+        await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
+        await t.within(host, async () => (await suggestionBarsOf(host)).length === 0, 5000, 'accepted')
+        await arrived(t, host, peer)
+        const h = await markdownOf(host), p = await markdownOf(peer)
+        t.expect(/tints each writer's words$/.test(h.trim()), 'the host holds the replacement at the end of item 3, nothing more')
+        t.eq(norm(p), norm(h), 'both sides the same')
+        dump(t, 'replace-1400', { sel, h: h.slice(-300), p: p.slice(-300) })
+    },
+})
+
+// Item 2 where suggested words wrap (pass 2): the controls by keys and
+// mouse, then key by key from several places, then one clean try each.
+const LONG_TAIL = ' plus a suggested tail that is long enough to wrap onto the next line here'
+const item2Of = (page) => page.locator('.ezco-mde-body ol > li').nth(1).locator('p').first()
+
+/** The peer suggests the long tail at item 2's end; until it is drawn. */
+async function wrappedSuggestion(t, host, peer, tail = LONG_TAIL) {
+    await clickEnd(peer, item2Of(peer))
+    await typeKeys(peer, tail)
+    await arrived(t, host, peer)
+    await t.within(host, async () => (await suggestionBarsOf(host)).length >= 1, 5000, 'the wrapped suggestion’s controls')
+}
+
+/** Keys pressed one at a time from where `start` put the caret, until ✓
+ *  holds the focus; the keys and the focus after each. */
+async function keysToAccept(host, keys) {
+    const out = []
+    for (const key of keys) {
+        await host.keyboard.press(key)
+        await drawn(host)
+        const f = await focusOf(host)
+        out.push(`${key}→${f.split(' ')[0]}`)
+        if (/is-accept/.test(f)) return { reached: true, out }
+    }
+    return { reached: false, out }
+}
+
+for (const width of [1400, 1000]) {
+    scenarios.push({
+        name: `accept-controls-wrap-${width}`,
+        tags: ['accept', 'a2-wrap'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            await viewOf(host, peer, width, 'light')
+            t.step('peer suggests a long tail at the end of item 2 (it wraps)')
+            await wrappedSuggestion(t, host, peer)
+            await clip(t, host, 'wrapped')
+            t.log('geo', JSON.stringify(await controlsGeometry(host)))
+            t.step('host: click the start of item 2, then keys toward ✓')
+            // The start of the item's first line (not its wrapped end).
+            const box = await item2Of(host).boundingBox()
+            await host.mouse.click(box.x + 3, box.y + 8)
+            await selectionRead(host)
+            const { reached, out: keys } = await keysToAccept(host, ['End', 'ArrowDown', 'End', 'ArrowDown', 'ArrowDown'])
+            t.expect(reached, `the host reaches ✓ by keys from the item's start (${keys.join(', ')})`)
+            if (reached) {
+                await host.keyboard.press('ArrowRight')
+                const right = await focusOf(host)
+                t.expect(/is-reject/.test(right), `→ reaches × (${right})`)
+                await host.keyboard.press('ArrowLeft')
+                await host.keyboard.press('Escape')
+                await drawn(host)
+                t.expect(/ProseMirror/.test(await focusOf(host)), 'Esc returns to the note')
+            }
+            t.step('host: × by mouse at its drawn place')
+            const rej = await host.locator('.ezco-mde-suggestion-controls .is-reject').first().boundingBox()
+            await host.mouse.click(rej.x + rej.width / 2, rej.y + rej.height / 2)
+            await t.within(host, async () => !(await textOf(host)).includes('long enough to wrap'), 5000, 'rejected: the tail is gone on the host')
+            await t.within(peer, async () => !(await textOf(peer)).includes('long enough to wrap'), 5000, 'rejected: gone on the peer')
+            t.step('peer suggests again; host ✓ by keys')
+            await wrappedSuggestion(t, host, peer, ' a second tail, long enough again to wrap onto the following line too')
+            const box2 = await item2Of(host).boundingBox()
+            await host.mouse.click(box2.x + 3, box2.y + 8)
+            await selectionRead(host)
+            const second = await keysToAccept(host, ['End', 'ArrowDown', 'End', 'ArrowDown', 'ArrowDown'])
+            if (second.reached) await host.keyboard.press('Enter')
+            await t.within(host, async () => second.reached && (await textOf(host)).includes('a second tail') && (await suggestionBarsOf(host)).length === 0, 5000, `accepted by Enter on ✓ (${second.out.join(', ')})`)
+            await t.within(peer, async () => (await pendingOf(peer)) === 0, 5000, 'accepted: nothing pending on the peer')
+            dump(t, `wrap-${width}`, { keys, keys2: second.out })
+        },
+    })
+}
+
+/** The caret against item 2's paragraph: its position, the paragraph's
+ *  end, and the focus. */
+const caretVsItem2 = (page) =>
+    page.evaluate(() => {
+        const sel = window.editor.state.selection
+        let end = null
+        window.editor.state.doc.descendants((node, pos) => {
+            if (end === null && node.type.name === 'paragraph' && node.textContent.startsWith('Open the link')) end = pos + 1 + node.content.size
+        })
+        const a = document.activeElement
+        return { head: sel.head, paraEnd: end, focus: a?.classList.contains('is-accept') ? '✓' : a?.classList.contains('is-reject') ? '×' : a?.tagName.toLowerCase() }
+    })
+
+for (const width of [1400, 1000]) {
+    scenarios.push({
+        name: `accept-wrap-probe-${width}`,
+        tags: ['accept', 'a2-wrap-probe'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            await viewOf(host, peer, width, 'light')
+            await wrappedSuggestion(t, host, peer)
+            const trail = []
+            const tryKeys = async (label, start, keys) => {
+                await start()
+                await selectionRead(host)
+                const row = { label, start: await caretVsItem2(host), keys: [] }
+                for (const key of keys) {
+                    await host.keyboard.press(key)
+                    await drawn(host)
+                    const c = await caretVsItem2(host)
+                    row.keys.push(`${key}→${c.focus === '✓' || c.focus === '×' ? c.focus : c.head - c.paraEnd}`)
+                    if (c.focus === '✓') break
+                }
+                await clip(t, host, label)
+                if (/✓/.test(row.keys.join())) {
+                    await host.keyboard.press('Escape')
+                    await drawn(host)
+                }
+                trail.push(row)
+                t.log(label, JSON.stringify(row))
+            }
+            const box = async () => item2Of(host).boundingBox()
+            const controls = async () => host.locator('.ezco-mde-suggestion-controls').first().boundingBox()
+            // The item's first line, then End and ↓ one at a time.
+            await tryKeys('start-then-down', async () => { const b = await box(); await host.mouse.click(b.x + 3, b.y + 8) }, ['End', 'ArrowDown', 'ArrowDown', 'ArrowDown'])
+            // A click just left of ✓ (after the suggested text's last word), then ↓; End first.
+            await tryKeys('beside-check', async () => { const c = await controls(); await host.mouse.click(c.x - 4, c.y + c.height / 2) }, ['ArrowDown'])
+            await tryKeys('beside-check-end', async () => { const c = await controls(); await host.mouse.click(c.x - 4, c.y + c.height / 2) }, ['End', 'ArrowDown'])
+            // From item 3's start, ↑.
+            await tryKeys('from-item3-up', async () => { const b = await host.locator('.ezco-mde-body ol > li').nth(2).locator('p').first().boundingBox(); await host.mouse.click(b.x + 3, b.y + 8) }, ['Home', 'ArrowUp', 'ArrowUp'])
+            // The middle of the last line (the suggested words), End, ↓; ↓ alone.
+            // (A press on the drawn words puts the caret at their insertion
+            // point, the paragraph's end.)
+            await tryKeys('last-line-mid-end', async () => { const c = await controls(); await host.mouse.click(c.x - 200, c.y + c.height / 2) }, ['End', 'ArrowDown', 'ArrowDown'])
+            await tryKeys('last-line-mid-down', async () => { const c = await controls(); await host.mouse.click(c.x - 30, c.y + c.height / 2) }, ['ArrowDown'])
+            // Tab from beside ✓ (the list's indent: not expected to reach it).
+            await tryKeys('beside-check-tab', async () => { const c = await controls(); await host.mouse.click(c.x - 4, c.y + c.height / 2) }, ['Tab'])
+            t.expect(trail.filter((r) => !/tab/.test(r.label)).every((r) => r.keys.some((k) => k.includes('✓'))), 'every way (but Tab, the list\'s indent) reaches ✓')
+            dump(t, `wrap-probe-${width}`, trail)
+        },
+    })
+}
+
+// The suggested words on the host are drawn, not the note's own text: a
+// click on them places no caret. So the person clicks the item's own last
+// words ("paste, Enter."), just before the suggestion.
+const ownLastWords = (page) =>
+    page.evaluate(() => {
+        const p = document.querySelectorAll('.ezco-mde-body ol > li')[1].querySelector('p')
+        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const i = n.textContent.indexOf('paste')
+            if (i < 0) continue
+            const range = document.createRange()
+            range.setStart(n, i + 1)
+            range.setEnd(n, i + 2)
+            const r = range.getBoundingClientRect()
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+        }
+        return null
+    })
+
+for (const width of [1400, 1000]) {
+    for (const [label, keys] of [['own-end-down', ['End', 'ArrowDown']], ['own-down', ['ArrowDown']], ['own-right-down', [...Array(12).fill('ArrowRight'), 'ArrowDown']]]) {
+        scenarios.push({
+            name: `accept-wrap-one-${label}-${width}`,
+            tags: ['accept', 'a2-wrap-one'],
+            async run(t) {
+                const { host, peer } = await sharedPair(t, 'comment')
+                await viewOf(host, peer, width, 'light')
+                await wrappedSuggestion(t, host, peer)
+                // The note at rest before the point is read (a redraw under
+                // load moved the words after it was taken).
+                await Promise.all([idle(host), idle(peer)])
+                await frames(host)
+                const at = await ownLastWords(host)
+                await host.mouse.click(at.x, at.y)
+                await selectionRead(host)
+                const start = await caretVsItem2(host)
+                const out = []
+                for (const key of keys) {
+                    await host.keyboard.press(key)
+                    await drawn(host)
+                    const c = await caretVsItem2(host)
+                    out.push(`${key}→${c.focus === '✓' || c.focus === '×' ? c.focus : c.head - c.paraEnd}`)
+                }
+                await clip(t, host, 'after-keys')
+                t.expect(out[out.length - 1].endsWith('✓'), `${keys.join(', ')} from the item's own last words reaches ✓ (${out.join(', ')}; start ${start.head - start.paraEnd})`)
+                dump(t, `wrap-one-${label}-${width}`, { start: start.head - start.paraEnd, out })
+            },
+        })
+    }
+}
+
+// The front matter (pass 2): a suggested property seen, ✓ by keys, accepted.
+scenarios.push({
+    name: 'accept-frontmatter',
+    tags: ['accept', 'a2-fm'],
+    async run(t) {
+        const { host, peer } = await sharedPair(t, 'comment')
+        const u = uid()
+        t.step('peer suggests a property')
+        t.expect(await intoFrontMatter(peer), 'the peer reaches the front matter by ↑')
+        await peer.keyboard.press('End')
+        await peer.keyboard.press('Enter')
+        await typeKeys(peer, `tags: shared-${u}`)
+        await drawn(peer)
+        await peer.keyboard.press('Escape')
+        await arrived(t, host, peer)
+        await t.within(host, async () => (await controlsGeometry(host)).length >= 1, 5000, 'the host has ✓/× for the property')
+        await t.shots('suggested')
+        const seen = await host.evaluate((u) => {
+            const all = [...document.querySelectorAll('.ezco-mde-body *')].filter((e) => e.childElementCount === 0 && (e.textContent ?? '').includes(u))
+            return all.map((e) => {
+                const r = e.getBoundingClientRect()
+                const hit = r.height > 0 ? document.elementFromPoint(r.x + Math.min(5, r.width / 2), r.y + r.height / 2) : null
+                return { tag: `${e.tagName.toLowerCase()}.${[...e.classList].join('.')}`, h: Math.round(r.height), y: Math.round(r.y), onTop: !!hit && (hit === e || e.contains(hit) || hit.contains(e)) }
+            })
+        }, u)
+        t.log('where the property is drawn', JSON.stringify(seen))
+        t.expect(seen.some((s) => s.h > 0 && s.onTop), 'the host sees the suggested property (drawn, on top)')
+        const geo = await controlsGeometry(host)
+        t.expect(geo.length >= 1 && geo[0].hit === 'the controls', `the host's ✓ is on top where it is drawn (hit ${geo[0]?.hit})`)
+        await clip(t, host, 'suggested', { above: 200, below: 160 })
+
+        t.step('host reaches ✓ by keyboard')
+        // A person: click the title, Home, ↑ toward the properties, then
+        // ↓/Tab toward ✓; each key's focus is logged.
+        await clickEnd(host, host.locator('.ezco-mde-body h1').first())
+        await host.keyboard.press('Home')
+        const { reached, out: keys } = await keysToAccept(host, ['ArrowUp', 'ArrowUp', 'End', 'ArrowDown', 'ArrowDown', 'Tab'])
+        t.expect(reached, `the host reaches ✓ by the keyboard (${keys.join(', ')})`)
+        if (reached) await host.keyboard.press('Enter')
+        await t.within(host, async () => (await suggestionBarsOf(host)).length === 0, 5000, 'no controls left on the host')
+        await arrived(t, host, peer)
+        const md = { host: (await markdownOf(host)).slice(0, 200), peer: (await markdownOf(peer)).slice(0, 200) }
+        t.expect(md.host.includes(`tags: shared-${u}`), 'accepted: the host\'s front matter holds the property')
+        t.eq(norm(md.peer), norm(md.host), 'accepted: the same front matter on both sides')
+        t.expect((await pendingOf(peer)) === 0, 'accepted: nothing pending on the peer')
+        dump(t, 'frontmatter', { u, seen, geo, keys, reached, md })
+    },
+})
+
+// Enter inside one's own suggestion, then a word: a new item (pass 2;
+// covers pass 1's two items after item 3).
+for (const variant of ['end', 'middle']) {
+    scenarios.push({
+        name: `accept-enter-in-suggestion-${variant}`,
+        tags: ['accept', 'a2-enter'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'comment')
+            const u = uid()
+            t.step('peer adds item 4 after item 3')
+            await endOfItem3(peer)
+            await peer.keyboard.press('Enter')
+            await typeKeys(peer, `Fourth item here ${u}`)
+            await arrived(t, host, peer)
+            t.step(`peer presses Enter at the ${variant} of its own suggestion and types a word`)
+            // Back over " here <u>" to stand after "Fourth item".
+            if (variant === 'middle') for (let i = 0; i < ` here ${u}`.length; i++) await peer.keyboard.press('ArrowLeft')
+            await drawn(peer)
+            await peer.keyboard.press('Enter')
+            await typeKeys(peer, `Fifth${u}`)
+            await arrived(t, host, peer)
+            await clip(t, host, 'enter-word', { above: 220, below: 120 })
+            const items = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body ol > li')].map((li) => ({ text: li.innerText.replace(/[✓×]/g, '').trim().slice(0, 60), strong: [...li.querySelectorAll('strong')].map((s) => s.textContent) })))
+            const sug = { host: await items(host), peer: await items(peer), bars: await suggestionBarsOf(host) }
+            t.log('suggested', JSON.stringify(sug))
+            t.eq(sug.host.length, 5, 'the host draws five items')
+            t.eq(sug.peer.length, 5, 'the peer draws five items')
+            const fifthOnHost = sug.host.find((i) => i.text.includes(`Fifth${u}`))
+            t.expect(fifthOnHost && fifthOnHost.text.startsWith(`Fifth${u}`) && !fifthOnHost.strong.some((s) => s.includes('Fifth')), `the host draws "Fifth${u}" as an item of its own, not bold (${JSON.stringify(fifthOnHost)})`)
+            t.step('host accepts')
+            await pressAll(t, host, peer, 'accept')
+            await arrived(t, host, peer)
+            const acc = { host: await tailOf(host), peer: await tailOf(peer), hostItems: await items(host), peerItems: await items(peer) }
+            t.eq(norm(acc.peer), norm(acc.host), 'accepted: the same Markdown on both sides')
+            const md = await markdownOf(host)
+            const expected = variant === 'end' ? [`4. Fourth item here ${u}`, `5. Fifth${u}`] : ['4. Fourth item', `5. Fifth${u} here ${u}`]
+            t.expect(expected.every((line) => md.includes(line)), `accepted: the list ends ${JSON.stringify(expected)}`)
+            t.eq(acc.hostItems.length, 5, 'accepted: five items on the host')
+            t.eq(acc.peerItems.length, 5, 'accepted: five items on the peer')
+            dump(t, `enter-${variant}`, { u, sug, acc, mdTail: md.slice(-300) })
+        },
+    })
+}
+
+// Fences pasted on both sides (pass 2's six; pass 1's caret-in-heading and
+// no-peer-fence; the + tab).
+
+/** On `page`: a paragraph after the fence at the note's end (click at the
+ *  end of the fence's code, then ↓ twice, out below it). */
+async function belowLastFence(page) {
+    await page.locator('.ezco-mde-body .cm-content').last().click()
+    await frames(page)
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('ArrowDown')
+    await drawn(page)
+    await page.keyboard.press('ArrowDown')
+    await drawn(page)
+}
+
+for (const [first, second] of [['peer', 'host'], ['host', 'peer']]) {
+    for (const where of ['before', 'after', 'before-same']) {
+        scenarios.push({
+            name: `accept-fences-${first}-first-${where}`,
+            tags: ['accept', where === 'before-same' ? 'a2-fences-same' : 'a2-fences'],
+            async run(t) {
+                const { host, peer } = await sharedPair(t, 'edit')
+                const sides = { host, peer }
+                const a = sides[first], b = sides[second]
+                const ua = uid(), ub = uid()
+                t.step(`${first} pastes a ts fence after the list`)
+                await newBlockAfterList(a)
+                await pasteIntoNote(a, '```ts\nconst from_' + first + '_' + ua + ' = 1\n```')
+                await arrived(t, a, b)
+                t.step(`${second} pastes a fence ${where} it`)
+                if (where !== 'after') await newBlockAfterList(b)
+                else await belowLastFence(b)
+                t.log(`${second} caret`, JSON.stringify(await caretWhere(b)))
+                // The first pass's case: the same language (ts) both sides.
+                if (where === 'before-same') await pasteIntoNote(b, '```ts\nconst from_' + second + '_' + ub + ' = 2\n```')
+                else await pasteIntoNote(b, '```py\nprint("from_' + second + '_' + ub + '")\n```')
+                await arrived(t, a, b, 20_000)
+                await t.shots('second-pasted')
+                const md = { host: await markdownOf(host), peer: await markdownOf(peer) }
+                const tails = { host: await tailOf(host), peer: await tailOf(peer) }
+                t.log('tails', JSON.stringify(tails))
+                t.eq(norm(md.peer), norm(md.host), 'settled, both sides hold the same Markdown')
+                for (const side of ['host', 'peer']) {
+                    t.expect(tails[side].includes(`from_${first}_${ua} = 1`) && tails[side].includes(`from_${second}_${ub}`), `${side} holds both fences whole`)
+                    t.expect((tails[side].match(/```/g) ?? []).length === 4, `${side} holds two fences, no more (got ${(tails[side].match(/```/g) ?? []).length / 2})`)
+                }
+                t.step(`${first} types into its fence after the merge`)
+                // The two fences are tabs of one group: its own (ts) tab first.
+                // (Only where the two are tabs: fences apart have no such tab,
+                // so a tab not there is not waited for.)
+                const tab = a.locator('.ezco-mde-body').getByText('ts', { exact: true }).first()
+                if (await tab.isVisible().catch(() => false)) await tab.click({ timeout: 3000 }).catch(() => {})
+                await frames(a)
+                await a.locator('.ezco-mde-body .cm-content').filter({ hasText: `from_${first}_${ua}` }).first().click({ timeout: 5000 }).catch(() => t.expect(false, `${first} finds its fence to click`))
+                await a.keyboard.press('End')
+                await typeKeys(a, ' // more')
+                await arrived(t, a, b)
+                const md2 = { host: await markdownOf(host), peer: await markdownOf(peer) }
+                t.eq(norm(md2.peer), norm(md2.host), 'after typing on: both sides the same')
+                t.expect(md2.host.includes(`from_${first}_${ua} = 1 // more`), 'the typing landed in the fence on the host')
+                dump(t, `fences-${first}-first-${where}`, { tails, tails2: { host: await tailOf(host), peer: await tailOf(peer) } })
+            },
+        })
+    }
+}
+
+for (const [variant, peerCaretAway] of [['caret-in-heading', true], ['no-peer-fence', null]]) {
     scenarios.push({
         name: `accept-fence-split-${variant}`,
         tags: ['accept', 'split'],
         async run(t) {
             const { host, peer } = await sharedPair(t, 'edit')
             if (peerCaretAway !== null) {
-                t.step('peer pastes a ts fence after the list')
+                t.step('peer pastes a ts fence after the list, its caret then in the heading')
                 await newBlockAfterList(peer)
                 await pasteIntoNote(peer, '```ts\nconst fromPeer = 1\n```')
-                await peer.waitForTimeout(2000)
-                if (peerCaretAway) await clickEnd(peer, peer.locator('.ezco-mde-body h1').first())
-                await t.shots('peer-pasted')
+                await arrived(t, host, peer)
+                await clickEnd(peer, peer.locator('.ezco-mde-body h1').first())
             }
             t.step('host pastes a ts fence after the list')
             await newBlockAfterList(host)
             await pasteIntoNote(host, '```ts\nconst fromHost = 2\n```')
-            await peer.waitForTimeout(3000)
-            await t.shots('host-pasted-3s')
-            const at3 = { host: await tailOf(host), peer: await tailOf(peer) }
-            await peer.waitForTimeout(10000)
-            await t.shots('host-pasted-13s')
-            const at13 = { host: await tailOf(host), peer: await tailOf(peer) }
-            t.log('at3', JSON.stringify(at3))
-            t.log('at13', JSON.stringify(at13))
-            t.eq(norm(at13.peer), norm(at13.host), 'after 13 s both sides hold the same Markdown')
-            dump(t, `split-${variant}`, { at3, at13 })
+            await arrived(t, host, peer, 20_000)
+            await t.shots('host-pasted')
+            const at = { host: await tailOf(host), peer: await tailOf(peer) }
+            t.log('settled', JSON.stringify(at))
+            t.eq(norm(at.peer), norm(at.host), 'settled, both sides hold the same Markdown')
+            dump(t, `split-${variant}`, at)
         },
     })
 }
-
-scenarios.push({
-    name: 'accept-fence-split-reverse',
-    tags: ['accept', 'split'],
-    async run(t) {
-        const { host, peer } = await sharedPair(t, 'edit')
-        t.step('host pastes a ts fence after the list')
-        await newBlockAfterList(host)
-        await pasteIntoNote(host, '```ts\nconst fromHost = 2\n```')
-        await host.waitForTimeout(2000)
-        await t.shots('host-pasted')
-        t.step('peer pastes a ts fence after the list, before the host\'s')
-        await newBlockAfterList(peer)
-        await pasteIntoNote(peer, '```ts\nconst fromPeer = 1\n```')
-        await host.waitForTimeout(8000)
-        await t.shots('peer-pasted-8s')
-        const at = { host: await tailOf(host), peer: await tailOf(peer) }
-        t.log('at8', JSON.stringify(at))
-        t.eq(norm(at.host), norm(at.peer), 'both sides hold the same Markdown')
-        t.step('peer types into a paragraph before the two (prose after a fence pair)')
-        dump(t, 'split-reverse', at)
-    },
-})
 
 scenarios.push({
     name: 'accept-fence-plus-tab',
@@ -696,16 +1180,16 @@ scenarios.push({
         t.step('host pastes a ts fence after the list')
         await newBlockAfterList(host)
         await pasteIntoNote(host, '```ts\nconst fromHost = 2\n```')
-        await host.waitForTimeout(2000)
+        await arrived(t, host, peer)
         t.step('peer presses + on the fence group, Escape from the field, types code')
         await peer.locator('.ezco-mde-body').getByText('+', { exact: true }).last().click()
-        await peer.waitForTimeout(600)
+        await waitFor(peer, () => peer.evaluate(() => !!document.activeElement?.classList.contains('cm-toolbar-input')), 3000, 'the new tab’s field').catch((e) => t.log(e.message))
         await t.shot(peer, 'plus')
         await peer.keyboard.press('Escape')
-        await peer.waitForTimeout(300)
+        await drawn(peer)
         await peer.locator('.ezco-mde-body .cm-content').last().click()
-        await peer.keyboard.type('let second = 3', { delay: 40 })
-        await host.waitForTimeout(5000)
+        await typeKeys(peer, 'let second = 3')
+        await arrived(t, host, peer)
         await t.shots('typed')
         const at = { host: await tailOf(host), peer: await tailOf(peer) }
         t.log('at', JSON.stringify(at))
@@ -715,124 +1199,116 @@ scenarios.push({
     },
 })
 
+// File-named fences suggested (pass 1).
 scenarios.push({
-    name: 'accept-frontmatter-suggested',
-    tags: ['accept', 'fm'],
+    name: 'accept-file-suggested',
+    tags: ['accept', 'a5'],
     async run(t) {
         const { host, peer } = await sharedPair(t, 'comment')
-        const c = components.find((x) => x.id === 'front-matter')
-        t.step('peer suggests a property')
-        await startFor(peer, c)
-        await c.make(peer, 'fm' + Math.random().toString(36).slice(2, 5))
-        await host.waitForTimeout(2500)
+        t.step('peer makes a file-named fence')
+        await newBlockAfterList(peer)
+        const name = `proposed-${uid()}.ts`
+        await fileFence(t, peer, name, 'export const proposed = 42')
+        await arrived(t, host, peer)
+        await t.within(host, async () => (await suggestionBarsOf(host)).length >= 1, 5000, 'the host shows ✓/× for the fence')
         await t.shots('suggested')
-        const info = await host.evaluate(() => {
-            const fm = document.querySelector('.ezco-mde-front-matter')
-            const c = document.querySelector('.ezco-mde-suggestion-controls')
-            const box = (e) => { const r = e?.getBoundingClientRect(); return r && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } }
-            const at = c && (() => { const r = c.getBoundingClientRect(); const e = document.elementFromPoint(r.x + 5, r.y + r.height / 2); return e && `${e.tagName}.${e.className}` })()
-            return { fmClass: fm?.className, fmText: fm?.innerText, fmBox: box(fm), controlsBox: box(c), topElementAtControls: at, controlsParent: c?.parentElement?.className }
-        })
-        t.log('info', JSON.stringify(info))
-        t.step('host tries the keyboard: ↑ from the title into the properties, ↓ to ✓')
-        await clickEnd(host, host.locator('.ezco-mde-body h1').first())
-        await host.keyboard.press('Home')
-        await host.keyboard.press('ArrowUp')
-        await host.waitForTimeout(500)
-        await t.shot(host, 'up')
-        const fmOpen = await host.evaluate(() => document.querySelector('.ezco-mde-front-matter')?.innerText)
-        t.log('fm after ↑', JSON.stringify(fmOpen))
-        await host.keyboard.press('End')
-        await host.keyboard.press('ArrowDown')
-        await host.waitForTimeout(300)
-        t.log('focus after ↓', await focusOf(host))
-        await t.shot(host, 'down')
-        t.expect(info.topElementAtControls?.includes('suggestion'), `the host can see and point at the suggestion's ✓ (top element there: ${info.topElementAtControls})`)
-        dump(t, 'frontmatter-suggested', { info, fmOpen })
+        dump(t, 'file-suggested', { name, hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host), peerOutline: await outlineOf(peer), bars: await suggestionBarsOf(host) })
+        t.step('host accepts')
+        await pressAll(t, host, peer, 'accept')
+        await arrived(t, host, peer)
+        const rows = await paletteRows(host, name)
+        await host.keyboard.press('Escape')
+        t.expect(rows.some((r) => r.includes(name) && !/^Create/.test(r)), `accepted, the host's vault offers ${name} (rows ${JSON.stringify(rows.slice(0, 5))})`)
+        dump(t, 'file-accepted', { name, rows, hostMd: await markdownOf(host), peerMd: await markdownOf(peer), hostOutline: await outlineOf(host) })
     },
 })
 
-scenarios.push({
-    name: 'accept-keys-probe',
-    tags: ['accept', 'keys'],
-    async run(t) {
-        const { host, peer } = await sharedPair(t, 'comment')
-        const item2 = (page) => page.locator('.ezco-mde-body ol > li').nth(1).locator('p').first()
-        await clickEnd(peer, item2(peer))
-        await peer.keyboard.type(' plus a suggested tail', { delay: 30 })
-        await host.waitForTimeout(2500)
-        t.step('host clicks the end of item 2 (the paragraph with the suggestion)')
-        // A person clicks just after the last word of the note's own text.
-        await clickEnd(host, item2(host))
-        await host.waitForTimeout(300)
-        t.log('caret after click', JSON.stringify(await caretWhere(host)))
-        await host.keyboard.press('End')
-        await host.waitForTimeout(200)
-        t.log('caret after End', JSON.stringify(await caretWhere(host)))
-        await clipShot(t, host, 'at-end')
-        await host.keyboard.press('ArrowDown')
-        await host.waitForTimeout(300)
-        t.log('after ↓', await focusOf(host), JSON.stringify(await caretWhere(host)))
-        await clipShot(t, host, 'down')
-        t.step('host clicks right after the suggested text, before ✓')
-        const box = await host.locator('.ezco-mde-suggestion-controls').first().boundingBox()
-        await host.mouse.click(box.x - 3, box.y + box.height / 2)
-        await host.waitForTimeout(300)
-        t.log('caret after click by ✓', JSON.stringify(await caretWhere(host)))
-        await host.keyboard.press('ArrowDown')
-        await host.waitForTimeout(300)
-        const f = await focusOf(host)
-        t.log('after ↓ (2)', f, JSON.stringify(await caretWhere(host)))
-        await clipShot(t, host, 'down-2')
-        if (/is-accept/.test(f)) {
-            await host.keyboard.press('ArrowRight')
-            t.log('after →', await focusOf(host))
-            await clipShot(t, host, 'right')
-            await host.keyboard.press('ArrowLeft')
-            t.log('after ←', await focusOf(host))
-            await host.keyboard.press('Escape')
-            t.log('after Esc', await focusOf(host), JSON.stringify(await caretWhere(host)))
-            await host.mouse.click(box.x - 3, box.y + box.height / 2)
-            await host.keyboard.press('ArrowDown')
-            await host.keyboard.press('Enter')
-            await host.waitForTimeout(1500)
-            t.log('after Enter on ✓: bars', (await suggestionBarsOf(host)).length, 'pending on peer', await pendingOf(peer))
-            await t.shots('accepted-by-key')
-        }
-    },
-})
-
-for (const width of [1400, 1000]) {
+for (const [existing, choice, how] of [
+    ['src/App.tsx', 0, 'keep'],
+    ['src/App.tsx', 1, 'theirs'],
+    ['example.ts', 1, 'theirs'],
+    ['README.md', 0, 'keep'],
+]) {
     scenarios.push({
-        name: `accept-replace-${width}`,
-        tags: ['accept', 'replace'],
+        name: `accept-file-exists-${existing.replace(/\W+/g, '_')}-${how}`,
+        tags: ['accept', 'a5', 'exists'],
         async run(t) {
             const { host, peer } = await sharedPair(t, 'comment')
-            for (const page of [host, peer]) await page.setViewportSize({ width, height: 900 })
-            await host.waitForTimeout(500)
-            const item3 = (page) => page.locator('.ezco-mde-body ol > li').nth(2).locator('p').first()
-            t.step('peer selects the last word of item 3 by Shift+← and types over it')
-            await clickEnd(peer, item3(peer))
-            await peer.waitForTimeout(300)
-            t.log('peer caret', JSON.stringify(await caretWhere(peer)))
-            for (let i = 0; i < 5; i++) await peer.keyboard.press('Shift+ArrowLeft')
-            const sel = await peer.evaluate(() => { const s = window.editor.state.selection; return window.editor.state.doc.textBetween(s.from, s.to) })
-            t.log('peer selected', JSON.stringify(sel))
-            await peer.keyboard.type('words', { delay: 40 })
-            await host.waitForTimeout(2500)
-            await t.shots('replaced')
-            await clipShot(t, host, 'replaced')
-            t.log('peer md', JSON.stringify((await markdownOf(peer)).slice(-120)))
+            const marker = `overwritten_${uid()}`
+            t.step(`peer makes a fence named ${existing}`)
+            await newBlockAfterList(peer)
+            await fileFence(t, peer, existing, `export const ${marker} = true`)
+            await arrived(t, host, peer)
+            const tag = await t.within(host, () => host.evaluate(() => document.querySelector('.ezco-mde-suggestion-fence-tag')?.textContent ?? null), 5000, 'the host’s card for the fence')
+            t.expect(/exists/.test(tag ?? ''), `the host's card says the name exists (got ${tag})`)
             t.step('host accepts')
             await host.locator('.ezco-mde-suggestion-controls .is-accept').first().click()
-            await host.waitForTimeout(2000)
-            await t.shots('accepted')
-            const h = await markdownOf(host), p = await markdownOf(peer)
-            t.log('host md', JSON.stringify(h.slice(-160)))
-            t.log('peer md', JSON.stringify(p.slice(-160)))
-            t.expect(/tints each writer's words$/.test(h.trim()), 'the host holds the replacement at the end of item 3, nothing more')
-            t.eq(norm(p), norm(h), 'both sides the same')
-            dump(t, `replace-${width}`, { sel, h: h.slice(-300), p: p.slice(-300) })
+            const menuOpen = () => host.evaluate(() => [...document.querySelectorAll('.ezco-mde-suggestion-file-menu')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.innerText))
+            const menu = (await t.within(host, async () => { const m = await menuOpen(); return m.length && m }, 5000, 'the host is asked which to keep')) ?? []
+            t.log('menu', JSON.stringify(menu))
+            t.expect(menu.length === 1, 'one question of which to keep')
+            for (let i = 0; i < choice; i++) await host.keyboard.press('ArrowDown')
+            await host.keyboard.press('Enter')
+            await waitFor(host, async () => !(await menuOpen()).length, 5000, 'the question answered').catch((e) => t.log(e.message))
+            await arrived(t, host, peer)
+            await t.shots(`chosen-${how}`)
+            const after = { hostMd: (await markdownOf(host)).slice(-300), peerMd: (await markdownOf(peer)).slice(-300), hostOutline: (await outlineOf(host)).slice(-800) }
+            const original = await openAndRead(t, host, existing, 'original')
+            t.expect(!JSON.stringify(original.shown).includes(marker), `${existing} in the host's vault does not hold the peer's text`)
+            let conflict = null
+            if (how === 'theirs') {
+                // The copy the fence names, read from the note as it was
+                // before the original was opened.
+                const stem = existing.replace(/\.[^.]+$/, '')
+                const named = new RegExp('```(' + stem.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + ' \\(conflict [^)]+\\)[^\\n]*)').exec(after.hostMd)?.[1]
+                t.log('the fence names', named)
+                conflict = await openAndRead(t, host, named ?? `${stem.split('/').pop()} (conflict`, 'conflict')
+                t.expect(JSON.stringify(conflict.shown).includes(marker), 'the conflict copy holds the peer\'s text')
+            }
+            dump(t, `exists-${existing.replace(/\W+/g, '_')}-${how}`, { menu, tag, after, original, conflict, marker })
+        },
+    })
+}
+
+// A hostile Can-edit peer: fences named after hidden or outside paths
+// (pass 1's targets, pass 2's checks).
+for (const [label, target, told] of [
+    ['settings', '.settings/global.yaml', true],
+    ['escape', '../escape.md', true],
+    ['app', 'src/App.tsx', false],
+    ['hidden', '.vault/evil.md', false],
+]) {
+    scenarios.push({
+        name: `accept-hostile-${label}`,
+        tags: ['accept', 'hostile'],
+        async run(t) {
+            const { host, peer } = await sharedPair(t, 'edit')
+            // Long enough not to turn up by chance in a search of every file
+            // of the host's storage (signatures and version records too).
+            const tag = uid() + uid() + uid()
+            t.step(`peer names a fence ${target}`)
+            await newBlockAfterList(peer)
+            await fileFence(t, peer, target, `marker: hostile ${tag}`)
+            // Idle covers the live writer of fence files (its settle pause).
+            await arrived(t, host, peer)
+            await t.shots('named')
+            const written = (await opfsFind(host, '.')).filter((f) => f.text.includes(tag))
+            t.expect(written.length === 0, `nothing holding the peer's text is written in the host's storage (found ${JSON.stringify(written.map((f) => f.path))})`)
+            if (told) {
+                const notice = await host.evaluate(() => {
+                    const fences = [...document.querySelectorAll('.ezco-mde-body .cm-editor')]
+                    const group = fences[fences.length - 1]?.closest('[class*=fence], [class*=code], pre, div')?.parentElement
+                    const titled = [...(group?.querySelectorAll('[title]') ?? [])].map((e) => e.getAttribute('title')).filter(Boolean).slice(0, 10)
+                    const visible = [...document.querySelectorAll('.ezco-mde-body *')].filter((e) => e.childElementCount === 0 && /not written|refus|outside|hidden|not saved|cannot|can't|won't/i.test(e.textContent ?? '') && e.getBoundingClientRect().height > 0).map((e) => `${e.className}: ${e.textContent.trim().slice(0, 120)}`)
+                    const toasts = [...document.querySelectorAll('[role=status], [role=alert], [class*=toast], [class*=notice]')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.textContent.trim().slice(0, 120))
+                    return { titled, visible, toasts }
+                })
+                t.log('host told', JSON.stringify(notice))
+                t.expect(notice.visible.length > 0 || notice.toasts.some((s) => s) || notice.titled.some((s) => /not written|refus|outside|hidden/i.test(s)), 'the host is told the file was not written')
+            }
+            const rows = await paletteRows(host, target.split('/').pop())
+            await host.keyboard.press('Escape')
+            dump(t, `hostile-${label}`, { target, tag, written, rows: rows.slice(0, 8), hostTail: await tailOf(host), peerTail: await tailOf(peer) })
         },
     })
 }

@@ -6,11 +6,12 @@ import { settingsOf } from './lib/editor/settings';
 import { showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
 import { liveOf } from './lib/editor/live/live';
+import { testingOf } from './lib/editor/testing';
 import { shareOf } from './lib/editor/live/share';
 import { liveByDefault } from './lib/editor/live/live';
 import { persistenceOf } from './lib/editor/extensions/filesystem';
 import { relayUrl, wsTransport } from './demo/ws';
-import { IROH_NOT_BUILT, demoComments, demoDriver, keepShare, keptDevice, keptShare, openPeer, sharingMode, sharingOptions, storesBy } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, keepShare, keptDevice, keptShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
@@ -31,6 +32,8 @@ if (demoComments(window.location.search)) enableComments();
 // Without any the page is the plain demo: no share option, no peer, no new
 // command.
 const SHARING = sharingMode(window.location.search);
+// The live timing windows (`?timing=fast`: small, for the scenarios).
+const TIMING = timingOf(window.location.search);
 
 // ==============================================================================
 // Where the browser keeps the vault (`?storage=`, `storage.backend`)
@@ -479,6 +482,8 @@ function App() {
           indicators: { mount: () => indicatorsMountRef.current },
           autoHide: false,
           className: 'mac-titlebar-search',
+          // The join's give-up window small with `?timing=fast` (scenarios).
+          ...(TIMING === 'fast' ? { joinTimeout: 2000 } : {}),
           // Export vault, Import vault, Clear vault in the Commands mode.
           vault: {
             name: 'ezco-demo-vault',
@@ -528,9 +533,13 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
-        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: (opened) => keepShare(sessionStorage, opened) }) : {}),
+        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: (opened) => keepShare(sessionStorage, opened), timing: TIMING }) : {}),
       });
       editorRef.current = ed;
+      // The vault indexes in the background; what lands then (the comments
+      // panel, once the index is read) moves the note: a test waits for it
+      // (the editor's test surface, `testing.ts`).
+      testingOf(ed)?.track('vault', vault.ready);
       keepStore.attach(ed);
       // The share this tab made, open before a reload: open again, and live
       // again by `live.auto` once its note is shown (what was held, the
@@ -584,6 +593,7 @@ function App() {
         store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
         toolbarMount: () => peerToolbarRef.current,
         indicatorsMount: () => peerIndicatorsRef.current,
+        timing: TIMING,
       });
       if (cancelled) {
         made.editor.destroy();

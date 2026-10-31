@@ -1,18 +1,49 @@
 // ==============================================================================
-// Acceptance (mission 3, stream `chrome`): the maintainer's items 8, 9 and 10,
-// as a person tries them, in two browsers on one share where it matters.
+// Acceptance (mission 3, stream `chrome`): items 8, 9 and 10, as a person
+// tries them, in two browsers on one share where it matters
 // ==============================================================================
 //
-// Written by the acceptance pass, not the builder. Real input only; the
-// page is read to assert.
+// Written by the acceptance passes, not the builder. Real input only; the
+// page is read to assert. One matrix for the stream (operator message m8):
+// the three passes' files (`accept-`, `accept2-`, `accept3-chrome`, in git
+// history) folded into one, deduplicated:
+//
+// - the Commands hold actions, never block insertions (pass 1);
+// - the indicators beside the field in two browsers (pass 1);
+// - autosave on and off around typed lines, in a note (pass 1) and in the
+//   device settings file (pass 1's rounds and pass 2's "on, a line at once;
+//   off, a line at once" were the same sequence: pass 2's, the stricter,
+//   is kept, under pass 1's name);
+// - a new file typed into straight after the press (pass 2);
+// - the settings file's neighbours: a key line under the autosave line, a
+//   comments-only file, a broken file and its repair (pass 3).
+//
+// No sleeps: each step waits for the state it needs (lib.mjs: `idle`, the
+// rows, the dot). The resets that left a persistent profile as found are
+// gone with the profile: every scenario starts in fresh contexts.
+//
+// What the passes found, kept as the records say: on wip/chrome at e28a35c
+// a new file's first keys were lost and a toggle's write landing mid-line
+// dropped a space (both fixed since); at 9b7e15f a broken file's dot said
+// "Saved" (fixed) and Repair throws the person's comment away (logged, not
+// asserted: what Repair should keep is the maintainer's call).
 
-import { sharedPair, openPalette, waitFor, textOf } from './lib.mjs'
+import { typeKeys, answered, frames, idle, openPalette, ready, selectionRead, sharedPair, textOf, typeAt, waitFor } from './lib.mjs'
 
 const BLOCKS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Quote', 'Callout', 'Table', 'Divider']
 
+// ------------------------------------------------------------------------------
+// Reading
+// ------------------------------------------------------------------------------
+
+const DOT = '.mac-titlebar .ezco-mde-save-dot'
 const rowsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.mac-titlebar .cm-search-results .cm-search-result-label')].map((r) => r.textContent.trim()))
-const dotOf = (page) => page.evaluate(() => { const d = document.querySelector('.mac-titlebar-indicators .ezco-mde-save-dot'); const r = d?.getBoundingClientRect(); return d && { shown: !d.hidden && r.width > 0, state: d.dataset.state, title: d.title } })
+const selectedOf = (page) => page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim() ?? '')
+const dotOf = (page) => page.evaluate((s) => { const d = [...document.querySelectorAll(s)].find((e) => !e.hidden && e.getBoundingClientRect().width > 0); return d ? { shown: true, state: d.dataset.state, title: d.title } : null }, DOT)
 const autosaveOf = async (page) => (await dotOf(page))?.title.match(/autosave (on|off)/)?.[1]
+/** The text of the file shown as code (the settings file). */
+const codeText = (page) => page.evaluate(() => { const c = [...document.querySelectorAll('.mac-window .cm-content')].find((x) => x.getBoundingClientRect().height > 0); const v = c?.cmView?.view ?? c?.closest('.cm-editor')?.cmView?.view; return v ? v.state.doc.toString() : (c?.innerText ?? '') })
+const lastLine = async (page) => (await codeText(page)).split('\n').at(-1)
 
 /** The indicators of the page's title bar: shown ones, and whether any sits in the field. */
 const indicatorsOf = (page) => page.evaluate(() => {
@@ -24,56 +55,131 @@ const indicatorsOf = (page) => page.evaluate(() => {
     })
 })
 
+// ------------------------------------------------------------------------------
+// Acting
+// ------------------------------------------------------------------------------
+
+/** Until the row `label` shows, then ↓ to it. */
+async function pick(page, label) {
+    await waitFor(page, async () => (await rowsOf(page)).includes(label), 10_000, `the row ${label}`)
+    for (let i = 0; i < 10 && (await selectedOf(page)) !== label; i++) await page.keyboard.press('ArrowDown')
+}
+
+/** A command by the commands key: `query` typed, `label`'s row, Enter. */
 async function command(page, query, label) {
     await openPalette(page)
-    await page.keyboard.type(query, { delay: 10 })
-    await waitFor(page, async () => (await rowsOf(page)).includes(label), 4000, `the row "${label}"`)
-    for (let i = 0; i < 6; i++) {
-        const sel = await page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim())
-        if (sel === label) break
-        await page.keyboard.press('ArrowDown')
-    }
+    await typeKeys(page, query)
+    await pick(page, label)
     await page.keyboard.press('Enter')
 }
 
-/** A new note of its own (the demo's seeds are rewritten on each load under the runner,
- *  so a reload check needs a file that is not a seed): the field, its name, "Create new file". */
+/** A command from the title bar's field (`>` and its name): the editor's
+ *  keys do not reach from a file shown as code. */
+async function viaCommands(page, label) {
+    await page.locator('.mac-titlebar .cm-toolbar-input').click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, '>')
+    await typeKeys(page, label)
+    await pick(page, label)
+    await page.keyboard.press('Enter')
+}
+
+/** The save dot's switch ("Save as you type"), by its menu. */
+async function viaDot(page) {
+    await page.locator(DOT).first().click()
+    const item = page.locator('.ezco-mde-save-menu [role=menuitemcheckbox]')
+    await item.waitFor({ timeout: 3000 })
+    await item.click()
+    if (await page.locator('.ezco-mde-save-menu').isVisible().catch(() => false)) await page.keyboard.press('Escape')
+}
+
+/** The autosave switch flipped (by the dot or the commands), and until the
+ *  dot says the new state and the choice is written. */
+async function flip(page, by, want) {
+    if (by === 'dot') await viaDot(page)
+    else await viaCommands(page, want === 'on' ? 'Save as you type' : 'Stop saving as you type')
+    await waitFor(page, async () => (await autosaveOf(page)) === want, 5000, `autosave ${want}`)
+}
+
+/** A new note of its own: the field, its name, "Create new file", until
+ *  it is open. */
 async function newNote(page, name) {
     await page.locator('.mac-titlebar .cm-toolbar-input').click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(name, { delay: 15 })
-    const label = `Create new file "${name}"`
-    await waitFor(page, async () => (await rowsOf(page)).includes(label), 60_000, `the row ${label}`)
-    for (let i = 0; i < 8; i++) {
-        const sel = await page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim())
-        if (sel === label) break
-        await page.keyboard.press('ArrowDown')
-    }
+    await typeKeys(page, name)
+    await pick(page, `Create new file "${name}"`)
     await page.keyboard.press('Enter')
     // Open, not only named in the field (it names the file being typed
-    // as soon as it is typed; the note follows a moment later on a slow
-    // disk).
+    // as soon as it is typed; the note follows a moment later).
     await waitFor(page, () => page.evaluate((n) => window.editor.storage.persistence.options.filepath === n && document.querySelector('.mac-titlebar .cm-toolbar-input').value.endsWith(n), name), 30_000, `the new note ${name}`)
+    await idle(page)
 }
 
 async function typeLineAtEnd(page, text) {
     await page.locator('.ezco-mde-body').first().click({ position: { x: 40, y: 10 } })
-    await page.waitForTimeout(120)
+    await selectionRead(page)
     await page.keyboard.press('Control+End')
+    await selectionRead(page)
     await page.keyboard.press('Enter')
-    await page.keyboard.type(text, { delay: 20 })
+    await typeKeys(page, text)
 }
 
 async function typeLineInList(page, text) {
-    const last = page.locator('.ezco-mde-body li p').last()
-    await last.scrollIntoViewIfNeeded()
-    await last.click()
-    // The caret lands a moment after the click (seen ~50 ms in Chromium).
-    await page.waitForTimeout(120)
-    await page.keyboard.press('End')
+    // (typeAt: the click at the line's start, End, the block found again
+    // if it is drawn again meanwhile.)
+    await typeAt(page, page.locator('.ezco-mde-body li p').last(), '')
     await page.keyboard.press('Enter')
-    await page.keyboard.type(text, { delay: 20 })
+    await typeKeys(page, text)
 }
+
+/** The device settings file, by the settings/ mode; its code view. */
+async function openDeviceSettings(page) {
+    const field = page.locator('.mac-titlebar .cm-toolbar-input')
+    await field.click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, 'setting')
+    await waitFor(page, async () => (await field.inputValue()).startsWith('settings/'), 10_000, 'the settings/ mode')
+    await typeKeys(page, 'settings file')
+    await waitFor(page, async () => (await rowsOf(page)).some((r) => r.startsWith('Open the settings file')), 5000, 'the row')
+    for (let i = 0; i < 6 && !(await selectedOf(page)).startsWith('Open the settings file'); i++) await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await waitFor(page, async () => (await field.inputValue()).endsWith('.yaml') && (await codeText(page)).trim().length > 0, 30_000, 'the settings file')
+    await idle(page)
+    return page.locator('.mac-window .cm-content:visible').first()
+}
+
+/** In the code view: click, the caret to the end, Enter, `text`. (The
+ *  code view reads the caret on the browser's selectionchange: two frames
+ *  after a key it has.) */
+async function codeLine(page, code, text) {
+    await code.click()
+    await frames(page)
+    await page.keyboard.press('Control+End')
+    await frames(page)
+    await page.keyboard.press('Enter')
+    await typeKeys(page, text)
+}
+
+/** Select all, type `lines` (Enter between them), ⌘S; until written. */
+async function replaceWith(page, code, lines) {
+    await code.click()
+    await page.keyboard.press('Control+KeyA')
+    await page.keyboard.press('Backspace')
+    for (const [i, l] of lines.entries()) {
+        if (i) await page.keyboard.press('Enter')
+        // a person takes back the editor's own indent and types the line as meant
+        for (let k = 0; k < 8 && (await lastLine(page)).length; k++) await page.keyboard.press('Backspace')
+        await typeKeys(page, l)
+    }
+    await page.keyboard.press('Control+KeyS')
+    await idle(page)
+}
+
+const tagOf = () => Math.random().toString(36).slice(2, 6)
+
+// ------------------------------------------------------------------------------
+// The matrix
+// ------------------------------------------------------------------------------
 
 export const scenarios = [
     {
@@ -91,8 +197,9 @@ export const scenarios = [
             for (const q of ['head', 'list', 'quote', 'table']) {
                 await host.keyboard.press('Control+KeyA')
                 await host.keyboard.press('Backspace')
-                await host.keyboard.type(q, { delay: 20 })
-                await host.waitForTimeout(250)
+                await typeKeys(host, q)
+                // The rows answer the query.
+                await answered(host)
                 const rows = await rowsOf(host)
                 t.expect(!rows.some((r) => BLOCKS.includes(r)), `"${q}" offers no block insertion (${rows.join(', ')})`)
             }
@@ -106,9 +213,9 @@ export const scenarios = [
             const host = await t.host()
             t.step('before sharing: the save dot alone')
             // (The save dot shows whenever a file is open: the lead's F6
-            // decision, after this pass; no presence before a share.)
+            // decision; no presence before a share.)
             const before = await indicatorsOf(host)
-            t.eq(before.map((x) => x.cls.includes('save-dot') ? 'save-dot' : x.cls), ['save-dot'], 'only the save dot before a share')
+            t.eq(before.map((x) => (x.cls.includes('save-dot') ? 'save-dot' : x.cls)), ['save-dot'], 'only the save dot before a share')
             const { peer } = await sharedPair(t, 'edit')
             t.step('joined: the indicators, outside the field, both sides')
             for (const [side, page] of [['host', host], ['peer', peer]]) {
@@ -142,25 +249,21 @@ export const scenarios = [
     {
         name: 'accept-chrome-autosave-rounds',
         tags: ['chrome', 'accept', 'save'],
-        timeout: 900_000,
         async run(t) {
             const host = await t.host()
             if ((await autosaveOf(host)) === 'off') await command(host, 'Save as you type', 'Save as you type')
             await t.within(host, async () => (await autosaveOf(host)) === 'on', 3000, 'autosave on at the start')
-            const tag = Math.random().toString(36).slice(2, 6)
+            const tag = tagOf()
             const name = `accept-${tag}.md`
             t.step(`a new note, ${name}`)
             await newNote(host, name)
             await typeLineAtEnd(host, `A note for the rounds ${tag}.`)
             const lines = []
             for (let i = 1; i <= 8; i++) {
-                t.step(`round ${i}: on, a line, off within a second`)
+                t.step(`round ${i}: on, a line, off at once`)
                 if ((await autosaveOf(host)) === 'off') {
-                    const dot = await dotOf(host)
-                    if (dot?.shown) {
-                        await host.locator('.mac-titlebar-indicators .ezco-mde-save-dot').click()
-                        await host.locator('.ezco-mde-save-menu [role=menuitemcheckbox]').click()
-                    } else await command(host, 'Save as you type', 'Save as you type')
+                    if ((await dotOf(host))?.shown) await viaDot(host)
+                    else await command(host, 'Save as you type', 'Save as you type')
                 }
                 const line = `Round ${i} ${tag}.`
                 lines.push(line)
@@ -170,7 +273,7 @@ export const scenarios = [
                 t.log(`round ${i}: off ${Date.now() - t0} ms after the line`)
                 await t.within(host, async () => (await autosaveOf(host)) === 'off', 2000, `round ${i}: autosave off`)
             }
-            await host.waitForTimeout(2500)
+            await idle(host)
             t.step('after the rounds')
             const text = await textOf(host)
             t.eq(lines.filter((l) => !text.includes(l)), [], 'every line in the note')
@@ -178,8 +281,6 @@ export const scenarios = [
             // The dot tells the truth: unsaved, or every line in the file (the
             // last round's "on" writes the edits waiting when its setting
             // lands, which on a slow disk is after that round's line).
-            // (Writes queued on a slow disk: the dot says "saving" until
-            // the last has landed.)
             await t.within(host, async () => (await dotOf(host))?.state !== 'saving', 30_000, 'the queued writes to land')
             const onDisk = await host.evaluate((n) => window.editor.storage.persistence.options.fs.readFile(n).then(String).catch(() => ''), name)
             const dotNow = (await dotOf(host))?.state
@@ -189,86 +290,194 @@ export const scenarios = [
             await t.within(host, async () => (await dotOf(host))?.state === 'saved', 5000, 'saved after Ctrl+S')
             t.step('reload')
             await host.reload({ waitUntil: 'domcontentloaded' })
-            await host.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 120_000 })
-            await host.waitForTimeout(1500)
+            await ready(host, { withText: true })
             if (!(await host.evaluate((n) => document.querySelector('.mac-titlebar .cm-toolbar-input').value.endsWith(n), name))) {
                 await host.locator('.mac-titlebar .cm-toolbar-input').click()
                 await host.keyboard.press('Control+KeyA')
-                await host.keyboard.type(name, { delay: 15 })
-                await waitFor(host, async () => (await rowsOf(host)).some((r) => r.includes(name) && !r.startsWith('Create') && !r.startsWith('Save as') && !r.startsWith('Rename')), 60_000, `a row for ${name}`)
+                await typeKeys(host, name)
+                await waitFor(host, async () => (await rowsOf(host)).some((r) => r.includes(name) && !r.startsWith('Create') && !r.startsWith('Save as') && !r.startsWith('Rename')), 30_000, `a row for ${name}`)
                 await host.keyboard.press('Enter')
                 await waitFor(host, () => host.evaluate((n) => window.editor.storage.persistence.options.filepath === n, name), 30_000, `${name} open again`)
-                await host.waitForTimeout(800)
+                await idle(host)
             }
             const after = await textOf(host)
             t.eq(lines.filter((l) => !after.includes(l)), [], 'every line after the reload')
             t.eq(await autosaveOf(host), 'off', 'the setting still off after the reload')
             await t.shot(host, 'reloaded')
-            // Leave the profile as found.
-            await command(host, 'Save as you type', 'Save as you type')
         },
     },
     {
         // The maintainer's exact report: editing the device settings file,
-        // the toggle flipped while there are unsaved lines.
+        // the toggle flipped while there are unsaved lines; each round turns
+        // it on (by the dot, then by the commands, in turn) and types a line
+        // at once, then off and a line at once. (Pass 2; on a slow disk the
+        // setting's write once landed mid-line and dropped a typed space,
+        // `k1: v` -> `k1:v`, which broke the YAML and every later toggle.)
         name: 'accept-chrome-settings-file-rounds',
         tags: ['chrome', 'accept', 'save'],
-        timeout: 900_000,
         async run(t) {
             const host = await t.host()
             const errors = []
             host.on('pageerror', (e) => errors.push(e.message))
-            t.step('the device settings file, by the settings/ mode')
-            const field = host.locator('.mac-titlebar .cm-toolbar-input')
-            await field.click()
-            await host.keyboard.press('Control+KeyA')
-            await host.keyboard.type('setting', { delay: 40 })
-            await waitFor(host, () => host.evaluate(() => document.querySelector('.mac-titlebar .cm-toolbar-input').value.startsWith('settings/')), 60_000, 'the settings/ mode')
-            await host.keyboard.type('settings file', { delay: 15 })
-            await waitFor(host, async () => (await rowsOf(host)).some((r) => r.startsWith('Open the settings file')), 5000, 'the settings file row')
-            for (let i = 0; i < 6; i++) {
-                const sel = await host.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent ?? '')
-                if (sel.startsWith('Open the settings file')) break
-                await host.keyboard.press('ArrowDown')
-            }
-            await host.keyboard.press('Enter')
-            await waitFor(host, () => host.evaluate(() => document.querySelector('.mac-titlebar .cm-toolbar-input').value.endsWith('.yaml') && [...document.querySelectorAll('.mac-window .cm-content')].some((c) => c.getBoundingClientRect().height > 0)), 30_000, 'the settings file')
-            await host.waitForTimeout(1000)
-            const code = host.locator('.mac-window .cm-content:visible').first()
-            const textOfCode = () => host.evaluate(() => [...document.querySelectorAll('.mac-window .cm-content')].find((c) => c.getBoundingClientRect().height > 0)?.innerText ?? '')
-            const typeCodeLine = async (text) => { await code.click(); await host.keyboard.press('Control+End'); await host.keyboard.press('Enter'); await host.keyboard.type(text, { delay: 25 }) }
-            const viaCommands = async (label) => { await field.click(); await host.keyboard.press('Control+KeyA'); await host.keyboard.type('>'); await host.keyboard.type(label, { delay: 10 }); await waitFor(host, async () => (await rowsOf(host)).includes(label), 4000, label); for (let i = 0; i < 4; i++) { if ((await host.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim())) === label) break; await host.keyboard.press('ArrowDown') } await host.keyboard.press('Enter') }
-            if ((await autosaveOf(host)) === 'on') await viaCommands('Stop saving as you type')
-            await t.within(host, async () => (await autosaveOf(host)) === 'off', 5000, 'autosave off to begin')
-            const tag = Math.random().toString(36).slice(2, 6)
-            await typeCodeLine(`# start ${tag}`)
+            t.step('the device settings file')
+            const code = await openDeviceSettings(host)
+            if ((await autosaveOf(host)) === 'on') await flip(host, 'dot', 'off')
+            await idle(host)
+            const tag = tagOf()
             const lines = []
             for (let i = 1; i <= 8; i++) {
-                t.step(`round ${i}`)
-                const dot = await dotOf(host)
-                if (dot?.shown) {
-                    await host.locator('.mac-titlebar-indicators .ezco-mde-save-dot').click()
-                    await host.locator('.ezco-mde-save-menu [role=menuitemcheckbox]').click()
-                } else await viaCommands('Save as you type')
-                const line = `# round ${i} ${tag}`
-                lines.push(line)
-                await typeCodeLine(line)
-                await viaCommands('Stop saving as you type')
-                await t.within(host, async () => (await autosaveOf(host)) === 'off', 4000, `round ${i}: off`)
+                t.step(`round ${i}: on (${i % 2 ? 'dot' : 'commands'}), a line at once; off, a line at once`)
+                i % 2 ? await viaDot(host) : await viaCommands(host, 'Save as you type')
+                const a = `# round ${i}a ${tag} typed at once after turning it on`
+                lines.push(a)
+                await codeLine(host, code, a)
+                i % 2 ? await viaCommands(host, 'Stop saving as you type') : await viaDot(host)
+                const b = `# round ${i}b ${tag} typed at once after turning it off`
+                lines.push(b)
+                await codeLine(host, code, b)
             }
-            await host.waitForTimeout(2500)
+            await idle(host)
             t.step('after the rounds')
-            const text = await textOfCode()
-            t.eq(lines.filter((l) => !text.includes(l)), [], 'every line whole in the settings file')
-            t.eq(await autosaveOf(host), 'off', 'the setting stays off')
+            const text = await codeText(host)
+            t.eq(lines.filter((l) => !text.split('\n').some((x) => x.trim() === l)), [], 'every line whole')
+            t.eq(await autosaveOf(host), 'off', 'the setting ends off')
             t.eq(errors, [], 'no page error')
             await t.shot(host, 'rounds')
-            // Leave the profile as found: the file back to a comment alone
-            // (the default settings), saved.
-            await code.click(); await host.keyboard.press('Control+KeyA'); await host.keyboard.press('Backspace')
-            await host.keyboard.type('# reset by the acceptance pass', { delay: 5 })
+        },
+    },
+    {
+        // Pass 2: the first keys typed into a new file straight after the
+        // press were lost (Chromium, Firefox on tmpfs: the first one;
+        // Firefox on disk: all of the first 3-4 s, "Creating …" shown).
+        name: 'accept-chrome-new-file-typed-at-once',
+        tags: ['chrome', 'accept'],
+        async run(t) {
+            const host = await t.host()
+            const tag = tagOf()
+            const name = `fresh-${tag}.md`
+            const words = `Typed straight after the press ${tag}.`
+            t.step(`the field: ${name}, Create new file, Enter, and type at once`)
+            await host.locator('.mac-titlebar .cm-toolbar-input').click()
+            await host.keyboard.press('Control+KeyA')
+            await typeKeys(host, name)
+            await pick(host, `Create new file "${name}"`)
+            await host.keyboard.press('Enter')
+            await typeKeys(host, words)
+            await t.shot(host, 'typed')
+            await t.within(host, () => host.evaluate((n) => window.editor.storage.persistence.options.filepath === n, name), 30_000, 'the new note open')
+            // The held keys typed into what opened, and drawn.
+            await idle(host)
+            await frames(host)
+            const text = await host.evaluate(() => window.editor.getText())
+            t.expect(text.includes(words), `every key typed after the press is in the new note (it has ${JSON.stringify(text.slice(0, 60))})`)
+            await t.shot(host, 'after')
+        },
+    },
+    {
+        name: 'accept-chrome-key-line-under-autosave',
+        tags: ['chrome', 'accept', 'save'],
+        async run(t) {
+            const host = await t.host()
+            const errors = []
+            host.on('pageerror', (e) => errors.push(e.message))
+            t.step('the device settings file with the autosave key')
+            const code = await openDeviceSettings(host)
+            const tag = tagOf()
+            await replaceWith(host, code, [`# keyline ${tag}`, 'files:', '  autosave: true'])
+            if ((await autosaveOf(host)) === 'off') await flip(host, 'dot', 'on')
+            const keys = []
+            for (let i = 1; i <= 6; i++) {
+                const off = i % 2 === 1
+                t.step(`round ${i}: ${off ? 'off by the dot' : 'on by the commands'}, then a key line typed under the autosave line at once`)
+                off ? await viaDot(host) : await viaCommands(host, 'Save as you type')
+                await host.locator('.mac-window .cm-line', { hasText: 'autosave:' }).first().click()
+                await frames(host)
+                await host.keyboard.press('End')
+                await frames(host)
+                await host.keyboard.press('Enter')
+                const key = `k${i}${tag}: typed under the autosave line`
+                keys.push(key)
+                await typeKeys(host, key)
+                await idle(host)
+                t.eq(await autosaveOf(host), off ? 'off' : 'on', `round ${i}: the setting where left`)
+            }
             await host.keyboard.press('Control+KeyS')
-            await host.waitForTimeout(1500)
+            await idle(host)
+            const text = await codeText(host)
+            t.eq(keys.filter((k) => !text.split('\n').some((l) => l.trim() === k)), [], 'every key line whole')
+            t.expect(!/\{/.test(text), 'block style, no flow map')
+            t.eq(errors, [], 'no page error')
+            await t.shot(host, 'keys')
+        },
+    },
+    {
+        name: 'accept-chrome-comment-only-then-toggle',
+        tags: ['chrome', 'accept', 'save'],
+        async run(t) {
+            const host = await t.host()
+            t.step('the device file holds only a comment')
+            const code = await openDeviceSettings(host)
+            const comment = `# just a note to myself ${tagOf()}`
+            await replaceWith(host, code, [comment])
+            await t.shot(host, 'comment-only')
+            const before = await autosaveOf(host)
+            t.step('the dot\'s switch')
+            await viaDot(host)
+            await t.within(host, async () => (await autosaveOf(host)) !== before, 5000, 'the setting changed')
+            // The choice written into the file shown, block style.
+            await t.within(host, async () => /^files:\n {2}autosave: (true|false)$/m.test(await codeText(host)), 5000, 'the choice in the file, block style')
+            await idle(host)
+            const text = await codeText(host)
+            t.expect(text.includes(comment), `the comment kept (the file: ${JSON.stringify(text)})`)
+            t.expect(!/\{/.test(text), 'block style, no flow map')
+            await t.shot(host, 'toggled')
+        },
+    },
+    {
+        name: 'accept-chrome-broken-then-repair',
+        tags: ['chrome', 'accept', 'save'],
+        async run(t) {
+            const host = await t.host()
+            const errors = []
+            host.on('pageerror', (e) => errors.push(e.message))
+            t.step('a good device file with a comment of mine')
+            const code = await openDeviceSettings(host)
+            const mine = `# mine ${tagOf()}: keep me`
+            await replaceWith(host, code, [mine, 'files:', '  autosave: true'])
+            t.step('break it on purpose: `foo: [` on a new line, ⌘S')
+            await code.click()
+            await host.keyboard.press('Control+End')
+            await host.keyboard.press('End')
+            await host.keyboard.press('Enter')
+            for (let k = 0; k < 4 && (await lastLine(host)).length; k++) await host.keyboard.press('Backspace')
+            await typeKeys(host, 'foo: [')
+            // the editor closes the bracket (`foo: []` parses); a person deletes the `]`
+            if ((await lastLine(host)).endsWith('[]')) await host.keyboard.press('Delete')
+            await host.keyboard.press('Control+KeyS')
+            await idle(host)
+            await host.mouse.move(10, 500)
+            await t.shot(host, 'broken-saved')
+            const d = await t.within(host, async () => { const dot = await dotOf(host); return dot && !/^Saved/.test(dot.title) && dot }, 5000, 'the dot to say the file is broken once saved')
+            t.log('the dot:', JSON.stringify(d ?? (await dotOf(host))))
+            t.step('the dot\'s menu: Repair the settings file')
+            await host.locator(DOT).first().click()
+            await host.locator('.ezco-mde-save-menu').waitFor({ timeout: 3000 })
+            await t.shot(host, 'menu')
+            const repair = host.locator('.ezco-mde-save-menu [role^=menuitem]', { hasText: /repair/i })
+            t.eq(await repair.count(), 1, 'a Repair entry')
+            if (await repair.count()) await repair.first().click()
+            await t.within(host, async () => !/foo: \[$/m.test(await codeText(host)), 5000, 'the broken line gone')
+            await idle(host)
+            const text = await codeText(host)
+            t.log('after Repair:', JSON.stringify(text), 'comment kept:', text.includes(mine))
+            await t.shot(host, 'repaired')
+            const a0 = await autosaveOf(host)
+            await viaDot(host)
+            await t.within(host, async () => (await autosaveOf(host)) !== a0, 5000, 'a toggle takes after the repair')
+            await viaDot(host)
+            await t.within(host, async () => (await autosaveOf(host)) === a0, 5000, 'and back')
+            await idle(host)
+            t.eq(errors, [], 'no page error')
         },
     },
 ]

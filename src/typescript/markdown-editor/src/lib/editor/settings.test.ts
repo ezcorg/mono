@@ -6,7 +6,8 @@ import { getJSONSchema } from '@joinezco/codemirror-json-schema'
 import { createEditor, settingsOf, MarkdownEditor } from './index'
 import { setAutosave } from './extensions/save-indicator'
 import { parseDocument } from 'yaml'
-import { createTestContainer, mod, trackEditors, waitFor } from '../../test/utils'
+import { createTestContainer, frames, mod, trackEditors, waitFor } from '../../test/utils'
+import { testingOf } from './testing'
 
 /**
  * The reader's settings: files in the vault over the editor's own
@@ -41,6 +42,74 @@ const input = (c: HTMLElement) => c.querySelector('.cm-toolbar-input') as HTMLIn
 const results = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-search-result')]
 const labels = (c: HTMLElement) => results(c).map((r) => r.querySelector('.cm-search-result-label')?.textContent ?? '')
 const entry = (c: HTMLElement, text: string) => results(c).find((r) => r.textContent?.includes(text))
+
+/**
+ * A disk whose writes the test holds (Firefox's OPFS on a slow disk, where a
+ * write takes up to seconds, is the case it stands for). Writes pass
+ * straight through until `hold(true)`; then each waits on the disk until
+ * `release()` lets it land, so a test puts a write *under* the typing where
+ * it chooses: at a given key, while the view's own write is on the disk,
+ * once it has landed. No clock: the test decides when a write lands.
+ * `held()` counts the writes waiting, `inFlight()` those not yet landed.
+ */
+interface HeldDisk {
+    hold(on: boolean): void
+    held(): number
+    release(): void
+    inFlight(): number
+}
+function heldDisk<T extends { writeFile(path: string, data: string): Promise<void> }>(base: T): T & HeldDisk {
+    const disk = Object.create(base) as T & HeldDisk
+    let holding = false
+    let writing = 0
+    const waiting: (() => void)[] = []
+    disk.writeFile = async (path: string, data: string | Uint8Array) => {
+        writing++
+        try {
+            if (holding) await new Promise<void>((land) => waiting.push(land))
+            return await base.writeFile(path, data as string)
+        } finally {
+            writing--
+        }
+    }
+    disk.hold = (on) => {
+        holding = on
+        if (!on) disk.release()
+    }
+    disk.held = () => waiting.length
+    disk.release = () => {
+        for (const land of waiting.splice(0)) land()
+    }
+    disk.inFlight = () => writing
+    return disk
+}
+
+/** A condition as a promise (for `drain`: let writes land until it holds). */
+const waitForPromise = (cond: () => boolean) => waitFor(cond, 8000, 5)
+
+/** `work` done, the disk's held writes let land as they arrive (each when
+ *  it is on the disk: a condition, not a time) until it is. */
+async function drain<R>(disk: HeldDisk, work: Promise<R>): Promise<R> {
+    let done = false
+    const finished = work.finally(() => (done = true))
+    while (!done) {
+        await waitFor(() => done || disk.held() > 0, 8000, 5)
+        disk.release()
+    }
+    return finished
+}
+
+/** Until nothing is in flight: no write on the disk, the editor idle (no
+ *  save scheduled or under way), twice with a frame between (a write
+ *  landing may schedule the next). */
+async function quietOn(editor: MarkdownEditor, disk: HeldDisk): Promise<void> {
+    for (let round = 0; round < 2; round++) {
+        disk.release()
+        await waitFor(() => disk.inFlight() === 0, 8000, 10)
+        await testingOf(editor)!.whenIdle()
+        await frames(2)
+    }
+}
 
 describe('Settings', () => {
     it('reads the schema’s defaults, a file in the vault over them (the face, the measure, a comment’s click), and the file again as it changes', async () => {
@@ -133,7 +202,9 @@ describe('Settings', () => {
         await waitFor(() => input(container).value === '30', 2000)
         await userEvent.clear(input(container))
         await userEvent.type(input(container), '500{Enter}')
-        await new Promise((r) => setTimeout(r, 200))
+        // (Was a 200 ms sleep.) The entry answered: refused, the list drawn
+        // again with the value as it was.
+        await waitFor(() => labels(container).some((l) => l.includes('Measure: 30')), 2000)
         expect(settings.get('editor.measure')).toBe(30)
         // Narrowed by what is typed after `settings/`.
         await userEvent.clear(input(container))
@@ -192,10 +263,13 @@ describe('Settings', () => {
         await waitFor(() => !!document.querySelector('.cm-tooltip-autocomplete'), 3000)
         const options = [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((li) => li.textContent ?? '')
         expect(options.some((o) => o.startsWith('frontMatter'))).toBe(true)
-        // (CodeMirror takes no Enter in the first moments after the list
-        // opens, `interactionDelay`, so a key meant for the line is not taken.)
-        await new Promise((resolve) => setTimeout(resolve, 150))
-        await userEvent.keyboard('{Enter}')
+        // Taken by a click on its row, as a person picks it with the
+        // pointer: CodeMirror ignores Enter in the first moments after the
+        // list opens (`interactionDelay`, which keeps no state a test can
+        // read), a click on an option it applies at once. (Was a 150 ms
+        // sleep, then Enter.)
+        const row = [...document.querySelectorAll<HTMLElement>('.cm-tooltip-autocomplete li')].find((li) => (li.textContent ?? '').startsWith('frontMatter'))!
+        await userEvent.click(row)
         await waitFor(() => /^frontMatter/m.test(code.state.doc.toString()), 2000)
         // A wrong value is marked by the schema's check.
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
@@ -213,7 +287,7 @@ describe('Settings', () => {
     })
 
     it('holds “Save as you type” off while its own file is typed in, says unsaved, and saves on ⌘S (the maintainer’s report)', async () => {
-        const { container, vault, settings, persistence } = await open({ 'Note.md': NOTE })
+        const { editor, container, vault, settings, persistence } = await open({ 'Note.md': NOTE })
         const path = (await settings.config!.ensure('device'))!
         await persistence.loadFile(path)
         await waitFor(() => !!persistence.codeView, 4000)
@@ -239,7 +313,9 @@ describe('Settings', () => {
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# typed')
         await waitFor(() => shown() && dot().dataset.state === 'dirty', 2000)
         expect(dot().title).toBe('Unsaved changes · autosave off')
-        await new Promise((resolve) => setTimeout(resolve, 900))
+        // (Was a 900 ms sleep, past the view's 500 ms autosave pause.) Idle:
+        // no save scheduled or under way, so none is coming.
+        await testingOf(editor)!.whenIdle()
         expect(await disk()).not.toContain('# typed')
         expect(settings.get('files.autosave')).toBe(false)
         // ⌘S writes the file, with the choice in it; the dot goes.
@@ -293,11 +369,7 @@ describe('Settings', () => {
         // up to seconds), so the view's own save and the choice's write
         // overlap, as they did for the maintainer.
         const base = memoryVfs({ 'Note.md': NOTE })
-        const slow = Object.create(base) as typeof base
-        slow.writeFile = async (path: string, data: string | Uint8Array) => {
-            await new Promise((resolve) => setTimeout(resolve, 150 + Math.random() * 350))
-            return base.writeFile(path, data as string)
-        }
+        const slow = heldDisk(base)
         const container = createTestContainer('settings-race')
         const editor = createEditor({ element: container, fs: { fs: slow, filepath: 'Note.md', autoSave: true }, settings: { instance: 'race' } })
         created.push({ editor, container } as never)
@@ -316,19 +388,30 @@ describe('Settings', () => {
             code.focus()
             const line = `# race ${round} ${Math.random().toString(36).slice(2, 7)}`
             typed.push(line)
+            // The disk slow from here: the view's write waits on it.
+            slow.hold(true)
             await userEvent.keyboard(`{Control>}{End}{/Control}{Enter}${line}`)
-            await new Promise((resolve) => setTimeout(resolve, 300 + round * 50))
+            // "A moment later" (it was 300-650 ms of the clock): in turn at
+            // once (the view's save pause running), while the view's write
+            // is on the disk, and once it has landed.
+            const phase = (['at once', 'writing', 'written'] as const)[round % 3]
+            if (phase === 'writing') await waitFor(() => slow.held() > 0, 4000, 5)
+            if (phase === 'written') {
+                await waitFor(() => slow.held() > 0, 4000, 5)
+                await drain(slow, waitForPromise(() => !persistence.codeDirty && slow.inFlight() === 0))
+            }
             // "Stop saving as you type", as the dot's switch and the Commands do.
-            await settings.set('files.autosave', false)
+            await drain(slow, settings.set('files.autosave', false))
+            slow.hold(false)
             expect(settings.get('files.autosave')).toBe(false)
             const lines = code.state.doc.toString().split('\n')
             expect(typed.filter((l) => !lines.includes(l))).toEqual([])
             expect(code.state.doc.toString()).toMatch(/autosave: false/)
             expect(await disk()).toMatch(/autosave: false/)
         }
-        // A moment later still off (nothing in flight brings it back), and
-        // ⌘S writes every line with the choice.
-        await new Promise((resolve) => setTimeout(resolve, 1500))
+        // Once nothing is in flight still off (nothing in flight brings it
+        // back; was a 1.5 s sleep), and ⌘S writes every line with the choice.
+        await quietOn(editor, slow)
         expect(settings.get('files.autosave')).toBe(false)
         code.focus()
         await userEvent.keyboard('{Control>}s{/Control}')
@@ -337,15 +420,11 @@ describe('Settings', () => {
         await settings.unset('files.autosave', 'device')
     }, 60_000)
 
-    /** An editor on a filesystem whose writes take `ms` (Firefox's OPFS on
-     *  a disk), the device settings file open as code. */
-    async function slowSettingsFile(ms: number) {
+    /** An editor on a filesystem whose writes the test holds (`heldDisk`:
+     *  Firefox's OPFS on a disk), the device settings file open as code. */
+    async function slowSettingsFile() {
         const base = memoryVfs({ 'Note.md': NOTE })
-        const slow = Object.create(base) as typeof base
-        slow.writeFile = async (path: string, data: string | Uint8Array) => {
-            await new Promise((resolve) => setTimeout(resolve, ms))
-            return base.writeFile(path, data as string)
-        }
+        const slow = heldDisk(base)
         const container = createTestContainer(`settings-slow-${Math.random().toString(36).slice(2, 6)}`)
         const editor = createEditor({ element: container, fs: { fs: slow, filepath: 'Note.md', autoSave: true }, settings: { instance: 'slow' } })
         created.push({ editor, container } as never)
@@ -355,11 +434,11 @@ describe('Settings', () => {
         const path = (await settings.config!.ensure('device'))!
         await persistence.loadFile(path)
         await waitFor(() => !!persistence.codeView, 4000)
-        return { editor, settings, persistence, code: persistence.codeView!, path, disk: () => base.readFile(path) as Promise<string> }
+        return { editor, settings, persistence, code: persistence.codeView!, path, disk: () => base.readFile(path) as Promise<string>, slow, quiet: () => quietOn(editor, slow) }
     }
 
     it('never cuts the line being typed when a setting lands under it (F1: on, type at once, off)', async () => {
-        const { editor, settings, code, disk } = await slowSettingsFile(400)
+        const { editor, settings, code, disk, quiet, slow } = await slowSettingsFile()
         await settings.set('files.autosave', false)
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# start')
@@ -368,13 +447,20 @@ describe('Settings', () => {
         await setAutosave(editor, true)
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
+        // "Off" written while the line is typed: its write held on the disk
+        // and let land at the line's seventh key, under the typing.
+        slow.hold(true)
         const off = settings.set('files.autosave', false)
-        for (const ch of '# round 1 d6xp') {
-            await userEvent.keyboard(ch)
-            await new Promise((resolve) => setTimeout(resolve, 40))
+        const line = '# round 1 d6xp'
+        for (let i = 0; i < line.length; i++) {
+            if (i === 7) await waitFor(() => slow.held() > 0, 4000, 5)
+            if (i >= 7) slow.release()
+            await userEvent.keyboard(line[i])
         }
-        await off
-        await new Promise((resolve) => setTimeout(resolve, 1200))
+        await drain(slow, off)
+        slow.hold(false)
+        // (Was a 1.2 s sleep: every write on the slow disk landed.)
+        await quiet()
         const lines = code.state.doc.toString().split('\n')
         expect(lines).toContain('# round 1 d6xp')
         expect(lines).toContain('# start')
@@ -390,7 +476,7 @@ describe('Settings', () => {
     }, 30_000)
 
     it('keeps every typed character whatever settings land under the typing: 50 rounds of random lines and slow writes (G1)', async () => {
-        const { settings, code, disk } = await slowSettingsFile(250)
+        const { settings, code, disk, quiet, slow } = await slowSettingsFile()
         // A seeded generator, so a failure can be run again.
         let seed = 1234567
         const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
@@ -405,22 +491,26 @@ describe('Settings', () => {
             typed.push(line)
             code.focus()
             await userEvent.keyboard('{Control>}{End}{/Control}{Enter}')
-            // A settings write started at a random key of the line.
+            // A settings write started at a random key of the line, and let
+            // land (held on the disk until then) at a later random key.
             const at = Math.floor(random() * line.length)
+            const lands = at + Math.floor(random() * (line.length - at))
             let write: Promise<void> = Promise.resolve()
+            slow.hold(true)
             for (let i = 0; i < line.length; i++) {
                 if (i === at) write = random() < 0.7 ? settings.set('files.autosave', !settings.get('files.autosave')) : settings.set('comments.step', 16 + Math.floor(random() * 40))
+                if (i >= lands) slow.release()
                 await userEvent.keyboard(line[i])
-                await new Promise((resolve) => setTimeout(resolve, random() * 20))
             }
-            await write
+            await drain(slow, write)
+            slow.hold(false)
             const lines = code.state.doc.toString().split('\n').map((l: string) => l.trim())
             const lost = typed.filter((l) => !lines.includes(l))
             if (lost.length) throw new Error(`round ${round}: ${JSON.stringify(lost)} not whole in ${JSON.stringify(code.state.doc.toString().split('\n').slice(-6))}`)
         }
-        // A pause for any change waiting on the typing, then ⌘S: the file
-        // parses, every line in it.
-        await new Promise((resolve) => setTimeout(resolve, 1500))
+        // Any change waiting on the typing done (was a 1.5 s pause), then
+        // ⌘S: the file parses, every line in it.
+        await quiet()
         code.focus()
         await userEvent.keyboard('{Control>}s{/Control}')
         await waitFor(async () => { const d = await disk(); return typed.every((l) => d.split('\n').some((x) => x.trim() === l)) }, 8000)
@@ -431,7 +521,7 @@ describe('Settings', () => {
     }, 180_000)
 
     it('takes a choice in when a new line is typed right after its own line (no newline at the file’s end)', async () => {
-        const { settings, code, disk, path, persistence } = await slowSettingsFile(300)
+        const { settings, code, disk, path, persistence, quiet, slow } = await slowSettingsFile()
         await settings.set('files.autosave', false)
         // The file as a person left it: its last line the key's, no newline.
         code.focus()
@@ -442,13 +532,19 @@ describe('Settings', () => {
         // Enter at its end and a line typed while "on" is written.
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}')
+        // "On" written while the line is typed, landing after its Enter.
+        slow.hold(true)
         const on = settings.set('files.autosave', true)
-        for (const ch of '\n# typed right after it') {
-            await userEvent.keyboard(ch === '\n' ? '{Enter}' : ch)
-            await new Promise((resolve) => setTimeout(resolve, 30))
+        const keys = '\n# typed right after it'
+        for (let i = 0; i < keys.length; i++) {
+            if (i >= 2) slow.release()
+            await userEvent.keyboard(keys[i] === '\n' ? '{Enter}' : keys[i])
         }
-        await on
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        await drain(slow, on)
+        slow.hold(false)
+        // (Was a 600 ms sleep: the choice's write and the view's taking it
+        // in done.)
+        await quiet()
         const view = code.state.doc.toString()
         expect(view).toMatch(/autosave: true/)
         expect(view.split('\n').map((l: string) => l.trim())).toContain('# typed right after it')
@@ -464,15 +560,19 @@ describe('Settings', () => {
     }, 30_000)
 
     it('flips at once and keeps the last of two presses within 100 ms (F2), and says when a choice cannot be written', async () => {
-        const { editor, settings, persistence, code, disk } = await slowSettingsFile(500)
+        const { editor, settings, persistence, code, disk, slow } = await slowSettingsFile()
         expect(settings.get('files.autosave')).toBe(true)
         // Two presses of the switch, each reading the state the last left.
+        slow.hold(true)
         const first = setAutosave(editor, !persistence.autoSave())
         expect(settings.get('files.autosave')).toBe(false)
-        await new Promise((resolve) => setTimeout(resolve, 60))
+        // The second press while the first's write is on the disk (was 60
+        // ms of the clock: "within 100 ms").
+        await waitFor(() => slow.held() > 0, 2000, 5)
         const second = setAutosave(editor, !persistence.autoSave())
         expect(settings.get('files.autosave')).toBe(true)
-        await Promise.all([first, second])
+        await drain(slow, Promise.all([first, second]))
+        slow.hold(false)
         expect(settings.get('files.autosave')).toBe(true)
         expect(await disk()).toMatch(/autosave: true/)
         // A file that does not parse takes no choice: nothing written, the
@@ -570,7 +670,7 @@ describe('Settings', () => {
     }, 20_000)
 
     it('writes the settings file’s unsaved edits when another file is opened, autosave off', async () => {
-        const { vault, settings, persistence } = await open({ 'Note.md': NOTE })
+        const { editor, vault, settings, persistence } = await open({ 'Note.md': NOTE })
         await settings.set('files.autosave', false, 'device')
         const path = (await settings.config!.ensure('device'))!
         await persistence.loadFile(path)
@@ -579,7 +679,9 @@ describe('Settings', () => {
         await waitFor(() => /autosave: false/.test(code.state.doc.toString()), 4000)
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# left unsaved')
-        await new Promise((resolve) => setTimeout(resolve, 900))
+        // (Was a 900 ms sleep, past the autosave pause.) Idle: no save
+        // scheduled or under way, so none is coming.
+        await testingOf(editor)!.whenIdle()
         expect(await vault.fs.readFile(path)).not.toContain('# left unsaved')
         await persistence.loadFile('Note.md')
         await waitFor(async () => (await vault.fs.readFile(path)).includes('# left unsaved'), 3000)

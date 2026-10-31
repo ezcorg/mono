@@ -11,7 +11,7 @@ import { settingsOf } from '../settings'
 import { popover, type Popover } from '../ui/popover'
 import { initLive, liveSession, liveSessionKey, unknownContent, type LiveSession, type SignedChange, type Verdict, type Verify } from './sync-plugin'
 import { inShare, shareOf, viewOf } from './share'
-import { presence, redrawSuggestions, suggestionsPlugin, type Presence } from './workspace'
+import { presence, type PresenceTiming, redrawSuggestions, suggestionsPlugin, type Presence } from './workspace'
 import { fenceFilesPlugin } from './fence-files'
 
 // ==============================================================================
@@ -71,6 +71,29 @@ export interface LiveHostOptions {
     presence?: boolean
     /** How often peers are looked for and told this replica is here (ms, 10 s). */
     heartbeat?: number
+    /** A peer heard from within this long counts as here (ms, 30 s): the
+     *  liveness window. Keep it a few heartbeats long. */
+    liveFor?: number
+    /** Presence's windows (`PresenceTiming`): the caret's throttle, how
+     *  often it is said again, when an unheard peer's caret goes. */
+    presenceTiming?: PresenceTiming
+}
+
+/**
+ * The timing windows of live mode, as a host may set them: the editor's
+ * defaults are the ones a person needs (a change about a word, peers
+ * looked for every ten seconds, gone after thirty); a test sets them small
+ * so a scenario proves a window's behaviour in a second (the demo's
+ * `?timing=fast`, `src/demo/sharing.ts`) instead of waiting it out.
+ */
+// The flush pause and `maxWait` are not shortened: they are shorter than
+// any wait a scenario makes already, and a `maxWait` shorter than typing a
+// URL split the URL (SESSION.md, the autolink fixed mid-URL), which a
+// person typing at speed never meets.
+export const FAST_LIVE_TIMING: Pick<LiveHostOptions, 'heartbeat' | 'liveFor' | 'presenceTiming'> = {
+    heartbeat: 500,
+    liveFor: 2000,
+    presenceTiming: { throttle: 50, heartbeat: 500, forget: 2000, sweep: 250 },
 }
 
 export interface LiveStorage {
@@ -435,7 +458,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         const storage = this.storage as LiveStorage & { presence?: Presence }
         const host = this.options.host ?? {}
         storage.presenceAllowed = () => host.presence !== false
-        const carets = presence(editor, storage, hueOf)
+        const carets = presence(editor, storage, hueOf, host.presenceTiming)
         storage.presence = carets
         storage.carets = () => carets.carets().map(({ key, name }) => ({ key, name }))
         let card: Popover | null = null
@@ -553,9 +576,17 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // connected, not yet heard): a port whose other end left
             // without a close (Chromium's `MessagePort`) stops counting.
             const live = new Set(session.livePeers())
-            return connections
-                .filter((connection) => live.has(connection) || session.heardAt(connection) === null || awayKeys.has(connection.remote))
-                .map((connection) => ({ key: connection.remote, seen: session.heardAt(connection), away: awayKeys.has(connection.remote) }))
+            // One entry per person: a peer can hold two connections a
+            // while (both sides opened one; one is kept), and was counted
+            // twice ("2 peers", fast-suite's timing scenario).
+            const byKey = new Map<string, { key: string; seen: number | null; away: boolean }>()
+            for (const connection of connections) {
+                if (!(live.has(connection) || session.heardAt(connection) === null || awayKeys.has(connection.remote))) continue
+                const seen = session.heardAt(connection)
+                const known = byKey.get(connection.remote)
+                if (!known || (seen ?? 0) > (known.seen ?? 0)) byKey.set(connection.remote, { key: connection.remote, seen, away: awayKeys.has(connection.remote) })
+            }
+            return [...byKey.values()]
         }
 
         const share = () => shareOf(editor)?.state?.share ?? null
@@ -928,6 +959,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 maxWait: host.maxWait,
                 maxOps: host.maxOps,
                 heartbeat: host.heartbeat,
+                liveFor: host.liveFor,
                 // Started from the sidecar when there is one; joined from a peer
                 // when someone else's share has the note live; made from the
                 // note by the sharer (or without a share).

@@ -14,17 +14,17 @@ import { initLive } from './sync-plugin'
  * that may write nothing is offered no command that names one.
  */
 
-const { NOTE, person, until, text } = harnessFor()
+const { NOTE, person, until, quiet, beats, text } = harnessFor()
 
 const field = (p: Person) => p.container.querySelector('.cm-toolbar-input') as HTMLInputElement
 const labels = (p: Person) => [...p.container.querySelectorAll('.cm-search-result-label')].map((row) => row.firstChild?.textContent?.trim() ?? '')
 const caretsIn = (p: Person) => [...p.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-presence')].map((el) => el.dataset.author)
 
-async function joined(rights: 'comment' | 'edit') {
+async function joined(rights: 'comment' | 'edit', extra: Parameters<typeof person>[3] = {}) {
     await initLive()
-    const alice = await person('alice', { 'notes/plan.md': NOTE })
+    const alice = await person('alice', { 'notes/plan.md': NOTE }, 'notes/plan.md', extra)
     const link = await shareOf(alice.editor)!.make({ scope: 'note', rights })
-    const bob = await person('bob')
+    const bob = await person('bob', {}, 'notes/plan.md', extra)
     await shareOf(bob.editor)!.open(link)
     await waitFor(() => text(bob).includes('First paragraph.'), 5000)
     await liveOf(alice.editor)!.start()
@@ -59,7 +59,9 @@ describe('A joiner’s files from the title bar', () => {
         await userEvent.click(bob.editor.view.dom)
         await userEvent.keyboard('Bob’s own words.')
         await until([alice], () => !caretsIn(alice).includes(bobKey))
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        // (Was a 600 ms sleep: whatever Bob's typing would have sent has
+        // arrived.)
+        await quiet([alice, bob])
         expect(text(alice)).not.toContain('Bob’s own words')
         expect(await shareOf(bob.editor)!.state!.share.log.head('peer-own.md')).not.toBeNull()
         // Back by name: the shared note is found in the share's files.
@@ -120,7 +122,11 @@ describe('A second joiner', () => {
 
 describe('A host away from the note', () => {
     it('stays away on the peer’s side for as long as it is away, heartbeats and syncs flowing', async () => {
-        const { alice, bob } = await joined('edit')
+        // The liveness window a knob (500 ms, a heartbeat every 100 ms):
+        // the test outlasts it by counting heartbeats, not 32 s of clock.
+        const LIVE_FOR = 500
+        const HEARTBEAT = 100
+        const { alice, bob } = await joined('edit', { live: { pause: 50, heartbeat: HEARTBEAT, liveFor: LIVE_FOR } })
         const aliceKey = shareOf(alice.editor)!.state!.share.device.id
         await persistenceOf(alice.editor)!.loadFile('notes/plan.md') // (on it)
         await userEvent.click(alice.editor.view.dom.querySelector('p')!)
@@ -130,18 +136,19 @@ describe('A host away from the note', () => {
         await persistenceOf(alice.editor)!.loadFile('notes/other.md')
         const awayNow = () => liveOf(bob.editor)!.people().find((p) => p.key === aliceKey)?.away === true && !caretsIn(bob).includes(aliceKey)
         await waitFor(awayNow, 3000)
-        // 32 s (beyond the 30 s liveness window), sampled every 2 s: the
-        // harness's heartbeat (400 ms) and the share's syncs go on meanwhile.
+        // Twice the liveness window, sampled at every heartbeat of Bob's
+        // (the heartbeats and the share's syncs go on meanwhile). It was
+        // 32 s of the 30 s window, sampled every 2 s.
         const samples: boolean[] = []
-        for (let i = 0; i < 16; i++) {
-            await new Promise((resolve) => setTimeout(resolve, 2000))
+        for (let i = 0; i < (2 * LIVE_FOR) / HEARTBEAT + 2; i++) {
+            await beats(bob, 1)
             samples.push(awayNow())
         }
         expect(samples.every(Boolean), JSON.stringify(samples)).toBe(true)
         // Back: here at once.
         await persistenceOf(alice.editor)!.loadFile('notes/plan.md')
         await waitFor(() => liveOf(bob.editor)!.people().find((p) => p.key === aliceKey)?.away === false, 6000)
-    }, 60_000)
+    }, 30_000)
 })
 
 describe('A fence’s field, for a joiner', () => {
@@ -184,7 +191,8 @@ describe('A fence’s field, for a joiner', () => {
         })
         await userEvent.keyboard('{Enter}')
         await waitFor(() => /```proposed\.ts/.test(text(bob)), 4000)
-        await new Promise((resolve) => setTimeout(resolve, 800))
+        // (Was an 800 ms sleep: any write the naming made has landed.)
+        await quiet([alice, bob])
         const store = [...bob.stores.values()][0]
         expect(await store.exists('proposed.ts').catch(() => false)).toBe(false)
         expect(await bob.vault.fs.exists('proposed.ts').catch(() => false)).toBe(false)

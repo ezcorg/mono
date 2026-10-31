@@ -7,11 +7,17 @@
 // `window.editor` is read to *assert* (the text, the Markdown, a state
 // the eye reads off the screen), never to act.
 
+import fs from 'node:fs'
 import path from 'node:path'
 
 // ------------------------------------------------------------------------------
 // Waiting and reading
 // ------------------------------------------------------------------------------
+
+/** One poll's interval in `waitFor`: the condition is asked again after
+ *  it, so no wait is longer than the condition takes. */
+const POLL_MS = 25
+const tick = () => new Promise((resolve) => setTimeout(resolve, POLL_MS))
 
 /** Poll `fn` (Node side; it may read the page) until it returns something
  *  truthy; that value, or a timeout error naming `what`. */
@@ -26,8 +32,102 @@ export async function waitFor(page, fn, ms = 10_000, what = 'a condition') {
             last = error
         }
         if (Date.now() - t0 > ms) throw new Error(`waited ${ms} ms for ${what}${last instanceof Error ? ` (${last.message})` : ''}`)
-        await page.waitForTimeout(100)
+        await tick()
     }
+}
+
+// ------------------------------------------------------------------------------
+// The editor's test surface (src/lib/editor/testing.ts)
+// ------------------------------------------------------------------------------
+
+/** What the page's editor says of itself (`editor.storage.testing.state()`):
+ *  the file and its saves, the live session, the share, what is busy. */
+export const stateOf = (page) => page.evaluate(() => window.editor?.storage.testing?.state() ?? null)
+
+/** Until the page's editor is idle: nothing loading, saving, waiting to be
+ *  sent or applied (`whenIdle`). Throws after `ms`, naming what was busy. */
+export async function idle(page, ms = 10_000) {
+    await page.waitForFunction(() => !!window.editor?.storage.testing, null, { timeout: ms })
+    await page.evaluate((timeout) => window.editor.storage.testing.whenIdle({ timeout }), ms)
+}
+
+/**
+ * Until every page is idle and the live ones hold the same changes (each
+ * session's count of changes applied and held as suggestions): whatever
+ * one side typed has reached the others and is drawn there. The condition
+ * to wait for before asserting that something did *not* arrive.
+ */
+export async function settled(pages, ms = 10_000) {
+    let last = null
+    await waitFor(
+        pages[0],
+        async () => {
+            const states = await Promise.all(pages.filter((p) => !p.isClosed()).map(stateOf))
+            last = states
+            if (states.some((s) => !s || s.busy.length)) return false
+            const live = states.filter((s) => s.live?.on)
+            return live.every((s) => s.live.changes === live[0].live.changes)
+        },
+        ms,
+        'the pages to settle',
+    ).catch((error) => {
+        const busy = (last ?? []).map((s) => (s ? `${s.file.path ?? '-'}: busy [${s.busy.join(', ')}] changes ${s.live?.changes ?? '-'}` : 'no editor')).join('; ')
+        throw new Error(`${error.message}: ${busy}`)
+    })
+}
+
+/** Until the page's suggestion menu (the `/` menu, the wikilink menu)
+ *  shows, with its selected row's title holding `label` when given. */
+export const menuShown = (page, label = null, ms = 5000) =>
+    waitFor(
+        page,
+        () =>
+            page.evaluate(
+                // With a label: the *selected* row is it, so Enter takes it
+                // (a menu still showing what it showed for fewer keys has
+                // another row selected).
+                (want) => [...document.querySelectorAll('.ezco-mde-slash-menu:not(.ezco-mde-callout-menu)')].some((menu) => menu.getBoundingClientRect().height > 0 && (!want || (menu.querySelector('[aria-selected="true"] .ezco-mde-slash-item-title')?.textContent ?? '').toLowerCase().includes(want.toLowerCase()))),
+                label,
+            ),
+        ms,
+        `the menu${label ? ` with "${label}"` : ''}`,
+    )
+
+/** Until the page's suggestion menus are all gone. */
+export const menuGone = (page, ms = 5000) =>
+    waitFor(page, () => page.evaluate(() => ![...document.querySelectorAll('.ezco-mde-slash-menu:not(.ezco-mde-callout-menu)')].some((menu) => menu.getBoundingClientRect().height > 0)), ms, 'the menu to close')
+
+/** Until the title bar's list answers what the field says: no search
+ *  under way, and the list last drawn for the field's text (the test
+ *  surface's `toolbar`, from codeblock's `data-searching`/`data-answered`).
+ *  The wait before reading rows that may rightly be none. */
+export const answered = (page, ms = 10_000) =>
+    waitFor(page, async () => {
+        const bar = (await stateOf(page))?.toolbar
+        return !!bar && !bar.searching && bar.answered === bar.query
+    }, ms, 'the title bar’s list to answer the field')
+
+/** Until the focused toolbar field's list (a code block's, or the title
+ *  bar's) answers what the field says (codeblock's data-searching and
+ *  data-answered on its panel). */
+export const focusedFieldAnswered = (page, ms = 5000) =>
+    waitFor(page, () => page.evaluate(() => {
+        const input = document.activeElement
+        const panel = input?.closest?.('.cm-toolbar-panel')
+        return !!panel && panel.dataset.searching !== 'true' && panel.dataset.answered === input.value
+    }), ms, 'the field’s list to answer what it says')
+
+/** Until the title bar's dropdown shows a row whose label has `text`. */
+export const rowShown = (page, text, ms = 5000) =>
+    waitFor(page, () => page.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.textContent?.includes(n) && row.getBoundingClientRect().height > 0), text), ms, `the row "${text}"`)
+
+/** Until the open file is `name` (by its path's end), loaded and idle. */
+export async function fileOpen(page, name, ms = 10_000) {
+    await waitFor(page, async () => {
+        const s = await stateOf(page)
+        return s && !s.file.loading && (s.file.path ?? '').endsWith(name)
+    }, ms, `${name} open`)
+    await idle(page, ms)
 }
 
 /** The note as text (`editor.getText()`). */
@@ -123,7 +223,7 @@ export async function openPalette(page) {
 /** In the palette: type `name`, wait for its row, Enter. */
 export async function runCommand(page, name) {
     await openPalette(page)
-    await page.keyboard.type(name, { delay: 15 })
+    await typeKeys(page, name)
     await waitFor(page, () => page.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.textContent?.includes(n)), name), 5000, `the palette row "${name}"`)
     await page.keyboard.press('Enter')
 }
@@ -156,6 +256,12 @@ export async function shareNote(page, rights = 'edit') {
         'the share link, selected in the dialog',
     )
     await page.keyboard.press('Control+KeyC')
+    // Live by default once the link is made: the input is held until the
+    // session is ready (about a second), and a key pressed meanwhile,
+    // even on the chrome, is kept for the note (filesystem.ts's
+    // switchGuard). A person's next key comes after; so does the
+    // scenario's.
+    await idle(page)
     return link
 }
 
@@ -206,25 +312,167 @@ export async function openFile(page, name) {
     const field = page.locator('.mac-titlebar .cm-toolbar-input').first()
     await field.click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(name, { delay: 15 })
+    await typeKeys(page, name)
     await waitFor(page, () => page.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.textContent?.includes(n)), name), 5000, `a row for ${name}`)
     await page.keyboard.press('Enter')
 }
 
-/** Click into `locator`'s last line, End, and type `text` as a person
- *  does (a delay per key). */
-export async function typeAt(page, locator, text, { delay = 30 } = {}) {
+/** Until the editor has read the caret the browser placed (a click, a
+ *  caret key): Chromium tells ProseMirror by `selectionchange` a task
+ *  later, and a key pressed before then acts at the old place. Read: the
+ *  DOM selection's focus, as a document position, is the state's head. */
+export const selectionRead = (page, ms = 3000) =>
+    waitFor(
+        page,
+        () =>
+            page.evaluate(() => {
+                const view = window.editor.view
+                const sel = document.getSelection()
+                if (!view.hasFocus() || !sel?.focusNode || !view.dom.contains(sel.focusNode)) return true
+                // The DOM selection ProseMirror last read (its observer's
+                // record) is the browser's now: read. (Comparing positions
+                // failed where the caret stands in text the note hides, the
+                // front matter's in Firefox.)
+                const seen = view.domObserver?.currentSelection
+                if (seen && 'focusNode' in seen) return seen.focusNode === sel.focusNode && seen.focusOffset === sel.focusOffset && seen.anchorNode === sel.anchorNode && seen.anchorOffset === sel.anchorOffset
+                try {
+                    return view.posAtDOM(sel.focusNode, sel.focusOffset) === view.state.selection.head
+                } catch {
+                    return true
+                }
+            }),
+        ms,
+        'the editor to read the caret',
+    )
+
+/** Two animation frames: whatever the last state change draws is drawn. */
+export const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+/** After a key or a click: the editor has read the caret (`selectionRead`)
+ *  and drawn what the input did (two frames). */
+export async function drawn(page) {
+    await selectionRead(page)
+    await frames(page)
+}
+
+/** Until nothing in `selector`'s last match is animating (a menu opening). */
+export const stillOf = (page, selector, ms = 3000) =>
+    waitFor(page, () => page.evaluate((sel) => {
+        const el = [...document.querySelectorAll(sel)].pop()
+        return !!el && el.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+    }, selector), ms, `${selector} to stand still`)
+
+/**
+ * A click at (x, y) in the note as a hand makes it, without a hand's pace:
+ * the button pressed, until the browser has put its selection there (the
+ * press's effect: a press released in the same instant was lost in
+ * Chromium, which then sent no selectionchange), released, and until the
+ * editor has read the caret (`selectionRead`). Where the press puts no
+ * selection (a button, a widget), released once the press is seen.
+ */
+export async function clickAt(page, x, y) {
+    await page.mouse.move(x, y)
+    const before = await page.evaluate(() => {
+        window.__pressed = false
+        const pressed = () => (window.__pressed = true)
+        addEventListener('pointerdown', pressed, { once: true, capture: true })
+        addEventListener('mousedown', pressed, { once: true, capture: true })
+        const s = document.getSelection()
+        return s?.focusNode ? [s.focusOffset, s.focusNode.textContent?.slice(0, 40)] : null
+    })
+    await page.mouse.down()
+    await waitFor(page, () => page.evaluate(() => window.__pressed), 3000, 'the press')
+    await frames(page)
+    void before
+    await page.mouse.up()
+    await selectionRead(page)
+}
+
+/** `clickAt` the middle of `locator`'s box (scrolled into view first). */
+export async function clickOn(page, locator) {
     await locator.scrollIntoViewIfNeeded()
+    const box = await locator.boundingBox()
+    await clickAt(page, box.x + box.width / 2, box.y + box.height / 2)
+}
+
+/**
+ * Type `text` one key at a time, each once the one before is handled and
+ * drawn (`drawn`: the editor has read the caret, two frames have painted):
+ * what each key does (an input rule, a menu opening and filtering, a live
+ * change) is done before the next, as the browser's own loop does it,
+ * without a person's pace (operator message m12). `keyboard.type` with no
+ * wait sent the keys inside one frame, ahead of the editor's reactions to
+ * them (the slash menu, a fence's field, the front matter).
+ */
+export async function typeKeys(page, text) {
+    for (const ch of text) {
+        await page.keyboard.type(ch)
+        await drawn(page)
+    }
+}
+
+/** A slash command where the caret is: `/name` typed, the menu offering
+ *  it, Enter, the menu gone. */
+export async function slash(page, name, { label = name } = {}) {
+    await typeKeys(page, `/${name}`)
+    await menuShown(page, label)
+    await page.keyboard.press('Enter')
+    await menuGone(page)
+}
+
+/** `/embed` where the caret is, `url` typed into its prompt, Enter: until
+ *  the prompt is gone (the embed put into the note). */
+export async function slashEmbed(page, url) {
+    await slash(page, 'embed')
+    await waitFor(page, () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-embed-prompt')), 5000, 'the embed prompt to take the focus')
+    await typeKeys(page, url)
+    await page.keyboard.press('Enter')
+    await waitFor(page, () => page.evaluate(() => !document.querySelector('.ezco-mde-embed-prompt')), 5000, 'the embed prompt to close')
+}
+
+/** A real paste of `text` into the note: the page writes its clipboard
+ *  (granted in Chromium, allowed after a click in Firefox), then Ctrl+V;
+ *  until the note has changed and the editor is idle. */
+export async function pasteIntoNote(page, text) {
+    const before = await page.evaluate(() => window.editor.state.doc.content.size)
+    const ok = await page.evaluate((t) => navigator.clipboard.writeText(t).then(() => true, (e) => String(e)), text)
+    if (ok !== true) throw new Error(`the clipboard refused the text: ${ok}`)
+    await page.keyboard.press('Control+KeyV')
+    await waitFor(page, () => page.evaluate((n) => window.editor.state.doc.content.size !== n, before), 5000, 'the paste to arrive in the note')
+    await idle(page)
+}
+
+/** Click into `locator`'s last line, End, and type `text` (keys one after
+ *  another, no person's pace: m12); until the editor has read and drawn
+ *  what was typed. */
+export async function typeAt(page, locator, text) {
     // At the start of its last line's text, then End: another person's
     // caret label can stand over a line's end (its tag above its line) and
-    // take a click there, which then typed on the wrong line.
-    const { x, y } = await lastLineStartOf(locator)
+    // take a click there, which then typed on the wrong line. The block
+    // may be drawn again between finding it and measuring it (a change
+    // arriving, the note's first redraws): found again then.
+    let at = null
+    for (let tries = 0; !at; tries++) {
+        try {
+            await locator.scrollIntoViewIfNeeded()
+            at = await lastLineStartOf(locator)
+        } catch (error) {
+            if (tries >= 4 || !/not attached|detached/i.test(String(error?.message))) throw error
+            await frames(page)
+        }
+    }
+    const { x, y } = at
     // Held as a hand holds it: a press released in the same instant with
     // End right after it is lost in Chromium (no selectionchange; the focus
     // stream's SESSION.md note), and the caret stays where the load put it.
-    await page.mouse.click(x, y, { delay: 80 })
+    await clickAt(page, x, y)
+    // The click's caret read by the editor before End (Chromium reads it a
+    // task later; an End before that acts on the old caret).
+    await selectionRead(page)
     await page.keyboard.press('End')
-    await page.keyboard.type(text, { delay })
+    await selectionRead(page)
+    await typeKeys(page, text)
+    await drawn(page)
 }
 
 /** Where the last line of `locator`'s text starts on screen (a little in
@@ -259,8 +507,44 @@ async function lastLineStartOf(locator) {
 // `t`
 // ------------------------------------------------------------------------------
 
+/** The demo's query for a side: `base` (`?ws`, `?join&ws`) and the timing
+ *  windows the scenario runs with (`?timing=fast` unless it asks for the
+ *  real ones: `timing: 'real'`, a slow scenario's). */
+export const queryOf = (base, timing) => (timing === 'real' ? base : `${base}${base.includes('?') ? '&' : '?'}timing=${timing}`)
+
+/**
+ * Open the demo at `address` in a new page of `context`, and wait until it
+ * is ready for a person: the editor made, the host's note shown (`withText`),
+ * the fonts loaded, and the editor idle (its settings read, its file loaded,
+ * a kept share reopened). No time is waited out.
+ */
+export async function openPage(context, address, { withText = false, dark = false, timeout = 60_000, onPage = null } = {}) {
+    const page = await context.newPage()
+    onPage?.(page)
+    await page.goto(address, { waitUntil: 'domcontentloaded' })
+    await ready(page, { withText, timeout })
+    // Dark, by the title bar's toggle as a person picks it (Firefox ignores
+    // Playwright's emulated colour scheme here).
+    if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+    return page
+}
+
+/** After a load or a reload: until the editor is there (with text, for a
+ *  host's note), the fonts are in, the layout done and the editor idle. */
+export async function ready(page, { withText = false, timeout = 60_000 } = {}) {
+    await page.waitForFunction(
+        (host) => !!window.editor && !!window.editor.storage.testing && !!document.querySelector('.ezco-mde-body') && (!host || window.editor.getText().length > 0),
+        withText,
+        { timeout },
+    )
+    // The fonts and the first layout: what the 500 ms wait after open stood
+    // for, as conditions (the fonts' promise, two frames for the layout).
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))))
+    await idle(page, timeout)
+}
+
 /** The `t` a scenario runs with (run.mjs makes one per scenario). */
-export function makeT({ browserName, url, dir, engine, dark = false }) {
+export function makeT({ browserName, url, dir, browser, dark = false, acceptance = false, timing = 'fast' }) {
     const contexts = []
     const pages = new Map()
     let n = 0
@@ -268,6 +552,10 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
     const t = {
         browser: browserName,
         url,
+        /** This scenario's output directory (`<out>/<browser>/<name>`). */
+        dir,
+        timing,
+        acceptance,
         failures: [],
         steps: [],
         lines: [],
@@ -275,9 +563,14 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
         consoleErrors: [],
 
         /** The host: the demo on `?ws` (its vault, `sharing.md`). */
-        host: () => open('host', `${url}?ws`, true),
+        host: () => open('host', '?ws', true),
         /** The peer: `?join&ws`, an empty vault to open a link in. */
-        peer: () => open('peer', `${url}?join&ws`, false),
+        peer: () => open('peer', '?join&ws', false),
+        /** Another side named `side` (a third person, a second host): a
+         *  context of its own on `query` (`?join&ws` by default). */
+        side: (side, query = '?join&ws', { withText = !query.includes('join') } = {}) => open(side, query, withText),
+        /** The URL of the demo with `base`'s query and this scenario's timing. */
+        address: (base) => `${url}${queryOf(base, timing)}`,
 
         /** A named step: shots and failures after it carry its name. */
         step(name) {
@@ -290,18 +583,23 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
             t.lines.push(line)
             if (process.env.SCENARIO_VERBOSE) console.log(`    ${line}`)
         },
-        /** A screenshot, numbered in order, named by the side and `name`. */
-        async shot(page, name) {
+        /** A screenshot, numbered in order, named by the side and `name`:
+         *  taken in `--acceptance` runs only (and `force`d by a failure's
+         *  last shots). */
+        async shot(page, name, { force = false } = {}) {
+            if (!acceptance && !force) return null
             n += 1
             const side = pages.get(page) ?? 'page'
             const file = path.join(dir, `${String(n).padStart(2, '0')}-${side}-${name.replace(/[^\w.-]+/g, '-')}.png`)
+            fs.mkdirSync(dir, { recursive: true })
             await page.screenshot({ path: file })
             t.shotFiles.push(file)
             return file
         },
-        /** Both sides, one shot each. */
+        /** Every open side, one shot each (acceptance runs only). */
         async shots(name) {
-            for (const [page] of pages) await t.shot(page, name)
+            if (!acceptance) return
+            for (const [page] of pages) if (!page.isClosed()) await t.shot(page, name)
         },
         /** An assertion that records and goes on, so later steps still
          *  show what they show; the scenario fails at the end. */
@@ -326,13 +624,32 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
                 return null
             }
         },
+        /** Until `pages` (every open side by default) are idle and in step
+         *  (`settled`); a timeout is a recorded failure naming what was
+         *  busy. The wait before asserting that something did not arrive. */
+        async settled(list = [...pages.keys()], ms = 10_000) {
+            try {
+                await settled(list.filter((p) => p && !p.isClosed()), ms)
+                return true
+            } catch (error) {
+                t.expect(false, error.message)
+                return false
+            }
+        },
         /** Another context (a third person, a host of the scenario's own),
          *  made and ended by the runner: a scenario never closes a context
          *  or a browser (the runner shares them). */
         async newContext() {
-            const context = await engine.newPeer()
+            const context = await browser.newContext('other')
             contexts.push(context)
             return context
+        },
+        /** A page of `context` on the demo at `base` (`?ws`, `?join&ws`),
+         *  with this scenario's timing, ready (`openPage`), named `side` in
+         *  shots. */
+        async openIn(context, base, side = 'other', { withText = !base.includes('join') } = {}) {
+            await seedsAfresh(context)
+            return openPage(context, t.address(base), { withText, dark, onPage: (page) => watch(page, side) })
         },
         /** A person leaves: their page closed (their context stays the
          *  runner's, ended with the scenario). */
@@ -340,40 +657,35 @@ export function makeT({ browserName, url, dir, engine, dark = false }) {
             if (page && !page.isClosed()) await page.close().catch(() => {})
         },
         async lastShots() {
-            for (const [page] of pages) if (!page.isClosed()) await t.shot(page, 'last')
+            for (const [page] of pages) if (!page.isClosed()) await t.shot(page, 'last', { force: true })
         },
         async close() {
             for (const context of contexts) await context.close().catch(() => {})
         },
     }
 
-    async function open(side, address, isHost) {
-        for (const [page, name] of pages) if (name === side) return page
-        const context = await (isHost ? engine.newHost() : engine.newPeer())
-        contexts.push(context)
-        // The demo's seed files written afresh on each load (a persistent
-        // Firefox profile keeps what earlier runs typed into `sharing.md`).
+    // The demo's seed files written afresh on each load, a reload's too
+    // (README: a reload of the host's page shows `sharing.md` as seeded).
+    async function seedsAfresh(context) {
         await context.addInitScript(() => localStorage.removeItem('ezco-demo-seeds'))
-        const page = await context.newPage()
+    }
+
+    function watch(page, side) {
         pages.set(page, side)
         page.on('pageerror', (e) => t.consoleErrors.push(`${side} page error: ${e.message}`))
         page.on('console', (m) => {
             if (m.type() === 'error') t.consoleErrors.push(`${side} console.error: ${m.text().slice(0, 400)}`)
         })
+    }
+
+    async function open(side, base, withText) {
+        for (const [page, name] of pages) if (name === side) return page
+        const context = await browser.newContext(side)
+        contexts.push(context)
+        await seedsAfresh(context)
         const t0 = Date.now()
-        await page.goto(address, { waitUntil: 'domcontentloaded' })
-        // The host's note has text; the peer's empty vault has none.
-        await page.waitForFunction(
-            (host) => !!window.editor && !!document.querySelector('.ezco-mde-body') && (!host || window.editor.getText().length > 0),
-            isHost,
-            { timeout: 400_000 },
-        )
-        // Dark, by the title bar's toggle as a person picks it (Firefox
-        // ignores Playwright's emulated colour scheme here).
-        if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
-        // Fonts and the first layout.
-        await page.waitForTimeout(500)
-        t.log(`${side} open in ${Date.now() - t0} ms (${address})`)
+        const page = await openPage(context, t.address(base), { withText, dark, onPage: (p) => watch(p, side) })
+        t.log(`${side} open in ${Date.now() - t0} ms (${t.address(base)})`)
         return page
     }
 

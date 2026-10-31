@@ -698,9 +698,17 @@ export class ToolbarCore {
 
     /** Run `search` as the current search, known to Enter while it runs. */
     private async asCurrentSearch(search: () => Promise<void>): Promise<void> {
+        // A search under way is said on the panel (`data-searching`), for a
+        // test to wait on rather than sleep: with `data-answered` (the
+        // field's text the list was last drawn for, `setResults`) it says
+        // the list answers what is typed.
+        this.dom.dataset.searching = "true";
         const running = search();
         const tracked: Promise<void> = running.catch(() => {}).finally(() => {
-            if (this.searching === tracked) this.searching = null;
+            if (this.searching === tracked) {
+                this.searching = null;
+                delete this.dom.dataset.searching;
+            }
         });
         this.searching = tracked;
         return running;
@@ -710,6 +718,7 @@ export class ToolbarCore {
     private dropSearch() {
         this.searchToken++;
         this.searching = null;
+        delete this.dom.dataset.searching;
     }
     private selectedIndex = 0;
     private namingMode: NamingMode = { active: false, type: 'create-file', originalQuery: '' };
@@ -999,6 +1008,7 @@ export class ToolbarCore {
     // Search results
     // -----------------------------------------------------------------------
     private setResults(results: SearchResult[]) {
+        this.dom.dataset.answered = this.input.value;
         this.results = results;
         this.updateDropdown();
         if (results.length === 0) {

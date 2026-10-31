@@ -213,10 +213,18 @@ export class LinkPopover {
     /** Preview the input's URL after it has rested `delay` ms. */
     private previewSoon(delay = PREVIEW_DEBOUNCE_MS): void {
         clearTimeout(this.previewTimer)
-        if (!this.preview) return this.setPreview(null)
         const href = this.inputEl.value.trim()
+        if (!this.preview) {
+            this.dom.dataset.previewFor = href
+            return this.setPreview(null)
+        }
         // Already showing (or fetching) this one: nothing to do.
         if (href === this.previewed) return
+        // The preview's state on the popover's element (outside the note:
+        // no view observes it), for a test to wait on rather than sleep out
+        // the rest: pending while the rest runs or the card loads, then
+        // `data-preview-for` the URL shown.
+        this.dom.dataset.previewPending = 'true'
         this.previewTimer = setTimeout(() => void this.previewNow(href), delay)
     }
 
@@ -230,6 +238,8 @@ export class LinkPopover {
         // typing); it goes when the answer is "none".
         const card = await this.preview(href, abort.signal).catch(() => null)
         if (abort.signal.aborted) return
+        this.dom.dataset.previewFor = href
+        delete this.dom.dataset.previewPending
         if (card && 'ask' in card) return this.setOffer(card, abort.signal)
         if (card && 'action' in card) return this.setAction(card)
         this.setPreview(card)

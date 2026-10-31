@@ -10,68 +10,102 @@ an item works for a person.
 
 Start the dev server (it carries the `?ws` relay), then:
 
-    pnpm scenarios [--browser chromium|firefox|both] [--grep <name|tag>]
-                   [--url http://127.0.0.1:5173/] [--keep] [--headed] [--dark]
-                   [--ff-profile <dir>] [--ff-disk]
+    pnpm scenarios [--browser chromium|firefox|both] [--grep <name|tag|file>]
+                   [--workers N] [--slow] [--acceptance] [--url http://127.0.0.1:5173/]
+                   [--out <dir>] [--keep] [--headed] [--dark] [--ff-disk]
 
 On this machine the browsers are the wrappers:
 
     CHROMIUM_BIN=/work/bin/pw-chromium FIREFOX_BIN=/work/bin/pw-firefox \
-      dev pnpm scenarios --browser both --url http://127.0.0.1:5174/
+      dev pnpm scenarios --url http://127.0.0.1:5184/
 
-- `--url` defaults to the demo's port, `http://127.0.0.1:5173/`; a
-  worktree's dev server on another port needs it given. The runner
-  prints the URL it uses.
-- One browser at a time, scenarios in sequence, each in fresh contexts.
-- Output: a table on stdout, `tmp/scenarios/report.json` (per scenario:
-  steps, failed assertions, log, screenshots, the pages' console errors)
-  and the screenshots, numbered in order, under
-  `tmp/scenarios/<browser>[-dark]/<scenario>/NN-<side>-<name>.png`: a
-  picture story per scenario. Exit code 1 on any failure.
+- Both engines by default, at once; within each, `--workers` workers (a
+  sixth of the cores by default: 2 here, what this VM sustains), each a browser of its own taking
+  scenarios off the engine's queue, the longest first (by the last
+  report's times). `--workers 1` runs one at a time, for debugging.
+- Scenarios are isolated by construction: fresh contexts, a device key per
+  page (sessionStorage), and the relay (`ws-relay.ts`) joins only sockets
+  that name each other's device key (from a share link), so two
+  scenarios' shares never meet (a collision would need two random 32-byte
+  keys to be equal).
+- `slow: true` (or the tag `slow`): the one real-time proof of a timing
+  window (`timing.scenario.mjs`); run only with `--slow` or when `--grep`
+  names it exactly. `solo: true`: a scenario that needs the machine to
+  itself, run after every pool has drained, alone. (None needs it today.)
+- `open: '<why>'`: a scenario failing on an editor bug recorded for the
+  stream that fixes it: it runs and is listed apart ("open"); its failure
+  does not fail the run, and its passing is said, so the marker can go.
+- No screenshots by default: `t.shot`/`t.shots` take pictures only with
+  `--acceptance`; a failed scenario always leaves a last shot of each side.
+- Output: a line per scenario as it ends (`(over 20 s)` marks one over the
+  budget that is not `slow`), then a table, the ten slowest, the wall and
+  CPU time (the runner's and its browsers'); `<out>/report.json` (per
+  scenario: worker, steps, failed assertions, log, screenshots, console
+  errors) and the screenshots under `<out>/<browser>[-dark]/<scenario>/`.
+  `--out` defaults to `tmp/scenarios`; two runs at once need two. Exit
+  code 1 on any failure.
 - `--dark` clicks the title bar's ☾ (Firefox ignores Playwright's
   emulated colour scheme on the demo). `--keep` keeps earlier pictures.
   `SCENARIO_VERBOSE=1` prints each scenario's log as it runs.
-- Firefox: the host runs in a persistent profile
-  (`ff-profile-scn-host-<port>`, so worktrees on other ports never share
-  a profile lock), warmed before the first scenario. The peer is a fresh
-  context (`?join` restores nothing).
-- A persistent host profile keeps what the server served it, headers
-  included: after a change to the dev server's response headers (COOP,
-  COEP) delete `/dev/shm/ff-profile-scn-host-<port>` or Firefox will go
-  on treating the page as it was (a player card saying "this page
-  blocks embedded players" after the COEP header was dropped).
-- Firefox's profiles are on tmpfs (`/dev/shm`) where there is one.
-  Firefox's OPFS syncs the disk several times per file; on this
-  machine's disk (about 22 ms an fsync) the demo's first open took
-  90-180 s and a scenario 15-30 s, on tmpfs 1.5 s and 6-7 s.
-  `--ff-disk` puts them back on disk (`/work`, the system temp dir).
-- Timeouts per scenario: 240 s in Chromium, 600 s in Firefox
-  (`timeout` on a scenario overrides).
-- A whole run takes about 25 minutes per browser. Run it in the
-  background (the Bash tool's `run_in_background`), not under a
-  `timeout` shorter than that: a `timeout` that expires signals the
-  browsers and the runner together. The runner then stops, says
-  `SIGTERM: the run stops here`, writes the report with the scenario of
-  the moment `stopped` and the rest `not run`, and exits 143. (Before,
-  Playwright's own signal handler closed the browsers and the run went
-  on: the scenario of the moment failed with "Target page, context or
-  browser has been closed" and every later one in 0 s, which read as a
-  browser dying part-way.)
-- A browser that goes away during a run for another reason (a crash, a
-  kill from outside) costs only the scenario it went away in: the runner
-  relaunches it before the next one, and the scenario's error says so.
-- `tmp/scenarios/events.log`: every page, context and browser `crash`,
-  `close` and `disconnected`, a signal, a relaunch, each scenario's
-  start and end, with the scenario and step they happened in; and every
-  ten seconds the free memory, `/dev/shm`'s use and each browser's
-  process tree (RSS, threads, processes). Look there first when a run
-  dies.
+- Firefox: every context is fresh, as in Chromium (no persistent profile
+  any more). Its launched profile is in the system's temp directory, which
+  the runner points at tmpfs (`/dev/shm`): Firefox's OPFS syncs the disk
+  several times per file, and on this machine's disk the demo's first
+  open took 90-180 s; on tmpfs a fresh context opens the host page in
+  about 2 s. `--ff-disk` leaves the temp directory alone.
+- Timing: the pages run `?timing=fast` (small flush pause, heartbeat,
+  liveness and presence windows: `FAST_LIVE_TIMING`) unless a scenario
+  says `timing: 'real'`.
+- Timeouts per scenario: 90 s in Chromium, 120 s in Firefox, 300 s for a
+  slow one (`timeout` on a scenario overrides). The budget is 20 s.
+- A signal (a `timeout` expiring) stops the run: the scenarios of the
+  moment end `stopped`, the rest `not run`, the report is written, exit
+  143. A browser that goes away mid-run costs its worker only the scenario
+  it went away in: the worker relaunches it.
+- `<out>/events.log`: every page, context and browser `crash`, `close`
+  and `disconnected`, a signal, a relaunch, each scenario's start and end,
+  with the worker, scenario and step; every ten seconds the free memory,
+  `/dev/shm`'s use and each browser's process tree. Look there first when
+  a run dies.
+
+## Waiting: never by the clock
+
+No `waitForTimeout`, no sleep (operator message m8). A scenario waits for
+the state that says what it needs, read from the editor's test surface
+(`editor.storage.testing`, `src/lib/editor/testing.ts`):
+
+- `idle(page)`: the editor has nothing under way (no load, no code block
+  reading its file, no save scheduled or written, no typing waiting to be a
+  live change, nothing being signed or applied, no caret waiting to be
+  sent, no join, no preview fetch, no fence file waiting).
+- `settled(pages)` / `t.settled(pages)`: every page idle and the live ones
+  holding the same changes: what one side did has reached the others. The
+  wait before asserting that something did *not* arrive.
+- `stateOf(page)`: the whole state (`file`, `blocks`, `save`, `status`,
+  `live`: people here or away, carets, pending, heads, `beats`, suggestions;
+  `share`, `previews`, `busy`).
+- `ready(page)` after a load or reload; `fileOpen(page, name)`;
+  `selectionRead(page)` after a click or a caret key (Chromium reads the
+  caret a task later); `drawn(page)` (that, and two frames); `frames(page)`;
+  `menuShown`/`menuGone`, `rowShown`, `stillOf(page, selector)` (no
+  animation running), `slash(page, name)`, `slashEmbed(page, url)`,
+  `pasteIntoNote(page, text)`.
+- A timing window is waited out by counting heartbeats (`live.beats`), and
+  only in `timing.scenario.mjs`.
+- `answered(page)`: the title bar's list answers the field's text (no
+  search under way, the list drawn for it): before reading rows that may
+  rightly be none.
+- No person's pace either (operator message m12: "Every wait is on exposed
+  state, never a sleep and never a person's pace"): keys are typed without
+  a delay, and a click is `clickAt`/`clickOn` (pressed, until the press is
+  seen, released, until the editor has read the caret), not a press held
+  80 ms.
 
 ## The two sides
 
 - `t.host()`: the demo on `?ws`, its vault (`sharing.md` open), a
-  context of its own. Seeds are written afresh on each load, so a
-  persistent profile starts every scenario from the seeded note.
+  context of its own. Seeds are written afresh on each load (a reload's
+  too).
 - `t.peer()`: `?join&ws`, an empty vault in memory, another context.
 - A reload of the host's page writes the seeds again (`sharing.md` as
   seeded); the share the host made is reopened from its store (the
@@ -105,7 +139,13 @@ export const scenarios = [{
 
 - `t.host()`, `t.peer()`: the pages (made on first call).
 - `t.step(name)`: names what follows (in the log, the report, failures).
-- `t.shot(page, name)`, `t.shots(name)` (every open side).
+- `t.shot(page, name)`, `t.shots(name)` (every open side): with
+  `--acceptance` only.
+- `t.side(name, query)`: another person's page (`?join&ws` by default) in a
+  context of its own; `t.newContext()` and `t.openIn(context, query, side)`
+  for a page in a context the scenario holds (a second host).
+- `t.address(query)`: the demo's URL with the scenario's timing.
+- `t.settled(pages, ms)`: `settled`, a timeout recorded as a failure.
 - `t.expect(cond, message)`, `t.eq(actual, expected, message)`: record a
   failure and go on, so later steps still show what they show.
 - `t.within(page, fn, ms, message)`: wait for `fn(page)`; a timeout is a
@@ -160,5 +200,8 @@ it is not):
   it yet: a scenario that fails honestly is the item's open record.
 - Both browsers. A scenario limited by `browsers` says why in a comment,
   and the reason must be the harness, not the editor.
-- Fresh text: type something no earlier run typed (`sentence(who)`), so
-  a persistent profile's leftovers cannot pass an assertion.
+- Fresh text: type something no other scenario types (`sentence(who)`).
+- Never wait by the clock: see "Waiting". Where no state says what a step
+  needs, expose it on the test surface (testing.ts) rather than sleep.
+- One acceptance matrix per stream (`accept-<stream>.scenario.mjs`); the
+  earlier passes' files are in git history.

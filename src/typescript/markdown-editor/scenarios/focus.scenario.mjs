@@ -12,7 +12,7 @@
 // One side: nothing here is live. The page is the plain demo (no `?ws`),
 // which opens `test.md` as the maintainer's did.
 
-import { textOf, waitFor } from './lib.mjs'
+import { typeKeys, clickAt, idle, textOf, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Reading where the focus and the scroll are
@@ -51,7 +51,7 @@ async function clickEndOf(page, locator) {
     // Held as a hand holds it: a press released in the same instant (0 ms)
     // right after the note loads left Chromium's selection where it was
     // (no selectionchange; the base did the same; SESSION.md).
-    await page.mouse.click(x, y, { delay: 80 })
+    await clickAt(page, x, y)
 }
 
 /** Open the plain demo (`test.md`) and wait for its text. */
@@ -61,24 +61,23 @@ async function openTestNote(page, url, reload = false) {
     await waitFor(page, () => page.evaluate(() => !!window.editor && window.editor.getText().includes('Virtual filesystem')), 300_000, 'test.md to open')
 }
 
-/** The code blocks have read their files: the `src/App.tsx` block shows
- *  the file's lines (its fence in test.md is empty). */
-/** The note has stopped changing for `quiet` ms (the runner's seeds,
- *  written again on each load, reload test.md several times in its first
- *  second), its code blocks' files read. */
-async function settled(page, quiet = 800) {
-    let last = null
-    let since = Date.now()
-    await waitFor(page, async () => {
-        const now = await page.evaluate(() => window.editor.state.doc.content.size)
-        if (now !== last) {
-            last = now
-            since = Date.now()
-        }
-        return Date.now() - since >= quiet && (await filesRead(page))
-    }, 60_000, 'the note to settle')
+/** The note loaded and still: its code blocks' files read, the editor
+ *  idle (no load, no save under way: the seeds the runner has written again
+ *  on each load reload the note in its first moments), and two frames
+ *  after, so what a file read arriving does (the old focus steal: the
+ *  block's text forwarded with a caret) has been done and drawn. */
+async function settled(page) {
+    await waitFor(page, () => filesRead(page), 60_000, 'the code blocks to read their files')
+    await idle(page, 30_000)
+    await frames(page)
+    await idle(page, 30_000)
 }
 
+/** Two animation frames: whatever the last state change draws is drawn. */
+const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+/** The code blocks have read their files: the `src/App.tsx` block shows
+ *  the file's lines (its fence in test.md is empty). */
 const filesRead = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .cm-editor[data-fence]')].some((e) => e.querySelector('.cm-toolbar-input')?.value.includes('App.tsx') && (e.querySelector('.cm-content')?.textContent.length ?? 0) > 0))
 
 /** The runner's init script has the seeds written again on every load,
@@ -102,9 +101,9 @@ export const scenarios = [
             const page = await t.host()
             t.step('open test.md')
             await openTestNote(page, t.url)
-            await t.within(page, () => filesRead(page), 60_000, 'the code blocks to read their files')
-            // The steal came 0.5–3 s in: give it time.
-            await page.waitForTimeout(3000)
+            // The steal came 0.5–3 s in, when the block's file arrived:
+            // the files read and the editor idle, it would have happened.
+            await settled(page)
             const at = await focusOf(page)
             t.log(JSON.stringify(at))
             await t.shot(page, 'loaded')
@@ -124,8 +123,9 @@ export const scenarios = [
             await lineOf(page).scrollIntoViewIfNeeded()
             await clickEndOf(page, lineOf(page))
             await page.keyboard.press('Enter')
-            await page.keyboard.type(`Alpha ${tag}.`, { delay: 30 })
-            await page.waitForTimeout(1500)
+            await typeKeys(page, `Alpha ${tag}.`)
+            // Saved before the reload (autosave's pause, then the write).
+            await idle(page)
             await t.shot(page, 'typed-alpha')
 
             await keepSeedsOnReload(page)
@@ -140,9 +140,8 @@ export const scenarios = [
             await lineOf(page).scrollIntoViewIfNeeded()
             await clickEndOf(page, lineOf(page))
             await page.keyboard.press('Enter')
-            await page.keyboard.type(`Beta ${tag} line here`, { delay: 60 })
-            await t.within(page, () => filesRead(page), 60_000, 'the code blocks to read their files')
-            await page.waitForTimeout(1500)
+            await typeKeys(page, `Beta ${tag} line here`)
+            await settled(page)
             const at = await focusOf(page)
             t.log(JSON.stringify(at))
             await t.shot(page, 'typed-beta')
@@ -172,19 +171,18 @@ export const scenarios = [
             await lineOf(page).scrollIntoViewIfNeeded()
             await clickEndOf(page, lineOf(page))
             await page.keyboard.press('Enter')
-            await page.keyboard.type('```', { delay: 60 })
+            await typeKeys(page, '```')
             await t.within(page, async () => (await focusOf(page)).focus.includes('cm-toolbar-input'), 3000, 'the typed fence to open its field')
             await t.shot(page, 'typed-fence')
             // Back in the note, the fence saved as it is (empty).
             await clickEndOf(page, lineOf(page))
             await t.within(page, () => page.evaluate(() => window.editor.storage.markdown.getMarkdown().includes('Markdown** syntax.\n\n```\n```')), 3000, 'the empty fence in the note')
-            await page.waitForTimeout(1500)
+            await idle(page)
 
             await keepSeedsOnReload(page)
             t.step('reload')
             await openTestNote(page, t.url, true)
-            await t.within(page, () => filesRead(page), 60_000, 'the code blocks to read their files')
-            await page.waitForTimeout(3000)
+            await settled(page)
             const at = await focusOf(page)
             t.log(JSON.stringify(at))
             await t.shot(page, 'reloaded')

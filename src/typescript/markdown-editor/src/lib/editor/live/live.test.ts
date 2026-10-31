@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault, deviceKey, makeGrant, parseShareLink, type DeviceKey } from '@joinezco/vault'
@@ -24,7 +24,7 @@ import { ed25519Signer, initLive } from './sync-plugin'
  * across leaving and coming back.
  */
 
-const { NOTE, person, shared, join, until, insert, palette, text } = harnessFor()
+const { NOTE, person, shared, join, until, quiet, insert, palette, text } = harnessFor()
 
 describe('The share dialog', () => {
     it('is driven by the keyboard: what, who may, Enter for the link; the link opens the note elsewhere', async () => {
@@ -607,17 +607,39 @@ describe('Live by default (`live.auto`)', () => {
     it('leaves it to “Edit live” when off', async () => {
         await initLive()
         const { alice, bob } = await shareByDialogs(false)
-        await new Promise((resolve) => setTimeout(resolve, 300))
+        // (Was a 300 ms sleep: had either gone live by itself, it would have
+        // by the time both are quiet.)
+        await quiet([alice, bob])
         expect(liveOf(alice.editor)!.live).toBe(false)
         expect(liveOf(bob.editor)!.live).toBe(false)
     })
 })
+
+/** A frame, for polling while the clock is mocked (`waitFor` sleeps on
+ *  `setTimeout`, which the mocked clock holds). */
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+/** Until `cond`, asked once a frame (at most `frames` of them). */
+async function untilFrames(cond: () => boolean, most = 600): Promise<void> {
+    for (let i = 0; i < most; i++) {
+        if (cond()) return
+        await frame()
+    }
+    throw new Error('Condition not met within the frames allowed')
+}
 
 describe('Live mode’s flush rule', () => {
     /**
      * Alice types `words` at `msPerKey` a key with real keys and never pauses,
      * at the end of the first paragraph; Bob watches. What it cost (Alice's
      * changes, per minute of typing) and how far behind Bob was at worst.
+     *
+     * The typist's pace is the mocked clock's (operator message m12: no
+     * wait is a person's pace): the session's timers and `Date` are
+     * vitest's fake ones while Alice types, the clock moved on `msPerKey`
+     * between two keys, and after each move whatever it set off (a flush,
+     * its signature, the change reaching Bob) waited for on the sessions'
+     * state. Bob's lag is measured in that clock.
      */
     async function typeWithoutPause(words: string, msPerKey: number, live: Record<string, number> = {}) {
         await initLive()
@@ -647,17 +669,35 @@ describe('Live mode’s flush rule', () => {
         }
         const typedAt: number[] = []
         let worst = 0
-        const started = Date.now()
-        for (const ch of words) {
-            await userEvent.keyboard(ch === ' ' ? ' ' : ch)
-            typedAt.push(Date.now())
-            // How long the oldest character Bob has not got has waited.
-            const n = seen()
-            if (n < typedAt.length) worst = Math.max(worst, Date.now() - typedAt[n])
-            const next = started + typedAt.length * msPerKey
-            if (next > Date.now()) await new Promise((resolve) => setTimeout(resolve, next - Date.now()))
+        const aliceSession = () => liveOf(alice.editor)!.session!
+        const bobSession = () => liveOf(bob.editor)!.session!
+        // Delivered: nothing being signed or applied on either side, and Bob
+        // holding every change Alice has made.
+        const delivered = () => !aliceSession().busy() && !bobSession().busy() && bobSession().changeCount() === aliceSession().changeCount()
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+        let typing = 0
+        try {
+            const started = Date.now()
+            for (const ch of words) {
+                await userEvent.keyboard(ch === ' ' ? ' ' : ch)
+                typedAt.push(Date.now())
+                // What the key set off at once (a word's end makes a change).
+                await untilFrames(delivered)
+                // How long the oldest character Bob has not got has waited.
+                const n = seen()
+                if (n < typedAt.length) worst = Math.max(worst, Date.now() - typedAt[n])
+                // The typist's next key comes `msPerKey` later on the mocked
+                // clock; what that time sets off (the pause, maxWait) is let
+                // run and delivered before it.
+                vi.advanceTimersByTime(msPerKey)
+                await untilFrames(delivered)
+                const m = seen()
+                if (m < typedAt.length) worst = Math.max(worst, Date.now() - typedAt[m])
+            }
+            typing = Date.now() - started
+        } finally {
+            vi.useRealTimers()
         }
-        const typing = Date.now() - started
         const changes = mine() - before
         await until([alice, bob], () => seen() === words.length)
         // Converged, every character Alice's.
@@ -671,23 +711,31 @@ describe('Live mode’s flush rule', () => {
 
     const PROSE = 'We ship the plan on Monday. Then we write down what went well and what did not, and pick the next thing.'
 
-    it('flushes while typing without a pause: about a change a word, the peer at most ~2 s behind', async () => {
-        const result = await typeWithoutPause(PROSE, 100)
-        console.log('flush rule, prose at 100 ms a key:', JSON.stringify(result))
-        expect(result.typingMs).toBeGreaterThan(9000)
+    // The windows and the typist four times faster than a person (operator
+    // message m8: timing windows are knobs): 25 ms a key instead of 100,
+    // the pause 188 ms instead of 750, maxWait 500 ms instead of 2 s. The
+    // bounds scale with them. (The word-boundary gap, 300 ms, is the
+    // session's own and not a host option: at this speed a change comes
+    // about every second word rather than every word, still within them.)
+    const FAST = { pause: 188, maxWait: 500 }
+
+    it('flushes while typing without a pause: about a change a word, the peer at most ~maxWait behind', async () => {
+        const result = await typeWithoutPause(PROSE, 25, FAST)
+        console.log('flush rule, prose at 25 ms a key:', JSON.stringify(result))
+        expect(result.typingMs).toBeGreaterThan(9000 / 4)
         // Several changes, not one (the old rule made one, after the pause).
         expect(result.changes).toBeGreaterThan(5)
         // About a change a word (21 words), not one a key (105 keys).
         expect(result.changes).toBeLessThanOrEqual(30)
-        expect(result.worstLagMs).toBeLessThan(2600)
+        expect(result.worstLagMs).toBeLessThan(2600 / 4)
     }, 40_000)
 
     it('flushes a run with no word boundary within maxWait', async () => {
-        const result = await typeWithoutPause('x'.repeat(60), 100)
-        console.log('flush rule, no spaces at 100 ms a key:', JSON.stringify(result))
-        // Six seconds of one long "word": every two seconds.
+        const result = await typeWithoutPause('x'.repeat(60), 25, FAST)
+        console.log('flush rule, no spaces at 25 ms a key:', JSON.stringify(result))
+        // A second and a half of one long "word": a change every maxWait.
         expect(result.changes).toBeGreaterThanOrEqual(2)
         expect(result.changes).toBeLessThanOrEqual(5)
-        expect(result.worstLagMs).toBeLessThan(2600)
+        expect(result.worstLagMs).toBeLessThan(2600 / 4)
     }, 40_000)
 })

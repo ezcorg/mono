@@ -46,6 +46,9 @@ export interface RichEmbedsStorage {
     cases: readonly OwnLineCase[]
 }
 
+
+/** Player frames whose page has loaded (testing.ts reads it). */
+export const loadedFrames = new WeakSet<HTMLIFrameElement>()
 // ==============================================================================
 // What a reader chose
 // ==============================================================================
@@ -459,6 +462,10 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         const themed = provider.src(match, themeOf(dom))
         frame = document.createElement('iframe')
         frame.className = 'ezco-mde-player-frame'
+        // Loaded, kept beside the frame (no attribute: a widget's DOM change
+        // is one the view observes): the test surface reads it.
+        const made = frame
+        made.addEventListener('load', () => loadedFrames.add(made), { once: true })
         // Sandboxed (unless the provider cannot be: a PDF), no referrer
         // unless the provider needs one, lazy, and credentialless: no
         // cookies of the provider's go with it, and a page whose host

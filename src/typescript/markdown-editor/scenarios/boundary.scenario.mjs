@@ -16,7 +16,7 @@
 //   host's text in no envelope of the peer's; back, live again by itself
 //   with the suggestion, carets both ways.
 
-import { caretsOf, openFile, sentence, sharedPair, statusOf, suggestionBarsOf, textOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
+import { typeKeys, caretsOf, fileOpen, idle, openFile, sentence, sharedPair, slashEmbed, stateOf, statusOf, suggestionBarsOf, textOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
 
 const trimmed = (text) => text.replace(/\s+/g, ' ').trim()
 const liveOf = (page) => page.evaluate(() => !!window.editor.storage.liveSession?.live)
@@ -57,7 +57,7 @@ export const scenarios = [
             t.step('the host writes a fence naming example.ts into its note')
             await typeAt(host, lastParagraph(host), '')
             await host.keyboard.press('Enter')
-            await host.keyboard.type('```example.ts', { delay: 30 })
+            await typeKeys(host, '```example.ts')
             await host.keyboard.press('Enter')
             await t.within(host, () => host.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .cm-content')].some((el) => el.textContent.includes('interface Note'))), 8000, 'the host’s fence to show example.ts')
             await t.shot(host, 'fence')
@@ -65,7 +65,12 @@ export const scenarios = [
             await t.within(peer, () => liveOf(peer), 10_000, 'the peer live')
             await recordEnvelopes(peer)
             t.step('the peer types; both sides live a while')
-            await typeAt(peer, lastParagraph(peer), sentence('Peer'))
+            const peerLine = sentence('Peer')
+            await typeAt(peer, lastParagraph(peer), peerLine)
+            // The peer's words on the host before it types (else the two
+            // sentences interleave in the paragraph both type at the end of).
+            await t.within(host, async () => (await textOf(host)).includes(peerLine.trim()), 5000, 'the peer’s line on the host')
+            await t.settled([host, peer])
             // And the host, so the peer hears changes from it too.
             const hostLine = sentence('Host')
             await typeAt(host, lastParagraph(host), hostLine)
@@ -114,8 +119,13 @@ export const scenarios = [
             await t.shots('suggested')
             const peersNote = trimmed(await textOf(peer))
             const away = []
+            // The peer has been told the host left the note (`away`: the
+            // live channel is ordered, so whatever the host sent before it
+            // has arrived), and both sides are idle: whatever the host's
+            // step would have sent the peer has been sent and taken in.
             const peerUnchanged = async (what) => {
-                await peer.waitForTimeout(800)
+                await t.within(peer, async () => (await stateOf(peer)).live?.people.some((p) => p.away), 5000, `the peer to see the host away (${what})`)
+                await t.settled([host, peer])
                 t.eq(trimmed(await textOf(peer)), peersNote, `the peer’s note unchanged (${what})`)
                 t.eq((await caretsOf(peer)).length, 0, `no caret of the host’s on the peer (${what})`)
                 t.eq((await caretsOf(host)).length, 0, `no caret of the peer’s on the host (${what})`)
@@ -126,7 +136,7 @@ export const scenarios = [
             const field = host.locator('.mac-titlebar .cm-toolbar-input').first()
             await field.click()
             await host.keyboard.press('Control+KeyA')
-            await host.keyboard.type('Settings', { delay: 20 })
+            await typeKeys(host, 'Settings')
             await waitFor(host, () => host.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].some((r) => r.textContent.startsWith('Change settings for'))), 5000, 'the settings mode')
             for (let i = 0; i < 3; i++) {
                 const scope = await host.locator('.cm-search-result-label', { hasText: 'Change settings for' }).first().textContent()
@@ -143,32 +153,28 @@ export const scenarios = [
             away.push(secret)
             await host.locator('.ezco-mde-code-host .cm-content').first().click()
             await host.keyboard.press('Control+End')
-            await host.keyboard.type(`\n# ${secret}\n`, { delay: 20 })
+            await typeKeys(host, `\n# ${secret}\n`)
             await peerUnchanged('host typed in the settings file')
             await t.shots('host-typed-settings')
 
             t.step('the host opens test.md, types a line and an /embed')
             await openFile(host, 'test.md')
-            await t.within(host, async () => (await fileOf(host)) === 'test.md', 8000, 'test.md open')
+            await fileOpen(host, 'test.md')
             const line = sentence('Host')
             away.push(line.trim())
             const first = host.locator('.ezco-mde-body > p').first()
             // Clicked until the caret is in the paragraph: test.md's
-            // fences load and move the page under the pointer.
+            // fences load and move the page under the pointer (each try
+            // once the editor is idle again).
             for (let i = 0; i < 5; i++) {
-                await host.waitForTimeout(600)
-                await typeAt(host, first, '', { delay: 0 })
+                await idle(host)
+                await typeAt(host, first, '')
                 if (await host.evaluate(() => window.editor.view.hasFocus() && window.editor.state.selection.$head.parent.textContent.startsWith('This editor supports'))) break
             }
             await host.keyboard.press('Enter')
-            await host.keyboard.type(line.trim(), { delay: 20 })
+            await typeKeys(host, line.trim())
             await host.keyboard.press('Enter')
-            await host.keyboard.type('/embed', { delay: 50 })
-            await host.waitForTimeout(400)
-            await host.keyboard.press('Enter')
-            await host.waitForTimeout(400)
-            await host.keyboard.type('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { delay: 5 })
-            await host.keyboard.press('Enter')
+            await slashEmbed(host, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
             t.expect((await textOf(host)).includes(line.trim()), 'the host’s line in test.md')
             await peerUnchanged('host typed in test.md')
             await t.shots('host-embed-in-test')
@@ -176,7 +182,9 @@ export const scenarios = [
             t.step('nothing of the other files reached the peer')
             const got = await envelopesOf(peer)
             t.expect(got.length > 0, 'the peer heard its live connection')
-            t.eq(got.filter((e) => e.doc !== 'demo-sharing').map((e) => e.doc), [], 'every envelope names the shared note')
+            // (A `bye` names no note: a connection closing, the live channel's
+            // goodbye, `{ t: 'bye', doc: '' }`, carries nothing of any file.)
+            t.eq(got.filter((e) => e.doc !== 'demo-sharing' && !(e.t === 'bye' && e.doc === '')).map((e) => `${e.doc}:${e.body.slice(0, 160)}`), [], 'every envelope names the shared note')
             for (const word of [...away, 'youtube.com']) t.expect(!got.some((e) => e.body.includes(word)), `“${word}” in no envelope`)
             t.expect(got.some((e) => e.t === 'away'), 'the peer was told the host is away')
             t.log(`envelopes: ${JSON.stringify(got.map((e) => e.t))}`)

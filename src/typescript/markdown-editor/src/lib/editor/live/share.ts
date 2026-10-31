@@ -63,6 +63,9 @@ export interface ShareHostOptions {
      *  under with `store`, and its link), so a host can reopen it after a
      *  reload (`ShareStorage.reopen`). */
     remember?: (opened: { store: string; link: string | null }) => void
+    /** How long a join waits for the shared note's first version before
+     *  opening what has come (ms, 10 s). */
+    joinTimeout?: number
 }
 
 /** The share open in this editor, and how it is doing. */
@@ -378,6 +381,14 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         }
 
         storage.open = async (link) => {
+            ;(storage as { opening?: number }).opening = ((storage as { opening?: number }).opening ?? 0) + 1
+            try {
+                return await openLink(link)
+            } finally {
+                ;(storage as { opening?: number }).opening! -= 1
+            }
+        }
+        const openLink = async (link: string) => {
             const parsed = parseShareLink(link)
             if (!parsed) throw new Error('Not a share link')
             if (!host.transport) throw new Error('No transport to reach the share’s peers')
@@ -386,7 +397,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             start(share, link, parsed.peers)
             const path = (parsed.open ?? share.metadata.entry).split('#')[0]
             // The note arrives with the first exchange.
-            const deadline = Date.now() + 10_000
+            const deadline = Date.now() + (host.joinTimeout ?? 10_000)
             while (!(await share.log.head(path)) && Date.now() < deadline) {
                 await storage.state?.replication?.idle()
                 await new Promise((resolve) => setTimeout(resolve, 50))

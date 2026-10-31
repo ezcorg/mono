@@ -14,7 +14,7 @@ import { initLive } from './sync-plugin'
  * no refusal. A contributor's opens as it always did.
  */
 
-const { person, until, text } = harnessFor()
+const { person, until, quiet, text } = harnessFor()
 
 /** A note naming a file the share does not hold, and one with no `id:`. */
 const NOTE = ['---', 'id: plan-1', '---', '', '# Plan', '', 'First paragraph.', '', '```src/App.tsx', 'export const app = 1', '```', '', 'Second paragraph.'].join('\n')
@@ -52,9 +52,9 @@ async function sharedWith(rights: 'read' | 'comment' | 'edit', note = NOTE, path
     const holder = await person(rights === 'read' ? 'dave' : rights === 'comment' ? 'carol' : 'bob', { 'notes/own.md': '---\nid: own-1\n---\n\n# Plan of my own' }, 'notes/own.md')
     await shareOf(holder.editor)!.open(link)
     await waitFor(() => text(holder).includes('paragraph') || text(holder).includes('no front matter'), 5000)
-    // Long enough for a fence's open, an autosave (its debounce) and a sync.
-    await frames(3)
-    await new Promise((resolve) => setTimeout(resolve, 1500))
+    // A fence's open, an autosave (its debounce) and a sync done (was a
+    // 1.5 s sleep, "long enough" for them).
+    await quiet([alice, holder])
     return { alice, holder }
 }
 
@@ -67,7 +67,12 @@ async function versioned(p: Person): Promise<string[]> {
 }
 
 /** The refusals and errors logged, without the noise unrelated to opening. */
-const problems = () => logged.filter((line) => /Refused|EACCES|RefusedError|error:|unhandled:/.test(line))
+// (Not the browser's "ResizeObserver loop completed with undelivered
+// notifications": a layout notice of the page, which vitest's error
+// catcher logs as an error (in Firefox as its stack alone, from the
+// catcher's own file), and nothing of the share's. It showed once the test
+// waited by frames instead of a 500 ms sleep.)
+const problems = () => logged.filter((line) => /Refused|EACCES|RefusedError|error:|unhandled:/.test(line) && !/ResizeObserver loop completed with undelivered notifications|@vitest\/browser\/dist\/client\/error-catcher\.js/.test(line))
 
 describe('Opening a share under a grant that may not write', () => {
     for (const rights of ['comment', 'read'] as const) {
@@ -126,7 +131,8 @@ describe('Opening a share under a grant that may not write', () => {
         await liveOf(alice.editor)!.start()
         await liveOf(holder.editor)!.start()
         await until([alice, holder], () => !!liveOf(holder.editor)!.session?.ready)
-        await new Promise((resolve) => setTimeout(resolve, 500))
+        // (Was a 500 ms sleep: a refusal would have come by now.)
+        await quiet([alice, holder])
         expect(problems()).toEqual([])
         expect(await versioned(holder)).toEqual(['notes/plan.md'])
         // Live, the commenter types again (as suggestions).
@@ -141,8 +147,9 @@ describe('Opening a share that may be edited', () => {
         // `src/App.tsx` is not the share's (its paths are the note and its
         // comments): a contributor once made it in the share's store. Now
         // the block is a window on a file the holder has not got (5b): it
-        // is shown empty and read-only, and nothing is written.
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        // is shown empty and read-only, and nothing is written. (Was a
+        // 600 ms sleep: any write would have been made and synced.)
+        await quiet([alice, holder])
         expect(await shareOf(holder.editor)!.state!.share.log.head('src/App.tsx')).toBeNull()
         expect(await shareOf(holder.editor)!.state!.share.store.exists('src/App.tsx')).toBe(false)
         const block = holder.container.querySelector('.cm-editor[data-fence] .cm-content') as HTMLElement

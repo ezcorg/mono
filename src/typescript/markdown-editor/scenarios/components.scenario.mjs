@@ -12,7 +12,7 @@
 // `src/lib/editor/live/components.test.ts`; this is the demo, as a person
 // sees it. docs/agent-2026-10-26/m3-live-components.md has the record.
 
-import { markdownOf, sentence, sharedPair, statusOf, textOf, typeAt } from './lib.mjs'
+import { typeKeys, frames, idle, markdownOf, menuShown, sentence, sharedPair, statusOf, textOf, typeAt, waitFor } from './lib.mjs'
 
 /** The sharing note's list items, in the body. */
 const items = (page) => page.locator('.ezco-mde-body ol > li')
@@ -49,9 +49,9 @@ const controls = (page) => page.locator('.ezco-mde-body .ezco-mde-suggestion-con
 async function addItems(t, peer, four, five) {
     await caretAtEnd(t, peer, items(peer).nth(2).locator('p'))
     await peer.keyboard.press('Enter')
-    await peer.keyboard.type(four, { delay: 25 })
+    await typeKeys(peer, four)
     await peer.keyboard.press('Enter')
-    await peer.keyboard.type(five, { delay: 25 })
+    await typeKeys(peer, five)
 }
 
 /** The peer, under the list: `/code`, a name in the field, the code. */
@@ -59,18 +59,23 @@ async function addFence(t, peer, name, code) {
     await caretAtEnd(t, peer, items(peer).last().locator('p'))
     await peer.keyboard.press('Enter')
     await peer.keyboard.press('Enter')
-    await peer.keyboard.type('/code', { delay: 40 })
-    await peer.waitForTimeout(400)
+    await typeKeys(peer, '/code')
+    await menuShown(peer, 'code')
     await peer.keyboard.press('Enter')
     await t.within(peer, () => peer.evaluate(() => document.activeElement?.classList.contains('cm-toolbar-input')), 5000, 'the fence’s field to take the focus')
-    await peer.keyboard.type(name, { delay: 30 })
+    await typeKeys(peer, name)
     // As a person does: Enter once the dropdown offers to make it.
     await t.within(peer, () => peer.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.textContent.includes(`"${n}"`)), name), 10_000, 'the dropdown to offer the name')
     await peer.keyboard.press('Enter')
-    await peer.waitForTimeout(600)
-    if (!(await peer.evaluate(() => document.activeElement?.classList.contains('cm-content')))) await peer.keyboard.press('ArrowDown')
-    await t.within(peer, () => peer.evaluate(() => document.activeElement?.classList.contains('cm-content')), 5000, 'the caret in the code')
-    await peer.keyboard.type(code, { delay: 25 })
+    // The name taken, the caret goes into the code by itself (the name
+    // is written into the note first); ↓ only if it does not, as a person
+    // would.
+    const inCode = () => peer.evaluate(() => !!document.activeElement?.classList.contains('cm-content'))
+    if (!(await waitFor(peer, inCode, 3000, 'the caret in the code').catch(() => false))) await peer.keyboard.press('ArrowDown')
+    await t.within(peer, inCode, 5000, 'the caret in the code')
+    await idle(peer)
+    await frames(peer)
+    await typeKeys(peer, code)
 }
 
 /**
@@ -229,7 +234,7 @@ export const scenarios = [
             await caretAtEnd(t, peer, last())
             await peer.keyboard.press('Enter')
             await peer.keyboard.press('Enter')
-            await peer.keyboard.type(`## ${heading}`, { delay: 25 })
+            await typeKeys(peer, `## ${heading}`)
             await t.within(host, () => host.evaluate((h) => [...document.querySelectorAll('.ezco-mde-body h2.ezco-mde-suggestion-ins')].some((el) => el.textContent.includes(h)), heading), 8000, 'drawn as a heading')
             await t.shots('heading suggested')
             await controls(host).first().locator('.is-accept').click()
@@ -238,9 +243,9 @@ export const scenarios = [
             const bold = `bold ${fresh()}`
             await caretAtEnd(t, peer, peer.locator('.ezco-mde-body h2').last())
             await peer.keyboard.press('Enter')
-            await peer.keyboard.type('Some ', { delay: 25 })
+            await typeKeys(peer, 'Some ')
             await peer.keyboard.press('Control+B')
-            await peer.keyboard.type(bold, { delay: 25 })
+            await typeKeys(peer, bold)
             await peer.keyboard.press('Control+B')
             await t.within(host, () => host.evaluate((b) => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-suggestion-ins strong')].some((el) => el.textContent === b), bold), 8000, 'drawn bold')
             await t.shots('bold suggested')
@@ -277,7 +282,7 @@ export const scenarios = [
             t.step('the peer: end of item 1, Enter, a word')
             await caretAtEnd(t, peer, items(peer).nth(0).locator('p'))
             await peer.keyboard.press('Enter')
-            await peer.keyboard.type(word, { delay: 30 })
+            await typeKeys(peer, word)
             await t.shots('typed')
             t.step('the host: a new suggested item 2, item 2 untouched')
             await t.within(host, async () => {

@@ -2,7 +2,7 @@ import { memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
 import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, type DeviceKey } from '@joinezco/vault'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../lib/editor'
 import { shareOf } from '../lib/editor/live/share'
-import { liveOf } from '../lib/editor/live/live'
+import { FAST_LIVE_TIMING, liveOf } from '../lib/editor/live/live'
 import { openShareDialog } from '../lib/editor/live/share-dialog'
 import { settingsOf } from '../lib/editor/settings'
 
@@ -106,13 +106,27 @@ export interface SharingSide {
  * host, a note id assigned where the note has none (live mode's document is
  * named by it), and live mode with presence and the authors' tint offered.
  */
-export function sharingOptions(side: SharingSide & { remember?: (opened: KeptShare) => void }): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
+export function sharingOptions(side: SharingSide & { remember?: (opened: KeptShare) => void; timing?: Timing }): Pick<MarkdownEditorOptions, 'versions' | 'share' | 'frontMatter' | 'live'> {
+    const fast = side.timing === 'fast'
     return {
         versions: side.vault.versions,
-        share: { vault: side.vault, store: side.store, device: side.device, transport: side.transport, ...(side.remember ? { remember: side.remember } : {}) },
+        share: { vault: side.vault, store: side.store, device: side.device, transport: side.transport, ...(side.remember ? { remember: side.remember } : {}), ...(fast ? { joinTimeout: 2000 } : {}) },
         frontMatter: { assignId: () => newNoteId() },
-        live: { pause: 400 },
+        live: { pause: 400, ...(fast ? FAST_LIVE_TIMING : {}) },
     }
+}
+
+/**
+ * The timing windows the page's live mode runs with: the editor's own
+ * (the default), or `fast` (`?timing=fast`): the
+ * heartbeat, the liveness window and presence's windows small
+ * (`FAST_LIVE_TIMING`), so a scenario proves what a window does in a
+ * second or two instead of waiting it out (operator message m8).
+ */
+export type Timing = 'real' | 'fast'
+
+export function timingOf(search: string): Timing {
+    return new URLSearchParams(search).get('timing') === 'fast' ? 'fast' : 'real'
 }
 
 /** The share the page made and has open, kept across a reload (the
@@ -149,6 +163,7 @@ export async function openPeer(options: {
     store: (id: string) => Promise<VfsInterface>
     toolbarMount?: () => HTMLElement | null
     indicatorsMount?: () => HTMLElement | null
+    timing?: Timing
 }): Promise<{ editor: MarkdownEditor; vault: Vault }> {
     const vault = await Vault.open(memoryVfs({}), { versions: { signer: options.device.signer } })
     const editor = createEditor({
@@ -159,7 +174,7 @@ export async function openPeer(options: {
         toolbar: options.toolbarMount
             ? { mount: options.toolbarMount, autoHide: false, className: 'mac-titlebar-search', ...(options.indicatorsMount ? { indicators: { mount: options.indicatorsMount } } : {}) }
             : undefined,
-        ...sharingOptions({ vault, device: options.device, transport: options.transport, store: options.store }),
+        ...sharingOptions({ vault, device: options.device, transport: options.transport, store: options.store, timing: options.timing }),
     }) as MarkdownEditor
     return { editor, vault }
 }

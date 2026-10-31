@@ -4,6 +4,7 @@ import { shareLink } from '@joinezco/vault'
 import { frames, waitFor } from '../../../test/utils'
 import { harnessFor, type Person } from '../../../test/live/people'
 import { after } from '../../../test/fixtures/live-edits'
+import { testingOf } from '../testing'
 import { liveOf } from './live'
 import { shareOf } from './share'
 import { initLive } from './sync-plugin'
@@ -36,7 +37,7 @@ import { reservingBrowser } from '../keys'
 // text): where it goes is not what is tested; everything typed is keys.
 // The suite runs in Chromium and Firefox (vitest.firefox.config.ts).
 
-const { shared, join, until, text } = harnessFor({ width: '900px', height: 'auto' })
+const { shared, join, until, quiet, text } = harnessFor({ width: '900px', height: 'auto' })
 
 interface Component {
     name: string
@@ -278,7 +279,10 @@ const COMPONENTS: Component[] = [
         keys: () => async (p: Person) => {
             await userEvent.keyboard('{Enter}')
             await liveOf(p.editor)!.session!.flush()
-            await new Promise((resolve) => setTimeout(resolve, 400))
+            // (Was a 400 ms sleep, the person's pause: the Enter is its own
+            // change, sent and taken in, before the word.)
+            await liveOf(p.editor)!.session!.settled()
+            await testingOf(p.editor)!.whenIdle()
             await userEvent.keyboard('then do it.')
         },
         expect: (i) => new RegExp(`1\\. \\*\\*Share ${i}\\*\\*: copy ${i}it\\.\\n2\\. then do it\\.\\n3\\. \\*\\*Open ${i}\\*\\*`),
@@ -590,8 +594,9 @@ describe('Attacks on the sharer’s vault', () => {
         const names = ['.settings/global.yaml', '.vault/evil.json', '../escape.md', 'elsewhere/new.md']
         for (const [i, name] of names.entries()) await typeFence(bob, `Para ${i + 1}.`, name, `pwned ${i}`)
         await until([alice, bob, carol], () => names.every((name) => text(alice).includes(`pwned ${names.indexOf(name)}`)), 10_000)
-        // Long past the writer's settle time.
-        await new Promise((resolve) => setTimeout(resolve, 2000))
+        // Past the writer's settle time (was a 2 s sleep): no fence file
+        // waiting or being written anywhere.
+        await quiet([alice, bob, carol])
         expect(await readFile(alice, '.settings/global.yaml')).toBe('editor: {}\n')
         for (const path of ['.vault/evil.json', 'escape.md', '../escape.md', 'elsewhere/new.md']) {
             expect(await readFile(alice, path), path).toBeNull()
@@ -623,12 +628,14 @@ describe('Attacks on the sharer’s vault', () => {
         // The fence matches the file (empty), then is edited.
         await typeFence(bob, 'Para 1.', 'keep/empty.txt', '')
         await until([alice, bob, carol], () => text(alice).includes('```keep/empty.txt\n```'))
-        await new Promise((resolve) => setTimeout(resolve, 1000))
+        // (Was a 1 s sleep: the writer has read the file and agreed.)
+        await quiet([alice, bob, carol])
         // Bob's caret is still in the fence's code.
         await userEvent.keyboard('pwned')
         await liveOf(bob.editor)!.session!.flush()
         await until([alice, bob], () => text(alice).includes('```keep/empty.txt\npwned'))
-        await new Promise((resolve) => setTimeout(resolve, 2000))
+        // (Was a 2 s sleep: any write of the file has been made.)
+        await quiet([alice, bob, carol])
         expect(await readFile(alice, 'keep/empty.txt')).toBe('')
     })
 
@@ -643,7 +650,8 @@ describe('Attacks on the sharer’s vault', () => {
         await waitFor(() => !!document.querySelector('.ezco-mde-suggestion-file-menu'), 3000)
         await userEvent.keyboard('{Enter}')
         await until([alice, bob, carol], () => same([alice, bob, carol]) && controls(alice).length === 0, 8000)
-        await new Promise((resolve) => setTimeout(resolve, 1500))
+        // (Was a 1.5 s sleep: whatever taking the row sends has arrived.)
+        await quiet([alice, bob, carol])
         for (const p of [carol, bob, alice]) expect(text(p), p.name).not.toContain('TOP SECRET')
         // Not in her CRDT either, nor in any change she holds.
         expect(JSON.stringify(liveOf(carol.editor)!.session!.read()?.toJSON())).not.toContain('TOP SECRET')
@@ -657,7 +665,8 @@ describe('Attacks on the sharer’s vault', () => {
         await waitFor(() => alice.editor.view.dom.querySelector('.ezco-mde-suggestion-fence-tag')?.textContent === 'a hidden path: never written', 3000)
         await press(alice, () => controls(alice)[0]?.querySelector<HTMLElement>('.is-accept'))
         await until([alice, bob, carol], () => same([alice, bob, carol]) && controls(alice).length === 0, 8000)
-        await new Promise((resolve) => setTimeout(resolve, 1500))
+        // (Was a 1.5 s sleep: any write the acceptance makes has been made.)
+        await quiet([alice, bob, carol])
         expect(await readFile(alice, '.settings/evil.yaml')).toBeNull()
     })
 })
@@ -741,7 +750,8 @@ describe('Enter inside a commenter’s own suggestion', () => {
             await userEvent.keyboard(' More')
             if (pause) {
                 await liveOf(carol.editor)!.session!.flush()
-                await new Promise((resolve) => setTimeout(resolve, 400))
+                // (Was a 400 ms sleep, the pause: its change made and sent.)
+                await quiet([alice, bob, carol])
             }
             await userEvent.keyboard('{Enter}fresh')
             await liveOf(carol.editor)!.session!.flush()

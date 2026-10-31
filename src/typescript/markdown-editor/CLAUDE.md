@@ -595,9 +595,9 @@ demo. So, for any change that shows:
 - Two browser contexts on one share: `?ws` (host) and `?join&ws` (peer)
   through the dev server's relay (`ws-relay.ts`); the peer's vault is
   empty and in memory, so Firefox pays no snapshot restore there.
-  `pnpm scenarios` (`scenarios/`) drives them as a person does; a
-  persistent Firefox profile closes its window with its last page, so
-  the runner keeps one blank page open. The sharing note ends with an
+  `pnpm scenarios` (`scenarios/`) drives them as a person does, both
+  engines at once, workers per engine, fresh contexts (Firefox's profile
+  on tmpfs: a fresh host opens in ~2 s). The sharing note ends with an
   empty paragraph after its list: a scenario that types "at the end of
   the last paragraph" picks the last one *with text*.
 - A suggestion is drawn as the structure it changes (`shapeOf` in
@@ -646,3 +646,16 @@ demo. So, for any change that shows:
   commits itself once no request is pending at the end of a task.
 - Typing `Setting` in the toolbar's field enters its settings mode (the
   field reads `settings/`, the filter typed after the slash).
+- No fixed sleeps in tests (operator message m8): a scenario or a suite
+  waits for a state. The editor's test surface is
+  `editor.storage.testing` (`testing.ts`): `state()` (the file, its code
+  blocks reading, the save, the live session's people, carets, pending
+  edits, change count, `beats`, the share's join, previews, and `busy`)
+  and `whenIdle()`. Where no state says what a test needs, expose it
+  there (read-only) rather than sleep. Live mode's windows are host
+  options (`LiveHostOptions`: `pause`, `maxWait`, `heartbeat`, `liveFor`,
+  `presenceTiming`; `ShareHostOptions.joinTimeout`), the demo's
+  `?timing=fast` (`FAST_LIVE_TIMING`) for the scenarios; a window is
+  waited out by counting `beats`, never by the clock. A plugin view's
+  timer cleared in `destroy` must be set back to null too, or a state
+  read from it (`fenceFilesPending`) stays busy for ever.

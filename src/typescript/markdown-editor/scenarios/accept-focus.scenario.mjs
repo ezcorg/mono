@@ -21,7 +21,7 @@
 // would undo what the person typed before a reload; `keepSeeds` puts the
 // seed stamp back from sessionStorage, so a reload keeps the note as typed.
 
-import { waitFor, openFile } from './lib.mjs'
+import { clickAt, focusedFieldAnswered, typeKeys, drawn, fileOpen, frames, idle, openFile, selectionRead, waitFor } from './lib.mjs'
 
 const SEEDS = 'ezco-demo-seeds'
 const md = (page) => page.evaluate(() => window.editor.storage.markdown.getMarkdown())
@@ -43,14 +43,24 @@ async function openTestNote(t) {
     }, [SEEDS])
     await page.goto(t.url, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && window.editor.getText().includes('This editor supports'), null, { timeout: 120_000 })
-    await page.waitForTimeout(1500)
+    await settledNote(page)
     return page
+}
+
+/** The note loaded and still: the editor idle (its code blocks have read
+ *  their files, nothing is saving) and what that drew drawn. What the old
+ *  focus steal needed to happen (a block's file arriving) has happened. */
+async function settledNote(page) {
+    await idle(page, 30_000)
+    await frames(page)
+    await idle(page, 30_000)
 }
 
 async function reload(page, needle) {
     await page.evaluate((key) => sessionStorage.setItem('accept-focus-seeds', localStorage.getItem(key) ?? ''), SEEDS)
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForFunction((n) => !!window.editor && window.editor.getText().includes(n), needle, { timeout: 60_000 })
+    await page.waitForFunction((n) => !!window.editor && !!window.editor.storage.testing && window.editor.getText().includes(n), needle, { timeout: 60_000 })
+    await settledNote(page)
 }
 
 /** Where the text of the paragraph starting with `start` ends on screen, scrolled into the note's view by the wheel. */
@@ -73,39 +83,51 @@ async function clickEnd(page, start) {
     for (let i = 0; i < 80 && !pt.vis; i++) {
         await page.mouse.move(700, 450)
         await page.mouse.wheel(0, pt.y < 0 ? Math.max(-1500, pt.y - 300) : Math.min(1500, pt.y - 300))
-        await page.waitForTimeout(80)
+        await frames(page)
         pt = await at()
     }
-    await page.waitForTimeout(300)
-    pt = await at()
-    await page.mouse.click(pt.x, pt.y)
+    // The scroll at rest: the point the same across two frames.
+    for (let i = 0; i < 20; i++) {
+        await frames(page)
+        const now = await at()
+        const still = Math.abs(now.y - pt.y) < 0.5
+        pt = now
+        if (still) break
+    }
+    // Pressed until the press is seen, then released (`clickAt`): a press
+    // released in the same instant is lost in Chromium now and then (no
+    // selectionchange; the caret stays at the note's start).
+    await clickAt(page, pt.x, pt.y)
     // A person's hand: Chromium's ProseMirror reads the click's selection a
-    // moment after the mouseup; a key 0 ms later acts on the old one.
-    await page.waitForTimeout(150)
+    // moment after the mouseup; a key at once acts on the old one. A click
+    // in the note gives it the focus: until it has it and has read the
+    // caret (a click lost, the bug this pass records, times out here and
+    // the assertion after says so).
+    await waitFor(page, () => page.evaluate(() => window.editor.view.hasFocus()), 2000, 'the note to take the focus')
+    await selectionRead(page)
 }
 
-/** Watch the focus for `ms`; the first time it is in a code block's tab field, or null. */
-async function stolenWithin(page, ms) {
-    const t0 = Date.now()
-    while (Date.now() - t0 < ms) {
-        const f = await focusOf(page)
-        if (f.where === 'code tab field') return f
-        await page.waitForTimeout(100)
-    }
-    return null
+/** Once the note has settled (its blocks' files read, the editor idle):
+ *  what holds the focus when it is a code block's tab field, or null. The
+ *  steal came with a block's file arriving; once every block has its file
+ *  it has happened or will not. (It used to watch the clock for 3-4 s.) */
+async function stolen(page) {
+    await settledNote(page)
+    const f = await focusOf(page)
+    return f.where === 'code tab field' ? f : null
 }
 
 async function createNote(page, name) {
     const field = page.locator('.mac-titlebar .cm-toolbar-input').first()
     await field.click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(name, { delay: 30 })
+    await typeKeys(page, name)
     const selected = () => page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected')?.textContent.trim() ?? '')
     await waitFor(page, () => page.evaluate(() => [...document.querySelectorAll('.mac-titlebar .cm-search-result')].some((r) => /Create new file/.test(r.textContent))), 8000, 'the Create new file row')
     for (let i = 0; i < 8 && !/Create new file/.test(await selected()); i++) await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await waitFor(page, async () => (await field.inputValue()).includes(name) && (await page.evaluate(() => window.editor.getText().trim() === '')), 20_000, 'the new note')
-    await page.waitForTimeout(800)
+    await fileOpen(page, name)
 }
 
 const tag = () => Math.random().toString(36).slice(2, 6)
@@ -118,25 +140,26 @@ export const scenarios = [
             const page = await openTestNote(t)
             const alpha = `Alpha ${tag()}.`
             t.step('loaded: nothing in the note takes the focus')
-            t.eq(await stolenWithin(page, 3000), null, 'no code tab field holds the focus on load')
+            t.eq(await stolen(page), null, 'no code tab field holds the focus on load')
             t.eq(await page.evaluate(() => document.querySelector('.mac-body').scrollTop), 0, 'the note is not scrolled on load')
             await t.shots('loaded')
             t.step('the end of "This editor supports…", Enter, Alpha.')
             await clickEnd(page, 'This editor supports')
             await page.keyboard.press('Enter')
-            await page.keyboard.type(alpha, { delay: 50 })
-            await page.waitForTimeout(1500)
+            await typeKeys(page, alpha)
+            // Saved before the reload.
+            await idle(page)
             await t.shots('alpha')
             t.step('reload')
             await reload(page, alpha)
-            t.eq(await stolenWithin(page, 4000), null, 'no code tab field holds the focus after the reload')
+            t.eq(await stolen(page), null, 'no code tab field holds the focus after the reload')
             t.eq(await page.evaluate(() => document.querySelector('.mac-body').scrollTop), 0, 'the note is not scrolled after the reload')
             await t.shots('reloaded')
             t.step('the same place, Enter, Beta line here')
             await clickEnd(page, 'This editor supports')
             await page.keyboard.press('Enter')
-            await page.keyboard.type('Beta line here', { delay: 50 })
-            await page.waitForTimeout(300)
+            await typeKeys(page, 'Beta line here')
+            await drawn(page)
             const m = await md(page)
             t.expect(m.includes(`syntax.\n\nBeta line here\n\n${alpha}`), `Beta lands under the line, above ${alpha}`)
             t.expect((await tabs(page)).includes('src/App.tsx'), 'the Virtual filesystem block still reads src/App.tsx')
@@ -151,9 +174,8 @@ export const scenarios = [
             t.step('``` on a new line: the new block\'s field takes the focus')
             await clickEnd(page, 'This editor supports')
             await page.keyboard.press('Enter')
-            await page.keyboard.type('```', { delay: 80 })
-            await page.waitForTimeout(400)
-            t.eq((await focusOf(page)).where, 'code tab field', 'a typed fence focuses its field')
+            await typeKeys(page, '```')
+            await t.within(page, async () => (await focusOf(page)).where === 'code tab field', 3000, 'a typed fence focuses its field')
             await t.shots('fence-typed')
             t.step('click out, wait, reload')
             // A marker typed alongside: if it is gone after the reload too,
@@ -161,21 +183,22 @@ export const scenarios = [
             // Firefox in four runs), not a lost fence.
             const marker = ` Mark${tag()}`
             await clickEnd(page, 'Use ')
-            await page.keyboard.type(marker, { delay: 40 })
-            await page.waitForTimeout(1500)
+            await typeKeys(page, marker)
+            // Saved before the reload.
+            await idle(page)
             t.expect((await md(page)).includes('syntax.\n\n```\n```'), 'the empty fence is in the note')
             await reload(page, 'This editor supports')
             const kept = await md(page)
             t.log(`after the reload: ${JSON.stringify(kept.slice(0, 90))}`)
             if (!kept.includes(marker.trim())) t.log('harness: the seed files were rewritten on the reload (the marker is gone too); the fence checks below are moot')
             else t.expect(kept.includes('syntax.\n\n```\n```'), 'the empty fence is still there after the reload')
-            t.eq(await stolenWithin(page, 4000), null, 'no code tab field holds the focus after the reload')
+            t.eq(await stolen(page), null, 'no code tab field holds the focus after the reload')
             await t.shots('reloaded')
             t.step('click and type')
             const word = ` Theta${tag()}`
             await clickEnd(page, 'Use ')
-            await page.keyboard.type(word, { delay: 50 })
-            await page.waitForTimeout(300)
+            await typeKeys(page, word)
+            await drawn(page)
             t.expect((await md(page)).includes(`${kept.includes(marker.trim()) ? marker : 'a completion'}${word}`), 'the keys land where clicked')
             if (kept.includes(marker.trim())) t.eq((await tabs(page))[0], '', 'the empty block\'s field is still empty')
             await t.shots('typed')
@@ -189,35 +212,49 @@ export const scenarios = [
             const name = `first-${tag()}.md`
             t.step('Create new file, a fence first, a line after it')
             await createNote(page, name)
-            await page.keyboard.type('```js', { delay: 80 })
+            await typeKeys(page, '```')
+            // The fence made at the third backtick, its field taking the
+            // focus for the name: the name typed there.
+            await t.within(page, async () => (await focusOf(page)).where === 'code tab field', 3000, 'the fence’s field')
+            await typeKeys(page, 'js')
+            await focusedFieldAnswered(page)
             await page.keyboard.press('Enter')
-            await page.waitForTimeout(300)
             await page.keyboard.press('Enter')
-            await page.waitForTimeout(300)
-            await page.keyboard.type('let first = 1', { delay: 40 })
+            // The name taken: the caret in the code.
+            await t.within(page, () => page.evaluate(() => !!document.activeElement?.classList.contains('cm-content')), 3000, 'the caret in the code')
+            // The code view drawn with the caret (its first key was lost
+            // when typed the instant the focus arrived).
+            await frames(page)
+            await idle(page)
+            await typeKeys(page, 'let first = 1')
             const block = await page.locator('.ezco-mde-body .cm-editor').first().boundingBox()
             await page.mouse.click(block.x + 50, block.y + block.height + 30)
-            await page.waitForTimeout(150)
-            await page.keyboard.type('After the block.', { delay: 40 })
-            await page.waitForTimeout(1500)
+            await selectionRead(page)
+            await typeKeys(page, 'After the block.')
+            await idle(page)
             t.eq(await md(page), '```js\nlet first = 1\n```\n\nAfter the block.', 'the note as typed')
             await t.shots('made')
             t.step('test.md, then back through the title bar')
             await openFile(page, 'test.md')
-            await page.waitForTimeout(1000)
+            await fileOpen(page, 'test.md')
             await openFile(page, name)
-            const stolen = await stolenWithin(page, 3000)
-            t.eq(stolen, null, 'no code tab field holds the focus when the note opens')
+            await fileOpen(page, name)
+            t.eq(await stolen(page), null, 'no code tab field holds the focus when the note opens')
             await t.shots('back')
             t.step('the person types straight away')
-            await page.keyboard.type('Hello', { delay: 60 })
-            await page.waitForTimeout(400)
+            await typeKeys(page, 'Hello')
+            await drawn(page)
             t.eq(await tabs(page), ['js'], 'the block\'s tab still reads js')
             await t.shots('typed-at-once')
         },
     },
     {
         name: 'accept-focus-comment-card-then-click',
+        // A press held as a hand holds one (until the browser has seen it)
+        // into the note right after a comment card was clicked is lost:
+        // the card's redraw on the press moves the note under it. An
+        // instant press (the pass's harness) got through. SESSION.md.
+        open: 'editor: a held press into the note after a comment card click is lost (the card redraws on the press)',
         tags: ['focus', 'accept', 'comments'],
         async run(t) {
             const page = await openTestNote(t)
@@ -226,13 +263,13 @@ export const scenarios = [
             await t.shots('caret-at-use')
             t.step('a click on alice\'s comment in the panel (1400 wide)')
             await page.mouse.click(1200, 211)
-            await page.waitForTimeout(1000)
+            await settledNote(page)
             await t.shots('card-clicked')
             t.step('back to the top by the wheel, a click at the end of "This editor supports…", type')
             await clickEnd(page, 'This editor supports')
             const word = ` Phi${tag()}`
-            await page.keyboard.type(word, { delay: 60 })
-            await page.waitForTimeout(300)
+            await typeKeys(page, word)
+            await drawn(page)
             const m = await md(page)
             t.expect(m.includes(`syntax.${word}`), `the keys land where clicked (${m.includes(`completion${word}`) ? 'they landed at the earlier caret, after "a completion"' : 'elsewhere'})`)
             await t.shots('typed')

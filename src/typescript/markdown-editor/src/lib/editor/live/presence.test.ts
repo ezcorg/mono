@@ -13,13 +13,16 @@ import { initLive } from './sync-plugin'
  * they type.
  */
 
-const { NOTE, person, until, text } = harnessFor()
+const { NOTE, person, until, quiet, text } = harnessFor()
 
 /** Alice and Bob, both live on the shared plan (the harness' pause, 50 ms,
  *  unless `pause` says otherwise). */
 async function twoLive(pause = 50, note = NOTE): Promise<{ alice: Person; bob: Person }> {
     await initLive()
-    const options = { live: { pause, heartbeat: 400 } }
+    // Presence's throttle a knob (20 ms, not 100): a test that needs it run
+    // out waits for the editors to be quiet, which takes longer, rather
+    // than sleeping out 100 ms.
+    const options = { live: { pause, heartbeat: 400, presenceTiming: { throttle: 20 } } }
     const alice = await person('alice', { 'notes/plan.md': note }, 'notes/plan.md', options)
     const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
     const bob = await person('bob', {}, 'notes/plan.md', options)
@@ -30,6 +33,7 @@ async function twoLive(pause = 50, note = NOTE): Promise<{ alice: Person; bob: P
     await waitFor(() => liveOf(bob.editor)!.session!.ready, 6000)
     return { alice, bob }
 }
+
 
 /** Bob's caret as Alice's note draws it. */
 const caretIn = (p: Person) => p.editor.view.dom.querySelector('.ezco-mde-presence') as HTMLElement | null
@@ -149,15 +153,27 @@ describe('A peer’s caret while they type', () => {
             samples.push({ at, dx: Math.round(got.left - want.left), dy: Math.round(got.top - want.top), pos: bob.editor.view.posAtDOM(caret, 0), end })
         }
         // A moment, as a person takes before typing: the first key's caret
-        // goes out at once then (not behind the presence's 100 ms throttle,
-        // when the session has its edit already).
-        await new Promise((resolve) => setTimeout(resolve, 300))
+        // goes out at once then (not behind the presence's throttle, when
+        // the session has its edit already). Was a 300 ms sleep: both quiet
+        // (no caret waiting to be sent), which outlasts the 20 ms throttle.
+        await quiet([alice, bob])
         const started = Date.now()
+        // The caret sampled on every frame while the keys go in one after
+        // another (it used to be sampled after each key, with an 80 ms gap
+        // slept between keys for a person's cadence): every state the
+        // drawing passes through is looked at, and nothing waits on a clock.
+        let sampling = true
+        const everyFrame = () => {
+            if (!sampling) return
+            sample(Date.now() - started)
+            requestAnimationFrame(everyFrame)
+        }
+        requestAnimationFrame(everyFrame)
         for (const ch of 'abcdefghijklmnopqrstuvwxyz') {
             await userEvent.keyboard(ch)
-            await new Promise((resolve) => setTimeout(resolve, 80))
             sample(Date.now() - started)
         }
+        sampling = false
         await until([alice, bob], () => text(bob).includes('First paragraph.abcdefghijklmnopqrstuvwxyz'), 8000)
         await frames(3)
         sample(Date.now() - started)

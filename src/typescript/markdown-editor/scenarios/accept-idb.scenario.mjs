@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { titleBarOf, waitFor } from './lib.mjs'
+import { typeKeys, fileOpen, frames, idle, ready, titleBarOf, waitFor } from './lib.mjs'
 
 const field = (page) => page.locator('.mac-titlebar .cm-toolbar-input').first()
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].filter((r) => r.getBoundingClientRect().height > 0).map((r) => r.textContent ?? ''))
@@ -32,7 +32,7 @@ async function titleBar(page, text, want) {
     await page.keyboard.press('Escape')
     await field(page).click()
     await page.keyboard.press('Control+KeyA')
-    await page.keyboard.type(text, { delay: 20 })
+    await typeKeys(page, text)
     await waitFor(page, async () => (await rows(page)).some((r) => r.includes(want)), 10_000, `the row "${want}"`)
     // Enter on the first row, as the keyboard person does; a click on a
     // row further down.
@@ -47,16 +47,19 @@ async function openNote(page, name, ms = 300_000) {
         await page.keyboard.press('Escape')
         await field(page).click()
         await page.keyboard.press('Control+KeyA')
-        await page.keyboard.type(name, { delay: 10 })
+        await typeKeys(page, name)
         // A search over Firefox's OPFS on a disk takes ~13 s after the
         // import (every hit's file read for its line; "Searching…" says so
         // meanwhile): typing it again every 4 s restarted it for ever.
         const found = await waitFor(page, async () => (await rows(page)).some((r) => r.startsWith(name)), 60_000, name).catch(() => false)
         if (!found) return false
         await page.keyboard.press('Enter')
-        return waitFor(page, () => page.evaluate((n) => document.querySelector('.mac-titlebar .cm-toolbar-input')?.value === n && window.editor.getText().length > 0, name), 20_000, `${name} open`).catch(() => false)
+        return true
     }, ms, `${name} by the search`)
-    await page.waitForTimeout(1500)
+    // Open: the persistence's file is it, loaded, its code blocks' files
+    // read (the title field naming it says only what was typed).
+    await fileOpen(page, name, 60_000)
+    await frames(page)
 }
 
 /** The settings mode, filtered to the storage backend's row: its words. */
@@ -66,7 +69,7 @@ async function backendRow(page) {
     await page.keyboard.press('Control+KeyA')
     await page.keyboard.press('Backspace')
     await page.locator('.cm-search-result-label', { hasText: /^Settings$/ }).first().click()
-    await page.keyboard.type('storage', { delay: 20 })
+    await typeKeys(page, 'storage')
     await waitFor(page, async () => (await rows(page)).some((r) => r.includes('Storage')), 5000, 'the Storage row')
     return (await rows(page)).find((r) => r.includes('Storage'))
 }
@@ -100,11 +103,10 @@ export const scenarios = [
         async run(t) {
             const context = await t.newContext()
             const page = await context.newPage()
-            const dir = path.resolve('tmp/scenarios/idb-switch-recipe')
+            const dir = t.dir
             fs.mkdirSync(dir, { recursive: true })
             await page.goto(t.url, { waitUntil: 'domcontentloaded' })
-            await page.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 400_000 })
-            await page.waitForTimeout(800)
+            await ready(page, { withText: true, timeout: 400_000 })
 
             t.step('the store it opened')
             const target = t.browser === 'firefox' ? 'opfs' : 'indexeddb'
@@ -117,22 +119,23 @@ export const scenarios = [
             const comment = `A comment of mine, ${tag}.`
             await field(page).click()
             await page.keyboard.press('Control+KeyA')
-            await page.keyboard.type(mine, { delay: 15 })
+            await typeKeys(page, mine)
             await waitFor(page, async () => (await rows(page)).some((r) => r.startsWith('Create new file')), 5000, 'Create new file')
             await page.locator('.cm-search-result-label', { hasText: 'Create new file' }).first().click()
             await waitFor(page, () => page.evaluate(() => document.activeElement?.classList.contains('ezco-mde-body')), 10_000, 'the new note to take the focus')
-            await page.keyboard.type(`# Mine ${tag}\nFirst line of mine.\nSecond line herre`, { delay: 15 })
+            await typeKeys(page, `# Mine ${tag}\nFirst line of mine.\nSecond line herre`)
             await page.keyboard.press('Backspace')
             await page.keyboard.press('Backspace')
-            await page.keyboard.type('e.', { delay: 15 })
+            await typeKeys(page, 'e.')
             await page.locator('.ezco-mde-body p', { hasText: 'First line' }).first().dblclick({ position: { x: 10, y: 8 } })
             await page.locator('.ezco-mde-selection-menu-btn').click()
             await page.locator('.ezco-mde-context-menu-item', { hasText: /comment/i }).first().click()
-            await page.waitForTimeout(300)
-            await page.keyboard.type(comment, { delay: 15 })
+            // The composer open, its field holding the focus.
+            await waitFor(page, () => page.evaluate(() => !!document.activeElement?.closest('[class*=comment]')), 5000, 'the comment composer')
+            await typeKeys(page, comment)
             await page.getByRole('button', { name: /^Comment$/ }).click()
-            await page.waitForTimeout(2500)
-            t.expect(await bodyHas(page, comment), 'my comment shows')
+            await t.within(page, () => bodyHas(page, comment), 10_000, 'my comment shows')
+            await idle(page)
             await t.shot(page, 'my-note')
 
             const names = [mine, 'test.md', 'sharing.md', 'docs/remaining.md']
@@ -162,18 +165,18 @@ export const scenarios = [
             for (let i = 0; i < 4 && !row.toLowerCase().endsWith(target); i++) {
                 await page.keyboard.press('ArrowDown')
                 await page.keyboard.press('Enter')
-                await page.waitForTimeout(500)
+                const was = row
+                await waitFor(page, async () => (await backendRow(page)) !== was, 5000, 'the row to change')
                 row = await backendRow(page)
             }
             t.expect(row.toLowerCase().endsWith(target), `the setting reads ${target}: ${row}`)
             await t.shot(page, 'switched')
             await page.keyboard.press('Escape')
-            await page.waitForTimeout(1500)
+            await idle(page)
 
             t.step('reload')
             await page.reload({ waitUntil: 'domcontentloaded' })
-            await page.waitForFunction(() => !!window.editor && !!document.querySelector('.ezco-mde-body'), null, { timeout: 400_000 })
-            await page.waitForTimeout(2000)
+            await ready(page, { timeout: 400_000 })
             await t.shot(page, 'reloaded')
             // What a person checks first: which store this is now.
             const after = await backendRow(page)
@@ -193,7 +196,10 @@ export const scenarios = [
             t.step('the vault as it was')
             for (const name of names) {
                 await openNote(page, name)
-                t.eq(await textOf(page), before[name], `${name} after the recipe`)
+                // A fence showing a region of a file (test.md's example.ts
+                // lines) fills a moment after its block has read the file:
+                // the note as it was, waited for.
+                await t.within(page, async () => (await textOf(page)) === before[name], 15_000, `${name} as it was`)
             }
             await openNote(page, mine)
             // Waited for, not slept on: over Firefox's OPFS on a disk the

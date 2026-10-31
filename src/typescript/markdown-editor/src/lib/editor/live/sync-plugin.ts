@@ -139,7 +139,8 @@ export interface LiveSessionOptions {
     /** How often the heads go to every peer again (ms, 10 s): a heartbeat
      *  that also asks again for anything lost. 0 for none. */
     heartbeat?: number
-    /** A peer heard from in this long counts as live (ms, 30 s). */
+    /** A peer heard from in this long counts as live (ms, 30 s): the
+     *  liveness window. */
     liveFor?: number
     /** Changes held from one actor at most (200): a flood from one key
      *  cannot crowd out the others'. */
@@ -316,6 +317,12 @@ export class LiveSession {
      *  already: `editor.registerPlugin(session.plugin)`). */
     readonly plugin: Plugin
     private work: Promise<void> = Promise.resolve()
+    /** Work queued and not yet done (`enqueue`): signing, verifying,
+     *  applying. */
+    private queued = 0
+    /** Heartbeats since the session was made (tests wait for one rather
+     *  than for its interval). */
+    beats = 0
     private readonly id: string
     private readonly verify: Verify
     private readonly pauseMs: number
@@ -558,8 +565,35 @@ export class LiveSession {
 
     /** Work in order, a failure recorded and the queue carried on. */
     private enqueue(fn: () => void | Promise<void>): Promise<void> {
-        this.work = this.work.then(fn).catch((error) => console.error('liveSession:', error))
+        this.queued++
+        this.work = this.work
+            .then(fn)
+            .catch((error) => console.error('liveSession:', error))
+            .finally(() => this.queued--)
         return this.work
+    }
+
+    // What a test waits on (testing.ts): read-only.
+
+    /** Edits typed and not yet a change (the flush pause running). */
+    pendingOps(): number {
+        return this.ops.length
+    }
+
+    /** Whether work is queued: a change being signed, verified or applied. */
+    busy(): boolean {
+        return this.queued > 0
+    }
+
+    /** Changes this replica holds: applied (its own and the peers'), and
+     *  kept as suggestions. Two replicas in step hold as many. */
+    changeCount(): number {
+        return this.changesByHash.size + this.held.size
+    }
+
+    /** When the last change was made here (ms since the epoch), or 0. */
+    lastFlushAt(): number {
+        return this.lastFlush
     }
 
     // --------------------------------------------------------------------------
@@ -571,7 +605,11 @@ export class LiveSession {
         // The heartbeat runs while an editor shows the session.
         const every = this.options.heartbeat ?? 10_000
         clearInterval(this.beat)
-        if (every > 0) this.beat = setInterval(() => this.resync(), every)
+        if (every > 0)
+            this.beat = setInterval(() => {
+                this.beats++
+                this.resync()
+            }, every)
         this.schema = view.state.schema
         this.adapter = automergeAdapter(this.schema)
         this.units = unitSchema(this.schema)

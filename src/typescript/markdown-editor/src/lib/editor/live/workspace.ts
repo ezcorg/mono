@@ -1123,6 +1123,8 @@ export interface Presence {
      *  of its characters can be placed now). */
     redraw(): void
     carets(): Caret[]
+    /** This replica's caret waits for the throttle to be sent (tests). */
+    pending(): boolean
 }
 
 /** The changes' op ranges, by hash (a change is immutable). */
@@ -1205,7 +1207,21 @@ function latestSuggestionEnd(session: LiveSession, doc: PMNode, key: string): nu
     return theirs.reduce((latest, group) => ((time.get(group.tip) ?? 0) >= (time.get(latest.tip) ?? 0) ? group : latest)).to
 }
 
-export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: string) => number): Presence {
+/** Presence's windows (ms): see `LiveHostOptions.presenceTiming`. */
+export interface PresenceTiming {
+    /** The least time between two sends of this replica's caret (100). */
+    throttle?: number
+    /** How often this replica's caret is said again, so an idle peer's
+     *  stays drawn (10 s). */
+    heartbeat?: number
+    /** A peer's caret not heard of for this long goes (30 s). */
+    forget?: number
+    /** How often carets are looked at for that (5 s). */
+    sweep?: number
+}
+
+export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: string) => number, timing: PresenceTiming = {}): Presence {
+    const throttle = timing.throttle ?? 100
     const carets = new Map<string, Caret>()
     let last = 0
     let pending: ReturnType<typeof setTimeout> | null = null
@@ -1357,10 +1373,10 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             sentCursor = cursor
             session.sendEphemeral({ t: 'presence', key: share.device.id, name: storage.nameOf(share.device.id) === 'You' ? shortName(share) : storage.nameOf(share.device.id), cursor })
         }
-        if (immediately || now - last >= 100) {
+        if (immediately || now - last >= throttle) {
             if (pending) clearTimeout(pending)
             go()
-        } else if (!pending) pending = setTimeout(go, 100 - (now - last))
+        } else if (!pending) pending = setTimeout(go, throttle - (now - last))
     }
 
     // This replica's caret again every 10 s, so an idle peer's stays; and
@@ -1372,13 +1388,13 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
         const heartbeat = setInterval(() => {
             sentCursor = null
             send()
-        }, 10_000)
+        }, timing.heartbeat ?? 10_000)
         const sweep = setInterval(() => {
-            const cutoff = Date.now() - 30_000
+            const cutoff = Date.now() - (timing.forget ?? 30_000)
             let gone = false
             for (const [key, caret] of carets) if (caret.seen < cutoff) gone = carets.delete(key) || gone
             if (gone) redraw()
-        }, 5000)
+        }, timing.sweep ?? 5000)
         return () => {
             clearInterval(heartbeat)
             clearInterval(sweep)
@@ -1441,6 +1457,7 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             if (carets.size) redraw()
         },
         carets: () => [...carets.values()],
+        pending: () => pending !== null,
     }
 }
 

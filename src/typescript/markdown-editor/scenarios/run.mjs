@@ -3,40 +3,56 @@
 // The scenario runner: the demo driven as the maintainer drives it
 // ==============================================================================
 //
-//   pnpm scenarios [--browser chromium|firefox|both] [--grep <name>]
-//                  [--url http://127.0.0.1:5173/] [--keep] [--headed] [--dark]
-//                  [--ff-profile <dir>] [--ff-disk]
+//   pnpm scenarios [--browser chromium|firefox|both] [--grep <name|tag>]
+//                  [--workers N] [--slow] [--acceptance] [--url http://127.0.0.1:5173/]
+//                  [--out <dir>] [--keep] [--headed] [--dark] [--ff-disk]
 //
 // Each `scenarios/*.scenario.mjs` exports `scenarios = [{ name, tags?,
-// browsers?, timeout?, run: async (t) => {} }]`. A scenario gets fresh
-// contexts: `t.host()` (the page on `?ws`, the demo's vault) and `t.peer()`
-// (the page on `?join&ws`, an empty vault), so the two sides are two
-// browser contexts joined by the dev server's relay (`ws-relay.ts`), as the
-// maintainer's two browsers are. See README.md for what a scenario must and
-// must not do.
+// browsers?, timeout?, slow?, solo?, timing?, run: async (t) => {} }]`. A
+// scenario gets fresh contexts: `t.host()` (the page on `?ws`, the demo's
+// vault) and `t.peer()` (the page on `?join&ws`, an empty vault), so the two
+// sides are two browser contexts joined by the dev server's relay
+// (`ws-relay.ts`), as the maintainer's two browsers are. See README.md for
+// what a scenario must and must not do.
 //
-// One browser at a time, scenarios in sequence. A failed scenario records
-// its error, a last screenshot of each side and the pages' console errors,
-// and the run goes on. Output: a table on stdout, `tmp/scenarios/report.json`
-// and the screenshots under `tmp/scenarios/<browser>[-dark]/<scenario>/`; the exit
-// code is 1 on any failure.
+// How a run is laid out (operator message m8: the suite made cheap):
 //
-// Browsers: `CHROMIUM_BIN` and `FIREFOX_BIN` name the executables (on this
-// machine the wrappers in /work/bin; Playwright's own otherwise). Firefox's
-// host is a persistent profile (`--ff-profile`; by default
-// `ff-profile-scn-host-<port>`, per dev server port so two worktrees' runs
-// never lock one profile), warmed once per run. Its peer is a fresh context
-// of a second Firefox: `?join` restores nothing.
+// - Both engines at once, and within an engine `--workers` workers (by
+//   default a sixth of the cores each: what this VM sustains), every worker a browser of its own
+//   taking scenarios off the engine's queue. Scenarios are isolated by
+//   construction: fresh contexts, a device key per page (sessionStorage),
+//   so the relay's connections (keyed by device identity) of two scenarios
+//   never meet.
+// - The longest scenarios go first (by the last run's times, read from the
+//   report), so the queue does not end on one long tail.
+// - `slow` scenarios (the one real-time proof of each timing window) run
+//   only with `--slow` or when `--grep` names them; `solo` ones (a scenario
+//   that needs the machine to itself) run after every pool has drained,
+//   one at a time.
+// - `open: '<why>'`: a scenario that fails on an editor bug recorded for
+//   the stream that fixes it. It runs and is reported apart ("open"); its
+//   failure does not fail the run, and its passing is said, so the marker
+//   can go.
+// - No screenshots unless `--acceptance` (every `t.shot`) or a scenario
+//   fails (a last one of each side).
 //
-// Firefox's profiles live on tmpfs (/dev/shm) where there is one: Firefox's
-// OPFS syncs the disk several times per file, and on this machine's disk
-// (about 22 ms an fsync) the demo's first open took 90-180 s and each
-// scenario 15-30 s; on tmpfs, 1.5 s and 6-7 s, as in Chromium.
-// `--ff-disk` keeps them on disk (/work, and the system's temp directory),
-// to see what a slow disk does.
+// Firefox: every context is fresh, as in Chromium. The profile Playwright
+// makes for a launched Firefox lives in the system's temp directory, which
+// the runner points at tmpfs (/dev/shm) where there is one: Firefox's OPFS
+// syncs the disk several times per file, and on this machine's disk (about
+// 22 ms an fsync) the demo's first open took 90-180 s; on tmpfs a fresh
+// context opens the host page in about 2 s (measured, m3-fast-suite.md), so
+// the persistent host profile the runner used to keep (and warm, and share
+// between scenarios) is gone. `--ff-disk` keeps the temp directory as it is.
+//
+// Output: a line per scenario as it ends, then a table, the ten slowest, the
+// wall and CPU time; `<out>/report.json`, and screenshots under
+// `<out>/<browser>[-dark]/<scenario>/`. The exit code is 1 on any failure.
+// `--out` defaults to `tmp/scenarios`.
 
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { makeT } from './lib.mjs'
@@ -50,8 +66,15 @@ const pw = require('playwright')
 // Arguments
 // ------------------------------------------------------------------------------
 
+// Workers per engine by default: a sixth of the cores (2 on this 12-core
+// VM). Measured on it (m3-fast-suite.md): 4 per engine finished in 10.5
+// min but the load broke 16 scenarios (the typing peer losing its own
+// words, menus late: the editor under load, SESSION.md), 3 in 11.8 min with
+// 7, 2 in 15.6 min with none beyond the open ones.
+const DEFAULT_WORKERS = Math.max(1, Math.floor((os.availableParallelism?.() ?? os.cpus().length) / 6))
+
 function parseArgs(argv) {
-    const args = { browser: 'chromium', grep: null, url: 'http://127.0.0.1:5173/', keep: false, headed: false, dark: false, ffProfile: null, ffDisk: false }
+    const args = { browser: 'both', grep: null, url: 'http://127.0.0.1:5173/', keep: false, headed: false, dark: false, ffDisk: false, workers: DEFAULT_WORKERS, slow: false, acceptance: false, out: null }
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i]
         const value = () => {
@@ -62,10 +85,13 @@ function parseArgs(argv) {
         if (a === '--browser') args.browser = value()
         else if (a === '--grep') args.grep = value()
         else if (a === '--url') args.url = value()
+        else if (a === '--workers') args.workers = Math.max(1, Number(value()) || 1)
+        else if (a === '--slow') args.slow = true
+        else if (a === '--acceptance') args.acceptance = true
+        else if (a === '--out') args.out = value()
         else if (a === '--keep') args.keep = true
         else if (a === '--headed') args.headed = true
         else if (a === '--dark') args.dark = true
-        else if (a === '--ff-profile') args.ffProfile = value()
         else if (a === '--ff-disk') args.ffDisk = true
         else if (a === '--help' || a === '-h') {
             console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(4, 8).join('\n').replace(/^\/\/ ?/gm, ''))
@@ -78,61 +104,46 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2))
-const OUT = path.join(pkg, 'tmp', 'scenarios')
+const OUT = path.resolve(pkg, args.out ?? path.join('tmp', 'scenarios'))
 const port = new URL(args.url).port || '80'
-console.log(`scenarios against ${args.url}`)
+const started = Date.now()
+console.log(`scenarios against ${args.url}, ${args.workers} worker${args.workers === 1 ? '' : 's'} per engine${args.acceptance ? ', acceptance (every step shot)' : ''}`)
 
 // ------------------------------------------------------------------------------
 // Diagnostics: what closed, crashed or grew, and when
 // ------------------------------------------------------------------------------
 
-// A suite that dies part-way (every later scenario failing in 0 s, the
-// browser gone) leaves no trace in a scenario's own report. So every page,
-// context and browser the runner makes is watched, and each `crash`,
-// `close` and `disconnected` is written to `tmp/scenarios/events.log` with
-// the scenario and step it happened in; every ten seconds a line there
-// gives the machine's free memory, /dev/shm's use and the RSS and thread
-// count of each browser the runner started (its process tree).
+// A suite that dies part-way leaves no trace in a scenario's own report. So
+// every page, context and browser the runner makes is watched, and each
+// `crash`, `close` and `disconnected` is written to `<out>/events.log` with
+// the worker, scenario and step it happened in; every ten seconds a line
+// there gives the machine's free memory, /dev/shm's use and the RSS and
+// thread count of each browser the runner started (its process tree).
 fs.mkdirSync(OUT, { recursive: true })
 const EVENTS = path.join(OUT, 'events.log')
 fs.writeFileSync(EVENTS, '')
-const now = { browser: null, scenario: null, t: null }
-const where = () => `${now.browser ?? '-'} ${now.scenario ?? '-'} [${now.t?.steps.at(-1) ?? '-'}]`
-function event(what) {
-    fs.appendFileSync(EVENTS, `${new Date().toISOString()} ${where()} ${what}\n`)
+function event(worker, what) {
+    const where = worker ? `${worker.label} ${worker.scenario ?? '-'} [${worker.t?.steps.at(-1) ?? '-'}]` : '-'
+    fs.appendFileSync(EVENTS, `${new Date().toISOString()} ${where} ${what}\n`)
 }
 const watched = new WeakSet()
-function watchPage(page, label) {
+function watchPage(worker, page, label) {
     if (watched.has(page)) return
     watched.add(page)
     const url = () => page.url().replace(args.url, '/').slice(0, 60)
     page.on('crash', () => {
-        event(`CRASH page ${label} ${url()}`)
-        console.log(`\n    !! ${label} page crashed (${url()})`)
+        event(worker, `CRASH page ${label} ${url()}`)
+        console.log(`\n    !! ${worker.label}: ${label} page crashed (${url()})`)
     })
-    page.on('close', () => event(`close page ${label} ${url()}`))
+    page.on('close', () => event(worker, `close page ${label} ${url()}`))
 }
-function watchContext(context, label) {
+function watchContext(worker, context, label) {
     if (watched.has(context)) return context
     watched.add(context)
-    for (const page of context.pages()) watchPage(page, label)
-    context.on('page', (page) => watchPage(page, label))
-    context.on('close', () => event(`close context ${label}`))
+    for (const page of context.pages()) watchPage(worker, page, label)
+    context.on('page', (page) => watchPage(worker, page, label))
+    context.on('close', () => event(worker, `close context ${label}`))
     return context
-}
-/** Set when a browser goes away while the runner still needs it (a
- *  crash, a kill from outside): the engine is relaunched before the next
- *  scenario rather than every later scenario failing in 0 s. */
-let closing = false
-let browserGone = null
-function watchBrowser(browser, label) {
-    browser.on('disconnected', () => {
-        event(`DISCONNECTED browser ${label}`)
-        if (closing) return
-        browserGone ??= `the ${label} browser went away (${where()})`
-        console.log(`\n    !! the ${label} browser is gone`)
-    })
-    return browser
 }
 
 /** The process tree under this runner: per direct child (a browser), its
@@ -172,35 +183,44 @@ function sample() {
         const kb = (k) => Number(mem.match(new RegExp(`^${k}:\\s*(\\d+)`, 'm'))?.[1] ?? 0)
         const shm = fs.statfsSync('/dev/shm')
         const shmUsed = ((shm.blocks - shm.bfree) * shm.bsize) / 2 ** 30
-        event(`sample avail ${(kb('MemAvailable') / 2 ** 20).toFixed(1)}G shm ${shmUsed.toFixed(1)}G self ${Math.round(process.memoryUsage().rss / 2 ** 20)}MB ${processTree()}`)
+        event(null, `sample avail ${(kb('MemAvailable') / 2 ** 20).toFixed(1)}G shm ${shmUsed.toFixed(1)}G self ${Math.round(process.memoryUsage().rss / 2 ** 20)}MB ${processTree()}`)
     } catch (error) {
-        event(`sample failed: ${error.message}`)
+        event(null, `sample failed: ${error.message}`)
     }
 }
 const sampler = setInterval(sample, 10_000)
 sampler.unref()
 
+/** This process's CPU time and its reaped children's (the browsers, once
+ *  closed), in seconds: /proc/self/stat's utime, stime, cutime, cstime. */
+function cpuSeconds() {
+    try {
+        const fields = fs.readFileSync('/proc/self/stat', 'utf8').replace(/^.*\) /, '').split(' ')
+        const ticks = [11, 12, 13, 14].reduce((sum, i) => sum + Number(fields[i]), 0)
+        return ticks / 100
+    } catch {
+        return null
+    }
+}
+
 // ------------------------------------------------------------------------------
 // Signals: a stop is a stop, not a dead browser
 // ------------------------------------------------------------------------------
 
-// A run is often wrapped in `timeout` (the agents' shell stops a command at
-// ten minutes, so `timeout 590 pnpm scenarios …`). When it expires, the
-// signal reaches this process; Playwright's own handler (`handleSIGTERM`,
-// on by default) then killed the browsers and returned, and the runner
-// went on: the scenario of the moment failed with "Target page, context
-// or browser has been closed", every later one in 0 s, and the report read
-// like a browser that died part-way. So the browsers are launched without
-// Playwright's handlers, and the runner takes the signal itself: it says
-// so, ends the scenario of the moment as interrupted, runs no more, writes
-// the report (the rest marked not run) and exits 128 + the signal's number.
-// A signal again, later, exits at once; one within two seconds is the
-// same stop arriving twice (`timeout` signals the process group, and pnpm
-// passes it on to this process as well).
+// A run is often wrapped in `timeout`. When it expires, the signal reaches
+// this process; Playwright's own handler (`handleSIGTERM`, on by default)
+// would kill the browsers and return, and the run would go on with every
+// later scenario failing in 0 s. So the browsers are launched without
+// Playwright's handlers and the runner takes the signal itself: it says so,
+// ends the scenarios of the moment as interrupted, runs no more, writes the
+// report (the rest marked not run) and exits 128 + the signal's number. A
+// signal again, later, exits at once; one within two seconds is the same
+// stop arriving twice (`timeout` signals the process group, and pnpm passes
+// it on as well).
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 }
 let interrupted = null
 let interruptedAt = 0
-let interrupt = () => {}
+const interrupts = new Set()
 for (const signal of Object.keys(SIGNALS)) {
     process.on(signal, () => {
         if (interrupted) {
@@ -209,9 +229,9 @@ for (const signal of Object.keys(SIGNALS)) {
         }
         interrupted = signal
         interruptedAt = Date.now()
-        event(`SIGNAL ${signal}: the run stops`)
+        event(null, `SIGNAL ${signal}: the run stops`)
         console.log(`\n    !! ${signal}: the run stops here (a \`timeout\` expiring?); the report marks the rest not run`)
-        interrupt(signal)
+        for (const stop of interrupts) stop(signal)
     })
 }
 const noSignalHandlers = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }
@@ -224,11 +244,19 @@ const files = fs.readdirSync(here).filter((f) => f.endsWith('.scenario.mjs')).so
 const all = []
 for (const file of files) {
     const mod = await import(pathToFileURL(path.join(here, file)).href)
-    for (const s of mod.scenarios ?? []) all.push({ ...s, file })
+    for (const s of mod.scenarios ?? []) all.push({ ...s, file, slow: !!(s.slow || s.tags?.includes('slow')), solo: !!(s.solo || s.tags?.includes('solo')) })
 }
-const wanted = all.filter((s) => !args.grep || s.name.includes(args.grep) || (s.tags ?? []).includes(args.grep))
+const names = new Set()
+for (const s of all) {
+    if (names.has(s.name)) throw new Error(`Two scenarios are named ${s.name}`)
+    names.add(s.name)
+}
+const matches = (s) => !args.grep || s.name.includes(args.grep) || (s.tags ?? []).includes(args.grep) || s.file.includes(args.grep)
+// A slow scenario runs with `--slow`, or when the grep names it exactly.
+const wanted = all.filter((s) => matches(s) && (!s.slow || args.slow || s.name === args.grep))
+const skippedSlow = all.filter((s) => matches(s) && s.slow && !wanted.includes(s))
 if (!wanted.length) {
-    console.error(`No scenario matches ${args.grep}`)
+    console.error(`No scenario matches ${args.grep}${skippedSlow.length ? ` (${skippedSlow.length} slow: --slow)` : ''}`)
     process.exit(1)
 }
 
@@ -241,8 +269,14 @@ try {
     process.exit(1)
 }
 
+// The last run's times, to start the longest first.
+const lastTimes = new Map()
+try {
+    for (const r of JSON.parse(fs.readFileSync(path.join(OUT, 'report.json'), 'utf8')).results ?? []) if (r.ms) lastTimes.set(`${r.browser} ${r.name}`, r.ms)
+} catch {}
+
 // ------------------------------------------------------------------------------
-// Browsers
+// Browsers: one per worker
 // ------------------------------------------------------------------------------
 
 const VIEWPORT = { width: 1400, height: 900 }
@@ -267,196 +301,164 @@ function isWritableDir(dir) {
     }
 }
 
-/** The browsers for one engine: `newHost()` and `newPeer()` give a fresh
- *  context each, `close()` ends them all. */
-async function engine(name) {
-    const type = pw[name]
-    const executablePath = executableOf(name)
-    const headless = !args.headed
-    const launched = []
-    const launch = async () => {
-        const browser = watchBrowser(await type.launch({ executablePath, headless, ...noSignalHandlers }), `${name}#${launched.length}`)
-        launched.push(browser)
-        return browser
-    }
+// Firefox's launched profile goes to the system's temp directory, read when
+// the browser is launched: tmpfs, unless `--ff-disk`.
+if (!args.ffDisk && isWritableDir('/dev/shm')) process.env.TMPDIR = '/dev/shm'
 
-    if (name === 'chromium') {
-        const browser = await launch()
-        return {
-            newHost: async () => watchContext(await browser.newContext(contextOptions(name)), 'host'),
-            newPeer: async () => watchContext(await browser.newContext(contextOptions(name)), 'peer'),
-            close: async () => {
-                closing = true
-                for (const b of launched) await b.close().catch(() => {})
-                closing = false
-            },
-        }
-    }
-
-    // Firefox: the host's profile persists (the snapshot restored once); a
-    // persistent context is the whole browser, so each scenario gets a new
-    // page in it, its own `sessionStorage` (so its own device key), with
-    // the demo's seed files written afresh (the init script below), and
-    // the pages of the scenario before it closed.
-    const tmpfs = !args.ffDisk && isWritableDir('/dev/shm')
-    // The peer's throwaway profile goes where Playwright makes it, the
-    // system's temp directory, read when the browser is launched.
-    if (tmpfs) process.env.TMPDIR = '/dev/shm'
-    const dir = args.ffProfile ?? `${tmpfs ? '/dev/shm' : '/work'}/ff-profile-scn-host-${port}`
-    fs.mkdirSync(dir, { recursive: true })
-    const persistent = await type.launchPersistentContext(dir, { executablePath, headless, ...noSignalHandlers, viewport: VIEWPORT, colorScheme: args.dark ? 'dark' : 'light' })
-    watchContext(persistent, 'host(persistent)')
-    persistent.on('close', () => {
-        if (closing) return
-        browserGone ??= `the persistent Firefox (the host) went away (${where()})`
-        console.log('\n    !! the persistent Firefox (the host) is gone')
-    })
-    const peerBrowser = await launch()
-    // Firefox closes a persistent context's window with its last page, and
-    // refuses new pages after: one page stays open (blank) for the run.
-    const keeper = persistent.pages()[0] ?? (await persistent.newPage())
-    let warmed = false
-    const others = () => persistent.pages().filter((page) => page !== keeper)
-    return {
-        newHost: async () => {
-            if (!warmed) {
-                warmed = true
-                const t0 = Date.now()
-                process.stdout.write(`firefox: warming the host profile ${dir} … `)
-                await keeper.goto(`${args.url}?ws`, { waitUntil: 'domcontentloaded' })
-                await keeper.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 400_000 })
-                console.log(`${Math.round((Date.now() - t0) / 1000)} s`)
-                await keeper.goto('about:blank')
-            }
-            for (const page of others()) await page.close()
-            // A context-like face over the persistent one: pages made by
-            // `newPage`, closed with the scenario, the profile kept.
-            return {
-                newPage: () => persistent.newPage(),
-                addInitScript: (...a) => persistent.addInitScript(...a),
-                close: async () => {
-                    for (const page of others()) await page.close().catch(() => {})
-                },
-            }
-        },
-        newPeer: async () => watchContext(await peerBrowser.newContext(contextOptions(name)), 'peer'),
+/** A worker's browser: `newContext(side)` gives a fresh context, `close()`
+ *  ends the browser. `gone` is set when the browser goes away while the
+ *  worker still needs it (a crash, a kill from outside): the worker
+ *  relaunches it before its next scenario. */
+async function launchFor(worker) {
+    const type = pw[worker.engine]
+    const browser = await type.launch({ executablePath: executableOf(worker.engine), headless: !args.headed, ...noSignalHandlers })
+    const handle = {
+        gone: null,
+        closing: false,
+        newContext: async (side) => watchContext(worker, await browser.newContext(contextOptions(worker.engine)), side),
         close: async () => {
-            closing = true
-            await persistent.close().catch(() => {})
-            for (const b of launched) await b.close().catch(() => {})
-            closing = false
+            handle.closing = true
+            await browser.close().catch(() => {})
         },
     }
+    browser.on('disconnected', () => {
+        event(worker, 'DISCONNECTED browser')
+        if (handle.closing) return
+        handle.gone ??= `the ${worker.label} browser went away (${worker.scenario ?? 'between scenarios'})`
+        console.log(`\n    !! the ${worker.label} browser is gone`)
+    })
+    return handle
 }
 
 // ------------------------------------------------------------------------------
-// Running
+// Running: a queue per engine, workers taking from it
 // ------------------------------------------------------------------------------
 
-const browsers = args.browser === 'both' ? ['chromium', 'firefox'] : [args.browser]
+const engines = args.browser === 'both' ? ['chromium', 'firefox'] : [args.browser]
 const results = []
-fs.mkdirSync(OUT, { recursive: true })
+const notRun = (engine, s, why) => ({ browser: engine, name: s.name, file: s.file, ok: false, ms: 0, error: why, failures: [], shots: [], console: [], log: [], steps: [], worker: null })
 
-const notRun = (browser, s, why) => ({ browser, name: s.name, file: s.file, ok: false, ms: 0, error: why, failures: [], shots: [], console: [], log: [], steps: [] })
-
-for (const browserName of browsers) {
-    const runnable = wanted.filter((s) => !s.browsers || s.browsers.includes(browserName))
-    if (!runnable.length) continue
+/** One scenario in a worker's browser: its `t`, the race against its time
+ *  limit and a stop, the result recorded. */
+async function runOne(worker, scenario) {
     if (interrupted) {
-        for (const s of runnable) results.push(notRun(browserName, s, `not run: the run was stopped by ${interrupted}`))
-        continue
+        results.push(notRun(worker.engine, scenario, `not run: the run was stopped by ${interrupted}`))
+        return
     }
-    let browsers_
-    try {
-        browsers_ = await engine(browserName)
-    } catch (error) {
-        for (const s of runnable) results.push(notRun(browserName, s, `launch: ${error.message}`))
-        continue
-    }
-    for (const [index, scenario] of runnable.entries()) {
-        if (interrupted) {
-            for (const s of runnable.slice(index)) results.push(notRun(browserName, s, `not run: the run was stopped by ${interrupted}`))
-            break
+    if (!worker.browser || worker.browser.gone) {
+        if (worker.browser) {
+            console.log(`    (relaunching ${worker.label}: ${worker.browser.gone})`)
+            event(worker, `relaunch: ${worker.browser.gone}`)
+            await worker.browser.close()
         }
-        // A browser that went away during the scenario before (a crash, a
-        // kill from outside) is relaunched, so it costs that one scenario.
-        if (browserGone) {
-            console.log(`    (relaunching ${browserName}: ${browserGone})`)
-            event(`relaunch: ${browserGone}`)
-            await browsers_.close()
-            browserGone = null
-            try {
-                browsers_ = await engine(browserName)
-            } catch (error) {
-                for (const s of runnable.slice(index)) results.push(notRun(browserName, s, `relaunch: ${error.message}`))
-                break
-            }
-        }
-        // Dark runs (`--dark`: the demo follows the system's scheme) keep
-        // their pictures apart from light ones.
-        const dir = path.join(OUT, args.dark ? `${browserName}-dark` : browserName, scenario.name)
-        if (!args.keep) fs.rmSync(dir, { recursive: true, force: true })
-        fs.mkdirSync(dir, { recursive: true })
-        const t = makeT({ browserName, url: args.url, dir, engine: browsers_, dark: args.dark })
-        Object.assign(now, { browser: browserName, scenario: scenario.name, t })
-        event('start')
-        const t0 = Date.now()
-        let error = null
-        const limit = scenario.timeout ?? (browserName === 'firefox' ? 600_000 : 240_000)
-        process.stdout.write(`${browserName} ${scenario.name} … `)
         try {
-            let timer
-            await Promise.race([
-                scenario.run(t),
-                new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${limit / 1000} s`)), limit))),
-                new Promise((_, reject) => (interrupt = (signal) => reject(new Error(`interrupted by ${signal}: the run was stopped`)))),
-            ]).finally(() => {
-                clearTimeout(timer)
-                interrupt = () => {}
-            })
-        } catch (e) {
-            error = e
+            worker.browser = await launchFor(worker)
+        } catch (error) {
+            worker.browser = null
+            results.push(notRun(worker.engine, scenario, `launch: ${error.message}`))
+            return
         }
-        // Say where an error came from when the browser went away under it.
-        if (browserGone && error) error = new Error(`${browserGone}: ${error.message}`, { cause: error })
-        // A failure leaves a last picture of each side.
-        if (error || t.failures.length) await t.lastShots().catch(() => {})
-        await t.close().catch(() => {})
-        const ms = Date.now() - t0
-        event(`end ${error ? `error ${String(error.message ?? error).split('\n')[0]}` : `${t.failures.length} failures`}`)
-        const ok = !error && !t.failures.length
-        console.log(`${ok ? 'ok' : 'FAILED'} (${(ms / 1000).toFixed(1)} s)`)
-        if (error) console.log(`    error: ${String(error.stack ?? error).split('\n').slice(0, 3).join('\n    ')}`)
-        for (const f of t.failures) console.log(`    ✗ ${f.step ? `[${f.step}] ` : ''}${f.message}`)
-        results.push({
-            browser: browserName,
-            name: scenario.name,
-            file: scenario.file,
-            ok,
-            ms,
-            error: error ? String(error.stack ?? error) : null,
-            failures: t.failures,
-            steps: t.steps,
-            log: t.lines,
-            shots: t.shotFiles.map((s) => path.relative(pkg, s)),
-            console: t.consoleErrors,
-        })
     }
-    await browsers_.close()
+    // Dark runs keep their pictures apart from light ones.
+    const dir = path.join(OUT, args.dark ? `${worker.engine}-dark` : worker.engine, scenario.name)
+    if (!args.keep) fs.rmSync(dir, { recursive: true, force: true })
+    const t = makeT({ browserName: worker.engine, url: args.url, dir, browser: worker.browser, dark: args.dark, acceptance: args.acceptance, timing: scenario.timing ?? 'fast' })
+    Object.assign(worker, { scenario: scenario.name, t })
+    event(worker, 'start')
+    const t0 = Date.now()
+    let error = null
+    const limit = scenario.timeout ?? (scenario.slow ? 300_000 : worker.engine === 'firefox' ? 120_000 : 90_000)
+    let stop
+    try {
+        let timer
+        await Promise.race([
+            scenario.run(t),
+            new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${limit / 1000} s`)), limit))),
+            new Promise((_, reject) => interrupts.add((stop = (signal) => reject(new Error(`interrupted by ${signal}: the run was stopped`))))),
+        ]).finally(() => {
+            clearTimeout(timer)
+            interrupts.delete(stop)
+        })
+    } catch (e) {
+        error = e
+    }
+    const gone = worker.browser.gone
+    if (gone && error) error = new Error(`${gone}: ${error.message}`, { cause: error })
+    // A failure leaves a last picture of each side.
+    if (error || t.failures.length) await t.lastShots().catch(() => {})
+    await t.close().catch(() => {})
+    const ms = Date.now() - t0
+    event(worker, `end ${error ? `error ${String(error.message ?? error).split('\n')[0]}` : `${t.failures.length} failures`}`)
+    const ok = !error && !t.failures.length
+    const over = ok && !scenario.slow && ms > 20_000 ? '  (over 20 s)' : ''
+    const lines = [`${worker.label} ${scenario.name} ${ok ? (scenario.open ? 'ok (open: passes now)' : 'ok') : scenario.open ? 'FAILED (open)' : 'FAILED'} (${(ms / 1000).toFixed(1)} s)${over}`]
+    if (error) lines.push(`    error: ${String(error.stack ?? error).split('\n').slice(0, 3).join('\n    ')}`)
+    for (const f of t.failures) lines.push(`    ✗ ${f.step ? `[${f.step}] ` : ''}${f.message}`)
+    console.log(lines.join('\n'))
+    results.push({
+        browser: worker.engine,
+        name: scenario.name,
+        file: scenario.file,
+        worker: worker.label,
+        slow: scenario.slow,
+        open: scenario.open ?? null,
+        ok,
+        ms,
+        error: error ? String(error.stack ?? error) : null,
+        failures: t.failures,
+        steps: t.steps,
+        log: t.lines,
+        shots: t.shotFiles.map((s) => path.relative(pkg, s)),
+        console: t.consoleErrors,
+    })
+    Object.assign(worker, { scenario: null, t: null })
 }
+
+/** `count` workers of `engine` taking scenarios off `queue` until it is
+ *  empty; each closes its browser at the end. */
+async function pool(engine, queue, count) {
+    const workers = Array.from({ length: Math.min(count, queue.length) }, (_, i) => ({ engine, label: `${engine}#${i + 1}`, browser: null, scenario: null, t: null }))
+    await Promise.all(
+        workers.map(async (worker) => {
+            for (let s = queue.shift(); s; s = queue.shift()) await runOne(worker, s)
+            await worker.browser?.close()
+        }),
+    )
+}
+
+const byEngine = new Map(engines.map((engine) => [engine, wanted.filter((s) => !s.browsers || s.browsers.includes(engine))]))
+const longestFirst = (engine) => (a, b) => (lastTimes.get(`${engine} ${b.name}`) ?? 30_000) - (lastTimes.get(`${engine} ${a.name}`) ?? 30_000)
+await Promise.all(engines.map((engine) => pool(engine, byEngine.get(engine).filter((s) => !s.solo).sort(longestFirst(engine)), args.workers)))
+// The scenarios that need the machine to themselves, one at a time.
+for (const engine of engines) for (const s of byEngine.get(engine).filter((s) => s.solo)) await pool(engine, [s], 1)
 
 // ------------------------------------------------------------------------------
 // Report
 // ------------------------------------------------------------------------------
 
-fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ url: args.url, at: new Date().toISOString(), results }, null, 2))
-const verdict = (r) => (r.ok ? 'ok' : /^not run/.test(r.error ?? '') ? 'not run' : /^Error: interrupted by/.test(r.error ?? '') ? 'stopped' : 'FAILED')
-const rows = results.map((r) => [r.browser, r.name, verdict(r), `${(r.ms / 1000).toFixed(1)} s`, r.ok ? '' : `${r.failures.length} assertion${r.failures.length === 1 ? '' : 's'}${r.error ? ', error' : ''}`])
+const wall = Date.now() - started
+const cpu = cpuSeconds()
+fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ url: args.url, at: new Date().toISOString(), workers: args.workers, wallMs: wall, cpuS: cpu, results }, null, 2))
+const verdict = (r) => (r.ok ? 'ok' : r.open && !/^not run|^Error: interrupted/.test(r.error ?? '') ? 'open' : /^not run/.test(r.error ?? '') ? 'not run' : /^Error: interrupted by/.test(r.error ?? '') ? 'stopped' : 'FAILED')
+const sorted = [...results].sort((a, b) => a.browser.localeCompare(b.browser) || a.file.localeCompare(b.file) || a.name.localeCompare(b.name))
+const rows = sorted.map((r) => [r.browser, r.name, verdict(r), `${(r.ms / 1000).toFixed(1)} s`, r.ok ? '' : `${r.failures.length} assertion${r.failures.length === 1 ? '' : 's'}${r.error ? ', error' : ''}`])
 const widths = [0, 1, 2, 3, 4].map((i) => Math.max(...rows.map((row) => row[i].length), ['browser', 'scenario', 'result', 'time', 'failed'][i].length))
 const line = (cells) => cells.map((c, i) => c.padEnd(widths[i])).join('  ')
 console.log('')
 console.log(line(['browser', 'scenario', 'result', 'time', 'failed']))
 for (const row of rows) console.log(line(row))
-console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed · ${path.relative(process.cwd(), path.join(OUT, 'report.json'))}`)
+console.log('\nthe ten slowest:')
+for (const r of [...results].sort((a, b) => b.ms - a.ms).slice(0, 10)) console.log(`  ${(r.ms / 1000).toFixed(1).padStart(6)} s  ${r.browser} ${r.name}${r.slow ? ' (slow)' : ''}`)
+const opens = results.filter((r) => r.open)
+if (opens.length) {
+    console.log('\nopen (editor bugs, not failing the run):')
+    for (const r of opens) console.log(`  ${r.ok ? 'passes now' : 'fails'}  ${r.browser} ${r.name}: ${r.open}`)
+}
+const over = results.filter((r) => !r.slow && r.ms > 20_000)
+if (over.length) console.log(`over 20 s and not marked slow: ${over.map((r) => `${r.browser} ${r.name}`).join(', ')}`)
+const minutes = (ms) => `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
+const gate = results.filter((r) => !r.open)
+console.log(`\n${gate.filter((r) => r.ok).length}/${gate.length} passed (and ${opens.filter((r) => r.ok).length}/${opens.length} open ones) in ${minutes(wall)} wall, ${cpu === null ? '?' : minutes(cpu * 1000)} CPU (runner and browsers), scenarios summed ${minutes(results.reduce((s, r) => s + r.ms, 0))} · ${path.relative(process.cwd(), path.join(OUT, 'report.json'))}`)
+if (skippedSlow.length) console.log(`${skippedSlow.length} slow scenario${skippedSlow.length === 1 ? '' : 's'} not run (--slow): ${skippedSlow.map((s) => s.name).join(', ')}`)
 if (interrupted) console.log(`stopped by ${interrupted}: ${results.filter((r) => /^not run/.test(r.error ?? '')).length} scenarios not run`)
-process.exit(interrupted ? 128 + SIGNALS[interrupted] : results.every((r) => r.ok) ? 0 : 1)
+process.exit(interrupted ? 128 + SIGNALS[interrupted] : gate.every((r) => r.ok) ? 0 : 1)
