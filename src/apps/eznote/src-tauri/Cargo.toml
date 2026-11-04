@@ -36,7 +36,7 @@ tauri-runtime = "=2.10.1"
 wry = { version = "=0.54.0", default-features = false }
 # `rustls-no-provider` plus `rustls` with `ring`: reqwest's `rustls` feature
 # brings AWS-LC (aws-lc-sys, a ~70 s C build) as its crypto provider, where
-# ring builds in seconds. link_preview installs ring before building a client.
+# ring builds in seconds. `run()` (src/lib.rs) installs ring for the process.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 url = "2"
