@@ -1260,6 +1260,7 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| aad0fb0d, f389a6db, 84ab5fa1 | AGPL-3.0-only as the licence of record on every package and crate of ours (LICENSE copies, `license` fields, `deny.toml`, `src/scripts/license.sh` with `--check` and per-manifest exceptions, attribution for the two adapted upstream files, font notices), the note m4-licensing.md (exceptions, dependency compatibility: `aws-lc-sys`'s OpenSSL part and an unlicensed font flagged; what the AGPL means for the published packages, as facts; the GPLv3 switch as a one-line decision) | C1; the operator's q1 answer kept AGPL | `src/scripts/license.sh --check` (715 headers reported missing until the header commit lands at the wrap-up) | landed |
 | 9afbb2e8 | m4-malleable.md: the design for molding the editor from within (declarative YAML mods first, scripts in a frame+worker sandbox behind consent, WASM through icanhaz; activation never syncs) | B9 asked for a design, no code | read the note | landed |
 | a36e7f45 | the fourth part's skeleton, the lead's note, the stream briefs under `/work/wt/briefs/m4-*` (outside the repository) | the record starts with the plan | read m4-lead.md | landed |
 
@@ -1272,7 +1273,7 @@ and screenshots are under `shots/m4-*`.
 | comments | B2 | 8 h | Opus | building |
 | tabs-splits | B4 | 10 h | Opus | building |
 | malleable | B9 (design only) | 3 h | Opus | landed (9afbb2e8) after one critique and one revision, 0.5 h wall |
-| licensing | C1 | 2 h | Opus | waiting on the licence answer (q1) |
+| licensing | C1 | 2 h | Opus | landed (aad0fb0d, f389a6db, 84ab5fa1) after one critique and one fix round; the SPDX header commit (`wip/licensing` bd72f92e, 715 files) lands at the wrap-up by re-running `src/scripts/license.sh`; 1.5 h + 0.5 h |
 | text-and-chrome | B5 | 8 h | | queued |
 | presence-selection | B3 | 4 h | | queued (after files-collab's cursor API) |
 | eznote | D | 8 h | | queued |
