@@ -1240,3 +1240,72 @@ fix left on its branch. The whole fast suite on the final tip is
   replaces the first (its peer is dropped, nothing leaks). Is one open
   share per editor the intended shape, or should a host hold a share
   per note it has shared, each with its own live session?
+
+---
+
+# Mission 4, 2026-11-04
+
+The fourth brief (`/work/handoff/brief-4.md`) is the maintainer's list
+after mission 3, with new rules about process: real budgets (36 hours
+planned, the wrap-up at hour 30), one critique and one acceptance pass
+per stream and then one bounded fix round, the scenario as the
+reproduction, the fast suite as the gate run once per landing,
+independent landings, no polling between subagents, a burn-down in
+STATUS.md. The lead's setup and decisions are in [m4-lead.md](m4-lead.md);
+each stream has an `m4-<stream>.md` note (design documents are stream
+notes too), the acceptance passes are in [m4-acceptance.md](m4-acceptance.md),
+and screenshots are under `shots/m4-*`.
+
+## What the fourth part of the branch contains
+
+| Commit | What | Why | How to try it | Status |
+|---|---|---|---|---|
+| (this commit) | the fourth part's skeleton, the lead's note, the stream briefs under `/work/wt/briefs/m4-*` (outside the repository) | the record starts with the plan | read m4-lead.md | landed |
+
+## The streams
+
+| Stream | Brief items | Budget | Builder | State |
+|---|---|---|---|---|
+| finish | A1-A4 (round 6, several shares, the commenter's blind keys, ogp) | 8 h | Opus | building |
+| files-collab | B1 | 10 h | Opus | building |
+| comments | B2 | 8 h | Opus | building |
+| tabs-splits | B4 | 10 h | Opus | building |
+| malleable | B9 (design only) | 3 h | Opus | writing |
+| licensing | C1 | 2 h | Opus | waiting on the licence answer (q1) |
+| text-and-chrome | B5 | 8 h | | queued |
+| presence-selection | B3 | 4 h | | queued (after files-collab's cursor API) |
+| eznote | D | 8 h | | queued |
+| self-reference | B6 | 3 h | | queued |
+| peer-and-loading | B7 | 4 h | | queued |
+| doodle | B8 | 5 h | | queued |
+| deps | C2 | 3 h | | queued |
+| load | A5 (the editor under load) | 3 h | | queued (needs a quiet machine or its own throttling) |
+| ci | A7 (CI parity) | 2 h | | queued |
+| lead | A6 (the rebase, at the wrap-up), A8 (cleanup) | | Fable | |
+
+## Gates on the branch
+
+(filled per landing)
+
+## Critiques and what changed because of them
+
+(one subsection per stream)
+
+## Acceptance
+
+(the table, from m4-acceptance.md)
+
+## Unfinished or known broken
+
+(filled as streams end)
+
+## What I would do next
+
+## Questions for the maintainer
+
+- The repository is AGPL-3.0-only (root LICENSE, root package.json);
+  the brief's C1 says GPLv3. Asked as q1; the licensing stream keeps
+  AGPL unless told otherwise, since relicensing is the maintainer's.
+- The rebase onto `origin/main` rewrites every hash the review
+  document's tables cite. Asked as q2 (rebase at the wrap-up, or one
+  merge commit).
