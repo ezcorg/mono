@@ -108,7 +108,15 @@ libsqlite3-sys = { version = "0.30.1", features = [
     "bundled-sqlcipher-vendored-openssl"
 ] }
 dirs = "6.0.0"
-salvo = { version = "0.89.3", features = ["oapi", "quinn", "serve-static", "cors", "affix-state", "rustls", "force-https"] }
+# Default features off for two of them: `aws-lc-rs` (the TLS provider; the
+# rest of witmproxy terminates TLS with `ring`, so the default compiled a
+# second crypto library, aws-lc-sys, for salvo and its quinn alone) and `test`
+# (salvo's test client, which nothing here uses). The other defaults are
+# named back as they were.
+salvo = { version = "0.89.3", default-features = false, features = [
+    "cookie", "fix-http1-request-uri", "server", "server-handle", "http1", "http2", "matched-path",
+    "ring", "oapi", "quinn", "serve-static", "cors", "affix-state", "rustls", "force-https",
+] }
 rust-embed = "8.7.2"
 http-body = "1.0.1"
 cel-cxx = { version = "0.2.4", features = ["tokio"] }
