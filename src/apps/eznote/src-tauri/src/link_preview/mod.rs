@@ -134,6 +134,10 @@ pub async fn fetch_preview(start: &str) -> Result<Option<LinkPreview>> {
 /// The page at `start`'s preview, or `None` when it has none (not HTML, not
 /// found, no tags).
 async fn fetch_preview_untimed(start: &str) -> Result<Option<LinkPreview>> {
+    // reqwest is built without a crypto provider (see Cargo.toml) and panics
+    // building a client when none is installed. An `Err` here means one is
+    // already installed, which is as good.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())

@@ -2836,6 +2836,7 @@ dependencies = [
  "nix 0.28.0",
  "portable-pty",
  "reqwest 0.13.2",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
