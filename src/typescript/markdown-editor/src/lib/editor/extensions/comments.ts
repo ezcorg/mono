@@ -874,7 +874,9 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     storage.refresh = read
                     const persistence = persistenceOf(editor)
                     const offFile = persistence?.subscribe?.((event) => {
-                        if (event.type === 'load') void read()
+                        // Closed (a workspace's empty tab, a deleted note): no
+                        // note, so none of its comments stay beside the blank.
+                        if (event.type === 'load' || event.type === 'close') void read()
                         if (event.type === 'save') void reanchor().then(read)
                     })
                     const offIndex = options.index?.subscribe?.(() => void read())

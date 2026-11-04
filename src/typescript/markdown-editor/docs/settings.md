@@ -118,6 +118,21 @@ effect. Weighed and not taken: F1 (VS Code's alias, but a laptop's F-row
 is often media keys, and Safari has no binding to dodge with it),
 `Mod-Shift-k` (Firefox's web console) and `Mod-k` (Firefox's search bar).
 
+A workspace's (tabs and splits, `createWorkspace`) keys are settings too:
+`keys.newTab` (`Mod-Alt-n`), `keys.closeTab` (`Mod-Alt-w`), `keys.nextTab`
+(`Mod-Alt-.`), `keys.previousTab` (`Mod-Alt-,`), `keys.splitRight`
+(`Mod-\`) and `keys.splitDown` (`Mod-Shift-\`). The ⌥ is the web's:
+Chromium and Firefox never let a page see Ctrl/⌘ with T, W, N or Tab;
+Ctrl+Alt+T is the desktop's terminal, and `[`/`]` with Ctrl/⌘+Alt or
+Ctrl+Shift are CodeMirror's fold keys. A native host (`keys: 'native'`,
+eznote) gets `Mod-t`, `Mod-w`, and `Mod-Shift-]`/`Mod-Shift-[` on a Mac,
+`Ctrl-Tab`/`Ctrl-Shift-Tab` elsewhere, as host defaults; a reader's choice
+wins in both. They are taken on the document for the workspace's panes
+(and with the focus on nothing), matched together (`runKeys`), taken only
+when the action did something, never with AltGr held. An editor alone
+lists them and does nothing with them (TODO: leave them out of an editor
+that is no workspace's pane).
+
 Keys are read at each keydown (`keysPlugin`: one ProseMirror handler per
 extension over the keys in effect), never fixed in a keymap made at
 creation, since the settings arrive after the editor is made. A name

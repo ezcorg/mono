@@ -44,7 +44,7 @@ import { toolbarFieldFor } from './extensions/toolbar'
 // method that changes anything.
 
 /** Why the editor is not idle: one word per thing under way. */
-export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files'
+export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace'
 
 export interface TestState {
     /** The open file and its writes. */
@@ -132,7 +132,40 @@ export interface TestState {
     share: { id: string; role: string | null; peers: number; joining: boolean } | null
     /** Link previews being fetched. */
     previews: number
+    /** The workspace this editor is a pane of (src/lib/workspace), or null
+     *  for an editor on its own: every pane's tabs, which is focused, the
+     *  splits, and whether a handle is held. */
+    workspace: WorkspaceTestState | null
     busy: Busy[]
+}
+
+/** A workspace as its panes' test surfaces read it. */
+export interface WorkspaceTestState {
+    /** The pane holding the focus (or last to), by its group's id. */
+    focused: string | null
+    groups: {
+        id: string
+        /** Its tabs in order; `active` the one shown. */
+        tabs: { id: string; path: string | null; title: string; dirty: boolean; active: boolean }[]
+        /** The file its editor has open (the shown tab's, once loaded). */
+        file: string | null
+        /** Its pane's box on the page, in px. */
+        rect: { x: number; y: number; width: number; height: number }
+    }[]
+    /** The splits, outermost first: their direction and first share. */
+    splits: { id: string; direction: 'row' | 'column'; fraction: number }[]
+    /** A split's handle is being dragged. */
+    resizing: boolean
+    /** Tab switches (a file loading into a pane) not yet done. */
+    switching: number
+}
+
+const workspaces = new WeakMap<Editor, () => WorkspaceTestState>()
+
+/** Have `editor`'s test surface read its workspace's state (the
+ *  workspace's own call, for each editor it makes). */
+export function bindWorkspace(editor: Editor, read: () => WorkspaceTestState): void {
+    workspaces.set(editor, read)
 }
 
 export interface Testing {
@@ -314,6 +347,11 @@ function readState(editor: Editor): TestState {
     const previews = cache?.pending ?? 0
     if (previews > 0) busy.push('preview')
 
+    // The workspace this editor is a pane of: a tab switch under way (in any
+    // pane) is busy, as a load is.
+    const workspace = workspaces.get(editor)?.() ?? null
+    if (workspace && workspace.switching > 0) busy.push('workspace')
+
     return {
         file: {
             path: persistence?.options.filepath ?? null,
@@ -333,6 +371,7 @@ function readState(editor: Editor): TestState {
         media,
         share: shareState,
         previews,
+        workspace,
         busy,
     }
 }

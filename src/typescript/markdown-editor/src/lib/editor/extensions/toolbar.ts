@@ -12,7 +12,7 @@
 import { Extension } from '@tiptap/core'
 import { isPageScroller, resolveMount, scrollContainerOf, type Mount } from '../ui/layout'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
-import { ToolbarCore, type ToolbarHost, type HostCommand } from '@joinezco/codeblock'
+import { ToolbarCore, type ToolbarHost, type HostCommand, type ToolbarTab } from '@joinezco/codeblock'
 import { fileOperations, type FileOperations, type FileSearch, type VfsInterface } from '@joinezco/storage'
 import type { SlashCommand } from './slash-commands'
 import { setToolbarPanel } from '../ui/chrome-end'
@@ -28,6 +28,30 @@ import { vaultCommands, type VaultArchiveOptions } from '../vault-archive'
 
 /** Where the toolbar DOM should be placed. */
 export type ToolbarMount = Mount
+
+/**
+ * Tabs in the title bar (`ToolbarOptions.tabs`): the files a host keeps
+ * open around this editor, drawn by codeblock's toolbar exactly as a code
+ * window's tabs are (`ToolbarHost.tabs`): the shown one is the field, the
+ * others stand beside it with their ×, "+" after the last. The editor
+ * draws them and says what was pressed; which file each is, and what a
+ * press does, is the host's (a workspace's tab group: src/lib/workspace).
+ */
+export interface EditorTabs {
+    /** The tabs in order, the shown one `active` (its id is the host's). */
+    tabs(): ToolbarTab[]
+    /** A tab pressed. */
+    activate(id: string): void
+    /** A tab's × pressed (the shown tab's is the field's). */
+    close(id: string): void
+    /** "+" pressed. */
+    add(): void
+    /** A file's row chosen with ⌘/Ctrl held: `path` in a new tab. Without
+     *  it the file opens here, as a row chosen alone does. */
+    openInNewTab?(path: string): void
+    /** Be told when the tabs change, to draw them again. Returns an unsubscribe. */
+    subscribe(changed: () => void): () => void
+}
 
 export interface ToolbarOptions {
     /** Virtual filesystem — enables browsing, opening and creating files. */
@@ -84,6 +108,9 @@ export interface ToolbarOptions {
      *  one archive and back. Off unless given: a host whose files are a
      *  folder on a disk may not want a command that empties it. */
     vault?: VaultArchiveOptions
+    /** Tabs around this editor, drawn in its toolbar (`EditorTabs`). A
+     *  workspace gives each of its editors its group's. */
+    tabs?: EditorTabs
 }
 
 /** The editor commands matching `query`: all of them after a `>` (the
@@ -258,15 +285,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
         // files, notes and commands; `keys.commands` (⇧⌘P, ⌥⌘P where the
         // browser keeps ⇧⌘P) starts in its command mode. Read at each key
         // (keys.ts): the settings arrive after the editor is made.
-        const open = (prefix: string) => {
-            const input = toolbarInputs.get(this.editor)
-            if (!input) return false
-            input.focus()
-            input.value = prefix
-            input.dispatchEvent(new Event('input', { bubbles: true }))
-            if (!prefix) input.dispatchEvent(new MouseEvent('click', { bubbles: false }))
-            return true
-        }
+        const open = (prefix: string) => openToolbarField(this.editor, prefix)
 
         return [
             keysPlugin(this.editor, 'toolbarKeys', {
@@ -405,7 +424,24 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         holdInput(on: boolean) {
                             persistenceOf(extension.editor)?.hold(on)
                         },
+                        // The host's tabs, drawn as a code window's are.
+                        ...(extension.options.tabs
+                            ? {
+                                tabs: () => extension.options.tabs!.tabs(),
+                                activateTab: (id: string) => extension.options.tabs!.activate(id),
+                                closeTab: (id: string) => extension.options.tabs!.close(id),
+                                addTab: () => extension.options.tabs!.add(),
+                                // ⌘/Ctrl on a row asks for a new tab only
+                                // where the host can open one.
+                                newTabs: !!extension.options.tabs.openInNewTab,
+                            }
+                            : {}),
                         openFile(path, options) {
+                            // ⌘/Ctrl held on the row: the host's new tab.
+                            if (options?.newTab && extension.options.tabs?.openInNewTab) {
+                                extension.options.tabs.openInNewTab(path)
+                                return
+                            }
                             // A content hit: reveal the text the search matched.
                             const reveal = () => {
                                 if (options?.find) revealFragment(editor, `:~:text=${encodeURIComponent(options.find)}`)
@@ -496,7 +532,12 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             // filepath, so after creating/opening a file the
                             // displayed path reverts to the original on the next
                             // input reset (e.g. clicking into the editor to type).
-                            return persistenceOf(extension.editor)?.options.filepath ?? extension.options.filepath ?? null
+                            // With a persistence layer its path is the truth, none
+                            // included (a closed file, a workspace's empty tab:
+                            // the field once fell back to the first file).
+                            const persistence = persistenceOf(extension.editor)
+                            if (persistence) return persistence.options.filepath ?? null
+                            return extension.options.filepath ?? null
                         },
                     } satisfies ToolbarHost
                     const core = new ToolbarCore(host)
@@ -511,12 +552,20 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     // Show the open file however it was opened (a link, the file
                     // tree, the backlinks), not only from the toolbar itself.
                     const unsubscribe: () => void = persistenceOf(editor)?.subscribe((event) => {
-                        if (event.type === 'load' && document.activeElement !== core.input) core.setFilePath(event.path)
+                        // With the host's tabs, the field is the shown tab: it names
+                        // the file a tab switch loaded even while focused (a
+                        // row chosen with ⌘/Ctrl, Escape in a new tab); what is
+                        // being typed in it is kept by `setFilePath` itself.
+                        const tabbed = !!extension.options.tabs
+                        if (event.type === 'load' && (tabbed || document.activeElement !== core.input)) core.setFilePath(event.path)
                         // Closed (Clear vault, a deleted note): the field
                         // names no file, even while it has the focus, unless
                         // it holds something else being typed.
-                        if (event.type === 'close' && (document.activeElement !== core.input || core.input.value === event.path)) core.setFilePath(null)
+                        if (event.type === 'close' && (tabbed || document.activeElement !== core.input || core.input.value === event.path)) core.setFilePath(null)
                     }) ?? (() => {})
+                    // The host's tabs changed: drawn again (the ones that did
+                    // not change are kept).
+                    const unsubscribeTabs = extension.options.tabs?.subscribe(() => core.refreshTabs()) ?? (() => {})
 
                     // Tag the toolbar so the rich-text editor's default styles
                     // apply, plus any consumer-provided class for theming.
@@ -641,6 +690,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             const persistence = persistenceOf(editor)
                             if (document.activeElement === core.input && persistence?.fieldClaimed && persistence.switching > 0 && !persistence.loads && core.input.value !== (persistence.options.filepath ?? '')) carriedFields.set(editor, { value: core.input.value, start: core.input.selectionStart ?? core.input.value.length, end: core.input.selectionEnd ?? core.input.value.length })
                             unsubscribe()
+                            unsubscribeTabs()
                             unsubscribeKeys()
                             toolbarInputs.delete(editor)
                             setToolbarPanel(editor, null)
@@ -661,6 +711,19 @@ const carriedFields = new WeakMap<object, { value: string; start: number; end: n
 
 /** Each editor's toolbar input, for the palette shortcuts. */
 const toolbarInputs = new WeakMap<object, HTMLInputElement>()
+
+/** Focus the toolbar's field of `editor` with `prefix` in it (`>` for the
+ *  commands alone), its dropdown open: the palette's keys, and a
+ *  workspace's new empty tab. False when the editor has no toolbar. */
+export function openToolbarField(editor: object, prefix = ''): boolean {
+    const input = toolbarInputs.get(editor)
+    if (!input) return false
+    input.focus()
+    input.value = prefix
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    if (!prefix) input.dispatchEvent(new MouseEvent('click', { bubbles: false }))
+    return true
+}
 
 /** The toolbar's field of `editor`, if it has one (the test surface). */
 export const toolbarFieldFor = (editor: object): HTMLInputElement | undefined => toolbarInputs.get(editor)

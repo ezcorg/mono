@@ -8,3 +8,4 @@ export type {
     ContextMenuCloseReason,
 } from './editor/ui/context-menu';
 export { PROSE_ACTIONS, completeText, type ChatMessage, type CompletionEvent, type CompletionRequest, type Inference, type ProseAction, type ProseContext } from './editor/inference';
+export * from './workspace/index';

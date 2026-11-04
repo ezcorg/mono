@@ -104,6 +104,12 @@ export const EditorSettingsSchema = z.object({
             blockMenu: key('keys.blockMenu', 'Opens the menu of the block the caret is in.'),
             comment: key('keys.comment', 'Writes a comment on the selection (while comments are on).'),
             save: key('keys.save', 'Writes the note to its file now (with autosave off, the way to save), wherever the caret is, in a code block too.'),
+            newTab: key('keys.newTab', 'In a workspace (tabs and splits): a new empty tab, its field open to choose a file. Mod-t in eznote, whose keys a browser does not keep.'),
+            closeTab: key('keys.closeTab', 'In a workspace: closes the tab shown (the last tab of a pane closes the pane). Mod-w in eznote.'),
+            nextTab: key('keys.nextTab', 'In a workspace: the next tab of the pane. In eznote Mod-Shift-] on a Mac, Ctrl-Tab elsewhere.'),
+            previousTab: key('keys.previousTab', 'In a workspace: the tab before, in the pane. In eznote Mod-Shift-[ on a Mac, Ctrl-Shift-Tab elsewhere.'),
+            splitRight: key('keys.splitRight', 'In a workspace: halves the pane side by side, a new empty tab after it (right, or left in a right-to-left page).'),
+            splitDown: key('keys.splitDown', 'In a workspace: halves the pane, a new empty tab below it.'),
         })
         .meta({ title: 'Keys' }),
 })

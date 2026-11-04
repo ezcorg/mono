@@ -371,3 +371,21 @@
   text-transform: none;
   letter-spacing: 0;
 }
+
+/* Tabs and splits (`?tabs`): the workspace fills the window under its
+   title bar; each pane scrolls on its own (src/lib/workspace). The note
+   keeps the plain demo's vertical padding. */
+.mac-workspace {
+  flex: 1;
+  min-height: 0;
+}
+
+.mac-workspace .ezco-mde-body {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  outline: none;
+}
+
+.dev-mode {
+  color: inherit;
+}

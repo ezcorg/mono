@@ -227,6 +227,20 @@ Incidental findings, deferred (see AGENTS.md).
   was replaced (`setContent`) while its code blocks were still opening
   their files; nothing visible came of it.
 
+- (m4 tabs-splits) `code-tabs.test.ts`'s two caret cases ("keeps the caret
+  out of hidden blocks", top level and nested) fail in Firefox
+  (`vitest.firefox.config.ts`), alone too, on the base c99bc398 as on
+  wip/tabs-splits: not traced.
+- (m4 tabs-splits) A code file's `load` event (its code view's) comes after
+  `persistence.options.filepath` has changed: anything following the
+  open file by events lags the path a moment (the workspace's tab does).
+- (m4 tabs-splits) The `keys.newTab`… settings show in every editor's
+  settings mode, a workspace's or not (`schemaWithout` drops groups, not
+  single keys).
+- (m4 tabs-splits) eznote's App.css keeps the title-bar toolbar's rules
+  (`.titlebar-toolbar`, `.mac-titlebar-search`), unused since its panes
+  hold their own heads.
+
 ## codeblock
 
 - The light syntax palette lives in codeblock's VS Code theme
@@ -246,6 +260,10 @@ Incidental findings, deferred (see AGENTS.md).
   newline, so a host that reads and writes files itself still sees the
   old behaviour. Conflict copies are written LF. A file of lone `\r`
   endings is written LF.)
+
+- (m4 tabs-splits) `pnpm test` runs the e2e files, which fail to launch
+  (`/usr/bin/google-chrome` not found) on this machine: 4 files fail, the
+  88 tests that run pass.
 
 ## terminal (stream C)
 

@@ -587,6 +587,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 mount: toolbar?.mount,
                 indicators: toolbar?.indicators,
                 vault: toolbar?.vault,
+                // A host's (a workspace's) tabs in the title bar.
+                ...(toolbar?.tabs ? { tabs: toolbar.tabs } : {}),
                 className: toolbar?.className,
                 autoHide: toolbar?.autoHide ?? false,
                 ...(toolbar && toolbar.joinTimeout !== undefined ? { joinTimeout: toolbar.joinTimeout } : {}),
@@ -819,7 +821,7 @@ export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } fr
 export { Testing, testingOf } from './testing';
 export type { TestState, Busy } from './testing';
 export { vaultCommands, type VaultArchiveOptions } from './vault-archive';
-export { clearToolbarStatus, showToolbarStatus } from './extensions/toolbar';
+export { clearToolbarStatus, showToolbarStatus, openToolbarField } from './extensions/toolbar';
 export { Wikilink, WikilinkKeys, wikilinkLabel } from './extensions/wikilink';
 export { LinksPanel } from './extensions/links-panel';
 export { FrontMatter, FrontMatterDocument, documentId } from './extensions/front-matter';
@@ -872,7 +874,7 @@ export type { LinkPreviewHost, LinkPreviewsOptions, LinkPreviewsStorage, OwnLine
 export { parseLinkPreview, decodeHtml, MAX_PAGE_BYTES, type LinkPreviewData } from './link-preview/parse';
 export { LinkPreviewCache, cachePath, PREVIEW_FRESH_MS, PREVIEW_FAILED_MS, PREVIEW_TIMEOUT_MS, type LinkPreviewFetch, type CachedPreview } from './link-preview/cache';
 export { Toolbar } from './extensions/toolbar';
-export type { ToolbarOptions, ToolbarMount } from './extensions/toolbar';
+export type { ToolbarOptions, ToolbarMount, EditorTabs } from './extensions/toolbar';
 export { Sidebar } from './extensions/sidebar';
 export type { SidebarOptions, SidebarMount } from './extensions/sidebar';
 export { BlockActions } from './extensions/block-actions';

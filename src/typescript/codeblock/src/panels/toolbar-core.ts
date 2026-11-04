@@ -119,6 +119,9 @@ export interface ToolbarTab {
     icon: string;
     iconColor?: string;
     active: boolean;
+    /** Edits not yet written: the tab's close button shows a dot until
+     *  pointed at (an editor's tabs; a code window's never say it). */
+    dirty?: boolean;
 }
 
 export interface NamingMode {
@@ -194,7 +197,7 @@ export interface ToolbarHost {
      *  search hit in the file's content). */
     /** Open `path`; a promise when the host can say when it is open (the
      *  field names a new file only then: see `createBlankFile`). */
-    openFile(path: string, options?: { skipSave?: boolean; find?: string }): void | Promise<void>;
+    openFile(path: string, options?: { skipSave?: boolean; find?: string; newTab?: boolean }): void | Promise<void>;
     /** Hold (or let go of) the input of what the host shows the open file
      *  in, while a new file is made and opened: keys typed meanwhile must
      *  not land in the file being left. */
@@ -243,6 +246,11 @@ export interface ToolbarHost {
     closeTab?(id: string): void;
     /** "+" pressed: the host adds a block to the group and opens its field. */
     addTab?(): void;
+    /** The host opens a file in a new tab when asked (`openFile`'s
+     *  `newTab`): ⌘/Ctrl with Enter or a click on a file's row asks so.
+     *  Without it those are Enter and a click (a code window's tabs are
+     *  fences, not files the host keeps open). */
+    newTabs?: boolean;
     /** Get the current file path from host state (may differ from initial filepath). */
     getCurrentFilePath?(): string | null;
     /** Whether autosave is enabled. */
@@ -528,6 +536,25 @@ const toolbarStyleModule = new StyleModule({
     '.cm-toolbar-tab-close[hidden]': {
         display: 'none',
     },
+    // Unsaved: a dot in the close button's place until it is pointed at
+    // (the tab, or the button itself), when the × is back.
+    '.cm-toolbar-tab-close.cm-toolbar-tab-dirty': {
+        fontSize: 0,
+        opacity: 0.8,
+    },
+    '.cm-toolbar-tab-close.cm-toolbar-tab-dirty::before': {
+        content: '""',
+        width: '7px',
+        height: '7px',
+        borderRadius: '50%',
+        background: 'currentColor',
+    },
+    '.cm-toolbar-tab:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty, .cm-toolbar-input-container:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty, .cm-toolbar-tab-close.cm-toolbar-tab-dirty:focus-visible': {
+        fontSize: '13px',
+    },
+    '.cm-toolbar-tab:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-input-container:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-tab-close.cm-toolbar-tab-dirty:focus-visible::before': {
+        display: 'none',
+    },
     '.cm-toolbar-tab-add': {
         padding: '0 7px',
         fontSize: '1.15em',
@@ -671,6 +698,12 @@ const SHOW_MORE_SENTINEL: unique symbol = Symbol('show-more');
 type VisibleItem = SearchResult | typeof SHOW_MORE_SENTINEL;
 const MAX_COLLAPSED_FILE_RESULTS = 3;
 
+/** The pointer's last place on the page, for `hoverSelect`. */
+const lastPointer = { x: NaN, y: NaN };
+if (typeof document !== "undefined") {
+    document.addEventListener("mousemove", (e) => { lastPointer.x = e.clientX; lastPointer.y = e.clientY; }, { capture: true, passive: true });
+}
+
 export class ToolbarCore {
     // Public DOM elements — hosts may need to reference these
     readonly dom: HTMLElement;
@@ -687,6 +720,9 @@ export class ToolbarCore {
     readonly closeButton: HTMLButtonElement;
     private activeTabId: string | null = null;
     private stripObserver: ResizeObserver | null = null;
+    /** The tabs drawn now, by what they show, and "+" (`refreshTabs`). */
+    private drawnTabs = new Map<string, HTMLElement>();
+    private addButton: HTMLButtonElement | null = null;
 
     private host: ToolbarHost;
     private fileOps: FileOperations;
@@ -859,8 +895,6 @@ export class ToolbarCore {
      *  published as `--cm-toolbar-tab-left` for the dropdown to hang from. */
     refreshTabs() {
         const tabs = this.host.tabs?.() ?? [];
-        this.tabsBefore.replaceChildren();
-        this.tabsAfter.replaceChildren();
         this.dom.classList.toggle("cm-toolbar-tabbed", tabs.length > 0);
         this.closeButton.hidden = tabs.length === 0;
         this.activeTabId = null;
@@ -868,23 +902,42 @@ export class ToolbarCore {
         // may lay the first tab out differently (on the gutter's column).
         const active = Math.max(0, tabs.findIndex((tab) => tab.active));
         this.dom.classList.toggle("cm-toolbar-first-active", tabs.length === 0 || active === 0);
+        const before: HTMLElement[] = [];
+        const after: HTMLElement[] = [];
+        // A tab drawn as it was is kept, not drawn again (a tab's dot
+        // coming and going, another tab shown): nothing in the strip is
+        // taken down and put back that has not changed.
+        const drawn = new Map<string, HTMLElement>();
         if (tabs.length) {
             this.activeTabId = tabs[active].id;
             this.closeButton.title = `Close ${tabs[active].label}`;
+            this.closeButton.classList.toggle("cm-toolbar-tab-dirty", !!tabs[active].dirty);
             this.closeButton.setAttribute("aria-label", `Close ${tabs[active].label}`);
             tabs.forEach((tab, i) => {
-                if (i !== active) (i < active ? this.tabsBefore : this.tabsAfter).appendChild(this.renderTab(tab));
+                if (i === active) return;
+                const signature = [tab.id, tab.label, tab.icon, tab.iconColor ?? "", tab.dirty ? "1" : ""].join("\0");
+                const element = this.drawnTabs.get(signature) ?? this.renderTab(tab);
+                drawn.set(signature, element);
+                (i < active ? before : after).push(element);
             });
-            const add = document.createElement("button");
-            add.type = "button";
-            add.className = "cm-toolbar-tab cm-toolbar-tab-add";
-            add.textContent = "+";
-            add.title = "Open a file in a new tab";
-            add.setAttribute("aria-label", "Open a file in a new tab");
-            add.addEventListener("mousedown", (e) => e.preventDefault());
-            add.addEventListener("click", (e) => { e.stopPropagation(); this.host.addTab?.(); });
-            this.tabsAfter.appendChild(add);
+            if (!this.addButton) {
+                const add = document.createElement("button");
+                add.type = "button";
+                add.className = "cm-toolbar-tab cm-toolbar-tab-add";
+                add.textContent = "+";
+                add.title = "Open a file in a new tab";
+                add.setAttribute("aria-label", "Open a file in a new tab");
+                add.addEventListener("mousedown", (e) => e.preventDefault());
+                add.addEventListener("click", (e) => { e.stopPropagation(); this.host.addTab?.(); });
+                this.addButton = add;
+            }
+            after.push(this.addButton);
         }
+        this.drawnTabs = drawn;
+        const same = (parent: HTMLElement, children: HTMLElement[]) =>
+            parent.children.length === children.length && children.every((child, i) => parent.children[i] === child);
+        if (!same(this.tabsBefore, before)) this.tabsBefore.replaceChildren(...before);
+        if (!same(this.tabsAfter, after)) this.tabsAfter.replaceChildren(...after);
         this.placeTab();
         this.settleStrip();
     }
@@ -938,6 +991,7 @@ export class ToolbarCore {
         close.setAttribute("aria-label", `Close ${tab.label}`);
         close.tabIndex = 0;
         close.textContent = "×";
+        if (tab.dirty) close.classList.add("cm-toolbar-tab-dirty");
         close.addEventListener("click", (e) => { e.stopPropagation(); this.host.closeTab?.(tab.id); });
         close.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); this.host.closeTab?.(tab.id); } });
         button.append(icon, label, close);
@@ -983,8 +1037,10 @@ export class ToolbarCore {
     }
 
     /** Ask the host for `path`: a file the toolbar opens is named in the field when it arrives. */
-    private open(path: string, options?: { skipSave?: boolean; find?: string }): Promise<void> {
-        this.opening = path;
+    private open(path: string, options?: { skipSave?: boolean; find?: string; newTab?: boolean }): Promise<void> {
+        // A file asked for in a new tab opens in another editor: this field
+        // never names it.
+        if (!options?.newTab) this.opening = path;
         return Promise.resolve(this.host.openFile(path, options));
     }
 
@@ -1375,15 +1431,24 @@ export class ToolbarCore {
 
         if (i === this.selectedIndex) li.classList.add("selected");
         li.addEventListener("mousedown", (ev) => ev.preventDefault());
-        li.addEventListener("mouseenter", () => this.hoverSelect(i));
-        li.addEventListener("click", (ev) => { ev.stopPropagation(); this.selectResult(result); });
+        li.addEventListener("mouseenter", (ev) => this.hoverSelect(i, ev));
+        li.addEventListener("mousemove", (ev) => this.hoverSelect(i, ev));
+        li.addEventListener("click", (ev) => { ev.stopPropagation(); this.withNewTab(ev, () => this.selectResult(result)); });
         return li;
     }
 
     /** macOS-style hover: pointing at a row makes it *the* selected row, so
      *  there's only ever one highlight and keyboard nav continues from the
      *  pointed-at item. */
-    private hoverSelect(i: number) {
+    private hoverSelect(i: number, event: MouseEvent) {
+        // A row drawn under a pointer at rest is not pointed at: the list
+        // redrawn as a name is typed (or opened by a key wherever the
+        // pointer was left) sent `mouseenter` to the row that came under
+        // it, which took the selection, and Enter ran that row ("Delete
+        // …?", "Import folder") instead of the file typed. Only a pointer
+        // that moved since the list was drawn selects (browsers also send
+        // moves of their own after a layout, at the same place).
+        if (event.clientX === this.pointerAtDraw.x && event.clientY === this.pointerAtDraw.y) return;
         if (this.selectedIndex === i) return;
         this.selectedIndex = i;
         this.highlightSelection(false);
@@ -1412,7 +1477,11 @@ export class ToolbarCore {
         }
     }
 
+    /** Where the pointer was when the list was last drawn (`hoverSelect`). */
+    private pointerAtDraw = { x: NaN, y: NaN };
+
     private updateDropdown() {
+        this.pointerAtDraw = { ...lastPointer };
         const results = this.results;
         const children: HTMLElement[] = [];
 
@@ -1466,7 +1535,8 @@ export class ToolbarCore {
                 li.appendChild(label);
                 if (i === this.selectedIndex) li.classList.add("selected");
                 li.addEventListener("mousedown", ev => ev.preventDefault());
-                li.addEventListener("mouseenter", () => this.hoverSelect(i));
+                li.addEventListener("mouseenter", (ev) => this.hoverSelect(i, ev));
+                li.addEventListener("mousemove", (ev) => this.hoverSelect(i, ev));
                 li.addEventListener("click", ev => { ev.stopPropagation(); this.expandResults(); });
                 children.push(li);
             } else {
@@ -1508,9 +1578,14 @@ export class ToolbarCore {
         // The lines asked for go with the file (`a.ts#L3-L9` opens those lines).
         const { lines } = ToolbarCore.splitLines(query);
         const path = lines ? result.id + lines : result.id;
-        this.input.value = path;
+        const newTab = this.newTabPress;
+        // In a new tab, this one keeps its file: the field says it again.
+        // (Untouched again: the tab shown next names its file here.)
+        if (newTab) { this.resetInputToCurrentFile(); this.inputTouched = false; }
+        else this.input.value = path;
         this.setResults([]);
-        this.open(path, result.match === 'content' ? { find: query } : undefined);
+        const options = { ...(result.match === 'content' ? { find: query } : {}), ...(newTab ? { newTab: true } : {}) };
+        this.open(path, Object.keys(options).length ? options : undefined);
     }
 
     private handleCommandResult(command: CommandResult) {
@@ -2539,7 +2614,7 @@ export class ToolbarCore {
             if (this.visibleItems.length) { this.selectedIndex = mod(this.selectedIndex - 1, this.visibleItems.length); this.highlightSelection(true); }
         } else if (event.key === "Enter" && (this.searching || (this.visibleItems.length && this.selectedIndex >= 0))) {
             event.preventDefault();
-            void this.enterSelected();
+            void this.enterSelected(this.hasTabs() && (event.metaKey || event.ctrlKey));
         } else if (event.key === "Delete" && this.visibleItems.length && this.selectedIndex >= 0 && !this.textSelected()) {
             const item = this.visibleItems[this.selectedIndex];
             if (item !== SHOW_MORE_SENTINEL && !isCommandResult(item) && !isBrowseEntry(item) && !isSettingsEntry(item)) {
@@ -2559,14 +2634,29 @@ export class ToolbarCore {
 
     /** Enter on the selected result of what is typed now: while its search
      *  runs, the list shown belongs to an earlier keystroke. */
-    private async enterSelected() {
+    private async enterSelected(newTab = false) {
         const query = this.input.value;
         while (this.searching) await this.searching;
         if (this.input.value !== query) return;
         if (!this.visibleItems.length || this.selectedIndex < 0) return;
         const item = this.visibleItems[this.selectedIndex];
         if (item === SHOW_MORE_SENTINEL) this.expandResults();
+        else if (newTab) { this.newTabPress = true; try { this.selectResult(item); } finally { this.newTabPress = false; } }
         else this.selectResult(item);
+    }
+
+    /** Whether the host opens files in new tabs (`ToolbarHost.newTabs`):
+     *  then ⌘/Ctrl with Enter or a click on a file's row asks for one. */
+    private hasTabs(): boolean {
+        return this.host.newTabs === true;
+    }
+
+    /** A file's row chosen with ⌘/Ctrl held, where there are tabs: the
+     *  file is asked for in a new tab (`openFile`'s `newTab`). */
+    private newTabPress = false;
+    private withNewTab(event: MouseEvent, run: () => void) {
+        this.newTabPress = this.hasTabs() && (event.metaKey || event.ctrlKey);
+        try { run(); } finally { this.newTabPress = false; }
     }
 
     // -----------------------------------------------------------------------

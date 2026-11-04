@@ -1,5 +1,5 @@
 import { For, createSignal, onCleanup, onMount } from "solid-js";
-import { createEditor, type LinkPreviewData, type MarkdownEditor } from "@joinezco/markdown-editor";
+import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
@@ -61,8 +61,11 @@ function ThemeToggle(props: {
 }
 
 function App() {
-  let editorHost!: HTMLDivElement;
-  let titlebarToolbar!: HTMLDivElement;
+  let workspaceHost!: HTMLDivElement;
+  // The panes: editors with tabs, split side by side or stacked, each its
+  // own head of tabs (the markdown editor's workspace, with its defaults).
+  let workspace: Workspace | null = null;
+  /** The focused pane's editor. */
   let editor: MarkdownEditor | null = null;
   let fs: VfsInterface | null = null;
   let vault: Vault | null = null;
@@ -78,10 +81,12 @@ function App() {
     if (mode === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", mode);
     localStorage.setItem("eznote-theme", mode);
-    try {
-      editor?.commands.setCodeblockTheme({ dark: isDark(mode) });
-    } catch {
-      /* command only exists once codeblocks are present */
+    for (const pane of workspace?.panes() ?? []) {
+      try {
+        pane.editor.commands.setCodeblockTheme({ dark: isDark(mode) });
+      } catch {
+        /* command only exists once codeblocks are present */
+      }
     }
   }
 
@@ -90,15 +95,13 @@ function App() {
     applyTheme(mode);
   }
 
-  /** Open a brand-new untitled note (used by the global hotkey). */
+  /** Open a brand-new untitled note in a new tab (the global hotkey). */
   async function newScratch() {
-    if (!editor || !fs) return;
-    const persistence = (editor.storage as any).persistence;
-    persistence?.flushPendingSave?.();
+    if (!workspace || !fs) return;
     const path = newScratchPath();
     await fs.writeFile(path, "");
-    if (persistence?.loadFile) await persistence.loadFile(path);
-    editor.commands.focus("end");
+    workspace.open(path, { newTab: true });
+    workspace.focused().editor.commands.focus("end");
   }
 
   onMount(async () => {
@@ -117,51 +120,57 @@ function App() {
     const filepath = (await latestNotePath(fs)) ?? newScratchPath();
     if (!(await fs.exists(filepath))) await fs.writeFile(filepath, "");
 
-    editor = createEditor({
-      element: editorHost,
-      fs: { fs, filepath, autoSave: true },
-      // Mount the file-search toolbar into the titlebar (in place of a window
-      // title) and keep it always visible there. `.mac-titlebar-search`
-      // retheme lives in App.css.
-      toolbar: {
-        fs,
-        filepath,
-        mount: () => titlebarToolbar,
-        autoHide: false,
-        className: "mac-titlebar-search",
-      },
-      // Wikilinks resolve against the vault; backlinks show under the note,
-      // and a rename from the toolbar rewrites every link to the note. The
-      // toolbar (⌘P) searches the vault's index: names and what notes say.
-      links: { resolver: vault.links, index: vault.links },
-      search: vault.search,
-      files: vault.files,
-      // Saves name the version they were made on; a note changed underneath
-      // (by an agent, in Finder) keeps the losing edits as a conflict copy.
-      versions: vault.versions,
-      // Every note carries a stable id (RFC §3), given on first open.
-      frontMatter: { assignId: () => newNoteId() },
-      // An unnamed \`\`\`ts fence gets a hidden stand-in file beside the note,
-      // so its language services work.
-      codeblock: { standIns: true },
-      // ```terminal fences are live shells: the login shell in a PTY on
-      // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
-      terminal: tauriTerminal(base),
-      // The notes folder as a tree, and the note's outline, in the editor's
-      // left column (⌘⌥B folds it away).
-      fileTree: {},
-      sidebar: {},
-      // Comments are documents written as the local user; reactions are
-      // the user's state in the vault.
-      comments: { author: handle, index: vault.comments, reactions: vault.reactions },
-      // Link previews: the Rust side fetches the page (src-tauri/src/link_preview);
-      // the editor caches the answer in the vault, under the user's state.
-      // `invoke` cannot be cancelled: the editor stops waiting when the
-      // signal fires, and the command gives up by its own timeout.
-      linkPreview: {
-        fetch: (url) => invoke<LinkPreviewData | null>("link_preview", { url }),
-      },
-      onUpdate: () => {},
+    const notes = fs;
+    const shared = vault;
+    workspace = createWorkspace({
+      element: workspaceHost,
+      open: filepath,
+      // A native window: ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ reach the page here.
+      keys: "native",
+      editor: () => ({
+        fs: { fs: notes, autoSave: true },
+        // Each pane's file search stands in its head, as its tabs (the
+        // workspace mounts it there).
+        toolbar: { fs: notes },
+        // Wikilinks resolve against the vault; backlinks show under the note,
+        // and a rename from the toolbar rewrites every link to the note. The
+        // toolbar (⌘P) searches the vault's index: names and what notes say.
+        links: { resolver: shared.links, index: shared.links },
+        search: shared.search,
+        files: shared.files,
+        // Saves name the version they were made on; a note changed underneath
+        // (by an agent, in Finder) keeps the losing edits as a conflict copy.
+        versions: shared.versions,
+        // Every note carries a stable id (RFC §3), given on first open.
+        frontMatter: { assignId: () => newNoteId() },
+        // An unnamed \`\`\`ts fence gets a hidden stand-in file beside the note,
+        // so its language services work.
+        codeblock: { standIns: true },
+        // ```terminal fences are live shells: the login shell in a PTY on
+        // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
+        terminal: tauriTerminal(base),
+        // The notes folder as a tree, and the note's outline, in the editor's
+        // left column (⌘⌥B folds it away).
+        fileTree: {},
+        sidebar: {},
+        // Comments are documents written as the local user; reactions are
+        // the user's state in the vault.
+        comments: { author: handle, index: shared.comments, reactions: shared.reactions },
+        // Link previews: the Rust side fetches the page (src-tauri/src/link_preview);
+        // the editor caches the answer in the vault, under the user's state.
+        // `invoke` cannot be cancelled: the editor stops waiting when the
+        // signal fires, and the command gives up by its own timeout.
+        linkPreview: {
+          fetch: (url) => invoke<LinkPreviewData | null>("link_preview", { url }),
+        },
+        onUpdate: () => {},
+      }),
+    });
+    editor = workspace.focused().editor;
+    workspace.subscribe((event) => {
+      if (event.type === "focus") editor = event.pane.editor;
+      if (event.type === "pane") applyTheme(themeMode());
+      (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
     applyTheme(themeMode());
     // Expose for manual debugging / inspection.
@@ -187,7 +196,8 @@ function App() {
 
   onCleanup(() => {
     unregister(SCRATCH_SHORTCUT).catch(() => {});
-    editor?.destroy();
+    workspace?.destroy();
+    workspace = null;
     editor = null;
     vault?.close();
     vault = null;
@@ -199,17 +209,12 @@ function App() {
         {/* Reserve room for the native macOS traffic lights (drawn by the OS
             over the webview via titleBarStyle: Overlay). */}
         <span class="titlebar-lights-spacer" data-tauri-drag-region aria-hidden="true" />
-        {/* The file-search toolbar mounts here (replacing the window title). */}
-        <div class="titlebar-toolbar" ref={titlebarToolbar} />
         <ThemeToggle mode={themeMode()} onChange={changeTheme} />
       </div>
 
-      {/* The scroll container — takes all remaining vertical space. The editor
-          mounts into the inset host so the block-action indicator (which sits
-          to the left of the editor element) has room. */}
-      <div class="body">
-        <div class="editor-host" ref={editorHost} />
-      </div>
+      {/* The panes take all remaining vertical space; each scrolls on its
+          own, under its head of tabs. */}
+      <div class="body workspace-host" ref={workspaceHost} />
     </div>
   );
 }

@@ -701,4 +701,14 @@ demo. So, for any change that shows:
 - Anything that stops live mode rebuilds the plugin views, the toolbar
   with it: a toolbar command's line is said through `showToolbarStatus`
   when its core was replaced (Clear vault with a share open said nothing).
-
+- A workspace (`src/lib/workspace`) is panes of editors, one editor per
+  pane; its tabs are the editor's toolbar's (`toolbar.tabs`, codeblock's
+  strip), styled by the same rules as a code window's (`windowTabStrip`
+  in styles.ts, called for `.cm-editor[data-fence]` and for the pane
+  head): change a tab's look there, once. Panes are placed by
+  `inset-inline-start`/`top`/sizes in one container and never re-parented
+  (an iframe in a moved pane reloads). A code file's `load` event comes
+  when its code view has read it, after `options.filepath` changed: a
+  test waits for the tab's path, not the editor's file alone. Keys taken
+  outside ProseMirror for several bindings go through `runKeys` (all at
+  once): `matchesKey` one by one let `Mod-\` take Ctrl+Shift+\.

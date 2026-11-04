@@ -537,6 +537,53 @@ share open in the editor changes. A peer's caret is sent to a peer who
 connects, and a caret in the hidden front matter (where an opened note
 puts it) is drawn where the note's text begins.
 
+## Tabs and splits
+
+`createWorkspace` (`src/lib/workspace/`) lays out panes of editors: each
+pane a group of tabs and one editor, the panes split side by side or
+stacked. A host that wants none of it calls `createEditor` as before.
+
+```ts
+import { createWorkspace } from '@joinezco/markdown-editor'
+
+const workspace = createWorkspace({
+    element,                 // the area the panes fill (give it a size)
+    open: 'index.md',        // the first tab
+    editor: () => ({ fs: { fs: vault.fs, autoSave: true }, search: vault.search, files: vault.files, links: { resolver: vault.links, index: vault.links } }),
+    keys: 'native',          // a host whose keys reach the page (eznote): ⌘T, ⌘W, ⌘⇧], ⌘⇧[
+    // tabs: (init) => myTabGroup(init),       // the tab model (`TabGroup`), `createTabGroup` by default
+    // splits: (container) => myLayout(container), // the layout (`Splits`), `createSplits` by default
+})
+```
+
+- A pane's tabs are drawn in its editor's toolbar by codeblock's own tab
+  strip, a code window's (`toolbar.tabs`, `EditorTabs`, which a single
+  editor may use too): the shown tab is the field, the others beside it
+  with their ×, "+" after the last, a dot in place of the × while the
+  shown file has unsaved edits. A press on a tab shows its file (the
+  editor loads it, writing the one left first: a tab not shown is never
+  dirty; its caret, scroll and undo are not kept, TODO).
+- The field opens a file in the shown tab (so do a link and the file
+  tree); ⌘/Ctrl+Enter or ⌘/Ctrl+click on a file's row opens it in a new
+  tab, or shows the tab that already has it (only where the host opens new
+  tabs: `EditorTabs.openInNewTab`, `ToolbarHost.newTabs`; in a code window
+  they are Enter and a click); "+" or `keys.newTab` opens an empty tab, its field focused with the
+  dropdown open.
+- `keys.splitRight` (⌘\ / Ctrl+\) and `keys.splitDown` (⇧⌘\) halve the
+  pane: the new one after it (inline-end: right, or left in a
+  right-to-left page; below), an empty tab in it, its field open. The
+  handle between two panes resizes them by drag (each kept to 15 % or
+  more), a double-click gives halves back. Panes are placed by logical
+  properties in one container and never moved in the DOM, so a split or
+  a resize draws nothing in them again.
+- Closing a pane's last tab closes the pane (its neighbour takes the
+  room); the last pane keeps an empty tab instead. Tabs are not reordered
+  by drag (TODO; `TabGroup.move` is there).
+- The keys (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`,
+  `splitRight`, `splitDown`: Keys below) work from anywhere in a pane.
+- The demo shows a workspace under `?tabs` (the header's "tabs and
+  splits" link); eznote's window is one.
+
 ## The test surface
 
 `editor.storage.testing` (`src/lib/editor/testing.ts`, `testingOf(editor)`)
@@ -558,7 +605,9 @@ answered, whether a search runs, its status line: "Joining…", "Not
 opened…"), `popover` (the link popover's input, the URL its preview shows,
 whether one is pending), `media` (players drawn and loaded, their frames
 loaded, images and those loading: not part of `busy`), `share` (id, role,
-peers, joining), `previews` in flight and `busy`: the reasons it is not
+peers, joining), `previews` in flight, `workspace` (the panes' tabs, files and boxes,
+the focused pane, the splits' directions and fractions, a handle held, tab
+switches under way: busy as `workspace`; null for an editor alone) and `busy`: the reasons it is not
 idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
 `live-work`, `presence`, `joining`, `preview`, `fence-files`, and
 `host:<name>` for a host's work). Two pages are in step when both are
@@ -642,6 +691,17 @@ settings: nothing a reader would choose.
 - ⌘⌥M / Ctrl+Alt+M: comment on the selection. In a comment box,
   ⌘/Ctrl+Enter posts and Escape cancels; in an open comment, Escape closes
   it.
+- In a workspace (Tabs and splits): ⌥⌘N / Ctrl+Alt+N a new tab, ⌥⌘W /
+  Ctrl+Alt+W close it, ⌥⌘. and ⌥⌘, (Ctrl+Alt+. and ,) the next tab and
+  the one before, ⌘\ / Ctrl+\ a split right, ⇧⌘\ / Ctrl+Shift+\ a split
+  down. A browser keeps Ctrl/⌘ with T, W and Tab for itself; Ctrl+Alt+T is
+  the desktop's terminal (GNOME, Ubuntu, KDE, ChromeOS); Ctrl/⌘+Alt+[ ]
+  and Ctrl+Shift+[ ] are CodeMirror's fold keys. eznote (`keys: 'native'`)
+  gets ⌘T, ⌘W, and ⌘⇧] ⌘⇧[ on a Mac, Ctrl+Tab and Ctrl+Shift+Tab
+  elsewhere. A key whose action does nothing (the next tab with one tab)
+  is left to what else binds it; AltGr (Ctrl+Alt on Windows) never acts.
+  All are settings (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`,
+  `splitRight`, `splitDown`).
 - ⌘⌥B / Ctrl+Alt+B: fold the column beside the note (the outline, the file
   tree) away, or bring it back.
 - ⌘⇧M / Ctrl+Shift+M: every comment in a panel beside the note, or the

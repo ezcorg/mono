@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { createEditor, MarkdownEditor } from './lib/editor';
+import { createEditor, MarkdownEditor, type MarkdownEditorOptions } from './lib/editor';
+import { createWorkspace, type Workspace } from './lib/workspace';
 import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
 import { applyBatch, memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
 import { settingsOf } from './lib/editor/settings';
@@ -34,6 +35,13 @@ if (demoComments(window.location.search)) enableComments();
 const SHARING = sharingMode(window.location.search);
 // The live timing windows (`?timing=fast`: small, for the scenarios).
 const TIMING = timingOf(window.location.search);
+// ==============================================================================
+// Tabs and splits (`?tabs`): the window holds a workspace (src/lib/workspace),
+// panes of editors with tabs, in place of the one editor. The plain demo
+// stays the single editor, the default every host gets; the header links
+// one to the other. Not with sharing: a workspace's panes are not shared.
+// ==============================================================================
+const TABS = !SHARING && new URLSearchParams(window.location.search).has('tabs');
 
 // ==============================================================================
 // Where the browser keeps the vault (`?storage=`, `storage.backend`)
@@ -393,6 +401,8 @@ function App() {
   const themeModeRef = useRef<ThemeMode>('system');
   const size = useResizableWidth();
   const editorBodyRef = useRef<HTMLDivElement>(null);
+  const workspaceElRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<Workspace | null>(null);
   const editorRef = useRef<MarkdownEditor | null>(null);
   const toolbarMountRef = useRef<HTMLDivElement>(null);
   const indicatorsMountRef = useRef<HTMLDivElement>(null);
@@ -433,7 +443,7 @@ function App() {
       if (side) setSharingStatus(side.status);
       return { side, vault: await loadVault(side?.device) };
     })().then(async ({ side, vault }) => {
-      if (cancelled || !editorBodyRef.current) return;
+      if (cancelled || !(TABS ? workspaceElRef.current : editorBodyRef.current)) return;
       const { fs } = vault;
       // The demo's own files: the note, a comment on it (a document
       // referencing a passage of it) with a reply, and a non-Markdown file
@@ -466,8 +476,10 @@ function App() {
       const wanted = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
       const filepath = wanted && (await fs.exists(wanted)) ? wanted : undefined;
       if (cancelled) return;
-      ed = createEditor({
-        element: editorBodyRef.current,
+      // The editor's options, for the one editor or for every pane of the
+      // workspace (`?tabs`), whose panes take their toolbar in their own
+      // head rather than the title bar.
+      const optionsFor = (inTitleBar: boolean): MarkdownEditorOptions => ({
         fs: { fs, filepath, autoSave: true },
         links: { resolver: vault.links, index: vault.links },
         search: vault.search,
@@ -478,10 +490,14 @@ function App() {
         // App.css.
         toolbar: {
           filepath,
-          mount: () => toolbarMountRef.current,
-          indicators: { mount: () => indicatorsMountRef.current },
+          ...(inTitleBar
+            ? {
+                mount: () => toolbarMountRef.current,
+                indicators: { mount: () => indicatorsMountRef.current },
+                className: 'mac-titlebar-search',
+              }
+            : {}),
           autoHide: false,
-          className: 'mac-titlebar-search',
           // The join's give-up window small with `?timing=fast` (scenarios).
           ...(TIMING === 'fast' ? { joinTimeout: 2000 } : {}),
           // Export vault, Import vault, Clear vault in the Commands mode.
@@ -535,11 +551,35 @@ function App() {
         },
         ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: rememberShare(sessionStorage), timing: TIMING }) : {}),
       });
+      if (TABS && workspaceElRef.current) {
+        // Every pane an editor over the one vault; the page's `editor` the
+        // focused pane's.
+        const ws = createWorkspace({
+          element: workspaceElRef.current,
+          open: filepath ?? null,
+          editor: () => optionsFor(false),
+        });
+        workspaceRef.current = ws;
+        const adopt = (pane: { editor: MarkdownEditor }) => {
+          testingOf(pane.editor)?.track('vault', vault.ready);
+          pane.editor.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
+        };
+        ws.panes().forEach(adopt);
+        ws.subscribe((event) => {
+          if (event.type === 'pane') adopt(event.pane);
+          if (event.type === 'focus') {
+            editorRef.current = event.pane.editor;
+            (window as unknown as { editor?: MarkdownEditor }).editor = event.pane.editor;
+          }
+        });
+        ed = ws.focused().editor;
+        (window as unknown as { workspace?: Workspace }).workspace = ws;
+      } else ed = createEditor({ element: editorBodyRef.current, ...optionsFor(true) });
       editorRef.current = ed;
       // The vault indexes in the background; what lands then (the comments
       // panel, once the index is read) moves the note: a test waits for it
       // (the editor's test surface, `testing.ts`).
-      testingOf(ed)?.track('vault', vault.ready);
+      if (!TABS) testingOf(ed)?.track('vault', vault.ready);
       keepStore.attach(ed);
       // The share this tab made or joined, open before a reload: open again,
       // and live again by `live.auto` once its note is shown (what was held,
@@ -600,7 +640,9 @@ function App() {
 
     return () => {
       cancelled = true;
-      ed?.destroy();
+      if (workspaceRef.current) workspaceRef.current.destroy();
+      else ed?.destroy();
+      workspaceRef.current = null;
       editorRef.current = null;
     };
   }, []);
@@ -651,7 +693,8 @@ function App() {
     const root = document.documentElement;
     if (themeMode === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeMode);
-    editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    if (workspaceRef.current) for (const pane of workspaceRef.current.panes()) pane.editor.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    else editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     peerRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     themeModeRef.current = themeMode;
   }, [themeMode]);
@@ -664,6 +707,11 @@ function App() {
           <span className="dev-subtitle">live preview</span>
           {storeName && <span className="dev-subtitle dev-sharing">vault in {storeName}</span>}
           {sharingStatus && <span className="dev-subtitle dev-sharing">sharing · {sharingStatus}</span>}
+          {!SHARING && (
+            <a className="dev-subtitle dev-mode" href={TABS ? '?' : '?tabs'} title={TABS ? 'The single editor, as a host gets it by default' : 'Panes of editors with tabs (⌥⌘T a tab, ⌘\\ a split right, ⇧⌘\\ a split down)'}>
+              {TABS ? 'single editor' : 'tabs and splits'}
+            </a>
+          )}
         </div>
       </header>
 
@@ -678,11 +726,16 @@ function App() {
             mounts into the inset .mac-editor so the block-action indicator
             (which sits to the left of the editor element) has room. The
             search toolbar lives up in the titlebar (see MacWindow). */}
-        <div className="mac-body">
-          {/* The editor owns the row inside: its rail (the outline, the file
-              tree), the block-action gutter, the note and the comments. */}
-          <div className="mac-editor" ref={editorBodyRef} />
-        </div>
+        {TABS ? (
+          // The workspace's panes, each with its own head of tabs.
+          <div className="mac-workspace" ref={workspaceElRef} />
+        ) : (
+          <div className="mac-body">
+            {/* The editor owns the row inside: its rail (the outline, the file
+                tree), the block-action gutter, the note and the comments. */}
+            <div className="mac-editor" ref={editorBodyRef} />
+          </div>
+        )}
       </MacWindow>
 
       {/* The peer: another vault, device and editor on the same page, to

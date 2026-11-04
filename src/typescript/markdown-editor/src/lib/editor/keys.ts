@@ -32,7 +32,10 @@ import { keydownHandler } from '@tiptap/pm/keymap'
 import type { SettingsStorage } from './settings'
 
 /** The keys a reader may choose. */
-export type KeyPath = 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save'
+export type KeyPath =
+    | 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save'
+    // A workspace's (src/lib/workspace): its tabs and splits.
+    | 'keys.newTab' | 'keys.closeTab' | 'keys.nextTab' | 'keys.previousTab' | 'keys.splitRight' | 'keys.splitDown'
 
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
@@ -41,7 +44,40 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.blockMenu': 'Mod-/',
     'keys.comment': 'Mod-Alt-m',
     'keys.save': 'Mod-s',
+    // A web page never sees Ctrl/⌘ with T, W, N or Tab (nor ⇧ with them) in
+    // Chromium or Firefox: a web host's tab keys take ⌥ as well, as ⌥⌘P
+    // does. Not Ctrl+Alt+T (GNOME's, Ubuntu's and KDE's "open a terminal",
+    // ChromeOS's crosh: the page never gets it), and not ⌥⌘[ or ⌥⌘] (and
+    // Ctrl+Alt+[ ]): CodeMirror's fold keys in a code block. Checked
+    // against the bindings each documents (Chromium, Firefox, GNOME, KDE,
+    // Windows, macOS), not by pressing them: Playwright cannot show what
+    // an OS takes (m4-tabs-splits.md). A native host (eznote) gives the
+    // browser's own keys as host defaults (`nativeTabKeys`). ⌘\ is VS
+    // Code's split, and no browser's.
+    'keys.newTab': 'Mod-Alt-n',
+    'keys.closeTab': 'Mod-Alt-w',
+    'keys.nextTab': 'Mod-Alt-.',
+    'keys.previousTab': 'Mod-Alt-,',
+    'keys.splitRight': 'Mod-\\',
+    'keys.splitDown': 'Mod-Shift-\\',
 }
+
+/** A native host's tab keys (the keys reach the page there): the ones a
+ *  browser keeps for its own tabs. ⌘⇧] and ⌘⇧[ on a Mac; elsewhere
+ *  Ctrl+Tab and Ctrl+Shift+Tab, since Ctrl+Shift+[ ] are CodeMirror's
+ *  fold keys off the Mac. */
+export function nativeTabKeys(mac = isMac()): Partial<Record<KeyPath, string>> {
+    return {
+        'keys.newTab': 'Mod-t',
+        'keys.closeTab': 'Mod-w',
+        'keys.nextTab': mac ? 'Mod-Shift-]' : 'Ctrl-Tab',
+        'keys.previousTab': mac ? 'Mod-Shift-[' : 'Ctrl-Shift-Tab',
+    }
+}
+
+/** AltGr held: on Windows it arrives as Ctrl+Alt, and with it a German or
+ *  Polish layout types `[`, `]`, `\`, `@`: a character, never a binding. */
+const altGraph = (event: KeyboardEvent) => !!event.getModifierState?.('AltGraph')
 
 /** A key as ProseMirror's keymap names it: modifiers (`Mod`, `Ctrl`,
  *  `Alt`, `Shift`, `Meta`, `Cmd`) each followed by `-`, then the key: a
@@ -129,6 +165,26 @@ export function matchesKey(binding: string, event: KeyboardEvent): boolean {
     return hit
 }
 
+/** Run the first of `bindings` whose key `event` is, all matched at once
+ *  (`handlerFor`: an exact match before a Shift-held key tried without
+ *  its Shift, so `Mod-\\` does not take the `Mod-Shift-\\` meant for
+ *  another), for keys taken outside ProseMirror (a workspace's, on its
+ *  element). True when one ran and took the key. */
+export function runKeys(bindings: [string, () => boolean][], event: KeyboardEvent): boolean {
+    const signature = bindings.map(([binding]) => binding).join('\n')
+    let made = handlers.get(signature)
+    if (!made) {
+        const runs: (() => boolean)[] = []
+        made = { runs, handler: handlerFor(bindings.map(([binding], i) => [binding, () => runs[i]()])) }
+        handlers.set(signature, made)
+    }
+    if (altGraph(event)) return false
+    // This call's commands, behind the handler made for these keys.
+    made.runs.splice(0, made.runs.length, ...bindings.map(([, run]) => run))
+    return made.handler({ state: null, dispatch: null } as unknown as EditorView, event)
+}
+const handlers = new Map<string, { runs: (() => boolean)[]; handler: Handler }>()
+
 /** A ProseMirror plugin running `bindings` on their keys as they are now
  *  (`keyFor` at every keydown). A command returning false lets the key go
  *  on to what comes after. Placed where the extension's own keymap would
@@ -140,6 +196,7 @@ export function keysPlugin(editor: Editor, name: string, bindings: Partial<Recor
         key: new PluginKey(name),
         props: {
             handleKeyDown(view, event) {
+                if (altGraph(event)) return false
                 const keys = entries.map(([path, run]): [string, () => boolean] => [keyFor(editor, path), run])
                 const signature = keys.map(([binding]) => binding).join('\n')
                 if (made?.signature !== signature) made = { signature, handler: handlerFor(keys) }
