@@ -26,7 +26,7 @@ wit-bindgen-wrpc = { path = "../../../../src/rust/wrpc/crates/wit-bindgen" }
 ezcap = { path = "../../../rust/ezcap" }
 # The encrypted store (declared configuration + per-owner state).
 ezdb = { path = "../../../rust/ezdb" }
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "macros", "migrate"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 
 [build-dependencies]
 # build.rs generates the ezcap CEL environments from ../wit (see build.rs).
