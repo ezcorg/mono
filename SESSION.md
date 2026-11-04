@@ -1064,3 +1064,10 @@ Incidental findings, deferred (see AGENTS.md).
   scenario throws, a wait running out) and passes the rest; 46/46 twice
   on the stream's own server. An intermittent in the new comments
   matrix, not traced.
+- (m4 lead.) The scenario runner died whole on an unhandled rejection
+  from `accept-idb.scenario.mjs`'s `download()` ("waiting for event
+  'download'" ran out after the scenario had ended, Firefox) during a
+  whole-suite run on the gate server: 26 scenarios in, the process
+  exited 1 and every other scenario was "not run". A rejection escaping
+  `runOne` should fail that scenario only; the runner needs an
+  `unhandledRejection` handler that charges the scenario of the moment.
