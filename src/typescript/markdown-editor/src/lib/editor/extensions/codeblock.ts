@@ -461,6 +461,43 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     },
 
     // Register input rules (e.g., ``` or ~~~ at the start of a line)
+    // Shift+ArrowUp/Down from the prose beside a fence: the selection runs
+    // over the fence (and the group of fences it stands in) to the next
+    // prose block's near edge. The fence's node view is CodeMirror inside
+    // `contenteditable="false"`: Chromium's native extension stops at it
+    // (the selection never got past the paragraph's start or end:
+    // accept-ps-1-fence), and a head put inside the code would reach the
+    // node view's `setSelection`, which focuses its field. Firefox went
+    // through natively, line by line into the code; both now take the
+    // fence whole, as a drag over it does. Where no prose lies beyond (a
+    // fence that starts or ends the note), the native key is left alone.
+    addKeyboardShortcuts() {
+        const across = (dir: -1 | 1) => () => {
+            const { view, state } = this.editor
+            const { selection } = state
+            if (!(selection instanceof TextSelection)) return false
+            const $head = selection.$head
+            if (!$head.parent.isTextblock || $head.parent.type === this.type || $head.depth < 1) return false
+            if (!view.endOfTextblock(dir < 0 ? 'up' : 'down')) return false
+            // Over every fence standing on that side, side by side.
+            let edge = dir < 0 ? $head.before() : $head.after()
+            let crossed = false
+            for (;;) {
+                const $edge = state.doc.resolve(edge)
+                const node = dir < 0 ? $edge.nodeBefore : $edge.nodeAfter
+                if (!node || node.type !== this.type) break
+                edge += dir * node.nodeSize
+                crossed = true
+            }
+            if (!crossed) return false
+            const beyond = Selection.findFrom(state.doc.resolve(edge), dir, true)
+            if (!beyond || beyond.$head.parent.type === this.type) return false
+            view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, selection.anchor, beyond.head)).scrollIntoView())
+            return true
+        }
+        return { 'Shift-ArrowUp': across(-1), 'Shift-ArrowDown': across(1) }
+    },
+
     addInputRules() {
         const parseLanguageAttributes = (input: string | undefined) => {
             if (!input) return { language: 'markdown' };

@@ -4,6 +4,32 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- Firefox, `code-tabs.test.ts` "keeps the caret out of hidden blocks"
+  and its nested twin fail alone at the base tip's `codeblock.ts` too
+  (2 of 14, `63b07a90`): pre-existing.
+- In a fence, a peer's caret tag (`cm-peer-caret-name`, above the line)
+  covers the line above's code: it hides what it stands over (acceptance
+  shot `1-fence-firefox`, "= beta" under the tag).
+- Firefox: Shift+ArrowLeft across an italic's edge takes one extra press
+  (6 presses for 5 characters, `accept-ps-1-list-item`'s log).
+- Firefox: a drag that starts on a space before plain text and runs into
+  bold stops at the bold's edge (the selection was " see").
+- Under `?timing=fast` the host's live connection to a peer closes and is
+  replaced about every 0.5 s (`session.peers()` drops to 0 for a frame,
+  then 1; seen by `ps-critic-tint-steady`'s probe, both browsers). Cause
+  not found in the fix round (not the twin handling in live.ts, which
+  keeps both ends now; candidates: the relay line in `demo/ws.ts`, or a
+  heartbeat reconnect). Presence now outlives it (`PresenceTiming.grace`),
+  but anything else keyed by port (the people list, `heardAt`) churns too.
+- Firefox, `selection-menu.test.ts` "the arrows move the focused item,
+  Enter runs it" fails alone at the base tip `63b07a90` too (4 of 5 runs,
+  `expect(editor.isFocused).toBe(true)` after Enter on Italic): the
+  focus comes back to the note a frame later in Firefox; pre-existing,
+  not presence-selection's.
+- The selection menu's Link and Comment items use emoji for icons
+  (`🔗`, `💬` in `selection-menu.ts`), and Clear formatting `⌫`: the
+  rest of the editor's chrome uses its icon font or plain glyphs
+  (Footnote took the slash command's `¹`).
 - Agents stop their scenario runs with `pkill -f "scenarios/run.mjs"`,
   which matches every worktree's runner on the machine, not only their
   own: another stream's run (or the lead's) dies with it. Match the

@@ -81,6 +81,18 @@ export interface CaretPlace {
 
 /** A caret as drawn (`live.drawnCarets`). */
 export type DrawnCaret = { key: string; rect: CaretRect | null; charX: number | null; selection: boolean } & CaretPlace
+/** A peer's selection as drawn (`live.drawnSelections`): whose, the note
+ *  range it covers (read from the drawing: ProseMirror's positions of the
+ *  prose marks, CodeMirror's of the code's, mapped to the note's), the text
+ *  under it (a newline where two drawn pieces are not adjacent: between
+ *  blocks, between a fence's lines), and every box it is drawn in. */
+export interface DrawnSelection {
+    key: string
+    from: number
+    to: number
+    text: string
+    rects: CaretRect[]
+}
 /** This page's caret (`live.self`). */
 export type SelfCaret = { rect: CaretRect | null; charX: number | null } & CaretPlace
 
@@ -157,6 +169,9 @@ export interface TestState {
          *  with a DOM `Range` over the drawn text: equal to the bar's x
          *  within a pixel when the caret is drawn where it is reported. */
         drawnCarets: DrawnCaret[]
+        /** The others' selections as drawn (`DrawnSelection`), one per
+         *  person, in prose and in fences together. */
+        drawnSelections: DrawnSelection[]
         /** This page's own caret: where it is (as above) and drawn (the
          *  native caret in prose, CodeMirror's in a fence). */
         self: SelfCaret | null
@@ -494,6 +509,42 @@ function drawnCaretsOf(view: PMView): DrawnCaret[] {
     return out
 }
 
+/** The others' selections as drawn: the prose's marks
+ *  (`.ezco-mde-presence-selection`) and each fence's
+ *  (`.cm-peer-selection`), gathered per person. */
+function drawnSelectionsOf(view: PMView): DrawnSelection[] {
+    const pieces = new Map<string, { from: number; to: number; text: string; rects: CaretRect[] }[]>()
+    const add = (key: string, from: number, to: number, el: HTMLElement) => {
+        const rects = [...el.getClientRects()].map((r) => rectOf(r)).filter((r): r is CaretRect => r !== null && r.width > 0)
+        const list = pieces.get(key) ?? []
+        list.push({ from, to, text: el.textContent ?? '', rects })
+        pieces.set(key, list)
+    }
+    for (const el of view.dom.querySelectorAll<HTMLElement>('.ezco-mde-presence-selection[data-author]')) {
+        if (el.closest('.cm-editor')) continue
+        try {
+            add(el.dataset.author!, view.posAtDOM(el, 0), view.posAtDOM(el, el.childNodes.length), el)
+        } catch {}
+    }
+    view.state.doc.descendants((node, at) => {
+        if (node.type.name !== 'ezcodeBlock') return !node.isTextblock
+        const cm = codeViewAt(view, at)
+        if (!cm) return false
+        for (const el of cm.contentDOM.querySelectorAll<HTMLElement>('.cm-peer-selection[data-peer]')) {
+            try {
+                add(el.dataset.peer!, at + 1 + cm.posAtDOM(el, 0), at + 1 + cm.posAtDOM(el, el.childNodes.length), el)
+            } catch {}
+        }
+        return false
+    })
+    return [...pieces].map(([key, list]) => {
+        list.sort((a, b) => a.from - b.from)
+        let text = ''
+        for (const [i, piece] of list.entries()) text += (i > 0 && piece.from > list[i - 1].to ? '\n' : '') + piece.text
+        return { key, from: list[0].from, to: Math.max(...list.map((p) => p.to)), text, rects: list.flatMap((p) => p.rects) }
+    })
+}
+
 /** This page's caret: where it is and where it is drawn. */
 function selfOf(view: PMView): SelfCaret {
     const { head, anchor, empty } = view.state.selection
@@ -593,6 +644,7 @@ function readState(editor: Editor): TestState {
             people: live.people(),
             carets: live.carets().map((caret) => ({ key: caret.key, name: caret.name, ...placeOf(editor.state.doc, caret.pos, caret.anchor) })),
             drawnCarets: dom ? drawnCaretsOf(editor.view) : [],
+            drawnSelections: dom ? drawnSelectionsOf(editor.view) : [],
             self: dom ? selfOf(editor.view) : null,
             presencePending,
             suggestions: {

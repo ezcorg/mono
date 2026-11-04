@@ -5130,6 +5130,17 @@ export const styleModule: StyleModule = new StyleModule({
         `.ezco-mde-presence[data-author-hue="${k}"]`,
         { '--ezco-mde-presence-color': `var(--ezco-mde-author-${k})` },
     ])),
+    // A peer's selection: their hue, translucent, behind the text (an
+    // inline decoration; the caret stays at its head). The same mix as the
+    // code block's `--cm-peer-selection` below, so a selection running
+    // from a paragraph into a fence reads as one.
+    '.ezco-mde-presence-selection': {
+        'background-color': 'color-mix(in srgb, var(--ezco-mde-presence-color, var(--ezco-mde-accent)) 25%, transparent)',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-presence-selection[data-author-hue="${k}"]`,
+        { '--ezco-mde-presence-color': `var(--ezco-mde-author-${k})` },
+    ])),
     // The same people inside a fence: codeblock draws their carets,
     // selections and suggestions there (its collab.ts); restyled here in
     // the writers' hues and the meaning colours, as in the prose.

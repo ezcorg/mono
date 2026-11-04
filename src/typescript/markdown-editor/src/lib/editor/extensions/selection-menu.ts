@@ -191,6 +191,21 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
         },
     })
 
+    // The selected text made a footnote: moved into a numbered definition
+    // at the note's end, a reference in its place (footnote.ts,
+    // `footnoteFromSelection`). Its icon is the slash command's. No
+    // "Citation": the editor reads no citation syntax (Pandoc's `[@key]`),
+    // and one that wrote a footnote would be a footnote by another name.
+    if (editor.schema.nodes.footnoteReference && editor.schema.nodes.footnoteDefinition) {
+        actions.push({
+            label: 'Footnote',
+            icon: '¹',
+            section: MORE,
+            isAvailable: (e) => e.can().footnoteFromSelection(),
+            run: (e) => e.chain().focus().footnoteFromSelection().run(),
+        })
+    }
+
     // A comment on the selection, when the host says who is writing.
     const comments = (editor.storage as any).comments as { author?: () => string | null } | undefined
     if (comments?.author?.()) {

@@ -443,11 +443,51 @@ const authorsKey = new PluginKey<DecorationSet>('liveAuthors')
 /** How many tints there are (`--ezco-mde-author-0` … in styles.ts). */
 export const AUTHOR_HUES = 6
 
-/** A key's tint, the same on every replica. */
-export function hueOf(key: string): number {
+/** A key's own tint, from the key alone. */
+function baseHue(key: string): number {
     let h = 0
     for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
     return h % AUTHOR_HUES
+}
+
+// Six tints out of two colours (the accent and the warning, styles.ts) read
+// as three pairs: a colour and its ink-darkened kin (0 and 3, 1 and 4, 2 and
+// 5). From the key alone, two people of three met in one tint or one pair
+// about a third of the time, and a third person could not tell them apart
+// (accept-ps-1n-three-people). So among the people present the tints are
+// spread: in key order, each keeps its own tint unless an earlier one's is
+// in the same pair, then takes the first tint of a pair no one has
+// (`SPREAD`), then any tint no one has. Deterministic: every replica that
+// sees the same people (itself among them) gives each the same tint.
+const pairOf = (hue: number) => hue % 3
+const SPREAD = [0, 1, 2, 3, 4, 5]
+const presentBy = new Map<object, Set<string>>()
+let spread = new Map<string, number>()
+
+/** The keys `owner` (a live session's storage) counts present: itself and
+ *  the peers it draws. The tints are spread over every owner's in this page. */
+export function setPresent(owner: object, keys: Iterable<string> | null): boolean {
+    if (keys) presentBy.set(owner, new Set(keys))
+    else presentBy.delete(owner)
+    const all = [...new Set([...presentBy.values()].flatMap((set) => [...set]))].sort()
+    const next = new Map<string, number>()
+    const pairs = new Set<number>()
+    const hues = new Set<number>()
+    for (const key of all) {
+        let hue = baseHue(key)
+        if (pairs.has(pairOf(hue))) hue = SPREAD.find((h) => !pairs.has(pairOf(h))) ?? SPREAD.find((h) => !hues.has(h)) ?? hue
+        pairs.add(pairOf(hue))
+        hues.add(hue)
+        next.set(key, hue)
+    }
+    const changed = next.size !== spread.size || [...next].some(([key, hue]) => spread.get(key) !== hue)
+    spread = next
+    return changed
+}
+
+/** A key's tint: its own, spread from the others present (`setPresent`). */
+export function hueOf(key: string): number {
+    return spread.get(key) ?? baseHue(key)
 }
 
 function authorDecorations(editor: Editor, storage: LiveStorage): DecorationSet {
@@ -916,13 +956,22 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 loser.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
                 loser.close?.()
                 if (!keepNew) return
-                dropConnection(twin)
             }
             taken.add(connection)
             watch(connection, s.id)
             connections.push(connection)
             current.connect(connection)
             connection.addEventListener('close', () => dropConnection(connection))
+            // The replaced one dropped once its successor stands: presence
+            // moves the person's caret to the new port (`prune`) rather
+            // than dropping it until their next message (the caret and its
+            // selection vanished for frames: ps-critic-tint-steady).
+            // As when it was dropped first: a replaced connection's person
+            // is not away on its account.
+            if (twin && t) {
+                awayKeys.delete(connection.remote)
+                dropConnection(twin)
+            }
             // The others told of the newcomer at once (`holder`): one whose
             // share has not synced its grant yet syncs and connects to it now,
             // not on its next heartbeat (the first peer saw a second peer's
@@ -994,7 +1043,6 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                         }
                         twin.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
                         twin.close?.()
-                        dropConnection(twin)
                     }
                     watch(connection, s.id)
                     connections.push(connection)
@@ -1003,6 +1051,12 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     // iroh say so) is dropped at once, its caret and circle
                     // with it, as for a connection taken (`take`).
                     connection.addEventListener('close', () => dropConnection(connection))
+                    // The replaced one dropped after its successor stands
+                    // (as in `take`): the caret moves, not vanishes.
+                    if (twin) {
+                        awayKeys.delete(remote)
+                        dropConnection(twin)
+                    }
                 } catch {
                     // Not reachable now: the next heartbeat tries again.
                 }

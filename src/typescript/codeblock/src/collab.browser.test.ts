@@ -53,6 +53,14 @@ describe('Peer carets', () => {
 })
 
 describe('Code suggestions', () => {
+    it('draws a selection alone with `caret: false` (the person’s caret is elsewhere), and reports no caret for it', () => {
+        const view = mount('alpha beta gamma')
+        view.dispatch({ effects: setPeerCarets.of([{ key: 'carol', name: 'Carol', head: 0, anchor: 16, caret: false }]) })
+        expect(view.dom.querySelector('.cm-peer-selection')!.textContent).toBe('alpha beta gamma')
+        expect(view.dom.querySelector('.cm-peer-caret')).toBeNull()
+        expect(peerCaretsOf(view)).toEqual([])
+    })
+
     it('strikes what it replaces, draws what it proposes and the host’s controls after it', () => {
         const view = mount('first line')
         let pressed = 0

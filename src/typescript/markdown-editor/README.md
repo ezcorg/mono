@@ -221,7 +221,7 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | Line breaks | every newline inside a paragraph is a line break, written back as it was typed (a plain newline, trailing spaces, or `\`); one made with Shift-Enter is written `\` |
 | Blank lines | blocks are spaced by the editor; a run of blank lines between two paragraphs, typed or pasted, is kept all the same, each past the first an empty paragraph (written as a non-breaking space, U+00A0; one read as `&nbsp;` or `&#160;` is written back so) |
 | Math `$…$`, `$$…$$` | KaTeX by default (loaded on first use), any `MathRenderer` otherwise; prices stay text |
-| Footnotes `[^1]` | numbered by first use, definitions kept where written |
+| Footnotes `[^1]` | numbered by first use, definitions kept where written. The "Footnote" slash command puts a reference at the caret and an empty definition at the note's end; "Footnote" in the selection menu makes the selected text (within one paragraph, its marks kept) the footnote: it moves into a new definition at the note's end, a reference takes its place (on the word before: the spaces before the text go, selected or not; one after it stays), and the caret goes after the moved text. Citations (Pandoc's `[@key]`) are not read: plain text |
 | Bracketed spans `[text]{#id .class key=value}` | Pandoc's and Djot's attributed text; a comment's pin; `[https://…]{.nopreview}` a link drawn without a preview |
 | Callouts `> [!note] Title` | kinds and aliases, fold markers, Obsidian's syntax. Drawn as a quote in the kind's colour (a rule down the left, a tint, no corners): the kind's icon, the title and, when it folds, a chevron on one line, the body under them across the box. The icon is a menu of every kind, each in its colour, typed to filter (`war` for a warning); the same menu opens under the caret after the "Callout" slash command and "Turn into → Callout", so the kind is chosen as the callout is made. The gutter shows the kind's icon, and the block's menu the common kinds (the one in force checked), "Other kind…", whether it is collapsible, and a plain quote or paragraphs instead. A pasted callout stays one |
 
@@ -299,7 +299,8 @@ note's and can be edited. Folds are the view's, not the note's. A
 selection spanning blocks folds, or is commented on, together. The
 selection menu (the button at a selection's end, or Tab) is
 divided the same way: the text's (its marks, a link, clearing them), the
-block's (what it can become), the list's (its depth), the rest.
+block's (what it can become), the list's (its depth), the rest (a
+footnote of it, a comment, a model's rewrite).
 
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.
@@ -551,9 +552,13 @@ its author (a suggester's successive edits to one stretch are one
 suggestion, what she took back shown nowhere; a rejection reaches her, her
 text leaves her note, and a notice says who rejected it); a change by a key with no grant is refused and never
 forwarded, and the live status says "provenance broken". Each peer's caret
-shows with its name (`live.presence`), inside a fence too, with
-their selection there (drawn by the code block: codeblock's `setPeerCarets`,
-fed from the fence's inner decorations). **Show who wrote what** tints each
+shows with its name (`live.presence`), inside a fence too, and their
+selection under it in their hue, translucent, as it changes (sent with
+the caret, at its throttle) and gone when it collapses: in prose an
+inline tint over the range, across blocks too; in a fence drawn by the
+code block (codeblock's `setPeerCarets`, fed from the fence's inner
+decorations), a fence the selection runs through shaded whole with no
+caret in it (`PeerCaret.caret: false`). **Show who wrote what** tints each
 writer's text in a colour of their own (`live.showAuthors`), and names them
 and when on hover. The history is kept beside the note (`.vault/live/<id>/`
 in the share's store), so **Stop editing live** and Edit live again go on
@@ -650,7 +655,11 @@ file), `save` (the dot's state and words), `status` (the live status's
 words), `live` (on, suspended, ready, readOnly, owner, `pending` edits
 not yet a change, `working`, `waiting`, `changes` held, `heads`,
 `lastFlush`, `beats`, `people` here or away, `carets` (each person's,
-as placed here), `drawnCarets` (as drawn) and `self` (this page's own
+as placed here), `drawnCarets` (as drawn), `drawnSelections` (each person's selection as
+drawn: `key`, `from` and `to` read from the drawing, in prose and in
+fences, the `text` under it, a newline between pieces that are not
+adjacent, and the `rects` it is drawn in, so a test checks the boxes
+against its own coordinates of the range's ends) and `self` (this page's own
 caret): each a `CaretPlace`, `pos` (the note position) and `anchor` (the
 selection's other end), and inside a fence `fence: { pos, index, path,
 line, column, anchorLine, anchorColumn }` (`line` 1-based, `column` the

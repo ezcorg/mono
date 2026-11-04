@@ -640,3 +640,108 @@ browsers, `--acceptance`. Cases: `scenarios/accept-finish.scenario.mjs`,
 Builder's note checked against this: its item 3 verification covers the
 editor only at the first frame, which is why failure 1 was not caught; its
 item 2 "open" list does not cover failure 2 (the host was on the note).
+## presence-selection (2026-11-04)
+
+Acceptance pass at `ac90b468`. Own dev server on port 5220. Two
+browsers on one share (`t.host()` on `?ws`, `t.peer()` on `?join&ws`,
+the link pasted into the title bar), plus a third person for one
+neighbour. Cases are in `scenarios/accept-presence-selection.scenario.mjs`
+under "Acceptance pass", names `accept-ps-*`. Final run, both browsers,
+2 workers (`tmp/accept-ps/final`): 20 ok, 2 open (both Chromium), 0
+failed. Each case checks the other side's `live.drawnSelections`
+against the mover's own selection (same `from`/`to`, same text, drawn in
+boxes), the mover's caret drawn at the head, the tint visible and in the
+same rgb as the mover's caret, and the drawing gone after the mover
+collapses. Shots are in `shots/m4-accept-presence-selection-*` (50 %).
+
+### Item 1: peers' selected ranges
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Paragraph: peer Shift+→ over a word, host drags over two words, host Shift+← backwards, peer drags backwards; each collapsed | ok | ok | `accept-ps-1-paragraph` | `1-paragraph-{chromium,firefox}` |
+| List items: host Shift+→ in item 1, peer drags in item 2, peer Shift+← in item 3, host drags backwards in item 3 | ok | ok | `accept-ps-1-list-item` | |
+| Across blocks: host Shift+↓ ×3 from item 1, peer drags from item 3 up into the heading, peer Shift+↓ ×2 from the heading, host drags heading → item 2 | ok | ok | `accept-ps-1-across-blocks` | `1-across-blocks-{chromium,firefox}` |
+| Fence (peer wrote it, 3 lines): host Shift+→ over a word, then Shift+↓ onto the next line; peer drags on line 3 | ok | ok | `accept-ps-1-fence` | `1-fence-{chromium,firefox}` |
+| Through a fence by a drag (paragraph above → below) | ok | ok | `accept-ps-1-fence` | `1-through-fence-drag-chromium` |
+| Through a fence by keys: peer Shift+↑ ×5 from below, host Shift+↓ ×5 from above | **fails**: the selection stops at the fence | ok | `accept-ps-1-fence` (open) | `1-through-fence-keys-stuck-chromium`, `1-through-fence-keys-firefox` |
+| Neighbour: double-click a word, triple-click an item, Ctrl+Shift+→ ×3 | ok | ok | `accept-ps-1n-click-selections` | |
+| Neighbour: host holds a selection while the peer types before it, then inside it | ok (the range moves with the text and grows to take in what was typed) | ok | `accept-ps-1n-held-while-other-types` | `1n-held-while-typing-chromium` |
+| Neighbour: three people. Host and peer select at once; carol sees both | both are drawn; **same colour in 4 of 12 runs** | same | `accept-ps-1n-three-people` (open) | `1n-three-people-one-colour-firefox` |
+
+### Item 2: Footnote in the selection menu
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| New note. Drag over "according to the almanac of 1890", click the selection button, click Footnote. Checked the Markdown and the demo's "Live Markdown output" (they match), then reopened the note from the vault (same bytes; drawn as reference 1 and note 1) | ok | ok | `accept-ps-2-footnote` | `2-footnote-menu-firefox`, `2-footnote-reopened-{chromium,firefox}` |
+| Neighbour: a footnote in paragraph 2 first, then one in paragraph 1 | ok (labels are distinct, drawn refs are 1, 2 by first use, round-trips) | ok | `accept-ps-2n-second-footnote-before` | `2n-two-footnotes-chromium` |
+| Neighbour: selection holding **bold** and *italic*, plus the space before it (selected by keys) | ok (`[^1]: see **Smith** and *Jones* for more`, the reference on the word before, round-trips) | ok | `accept-ps-2n-marks-kept` | |
+| Neighbour: live, the peer makes a footnote in list item 1 | ok (both sides hold `in [^1], unless` and the definition; the list is intact; the host's Live Markdown output has it) | ok | `accept-ps-2n-list-item-live` | `2n-list-item-live-peer-chromium` |
+
+The note's decision on Citation is that it is not offered. A footnote
+is a syntax the editor reads. A citation (Pandoc's `[@key]`) needs a
+bibliography source, which the editor does not have, so a "Citation"
+item would just be a footnote under another name. This is reasoned and
+matches what I saw: the menu offers Footnote and Comment under "More",
+and no Citation.
+
+### What failed or looked wrong, ranked
+
+1. **Chromium: Shift+↑/↓ cannot extend a selection through a fence**
+   (item 1 itself, "Shift+arrows … through one"). Steps: put a
+   paragraph, a 3-line fence and a paragraph in the shared note. Put the
+   caret mid-paragraph below the fence and press Shift+↑ five times. The
+   selection stops at the start of that paragraph ("After … "). Pressing
+   Shift+↓ from the paragraph above stops at the fence too (the range is
+   606-617, "the code.\n"). In Firefox both directions run through the
+   fence. A drag through it works in both browsers. The other side draws
+   whatever is selected, so this is the editor's keyboard selection
+   around a fence in Chromium, not the drawing. One small mismatch
+   comes with it: a range ending at the fence's first position (617) is
+   drawn as ending at the paragraph's end (615), with the caret at 617.
+   Case: `accept-ps-1-fence` (open, Chromium).
+2. **A third person often sees two people in one colour** (neighbour).
+   Steps: host shares and peer and carol join. Host drags over "command
+   palette" and peer drags over "Show who wrote what". On carol's page
+   both carets, both tags and both tints were the same colour (blue in
+   Firefox, orange in Chromium) in 4 of 12 runs. In other runs the two
+   colours were close (orange next to brown-orange). The item asks for
+   "the range in the peer's colour", and with three people that colour
+   does not say whose range it is. The cause looks like presence's hue
+   assignment from a small palette, which is older than this stream.
+   Case: `accept-ps-1n-three-people` (open).
+3. **The footnote reference sits after a space when the selection did
+   not include it** (item 2, looks wrong). If a drag selects the words
+   but not the space before them, the result is `day [^1] and falls.`,
+   drawn as "day ¹ and falls". This follows the README's rule ("a space
+   selected before it goes with it, one after it stays"). But a drag or a
+   double-click almost never includes the leading space, so the common
+   result has a detached superscript. Case: `accept-ps-2-footnote` (log),
+   shot `2-footnote-reopened-*`.
+4. **Footnote definitions listed in creation order, not number order**
+   (neighbour, cosmetic). Make paragraph 2's footnote first, then
+   paragraph 1's. The note ends with "2. late…" above "1. early…"
+   (`[^1]` is paragraph 2's label, `[^2]` paragraph 1's). It is valid
+   Markdown and round-trips, and matches the README's "definitions kept
+   where written". Still, the editor's list reads 2, 1. Case:
+   `accept-ps-2n-second-footnote-before`, shot `2n-two-footnotes-chromium`.
+5. Incidental, not this stream's: (a) in a fence, a peer's name tag sits
+   over the next line's code (shot `1-fence-firefox`: "OP_H44kY" over
+   line 3's "= beta"). (b) In Firefox, Shift+← across an italic's edge
+   takes one extra press (6 presses for 5 characters, logged in
+   `accept-ps-1-list-item`). (c) In Firefox, a drag starting on a space
+   before plain text that runs into bold stopped at the bold's edge (the
+   selection was " see"); the case now selects by keys.
+
+### Verdicts
+
+- Item 1: **passes as asked in Firefox. In Chromium it passes for
+  everything except Shift+arrows through a fence (1)**, where the
+  keyboard selection, not the drawing, fails. Of the neighbours, click
+  selections and a range held while the other side types pass; the
+  three-person case fails on colours (2).
+- Item 2: **passes as asked** in both browsers: the menu item, the
+  Markdown, the Live Markdown output, the round-trip, and Citation's
+  decision written down. All three neighbours pass. (3) and (4) look
+  wrong but follow the documented rules.
+
+Time: about 1 h.

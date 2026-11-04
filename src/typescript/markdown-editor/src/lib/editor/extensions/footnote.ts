@@ -378,33 +378,78 @@ export const FootnoteDefinition = Node.create({
             insertFootnote:
                 () =>
                 ({ state, dispatch }) => {
-                    const { numbers, defs } = footnoteMap(state.doc)
-                    let n = 1
-                    while (numbers.has(String(n)) || defs.has(String(n))) n++
-                    const label = String(n)
+                    const label = nextLabel(state.doc)
                     const { schema } = state
                     const ref = schema.nodes.footnoteReference.create({ label })
                     const def = this.type.create({ label }, schema.nodes.paragraph.create())
                     if (!dispatch) return true
                     const tr = state.tr.replaceSelectionWith(ref, false)
-                    // After the last definition, else after the last block with
-                    // content (not after the empty paragraph that trails the
-                    // document).
-                    let at = tr.doc.content.size
-                    let lastDef = -1
-                    tr.doc.forEach((child, offset) => {
-                        if (child.type === this.type) lastDef = offset + child.nodeSize
-                    })
-                    if (lastDef >= 0) at = lastDef
-                    else {
-                        for (let i = tr.doc.childCount - 1; i >= 0; i--) {
-                            const child = tr.doc.child(i)
-                            if (!(child.type.name === 'paragraph' && child.content.size === 0)) break
-                            at -= child.nodeSize
-                        }
-                    }
+                    const at = definitionPlace(tr.doc, this.type)
                     tr.insert(at, def)
                     tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView()
+                    dispatch(tr)
+                    return true
+                },
+            /** The selected text made a footnote (the selection menu's
+             *  "Footnote"): the text moves, marks and all, into a new
+             *  numbered definition at the end of the note, a reference takes
+             *  its place, and the caret goes to the end of the moved text,
+             *  where the person goes on writing the note (a source, a
+             *  remark), as after the slash command.
+             *
+             *  Whitespace at the selection's ends is not the note's text: the
+             *  spaces before it go, selected or not (the reference sits on
+             *  the word before, `blue[^1]`), a space after it stays (the
+             *  next word keeps its space). Only within one textblock of prose:
+             *  not in code, not inside a definition (a footnote in a
+             *  footnote is no syntax Pandoc reads), not over a reference. */
+            footnoteFromSelection:
+                () =>
+                ({ state, dispatch }) => {
+                    const { selection, schema } = state
+                    if (!(selection instanceof TextSelection) || selection.empty) return false
+                    const { $from, $to } = selection
+                    if (!$from.sameParent($to) || !$from.parent.isTextblock || $from.parent.type.spec.code) return false
+                    for (let d = $from.depth; d > 0; d--) if ($from.node(d).type === this.type) return false
+                    let over = false
+                    state.doc.nodesBetween($from.pos, $to.pos, (node) => {
+                        if (node.type.name === 'footnoteReference') over = true
+                    })
+                    if (over) return false
+                    // The text's own ends, inside the selection (a position
+                    // at a time: an inline node is one position, whatever
+                    // text it stands for).
+                    const blank = (pos: number) => /^\s$/.test(state.doc.textBetween(pos, pos + 1, '', '\ufffc'))
+                    let from = $from.pos
+                    let to = $to.pos
+                    while (from < to && blank(from)) from++
+                    while (to > from && blank(to - 1)) to--
+                    if (from === to) return false
+                    // The reference attaches to the word before: the spaces
+                    // between it and the text go too, selected or not (a
+                    // drag rarely takes the leading space: `day [^1] and`).
+                    let start = from
+                    while (start > $from.start() && blank(start - 1)) start--
+                    if (!dispatch) return true
+                    const label = nextLabel(state.doc)
+                    const content = state.doc.slice(from, to).content
+                    const ref = schema.nodes.footnoteReference.create({ label })
+                    const def = this.type.create({ label }, schema.nodes.paragraph.create(null, content))
+                    const tr = state.tr.replaceWith(start, to, ref)
+                    // Among the note's definitions in the order of their
+                    // references: before the first one whose reference comes
+                    // after this one (made later, earlier in the text: listed
+                    // 1, 2 as they are numbered, not 2, 1). Else at the end.
+                    const { firstRef } = footnoteMap(tr.doc)
+                    let at = -1
+                    tr.doc.forEach((child, offset) => {
+                        if (at < 0 && child.type === this.type && offset > start && (firstRef.get(child.attrs.label) ?? -1) > start) at = offset
+                    })
+                    if (at < 0) at = definitionPlace(tr.doc, this.type)
+                    tr.insert(at, def)
+                    // The paragraph's content starts two in (the definition's
+                    // and the paragraph's openings).
+                    tr.setSelection(TextSelection.create(tr.doc, at + 2 + content.size)).scrollIntoView()
                     dispatch(tr)
                     return true
                 },
@@ -412,10 +457,37 @@ export const FootnoteDefinition = Node.create({
     },
 })
 
+/** The first number no footnote of `doc` uses as its label. */
+function nextLabel(doc: PMNode): string {
+    const { numbers, defs } = footnoteMap(doc)
+    let n = 1
+    while (numbers.has(String(n)) || defs.has(String(n))) n++
+    return String(n)
+}
+
+/** Where a new definition goes: after the last definition, else after the
+ *  last block with content (not after the empty paragraphs that trail the
+ *  document). */
+function definitionPlace(doc: PMNode, type: PMNode['type']): number {
+    let lastDef = -1
+    doc.forEach((child, offset) => {
+        if (child.type === type) lastDef = offset + child.nodeSize
+    })
+    if (lastDef >= 0) return lastDef
+    let at = doc.content.size
+    for (let i = doc.childCount - 1; i >= 0; i--) {
+        const child = doc.child(i)
+        if (!(child.type.name === 'paragraph' && child.content.size === 0)) break
+        at -= child.nodeSize
+    }
+    return at
+}
+
 declare module '@tiptap/core' {
     interface Commands<ReturnType> {
         footnoteDefinition: {
             insertFootnote: () => ReturnType
+            footnoteFromSelection: () => ReturnType
         }
     }
 }

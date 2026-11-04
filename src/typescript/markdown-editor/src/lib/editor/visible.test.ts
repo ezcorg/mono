@@ -309,6 +309,12 @@ describe('What the editor draws can be seen', () => {
             unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence-bar'), 'a peer’s caret'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-presence-name'), 'a peer’s name tag'),
         )
+        // A peer's selection: a tint over their range, under the text.
+        bob.editor.commands.setTextSelection({ from: 1, to: bob.editor.state.doc.content.size - 1 })
+        await live.until([alice, bob], () => !!alice.editor.view.dom.querySelector('.ezco-mde-presence-selection'))
+        const selected = [...alice.editor.view.dom.querySelectorAll<HTMLElement>('.ezco-mde-presence-selection')].find((span) => span.textContent?.includes('First')) ?? null
+        problems.push(blank(selected, 'a peer’s selection'))
+        if (selected && getComputedStyle(selected).backgroundColor === 'rgba(0, 0, 0, 0)') problems.push('a peer’s selection: no tint')
         await settingsOf(alice.editor)!.set('live.showAuthors', true)
         await waitFor(() => !!alice.editor.view.dom.querySelector('.ezco-mde-author'), 3000)
         // One in the note's text (the front matter's, hidden at rest, has no box).

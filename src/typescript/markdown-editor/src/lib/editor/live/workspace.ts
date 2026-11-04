@@ -6,7 +6,7 @@ import { decodeChange } from '@automerge/automerge/slim'
 import { settingsOf } from '../settings'
 import { shareOf, viewOf } from './share'
 import { liveTiming } from '../link-preview/extension'
-import { hueOf, type LiveStorage } from './live'
+import { hueOf, setPresent, type LiveStorage } from './live'
 import { consentTo, freeCopyName, writablePath } from './fence-files'
 import type { LivePort, LiveSession, RejectionNotice } from './sync-plugin'
 import { DOMSerializer, Fragment, type Node as PMNode, type Schema } from '@tiptap/pm/model'
@@ -1293,6 +1293,9 @@ interface Caret {
     anchor: string | null
     port: LivePort
     seen: number
+    /** When its connection went with none to the person standing
+     *  (`prune`): it goes `grace` later unless they are heard again. */
+    orphaned?: number
     /** Where it was last drawn in this note (a position), and its
      *  selection's other end there; null when it is drawn nowhere. */
     at: number | null
@@ -1454,6 +1457,11 @@ export interface PresenceTiming {
     forget?: number
     /** How often carets are looked at for that (5 s). */
     sweep?: number
+    /** How long a caret outlives its connection when no other connection
+     *  to its person stands (500 ms): a connection closed and opened again
+     *  (the relay's) left the caret undrawn until the next message. A
+     *  person who leaves says so (`bye`, `away`) and goes at once. */
+    grace?: number
 }
 
 export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: string) => number, timing: PresenceTiming = {}): Presence {
@@ -1469,6 +1477,7 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
         if (!session || !enabled()) return DecorationSet.empty
         const decorations: Decoration[] = []
         for (const caret of carets.values()) {
+            caret.hue = hueOf(caret.key)
             // Against the state being made, not the view's (a peer's change
             // being dispatched: the CRDT is ahead of the view then).
             let pos: number | null = null
@@ -1522,22 +1531,53 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             caret.at = at
             // Their selection's other end, where it resolves (an anchor
             // naming a character not here yet draws the caret alone).
+            // TODO: an end in a commenter's own pending text (held beside
+            // the note, `inSuggestion`) is not resolved either: such a
+            // selection degrades to the caret alone. Drawing it needs the
+            // anchor placed in the suggestion's drawn words, as the caret is
+            // (`heldCaretPosition`).
             const anchorPos = caret.anchor && !inSuggestion ? session.positionOf(caret.anchor, state.doc) : null
             caret.anchorAt = anchorPos !== null && anchorPos <= state.doc.content.size ? anchorPos : null
+            const attributes = { 'data-author': caret.key, 'data-author-hue': String(caret.hue) }
+            // Their selection, in their hue, under the caret: in prose an
+            // inline decoration over the range (ProseMirror splits it per
+            // text node, across blocks too); in each fence it passes
+            // through, the code block's own selection mark (a fence draws
+            // nothing of ProseMirror's inside it), the caret's own fence
+            // with the caret below.
+            if (caret.anchorAt !== null && caret.anchorAt !== at) {
+                const from = Math.min(at, caret.anchorAt)
+                const to = Math.max(at, caret.anchorAt)
+                decorations.push(Decoration.inline(from, to, { class: 'ezco-mde-presence-selection', ...attributes }, { presenceSelection: caret.key }))
+                state.doc.nodesBetween(from, to, (node, pos) => {
+                    if (node.type.name !== 'ezcodeBlock') return !node.isTextblock
+                    const start = pos + 1
+                    const end = pos + node.nodeSize - 1
+                    // The caret's own fence is drawn with the caret, below.
+                    if (at >= start && at <= end) return false
+                    const lo = Math.max(from, start)
+                    const hi = Math.min(to, end)
+                    if (hi <= lo) return false
+                    const peer: CodePeerSpec = { key: caret.key, name: caret.name, anchorDelta: lo - hi, caret: false, attributes }
+                    decorations.push(Decoration.widget(hi, () => document.createElement('span'), { side: 1, key: `presence-code-sel-${caret.key}-${caret.hue}-${hi - lo}`, ignoreSelection: true, [CODE_PEER]: peer }))
+                    return false
+                })
+            }
             // Inside a fence: drawn by its code block (code-inner.ts), with
-            // the selection when both ends are in this fence. ProseMirror
-            // draws nothing inside a node view without content.
+            // the selection's part in this fence (the other end clamped to
+            // the fence when it lies outside). ProseMirror draws nothing
+            // inside a node view without content.
             const $at = state.doc.resolve(at)
             if ($at.parent.type.name === 'ezcodeBlock') {
                 const start = $at.start()
                 const end = $at.end()
-                const delta = caret.anchorAt !== null && caret.anchorAt >= start && caret.anchorAt <= end && !inSuggestion ? caret.anchorAt - at : 0
+                const delta = caret.anchorAt !== null && !inSuggestion ? Math.max(start, Math.min(end, caret.anchorAt)) - at : 0
                 // In the suggester's own pending words (a suggestion inside
                 // this fence): drawn among them, after the characters it
                 // follows, as the suggester has it (codeblock places it by
                 // the suggestion's parts).
                 const inside = within ? { id: within.tip, offset: pendingOffset(session, state.doc, within.tip, caret.next ?? caret.cursor) ?? within.offset } : undefined
-                const peer: CodePeerSpec = { key: caret.key, name: caret.name, anchorDelta: delta, inSuggestion: inside, attributes: { 'data-author': caret.key, 'data-author-hue': String(caret.hue) } }
+                const peer: CodePeerSpec = { key: caret.key, name: caret.name, anchorDelta: delta, inSuggestion: inside, attributes }
                 decorations.push(Decoration.widget(at, () => document.createElement('span'), { side: 1, key: `presence-code-${caret.key}-${caret.name}-${caret.hue}-${delta}-${inside ? `${inside.id}:${inside.offset}` : ''}`, ignoreSelection: true, [CODE_PEER]: peer }))
                 continue
             }
@@ -1618,6 +1658,12 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
     }
 
     const redraw = () => {
+        // The people drawn (and this replica) are the people present: their
+        // tints spread apart (live.ts `setPresent`); everything tinted by
+        // person is drawn again when one moves (the status's circles, the
+        // authors' tints).
+        const self = shareOf(editor)?.state?.share?.device.id
+        if (setPresent(storage, [...(self ? [self] : []), ...carets.keys()])) (storage as { notify?: () => void }).notify?.()
         viewOf(editor)?.dispatch(editor.state.tr.setMeta(presenceKey, true))
     }
 
@@ -1689,20 +1735,32 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
                     stopTimers()
                     if (pending) clearTimeout(pending)
                     pending = null
+                    if (pruneAgain) clearTimeout(pruneAgain)
+                    pruneAgain = null
                 },
             }
         },
     })
 
-    return {
+    let pruneAgain: ReturnType<typeof setTimeout> | null = null
+    const api: Presence = {
         plugin,
         receive(body, from) {
             // A peer leaving says so (a `MessagePort`'s close is not heard in
             // every browser), or that it left the note for another file
             // (`away`, live.ts): its caret goes.
             if (body.t === 'bye' || body.t === 'away') {
-                for (const [key, caret] of carets) if (caret.port === from) carets.delete(key)
-                redraw()
+                // A `bye` on a connection replaced by another to the same
+                // person (twins, live.ts) is the old connection's, not the
+                // person's: the caret moves to the one that stands.
+                const remote = (from as { remote?: string }).remote
+                const successor = body.t === 'bye' && remote ? (storage.session?.peers() ?? []).find((port) => port !== from && (port as { remote?: string }).remote === remote) : undefined
+                for (const [key, caret] of carets) {
+                    if (caret.port !== from) continue
+                    if (successor) caret.port = successor
+                    else carets.delete(key)
+                }
+                if (!successor) redraw()
                 return
             }
             if (body.t !== 'presence' || typeof body.key !== 'string' || typeof body.cursor !== 'string') return
@@ -1719,10 +1777,43 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             redraw()
         },
         prune() {
-            const peers = new Set(storage.session?.peers() ?? [])
+            const live = storage.session?.peers() ?? []
+            const peers = new Set(live)
+            // A caret is a person's, not a connection's: when its port is
+            // gone but another connection to the same person stands (the
+            // relay replaced it: a new port proven to the same `remote`),
+            // it moves to that port and stays drawn. Dropped and drawn
+            // again by the next presence message, it vanished for frames.
+            const remoteOf = (port: LivePort) => (port as { remote?: string }).remote
+            // With none standing, it outlives the connection by `grace`: a
+            // connection closed and opened again (the relay's churn,
+            // SESSION.md) is followed by the person's next message within
+            // frames, which takes the caret over (`receive` sets it anew).
+            const grace = timing.grace ?? 500
+            const now = Date.now()
             let gone = false
-            for (const [key, caret] of carets) if (!peers.has(caret.port)) gone = carets.delete(key) || gone
+            let orphans = false
+            for (const [key, caret] of carets) {
+                if (peers.has(caret.port)) continue
+                const remote = remoteOf(caret.port) ?? key
+                const successor = live.find((port) => remoteOf(port) === remote)
+                if (successor) {
+                    caret.port = successor
+                    caret.orphaned = undefined
+                } else if (caret.orphaned === undefined) {
+                    caret.orphaned = now
+                    orphans = true
+                } else if (now - caret.orphaned >= grace) gone = carets.delete(key) || gone
+                else orphans = true
+            }
             if (gone) redraw()
+            if (orphans) {
+                if (pruneAgain) clearTimeout(pruneAgain)
+                pruneAgain = setTimeout(() => {
+                    pruneAgain = null
+                    api.prune()
+                }, grace)
+            }
         },
         send,
         redraw: () => {
@@ -1731,6 +1822,7 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
         carets: () => [...carets.values()],
         pending: () => pending !== null,
     }
+    return api
 }
 
 /** What this device is called to the others: its grant's name, else its key's start. */

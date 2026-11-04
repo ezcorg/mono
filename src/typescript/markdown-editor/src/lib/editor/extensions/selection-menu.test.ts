@@ -89,10 +89,11 @@ describe('Selection menu', () => {
         await select(editor, container, WORLD.from, WORLD.to)
         const open = await openMenu(container)
         // In sections, a line between: the text's own actions (its marks,
-        // and clearing them), then what the block can become.
-        expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(1)
+        // and clearing them), then what the block can become, then the rest
+        // (a footnote of it).
+        expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(2)
         expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Heading 1', open))
-        expect(menuLabels(open)).toEqual(['Bold ✓', 'Italic', 'Strikethrough', 'Inline code', 'Link', 'Clear formatting', 'Heading 1', 'Heading 2', 'Quote'])
+        expect(menuLabels(open)).toEqual(['Bold ✓', 'Italic', 'Strikethrough', 'Inline code', 'Link', 'Clear formatting', 'Heading 1', 'Heading 2', 'Quote', 'Footnote'])
         expect(focused()).toBe('Bold ✓')
         // The menu stands to the right of the button, in the reading flow.
         expect(open.getBoundingClientRect().left).toBeGreaterThanOrEqual(button(container).getBoundingClientRect().right)
@@ -265,7 +266,7 @@ describe('Selection menu', () => {
         expect(focused()).toBe('Italic')
         // Up from the first wraps to the last (the line between is passed over).
         await userEvent.keyboard('{ArrowUp}{ArrowUp}')
-        expect(focused()).toBe('Quote')
+        expect(focused()).toBe('Footnote')
         await userEvent.keyboard('{ArrowDown}{ArrowDown}')
         expect(focused()).toBe('Italic')
         // The keys went to the menu, not the note: nothing typed, nothing moved.
@@ -350,5 +351,94 @@ describe('Selection menu', () => {
         const textCoords = editor.view.coordsAtPos(lastTextEnd, -1)
         const expectedTop = textCoords.bottom - wrapper.top + 3
         expect(Math.abs(parseFloat(btn.style.top) - expectedTop)).toBeLessThan(8)
+    })
+
+    describe('Footnote', () => {
+        /** The menu reached by keys alone: Tab to the button, Enter, ↑ to
+         *  the last item (Footnote), Enter. */
+        async function footnoteByKeys() {
+            await userEvent.keyboard('{Tab}')
+            await waitFor(() => document.activeElement?.classList.contains('ezco-mde-selection-menu-btn') ?? false, 2000)
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => !!menu() && focused() !== null, 2000)
+            for (let i = 0; i < 12 && focused() !== 'Footnote'; i++) await userEvent.keyboard('{ArrowUp}')
+            expect(focused()).toBe('Footnote')
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => !menu(), 2000)
+        }
+
+        it('moves the selected text into a numbered footnote at the end, a reference in its place, the caret after the moved text', async () => {
+            // " (Smith 2020)" selected, its leading space too: the reference
+            // goes on "blue", the note's text is what was in brackets.
+            const { editor, container } = await make('The sky is blue (Smith 2020).\n\nMore text.')
+            const text = 'The sky is blue'
+            await select(editor, container, 1 + text.length, 1 + text.length + ' (Smith 2020)'.length)
+            await footnoteByKeys()
+            await waitFor(() => editor.view.hasFocus(), 2000)
+            // Typing goes on in the footnote, after the moved text.
+            await userEvent.keyboard(', p. 4')
+            const md = 'The sky is blue[^1].\n\nMore text.\n\n[^1]: (Smith 2020), p. 4'
+            expect(getMarkdownContent(editor)).toBe(md)
+            // What it wrote reads back as written (a reference and its
+            // definition, numbered 1).
+            const again = await make(md)
+            expect(getMarkdownContent(again.editor)).toBe(md)
+            await waitFor(() => again.container.querySelector('sup.ezco-mde-footnote-ref')?.textContent === '1', 2000)
+            expect(again.container.querySelector('section.ezco-mde-footnote-def')?.textContent).toContain('(Smith 2020), p. 4')
+        })
+
+        it('keeps the moved text’s marks, numbers after the note’s footnotes, attaches to the word before, and leaves a space after the selection in place', async () => {
+            const { editor, container } = await make('One[^1] and *two words* here.\n\n[^1]: first')
+            // "*two words* " selected (its trailing space too).
+            const start = 1 + 'One'.length + 1 + ' and '.length
+            await select(editor, container, start, start + 'two words '.length)
+            await openMenu(container)
+            await choose('Footnote')
+            expect(getMarkdownContent(editor)).toBe('One[^1] and[^2] here.\n\n[^1]: first\n\n[^2]: *two words*')
+            const { $head } = editor.state.selection
+            expect($head.node(1).type.name).toBe('footnoteDefinition')
+            expect($head.parentOffset).toBe($head.parent.content.size)
+        })
+
+        it('puts a footnote made earlier in the text before the later one’s definition', async () => {
+            const { editor, container } = await make('Early words here.\n\nLate words here.')
+            let late = -1
+            editor.state.doc.descendants((node, pos) => {
+                if (node.isText && node.text!.startsWith('Late')) late = pos
+            })
+            // The later paragraph's first, then the earlier one's.
+            await select(editor, container, late + 'Late '.length, late + 'Late words'.length)
+            await openMenu(container)
+            await choose('Footnote')
+            await select(editor, container, 1 + 'Early '.length, 1 + 'Early words'.length)
+            await openMenu(container)
+            await choose('Footnote')
+            expect(getMarkdownContent(editor)).toBe('Early[^2] here.\n\nLate[^1] here.\n\n[^2]: words\n\n[^1]: words')
+        })
+
+        it('is not offered over a reference, inside a definition, or across blocks', async () => {
+            const { editor, container } = await make('A claim[^1] here.\n\nNext one.\n\n[^1]: the note text')
+            // Over the reference.
+            await select(editor, container, 3, 11)
+            await openMenu(container)
+            expect(menuLabels(menu()!)).not.toContain('Footnote')
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !menu(), 2000)
+            // Inside the definition: "note".
+            let note = -1
+            editor.state.doc.descendants((node, pos) => {
+                if (node.isText && node.text!.includes('the note text')) note = pos + 'the '.length
+            })
+            expect(editor.state.doc.resolve(note).node(1).type.name).toBe('footnoteDefinition')
+            await select(editor, container, note, note + 'note'.length)
+            await openMenu(container)
+            expect(menuLabels(menu()!)).not.toContain('Footnote')
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !menu(), 2000)
+            // From the first paragraph into the second.
+            await select(editor, container, 14, 22)
+            await openMenu(container)
+            expect(menuLabels(menu()!)).not.toContain('Footnote')
+        })
     })
 })

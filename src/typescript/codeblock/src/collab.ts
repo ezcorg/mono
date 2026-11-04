@@ -45,6 +45,10 @@ export interface PeerCaret {
      *  typing in it): drawn there, after `offset` of the characters the
      *  suggestion `id` proposes (its parts in order), not at `head`. */
     inSuggestion?: { id: string; offset: number }
+    /** False: the selection alone, no caret (the person's caret is outside
+     *  this code: a selection that runs into it from the host's text or
+     *  through it). Not reported by `peerCaretsOf`. */
+    caret?: boolean
 }
 
 /** The carets to draw, all at once (an empty list draws none). */
@@ -89,6 +93,7 @@ function caretDecorations(state: EditorState, carets: PeerCaret[]): DecorationSe
         if (anchor !== head) {
             ranges.push(Decoration.mark({ class: 'cm-peer-selection', attributes: { 'data-peer': caret.key, ...(caret.attributes ?? {}) } }).range(Math.min(anchor, head), Math.max(anchor, head)))
         }
+        if (caret.caret === false) continue
         // `side: 1`: after the position, so this editor's own caret at the
         // same place stands before it, in the text.
         ranges.push(Decoration.widget({ widget: new PeerCaretWidget(caret), side: 1 }).range(head))
@@ -180,7 +185,7 @@ export function peerCaretsOf(view: EditorView): DrawnPeerCaret[] {
     const value = view.state.field(peerCaretsField, false)
     if (!value) return []
     const parts = view.state.field(suggestionsField, false)?.suggestions ?? []
-    return value.carets.map((caret) => {
+    return value.carets.filter((caret) => caret.caret !== false).map((caret) => {
         const el = view.dom.querySelector<HTMLElement>(`.cm-peer-caret[data-peer="${CSS.escape(caret.key)}"] .cm-peer-caret-bar`)
         const box = el?.getBoundingClientRect()
         const rect = box && box.height > 0 ? { x: box.x, y: box.y, width: box.width, height: box.height } : null

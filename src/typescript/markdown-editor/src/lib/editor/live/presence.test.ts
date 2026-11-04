@@ -245,3 +245,37 @@ describe('A commenter’s caret while suggesting', () => {
         })
     })
 })
+
+describe('A peer’s selection', () => {
+    /** Bob's selection as Alice's note draws it: the marks' text, joined. */
+    const drawnIn = (p: Person) => [...p.editor.view.dom.querySelectorAll('.ezco-mde-presence-selection')].map((el) => el.textContent).join('|')
+
+    it('is drawn over their range in their hue, the caret at its head, across blocks, and goes when it collapses', async () => {
+        const { alice, bob } = await twoLive()
+        // Bob's caret after "First" (a place to start from), then real keys.
+        bob.editor.commands.focus()
+        bob.editor.commands.setTextSelection(after(bob.editor, 'First'))
+        await frames(2)
+        for (let i = 0; i < ' paragraph'.length; i++) await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}')
+        await until([alice, bob], () => drawnIn(alice) === ' paragraph')
+        const mark = alice.editor.view.dom.querySelector('.ezco-mde-presence-selection') as HTMLElement
+        // In Bob's hue (the caret's), translucent: a background, never the text's colour.
+        expect(mark.dataset.authorHue).toBe(caretIn(alice)!.dataset.authorHue)
+        expect(getComputedStyle(mark).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+        expect(getComputedStyle(mark).color).toBe(getComputedStyle(mark.closest('p')!).color)
+        // The caret stands at the head: after "paragraph".
+        expect(alice.editor.view.posAtDOM(caretIn(alice)!, 0)).toBe(after(alice.editor, 'First paragraph'))
+        // Nothing of it is the note's: the Markdown is unchanged.
+        expect(getMarkdownContent(alice.editor)).not.toContain('presence')
+
+        // On into the next paragraph (Shift+Down): both blocks' parts drawn.
+        await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}')
+        await until([alice, bob], () => drawnIn(alice).startsWith(' paragraph.|'))
+        expect(alice.editor.view.dom.querySelectorAll('p .ezco-mde-presence-selection').length).toBeGreaterThanOrEqual(2)
+
+        // Collapsed: no selection drawn, the caret still there.
+        await userEvent.keyboard('{ArrowRight}')
+        await until([alice, bob], () => drawnIn(alice) === '')
+        expect(caretIn(alice)).not.toBeNull()
+    })
+})

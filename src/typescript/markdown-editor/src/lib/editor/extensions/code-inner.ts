@@ -28,6 +28,9 @@ export interface CodePeerSpec {
     anchorDelta?: number
     /** Standing in a suggestion's pending words (codeblock's `inSuggestion`). */
     inSuggestion?: { id: string; offset: number }
+    /** False: their selection passes through this fence, their caret is
+     *  elsewhere (codeblock's `caret: false`). */
+    caret?: false
     attributes?: Record<string, string>
 }
 
@@ -68,8 +71,8 @@ export function innerDrawings(inner: DecorationSource | null | undefined): { car
             if (peer) {
                 const head = decoration.from
                 const anchor = peer.anchorDelta ? head + peer.anchorDelta : undefined
-                carets.push({ key: peer.key, name: peer.name, head, anchor, attributes: peer.attributes, inSuggestion: peer.inSuggestion })
-                parts.push(`p:${peer.key}:${peer.name}:${head}:${anchor ?? ''}:${JSON.stringify(peer.attributes ?? {})}:${JSON.stringify(peer.inSuggestion ?? null)}`)
+                carets.push({ key: peer.key, name: peer.name, head, anchor, attributes: peer.attributes, inSuggestion: peer.inSuggestion, ...(peer.caret === false ? { caret: false } : {}) })
+                parts.push(`p:${peer.key}:${peer.name}:${head}:${anchor ?? ''}:${JSON.stringify(peer.attributes ?? {})}:${JSON.stringify(peer.inSuggestion ?? null)}:${peer.caret ?? ''}`)
             }
             const suggestion = spec[CODE_SUGGESTION] as CodeSuggestionSpec | undefined
             if (suggestion) {

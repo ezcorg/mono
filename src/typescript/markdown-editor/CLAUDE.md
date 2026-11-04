@@ -790,3 +790,12 @@ demo. So, for any change that shows:
   (`ezco-demo-seeds` removed by an init script): a seeded note given an id
   while live (test.md) comes back from a host's reload without it, as
   another live note. A reload case shares a note the scenario wrote.
+- A peer's selection is drawn by the presence plugin as one inline
+  decoration over the range (`.ezco-mde-presence-selection`, ProseMirror
+  splits it per text node) and, for every fence it runs through but the
+  caret's own, a caret-less `codePeer` widget (`caret: false`, codeblock's
+  `PeerCaret.caret`) at the fence part's end; the caret's own fence clamps
+  the other end to the fence. A peer's caret tag is text inside the
+  paragraph it stands in: a locator `hasText` the paragraph's whole
+  sentence misses it when a caret stands mid-sentence; match a prefix, and
+  readers of the note's text leave `.ezco-mde-presence` out.
