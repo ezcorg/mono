@@ -1260,6 +1260,7 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| b2397380..b76e6351 | the Rust dependency trees reduced for free: 15 unused dependencies dropped, icanhaz-host and ezfilter on the workspace's versions (notify 8, portable-pty 0.9, wit-parser 0.254, which 8), sqlx without a TLS stack, OTLP's gRPC exporter only, witmproxy and eznote on one crypto library (ring; AWS-LC and ittapi out of their per-package builds), wasmtime declared once without cache and profiling, `src/scripts/rust-dep-weight.py`, the note m4-deps.md with the plan for what is not free | C2 | `cargo tree --workspace --duplicates`; the lockfile 1235 to 1205 packages | landed; gates on the branch: check, clippy -D warnings, fmt, the tests of eznote, ezdb, wrpc-transport-iroh and iroh-web (gate-deps, 18:21Z; the three plugin crates need a placeholder `key.public`, gitignored, as SESSION.md records) |
 | aad0fb0d, f389a6db, 84ab5fa1 | AGPL-3.0-only as the licence of record on every package and crate of ours (LICENSE copies, `license` fields, `deny.toml`, `src/scripts/license.sh` with `--check` and per-manifest exceptions, attribution for the two adapted upstream files, font notices), the note m4-licensing.md (exceptions, dependency compatibility: `aws-lc-sys`'s OpenSSL part and an unlicensed font flagged; what the AGPL means for the published packages, as facts; the GPLv3 switch as a one-line decision) | C1; the operator's q1 answer kept AGPL | `src/scripts/license.sh --check` (715 headers reported missing until the header commit lands at the wrap-up) | landed |
 | 9afbb2e8 | m4-malleable.md: the design for molding the editor from within (declarative YAML mods first, scripts in a frame+worker sandbox behind consent, WASM through icanhaz; activation never syncs) | B9 asked for a design, no code | read the note | landed |
 | a36e7f45 | the fourth part's skeleton, the lead's note, the stream briefs under `/work/wt/briefs/m4-*` (outside the repository) | the record starts with the plan | read m4-lead.md | landed |
@@ -1280,7 +1281,7 @@ and screenshots are under `shots/m4-*`.
 | self-reference | B6 | 3 h | | queued |
 | peer-and-loading | B7 | 4 h | | queued |
 | doodle | B8 | 5 h | | queued |
-| deps | C2 | 3 h | | queued |
+| deps | C2 | 3 h | Opus | landed (b2397380..b76e6351, 11 commits) after one critique (code accepted; note and plan corrected, ring installed once in eznote) and a 20-minute fix round; 1.1 h + 0.3 h |
 | load | A5 (the editor under load) | 3 h | | queued (needs a quiet machine or its own throttling) |
 | ci | A7 (CI parity) | 2 h | | queued |
 | lead | A6 (the rebase, at the wrap-up), A8 (cleanup) | | Fable | |
