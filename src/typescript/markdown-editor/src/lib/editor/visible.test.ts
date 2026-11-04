@@ -249,6 +249,29 @@ describe('What the editor draws can be seen', () => {
         document.querySelector('.ezco-mde-link-popover')?.closest('[data-tippy-root]')?.remove()
     })
 
+    it('the vault’s preparation: its line in the toolbar, said by the host, gone at the end', async () => {
+        const { editor, container } = await openVault({ 'Seen.md': '# Seen\n' }, { path: 'Seen.md', identity: 'theo' })
+        await waitFor(() => !!container.querySelector('.ezco-mde-toolbar .cm-toolbar-input'), 5000)
+        const { showVaultProgress } = await import('./extensions/vault-progress')
+        const { testingOf } = await import('./testing')
+        showVaultProgress(editor, { done: 3, total: 9 })
+        const line = () => container.querySelector('.ezco-mde-toolbar .cm-search-progress')
+        await waitFor(() => line()?.textContent === 'Preparing the vault… 3/9', 2000)
+        await frames(2)
+        expect(blank(line(), 'the preparation’s line')).toBeNull()
+        expect(testingOf(editor)!.state().restore).toEqual({ done: 3, total: 9, active: true, drawn: true, error: null })
+        expect(testingOf(editor)!.state().busy).toContain('restore')
+        const drawn = line()
+        showVaultProgress(editor, { done: 6, total: 9 })
+        await waitFor(() => line()?.textContent === 'Preparing the vault… 6/9', 2000)
+        // The same line, its text changed in place.
+        expect(line()).toBe(drawn)
+        showVaultProgress(editor, null)
+        await waitFor(() => !line(), 2000)
+        expect(testingOf(editor)!.state().restore).toEqual({ done: 6, total: 9, active: false, drawn: false, error: null })
+        expect(testingOf(editor)!.state().busy).not.toContain('restore')
+    })
+
     it('the /embed prompt: its input, Apply, and the line saying why a snippet is refused', async () => {
         const { editor } = make('Intro.')
         await frames(2)

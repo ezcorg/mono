@@ -10,6 +10,7 @@ import { shareOf } from './live/share'
 import { settingsOf } from './settings'
 import { loadedFrames } from './extensions/rich-embeds'
 import { toolbarFieldFor } from './extensions/toolbar'
+import { vaultProgressOf } from './extensions/vault-progress'
 
 // ==============================================================================
 // The editor's test surface: what a test waits on, read-only
@@ -46,7 +47,7 @@ import { toolbarFieldFor } from './extensions/toolbar'
 // method that changes anything.
 
 /** Why the editor is not idle: one word per thing under way. */
-export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css'
+export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css' | 'restore'
 /** A caret's box on screen. */
 export interface CaretRect {
     x: number
@@ -217,6 +218,12 @@ export interface TestState {
     /** The URLs whose preview this editor asked of the host, in order
      *  (the last 200): a peer typing a URL live is asked for once. */
     previewsAsked: string[]
+    /** The host's preparation of the vault (a snapshot's restore,
+     *  vault-progress.ts): the last count it said (kept after the end),
+     *  whether it is under way, and whether the toolbar draws its line
+     *  now. Null when the host never said one. Busy (`restore`) while
+     *  under way. */
+    restore: { done: number; total: number; active: boolean; drawn: boolean; error: string | null } | null
     busy: Busy[]
 }
 
@@ -716,6 +723,14 @@ function readState(editor: Editor): TestState {
     const css = (editor.storage as unknown as { userCss?: { state?: () => { path: string | null; applied: boolean; problems: string[]; writes: number; busy: boolean } } }).userCss?.state?.() ?? null
     if (css?.busy) busy.push('user-css')
 
+    // The vault being prepared by the host (a snapshot restored).
+    const preparing = vaultProgressOf(editor)
+    if (preparing.active) busy.push('restore')
+    const progressLine = toolbarFieldOf(editor)?.closest('.cm-toolbar-panel')?.querySelector<HTMLElement>('.cm-search-progress')
+    const restore = preparing.last || preparing.error
+        ? { done: preparing.last?.done ?? 0, total: preparing.last?.total ?? 0, active: !!preparing.active, drawn: !!progressLine && progressLine.getBoundingClientRect().height > 0, error: preparing.error }
+        : null
+
     return {
         file: {
             path: persistence?.options.filepath ?? null,
@@ -739,6 +754,7 @@ function readState(editor: Editor): TestState {
         comments,
         userCss: css ? { path: css.path, applied: css.applied, problems: css.problems, writes: css.writes } : null,
         previewsAsked: [...(cache?.asked ?? [])],
+        restore,
         busy,
     }
 }

@@ -47,6 +47,34 @@ function isSecret(path: string): boolean {
     return clean === '.vault/keys' || clean.startsWith('.vault/keys/')
 }
 
+/** How far a restore has come (`restoreSnapshot`'s `onProgress`): files
+ *  and their bytes written so far, of the snapshot's whole. */
+export interface RestoreProgress {
+    /** Files written. */
+    done: number
+    /** Files in the snapshot. */
+    total: number
+    /** Their bytes written. */
+    bytes: number
+    /** Every file's bytes. */
+    totalBytes: number
+}
+
+export interface RestoreOptions {
+    /** The folder to restore under (default: the root). */
+    path?: string
+    /** Files per batch (default 500). */
+    batchFiles?: number
+    /**
+     * Told how far the restore has come: once before the first write (none
+     * done), then after each batch lands, the last with every file done.
+     * With it, a batch holds at most a twentieth of the files (and no
+     * fewer than 25), so a person watching sees the count move; without
+     * it, the batches are as large as `batchFiles` allows.
+     */
+    onProgress?: (progress: RestoreProgress) => void
+}
+
 /**
  * Write the files of `snapshot` into `fs` under `path` (default: the root),
  * creating folders as needed and replacing files that are there. Resolves
@@ -56,20 +84,40 @@ function isSecret(path: string): boolean {
  * 8 MiB each), one commit per batch where the store has transactions: a
  * thousand-file restore into IndexedDB is two commits rather than a
  * thousand, and into a store without them the same writes in order.
+ * Reported (`onProgress`), the batches are smaller: about twenty steps,
+ * a few more commits for a count that moves.
  */
-export async function restoreSnapshot(fs: VfsInterface, snapshot: Uint8Array, options: { path?: string; batchFiles?: number } = {}): Promise<number> {
-    const tree = decodeCbor(await gunzip(snapshot)) as SnapshotNode | null
-    const limit = options.batchFiles ?? 500
+export async function restoreSnapshot(fs: VfsInterface, snapshot: Uint8Array, options: RestoreOptions = {}): Promise<number> {
+    // What is not a snapshot (a server's HTML page for a missing file,
+    // answered 200 by a dev server's fallback) is said as such, not as
+    // the codec's "bad length", and before anything is written.
+    let tree: SnapshotNode | null
+    try {
+        tree = decodeCbor(await gunzip(snapshot)) as SnapshotNode | null
+    } catch (error) {
+        throw new Error(`Not a snapshot: ${(error as Error)?.message ?? error}`, { cause: error })
+    }
+    if (tree !== null && (!Array.isArray(tree) || tree[0] !== 0)) throw new Error('Not a snapshot: no folder at its root')
+    const { onProgress } = options
+    // The whole first, when someone is told how far along it is: a walk of
+    // the decoded tree, no reading.
+    const whole = onProgress && tree ? measure(tree) : { files: 0, bytes: 0 }
+    const limit = onProgress ? Math.min(options.batchFiles ?? 500, Math.max(25, Math.ceil(whole.files / 20))) : (options.batchFiles ?? 500)
     const byteLimit = 8 * 1024 * 1024
     let written = 0
+    let writtenBytes = 0
     let pending: VfsWrite[] = []
     let files = 0
     let bytes = 0
+    const report = () => onProgress?.({ done: written, total: whole.files, bytes: writtenBytes, totalBytes: whole.bytes })
     const flush = async () => {
         await applyBatch(fs, pending)
+        written += files
+        writtenBytes += bytes
         pending = []
         files = 0
         bytes = 0
+        report()
     }
     const restore = async (node: SnapshotNode, path: string): Promise<void> => {
         if (node[0] === 0) {
@@ -79,15 +127,32 @@ export async function restoreSnapshot(fs: VfsInterface, snapshot: Uint8Array, op
             }
         } else if (node[0] === 1 && path) {
             pending.push({ op: 'write', path, data: node[2] })
-            written++
             files++
             bytes += node[2].byteLength
             if (files >= limit || bytes >= byteLimit) await flush()
         }
     }
+    report()
     if (tree) await restore(tree, normalizePath(options.path ?? ''))
+    // The last batch, reported even when it is empty: the last report
+    // says every file is done.
     await flush()
     return written
+}
+
+/** The files a snapshot's tree holds, and their bytes. */
+function measure(node: SnapshotNode): { files: number; bytes: number } {
+    if (node[0] === 1) return { files: 1, bytes: node[2].byteLength }
+    if (node[0] !== 0) return { files: 0, bytes: 0 }
+    let files = 0
+    let bytes = 0
+    for (const child of Object.values(node[2])) {
+        if (!child) continue
+        const inner = measure(child)
+        files += inner.files
+        bytes += inner.bytes
+    }
+    return { files, bytes }
 }
 
 // ── Compression, where the platform has it (browsers, Node 18+, Deno) ────────

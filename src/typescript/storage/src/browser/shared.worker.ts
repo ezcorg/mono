@@ -19,13 +19,16 @@
  *   hello(lock)                       register a page and the lock it holds
  *   mount(name, snapshot?, backend?)  { port, backend }: a port serving the
  *                                     vault `name`, the snapshot restored
- *                                     into it first
+ *                                     into it first; a last `progress`
+ *                                     port, optional, hears how far the
+ *                                     restore has come (handed on to the
+ *                                     store, which restores)
  *
  * A vault is kept per store (`backend`) and name: the same name in the
  * OPFS and in IndexedDB are two vaults.
  */
 import { resolveBackend, type Backend } from './backends.js'
-import { restoreFresh, type SnapshotSource } from './snapshots.js'
+import { restoreFresh, restoreReporting, type SnapshotSource } from './snapshots.js'
 import { memoryVfs } from '../memory.js'
 import { DISCONNECTED, peer, remoteVfs, serveVfs, type Peer, type RemoteVfs } from '../remote.js'
 import type { VfsInterface, WatchEvent } from '../vfs.js'
@@ -59,7 +62,7 @@ self.addEventListener('connect', (event) => {
     const page: Page = { control: null!, alive: true, served: [] }
     page.control = peer(port, {
         hello: (lock: string | null) => hello(page, lock),
-        mount: (name: string, snapshot?: SnapshotSource, backend?: Backend) => mount(page, name, snapshot, backend),
+        mount: (name: string, snapshot?: SnapshotSource, backend?: Backend, progress?: MessagePort) => mount(page, name, snapshot, backend, progress),
     })
 })
 
@@ -185,26 +188,31 @@ function vaultNamed(name: string, backend: Backend): VfsInterface {
     return fs
 }
 
-async function mount(page: Page, name: string, snapshot?: SnapshotSource, asked?: Backend): Promise<{ port: MessagePort; backend: Backend }> {
+async function mount(page: Page, name: string, snapshot?: SnapshotSource, asked?: Backend, progress?: MessagePort): Promise<{ port: MessagePort; backend: Backend }> {
     const backend = asked ?? resolveBackend()
     const fs = vaultNamed(name, backend)
     if (snapshot) {
         if (backend !== 'memory') {
             // Restored in the store itself, next to the files; watchers here
-            // hear of each write from there.
+            // hear of each write from there. The progress port goes along
+            // (transferred): a restore tried again on the next store, the
+            // first having gone, reports nothing more (the port went with
+            // the first), and the page's state ends when the mount answers.
+            let report = progress
             for (;;) {
                 const s = await currentStore()
                 try {
-                    await s.control.call('restore', name, snapshot, backend)
+                    await s.control.call('restore', name, snapshot, backend, ...(report ? [report] : []))
                     break
                 } catch (error) {
                     if (!disconnected(error)) throw error
+                    report = undefined
                 }
             }
         } else {
-            await restoreFresh(fs, snapshot)
+            await restoreReporting(progress, (onProgress) => restoreFresh(fs, snapshot, onProgress))
         }
-    }
+    } else progress?.close()
     const { port1, port2 } = new MessageChannel()
     page.served.push(serveVfs(fs, port1))
     return { port: port2, backend }

@@ -967,3 +967,72 @@ AppImage on NixOS), actionlint, test-cli.sh's 14 cases / 37 checks, the
 CLI's refusals and their messages: all as claimed. Not in the note: the
 worker outliving every fence, the hand-over reaching every window, the
 updater-only meaning of "signed" on Linux.
+
+## peer-and-loading (2026-11-04)
+
+Branch `wip/peer-and-loading` at b6508dba, dev server on 5223, codeblock's
+demo (`pnpm dev` in `src/typescript/codeblock`) on 5224, 2 workers, both
+browsers, `--acceptance`. Cases: `scenarios/accept-peer-and-loading.scenario.mjs`,
+`accept-pl-*`. Shots: `docs/agent-2026-10-26/shots/m4-accept-peer-and-loading-*.png`
+(light, 50%). Codeblock's snapshot: the editor's own `public/snapshot.bin`
+from 5223 (`?snapshot=http://127.0.0.1:5223/snapshot.bin`; CORS allows it).
+
+### Item 1: `?peer=3`, flex-wrapped; 1400 and 1000 wide, typing in each, the carets
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Fresh context, `?peer=3` at 1400: three windows in one row (443 px each), all live. Type a sentence at the end of the last paragraph in window 1, 2, 3 in turn (real click and keys); after each, the words once in all three. In each window the two others' carets drawn, inside the window, on their character (`drawnCarets` `rect` vs `charX`, within 1 px). Resize to 1000x1300: two across (472 px) and the third under them (960 px); carets redrawn in place; type again in 3, 2, 1; same checks | pass | pass | `accept-pl-peer3-type-in-each` | `1-peer3-1400-light-{chromium,firefox}`, `1-peer3-1000-light-{chromium,firefox}` |
+| Neighbour: `?peer=6` (the most) at 1400x1300: six windows in two rows of three, all live, each hears five; the sixth types, words once in all six; five carets drawn in each | pass | pass | `accept-pl-peer6-the-most` | `1-peer6-1400-light-chromium` |
+| Neighbour: `?peer=3`, click the third window's "Peer 2 ×": two windows left side by side, the host hears one peer, the remaining peer's words reach the host | pass | pass | `accept-pl-peer3-close-one` | `1-peer3-closed-one-light-firefox` |
+| Neighbour: `?peer=3`, a peer types, reload the page: three windows again, live, the same note in all three, a new sentence typed in the third reaches all once (the earlier words are not kept: the room is made afresh, as the note says) | pass | pass | `accept-pl-peer3-reload` | - |
+
+Seen in the shots: three title bars each with the file field, the others'
+avatars and the save dot, "Peer 1 ×", "Peer 2 ×" on the peers, the theme
+switch on the first only. Carets at the same spot stack and only the top
+label reads (two people at the end of one paragraph; in the six-window shot
+four carets stand at the heading's start under one label). After closing a
+peer, the one left is renamed "Peer ×".
+
+### Item 2: a visible loading state for the first restore, in the demo and in codeblock alone
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Fresh context's first open of the demo: the title bar's line under the field reads "Preparing the vault… 0/339", 25/339 … 339/339 (14-15 distinct counts, only rising, never past the total), then the note; line gone | pass | pass | `accept-pl-first-open-shows-progress` | `2-first-open-preparing-light-{chromium,firefox}` |
+| Codeblock's demo alone, fresh context, `?snapshot=<url>`: its toolbar's line counts 0/339 … 339/339 (13-15 counts), then `example.ts` shown; the same link reloaded says nothing | pass | pass | `accept-pl-codeblock-snapshot-shows-progress` | `2-codeblock-preparing-light-{chromium,firefox}`, `2-codeblock-opened-light-chromium` |
+| Neighbour: reload the demo part way through the first restore (at 25/339): the next open restores again with its count, to 339/339, and opens `test.md` | pass | pass | `accept-pl-reload-mid-restore` | - |
+| Neighbour: codeblock alone with a `?snapshot=` that is not one (a 404 URL) | FAIL (open) | FAIL (open) | `accept-pl-codeblock-bad-snapshot` | `2-codeblock-bad-snapshot-light-{chromium,firefox}` |
+| Neighbour: a fresh browser's first open is `?peer=3`: the count shows in the first window, then the room of three opens, live; line gone | pass | pass | `accept-pl-peer3-first-open` | - |
+
+Seen: in the demo the line is the title bar's dropdown row under `test.md`
+over an empty note (outline's "DOCUMENT" and the ¶ gutter only); in
+codeblock it is a second row of the toolbar under `example.ts`, no editor
+lines yet. Both plain, in the chrome's own type.
+
+### What failed or looked wrong, ranked
+
+1. **Codeblock with a bad `?snapshot=` shows an empty file and says
+   nothing** (item 2 neighbour, both browsers, every run). Steps: fresh
+   context, open `http://127.0.0.1:5224/?snapshot=http%3A%2F%2F127.0.0.1%3A5223%2Fno-such-snapshot.bin`.
+   Result: no progress line ever, an uncaught `CBOR: bad length 28` on the
+   page ("Failed to open file" in the console), and `example.ts` drawn
+   empty (one empty line), with nothing in the toolbar to say the vault
+   failed. Expected: the file opens (the restore skipped) or the toolbar
+   says the preparation failed. Case: `accept-pl-codeblock-bad-snapshot`,
+   marked `open`. (The demo was not tried with a bad snapshot.)
+2. **Stacked carets show one label** (item 1, cosmetic, both browsers):
+   carets at one position (everyone at the end of the paragraph they
+   typed, or at the heading for those who never clicked) draw their labels
+   on top of each other, so only one name reads, and the label covers the
+   words of the line above. Not asserted; seen in
+   `1-peer3-1400-light-chromium` and `1-peer6-1400-light-chromium`.
+
+### Verdicts
+
+- **Item 1: passes as asked**, neighbours included.
+- **Item 2: passes with a neighbour failing** (a bad snapshot URL in
+  codeblock: failure 1).
+
+Builder's note checked against this: the layout numbers (443 px at 1400;
+472 + 960 at 1000) and the counts (12-14 steps, about 2 s, no line on a
+later open) are as seen; the snapshot is now 339 files, not 323. The note
+does not cover a snapshot that fails to load.

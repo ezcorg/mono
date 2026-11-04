@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
-import { memoryVfs, type VfsInterface } from '@joinezco/storage';
+import { deferredVfs, memoryVfs, type VfsInterface } from '@joinezco/storage';
 import { Vault } from '@joinezco/vault';
 import { opfsBucket, opfsVfs, removeOpfsBucket } from '@joinezco/storage/browser';
 import { LSP } from './utils/lsp';
 import { closeFile, createCodeblock, currentFileField, onFileEvent, openFileEffect, persistFile, whenFileLoaded, type FileEvent } from './editor';
+// After the editor: toolbar.ts and editor.ts import each other.
+import { showToolbarProgress } from './panels/toolbar';
 
 const views: EditorView[] = [];
 afterEach(() => {
@@ -568,5 +570,58 @@ describe('A file’s language server', () => {
         open(view, 'b.ts');
         await expect.poll(() => client.mock.calls.length).toBe(2);
         expect(client.mock.calls[1][0]).toMatchObject({ path: 'b.ts' });
+    });
+});
+
+describe('A code block on its own, while its vault is prepared', () => {
+    it('says how far the preparation has come in its toolbar, in one line, then opens the file', async () => {
+        // A fake slow restore: three files written one at a time, each when
+        // the test lets it, into a store the code block reaches through a
+        // filesystem not open yet (storage's `deferredVfs`).
+        const store = memoryVfs();
+        let opened!: (fs: VfsInterface) => void;
+        const fs = deferredVfs(new Promise<VfsInterface>((resolve) => (opened = resolve)));
+        const view = mount(fs, 'c.ts', true);
+        const steps: (() => void)[] = [];
+        const next = () => new Promise<void>((resolve) => steps.push(resolve));
+        const files = ['a.ts', 'b.ts', 'c.ts'];
+        const restoring = (async () => {
+            showToolbarProgress(view, { done: 0, total: files.length });
+            for (const [i, path] of files.entries()) {
+                await next();
+                await store.writeFile(path, `export const n = ${i};\n`);
+                showToolbarProgress(view, { done: i + 1, total: files.length });
+            }
+            showToolbarProgress(view, null);
+            opened(store);
+        })();
+        const line = () => view.dom.querySelector<HTMLElement>('.cm-search-status.cm-search-progress');
+        const until = async (cond: () => boolean) => {
+            for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => requestAnimationFrame(r));
+            expect(cond()).toBe(true);
+        };
+        await until(() => line()?.textContent === 'Preparing the vault… 0/3');
+        const first = line()!;
+        // Drawn: a box on screen, in the toolbar's list.
+        expect(first.getBoundingClientRect().height).toBeGreaterThan(0);
+        expect(first.closest('.cm-toolbar-panel')?.getAttribute('data-progress')).toBe('0/3');
+        // A click elsewhere (into the empty code) leaves it up.
+        view.contentDOM.click();
+        document.body.click();
+        expect(line()).toBe(first);
+        for (let i = 1; i <= files.length; i++) {
+            await until(() => steps.length === i);
+            steps[i - 1]();
+            if (i < files.length) {
+                await until(() => line()?.textContent === `Preparing the vault… ${i}/3`);
+                // The same line, its text changed: nothing drawn again.
+                expect(line()).toBe(first);
+            }
+        }
+        await restoring;
+        await loaded(view, 'c.ts');
+        expect(line()).toBeNull();
+        expect(view.dom.querySelector('.cm-toolbar-panel')?.hasAttribute('data-progress')).toBe(false);
+        expect(view.state.doc.toString()).toBe('export const n = 2;\n');
     });
 });

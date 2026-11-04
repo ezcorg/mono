@@ -11,6 +11,7 @@
  */
 import { namesNote, noteMoving } from './codeblock'
 import { Extension } from '@tiptap/core'
+import { drawVaultProgressWith } from './vault-progress'
 import { isPageScroller, resolveMount, scrollContainerOf, type Mount } from '../ui/layout'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { ToolbarCore, type ToolbarHost, type HostCommand, type ToolbarTab } from '@joinezco/codeblock'
@@ -667,7 +668,14 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     toolbarInputs.set(editor, core.input)
                     cores.set(editor, core)
                     // Once the toolbar stands in its mount (below).
-                    queueMicrotask(() => sayWaiting(editor, core))
+                    queueMicrotask(() => {
+                        sayWaiting(editor, core)
+                        // The vault's preparation, if the host says one is
+                        // under way (vault-progress.ts), in the same list.
+                        drawVaultProgressWith(editor, (progress) => {
+                            if (cores.get(editor) === core) core.showProgress(progress)
+                        })
+                    })
                     // The chrome's small indicators (the live status, the
                     // save state) stand beside it, where the host says
                     // (ui/chrome-end.ts).

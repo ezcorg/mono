@@ -3,7 +3,7 @@
  * and restoring one into a vault only when it is not the one already
  * there.
  */
-import { restoreSnapshot } from '../snapshot.js'
+import { restoreSnapshot, type RestoreProgress } from '../snapshot.js'
 import type { VfsInterface } from '../vfs.js'
 
 export type SnapshotSource = Uint8Array | string
@@ -34,9 +34,11 @@ export async function snapshotBytes(source: SnapshotSource): Promise<Uint8Array>
  * (`If-None-Match`, `If-Modified-Since`) and bytes are compared by digest,
  * so a page opened again neither fetches nor rewrites files that have not
  * changed, and edits made to them meanwhile stay. Resolves to the number
- * of files written (0: nothing changed).
+ * of files written (0: nothing changed). `onProgress` hears of the writes
+ * only (`restoreSnapshot`'s): a snapshot that has not changed says
+ * nothing, so a host shows no loading state on every open.
  */
-export async function restoreFresh(fs: VfsInterface, source: SnapshotSource): Promise<number> {
+export async function restoreFresh(fs: VfsInterface, source: SnapshotSource, onProgress?: (progress: RestoreProgress) => void): Promise<number> {
     const last = await readStamp(fs)
     const next: Stamp = { source: typeof source === 'string' ? source : 'bytes' }
     let bytes: Uint8Array
@@ -60,7 +62,7 @@ export async function restoreFresh(fs: VfsInterface, source: SnapshotSource): Pr
         next.digest = await digest(bytes)
     }
     if (last && same(last, next)) return 0
-    const written = await restoreSnapshot(fs, bytes)
+    const written = await restoreSnapshot(fs, bytes, onProgress ? { onProgress } : {})
     await writeStamp(fs, next)
     return written
 }
@@ -93,4 +95,16 @@ async function digest(bytes: Uint8Array): Promise<string> {
     let h = 0x811c9dc5
     for (const b of bytes) h = Math.imul(h ^ b, 0x01000193) >>> 0
     return `fnv:${h.toString(16)}:${bytes.length}`
+}
+
+/** A port's end that reports a restore's progress to the page that asked
+ *  (`browserVfs`'s `onProgress`): each report posted, the port closed when
+ *  the restore ends, however it ends. */
+export async function restoreReporting(progress: MessagePort | undefined, run: (onProgress?: (progress: RestoreProgress) => void) => Promise<number>): Promise<number> {
+    if (!progress) return run()
+    try {
+        return await run((report) => progress.postMessage(report))
+    } finally {
+        progress.close()
+    }
 }

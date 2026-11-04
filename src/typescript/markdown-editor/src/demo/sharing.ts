@@ -55,12 +55,28 @@ export interface SharingMode {
     /** The page's editor on an empty vault in memory, to open a share link
      *  in, instead of the demo's snapshot vault (no OPFS restore). */
     join: boolean
+    /** With `peer`: how many editors the page holds, the page's own
+     *  included (`?peer=3`: it and two peers); 2 for a bare `?peer`. */
+    editors: number
+    /** The room made for the person (`?peer=N`): the page's editor shares
+     *  its note, every peer joins it, and all go live. A bare `?peer` is
+     *  the walkthrough of the sharing note, done by hand. */
+    room: boolean
 }
+
+/** The most editors `?peer=N` makes in one page (each is a device with
+ *  its vault, store and live session). */
+export const MOST_EDITORS = 6
 
 export function sharingMode(search: string): SharingMode | null {
     const params = new URLSearchParams(search)
     const iroh = params.has('iroh')
-    const mode = { peer: params.has('peer'), iroh, ws: params.has('ws') && !iroh, join: params.has('join') }
+    const peer = params.has('peer')
+    // `?peer=3`: a count; anything else (bare, `?peer=yes`) keeps the two.
+    const asked = Number.parseInt(params.get('peer') ?? '', 10)
+    const counted = peer && Number.isFinite(asked) && asked >= 2
+    const editors = peer ? (counted ? Math.min(asked, MOST_EDITORS) : 2) : 1
+    const mode = { peer, iroh, ws: params.has('ws') && !iroh, join: params.has('join'), editors, room: counted }
     return mode.peer || mode.iroh || mode.ws || mode.join ? mode : null
 }
 
@@ -284,14 +300,15 @@ export async function openPeer(options: {
 /** What the page puts on `window.demo`, for a person at the console and for
  *  `shot.mjs --eval`: share the open note, join from a link, go live. With
  *  no peer pane (two windows on `?iroh`) the page's own editor joins. */
-export function demoDriver(left: () => MarkdownEditor | null, right: () => MarkdownEditor | null) {
+export function demoDriver(left: () => MarkdownEditor | null, right: () => MarkdownEditor | null, more: () => MarkdownEditor[] = () => []) {
     const page = () => {
         const editor = left()
         if (!editor) throw new Error('No editor yet')
         return editor
     }
     const joiner = () => right() ?? page()
-    const editors = () => [left(), right()].filter((editor): editor is MarkdownEditor => !!editor)
+    // The page's, the first peer's, and any more peers' (`?peer=N`).
+    const editors = () => [left(), right(), ...more()].filter((editor, i, all): editor is MarkdownEditor => !!editor && all.indexOf(editor) === i)
     const share = (rights: 'read' | 'comment' | 'edit' = 'edit') => shareOf(page())!.make({ scope: 'note', rights })
     const join = (link: string) => shareOf(joiner())!.open(link)
     const live = async () => {
@@ -310,10 +327,12 @@ export function demoDriver(left: () => MarkdownEditor | null, right: () => Markd
         tint: async (on = true) => {
             for (const editor of editors()) await settingsOf(editor)?.set('live.showAuthors', on)
         },
-        /** Share, open the link in the peer, go live: the flow in one call. */
+        /** Share, open the link in every peer, go live: the flow in one call. */
         all: async () => {
             const link = await share()
-            await join(link)
+            const peers = editors().filter((editor) => editor !== left())
+            if (peers.length) for (const peer of peers) await shareOf(peer)!.open(link)
+            else await join(link)
             await live()
             return link
         },

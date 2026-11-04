@@ -839,6 +839,7 @@ export { Testing, testingOf } from './testing';
 export type { TestState, Busy } from './testing';
 export { vaultCommands, type VaultArchiveOptions } from './vault-archive';
 export { clearToolbarStatus, showToolbarStatus, openToolbarField } from './extensions/toolbar';
+export { showVaultProgress, vaultProgressOf, type VaultProgress, type VaultProgressError } from './extensions/vault-progress';
 export { Wikilink, WikilinkKeys, wikilinkLabel } from './extensions/wikilink';
 export { LinksPanel } from './extensions/links-panel';
 export { FrontMatter, FrontMatterDocument, documentId } from './extensions/front-matter';

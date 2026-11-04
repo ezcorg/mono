@@ -376,6 +376,10 @@ const PARENT_DIR_ICON = '\uf112';
  *  mode in a box. Not the terminal's (U+F120), which a terminal tab shows. */
 export const COMMAND_ICON = String.fromCodePoint(0xf09db);
 
+/** What `showProgress` says: how far a host's preparation of the files
+ *  has come, or that it failed. */
+export type ToolbarProgress = { done: number; total: number; label?: string } | { error: string };
+
 /** How long a search may take before the list says "Searching…": past what
  *  reads as at once, so a quick search never flashes it. */
 const SEARCHING_AFTER_MS = 300;
@@ -684,6 +688,12 @@ const toolbarStyleModule = new StyleModule({
         opacity: '0.8',
         whiteSpace: 'normal',
         cursor: 'default',
+    },
+    // A preparation that failed (`showProgress({ error })`): the host's
+    // danger colour (the editor's `--ezco-mde-danger`), else codeblock's own.
+    '.cm-search-status.is-error': {
+        color: 'var(--cm-toolbar-danger, var(--ezco-mde-danger, #d33))',
+        opacity: '1',
     },
     // A line between the list's sections (files, file commands, actions, settings).
     '.cm-search-separator': {
@@ -1919,6 +1929,72 @@ export class ToolbarCore {
         this.setResults([]);
         this.resultsList.replaceChildren(line);
         document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    // ── A loading state: how far the files' preparation has come ──────────
+    //
+    // A host opening a vault from a snapshot (storage's `browserVfs` with
+    // `onProgress`) says how far it is with `showProgress`: one status
+    // line, "Preparing the vault… 120/240", its text changed in place as
+    // the count moves (never drawn again), and gone at the end. Put away by
+    // the person (Escape, typing; not a click outside), it stays away until the
+    // next preparation: the count is the host's news, not a question.
+
+    /** Whether this preparation's line was put up (and, gone since, put
+     *  away by the person). */
+    private progressShown = false;
+
+    /** The progress line, while it stands. */
+    private progressLine(): HTMLElement | null {
+        return this.resultsList.querySelector<HTMLElement>(":scope > .cm-search-status.cm-search-progress");
+    }
+
+    /** How far the preparation of the files has come (`done` of `total`),
+     *  or null when it is over. `label` replaces "Preparing the vault…". */
+    showProgress(progress: ToolbarProgress | null) {
+        const line = this.progressLine();
+        if (!progress) {
+            this.progressShown = false;
+            if (line) this.clearStatus();
+            delete this.dom.dataset.progress;
+            return;
+        }
+        // The preparation failed (a snapshot that is not one): said in the
+        // same line, in the danger colour, until put away (Escape, typing).
+        // It ends the preparation: the next count is a new one.
+        if ("error" in progress) {
+            this.dom.dataset.progress = "error";
+            this.progressShown = false;
+            if (line) {
+                line.textContent = progress.error;
+                line.classList.add("is-error");
+                return;
+            }
+            if (this.resultsList.childElementCount > 0) return;
+            this.showStatus(progress.error);
+            this.resultsList.lastElementChild?.classList.add("cm-search-progress", "is-error");
+            document.removeEventListener("click", this.handleClickOutsideBound);
+            return;
+        }
+        const text = `${progress.label ?? "Preparing the vault…"} ${progress.done}/${progress.total}`;
+        // On the panel too, for a host's test to read without the list.
+        this.dom.dataset.progress = `${progress.done}/${progress.total}`;
+        if (line) {
+            line.classList.remove("is-error");
+            if (line.textContent !== text) line.textContent = text;
+            return;
+        }
+        // Put away already, or the list is in use (rows, another line):
+        // the count is not drawn over what the person is reading.
+        if (this.progressShown || this.resultsList.childElementCount > 0) return;
+        this.progressShown = true;
+        this.showStatus(text);
+        this.resultsList.lastElementChild?.classList.add("cm-search-progress");
+        // A click elsewhere does not put it away (a status line's rule): the
+        // person clicking into the empty note while the files are prepared
+        // still wants to know how far it is. Escape or typing in the field
+        // do.
+        document.removeEventListener("click", this.handleClickOutsideBound);
     }
 
     /** The line `showStatus` put up, taken down: what it said is done

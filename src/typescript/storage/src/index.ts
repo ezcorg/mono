@@ -25,7 +25,8 @@ export {
     type VersionLogOptions,
 } from './versions.js'
 export { serveVfs, remoteVfs, vfsPort, DISCONNECTED, type RemoteVfs, type PortLike } from './remote.js'
-export { takeSnapshot, restoreSnapshot, type SnapshotNode, type TakeSnapshotOptions } from './snapshot.js'
+export { takeSnapshot, restoreSnapshot, type RestoreOptions, type RestoreProgress, type SnapshotNode, type TakeSnapshotOptions } from './snapshot.js'
+export { deferredVfs } from './deferred.js'
 export {
     exportVault,
     importVault,

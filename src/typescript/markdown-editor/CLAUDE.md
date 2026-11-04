@@ -816,3 +816,19 @@ demo. So, for any change that shows:
   paragraph it stands in: a locator `hasText` the paragraph's whole
   sentence misses it when a caret stands mid-sentence; match a prefix, and
   readers of the note's text leave `.ezco-mde-presence` out.
+- `initLive` is one instantiation for every caller: two editors of a page
+  starting at once (`?peer=N`) each instantiated Automerge's wasm, the
+  second replaced the first, and the first's documents were freed against
+  the second's memory ("index out of bounds" in the finalizer's
+  `automerge_free`, then "Module terminated" for every session; Firefox,
+  one run in three).
+- The demo makes its vault over storage's `deferredVfs` and the editor at
+  once, before the store is open: the first open's snapshot restore is
+  said in the title bar (`showVaultProgress`, the toolbar's progress line,
+  codeblock's `showProgress`). The seeds go into the store before the
+  promise resolves, so the editor's read of `test.md` finds it; only a
+  cleared vault (nothing restored) is opened first to ask whether the note
+  exists. `keepStore.attach` waits for the open (it needs the store).
+- `?peer=N` (demo): N editors, `window.editors` in order; the lib's
+  scenario helpers read `window.editor`, so a step acting in a peer's
+  window points it there first (`lookAt` in accept-peer-and-loading).

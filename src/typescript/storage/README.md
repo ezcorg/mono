@@ -158,6 +158,16 @@ markdown-editor demo ships its own sources that way. The snapshot restored
 last time, unchanged since (the server's validator, else the bytes), is
 neither fetched nor written again.
 
+How far a restore has come: `restoreSnapshot(fs, bytes, { onProgress })`
+and `browserVfs(name, { snapshot, onProgress })` report `{ done, total,
+bytes, totalBytes }` before the first write, after each batch, and with
+every file done (a snapshot already there says nothing). Reported, the
+batches are capped at a twentieth of the files (25 at least), a few more
+commits for a count that moves. `browserVfs` hears it from the worker that
+writes, on a `MessagePort` handed along with the mount. To show it, a host
+makes its UI before the vault is open: `deferredVfs(opening)` is a
+filesystem whose every call waits for `opening`.
+
 ## Versions
 
 `VersionLog` keeps every file's versions in `.vault/`, over any VFS: the

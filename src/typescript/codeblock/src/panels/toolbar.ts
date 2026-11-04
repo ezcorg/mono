@@ -20,7 +20,8 @@ import {
 } from "./toolbar-core";
 
 // Re-export shared types so existing consumers keep working
-export type { CommandResult, BrowseEntry, SettingsEntry, SearchResult } from "./toolbar-core";
+export type { CommandResult, BrowseEntry, SettingsEntry, SearchResult, ToolbarProgress } from "./toolbar-core";
+import type { ToolbarProgress } from "./toolbar-core";
 
 // ---------------------------------------------------------------------------
 // CM-specific FileActionEntry (action receives EditorView)
@@ -42,6 +43,20 @@ export function registerFileAction(entry: FileActionEntry) {
 // StateField / StateEffect kept for backward-compat (used as extension)
 // ---------------------------------------------------------------------------
 export const setSearchResults = StateEffect.define<SearchResult[]>();
+
+/** How far a host's preparation of the files has come (a snapshot being
+ *  restored into the vault: storage's `browserVfs` `onProgress`), for the
+ *  toolbar's status line ("Preparing the vault… 120/240"); null when it is
+ *  over; `{ error }` when it failed (a snapshot that could not be read).
+ *  `showToolbarProgress` dispatches it. */
+export const toolbarProgressEffect = StateEffect.define<ToolbarProgress | null>();
+
+/** Say in `view`'s toolbar how far the files' preparation has come, or
+ *  (null) that it is over. A code block on its own uses it while its vault
+ *  opens over storage's `deferredVfs`. */
+export function showToolbarProgress(view: EditorView, progress: ToolbarProgress | null): void {
+    view.dispatch({ effects: toolbarProgressEffect.of(progress) });
+}
 export const searchResultsField = StateField.define<SearchResult[]>({
     create() { return []; },
     update(value, tr) {
@@ -479,6 +494,7 @@ export const toolbarPanel = (view: EditorView): Panel => {
         top: true,
         update(update) {
             if (update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshTabsEffect)))) core.refreshTabs();
+            for (const tr of update.transactions) for (const e of tr.effects) if (e.is(toolbarProgressEffect)) core.showProgress(e.value);
             // Settings changes
             const prevSettings = update.startState.field(settingsField);
             const nextSettings = update.state.field(settingsField);

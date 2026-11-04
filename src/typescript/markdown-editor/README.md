@@ -686,9 +686,13 @@ switches under way: busy as `workspace`; null for an editor alone),
 looked at, a posted one about to open (`revealing`), tags drawn and
 unread), `userCss` (the style sheet named by `editor.css`: its path,
 applied, the problems said, how many times its text was put in; a read is
-busy as `user-css`) and `busy`: the reasons it is not
+busy as `user-css`), `restore` (the host's preparation of the vault,
+`showVaultProgress`: the last `done`/`total` said, kept after the end,
+`active`, and whether the title bar's line is `drawn`; busy as `restore`
+while active; null when none was said) and `busy`: the reasons it is not
 idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
-`live-work`, `presence`, `joining`, `preview`, `fence-files`, `user-css`, and
+`live-work`, `presence`, `joining`, `preview`, `fence-files`, `user-css`,
+`restore`, and
 `host:<name>` for a host's work). Two pages are in step when both are
 idle and their `live.changes` agree.
 
@@ -907,6 +911,13 @@ Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
   vault and device key, joined in memory. *Share this note…* in the left,
   *Open share link…* in the peer; both are live at once (`live.auto`;
   the note `sharing.md` says so).
+- `?peer=3` (`?peer=N`, at most 6): N editors in the page, the first and
+  N-1 peers, each its own device, vault, store and window (title bar,
+  live status), on the memory network; the windows wrap as the page
+  narrows (three across at 1400, two and one at 1000). With a count the
+  room is made for you: the first shares its note for editing, each peer
+  joins, all go live. `window.editors` holds them in order,
+  `window.peers` the peers.
 - `?iroh`: the page on iroh through n0's public relays, so two windows or
   two machines sync (each tab is its own device). Needs
   `@joinezco/iroh-web` built (`pnpm --dir ../iroh-web build`, a Rust
@@ -922,7 +933,17 @@ Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
   in, with no snapshot restore (Firefox's first open of the demo's vault
   takes a minute or two). `?join&ws` is the second browser's page.
 - `window.demo` drives it from the console or `pnpm shot --eval`:
-  `await demo.all()` shares, joins and goes live.
+  `await demo.all()` shares, joins (every peer) and goes live.
+
+The demo's first open in a browser restores its snapshot (the package's
+files) into the store; the title bar says how far it is ("Preparing the
+vault… 120/323") until the note opens. A host does the same with
+storage's `browserVfs(name, { snapshot, onProgress })`, the vault made at
+once over `deferredVfs(opening)`, and `showVaultProgress(editor, { done,
+total })` (null at the end): the line is the toolbar's status line
+(codeblock's `showToolbarProgress`, the same in a code block on its own),
+its text changed in place. A vault that opens with nothing to restore
+says nothing.
 
 `pnpm scenarios` drives the demo in Chromium and Firefox the way a person
 does, host and peer in two contexts over `?ws` (`scenarios/README.md`);

@@ -195,11 +195,27 @@ const message = (error: unknown) => String((error as Error)?.message ?? error)
 
 /** Automerge's wasm, from the base64 its package ships (for a host whose
  *  bundler does not load `.wasm`). */
-export async function initLive(): Promise<void> {
-    if (A.isWasmInitialized()) return
-    const { automergeWasmBase64 } = await import('@automerge/automerge/automerge.wasm.base64')
-    await A.initializeBase64Wasm(automergeWasmBase64)
+export function initLive(): Promise<void> {
+    if (A.isWasmInitialized()) return Promise.resolve()
+    // One instantiation for every caller. Two editors of a page starting
+    // at once (`?peer=N`'s room) each found the module not initialized and
+    // each instantiated it: the second instance replaced the first, whose
+    // documents were then read and freed against the second's memory (the
+    // finalizer's `automerge_free` trapping "index out of bounds", then
+    // "Module terminated" for every live session of the page; seen in
+    // Firefox in about one run in three).
+    initializing ??= (async () => {
+        const { automergeWasmBase64 } = await import('@automerge/automerge/automerge.wasm.base64')
+        if (!A.isWasmInitialized()) await A.initializeBase64Wasm(automergeWasmBase64)
+    })().catch((error) => {
+        initializing = null
+        throw error
+    })
+    return initializing
 }
+
+/** The one instantiation under way (`initLive`). */
+let initializing: Promise<void> | null = null
 
 // ------------------------------------------------------------------------------
 // Keys: Ed25519 through WebCrypto

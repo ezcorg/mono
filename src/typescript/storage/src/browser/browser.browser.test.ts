@@ -224,6 +224,22 @@ function describeBrowserVaults(backend: 'opfs' | 'indexeddb') {
             expect(await (await browserVfs(bytesName, { snapshot: changed, backend })).readFile('readme.md')).toBe('# Demo, again')
         })
 
+        it('say how far a snapshot’s restore has come, and nothing when it is the one already there', async () => {
+            const files: Record<string, string> = {}
+            for (let i = 0; i < 60; i++) files[`n${i}.md`] = `# ${i}`
+            const snapshot = await takeSnapshot(memoryVfs(files))
+            const name = fresh(`snap-progress-${backend}`)
+            const seen: { done: number; total: number }[] = []
+            const fs = await browserVfs(name, { snapshot, backend, onProgress: ({ done, total }) => seen.push({ done, total }) })
+            expect(await fs.readFile('n59.md')).toBe('# 59')
+            expect(seen[0]).toEqual({ done: 0, total: 60 })
+            expect(seen.at(-1)).toEqual({ done: 60, total: 60 })
+            expect(seen.length).toBeGreaterThan(2)
+            const again: unknown[] = []
+            await browserVfs(name, { snapshot, backend, onProgress: (p) => again.push(p) })
+            expect(again).toEqual([])
+        })
+
         it('persist: a vault opened again finds its files', async () => {
             const name = fresh(`persist-${backend}`)
             await (await browserVfs(name, { backend })).writeFile('kept.md', 'still here')

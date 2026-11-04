@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { createEditor, MarkdownEditor, type MarkdownEditorOptions } from './lib/editor';
+import { createEditor, MarkdownEditor, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
 import { createWorkspace, type Workspace } from './lib/workspace';
 import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
-import { applyBatch, memoryNetwork, memoryVfs, type Transport } from '@joinezco/storage';
+import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress, type Transport } from '@joinezco/storage';
 import { settingsOf } from './lib/editor/settings';
 import { clearToolbarStatus, showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
@@ -76,7 +76,7 @@ const sides = new Map<string, Promise<Side>>();
 /** The side kept under `name`. Each tab is its own device with `?iroh` or
  *  `?ws` (sessionStorage, so two tabs of this origin are two peers), and
  *  the page's own with the in-page peer alone (localStorage). */
-function sideOf(name: 'ezco-demo-device' | 'ezco-demo-peer-device'): Promise<Side> {
+function sideOf(name: string): Promise<Side> {
   if (!sides.has(name)) {
     sides.set(name, (async () => {
       const device = keptDevice(SHARING?.iroh || SHARING?.ws ? sessionStorage : localStorage, name);
@@ -210,6 +210,151 @@ function MacWindow({
       </div>
       {children}
     </div>
+  );
+}
+
+// ==============================================================================
+// Several peers in one window (`?peer=N`)
+// ==============================================================================
+//
+// `?peer` puts one peer beside the page's editor, for the sharing note's
+// walkthrough by hand; `?peer=3` puts two (`?peer=N`: N editors in all, at
+// most `MOST_EDITORS`), each a device of its own with its own vault, store
+// and transport on the page's memory network, each in a window of its own
+// with its title bar and status. The windows wrap as the page narrows
+// (App.css: three across at 1400, two and one at 1000). With a count the
+// page makes the room for the person: the page's editor shares its note
+// for editing, every peer opens the link in turn, and all go live.
+
+/** The device a peer pane is kept under: the first peer's as before
+ *  (`?peer`), the others' numbered. */
+const peerDeviceName = (index: number) => (index === 1 ? 'ezco-demo-peer-device' : `ezco-demo-peer-device-${index}`);
+
+/** After Tiptap's `create`, when the share's methods are installed. */
+const made = (editor: MarkdownEditor) =>
+  new Promise<void>((resolve) => ((editor as unknown as { isInitialized?: boolean }).isInitialized ? resolve() : editor.on('create', () => resolve())));
+
+/** The room `?peer=N` makes, once per page: told of the host (and when its
+ *  note has loaded) and of each peer as they are made, it starts when all
+ *  are there. A pane closed before then is forgotten. */
+const room = (() => {
+  let host: { editor: MarkdownEditor; loaded: Promise<void> } | null = null;
+  const peers = new Map<number, MarkdownEditor>();
+  let started = false;
+  const start = async (sharer: MarkdownEditor, loaded: Promise<void>, joiners: MarkdownEditor[]) => {
+    await Promise.all([made(sharer), loaded, ...joiners.map(made)]);
+    try {
+      const link = await shareOf(sharer)!.make({ scope: 'note', rights: 'edit' });
+      // Live from the start, as the share dialog makes it.
+      const sharerLive = liveByDefault(sharer);
+      // One at a time: each join is a sync of the share's log with the
+      // sharer, and the second's starts once the first holds the note.
+      for (const joiner of joiners) {
+        await shareOf(joiner)!.open(link);
+        const error = await liveByDefault(joiner);
+        if (error) showToolbarStatus(joiner, `Joined, not live: ${error.message}`);
+      }
+      const error = await sharerLive;
+      if (error) showToolbarStatus(sharer, `Shared, not live: ${error.message}`);
+    } catch (error) {
+      console.warn('The room was not made:', error);
+      showToolbarStatus(sharer, `The room was not made: ${String((error as Error)?.message ?? error)}`);
+    }
+  };
+  const maybeStart = () => {
+    const wanted = (SHARING?.editors ?? 1) - 1;
+    if (!SHARING?.room || started || !host || peers.size < wanted) return;
+    started = true;
+    void start(host.editor, host.loaded, [...peers.entries()].sort(([a], [b]) => a - b).map(([, editor]) => editor));
+  };
+  return {
+    host(editor: MarkdownEditor, loaded: Promise<void>) {
+      host = { editor, loaded };
+      maybeStart();
+    },
+    peer(index: number, editor: MarkdownEditor) {
+      peers.set(index, editor);
+      maybeStart();
+    },
+    gone(index: number) {
+      peers.delete(index);
+    },
+  };
+})();
+
+/** One peer's window: its editor made when the pane opens, gone when it
+ *  closes (its device and transport stay for the page: `sideOf`). */
+function PeerPane({
+  index,
+  label,
+  size,
+  dark,
+  onMade,
+  onGone,
+  onClose,
+}: {
+  index: number;
+  label: string;
+  size: ReturnType<typeof useResizableWidth>;
+  /** Whether the page is dark now, for the code blocks made. */
+  dark: () => boolean;
+  onMade: (index: number, editor: MarkdownEditor) => void;
+  onGone: (index: number) => void;
+  onClose: () => void;
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const indicatorsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let ed: MarkdownEditor | null = null;
+    sideOf(peerDeviceName(index)).then(async (side) => {
+      if (cancelled || !bodyRef.current) return;
+      const opened = await openPeer({
+        element: bodyRef.current,
+        device: side.device,
+        transport: side.transport,
+        store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
+        toolbarMount: () => toolbarRef.current,
+        indicatorsMount: () => indicatorsRef.current,
+        timing: TIMING,
+      });
+      if (cancelled) {
+        opened.editor.destroy();
+        return;
+      }
+      ed = opened.editor;
+      ed.commands.setCodeblockTheme({ dark: dark() });
+      onMade(index, ed);
+    });
+    return () => {
+      cancelled = true;
+      if (ed) {
+        onGone(index);
+        liveOf(ed)?.session?.destroy();
+        shareOf(ed)?.close();
+        ed.destroy();
+      }
+    };
+    // The pane's editor is its index's for the pane's life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
+  return (
+    <MacWindow
+      className="mac-window--peer"
+      toolbarMountRef={toolbarRef}
+      indicatorsMountRef={indicatorsRef}
+      titlebarExtra={
+        <button type="button" className="dev-peer-close" aria-label={`Close the ${label.toLowerCase()} pane`} title={`Close the ${label.toLowerCase()} pane`} onClick={onClose}>
+          {label} ×
+        </button>
+      }
+      size={size}
+    >
+      <div className="mac-body">
+        <div className="mac-editor" ref={bodyRef} />
+      </div>
+    </MacWindow>
   );
 }
 
@@ -389,14 +534,24 @@ function hashOf(text: string): string {
 
 function App() {
   const [markdownContent, setMarkdownContent] = useState('');
-  // The peer pane (`?peer`, or the palette's "Open a peer pane").
-  const [peerOpen, setPeerOpen] = useState(!!SHARING?.peer);
+  // The peer panes (`?peer`, `?peer=N`, or the palette's "Open a peer
+  // pane"), by index from 1.
+  const [peerPanes, setPeerPanes] = useState<number[]>(() => (SHARING?.peer ? Array.from({ length: SHARING.editors - 1 }, (_, i) => i + 1) : []));
   const [sharingStatus, setSharingStatus] = useState<string | null>(null);
   // Which browser store the vault is in, said in the header.
   const [storeName, setStoreName] = useState<string | null>(null);
-  const peerBodyRef = useRef<HTMLDivElement>(null);
-  const peerToolbarRef = useRef<HTMLDivElement>(null);
-  const peerRef = useRef<MarkdownEditor | null>(null);
+  // The peers' editors by pane index; `window.peer` is the first's,
+  // `window.peers` all of them, `window.editors` the page's and theirs.
+  const peersRef = useRef(new Map<number, MarkdownEditor>());
+  const peerList = () => [...peersRef.current.entries()].sort(([a], [b]) => a - b).map(([, editor]) => editor);
+  const publishPeers = () => {
+    const list = peerList();
+    Object.assign(window as unknown as Record<string, unknown>, {
+      peer: list[0],
+      peers: list,
+      editors: [editorRef.current, ...list].filter(Boolean),
+    });
+  };
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
   const themeModeRef = useRef<ThemeMode>('system');
   const size = useResizableWidth();
@@ -406,7 +561,6 @@ function App() {
   const editorRef = useRef<MarkdownEditor | null>(null);
   const toolbarMountRef = useRef<HTMLDivElement>(null);
   const indicatorsMountRef = useRef<HTMLDivElement>(null);
-  const peerIndicatorsRef = useRef<HTMLDivElement>(null);
 
   // The demo's files (the package's own source, as a snapshot) as a vault:
   // one index behind the palette's search, wikilinks, backlinks and renames.
@@ -414,43 +568,44 @@ function App() {
   // With `?join`, an empty vault in memory instead (as the peer pane's):
   // what it holds comes by a share link, and the page pays no snapshot
   // restore (a minute or two in Firefox's OPFS).
-  async function loadVault(device?: DeviceKey) {
+  //
+  // The vault is made at once over a filesystem not open yet (storage's
+  // `deferredVfs`), so the editor is made at once too and can say how the
+  // first open's restore goes ("Preparing the vault… 120/240" in the title
+  // bar: `showVaultProgress`, told by the store's worker as it writes);
+  // everything the editor reads waits for the open, the seeds included.
+  function openVault(device: DeviceKey | undefined, onProgress: (progress: RestoreProgress) => void): { vault: Vault; opened: Promise<void>; failed?: () => string | null } {
+    const signing = device ? { versions: { signer: device.signer } } : {};
     if (SHARING?.join) {
-      return Vault.open(memoryVfs({}), { identity: 'guest', ...(device ? { versions: { signer: device.signer } } : {}) });
+      const vault = new Vault(memoryVfs({}), { identity: 'guest', ...signing });
+      return { vault, opened: vault.ready };
     }
     const t0 = performance.now();
     const cleared = localStorage.getItem(CLEARED_KEY) === '1';
-    const store = await browserVfs('codeblock', { ...(cleared ? {} : { snapshot: '/snapshot.bin' }), backend: STORAGE ?? backendPreference() ?? 'auto' });
-    // For the scenarios and anyone curious: which store, and how long the
-    // open (the snapshot's restore included) took.
-    keepStore.openedIn(store.backend);
-    setStoreName(STORE_NAMES[store.backend] ?? store.backend);
-    Object.assign(window as unknown as Record<string, unknown>, { storageBackend: store.backend, storageOpenMs: Math.round(performance.now() - t0) });
-    console.info(`[demo] the vault is in ${store.backend} (opened in ${Math.round(performance.now() - t0)} ms)`);
-    return new Vault(store, {
-      identity: 'theo',
-      ...(device ? { versions: { signer: device.signer } } : {}),
-    });
-  }
-
-  // Create the editor once.
-  useEffect(() => {
-    let cancelled = false;
-    let ed: MarkdownEditor | null = null;
-
-    (async () => {
-      const side = SHARING ? await sideOf('ezco-demo-device') : null;
-      if (side) setSharingStatus(side.status);
-      return { side, vault: await loadVault(side?.device) };
-    })().then(async ({ side, vault }) => {
-      if (cancelled || !(TABS ? workspaceElRef.current : editorBodyRef.current)) return;
-      const { fs } = vault;
+    let snapshotFailed: string | null = null;
+    const opening = (async () => {
+      const backend = STORAGE ?? backendPreference() ?? 'auto';
+      // A snapshot that cannot be read is said in the title bar (in the
+      // danger colour) and the vault opens without it: the restore ends.
+      const store = await browserVfs('codeblock', { ...(cleared ? {} : { snapshot: '/snapshot.bin', onProgress }), backend }).catch((error) => {
+        if (cleared) throw error;
+        console.warn('[demo] the snapshot could not be read:', error);
+        snapshotFailed = `The snapshot could not be read: ${String((error as Error)?.message ?? error)}`;
+        return browserVfs('codeblock', { backend });
+      });
+      // For the scenarios and anyone curious: which store, and how long the
+      // open (the snapshot's restore included) took.
+      keepStore.openedIn(store.backend);
+      setStoreName(STORE_NAMES[store.backend] ?? store.backend);
+      Object.assign(window as unknown as Record<string, unknown>, { storageBackend: store.backend, storageOpenMs: Math.round(performance.now() - t0) });
+      console.info(`[demo] the vault is in ${store.backend} (opened in ${Math.round(performance.now() - t0)} ms)`);
       // The demo's own files: the note, a comment on it (a document
       // referencing a passage of it) with a reply, and a non-Markdown file
       // the titlebar search can open (code files render as one codeblock,
       // and round-trip back to raw .ts on edit). Written once, and again
       // only when they change here (or are gone), so that edits made in the
-      // demo stay across reloads, as the snapshot's do.
+      // demo stay across reloads, as the snapshot's do. Into the store
+      // before the vault reads it: its first walk indexes them.
       const seeds: [string, string][] = [
         ['test.md', file],
         ['comments/test/alice 2026-09-23 10.05.md', '![[test#:~:text=travels%20with%20the%20file]]\n\nEven to tools that know nothing of comments: they show a quoted passage and a link.\n'],
@@ -461,20 +616,60 @@ function App() {
         // How to try sharing (`?peer`, `?iroh`).
         ['sharing.md', sharingNote],
       ];
-      // An empty vault to join in (`?join`) gets none of them.
       const stamp = hashOf(seeds.map(([path, content]) => `${path}\0${content}`).join('\n'));
-      if (!SHARING?.join && localStorage.getItem(CLEARED_KEY) !== '1' && (localStorage.getItem(SEEDS_KEY) !== stamp || !(await fs.exists('test.md')))) {
+      if (!cleared && (localStorage.getItem(SEEDS_KEY) !== stamp || !(await store.exists('test.md')))) {
         // One commit for the lot where the store has transactions.
-        await applyBatch(fs, [{ op: 'mkdir', path: 'comments/test' }, ...seeds.map(([path, data]) => ({ op: 'write' as const, path, data }))]);
+        await applyBatch(store, [{ op: 'mkdir', path: 'comments/test' }, ...seeds.map(([path, data]) => ({ op: 'write' as const, path, data }))]);
         localStorage.setItem(SEEDS_KEY, stamp);
       }
-      if (cancelled) return;
+      return store;
+    })();
+    const vault = new Vault(deferredVfs(opening), { identity: 'theo', ...signing });
+    return { vault, opened: opening.then(() => undefined), failed: () => snapshotFailed };
+  }
 
+  // Create the editor once.
+  useEffect(() => {
+    let cancelled = false;
+    let ed: MarkdownEditor | null = null;
+    // The restore's count, said to the editors there are (the one, or the
+    // workspace's panes), and to the first once it is made.
+    let restoring: RestoreProgress | null = null;
+    // A snapshot that could not be read, said to the editor once it is made.
+    let restoreFailed: { error: string } | null = null;
+    const editorsNow = () => (workspaceRef.current ? workspaceRef.current.panes().map((pane) => pane.editor) : ed ? [ed] : []);
+    const sayProgress = (progress: RestoreProgress | { error: string } | null) => {
+      for (const editor of editorsNow()) showVaultProgress(editor, progress);
+    };
+
+    (async () => {
+      const side = SHARING ? await sideOf('ezco-demo-device') : null;
+      if (side) setSharingStatus(side.status);
+      const { vault, opened, failed } = openVault(side?.device, (progress) => {
+        if (cancelled) return;
+        restoring = progress;
+        sayProgress(progress);
+      });
+      // (A failed open is the editor's to say, by its reads failing.)
+      void opened.catch(() => {}).finally(() => {
+        restoring = null;
+        const error = failed?.() ?? null;
+        if (!cancelled) sayProgress(error ? { error } : null);
+        if (error) restoreFailed = { error };
+      });
+      return { side, vault, opened };
+    })().then(async ({ side, vault, opened }) => {
+      if (cancelled || !(TABS ? workspaceElRef.current : editorBodyRef.current)) return;
+      const { fs } = vault;
       // With sharing, the page opens on the note that says how to try it;
       // joining, on nothing (the link opens its note).
-      // A vault cleared (or the other store, empty) has no note to name.
+      // A vault cleared (or the other store, empty) has no note to name: it
+      // restores nothing, so it is asked once open; otherwise the seeds put
+      // the note there before the editor's read of it is answered.
       const wanted = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
-      const filepath = wanted && (await fs.exists(wanted)) ? wanted : undefined;
+      const cleared = localStorage.getItem(CLEARED_KEY) === '1';
+      if (cleared) await opened;
+      const filepath = wanted && (!cleared || (await fs.exists(wanted))) ? wanted : undefined;
       if (cancelled) return;
       // The editor's options, for the one editor or for every pane of the
       // workspace (`?tabs`), whose panes take their toolbar in their own
@@ -518,7 +713,7 @@ function App() {
                   {
                     title: 'Open a peer pane',
                     description: 'A second editor beside this one, with its own vault and device, to open a share link in',
-                    command: () => setPeerOpen(true),
+                    command: () => setPeerPanes((open) => (open.length ? open : [1])),
                   },
                 ],
               }
@@ -549,7 +744,7 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
-        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), remember: rememberShare(sessionStorage), timing: TIMING }) : {}),
+        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), ...(SHARING?.room ? {} : { remember: rememberShare(sessionStorage) }), timing: TIMING }) : {}),
       });
       if (TABS && workspaceElRef.current) {
         // Every pane an editor over the one vault; the page's `editor` the
@@ -576,11 +771,18 @@ function App() {
         (window as unknown as { workspace?: Workspace }).workspace = ws;
       } else ed = createEditor({ element: editorBodyRef.current, ...optionsFor(true) });
       editorRef.current = ed;
+      if (restoring) sayProgress(restoring);
+      else if (restoreFailed) sayProgress(restoreFailed);
       // The vault indexes in the background; what lands then (the comments
       // panel, once the index is read) moves the note: a test waits for it
       // (the editor's test surface, `testing.ts`).
       if (!TABS) testingOf(ed)?.track('vault', vault.ready);
-      keepStore.attach(ed);
+      // Once the store is known (the vault open): what it says of the store
+      // in use, and of a vault of the same name in the other one.
+      const attached = ed;
+      void opened.then(() => {
+        if (!cancelled) keepStore.attach(attached);
+      }, () => {});
       // The shares this tab made or joined, open before a reload (a share
       // per note: several), open again in the order they were opened, and
       // live again by `live.auto` where the person had not stopped (what
@@ -590,7 +792,8 @@ function App() {
       // again, but the share's store is the browser's), so the last joined
       // is the note shown; when one fails, the field says so and the
       // others still open.
-      const kept = side ? keptShares(sessionStorage) : [];
+      // A room (`?peer=N`) is made afresh on each load: nothing kept.
+      const kept = side && !SHARING?.room ? keptShares(sessionStorage) : [];
       // What the person chose about live editing on each kept share, kept
       // with it; a reload goes live again only where it was.
       if (side && ed) keepLiveChoice(ed, sessionStorage);
@@ -641,7 +844,21 @@ function App() {
       }
       // Expose for manual debugging / inspection in the dev preview.
       (window as unknown as { editor?: MarkdownEditor }).editor = ed;
-      if (side) (window as unknown as { demo?: unknown }).demo = demoDriver(() => editorRef.current, () => peerRef.current);
+      if (side) (window as unknown as { demo?: unknown }).demo = demoDriver(() => editorRef.current, () => peerList()[0] ?? null, peerList);
+      publishPeers();
+      // `?peer=N`: the room starts once the note has loaded and every peer
+      // is made.
+      if (SHARING?.room && ed) {
+        const sharer = ed;
+        const loaded = new Promise<void>((resolve) => {
+          const stop = persistenceOf(sharer)?.subscribe((event) => {
+            if (event.type !== 'load') return;
+            stop?.();
+            resolve();
+          });
+        });
+        room.host(sharer, loaded);
+      }
     });
 
     return () => {
@@ -652,43 +869,6 @@ function App() {
       editorRef.current = null;
     };
   }, []);
-
-  // The peer pane's editor: made when the pane opens, gone when it closes
-  // (its device and transport stay for the page: `sideOf`).
-  useEffect(() => {
-    if (!SHARING || !peerOpen) return;
-    let cancelled = false;
-    let ed: MarkdownEditor | null = null;
-    sideOf('ezco-demo-peer-device').then(async (side) => {
-      if (cancelled || !peerBodyRef.current) return;
-      const made = await openPeer({
-        element: peerBodyRef.current,
-        device: side.device,
-        transport: side.transport,
-        store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
-        toolbarMount: () => peerToolbarRef.current,
-        indicatorsMount: () => peerIndicatorsRef.current,
-        timing: TIMING,
-      });
-      if (cancelled) {
-        made.editor.destroy();
-        return;
-      }
-      ed = made.editor;
-      peerRef.current = ed;
-      ed.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
-      (window as unknown as { peer?: MarkdownEditor }).peer = ed;
-    });
-    return () => {
-      cancelled = true;
-      if (ed) {
-        liveOf(ed)?.session?.destroy();
-        shareOf(ed)?.close();
-        ed.destroy();
-      }
-      peerRef.current = null;
-    };
-  }, [peerOpen]);
 
   // Drive the editor's light/dark theme from the titlebar toggle. A
   // `data-theme` on the root element flips the markdown-editor's CSS
@@ -701,7 +881,7 @@ function App() {
     else root.setAttribute('data-theme', themeMode);
     if (workspaceRef.current) for (const pane of workspaceRef.current.panes()) pane.editor.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     else editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
-    peerRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    for (const peer of peersRef.current.values()) peer.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     themeModeRef.current = themeMode;
   }, [themeMode]);
 
@@ -721,7 +901,7 @@ function App() {
         </div>
       </header>
 
-      <div className={peerOpen ? 'dev-panes' : 'dev-single'}>
+      <div className={peerPanes.length ? `dev-panes${peerPanes.length > 1 ? ' dev-panes--many' : ''}` : 'dev-single'}>
       <MacWindow
         toolbarMountRef={toolbarMountRef}
         indicatorsMountRef={indicatorsMountRef}
@@ -744,25 +924,29 @@ function App() {
         )}
       </MacWindow>
 
-      {/* The peer: another vault, device and editor on the same page, to
-          open the left one's share link in ("Open share link…"). */}
-      {peerOpen && (
-        <MacWindow
-          className="mac-window--peer"
-          toolbarMountRef={peerToolbarRef}
-          indicatorsMountRef={peerIndicatorsRef}
-          titlebarExtra={
-            <button type="button" className="dev-peer-close" aria-label="Close the peer pane" title="Close the peer pane" onClick={() => setPeerOpen(false)}>
-              Peer ×
-            </button>
-          }
+      {/* The peers: each another vault, device and editor on the same
+          page, to open the left one's share link in ("Open share link…"),
+          or joined to it already (`?peer=N`). */}
+      {peerPanes.map((index) => (
+        <PeerPane
+          key={index}
+          index={index}
+          label={peerPanes.length > 1 || index > 1 ? `Peer ${index}` : 'Peer'}
           size={size}
-        >
-          <div className="mac-body">
-            <div className="mac-editor" ref={peerBodyRef} />
-          </div>
-        </MacWindow>
-      )}
+          dark={() => isDark(themeModeRef.current)}
+          onMade={(i, editor) => {
+            peersRef.current.set(i, editor);
+            publishPeers();
+            room.peer(i, editor);
+          }}
+          onGone={(i) => {
+            peersRef.current.delete(i);
+            publishPeers();
+            room.gone(i);
+          }}
+          onClose={() => setPeerPanes((open) => open.filter((each) => each !== index))}
+        />
+      ))}
       </div>
 
       <details className="dev-output">

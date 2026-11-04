@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { decodeCbor, encodeCbor } from './cbor.js'
 import { memoryVfs } from './memory.js'
-import { restoreSnapshot, takeSnapshot } from './snapshot.js'
-import { FileType, walk, type VfsInterface } from './vfs.js'
+import { restoreSnapshot, takeSnapshot, type RestoreProgress } from './snapshot.js'
+import { deferredVfs } from './deferred.js'
+import { FileType, applyInOrder as applyAll, walk, type VfsInterface } from './vfs.js'
 
 async function contents(fs: VfsInterface): Promise<Record<string, number[]>> {
     const out: Record<string, number[]> = {}
@@ -50,6 +51,47 @@ describe('Snapshots', () => {
         expect(await target.readFile('into/x.md')).toBe('new')
         expect(await target.readFile('into/sub/y.md')).toBe('y')
         expect(await target.readFile('into/keep.md')).toBe('keep')
+    })
+
+    it('say how far a restore has come: none, then each batch, then all of it', async () => {
+        const files: Record<string, string> = {}
+        for (let i = 0; i < 120; i++) files[`notes/n${String(i).padStart(3, '0')}.md`] = `note ${i}\n`
+        const snapshot = await takeSnapshot(memoryVfs(files))
+        const reports: RestoreProgress[] = []
+        let batches = 0
+        const target = memoryVfs()
+        const counted = { ...target, batch: async (writes: Parameters<NonNullable<typeof target.batch>>[0]) => (batches++, applyAll(target, writes)) }
+        const written = await restoreSnapshot(counted, snapshot, { onProgress: (p) => reports.push(p) })
+        expect(written).toBe(120)
+        const totalBytes = Object.values(files).reduce((n, text) => n + text.length, 0)
+        expect(reports[0]).toEqual({ done: 0, total: 120, bytes: 0, totalBytes })
+        expect(reports.at(-1)).toEqual({ done: 120, total: 120, bytes: totalBytes, totalBytes })
+        // Batches of 25 at least (a twentieth of 120 is 6): five of them,
+        // the count rising with each, never past the whole.
+        expect(batches).toBe(5)
+        expect(reports.map((p) => p.done)).toEqual([0, 25, 50, 75, 100, 120])
+        // Without a listener, one batch.
+        batches = 0
+        await restoreSnapshot(counted, snapshot)
+        expect(batches).toBe(1)
+    })
+
+    it('a deferred filesystem waits for the open, then is the opened one', async () => {
+        let open!: (fs: VfsInterface) => void
+        const store = memoryVfs({ 'a.md': 'a' })
+        const fs = deferredVfs(new Promise<VfsInterface>((resolve) => (open = resolve)))
+        let read: string | null = null
+        const reading = fs.readFile('a.md').then((text) => (read = text))
+        await Promise.resolve()
+        expect(read).toBeNull()
+        open(store)
+        await reading
+        expect(read).toBe('a')
+        await fs.batch!([{ op: 'write', path: 'b.md', data: 'b' }])
+        expect(await store.readFile('b.md')).toBe('b')
+        // A failed open fails the calls with its error.
+        const failed = deferredVfs(Promise.reject(new Error('no store')))
+        await expect(failed.exists('a.md')).rejects.toThrow('no store')
     })
 
     it('read an uncompressed snapshot too', async () => {

@@ -1653,6 +1653,16 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         const { fs, filepath } = storage.options
         if (fs && filepath) {
             const ticket = ++latestLoad
+            // The input held while the first file is read, as for a switch
+            // (`loadHeld`): a host's store may take seconds to open (the
+            // demo's first open restores a snapshot behind `deferredVfs`,
+            // minutes in Firefox's OPFS), and keys typed into the empty
+            // note meanwhile were replaced by the file when it came. Kept,
+            // they are typed into the note once it is loaded, as a
+            // paragraph of their own before its first block: a click into
+            // the empty note named no place in the file (mapped, it put the
+            // words inside the title's first word).
+            storage.hold(true)
             ;(isProseFile(filepath) ? readNote(fs, filepath) : Promise.resolve({ content: '', version: null }))
                 .then(({ content, version }) => {
                     if (ticket !== latestLoad) return
@@ -1661,6 +1671,13 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 })
                 .catch(error => {
                     console.warn(`[Filesystem] Failed to load content from ${filepath}:`, error)
+                })
+                .finally(() => {
+                    if (storage.heldKeys.length && storage.heldKeys[0] !== BLIND_PARAGRAPH) {
+                        storage.heldClick = null
+                        storage.heldKeys.unshift(BLIND_PARAGRAPH)
+                    }
+                    storage.hold(false)
                 })
         }
         this.options.bind?.(storage)

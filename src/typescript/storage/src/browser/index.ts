@@ -16,6 +16,7 @@
  */
 import { peer, remoteVfs, type Peer, type RemoteVfs } from '../remote.js'
 import { isBackendChoice, resolveBackend, type Backend, type BackendChoice } from './backends.js'
+import type { RestoreProgress } from '../snapshot.js'
 
 export { opfsVfs, opfsBucket, removeOpfsBucket, hasOpfs } from './opfs.js'
 export { idbVfs, openIdbVault, removeIdbVault, hasIndexedDb } from './idb.js'
@@ -40,6 +41,15 @@ export interface BrowserVfsOptions {
      * README's "Switching stores").
      */
     backend?: BackendChoice
+    /**
+     * Told how far the snapshot's restore has come (`RestoreProgress`:
+     * files and bytes written of the whole), from the worker that writes
+     * them: once before the first write, after each batch, the last with
+     * every file done. Nothing is said when the snapshot is the one already
+     * restored (nothing is written then), so a host can show a loading
+     * state only while there is one.
+     */
+    onProgress?: (progress: RestoreProgress) => void
 }
 
 /** A vault of this origin, and the store it is in. */
@@ -87,8 +97,32 @@ export async function browserVfs(name: string, options: BrowserVfsOptions = {}):
     const { snapshot } = options
     const source = typeof snapshot === 'string' || snapshot instanceof URL ? new URL(snapshot, location.href).href : snapshot
     const asked = resolveBackend(options.backend ?? backendPreference())
-    const { port, backend } = await (await broker()).call<{ port: MessagePort; backend: Backend }>('mount', name, source, asked)
-    return Object.assign(remoteVfs(port), { backend })
+    // The restore runs in a worker (the store, or the broker for a vault in
+    // memory): its progress comes back on a port of its own, handed along
+    // with the mount, rather than as calls back into this page.
+    const reports = options.onProgress && source ? new MessageChannel() : null
+    let last: RestoreProgress | null = null
+    if (reports) {
+        const onProgress = options.onProgress!
+        reports.port1.onmessage = (event: MessageEvent<RestoreProgress>) => {
+            last = event.data
+            onProgress(event.data)
+        }
+    }
+    try {
+        const { port, backend } = await (await broker()).call<{ port: MessagePort; backend: Backend }>('mount', name, source, asked, ...(reports ? [reports.port2] : []))
+        // The mount's answer ends the restore. Reports come on a channel of
+        // their own (the store posts on this port directly, the answer
+        // comes through the broker), whose order against the answer is not
+        // guaranteed: the last ones may still be on their way. They are
+        // dropped (below), so none lands after the vault is open, and the
+        // whole is said here instead when the last heard fell short of it.
+        const heard = last as RestoreProgress | null
+        if (heard && heard.done < heard.total) options.onProgress!({ done: heard.total, total: heard.total, bytes: heard.totalBytes, totalBytes: heard.totalBytes })
+        return Object.assign(remoteVfs(port), { backend })
+    } finally {
+        reports?.port1.close()
+    }
 }
 
 let brokerPeer: Promise<Peer> | null = null

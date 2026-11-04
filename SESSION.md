@@ -354,7 +354,25 @@ Incidental findings, deferred (see AGENTS.md).
   (`![[sharing]]` in `sharing.md`, extensions/embed.ts) is the other
   self-reference; the stream covered fences only.
 
+- (m4 peer-and-loading) A host's own page made with `t.newContext()` +
+  `context.newPage()` is not watched by the runner: its page errors are
+  not in the report's `console` (accept-peer-and-loading logs them itself).
+- (m4 peer-and-loading) The demo page's header stays light in dark mode
+  (only the windows follow the toggle); seen in the ?peer=3 shots.
+- (m4 peer-and-loading) Without a toolbar, `showVaultProgress` draws
+  nothing (the count is the test surface's alone): a corner line at the
+  chrome's end would do (TODO in `vault-progress.ts`).
+
+- (m4 peer-and-loading, acceptance) Several peers' carets at one spot
+  (`?peer=3`, all at a note's start) stack their name labels over each
+  other, unreadable (cosmetic; the presence widget places each alone).
+
 ## codeblock
+
+- (m4 peer-and-loading) `src/e2e/editor.spec.ts` fails 7 of its cases at
+  the tip (94713a92) as well, with `CHROME_PATH=/work/bin/pw-chromium`
+  (without it every e2e file fails: puppeteer looks for
+  `/usr/bin/google-chrome`). The other e2e files pass.
 
 - The light syntax palette lives in codeblock's VS Code theme
   (`themes/vscode.ts`), so it changes the standalone code editor too; the
