@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "An encrypted SQLite (SQLCipher) store whose key comes from the OS keychain when there is one and from a 0600 key file otherwise. Shared by icanhaz and witmproxy."
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow = "1"

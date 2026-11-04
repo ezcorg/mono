@@ -21,8 +21,14 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.93
-# witmproxy itself ships AGPL-3.0-only. These are the permissive licenses we
-# accept from *dependencies*; a copyleft dep would need an explicit decision.
+# Our own crates ship AGPL-3.0-only (the root LICENSE; see
+# docs/agent-2026-10-26/m4-licensing.md). These are the permissive licenses we
+# accept from *dependencies*; a copyleft dep needs an explicit exception below.
+#
+# "OpenSSL" is here for aws-lc-sys (`ISC AND (Apache-2.0 OR ISC) AND OpenSSL`,
+# pulled in by rustls, quinn and jsonwebtoken). The FSF holds the OpenSSL/SSLeay
+# licence incompatible with the GPL family; that is recorded as an open
+# question in the licensing note, not settled by allowing it here.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -41,7 +47,26 @@ allow = [
     "NCSA",
     "CC0-1.0",
 ]
-exceptions = []
+exceptions = [
+    # Our own publishable crates (the publish = false ones are covered by
+    # [licenses.private] below).
+    { crate = "witmproxy", allow = ["AGPL-3.0-only"] },
+    { crate = "witmproxy-plugin-noop", allow = ["AGPL-3.0-only"] },
+    { crate = "witmproxy-plugin-noshorts", allow = ["AGPL-3.0-only"] },
+    { crate = "wasm-test-component", allow = ["AGPL-3.0-only"] },
+    { crate = "eznote", allow = ["AGPL-3.0-only"] },
+    { crate = "ezfilter", allow = ["AGPL-3.0-only"] },
+    # Copyleft dependencies, compatible with AGPL-3.0-only: GPLv3 section 13
+    # and AGPLv3 section 13 allow combining the two; the LGPLv3 is GPLv3 plus
+    # permissions.
+    { crate = "appium-client", allow = ["GPL-3.0-or-later"] }, # witmproxy-test (e2e)
+    { crate = "downloader", allow = ["LGPL-3.0-or-later"] }, # cel-build-utils (build-time, cel-cxx)
+]
+
+# Crates that are never published (publish = false) are ours and AGPL-3.0-only;
+# the licence check is for what we depend on.
+[licenses.private]
+ignore = true
 
 [[licenses.clarify]]
 crate = "ring"

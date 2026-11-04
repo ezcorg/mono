@@ -1,6 +1,7 @@
 {
   "name": "@joinezco/iroh-web",
   "version": "0.0.1",
+  "license": "AGPL-3.0-only",
   "description": "An iroh endpoint in a browser worker (the iroh-web crate, wasm, relay-only) as the sync layer's Transport: identity, address, connect and accept on `ezco/sync/0/<channel>`, each connection a framed port.",
   "type": "module",
   "sideEffects": [

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "ezco:ezcap — the shared capability scope model: WIT-generated CEL environments, a sentence-rendering profile, and the membrane runtime that mints, narrows and admits capability instances."
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow = "1"

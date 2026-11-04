@@ -1,6 +1,7 @@
 [package]
 name = "icanhaz-broker"
 version = "0.0.0"
+license = "AGPL-3.0-only"
 edition = "2021"
 publish = false
 description = "icanhaz's consent broker as a library: the grant store (minted instances over ezcap membranes), certificates and sturdy references, consent surfaces, the durable store and declared configuration. The daemon (icanhaz-host) and witmproxy both embed it."

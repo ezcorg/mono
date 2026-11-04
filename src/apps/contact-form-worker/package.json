@@ -1,6 +1,7 @@
 {
     "name": "contact-form-worker",
     "version": "2.0.0",
+    "license": "AGPL-3.0-only",
     "description": "Cloudflare Worker for handling contact form submissions with Mailgun and rate limiting",
     "main": "src/index.ts",
     "scripts": {

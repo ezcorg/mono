@@ -1,6 +1,7 @@
 {
   "name": "@joinezco/config",
   "version": "0.0.1",
+  "license": "AGPL-3.0-only",
   "description": "Settings as files: a schema (zod, or JSON Schema) with its defaults, overridden by YAML or JSON files in scopes (everywhere, this device, this editor instance) over any @joinezco/storage filesystem, read live; fields for a generated UI; a user's settings editable by another only when granted.",
   "type": "module",
   "main": "./dist/index.js",

@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "generate:api": "openapi-ts"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "dependencies": {
     "@hey-api/client-fetch": "^0.13.1",
     "@kobalte/core": "^0.13.14",

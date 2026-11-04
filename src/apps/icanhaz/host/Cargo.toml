@@ -1,6 +1,7 @@
 [package]
 name = "icanhaz-host"
 version = "0.0.0"
+license = "AGPL-3.0-only"
 edition = "2021"
 publish = false
 description = "icanhaz policy engine: embeds wasmtime (via wrpc-wasmtime) to run capability policy components and serve their mediated exports over wRPC."

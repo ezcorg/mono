@@ -3,7 +3,7 @@ name = "iroh-web"
 version = "0.1.0"
 edition = "2024"
 publish = false
-license = "MIT"
+license = "AGPL-3.0-only"
 description = "An iroh endpoint for the browser (wasm32-unknown-unknown, relay-only), exposed to JS through wasm-bindgen: the `ezco/sync/0` ALPN family, one bidirectional stream per connection."
 
 [lib]

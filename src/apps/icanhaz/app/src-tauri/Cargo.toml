@@ -1,6 +1,7 @@
 [package]
 name = "icanhaz-app"
 version = "0.1.0"
+license = "AGPL-3.0-only"
 description = "icanhaz — native (tray) consent app; embeds the icanhaz daemon"
 edition = "2021"
 publish = false

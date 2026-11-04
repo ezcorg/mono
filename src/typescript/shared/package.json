@@ -1,6 +1,7 @@
 {
     "name": "@joinezco/shared",
     "version": "0.0.7",
+    "license": "AGPL-3.0-only",
     "description": "Shared schemas and utilities for ezco projects",
     "type": "module",
     "main": "dist/index.js",

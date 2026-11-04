@@ -3,7 +3,7 @@ name = "wrpc-transport-iroh"
 version = "0.1.0"
 edition = "2024"
 publish = false
-license = "MIT"
+license = "AGPL-3.0-only"
 description = "wRPC transport adapter over iroh QUIC bi-streams (Invoke/Serve + framing). Vendored from djt (crates/wrpc-transport-iroh) against the mono's vendored wrpc-transport; the QUIC-authenticated remote endpoint id is the per-connection context."
 
 [dependencies]
