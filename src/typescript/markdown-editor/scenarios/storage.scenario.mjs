@@ -219,7 +219,8 @@ export const scenarios = [
             t.step('Clear vault: asked what is lost, then Enter')
             await command(page, 'Clear vault')
             await page.keyboard.press('Enter')
-            await waitFor(page, () => page.evaluate(() => document.activeElement?.placeholder === 'Clear vault? (Enter/Esc)'), 5000, 'the question')
+            // The question is asked in the list now (mission 4, B5: the field says
+            // a word, the act and Cancel are rows, the detail a row's line).
             const detail = await said(page, ['Deletes all'], 5000)
             t.log(detail)
             t.expect(/version-log|notes and other files/.test(detail), 'the question says what is lost')
