@@ -1260,7 +1260,8 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
-| (this commit) | the fourth part's skeleton, the lead's note, the stream briefs under `/work/wt/briefs/m4-*` (outside the repository) | the record starts with the plan | read m4-lead.md | landed |
+| 9afbb2e8 | m4-malleable.md: the design for molding the editor from within (declarative YAML mods first, scripts in a frame+worker sandbox behind consent, WASM through icanhaz; activation never syncs) | B9 asked for a design, no code | read the note | landed |
+| a36e7f45 | the fourth part's skeleton, the lead's note, the stream briefs under `/work/wt/briefs/m4-*` (outside the repository) | the record starts with the plan | read m4-lead.md | landed |
 
 ## The streams
 
@@ -1270,7 +1271,7 @@ and screenshots are under `shots/m4-*`.
 | files-collab | B1 | 10 h | Opus | building |
 | comments | B2 | 8 h | Opus | building |
 | tabs-splits | B4 | 10 h | Opus | building |
-| malleable | B9 (design only) | 3 h | Opus | writing |
+| malleable | B9 (design only) | 3 h | Opus | landed (9afbb2e8) after one critique and one revision, 0.5 h wall |
 | licensing | C1 | 2 h | Opus | waiting on the licence answer (q1) |
 | text-and-chrome | B5 | 8 h | | queued |
 | presence-selection | B3 | 4 h | | queued (after files-collab's cursor API) |
