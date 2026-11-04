@@ -130,6 +130,12 @@ export type MarkdownSetupOptions = {
          *  and diagnostics work: a file the editor writes into the host's
          *  filesystem, so off unless the host asks. */
         standIns?: boolean;
+        /** When a fence's language server starts: `open` (default) with
+         *  the fence, so diagnostics show at rest; `focus` when the fence is
+         *  first focused, so a note that is only read starts none (the
+         *  TypeScript server is a worker of about 100 MB). codeblock's
+         *  `languageServer`. */
+        languageServer?: 'open' | 'focus';
     } | false;
     /**
      * Opens the shells of terminal blocks (```` ```terminal ```` fences,
@@ -556,6 +562,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             ? [ExtendedCodeblock.configure({
                 settings: options.codeblock?.settings ?? {},
                 standIns: options.codeblock?.standIns ?? false,
+                languageServer: options.codeblock?.languageServer ?? 'open',
                 search: services.search,
                 files: services.files,
                 terminal: options.terminal,

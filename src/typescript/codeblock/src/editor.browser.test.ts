@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { memoryVfs, type VfsInterface } from '@joinezco/storage';
 import { Vault } from '@joinezco/vault';
 import { opfsBucket, opfsVfs, removeOpfsBucket } from '@joinezco/storage/browser';
+import { LSP } from './utils/lsp';
 import { closeFile, createCodeblock, currentFileField, onFileEvent, openFileEffect, persistFile, whenFileLoaded, type FileEvent } from './editor';
 
 const views: EditorView[] = [];
@@ -508,3 +509,64 @@ function caseInsensitive(fs: VfsInterface): VfsInterface {
         watch: (path, options) => fs.watch(path, options),
     };
 }
+
+describe('A file’s language server', () => {
+    // The server itself is not started here: `LSP.client` is replaced, so
+    // what is asserted is when the block asks for it.
+    const asked = () => {
+        const client = vi.spyOn(LSP, 'client').mockResolvedValue(null);
+        return client;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    const mountWith = (fs: VfsInterface, filepath: string, languageServer?: 'open' | 'focus') => {
+        const parent = document.createElement('div');
+        document.body.append(parent);
+        const view = createCodeblock({ parent, fs, filepath, toolbar: true, languageServer });
+        views.push(view);
+        return view;
+    };
+
+    it('is asked for as soon as the file is open, by default', async () => {
+        const client = asked();
+        const view = mountWith(memoryVfs({ 'a.ts': 'const a = 1' }), 'a.ts');
+        await loaded(view, 'a.ts');
+        await expect.poll(() => client.mock.calls.length).toBe(1);
+        expect(client.mock.calls[0][0]).toMatchObject({ language: 'javascript', path: 'a.ts' });
+    });
+
+    it('waits for the block’s first focus under `focus`, the code’s or the field’s, and is asked once', async () => {
+        const client = asked();
+        const fs = memoryVfs({ 'a.ts': 'const a = 1', 'b.ts': 'const b = 2' });
+        const view = mountWith(fs, 'a.ts', 'focus');
+        await loaded(view, 'a.ts');
+        // Another file opened before any focus: still nothing asked. (No
+        // wait needed: the block decides when the file is loaded, at once;
+        // a server it starts is asked for in the same turn, as the first
+        // test's would be.)
+        open(view, 'b.ts');
+        await loaded(view, 'b.ts');
+        await Promise.resolve();
+        expect(client).not.toHaveBeenCalled();
+        (view.dom.querySelector('.cm-toolbar-input') as HTMLInputElement).focus();
+        await expect.poll(() => client.mock.calls.length).toBe(1);
+        // For the file open now, not the one put down.
+        expect(client.mock.calls[0][0]).toMatchObject({ path: 'b.ts' });
+        // The listener went with the first focus: a second asks nothing.
+        view.contentDOM.focus();
+        await Promise.resolve();
+        expect(client).toHaveBeenCalledTimes(1);
+    });
+
+    it('is asked for at once under `focus` when the block already has the focus', async () => {
+        const client = asked();
+        const fs = memoryVfs({ 'a.ts': 'const a = 1', 'b.ts': 'const b = 2' });
+        const view = mountWith(fs, 'a.ts', 'focus');
+        await loaded(view, 'a.ts');
+        view.contentDOM.focus();
+        await expect.poll(() => client.mock.calls.length).toBe(1);
+        open(view, 'b.ts');
+        await expect.poll(() => client.mock.calls.length).toBe(2);
+        expect(client.mock.calls[1][0]).toMatchObject({ path: 'b.ts' });
+    });
+});

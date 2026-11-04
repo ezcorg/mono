@@ -37,8 +37,9 @@ export default defineConfig(async () => ({
       }
       : undefined,
     watch: {
-      // 3. tell vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell vite to ignore watching `src-tauri`, and `tmp/` (the
+      //    scripts' vaults and homes: a note written there reloaded the page)
+      ignored: ["**/src-tauri/**", "**/tmp/**"],
     },
   },
 }));

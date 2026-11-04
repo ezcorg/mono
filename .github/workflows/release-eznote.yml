@@ -1,0 +1,231 @@
+# eznote: signed desktop releases. An `eznote-v*` tag (or a manual run) builds
+# macOS (universal, Developer ID signed and notarized), Windows (NSIS and MSI,
+# Authenticode through Azure Trusted Signing) and Linux (deb, rpm, AppImage),
+# signs every updater artifact with the Tauri updater key, and attaches them
+# with `latest.json` to a GitHub release, published once all three built.
+#
+# Secrets (docs/agent-2026-10-26/m4-eznote.md, "The secrets", says how each
+# is obtained):
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD   (all)
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID                          (macOS)
+#   AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID           (Windows)
+# Variables (not secret): AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT,
+# AZURE_SIGNING_PROFILE.
+#
+# THE UPDATER PUBLIC KEY in src-tauri/tauri.conf.json (plugins.updater.pubkey)
+# IS A THROWAWAY one made while building this workflow: replace it with the
+# public half of TAURI_SIGNING_PRIVATE_KEY before the first release, or no
+# installed copy will accept an update.
+#
+# Tested here: the Linux job's commands (deb, rpm, AppImage and their updater
+# signatures) on a NixOS host through the dev shell. UNTESTED HERE: the
+# workflow as a whole on GitHub's runners, the macOS signing and
+# notarization, the Windows signing, the release upload and `latest.json`.
+name: release eznote
+
+on:
+  push:
+    tags: ['eznote-v*']
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: keep the release a draft (publish it by hand)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: release-eznote-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The version is tauri.conf.json's (the app's own); a tag must agree with it.
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        run: |
+          v=$(jq -r .version src/apps/eznote/src-tauri/tauri.conf.json)
+          case "$GITHUB_REF" in
+            refs/tags/eznote-v*)
+              if [ "${GITHUB_REF_NAME#eznote-v}" != "$v" ]; then
+                echo "::error::tag $GITHUB_REF_NAME does not match tauri.conf.json's version $v"
+                exit 1
+              fi ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  # One draft release for the three builds to upload into (each creating its
+  # own would race).
+  draft:
+    needs: meta
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.release.outputs.id }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: eznote-v${{ needs.meta.outputs.version }}
+        run: |
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "eznote v${{ needs.meta.outputs.version }}" \
+              --notes "Signed builds for macOS (universal), Windows and Linux."
+          fi
+          # By tag, not from the list of releases (its first page is 30, and
+          # witmproxy's releases share the repository).
+          echo "id=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [meta, draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One universal app (arm64 + x86_64 in one binary): one download,
+          # one notarization, one updater artifact for both Macs, at twice the
+          # compile time and binary size. GitHub's runner, not the Nix VM: the
+          # signing and notarization need Xcode's `codesign`/`notarytool`
+          # with a keychain, which the Nix VM has none of.
+          - name: macos
+            runner: macos-latest
+            targets: aarch64-apple-darwin, x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - name: windows
+            runner: windows-latest
+            targets: ''
+            args: ''
+          # Ubuntu 22.04, not the Nix runner: a binary built in the Nix shell
+          # loads its glibc and WebKitGTK from /nix/store (its interpreter and
+          # RUNPATH), so the deb and rpm would run nowhere else. 22.04 is the
+          # oldest supported Ubuntu with WebKitGTK 4.1: its glibc (2.35) is
+          # the floor for the packages.
+          - name: linux
+            runner: ubuntu-22.04
+            targets: ''
+            args: --bundles deb,rpm,appimage
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive   # lsp-client and tiptap-markdown are submodules
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      - uses: ./.github/actions/rust
+        with:
+          targets: ${{ matrix.targets }}
+          cache-key: eznote-release-${{ matrix.name }}
+          save-cache: 'false'
+      - uses: ./.github/actions/pnpm
+      - run: pnpm --filter "eznote^..." run build   # its workspace dependencies
+        shell: bash
+      # Windows: Azure Trusted Signing signs each binary and installer through
+      # `signCommand` (Tauri runs it on every file it would sign). Added for
+      # this job only, so a local `tauri build` on Windows stays unsigned.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo install trusted-signing-cli --locked --version 0.11.0
+          printf '{"bundle":{"windows":{"signCommand":"trusted-signing-cli -e %s -a %s -c %s -d eznote %%1"}}}' \
+            "$AZURE_SIGNING_ENDPOINT" "$AZURE_SIGNING_ACCOUNT" "$AZURE_SIGNING_PROFILE" \
+            > src/apps/eznote/src-tauri/tauri.windows-signing.json
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The updater's signature on every artifact (all platforms).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # macOS: the Developer ID Application certificate (base64 .p12),
+          # imported by the Tauri CLI into a temporary keychain; then
+          # notarization with an app-specific password, and stapling.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Windows: the Azure app registration trusted-signing-cli signs as.
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        with:
+          projectPath: src/apps/eznote
+          tauriScript: pnpm tauri
+          # The release overlay turns on the updater artifacts (they need the
+          # private key, which a local build has not).
+          args: >-
+            ${{ matrix.args }}
+            --config src-tauri/tauri.release.conf.json
+            ${{ runner.os == 'Windows' && '--config src-tauri/tauri.windows-signing.json' || '' }}
+          releaseId: ${{ needs.draft.outputs.id }}
+          # latest.json is written once, by `publish`, after all three: three
+          # jobs each merging theirs into the release's copy at once could
+          # drop a platform (each reads, adds, re-uploads).
+          uploadUpdaterJson: false
+          retryAttempts: 1
+
+  # All three built: publish the release (unless a manual run keeps it a
+  # draft), and copy its latest.json to the rolling `eznote-latest` release,
+  # the updater's endpoint (GitHub's own "latest release" is the whole
+  # repository's, witmproxy's included).
+  publish:
+    needs: [meta, draft, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # latest.json from the three jobs' updater signatures (one platform
+      # each; the universal macOS archive serves both Mac platforms). The
+      # asset names are tauri's (UNTESTED HERE: check them on the first run).
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: eznote-v${{ needs.meta.outputs.version }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir sigs && cd sigs
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.sig'
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          entry() { # <signature file>: {"signature", "url"} of the asset it signs
+            jq -n --rawfile sig "$1" --arg url "$url/${1%.sig}" '{signature: $sig, url: $url}'
+          }
+          mac=$(ls ./*.app.tar.gz.sig) win=$(ls ./*-setup.exe.sig) linux=$(ls ./*.AppImage.sig)
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson mac "$(entry "${mac#./}")" --argjson win "$(entry "${win#./}")" --argjson linux "$(entry "${linux#./}")" \
+            '{version: $v, pub_date: $date, platforms: {"darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win, "linux-x86_64": $linux}}' \
+            > latest.json
+          gh release upload "$TAG" latest.json -R "$GITHUB_REPOSITORY" --clobber
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: eznote-v${{ needs.meta.outputs.version }}
+          DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+        run: |
+          if [ "$DRAFT" != 'true' ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D updater
+            gh release view eznote-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+              gh release create eznote-latest -R "$GITHUB_REPOSITORY" --prerelease --latest=false \
+                --title "eznote: updater feed" --notes "latest.json of the newest eznote release (for the in-app updater)."
+            gh release upload eznote-latest updater/latest.json -R "$GITHUB_REPOSITORY" --clobber
+          fi

@@ -2,10 +2,10 @@ import { For, createSignal, onCleanup, onMount } from "solid-js";
 import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
 import {
   createTauriVfs,
-  ensureNotesDir,
   latestNotePath,
   newScratchPath,
 } from "./lib/tauri-vfs";
@@ -19,6 +19,22 @@ import "./App.css";
 const SCRATCH_SHORTCUT = "CommandOrControl+Alt+N";
 
 type ThemeMode = "light" | "system" | "dark";
+
+/** What this window shows, from the command line (src-tauri/src/cli.rs):
+ *  the vault's folder, the note to open first (vault-relative; null for
+ *  the most recent), whether nothing may be written, and the notes asked
+ *  for since the window was made. */
+type Launch = {
+  vault: string;
+  note: string | null;
+  readOnly: boolean;
+  label: string;
+  more: string[];
+};
+
+/** The event the running app sends a window to open a note in it
+ *  (src-tauri/src/windows.rs, `OPEN_NOTE`). */
+const OPEN_NOTE = "eznote://open-note";
 
 const THEME_OPTIONS: { mode: ThemeMode; glyph: string; label: string }[] = [
   { mode: "light", glyph: "☀", label: "Light" },
@@ -69,6 +85,7 @@ function App() {
   let editor: MarkdownEditor | null = null;
   let fs: VfsInterface | null = null;
   let vault: Vault | null = null;
+  let unlisten: (() => void) | null = null;
 
   const stored = (localStorage.getItem("eznote-theme") as ThemeMode | null) ?? "system";
   const [themeMode, setThemeMode] = createSignal<ThemeMode>(stored);
@@ -95,6 +112,24 @@ function App() {
     applyTheme(mode);
   }
 
+  /** Open a note the command line sent: the tab that already holds it,
+   *  in whichever pane, else a new tab (as the tab strip's own "open in a
+   *  new tab" does). */
+  function openNote(path: string) {
+    if (!workspace) return;
+    for (const pane of workspace.panes()) {
+      const tab = pane.tabs.tabs().find((t) => t.path === path);
+      if (tab) {
+        pane.tabs.activate(tab.id);
+        pane.editor.commands.focus();
+        void invoke("note_shown", { note: path, reused: true });
+        return;
+      }
+    }
+    workspace.open(path, { newTab: true });
+    void invoke("note_shown", { note: path, reused: false });
+  }
+
   /** Open a brand-new untitled note in a new tab (the global hotkey). */
   async function newScratch() {
     if (!workspace || !fs) return;
@@ -108,7 +143,19 @@ function App() {
     // Apply the persisted theme immediately so first paint is correct.
     applyTheme(themeMode());
 
-    const base = await ensureNotesDir();
+    // Notes a later `eznote <note>` sends here open in a new tab. Listened
+    // to before asking for the launch: the Rust side holds what arrives
+    // until the page has asked (`more`), and sends the rest as events.
+    const opened: string[] = [];
+    // This window's events only (the event module's `listen` hears every
+    // target's: each window opened every other window's notes).
+    unlisten = await getCurrentWebviewWindow().listen<string>(OPEN_NOTE, (event) => {
+      if (workspace) openNote(event.payload);
+      else opened.push(event.payload);
+    });
+    const launch = await invoke<Launch>("launch");
+    const base = launch.vault;
+    const writable = !launch.readOnly;
     // The notes folder as a vault: its link index is built once here and
     // kept current by every write through `vault.fs` and by the folder's
     // watch (edits from other apps).
@@ -116,9 +163,10 @@ function App() {
     vault = await Vault.open(createTauriVfs(base), { identity: handle });
     fs = vault.fs;
 
-    // Reopen the most recent note on launch, else start a fresh scratch.
-    const filepath = (await latestNotePath(fs)) ?? newScratchPath();
-    if (!(await fs.exists(filepath))) await fs.writeFile(filepath, "");
+    // The note the command line named, else the most recent one, else a
+    // fresh scratch (not written when read-only: the tab shows it empty).
+    const filepath = launch.note ?? (await latestNotePath(fs)) ?? newScratchPath();
+    if (writable && !(await fs.exists(filepath))) await fs.writeFile(filepath, "");
 
     const notes = fs;
     const shared = vault;
@@ -128,7 +176,12 @@ function App() {
       // A native window: ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ reach the page here.
       keys: "native",
       editor: () => ({
-        fs: { fs: notes, autoSave: true },
+        // `--read-only`: the notes are shown, not edited, and nothing is
+        // written to them (no autosave, no ids given, no version log, no
+        // stand-in files, no shells). The vault's own state may still be
+        // (link previews' cache, under .vault/state/).
+        editable: writable,
+        fs: { fs: notes, autoSave: writable },
         // Each pane's file search stands in its head, as its tabs (the
         // workspace mounts it there).
         toolbar: { fs: notes },
@@ -140,15 +193,19 @@ function App() {
         files: shared.files,
         // Saves name the version they were made on; a note changed underneath
         // (by an agent, in Finder) keeps the losing edits as a conflict copy.
-        versions: shared.versions,
+        // Not read-only: the log writes the version a note was opened on.
+        versions: writable ? shared.versions : undefined,
         // Every note carries a stable id (RFC §3), given on first open.
-        frontMatter: { assignId: () => newNoteId() },
+        frontMatter: writable ? { assignId: () => newNoteId() } : {},
         // An unnamed \`\`\`ts fence gets a hidden stand-in file beside the note,
-        // so its language services work.
-        codeblock: { standIns: true },
+        // so its language services work. The TypeScript server starts when a
+        // fence is first focused, not when one is drawn: it is a worker of
+        // 100 MB and more (a process of its own in WebKit), and most notes
+        // are read, not edited (docs/agent-2026-10-26/m4-eznote.md, item 1).
+        codeblock: { standIns: writable, languageServer: "focus" },
         // ```terminal fences are live shells: the login shell in a PTY on
         // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
-        terminal: tauriTerminal(base),
+        terminal: writable ? tauriTerminal(base) : undefined,
         // The notes folder as a tree, and the note's outline, in the editor's
         // left column (⌘⌥B folds it away).
         fileTree: {},
@@ -173,12 +230,16 @@ function App() {
       (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
     applyTheme(themeMode());
+    for (const note of [...launch.more, ...opened]) openNote(note);
     // Expose for manual debugging / inspection.
     (window as unknown as { editor?: MarkdownEditor }).editor = editor;
 
     // Register the system-wide "new scratch pad" hotkey. Works whenever the
     // app is resident (the window hides instead of quitting on close), so the
     // hotkey can always summon it.
+    // One window registers it (the first): a second registration of the
+    // same keys fails. Not read-only: a scratch note is a write.
+    if (launch.label !== "main" || !writable) return;
     try {
       await register(SCRATCH_SHORTCUT, async (event) => {
         // plugin-global-shortcut v2 fires for both press and release.
@@ -195,6 +256,7 @@ function App() {
   });
 
   onCleanup(() => {
+    unlisten?.();
     unregister(SCRATCH_SHORTCUT).catch(() => {});
     workspace?.destroy();
     workspace = null;

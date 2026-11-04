@@ -831,3 +831,139 @@ one level of nesting, the name following Save as and Rename, each side's
 own copy live) match what was seen, except "its body is never shown" for
 a read body (2) and "one made in this editor is empty" inside a container
 (1).
+
+## eznote (2026-11-04)
+
+Branch `wip/eznote` at 6430c180 (after the fix round). The Tauri app, not
+the demo, so no scenario matrix: each case below is a command line run by
+hand on display :1 against the Linux release build
+(`/work/wt/deps/target/release/eznote`, rebuilt from 6430c180 by the
+item 2 build), with a fresh `HOME` and a private D-Bus session bus, judged
+by exit status, stderr, the `--verbose` log of the running app, window
+titles (`xdotool`), the files on disk, and screenshots (`import`, the
+window raised). WebKitGTK 2.52.5 only: macOS and Windows untested here.
+The code was not read. Shots: `docs/agent-2026-10-26/shots/m4-accept-eznote-*.png` (50 %).
+
+### Item 1: "why the release build took 1 GB"
+
+Vault: the demo's content (the markdown-editor package minus the
+snapshot's excludes: 313 files, 7.7 MB) in `~/Documents/eznote`;
+`eznote -v Documents/eznote/README.md`; PSS/RSS per process from
+`/proc/<pid>/smaps_rollup` (scripts/memory.sh, cross-checked by hand),
+sampled every 10 s for a minute after each step.
+
+| What was done | Linux release build | Case | Shots |
+|---|---|---|---|
+| README open, nothing clicked, 1 min | pass: 3 processes; PSS 368 MiB (app 81, network 27, web 260), RSS 559. The note claims 364 / 543 | `accept-ez-mem-at-rest` | `mem-fence-at-rest` |
+| A click into the first ```` ```ts ```` fence, 1 min | as the note says: a 4th process (the TS SharedWorker, 312 PSS) appears at once; total PSS 689, RSS 972 (note: 677 / 954). Diagnostics drawn | `accept-ez-mem-fence-focused` | `mem-fence-focused` |
+| Neighbour: a second note with a ts fence (corpus `code.md`) opened by hand-over, its fence clicked | pass: the same worker serves it, no growth (678 PSS) | `accept-ez-mem-second-note` | |
+| Neighbour: both tabs closed (no note open at all) | **fails as a user would hope**: the worker stays (296 PSS) and the page grows (312); 721 MiB PSS, 997 RSS with nothing open, for the rest of the session | `accept-ez-mem-all-closed` | `mem-all-closed` |
+| Neighbour: `--new-window` on the same vault, a fence clicked there | pass: one more web process (163 PSS), the worker shared; 869 PSS, 1292 RSS for two windows | `accept-ez-mem-second-window` | |
+| The Mac plan read as the maintainer: is it five minutes? | partly: steps 1-5 are about five minutes **on the build that showed 1 GB**; "then on this branch's" needs a Mac build of this branch (pnpm install + `tauri build`, tens of minutes) or a release from item 2, which does not exist yet. `pgrep -f 'eznote\|com.apple.WebKit'` also catches every other app's WebKit processes (Activity Monitor's names are the way to tell which are eznote's) | (reading) | |
+
+### Item 2: "Publish signed releases from `mono`"
+
+| What was done | Result | Case |
+|---|---|---|
+| Read the workflow: secrets, how obtained, what runs where | clear: header lists 2 Tauri + 6 Apple + 3 Azure secrets and 3 variables; the note's "The secrets" says how to get each, step by step (Apple: CSR, Developer ID Application, .p12 base64, app-specific password; Azure: Trusted Signing account, identity validation, profile, app registration, role). macOS on `macos-latest` (universal), Windows on `windows-latest`, Linux on `ubuntu-22.04`; `meta`/`draft`/`publish` on `ubuntu-latest`. The throwaway updater pubkey is called out in the header | `accept-ez-rel-read` |
+| Pinned actions exist at the tags they claim | pass: `git ls-remote`: checkout 3d3c42e5 = v7.0.1, tauri-action 1deb371b = action-v1.0.0; every `with:` input the workflow passes is in that tauri-action's action.yml | `accept-ez-rel-pins` |
+| `actionlint` 1.7.12 (shellcheck on PATH) | pass: 0 findings on release-eznote.yml | `accept-ez-rel-actionlint` |
+| The Linux job's steps locally, under systemd (`pnpm --filter "eznote^..." run build`, then `pnpm tauri build --bundles deb,rpm,appimage --config src-tauri/tauri.release.conf.json` with a fresh `tauri signer generate` key in `TAURI_SIGNING_PRIVATE_KEY`) | partial, as the note says: frontend and release binary built (2 min 10 s compile), deb and rpm bundled, **AppImage failed** (`xdg-open binary not found /usr/bin/xdg-open`: NixOS; the workflow installs `xdg-utils` on Ubuntu, so CI is expected to pass) and the run exited 1 before signing | `accept-ez-rel-linux-build` |
+| Neighbour: the same with `--bundles deb,rpm`, then the `.sig`s checked with `minisign -V` against the key's public half | pass: both signatures and trusted comments verified | `accept-ez-rel-sig-verify` |
+| Neighbour: what "signed" means on Linux | the deb/rpm/AppImage carry only updater (minisign) signatures; no GPG signature on the deb/rpm. Fine for the updater, but not "signed packages" to apt/dnf. Not stated in the note | (reading) |
+| Neighbour: three matrix jobs each with `uploadUpdaterJson: true` into one release | untested and a likely race: each job reads, merges and re-uploads `latest.json`; two jobs finishing together can drop a platform. `publish` then copies whatever is left to `eznote-latest`. Worth a check on the first real run (or merge `latest.json` in `publish`) | (reading) |
+
+### Item 3: the CLI
+
+`scripts/test-cli.sh` against the build: 14 cases, 37 checks, all passed
+(exit 0), matching the note. Then by hand (HOME with `notes/` (a vault:
+`.vault/`), `notes/sub/deep.md`, `loose/`, `other/x.md`, `stray.md`):
+
+| What was done | Result | Case | Shots |
+|---|---|---|---|
+| `--version`, `-V`, `-h`, `--help` | pass: exit 0, clap's texts; also without DISPLAY | `accept-ez-cli-help` | |
+| Exists, inside a vault: `eznote -v notes/plan.md` (first launch), then `notes/sub/deep.md` (hand-over) | pass: window "eznote — notes", then a new tab `sub/deep.md` in it | `accept-ez-cli-inside` | `cli-inside-notes` |
+| Exists, outside any vault: `loose` (folder), `other/x.md` (file), `stray.md` (in HOME) | pass: new windows "eznote — loose" / "— other", `.vault/` written; `stray.md` refused with the `--vault` hint (as documented) | `accept-ez-cli-outside` | |
+| Missing, inside: `notes/new-idea`, `notes/v1.2` | the files are made right (`new-idea.md`, `v1.2.md`) in the notes window, **but every other window opens a tab for it too** (below, failure 1) | `accept-ez-cli-missing-inside` | `cli-foreign-tabs-loose` |
+| Missing, outside: `nowhere/y.md`; `--create nowhere/y.md` | pass: refused, exit 1, with the `--create` hint; then a new vault and window | `accept-ez-cli-missing-outside` | |
+| `--vault notes sub/deep.md`, `--vault notes`, `--vault other notes/plan.md` | pass as documented (PATH is relative to the shell, not the vault, so the first is refused: "…/sub/deep.md is not inside the vault"); a user may expect PATH inside `--vault` | `accept-ez-cli-vault` | |
+| `--no-create`, `--create --no-create`, `--no-create --create` (`notes/zz.md`) | pass: refused / refused / created (the last wins). The last one also produced `zz (conflict, … 191440).md` beside `zz.md` (failure 1) | `accept-ez-cli-create-flags` | |
+| `--new-window notes/plan.md` | pass: a second "eznote — notes" window | `accept-ez-cli-new-window` | |
+| `--read-only notes/plan.md` | pass: window "eznote — notes (read-only)", plan.md byte-identical after; but it later took a tab for `zz.md` sent to another window | `accept-ez-cli-read-only` | `cli-foreign-tab-readonly` |
+| Neighbour: `..`: `notes/sub/../plan.md`, `notes/../other/x.md`, `../plan.md` from `notes/sub`, `../notes/sub/deep.md` from `loose` | pass: resolved against the caller's directory, the right vault and note. `notes/missingdir/../plan.md` is accepted too (lexical, where `ls` would fail): harmless | `accept-ez-cli-dotdot` | |
+| Neighbour: trailing slash: `notes/`, `notes/plan.md/`, `notes/newdir/`, `--create brandnew/` | pass: folder opened; `plan.md/` accepted as plan.md (lenient); missing folder refused with the `--create` hint; `--create` made a vault with `Untitled-….md` | `accept-ez-cli-trailing-slash` | |
+| Neighbour: two launches at once: cold (`notes/plan.md` and `loose/a.md` together, nothing running), then three hand-overs together (`notes/race.md` twice, `loose/race2.md`) | pass on the race itself: one app, the loser handed over; one `race.md`, no conflict file. Failure 1 again: the notes window got a `race2.md` tab, which, clicked, turns into a second `race.md` tab (tooltip `race2.md`) | `accept-ez-cli-race` | `cli-race-foreign-tab` |
+| The proposal (m4-eznote-cli.md) | six commands (`new`, `append`, `search`, `links`, `mv`, `export`), each with a use case and why it belongs in a CLI, a "not proposed" list, and how the binary would reach the TS vault code; nothing built beyond `--help`/`--version`. Meets the ask | (reading) | |
+
+### What failed or looked wrong, ranked
+
+1. **A hand-over is opened by every window, not just the one it was for**
+   (item 3 itself: "missing, inside a vault", and every option that
+   opens a note while other windows exist). Steps: `eznote notes/plan.md`;
+   `eznote loose`; `eznote other/x.md`; then `eznote notes/new-idea`.
+   The log says "vault …/notes, note new-idea.md in the window main",
+   then "the window main-1 shows new-idea.md in a new tab", "the window
+   main-2 shows …": the loose and other windows (other vaults) get a
+   `new-idea.md` tab, and a note they cannot find there shows as a
+   duplicate tab of their own note (`a.md` twice, `y.md` twice). The
+   read-only window takes them too. With two windows on the same vault
+   (`--new-window`), both open a just-created note and both give it an
+   `id:` in the same second: `notes/zz (conflict, 2026-11-04 21.43 191440).md`
+   was left in the vault (a stray file in the user's notes). Likely the
+   page's open event is emitted to all windows (the fix round's
+   `openNote`/`note_shown`). test-cli.sh does not catch it: it never
+   looks at the other windows' tabs. Cases `accept-ez-cli-missing-inside`,
+   `accept-ez-cli-create-flags`, `accept-ez-cli-race`; shots
+   `cli-foreign-tabs-loose`, `cli-foreign-tab-readonly`,
+   `cli-race-foreign-tab`.
+2. **The TypeScript server never goes away once started** (item 1,
+   neighbour). Steps: open README.md, click a ts fence, close every tab:
+   721 MiB PSS / 997 RSS with no note open (vs 368 at rest). The fix
+   defers the cost; a user who clicks one fence pays the full ~320 MiB
+   for the rest of the session, and the vault's `tsconfig.json` still
+   makes it the configured project's (open in the note). Case
+   `accept-ez-mem-all-closed`; shot `mem-all-closed`.
+3. **The AppImage does not build locally, so no Linux updater artifact
+   was proved** (item 2): `failed to bundle project: xdg-open binary not
+   found /usr/bin/xdg-open`. The note says so; CI installs xdg-utils, so
+   this is expected to pass there, but the one updater artifact Linux
+   ships is untested. Case `accept-ez-rel-linux-build`.
+4. **`latest.json` written by three parallel jobs** (item 2, reading):
+   a possible lost update; unproved either way. Case (reading).
+5. **The Mac plan is five minutes only for the old build** (item 1):
+   measuring "this branch's" build on the Mac needs a build there first,
+   and `pgrep -f 'com.apple.WebKit'` sweeps in other apps' WebKit
+   processes.
+6. Small, the CLI: `--vault DIR PATH` resolves PATH against the shell,
+   not DIR (documented, but `eznote --vault ~/notes plan.md` is what a
+   user types); `eznote notes/plan.md/` is accepted; without a display
+   `eznote notes/plan.md` panics with tao's "Failed to initialize gtk
+   backend!" (exit 101) instead of a one-line error.
+
+Incidental, not in the items: opening corpus `code.md` put the caret in
+the ts fence's language field (its tab turned into a search box), and
+README's paragraphs show their source line breaks as breaks.
+
+### Verdicts
+
+- **Item 1**: passes as asked (the cause is found, measured and matches
+  the note within 2 %; the deferral works), with a neighbour failing:
+  the server stays for the session once one fence is focused. The Mac
+  plan is clear but needs a Mac build of the branch for its second half.
+- **Item 2**: passes as asked for what can be proved here (workflow
+  readable, secrets and how to get each, pins real, actionlint clean, the
+  Linux build and updater signatures verified for deb and rpm); AppImage,
+  macOS, Windows, uploads and `latest.json` untested, as the note says.
+- **Item 3**: fails: every case resolves and exits correctly, and the
+  three neighbours (`..`, trailing slash, two at once) pass, but a note
+  opened through the CLI also opens in every other window (other vaults,
+  the read-only one), and with two windows on one vault it leaves a
+  conflict copy in the user's notes.
+
+### The builder's note, checked against this
+
+The memory table (364 -> 677 MiB), the Linux build's limits (no
+AppImage on NixOS), actionlint, test-cli.sh's 14 cases / 37 checks, the
+CLI's refusals and their messages: all as claimed. Not in the note: the
+worker outliving every fence, the hand-over reaching every window, the
+updater-only meaning of "signed" on Linux.

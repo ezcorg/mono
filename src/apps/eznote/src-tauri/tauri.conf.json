@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "eznote",
         "width": 900,
         "height": 680,
@@ -23,17 +25,29 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; frame-src https: blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; worker-src 'self' blob:; frame-src https: blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "plugins": {
     "fs": {
       "requireLiteralLeadingDot": false
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcxRDQ1QTM4QzZFRkNCREEKUldUYXkrL0dPRnJVY2JwYkJ1Vmk4Z09DVno3VFUrVTFPclc2UjFuZ0pIOG55RVV1YXRyOEJoeGkK",
+      "endpoints": [
+        "https://github.com/ezcorg/mono/releases/download/eznote-latest/latest.json"
+      ]
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "ezcorg",
+    "category": "Productivity",
+    "shortDescription": "Markdown notes in a folder",
+    "longDescription": "A fast Markdown scratch pad: notes are plain files in a folder (a vault), with wikilinks, backlinks, search, comments and live code blocks.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

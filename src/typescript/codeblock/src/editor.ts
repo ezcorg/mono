@@ -203,6 +203,18 @@ export type CodeblockConfig = {
      *  where the host's files may not be written (a share's reader or
      *  commenter), so no Create, Save as, Rename or Delete is offered. */
     mayNameFiles?: () => boolean;
+    /**
+     * When a file's language server is started: `open` (the default) as
+     * soon as the file is open, so its diagnostics show at rest; `focus`
+     * when the block is first focused (its code or its toolbar), so a block
+     * that is only read costs no server. The TypeScript server is a worker
+     * holding the compiler and its lib files, about 100 MB before it has
+     * read a project (WebKit gives a shared worker a process of its own);
+     * a host that shows many blocks to read, a notes app, waits for focus.
+     * Hover and diagnostics come with the server, so under `focus` an
+     * untouched block shows neither.
+     */
+    languageServer?: 'open' | 'focus';
 };
 export type CreateCodeblockArgs = CodeblockConfig & {
     parent: HTMLElement;
@@ -449,7 +461,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -460,7 +472,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,
@@ -909,6 +921,28 @@ const codeblockView = ViewPlugin.define((view) => {
         safeDispatch(view, { effects: languageServerCompartment.reconfigure([lsp]) });
     }
 
+    // A server waiting for the block's focus (`languageServer: 'focus'`):
+    // one listener at a time, dropped when another file is opened.
+    let pendingServer: (() => void) | null = null;
+
+    function startLanguageServer(path: string, lang: string, ext: string | undefined, ticket: number) {
+        pendingServer?.();
+        pendingServer = null;
+        if (view.state.facet(CodeblockFacet).languageServer !== 'focus' || view.dom.contains(document.activeElement)) {
+            void attachLanguageServer(path, lang, ext, ticket);
+            return;
+        }
+        // `focusin` on the block's root: the code and the toolbar's field
+        // both count, as either is the reader turning to the code.
+        const onFocus = () => {
+            pendingServer?.();
+            pendingServer = null;
+            if (ticket === latestOpen) void attachLanguageServer(path, lang, ext, ticket);
+        };
+        view.dom.addEventListener('focusin', onFocus);
+        pendingServer = () => view.dom.removeEventListener('focusin', onFocus);
+    }
+
     // Each open is numbered; only the latest may put its file in the view,
     // so when opens overlap the last one asked for wins, whichever read ends first.
     let latestOpen = 0;
@@ -1108,7 +1142,7 @@ const codeblockView = ViewPlugin.define((view) => {
                 // it is ready (a TypeScript worker takes seconds to start).
                 // Not for a region: the server would take its lines for the
                 // whole file.
-                if (lang && !placed) void attachLanguageServer(path, lang, ext, ticket);
+                if (lang && !placed) startLanguageServer(path, lang, ext, ticket);
             }
 
             // Subscribe to changes from other views of the same file
@@ -1266,10 +1300,10 @@ export const basicSetup: Extension = (() => [
     ])
 ])();
 
-export function createCodeblock({ parent, fs, filepath, range, anonymous, language, content = '', cwd = '/', toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript }: CreateCodeblockArgs) {
+export function createCodeblock({ parent, fs, filepath, range, anonymous, language, content = '', cwd = '/', toolbar = true, toolbarLayout, search, files, versions, dark, settings, typescript, languageServer }: CreateCodeblockArgs) {
     const state = EditorState.create({
         doc: content,
-        extensions: [basicSetup, codeblock({ content, fs, filepath, range, anonymous, cwd, language, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript })]
+        extensions: [basicSetup, codeblock({ content, fs, filepath, range, anonymous, cwd, language, toolbar, toolbarLayout, search, files, versions, dark, settings, typescript, languageServer })]
     });
     const view = new EditorView({ state, parent });
     return view;

@@ -2832,6 +2832,8 @@ name = "eznote"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
+ "dirs 6.0.0",
  "encoding_rs",
  "nix 0.28.0",
  "portable-pty",
@@ -2844,6 +2846,7 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
  "tauri-runtime",
  "tokio",
  "url",
@@ -10079,6 +10082,22 @@ dependencies = [
  "thiserror 2.0.17",
  "url",
  "windows 0.61.3",
+ "zbus 5.12.0",
+]
+
+[[package]]
+name = "tauri-plugin-single-instance"
+version = "2.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db817fe9295e19b7d8357e900af31edb93703dd9fb6de524b007b47b6afc63b0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.17",
+ "tokio",
+ "tracing",
+ "windows-sys 0.60.2",
  "zbus 5.12.0",
 ]
 

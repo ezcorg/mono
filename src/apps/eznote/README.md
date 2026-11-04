@@ -6,11 +6,57 @@ Tauri, and Solid.
 The editor fills the window; the search toolbar (⌘P: files by name, notes
 by what they say, and the editor's commands) and a light/system/dark theme
 toggle live in the titlebar, and the notes folder shows as a tree beside the
-note. Notes are real files on disk in `~/Documents/eznote/`, autosaved as you
-type, and the folder is a vault (`@joinezco/vault`): `[[wikilinks]]`
+note. Notes are real files on disk, in `~/Documents/eznote/` unless the
+command line names another folder (below), autosaved as you type, and the folder is a vault (`@joinezco/vault`): `[[wikilinks]]`
 resolve and create notes, what links to a note is listed under it, renaming
 a note rewrites every link to it, and each note is given a stable `id:` in
 its front matter the first time it is opened.
+
+## The command line
+
+```
+eznote [OPTIONS] [PATH]
+```
+
+Opens PATH, a note or a folder, in the vault it belongs to; with no PATH,
+the default vault (`~/Documents/eznote`). A **vault** is a folder with a
+`.vault/` (the vault's own state) or a `.settings/` (the editor's settings);
+a path is in the nearest such folder among its ancestors.
+
+| PATH | opens |
+|---|---|
+| a note or folder inside a vault | that vault, that note (a folder: its most recent note) |
+| a folder outside any vault | the folder, made a vault (eznote writes `.vault/`) |
+| a file outside any vault | its folder, made a vault, and the file |
+| a missing note inside a vault | the note, created (`.md` added when it has no extension, or one without a letter: `v1.2`); `--no-create` refuses |
+| missing, outside any vault | refused; `--create` makes a new vault (a path with an extension is a note in it) |
+
+The home folder and `/` are never made a vault implicitly (a vault is
+indexed in full): `--vault` may still name them.
+
+- `--vault DIR`: open PATH in this vault (PATH must be inside it; a
+  relative PATH is from the current directory, not from DIR), or the vault
+  itself.
+- `--create` / `--no-create`: create anything missing, a new vault
+  included / nothing (the last given wins).
+- `--new-window`: a new window even if one already shows the vault.
+- `--read-only`: show the notes, write nothing to them (no autosave, no
+  ids, no version log, no stand-in files, no terminals); a window of its
+  own.
+- `-v, --verbose`: say what is opened, and why, on standard error; the
+  running app then logs every later launch too.
+- `--version`, `--help`.
+
+One eznote runs at a time: a second `eznote …` hands its arguments to the
+running one (the single-instance plugin; on Linux over the D-Bus session
+bus) and exits, and the running app opens the note in the window that
+shows its vault (a new tab) or in a new window. Each window's title names
+its vault. There is no `--config-file`: settings live in the vault's
+`.settings/`. `scripts/test-cli.sh` runs every case against a build (on an
+X display); `src-tauri/src/cli.rs` has the rules and their unit tests.
+
+On macOS the binary is `eznote.app/Contents/MacOS/eznote`: link it onto the
+PATH (`ln -s /Applications/eznote.app/Contents/MacOS/eznote /usr/local/bin/eznote`).
 
 ## Terminal
 
@@ -52,6 +98,28 @@ card only from the cache, or after its "Preview" is pressed),
 link popover included), or the settings `linkPreviews.cards` /
 `linkPreviews.hover` / `linkPreviews.popover` (the card in the link
 popover; type `settings` in the toolbar).
+
+## Memory
+
+`scripts/memory.sh [pid]` prints a running eznote's processes (the app,
+WebKit's web and network processes, a shared worker's process) with RSS
+and PSS. `scripts/xvfb-run.sh <binary>` runs a build on a headless X server
+(the WebKitGTK settings it needs there). What was measured and why the
+TypeScript server of ```` ```ts ```` fences starts on focus:
+`docs/agent-2026-10-26/m4-eznote.md`.
+
+## Releases
+
+`.github/workflows/release-eznote.yml`: an `eznote-v<version>` tag (the
+version in `src-tauri/tauri.conf.json`) builds macOS (universal, signed and
+notarized), Windows (signed through Azure Trusted Signing) and Linux (deb,
+rpm, AppImage), with updater signatures and `latest.json`, into a GitHub
+release. The secrets it needs, and how to get each, are in
+`docs/agent-2026-10-26/m4-eznote.md`. The updater public key in
+`tauri.conf.json` is a throwaway one: replace it with your own
+(`pnpm tauri signer generate`) before the first release.
+`src-tauri/tauri.release.conf.json` turns the updater artifacts on for the
+release only (they need the private key).
 
 ## Develop
 

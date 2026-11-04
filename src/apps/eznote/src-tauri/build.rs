@@ -13,7 +13,11 @@ fn main() {
                     .commands(&["open", "write", "resize", "close"])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )
-            .app_manifest(tauri_build::AppManifest::new().commands(&["link_preview"])),
+            .app_manifest(tauri_build::AppManifest::new().commands(&[
+                "link_preview",
+                "launch",
+                "note_shown",
+            ])),
     )
     .expect("the Tauri build step fails only on a broken tauri.conf.json or capability");
 }

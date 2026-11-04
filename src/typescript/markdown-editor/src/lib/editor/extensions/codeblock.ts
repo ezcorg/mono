@@ -323,6 +323,10 @@ export interface ExtendedCodeblockOptions {
      *  language with services (see `shadowPath`). Off by default: it puts
      *  files in the host's filesystem. */
     standIns: boolean;
+    /** When each block's language server starts (codeblock's
+     *  `languageServer`): `open` by default, `focus` to wait for the
+     *  block's first focus. */
+    languageServer: 'open' | 'focus';
     /** Finds files for each codeblock's toolbar (the editor's vault search). */
     search?: FileSearch;
     /** Creates, moves and deletes files for each codeblock's toolbar. */
@@ -524,6 +528,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // via `ExtendedCodeblock.configure({ settings: { lineWrap: false } })`.
             settings: { lineWrap: true },
             standIns: false,
+            languageServer: 'open',
             HTMLAttributes: {},
             languageClassPrefix: 'language-',
         };
@@ -1422,6 +1427,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // each listing).
                             // Live and detached, a name only names the fence (nothing is
                             // written): a commenter may name one, as a suggestion.
+                            languageServer: this.options.languageServer,
                             mayNameFiles: () => (editor.storage as any).share?.mayWrite?.() !== false || (live && detachedHere),
                             search,
                             files,

@@ -27,7 +27,6 @@ import {
     remove as fsRemove,
     watch as fsWatch,
 } from '@tauri-apps/plugin-fs'
-import { documentDir, join } from '@tauri-apps/api/path'
 import { FileType, type VfsInterface, type WatchEvent } from '@joinezco/storage'
 import { watchEventsOf } from './watch-events'
 
@@ -159,17 +158,9 @@ export function createTauriVfs(base: string): VfsInterface {
     }
 }
 
-/** Absolute path to the notes directory (`~/Documents/eznote/`). */
-export async function notesDir(): Promise<string> {
-    return join(await documentDir(), 'eznote')
-}
-
-/** Resolve + create the notes directory if needed; returns its absolute path. */
-export async function ensureNotesDir(): Promise<string> {
-    const dir = await notesDir()
-    await fsMkdir(dir, { recursive: true })
-    return dir
-}
+// The notes directory is the command line's to decide (src-tauri/src/cli.rs:
+// `~/Documents/eznote` by default, made there); the page asks for it with
+// the `launch` command.
 
 /** A fresh, collision-resistant name for a new untitled scratch note. */
 export function newScratchPath(): string {

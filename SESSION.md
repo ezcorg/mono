@@ -1132,7 +1132,34 @@ Incidental findings, deferred (see AGENTS.md).
   main window's capability (`capabilities/default.json`) grants `fs:*` on
   `$DOCUMENT/eznote/**` and `terminal:default`: any script in the page's
   realm (an embed gone wrong, a future user mod) is a shell. Set a real
-  CSP before user code of any kind runs there.
+  CSP before user code of any kind runs there. (m4 eznote: a CSP is set,
+  `script-src 'self' 'wasm-unsafe-eval'`, see m4-eznote.md; the
+  capability's breadth stays.)
+
+## eznote (m4 eznote, found on the way)
+
+- ezfilter and icanhaz-app pin `@tauri-apps/api` ^2.11.1 against the
+  workspace's tauri 2.10.3, the mismatch that made eznote's `tauri build`
+  refuse to run (eznote now pins ~2.10.1); their release builds will
+  refuse too.
+- Once a ```` ```ts ```` fence is focused in a vault holding a
+  `tsconfig.json` (the demo's own content), the TypeScript server loads
+  that configured project, every file of it: 316 MiB PSS against 103 for
+  a lone fence. A stand-in would do with an inferred project (codeblock,
+  `lsps/typescript.ts`; volar has no hook for it, the fs could hide
+  `tsconfig.json` from a stand-in's server).
+- eznote's ```` ```ts ```` fences draw diagnostics under `console` and
+  `toFixed`: eznote passes no `codeblock.typescript.resolveLib`, so the
+  server has no lib files.
+- The main web process keeps about 17 MiB per distinct note visited
+  (247 -> 367 MiB PSS over seven notes, flat on the next two rounds):
+  a high-water mark, not a leak per navigation; not chased.
+- The AppImage bundle cannot be made on NixOS (the bundler copies
+  `/usr/bin/xdg-open`); deb and rpm can.
+- On Windows the release binary has no console (`windows_subsystem`), so
+  the CLI's refusals print nowhere; it wants `AttachConsole` (a TODO).
+- On Linux the single-instance hand-over needs a D-Bus session bus;
+  without one, every launch is its own app (two windows on one vault).
 
 ## Licensing (m4, found on the way)
 

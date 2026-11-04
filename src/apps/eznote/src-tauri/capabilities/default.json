@@ -1,11 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for eznote's windows (main, and main-1, main-2, … that later launches open)",
+  "windows": ["main", "main-*"],
   "permissions": [
     "core:default",
     "allow-link-preview",
+    "allow-launch",
+    "allow-note-shown",
     "opener:default",
     "core:window:allow-start-dragging",
     "core:window:allow-show",
