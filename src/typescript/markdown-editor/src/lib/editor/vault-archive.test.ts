@@ -118,7 +118,10 @@ for (const backend of ['opfs', 'indexeddb'] as const) {
             // Clear: asked first, with what is about to be lost; Escape keeps it.
             await command(container, 'Clear vault')
             await userEvent.keyboard('{Enter}')
-            await waitFor(() => input(container).placeholder === 'Clear vault? (Enter/Esc)', 3000)
+            // Asked in the list (mission 4): the field one word, the rows the
+            // act (selected) and Cancel, what is about to be lost under them.
+            await waitFor(() => input(container).placeholder === 'Clear vault?', 3000)
+            expect([...container.querySelectorAll('.cm-search-result-label')].map((l) => l.textContent)).toEqual(['Clear vault', 'Cancel'])
             expect(status(container)).toBe('Deletes all 3 files of this vault: 3 notes and other files, 1 of them comment, 3 folders. Nothing brings them back; Export vault first to keep a copy. Enter clears it, Escape keeps it.')
             await userEvent.keyboard('{Escape}')
             await frames(2)

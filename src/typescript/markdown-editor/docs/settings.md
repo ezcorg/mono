@@ -154,6 +154,60 @@ from bold, `Mod-/` for the commands loses it to the block menu. Nothing
 checks a choice against the editor's other keys or the browser's: those
 conflicts are the reader's to avoid.
 
+## Typing (`typography`)
+
+- `typography.emDash` (off): two hyphens typed between words become an
+  em dash on the key after them (`a -- b` as `a — b`; `---` is never
+  touched, so a divider and the front matter still come from it).
+- `typography.ellipsis` (off): three dots become an ellipsis on the third.
+
+Off by default (the lead's decision): the editor replaced nothing before
+in Chromium and Firefox, and `--` means itself in much that is typed
+(`a --> b`, `<!-- x`, `use --verbose`, a table's `|:--|`). Both are the
+editor's own input rules (`extensions/typography.ts`), read at each key.
+Never in code: not in inline code (made or still being typed after an
+unclosed backtick), a fence or the front matter. Ctrl/⌘+Z, an Edit menu's
+Undo, or Backspace right after a replacement gives back what was typed,
+and those characters stay as typed while one types on (the rule does not
+fire on them again). A platform's substitution of the same characters
+(macOS's smart dashes in a WebKit view) is refused whatever the settings
+say, and inline code carries `spellcheck="false" autocorrect="off"`.
+
+## A style sheet (`editor.css`)
+
+`editor.css` (empty): a vault path to a CSS file laid over the editor's
+styles (`extensions/user-css.ts`). Read through the editor's filesystem
+when the settings arrive, again when the setting or the vault changes (the
+vault's change notifications, the editor's own saves: the file typed in the
+editor's code view takes effect on its save), and put in a `<style>` of
+this editor's, appended to the head after the library's sheet; removed
+with the editor. Its rules are nested under the editor's root
+(`[data-ezco-mde-css="<n>"]`, the `.ezco-mde` wrapper), so they reach this
+editor alone and carry one attribute more of specificity than the same
+selector of the library's; `:root`, `html` and `body` in a selector mean
+that root. `@font-face`, `@keyframes` and `@property` stand at the top.
+
+**The rule: a sheet fetches nothing but the vault's files.** CSS fetches
+on the page's behalf (`@import`, and any `url()` the moment its rule
+applies), so the loader parses the file with the browser's own parser (a
+constructed `CSSStyleSheet`: escapes resolved, no regex deciding what a
+URL is) and writes it out again:
+
+- `@import` is dropped;
+- `url()` naming a vault path (relative to the sheet, or `/` from the
+  vault's root) is read from the vault and given as an object URL;
+- any other `url()` (`https:`, `//host`, `data:`, `blob:`), and
+  `image-set()`, `src()`, `cross-fade()` (whose strings are URLs too),
+  take their declaration out;
+- what was refused, and a file that is not there, is said in the save
+  dot (its colour, its title, a line in its menu) and the test surface's
+  `userCss.problems`; nothing is thrown.
+
+It is the reader's own CSS in their own vault. It never arrives from a
+peer: the settings file is a hidden path (`.settings/…`), which a share
+never covers (`live/share-paths.ts`), so a joiner's editor reads its own
+settings, and its own sheet if it names one.
+
 ## Files (`files`)
 
 - `files.autosave` (on): write the note as you type. Read as the reader's

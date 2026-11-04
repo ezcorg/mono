@@ -231,7 +231,13 @@ describe('Removing an own-line player, the link kept', () => {
         await userEvent.click(container.querySelector<HTMLElement>(`.ezco-mde-body a[href="${PLAYER_URL}"]`)!)
         await waitFor(() => !!document.querySelector('.ezco-mde-link-popover-action'), 3000)
         const show = document.querySelector<HTMLElement>('.ezco-mde-link-popover-action')
-        expect(show!.textContent).toBe('Show player')
+        // An icon on the input's line (mission 4), its title saying what it does.
+        expect(show!.textContent).toBe('')
+        expect(show!.querySelector('svg')).not.toBeNull()
+        expect(show!.getAttribute('aria-label')).toMatch(/player in the note again/)
+        const input = document.querySelector('.ezco-mde-link-popover-input')!.getBoundingClientRect()
+        const at = show!.getBoundingClientRect()
+        expect(Math.abs((at.top + at.bottom) / 2 - (input.top + input.bottom) / 2)).toBeLessThanOrEqual(2)
         await userEvent.click(show!)
         await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)
         expect(getMarkdownContent(editor)).toBe(note)
@@ -254,19 +260,36 @@ describe('Removing an own-line player, the link kept', () => {
         expect(editor.view.hasFocus()).toBe(true)
     })
 
-    it('a loaded player stands under a bar (Stop, Remove) that covers none of its frame; Remove marks the link plain', async () => {
+    it('a loaded player has no bar: its × stands at the frame’s corner, Tab reaches it, Enter marks the link plain; Escape puts the card back', async () => {
         const { editor, container } = make(note, options)
         await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)
         await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-player-card')!)
         await waitFor(() => !!container.querySelector('.ezco-mde-player-frame'), 3000)
-        const frame = container.querySelector<HTMLIFrameElement>('.ezco-mde-player-frame')
-        const bar = container.querySelector<HTMLElement>('.ezco-mde-player-bar')!
-        expect([...bar.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Stop', 'Remove'])
-        for (const b of bar.querySelectorAll('button')) expect(b.getBoundingClientRect().bottom).toBeLessThanOrEqual(frame!.getBoundingClientRect().top + 0.5)
+        const player = container.querySelector<HTMLElement>('.ezco-mde-player')!
+        const frame = container.querySelector<HTMLIFrameElement>('.ezco-mde-player-frame')!
+        expect(container.querySelector('.ezco-mde-player-bar')).toBeNull()
+        expect(player.querySelectorAll('button').length).toBe(1)
         // The frame keeps its shape (16:9 of the column's width).
-        const box = frame!.getBoundingClientRect()
+        const box = frame.getBoundingClientRect()
         expect(box.width / box.height).toBeCloseTo(16 / 9, 1)
-        await userEvent.click(bar.querySelector<HTMLElement>('.ezco-mde-player-remove-text')!)
+        // The × half out of the frame's top-right corner: its centre on
+        // the frame's edge, never over the frame's middle.
+        const x = player.querySelector<HTMLElement>('.ezco-mde-player-remove')!
+        const xr = x.getBoundingClientRect()
+        expect(Math.abs(xr.top + xr.height / 2 - box.top)).toBeLessThanOrEqual(2)
+        expect(Math.abs(xr.left + xr.width / 2 - box.right)).toBeLessThanOrEqual(2)
+        // The loaded player holds the focus; Escape gives the card back.
+        expect(document.activeElement).toBe(player)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !container.querySelector('.ezco-mde-player-frame'), 3000)
+        expect(document.activeElement).toBe(container.querySelector('.ezco-mde-player-card'))
+        // Loaded again: Tab from the player to the ×, Enter.
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => !!container.querySelector('.ezco-mde-player-frame'), 3000)
+        await userEvent.keyboard('{Tab}')
+        expect(document.activeElement).toBe(container.querySelector('.ezco-mde-player-remove'))
+        expect(getComputedStyle(document.activeElement!).opacity).toBe('1')
+        await userEvent.keyboard('{Enter}')
         await waitFor(() => !container.querySelector('.ezco-mde-player'), 3000)
         expect(getMarkdownContent(editor)).toBe(`Above.\n\n[${PLAYER_URL}]{.nopreview}\n\nBelow.`)
     })

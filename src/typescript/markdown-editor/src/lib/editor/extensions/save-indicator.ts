@@ -4,6 +4,7 @@ import { ContextMenu, isItem, type ContextMenuEntry } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
 import { placeAtChromeEnd } from '../ui/chrome-end'
 import { persistenceOf } from './filesystem'
+import { userCssOf } from './user-css'
 
 // ==============================================================================
 // The save indicator: a dot at the chrome's end
@@ -80,7 +81,9 @@ export const SaveIndicator = Extension.create({
             const words = now === 'saving' ? 'Saving…' : now === 'dirty' ? 'Unsaved changes' : 'Saved'
             // A setting that could not be written says so here (and in the
             // toolbar's field): never a settings file silently broken.
-            const problem = settingsOf(editor)?.trouble()?.message ?? null
+            // So does a style sheet (`editor.css`) not found or with
+            // something refused (user-css.ts).
+            const problem = settingsOf(editor)?.trouble()?.message ?? userCssOf(editor)?.trouble() ?? null
             if (problem) dom.dataset.problem = ''
             else delete dom.dataset.problem
             dom.title = problem ? `${problem} · ${words.toLowerCase()} · autosave ${auto ? 'on' : 'off'}` : `${words} · autosave ${auto ? 'on' : 'off'}`
@@ -111,6 +114,10 @@ export const SaveIndicator = Extension.create({
                 // stuck: its text kept in a `.bak` beside it, the file
                 // written afresh from what was last read, the switch working
                 // again.
+                // The style sheet's trouble, said (nothing to press).
+                ...(userCssOf(editor)?.trouble()
+                    ? [{ type: 'separator' as const }, { label: userCssOf(editor)!.trouble()!, disabled: true, onSelect: () => {} }]
+                    : []),
                 ...(settings?.trouble()
                     ? [{ type: 'separator' as const }, {
                         label: 'Repair the settings file',
@@ -141,11 +148,13 @@ export const SaveIndicator = Extension.create({
         editor.on('transaction', draw)
         const offShare = (editor.storage as unknown as { share?: { subscribe?: (fn: () => void) => () => void } }).share?.subscribe?.(draw)
         const offSettings = settingsOf(editor)?.subscribe(draw)
+        const offCss = userCssOf(editor)?.subscribe(draw)
         ;(this.storage as { stop?: () => void }).stop = () => {
             offFile()
             offUnsaved()
             offShare?.()
             offSettings?.()
+            offCss?.()
             editor.off('transaction', draw)
             if (timer) clearTimeout(timer)
             menu?.hide()

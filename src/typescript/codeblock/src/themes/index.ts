@@ -407,6 +407,8 @@ export const codeblockTheme = EditorView.theme({
     },
     '.cm-settings-radio-group label': {
         marginRight: '6px',
+        // The theme's glyphs are the icon font's (sun, moon, half).
+        fontFamily: 'var(--cm-icon-font-family)',
     },
     '.cm-settings-input': {
         background: 'var(--cm-background)',

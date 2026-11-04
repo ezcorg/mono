@@ -237,19 +237,37 @@ class FileTreeView {
         if (this.renaming && this.list.querySelector('.ezco-mde-files-rename')) return
         const current = openNotePath(this.editor)
         const rows: HTMLElement[] = []
+        // Rows are kept by what they say (nothing flashes): a vault's change
+        // notice (every save sends one) used to draw every row again. A row
+        // whose path, depth and state are as drawn is the same element; only
+        // a changed one is made anew, and the list is patched in place.
+        const drawn = new Map<string, HTMLElement>()
+        for (const li of this.list.querySelectorAll<HTMLElement>(':scope > [role="treeitem"]')) if (li.dataset.sig) drawn.set(li.dataset.sig, li)
         const walk = (folder: string, depth: number) => {
             for (const entry of this.children.get(folder) ?? []) {
-                rows.push(this.row(entry, depth, entry.path === current))
+                const isCurrent = entry.path === current
+                const sig = JSON.stringify([entry.path, entry.name, entry.folder, depth, isCurrent, entry.folder && this.open.has(entry.path), this.confirming === entry.path])
+                const kept = this.renaming === entry.path ? undefined : drawn.get(sig)
+                const row = kept ?? this.row(entry, depth, isCurrent)
+                if (this.renaming !== entry.path) row.dataset.sig = sig
+                drawn.delete(sig)
+                rows.push(row)
                 if (entry.folder && this.open.has(entry.path)) walk(entry.path, depth + 1)
             }
         }
         walk('', 0)
         // Focus stays on the tree when a redraw replaces the row that had it.
         const hadFocus = this.list.contains(document.activeElement)
-        this.list.replaceChildren(...rows)
         if (!rows.length) {
-            this.list.append(el('li', 'ezco-mde-files-empty', 'No files yet.'))
+            if (!this.list.querySelector(':scope > .ezco-mde-files-empty') || this.list.children.length !== 1) this.list.replaceChildren(el('li', 'ezco-mde-files-empty', 'No files yet.'))
+        } else {
+            // In place: each row where it belongs, the rest taken out.
+            rows.forEach((row, i) => {
+                if (this.list.children[i] !== row) this.list.insertBefore(row, this.list.children[i] ?? null)
+            })
+            while (this.list.children.length > rows.length) this.list.lastElementChild!.remove()
         }
+        for (const row of rows) if (row.getAttribute('tabindex') === '0') row.tabIndex = -1
         const focusable = rows.find((r) => r.dataset.path === this.active) ?? rows[0]
         focusable?.setAttribute('tabindex', '0')
         if ((hadFocus || this.focusOnDraw) && focusable) {

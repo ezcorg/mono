@@ -392,3 +392,147 @@ frame early (Firefox).
   The same case fails on the drawing of a new line (2) and on the cursor
   API (1). The cursor API is part of the items' requirement, so the
   stream as a whole has 1 as its top open finding.
+
+## text-and-chrome (2026-11-04)
+
+Acceptance pass on `wip/text-and-chrome` at 47df482e, own dev server
+(port 5219), cases `accept-tc-*` appended to
+`scenarios/accept-text-and-chrome.scenario.mjs` (13 cases), run with
+`--acceptance --browser both --workers 2`. Result: 11/13 pass in each
+browser (after a case fix rerun of the toolbar neighbours); the 2
+failing cases fail on neighbours only, the same way in
+both. The flash cases use their own `MutationObserver` and a per-frame
+row count, not the test surface's `watchChrome`. Shots:
+`shots/m4-accept-text-and-chrome-*.png` (50%, all under 100 KB).
+
+### Item 1: `--` and `...`, configurable, undo sticks
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Both on in the settings file; `one -- ` made a dash on the space; Ctrl+Z gave `one -- ` back; typing on kept it | pass | pass | `accept-tc-typography-as-asked` | `typography-on-light-chromium` |
+| `wait...` made `…`; Ctrl+Z, typing on: dots kept | pass | pass | same | same |
+| Inline code `` `x... -- y` ``: untouched (on and off) | pass | pass | same | same |
+| Both off: `off -- and... done` as typed | pass | pass | same | `typography-off-light-firefox` |
+| n1: after an undo, a later `--` is still replaced | pass | pass | `accept-tc-typography-neighbours` | |
+| n2: Backspace right after the dash gives the hyphens back, kept | pass | pass | same | |
+| n3: `a --> b and <!-- c` with the dash on | **fails** (`a —> b and <!— c`) | **fails** | same | `typography-arrow-light-chromium` |
+| (n3b) a dash in a list item and a heading | pass | pass | same | |
+
+### Item 2: no emoji icons
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Selection menu, block menu (Ctrl+/), every slash row, callout kinds, palette commands, link popover: no emoji (regex over the whole menu text) | pass | pass | `accept-tc-icons-every-menu` | `icons-selection-light-chromium`, `icons-slash-light-firefox`, `icons-callout-light-chromium`, `icons-palette-light-chromium` |
+| n1 file tree, n2 code block toolbar, n3 table block menu | pass | pass | same | `icons-table-light-firefox` |
+
+Seen: monochrome glyphs throughout; callout kinds are glyphs on tinted
+squares, not emoji.
+
+### Item 3: a nested list's type, the parent kept
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Nested numbered list under item 1; caret in it; the gutter's block-action button clicked; "Nested list to bullets" clicked: nested is bullets, parent still 1-2-3 | pass | pass | `accept-tc-nested-kind-by-mouse` | `nested-menu-light-chromium` |
+| The selection menu on the nested item: no list-kind row (the block menu is the mechanism; the item asks for either) | as built | as built | same | |
+| n1: a task sublist (test.md) to numbers, parent tasks kept | pass | pass | `accept-tc-nested-kind-neighbours` | |
+| n2: three levels, the middle one to tasks: the bottom one turns to tasks too | **fails** | **fails** | same | `nested-three-levels-light-firefox` |
+| n3: `> - quoted` / `- deeper` in a quote: Ctrl+/ offers only quote actions (Unwrap quote, Callout, Paragraph...), no list kind at all | **fails** | **fails** | same | `nested-quote-light-firefox` |
+
+### Item 4: `editor.css`, a vault file
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `styles/look.css` made in the title bar, typed in the code view, saved; `editor: css: styles/look.css` in the settings file: the title turns blue, list text spaced | pass | pass | `accept-tc-css-as-asked` | `css-styled-light-chromium` |
+| n1: a reload keeps it | pass | pass | same | |
+| n2: a missing path: the note as before, the save dot says "styles/nothing-here.css not found" | pass | pass | same | `css-missing-light-firefox` |
+| n3: the setting emptied: styles gone without a reload | pass | pass | same | |
+
+### Item 5: the player bar gone
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| YouTube card pressed: loaded, no `.ezco-mde-player-bar`; Escape gives the card back (stop) | pass | pass | `accept-tc-player-bar-gone` | `player-loaded-light-firefox` |
+| ↓ into the card, Backspace: the line removed, the next kept | pass | pass | same | |
+| n1: the explicit `![title](url)` form loaded: no bar | pass | pass | same | |
+| n2: a player made by `/embed`: no bar | pass | pass | same | |
+
+### Item 6: "Show player" an icon on the input's line
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Spotify player removed by its ×; caret in the link: popover has no words, a framed-play icon titled "Show the Spotify player in the note again" on the input's line; clicked: player back | pass | pass | `accept-tc-popover-player-icon` | `popover-icon-light-chromium` |
+| n1: a google.com link: no player icon shown | pass | pass | same | |
+| n2: the youtu.be link in a sentence: no player icon (Chromium); no popover reached by the arrows (Firefox, the case's caret walk) | looked | looked | same | |
+| n3: dark: the icon drawn | pass | pass | same | `popover-icon-dark-firefox` |
+
+### Item 7: toolbar confirmations in the dropdown
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Ctrl+P, a long file name, the `Delete "…"` row clicked: field says "Delete?", rows `Delete "<whole name>"` (selected) and "Keep it", focus in the field, rows read whole; "Keep it" clicked keeps; Enter deletes | pass | pass | `accept-tc-toolbar-confirm-as-asked` | `toolbar-asked-light-chromium` |
+| n1: 600 px wide: the row wraps, whole, inside the window | pass | pass | `accept-tc-toolbar-confirm-neighbours` | `toolbar-narrow-light-firefox` |
+| n2: "Clear vault": asked in the list, focused, with the counts; Escape keeps it (its "no" is "Cancel", a delete's is "Keep it") | pass | pass | same | `toolbar-clear-light-chromium` |
+| n3: a `?tabs` pane's field asks in its own list | pass | pass | same | |
+
+### Item 8: no flash in the outline (or any panel)
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| test.md, outline, file tree (Ctrl+Shift+E) and comments (Ctrl+Shift+M) open; typing and Backspace in a heading: 0 elements removed in any panel, every outline element the same one, never fewer than 14 rows in any frame (~70-120 frames) | pass | pass | `accept-tc-outline-no-flash-as-asked` | `outline-typed-light-chromium` |
+| The same in a `?tabs` pane | pass | pass | `accept-tc-outline-no-flash-in-tabs` | |
+| n1: a new `## ` heading typed: nothing re-created; Backspace at its start (merging it into the heading before): its row and the merged row re-created, no frame with fewer rows | pass (note) | pass (note) | same | `outline-tabs-light-firefox` |
+| n2: the peer types in the shared note's title: host and peer outlines patched in place | pass | pass | `accept-tc-outline-no-flash-peer-types` | `outline-peer-light-firefox` |
+
+### What failed or looked wrong, ranked
+
+1. **Neighbour, item 3: a list inside a quote has no list kind in the
+   block menu.** sharing.md, a fresh line, type `> - quoted`, Enter,
+   Tab, `deeper`, Ctrl+/: the menu is the quote's (Unwrap quote,
+   Callout, Paragraph, Comment, Fold, Delete); neither the nested list
+   nor the quoted list can change type. Both browsers.
+   `accept-tc-nested-kind-neighbours` (n3).
+2. **Neighbour, item 3: converting the middle level converts the levels
+   under it.** `- top` / `  - middle` / `    - bottom`, caret in
+   "middle", Ctrl+/, "Nested list to tasks": written
+   `  * [ ] middle\n    * [ ] bottom`. The builder's note says this is
+   by design ("converted with the lists inside it"); a reader asking for
+   one level gets two. For the lead to decide.
+   `accept-tc-nested-kind-neighbours` (n2).
+3. **Neighbour, item 1: with the dash on, `-->` and `<!--` are
+   replaced** (`a —> b`, `<!— c`). Off by default, so only for those
+   who turn it on; the docs list these as the reason for the default,
+   but an arrow or an HTML comment typed with the setting on still
+   breaks. `accept-tc-typography-neighbours` (n3).
+4. Minor, item 7: the "no" row is "Keep it" for a delete and "Cancel"
+   for Clear vault (README says the act and its "no"; the words
+   differ).
+5. Minor, item 8: merging a heading into the one before re-creates two
+   outline rows (same frame, no visible gap). Not a flash; recorded.
+6. Incidental (not this stream's): Chromium's OPFS `*.crswap` file of a
+   just-made note shows as a file in the title bar's results
+   (`accept-notes/….md.crswap`). And in test.md, Enter after the title
+   (which ends in inline code) carries the code mark into the new line:
+   `- top` typed there became `` `- top` ``.
+
+### Verdicts
+
+- **Item 1: passes with a neighbour failing** (rank 3).
+- **Item 2: passes as asked.**
+- **Item 3: passes with neighbours failing** (ranks 1, 2).
+- **Item 4: passes as asked.**
+- **Item 5: passes as asked.**
+- **Item 6: passes as asked.**
+- **Item 7: passes as asked** (rank 4 cosmetic).
+- **Item 8: passes as asked.**
+
+### The builder's note, checked against this
+
+Holds: replacements off by default, never in inline code, undo and
+Backspace stick; no emoji in the menus; the block menu as the nested
+mechanism, parent kept; the sheet applied, followed on save, a missing
+file said on the save dot; no bar, the × and Escape kept; the popover's
+icon on the input's line with a title; questions as rows with the act
+selected; outline patched in place, panels still. Stale: "Open, and for
+the lead" still says the replacements "are on", but 7b5fb6a5 and
+docs/settings.md make them off. Not in the note: rank 1 (lists in a
+quote), rank 3 (`-->`).

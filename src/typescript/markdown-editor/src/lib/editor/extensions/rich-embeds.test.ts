@@ -187,7 +187,8 @@ describe('Pressing a card', () => {
         // The player's shape: 16:9 across the column.
         const box = frame.getBoundingClientRect()
         expect(Math.abs(box.width / box.height - 16 / 9)).toBeLessThan(0.05)
-        expect(container.querySelector('.ezco-mde-player-close')).not.toBeNull()
+        // No bar over it (mission 4): Escape is the way back to the card.
+        expect(container.querySelector('.ezco-mde-player-bar')).toBeNull()
 
         await userEvent.keyboard('{Escape}')
         expect(container.querySelectorAll('iframe').length).toBe(0)
@@ -198,6 +199,10 @@ describe('Pressing a card', () => {
         const { editor, container } = await editorWith()
         editor.commands.focus()
         editor.commands.setTextSelection(posOf(editor, 'https://player.test') + 'https://player.test/watch/abc'.length)
+        // Tiptap's focus lands a frame later (and the link popover opens on
+        // the caret in the URL): the key once raced both.
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await frames()
         await userEvent.keyboard('{ArrowDown}')
         const card = container.querySelector<HTMLElement>('.ezco-mde-player-card')!
         expect(document.activeElement).toBe(card)
@@ -251,7 +256,11 @@ describe('Pressing a card', () => {
         editor.commands.setNodeSelection(1)
         await userEvent.keyboard('{Enter}')
         expect(container.querySelector('iframe')?.getAttribute('src')).toBe(`${PLAYER}?id=xyz`)
-        await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-player-close')!)
+        // The loaded player takes the focus (a frame after the Enter, which
+        // ProseMirror's own focus may come back over): Escape there gives
+        // the card back.
+        await waitFor(() => !!document.activeElement?.classList.contains('ezco-mde-player'), 2000)
+        await userEvent.keyboard('{Escape}')
         expect(container.querySelector('iframe')).toBeNull()
         await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-player-card')!)
         expect(container.querySelector('iframe')).not.toBeNull()

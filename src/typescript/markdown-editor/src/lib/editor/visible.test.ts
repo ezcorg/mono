@@ -216,14 +216,14 @@ describe('What the editor draws can be seen', () => {
             blank(p.querySelector('.ezco-mde-link-popover-apply'), 'the Apply glyph'),
             blank(p.querySelector('.ezco-mde-link-card-title'), 'the popover card’s title'),
             unseen(p.querySelector('.ezco-mde-link-card-image'), 'the popover card’s image'),
-            blank(p.querySelector('.ezco-mde-link-card-pin'), 'the popover card’s pin'),
+            blank(p.querySelector('.ezco-mde-link-popover-restore[data-kind="pin"]'), 'the popover’s pin, on the input’s line'),
             ask,
         ].filter(Boolean)
         expect(problems).toEqual([])
         void container
     })
 
-    it('a player’s ×, its loaded bar (Stop, Remove), and the popover’s “Show player”', async () => {
+    it('a player’s ×, on the card and on the loaded player, and the popover’s “Show player”', async () => {
         const local = { name: 'Local', match: (url: URL) => (url.hostname === 'player.test' ? { id: 'abc' } : null), src: () => '/src/test/fixtures/media/player.html', aspect: 16 / 9 }
         const { editor, container } = make('https://player.test/watch/abc\n\nOutro.', { embeds: { providers: [local] } })
         await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)
@@ -232,14 +232,15 @@ describe('What the editor draws can be seen', () => {
         await frames(2)
         const problems = [blank(container.querySelector('.ezco-mde-player-remove'), 'the player card’s ×')]
         container.querySelector<HTMLElement>('.ezco-mde-player-card')!.click()
-        await waitFor(() => !!container.querySelector('.ezco-mde-player-bar'), 2000)
+        await waitFor(() => !!container.querySelector('.ezco-mde-player-frame'), 2000)
+        // Loaded: no bar, the × at the frame's corner (seen while pointed at).
+        await userEvent.hover(container.querySelector<HTMLElement>('.ezco-mde-player-frame')!)
+        await frames(2)
         problems.push(
-            blank(container.querySelector('.ezco-mde-player-bar .ezco-mde-player-name'), 'the bar’s provider'),
-            blank(container.querySelector('.ezco-mde-player-close'), 'the bar’s Stop'),
-            blank(container.querySelector('.ezco-mde-player-remove-text'), 'the bar’s Remove'),
+            blank(container.querySelector('.ezco-mde-player.is-loaded > .ezco-mde-player-remove'), 'the loaded player’s ×'),
             unseen(container.querySelector('.ezco-mde-player-frame'), 'the player’s frame'),
         )
-        container.querySelector<HTMLElement>('.ezco-mde-player-remove-text')!.click()
+        container.querySelector<HTMLElement>('.ezco-mde-player-remove')!.click()
         await waitFor(() => !container.querySelector('.ezco-mde-player'), 2000)
         editor.commands.setTextSelection(4)
         await waitFor(() => !!document.querySelector('.ezco-mde-link-popover-action'), 3000)

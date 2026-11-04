@@ -2,9 +2,9 @@
  * Inline link popover, shown when the caret is inside a link (or when
  * creating a link from a selection). One always-editable surface:
  *
- *     [ https://example.com/page        × ] [✓]
+ *     [ https://example.com/page        × ] [▶|⌖] [✓]
  *     ┌──────────────────────────────────────┐
- *     │ the link's preview card          (📌) │   (when a host gives one)
+ *     │ the link's preview card              │   (when a host gives one)
  *     └──────────────────────────────────────┘
  *
  * - The URL is a text input; the × at its right end clears it.
@@ -16,16 +16,20 @@
  *   edits it, so a one-character URL takes two Backspaces to remove.
  * - A feature may lend a preview of the input's URL (`LinkPopoverPreview`,
  *   the link preview's card), drawn under the input and following it as it
- *   is edited (debounced), with a pin that puts the card back into the note
- *   when there is one to put back (with the target as edited), or a control
- *   that puts back a removed player ("Show player").
+ *   is edited (debounced). What puts something back into the note stands
+ *   on the input's line as an icon, before Apply, its title saying what it
+ *   does: the pin ("Show in note", the card put back, with the target as
+ *   edited) or the player ("Show the YouTube player in the note again",
+ *   for a player removed by its ×). Both are icons, in the one place:
+ *   words under the input were cut off in a narrow popover, and the pin at
+ *   the card's corner was a second place to look for the same act.
  *
  * Why one button rather than "Save" and "Remove": fewer words in the chrome,
  * the destructive act is where the text is (the input), and "an empty target
  * is no link" is how a link field reads anywhere. Following a link is a
  * separate gesture (⌘/Ctrl-click or Mod-Enter), so there is no "Open".
  *
- * Keyboard reach: Tab goes input → Apply → the preview card → its pin;
+ * Keyboard reach: Tab goes input → the put-back icon → Apply → the card;
  * Escape cancels. The × is for the pointer (`tabindex="-1"`): from the
  * keyboard, clearing is select-all and Backspace.
  *
@@ -33,7 +37,7 @@
  * popover.
  */
 import { button, glyph, labelled } from './dom'
-import { CHECK_ICON, CLOSE_ICON, PIN_ICON } from './icons'
+import { CHECK_ICON, CLOSE_ICON, PIN_ICON, PLAYER_ICON } from './icons'
 
 export interface LinkPopoverCallbacks {
     /** Commit the URL (empty string ⇒ caller should remove). */
@@ -84,6 +88,10 @@ export class LinkPopover {
     private readonly inputEl: HTMLInputElement
     private readonly clearBtn: HTMLButtonElement
     private readonly applyBtn: HTMLButtonElement
+    /** The icon that puts something back into the note (the pin, the
+     *  player), on the input's line; hidden while there is none. */
+    private readonly restoreBtn: HTMLButtonElement
+    private restore: ((href: string) => void) | null = null
     private readonly previewEl: HTMLElement
     /** The link's href as the note has it: Apply is muted while the input says the same. */
     private current = ''
@@ -157,7 +165,14 @@ export class LinkPopover {
         this.applyBtn = labelled(button('ezco-mde-link-popover-apply'), 'Apply')
         this.applyBtn.type = 'submit'
         this.applyBtn.innerHTML = CHECK_ICON
-        row.append(field, this.applyBtn)
+        this.restoreBtn = button('ezco-mde-link-popover-restore')
+        this.restoreBtn.hidden = true
+        this.restoreBtn.addEventListener('mousedown', (e) => e.preventDefault())
+        this.restoreBtn.addEventListener('click', (e) => {
+            e.preventDefault()
+            this.restore?.(this.inputEl.value.trim())
+        })
+        row.append(field, this.restoreBtn, this.applyBtn)
 
         this.previewEl = document.createElement('div')
         this.previewEl.className = 'ezco-mde-link-popover-preview'
@@ -247,6 +262,7 @@ export class LinkPopover {
 
     /** The "Preview" button standing for a card not fetched yet. */
     private setOffer(offer: LinkPopoverPreviewOffer, signal: AbortSignal): void {
+        this.setRestore(null)
         const ask = button('ezco-mde-link-popover-ask', 'Preview')
         ask.setAttribute('aria-label', 'Preview the link')
         ask.addEventListener('click', (e) => {
@@ -266,30 +282,43 @@ export class LinkPopover {
         this.cb.onResize?.()
     }
 
-    /** A control under the input that puts something back ("Show player"). */
+    /** The put-back icon as `kind` (a player's or the pin), or hidden. The
+     *  one button, its icon and title swapped: nothing on the line is drawn
+     *  again when the answer is the same. */
+    private setRestore(kind: 'player' | 'pin' | null, title = '', run: ((href: string) => void) | null = null): void {
+        this.restore = run
+        this.restoreBtn.hidden = !kind
+        if (!kind) return
+        if (this.restoreBtn.dataset.kind !== kind) {
+            this.restoreBtn.dataset.kind = kind
+            this.restoreBtn.innerHTML = kind === 'player' ? PLAYER_ICON : PIN_ICON
+        }
+        // The class "Show player" had, so a host's selector still finds it.
+        this.restoreBtn.classList.toggle('ezco-mde-link-popover-action', kind === 'player')
+        if (this.restoreBtn.title !== title) labelled(this.restoreBtn, title)
+    }
+
+    /** A player to put back ("Show player"): the icon on the input's line,
+     *  nothing under it. */
     private setAction({ action }: LinkPopoverPreviewAction): void {
-        const control = labelled(button('ezco-mde-link-popover-ask ezco-mde-link-popover-action', action.label), action.title)
-        control.addEventListener('mousedown', (e) => e.preventDefault())
-        control.addEventListener('click', (e) => {
-            e.preventDefault()
-            action.run(this.inputEl.value.trim())
-        })
-        this.previewEl.replaceChildren(control)
-        this.previewEl.hidden = false
+        this.setRestore('player', action.title, action.run)
+        if (!this.previewEl.hidden) {
+            this.previewEl.replaceChildren()
+            this.previewEl.hidden = true
+        }
         this.cb.onResize?.()
     }
 
     private setPreview(card: LinkPopoverPreviewCard | null): void {
+        // The pin when the card can be put back; else no put-back icon.
+        if (card?.pin) this.setRestore('pin', 'Show in note', card.pin)
+        else this.setRestore(null)
         if (!card) {
             if (this.previewEl.hidden) return
             this.previewEl.replaceChildren()
             this.previewEl.hidden = true
             this.cb.onResize?.()
             return
-        }
-        if (card.pin) {
-            const pin = card.pin
-            card.dom.append(glyph(PIN_ICON, 'Show in note', 'ezco-mde-link-card-pin', () => pin(this.inputEl.value.trim())))
         }
         this.previewEl.replaceChildren(card.dom)
         this.previewEl.hidden = false

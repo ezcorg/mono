@@ -55,9 +55,9 @@ export const searchResultsField = StateField.define<SearchResult[]>({
 // ---------------------------------------------------------------------------
 const themeCycleValues: EditorSettings['theme'][] = ['light', 'dark', 'system'];
 const themeIcons: Record<EditorSettings['theme'], string> = {
-    light: '\u2600\uFE0F',
-    dark: '\uD83C\uDF19',
-    system: '\uD83C\uDF13',
+    light: '\uf185', // nf-fa-sun_o: the icon font, not an emoji
+    dark: '\uf186', // nf-fa-moon_o
+    system: '\uf042', // nf-fa-adjust (half light, half dark)
 };
 const fontFamilyCycleValues = ['', '"UbuntuMono NF", monospace'];
 const fontFamilyLabels: Record<string, string> = {

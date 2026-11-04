@@ -240,7 +240,8 @@ describe('Turning previews off', () => {
         await userEvent.click(popover()!.querySelector<HTMLElement>('.ezco-mde-link-popover-ask')!)
         await waitFor(() => !!popoverCard(), 3000)
         expect(calls).toEqual([PLAIN])
-        const pin = popoverCard()!.querySelector<HTMLButtonElement>('.ezco-mde-link-card-pin')!
+        const pin = popover()!.querySelector<HTMLButtonElement>('.ezco-mde-link-popover-restore[data-kind="pin"]')!
+        expect(pin.hidden).toBe(false)
         expect(pin.getAttribute('aria-label')).toBe('Show in note')
         await userEvent.click(pin)
         await waitFor(() => cards(container).length === 1, 3000)
@@ -343,7 +344,7 @@ describe('The link popover’s preview', () => {
         await waitFor(() => !!popoverCard(), 3000)
         const card = popoverCard()!
         expect(card.querySelector('.ezco-mde-link-card-title')?.textContent).toBe('Ship it & see')
-        expect(card.querySelector('.ezco-mde-link-card-pin')).toBeNull()
+        expect(popover()!.querySelector<HTMLButtonElement>('.ezco-mde-link-popover-restore')?.hidden ?? true).toBe(true)
         // Under the input, inside the popover, which stays within tippy's 350px.
         const input = popover()!.querySelector('.ezco-mde-link-popover-input')!.getBoundingClientRect()
         const box = card.getBoundingClientRect()
@@ -395,7 +396,7 @@ describe('The link popover’s preview', () => {
         expect(calls).toEqual([SHIP, PLAIN, NONE])
     })
 
-    it('is reached by Tab: input → Apply → the card → its pin; Escape cancels from the card', async () => {
+    it('is reached by Tab: input → the pin (on the input’s line) → Apply → the card; Escape cancels from the card', async () => {
         const { host } = fakeHost()
         const { editor, container } = make(`[${SHIP}]{.nopreview}\n\nText.`, { linkPreview: host })
         await frames(3)
@@ -410,8 +411,10 @@ describe('The link popover’s preview', () => {
             await userEvent.tab()
             order.push((document.activeElement as HTMLElement).className.split(' ')[0])
         }
-        expect(order).toEqual(['ezco-mde-link-popover-apply', 'ezco-mde-link-card-link', 'ezco-mde-link-card-pin'])
-        // Enter on the pin puts the card back into the note.
+        expect(order).toEqual(['ezco-mde-link-popover-restore', 'ezco-mde-link-popover-apply', 'ezco-mde-link-card-link'])
+        // Back to the pin; Enter puts the card back into the note.
+        await userEvent.tab({ shift: true })
+        await userEvent.tab({ shift: true })
         await userEvent.keyboard('{Enter}')
         await waitFor(() => cards(container).length === 1, 3000)
         expect(markdown(editor)).toBe(`${SHIP}\n\nText.`)

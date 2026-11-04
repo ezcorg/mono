@@ -420,20 +420,21 @@ export const scenarios = [
                 await t.shot(host, 'shown')
             }
 
-            t.step('pressed: the player loads under a bar with Stop and Remove')
+            t.step('pressed: the player loads, no bar over it (mission 4: the bar went), its × at the corner')
             const playerCard = host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player-card`)
             await playerCard.click()
             await t.within(host, async () => (await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player.is-loaded`).count()) === 1, 3000, 'the player loaded')
-            const bar = await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player-bar`).evaluate((b) => {
-                const frame = b.parentElement.querySelector('iframe').getBoundingClientRect()
-                return { controls: [...b.querySelectorAll('button')].map((x) => x.textContent), barBottom: b.getBoundingClientRect().bottom, frameTop: frame.top }
+            const loaded = await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player.is-loaded`).evaluate((p) => {
+                const frame = p.querySelector('iframe').getBoundingClientRect()
+                const x = p.querySelector('.ezco-mde-player-remove')?.getBoundingClientRect()
+                return { bar: !!p.querySelector('.ezco-mde-player-bar'), x: !!x, xCentreOnEdge: !!x && Math.abs(x.top + x.height / 2 - frame.top) <= 2 }
             }).catch(() => null)
-            t.log(`bar: ${JSON.stringify(bar)}`)
-            t.eq(bar?.controls, ['Stop', 'Remove'], 'the bar’s controls')
-            t.expect(bar && bar.barBottom <= bar.frameTop + 0.5, 'no control of ours over the provider’s frame')
+            t.log(`loaded: ${JSON.stringify(loaded)}`)
+            t.expect(loaded && !loaded.bar && loaded.x && loaded.xCentreOnEdge, 'no bar; the × at the frame’s top edge')
             await frames(host)
             await t.shot(host, 'loaded')
-            await host.locator('.ezco-mde-player-remove-text').first().click()
+            await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player.is-loaded`).hover()
+            await host.locator(`.ezco-mde-body p:has(a[href="${SOUNDCLOUD}"]) .ezco-mde-player-remove`).click()
             await t.within(host, async () => (await lineOf(host, 'gangsta-1')) === `[${SOUNDCLOUD}]{.nopreview}`, 3000, 'Remove on the loaded player marks the line plain too')
             await t.shot(host, 'removed-loaded')
             // Put back for the keyboard step, by the undo.

@@ -62,9 +62,9 @@ export function resolveThemeDark(theme: EditorSettings['theme']): boolean {
 }
 
 const themeIcons: Record<EditorSettings['theme'], string> = {
-    light: '☀️',
-    dark: '🌙',
-    system: '🌓',
+    light: '\uf185', // nf-fa-sun_o: the icon font, not an emoji
+    dark: '\uf186', // nf-fa-moon_o
+    system: '\uf042', // nf-fa-adjust (half light, half dark)
 };
 
 // Settings overlay component (no header — toolbar shows "settings.json" and cog becomes ✕)
@@ -152,7 +152,7 @@ export function createSettingsOverlay(view: EditorView): HTMLElement {
     fontFamilyRow.appendChild(fontFamilySelect);
     themeSection.appendChild(fontFamilyRow);
 
-    // Color theme radio — with emoji icons
+    // Color theme radio — with the icon font's glyphs
     const colorThemeRow = document.createElement("div");
     colorThemeRow.className = "cm-settings-row";
     const colorThemeLabel = document.createElement("label");

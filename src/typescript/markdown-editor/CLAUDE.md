@@ -746,3 +746,28 @@ demo. So, for any change that shows:
 - ProseMirror marks a node view's outer element `contenteditable="false"`:
   `closest('[contenteditable="false"]')` from text inside a fence always
   matches. Scope such tests to the line (`charEdgeX`).
+- Nothing flashes, and the test surface says so: `testing.watchChrome()`
+  and `chromeMutations(true)` count each chrome panel's added and removed
+  elements per key (`accept-text-and-chrome`'s flash scenarios). The
+  outline (`sidebar.ts`) patches its rows (the same rows at either end
+  kept, a typed heading's text node changed); the file tree keeps rows by
+  a signature and patches the list in place (a vault notice comes with
+  every save); the comments panel moves a card only when the order
+  changed (`append` of a node already in place is a remove and an add).
+- The editor's own typing replacements are input rules
+  (`extensions/typography.ts`, `typography.*`): a Ctrl+Z or Backspace right
+  after one gives the typed characters back and keeps them (a mapped kept
+  range), which history's undo did not (it took the key that fired the
+  rule too). Tiptap's input rules skip the `code` mark and code nodes;
+  an unclosed backtick before the match counts as code too.
+- The reader's style sheet (`editor.css`, `extensions/user-css.ts`) is
+  parsed by a constructed `CSSStyleSheet` and written out again, never
+  set back through the CSSOM (Firefox refuses to set a `@font-face`
+  descriptor), nested under `[data-ezco-mde-css]` on the `.ezco-mde`
+  wrapper. Its storage methods exist before its `onCreate` (the save dot's
+  `onCreate` runs first and subscribes).
+- The toolbar's questions (delete, replace, clear) are rows of its list
+  (`ToolbarCore.askInList`), the field one word: a placeholder cut the
+  question off. A loaded player has no bar: its × sits at the frame's
+  corner, and the player takes the focus back a frame after a press by
+  Enter on a selected `![](url)` (the note took it now and then).

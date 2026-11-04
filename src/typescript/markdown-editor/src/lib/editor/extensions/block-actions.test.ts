@@ -807,3 +807,72 @@ describe('Block actions', () => {
         expect(draft?.ranges).toEqual([{ from: para.pos + 1, to: para.pos + 1 + 'One.'.length }])
     })
 })
+
+describe('A nested list’s kind, from the block menu', () => {
+    const { typing } = trackEditors()
+    const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
+    /** Ctrl+/ where the caret is, then `label` pressed. */
+    const choose = async (label: string) => {
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu() && !!menuItem(label, menu()!), 2000)
+        await userEvent.click(menuItem(label, menu()!)!)
+        await waitFor(() => !menu(), 2000)
+    }
+
+    it('turns the caret’s nested list into another kind, the parent and its other items untouched (depth 2)', async () => {
+        const { editor } = await typing()
+        await userEvent.keyboard('* one{Enter}{Tab}two{Enter}three{Enter}{Shift>}{Tab}{/Shift}four')
+        expect(getMarkdownContent(editor)).toBe('* one\n  * two\n  * three\n* four')
+        // Back into the nested list's first item.
+        await userEvent.keyboard('{ArrowUp}{ArrowUp}')
+        await waitFor(() => editor.state.selection.$from.parent.textContent === 'two', 2000)
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu(), 2000)
+        const labels = menuLabels(menu()!)
+        // The top-level list's own conversions still there, the nested
+        // list's after them, less its own kind.
+        expect(labels).toContain('Numbered list')
+        expect(labels.filter((l) => l.startsWith('Nested list to'))).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !menu(), 2000)
+        await choose('Nested list to numbers')
+        expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
+        expect(editor.state.selection.$from.parent.textContent).toBe('two')
+        await choose('Nested list to tasks')
+        expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three\n* four')
+    })
+
+    it('at depth 3: only the innermost list, the two above it kept', async () => {
+        const { editor } = await typing()
+        await userEvent.keyboard('1. one{Enter}{Tab}two{Enter}{Tab}three{Enter}deeper')
+        expect(getMarkdownContent(editor)).toBe('1. one\n   1. two\n      1. three\n      2. deeper')
+        await choose('Nested list to letters')
+        expect(getMarkdownContent(editor)).toBe('1. one\n   1. two\n      a. three\n      b. deeper')
+        await choose('Nested list to bullets')
+        expect(getMarkdownContent(editor)).toBe('1. one\n   1. two\n      * three\n      * deeper')
+        // The middle list from its own item.
+        await userEvent.keyboard('{ArrowUp}{ArrowUp}')
+        await waitFor(() => editor.state.selection.$from.parent.textContent === 'two', 2000)
+        await choose('Nested list to dashes')
+        // Its own nested list kept as it is (the lead: a list's children are
+        // not it either).
+        expect(getMarkdownContent(editor)).toBe('1. one\n   - two\n     * three\n     * deeper')
+    })
+
+    it('turns a list inside a quote into another kind, from the quote’s menu', async () => {
+        const { editor } = await typing()
+        await userEvent.keyboard('> - quoted{Enter}{Tab}deeper')
+        expect(getMarkdownContent(editor)).toBe('> - quoted\n>   - deeper')
+        await choose('Nested list to numbers')
+        expect(getMarkdownContent(editor)).toBe('> - quoted\n>   1. deeper')
+    })
+
+    it('offers nothing nested in a top-level list’s item', async () => {
+        await typing()
+        await userEvent.keyboard('* one{Enter}two')
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu(), 2000)
+        expect(menuLabels(menu()!).some((l) => l.startsWith('Nested'))).toBe(false)
+        await userEvent.keyboard('{Escape}')
+    })
+})

@@ -3,6 +3,7 @@ import { Plugin, PluginKey, TextSelection, AllSelection } from '@tiptap/pm/state
 import type { EditorView } from '@tiptap/pm/view'
 import { ContextMenu, sectioned } from '../ui/context-menu'
 import { button, pressable } from '../ui/dom'
+import { COMMENT_ICON, LINK_ICON } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
 
 /**
@@ -110,7 +111,7 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.link) {
         actions.push({
             label: 'Link',
-            icon: '🔗',
+            icon: LINK_ICON,
             section: TEXT,
             isActive: (e) => e.isActive('link'),
             // A selection that is all link: the link taken off it (and off
@@ -193,7 +194,7 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     // A comment on the selection, when the host says who is writing.
     const comments = (editor.storage as any).comments as { author?: () => string | null } | undefined
     if (comments?.author?.()) {
-        actions.push({ label: 'Comment', icon: '💬', section: MORE, run: (e) => void e.commands.startComment() })
+        actions.push({ label: 'Comment', icon: COMMENT_ICON, section: MORE, run: (e) => void e.commands.startComment() })
     }
 
     // Prose actions, when the host gave the editor a model.

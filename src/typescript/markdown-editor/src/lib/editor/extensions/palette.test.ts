@@ -308,7 +308,9 @@ describe('Backspace or Delete on an empty field', () => {
         await userEvent.keyboard('animals')
         await waitFor(() => labels(container)[0] === 'notes/animals.md', 3000)
         await userEvent.keyboard('{Delete}')
-        await waitFor(() => input(container).placeholder.startsWith('Delete "notes/animals.md"?'), 2000)
+        // Asked in the list (mission 4): the field one word, the act and "Cancel" as rows.
+        await waitFor(() => input(container).placeholder === 'Delete?', 2000)
+        expect(labels(container)).toEqual(['Delete "notes/animals.md"', 'Cancel'])
         await userEvent.keyboard('{Backspace}')
         await isPlainPalette(container)
         expect(await vault.fs.exists('notes/animals.md')).toBe(true)

@@ -8,6 +8,7 @@ import { foldAt, foldsOf, type Fold } from './folding'
 import { CALLOUT_KINDS, calloutIcon, calloutType } from './callout'
 import { codeRunAt } from './code-runs'
 import { keysPlugin } from '../keys'
+import { IMAGE_ICON } from '../ui/icons'
 import { button, el, labelled, pressable } from '../ui/dom'
 import { observeResize, rafThrottle, resolveMount, type Mount } from '../ui/layout'
 
@@ -74,7 +75,8 @@ const TYPE_ICONS: Record<string, string> = {
     codeBlock: '</>',
     table: '⊞',
     horizontalRule: '—',
-    image: '🖼',
+    // Drawn, not the framed-picture emoji (a colour emoji where a face has one).
+    image: `<span class="ezco-mde-block-icon-image">${IMAGE_ICON}</span>`,
 }
 
 /** A task list's glyph in the gutter: a box the size of its checkboxes
@@ -296,10 +298,11 @@ function convertList(
     node: PMNode,
     targetListType: ListTypeName,
     listAttrs: Record<string, unknown> = {},
+    deep = true,
 ): void {
     const { state } = editor
     const { schema } = state
-    const rebuilt = rebuildListNode(node, targetListType, schema, listAttrs)
+    const rebuilt = rebuildListNode(node, targetListType, schema, listAttrs, deep)
     if (!rebuilt) return
     const { from, to } = state.selection
     const tr = state.tr.replaceRangeWith(pos, pos + node.nodeSize, rebuilt)
@@ -318,6 +321,7 @@ function rebuildListNode(
     targetListType: ListTypeName,
     schema: PMNode['type']['schema'],
     listAttrs: Record<string, unknown> = {},
+    deep = true,
 ): PMNode | null {
     const listType = schema.nodes[targetListType]
     const itemTypeName = targetListType === 'taskList' ? 'taskItem' : 'listItem'
@@ -332,7 +336,7 @@ function rebuildListNode(
         // marker, so the whole tree converts consistently).
         const newChildren: PMNode[] = []
         child.forEach((grandchild) => {
-            if (isListType(grandchild.type.name)) {
+            if (deep && isListType(grandchild.type.name)) {
                 const rebuilt = rebuildListNode(grandchild, targetListType, schema, listAttrs)
                 if (rebuilt) newChildren.push(rebuilt)
             } else {
@@ -402,7 +406,7 @@ function canComment(editor: Editor | undefined): boolean {
  * and folding it to one line; Delete last.
  */
 export function actionsForNode(node: PMNode, editor?: Editor): BlockAction[] {
-    const actions = typeActions(node, editor)
+    const actions = withNestedList(typeActions(node, editor), node, editor)
     const extras: BlockAction[] = []
     const name = node.type.name
     if (canComment(editor) && name !== 'frontMatter') {
@@ -428,6 +432,83 @@ export function actionsForNode(node: PMNode, editor?: Editor): BlockAction[] {
     if (!extras.length) return actions
     const last = actions[actions.length - 1]
     return last?.label.startsWith('Delete') ? [...actions.slice(0, -1), ...extras, last] : [...actions, ...extras]
+}
+
+// ==============================================================================
+// A nested list's own kind
+// ==============================================================================
+//
+// The gutter knows top-level blocks only, so a list's menu converts the
+// whole list (its nested lists with it). A nested list is converted from
+// the same menu when the caret is in it: a section "Nested list" names the
+// innermost list the caret's item is in and offers the other kinds for it
+// alone: its own items' markers, its sub-lists kept as they are (the
+// lead's reading of "without converting the parent": a list's children are
+// not it either). In a quote or a callout the block's menu offers the same
+// for any list the caret is in. The menu has no section headings, so the labels say it: "Nested
+// list to numbers". The parent list and the items outside the nested list are left
+// as they are. The block menu rather than the selection menu: it is where
+// a list's kind is already chosen, Ctrl+/ opens it from the caret, and it
+// needs no selection.
+
+const NESTED = 'Nested list'
+
+/** The innermost list holding the caret, when it lies inside a list nested
+ *  in another (depth over 1); its position and node. */
+function nestedListAtCaret(editor: Editor, least = 2): { pos: number; node: PMNode } | null {
+    const { $from } = editor.state.selection
+    let lists = 0
+    let inner: { pos: number; node: PMNode } | null = null
+    for (let d = $from.depth; d > 0; d--) {
+        const n = $from.node(d)
+        if (!isListType(n.type.name)) continue
+        lists++
+        if (!inner) inner = { pos: $from.before(d), node: n }
+    }
+    return lists >= least ? inner : null
+}
+
+/** The kinds a nested list may be turned into, less its own. */
+function listKinds(node: PMNode): Array<{ label: string; icon: string; type: ListTypeName; attrs: Record<string, unknown> }> {
+    const attrs = node.attrs as { marker?: string; type?: string | null }
+    const kinds = [
+        { label: 'Nested list to bullets', icon: '•', type: 'bulletList' as const, attrs: { marker: 'bullet' }, is: node.type.name === 'bulletList' && attrs.marker !== 'dash' },
+        { label: 'Nested list to dashes', icon: '–', type: 'bulletList' as const, attrs: { marker: 'dash' }, is: node.type.name === 'bulletList' && attrs.marker === 'dash' },
+        { label: 'Nested list to numbers', icon: '1.', type: 'orderedList' as const, attrs: {}, is: node.type.name === 'orderedList' && attrs.type !== 'a' && attrs.type !== 'A' },
+        { label: 'Nested list to letters', icon: 'a.', type: 'orderedList' as const, attrs: { type: 'a' }, is: node.type.name === 'orderedList' && (attrs.type === 'a' || attrs.type === 'A') },
+        { label: 'Nested list to tasks', icon: '☐', type: 'taskList' as const, attrs: {}, is: node.type.name === 'taskList' },
+    ]
+    return kinds.filter((k) => !k.is)
+}
+
+/** `actions` of a top-level list with the caret's nested list's kinds after
+ *  its "Turn into" (found again at the press: the menu may stand a while). */
+function withNestedList(actions: BlockAction[], node: PMNode, editor?: Editor): BlockAction[] {
+    // In a list, a list nested in it; in a quote or a callout, any list
+    // in it (the block's menu is the quote's, and its list had no way).
+    const holder = node.type.name === 'blockquote' || node.type.name === 'callout'
+    if (!editor || !(isListType(node.type.name) || holder)) return actions
+    const least = holder ? 1 : 2
+    const nested = nestedListAtCaret(editor, least)
+    if (!nested) return actions
+    const offered = listKinds(nested.node).map<BlockAction>((kind) => ({
+        label: kind.label,
+        icon: kind.icon,
+        section: NESTED,
+        run: ({ editor }) => {
+            const now = nestedListAtCaret(editor, least)
+            if (!now) return
+            // A numbered list keeps its start and delimiter when it only
+            // changes counting; any other kind starts afresh.
+            const attrs = kind.type === 'orderedList' && now.node.type.name === 'orderedList' ? { ...now.node.attrs, ...kind.attrs, ...(kind.attrs.type ? {} : { type: null }) } : kind.attrs
+            // The list itself, its own sub-lists kept (the lead: "without
+            // converting the parent" reads both ways).
+            convertList(editor, now.pos, now.node, kind.type, attrs, false)
+            editor.commands.focus()
+        },
+    }))
+    const at = actions.map((a) => a.section).lastIndexOf(TURN_INTO) + 1
+    return [...actions.slice(0, at), ...offered, ...actions.slice(at)]
 }
 
 /** The sections a block's menu is divided into, by what an action is for:
@@ -1266,7 +1347,9 @@ class BlockActionsView {
         // writes that could invalidate the sticky child's layout.
         const iconText = iconForNode(blockNode)
         if (iconText !== this.lastIconText) {
-            this.btnIcon.textContent = iconText
+            // Markup for a drawn glyph (an image's), text otherwise.
+            if (/^<[a-z]/i.test(iconText)) this.btnIcon.innerHTML = iconText
+            else this.btnIcon.textContent = iconText
             this.lastIconText = iconText
         }
 

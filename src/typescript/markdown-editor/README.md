@@ -216,7 +216,7 @@ documents; a ✅ resolves. `editor.storage.comments` has the comments and
 | Images `![alt](path)` | read from the vault as bytes; `\|200` in the alt sizes; pasted or dropped images are stored under `attachments/` |
 | Video and audio `![alt](clip.mp4)`, `![[clip.mp4\|400]]`, `![[talk.mp3]]` | a `<video controls>` or `<audio controls>` over the file's bytes from the vault (`mp4`, `m4v`, `mov`, `webm`, `ogv`; `mp3`, `m4a`, `aac`, `wav`, `ogg`, `opus`, `flac`), `\|400` in the alt or the alias for its width; a file on the web loads nothing until played. With the setting `embeds.media` off, a small card naming the file |
 | PDF `![[paper.pdf]]`, `![](paper.pdf)` | the browser's PDF viewer in the note, over the file's bytes (a `data:` URL, so the frame's document has an opaque origin; the viewer is the browser's, and WebKitGTK has none); a PDF on the web (`https://…/paper.pdf` on its own line, or `![](…)`) is never framed: a card that opens it in a new tab |
-| Provider embeds: a URL on its own line, or `![title](url)` (the embed form) | YouTube (`watch?v=`, `youtu.be`, `shorts`), Vimeo, Spotify (a track, album, playlist, episode, show or artist), SoundCloud (a track or a set), Bandcamp (the `EmbeddedPlayer` URL from its Share → Embed, in the note's colours; an album or track page is a card that opens it in a new tab), Apple Music (an album, a song, a playlist), CodePen (a pen), Loom (a recording), Figma (a file, design, prototype or board): a card naming the provider and what the URL says, then, pressed (a click, or Enter/Space: ↓ from the URL's line reaches it), the player in a sandboxed frame from the privacy-enhanced host where there is one (`youtube-nocookie.com`, Vimeo's `dnt=1`), under a bar with *Stop* (Escape: the card again) and, on an own-line URL, *Remove*. The × at an own-line card's corner (or *Remove*) takes the player out of the note and keeps the link, written `[url]{.nopreview}` (the link preview's marker: one marker for "this link, plain"), so the player does not come back on the next load; the link's popover then offers *Show player*, which takes the marker away (with the target as the input says it). An embed is a block to the keys: every arrow from the blocks beside it selects it (an own-line card takes the focus, `![](url)` is selected as a node; both show the accent outline), every arrow leaves it, and Backspace or Delete on it removes the embed's whole paragraph (the URL line and its player, or the `![](…)`); Backspace at the start of the block after one, or Delete at the end of the block before `![](…)`, selects it first rather than join the lines. A letter typed on a selected embed replaces it, as on a selected image. Nothing is asked of the provider before the press. "Its own line" is a paragraph that is the URL alone (spaces aside), as a bare URL, `<url>`, `[url](url)` or unlinked; a URL with text around it, or a link with other text, stays a link. The note keeps the URL as written, so any other viewer shows a link. `![title](url)` is the explicit form, the card titled by the alt text (elsewhere it reads as an image's link); the bare URL on its own line the implicit one. There is no other embed syntax: raw HTML stays off, and no `<iframe>` is ever written into a note. The `/embed` slash command opens a prompt under the caret that takes a link or a platform's "Embed" code (`<iframe src="…">`): a provider's URL becomes `![](url)`, a snippet's `src` is mapped back to its provider's URL (`youtube.com/embed/ID` and `youtube-nocookie.com/embed/ID` to `watch?v=ID`, `open.spotify.com/embed/…`, `w.soundcloud.com/player/?url=…`, `player.vimeo.com/video/ID`, `embed.music.apple.com/…`, `loom.com/embed/…`, CodePen's `embed/`, Figma's `figma.com/embed?url=…` to the file's URL, Bandcamp's `bandcamp.com/EmbeddedPlayer/…`, which is its own URL), a snippet whose host no provider knows is refused with a line saying so, and any other URL goes on its own line as a link (a preview card's place). A snippet pasted into the note is mapped the same way. `embeds.players` off shows none. A host adds its own case for such a URL (a link preview's card) after the players' with `addOwnLineCase(editor, (editor, href, paragraph) => card | null)` and `redrawOwnLines(view)` once its data is in |
+| Provider embeds: a URL on its own line, or `![title](url)` (the embed form) | YouTube (`watch?v=`, `youtu.be`, `shorts`), Vimeo, Spotify (a track, album, playlist, episode, show or artist), SoundCloud (a track or a set), Bandcamp (the `EmbeddedPlayer` URL from its Share → Embed, in the note's colours; an album or track page is a card that opens it in a new tab), Apple Music (an album, a song, a playlist), CodePen (a pen), Loom (a recording), Figma (a file, design, prototype or board): a card naming the provider and what the URL says, then, pressed (a click, or Enter/Space: ↓ from the URL's line reaches it), the player in a sandboxed frame from the privacy-enhanced host where there is one (`youtube-nocookie.com`, Vimeo's `dnt=1`), with no bar over it (Escape: the card again; the × stays at the frame's top-right corner, half out of it, Tab from the player reaching it). The × at an own-line card's or loaded player's corner takes the player out of the note and keeps the link, written `[url]{.nopreview}` (the link preview's marker: one marker for "this link, plain"), so the player does not come back on the next load; the link's popover then offers *Show player* (an icon on its input's line, its title naming the provider), which takes the marker away (with the target as the input says it). An embed is a block to the keys: every arrow from the blocks beside it selects it (an own-line card takes the focus, `![](url)` is selected as a node; both show the accent outline), every arrow leaves it, and Backspace or Delete on it removes the embed's whole paragraph (the URL line and its player, or the `![](…)`); Backspace at the start of the block after one, or Delete at the end of the block before `![](…)`, selects it first rather than join the lines. A letter typed on a selected embed replaces it, as on a selected image. Nothing is asked of the provider before the press. "Its own line" is a paragraph that is the URL alone (spaces aside), as a bare URL, `<url>`, `[url](url)` or unlinked; a URL with text around it, or a link with other text, stays a link. The note keeps the URL as written, so any other viewer shows a link. `![title](url)` is the explicit form, the card titled by the alt text (elsewhere it reads as an image's link); the bare URL on its own line the implicit one. There is no other embed syntax: raw HTML stays off, and no `<iframe>` is ever written into a note. The `/embed` slash command opens a prompt under the caret that takes a link or a platform's "Embed" code (`<iframe src="…">`): a provider's URL becomes `![](url)`, a snippet's `src` is mapped back to its provider's URL (`youtube.com/embed/ID` and `youtube-nocookie.com/embed/ID` to `watch?v=ID`, `open.spotify.com/embed/…`, `w.soundcloud.com/player/?url=…`, `player.vimeo.com/video/ID`, `embed.music.apple.com/…`, `loom.com/embed/…`, CodePen's `embed/`, Figma's `figma.com/embed?url=…` to the file's URL, Bandcamp's `bandcamp.com/EmbeddedPlayer/…`, which is its own URL), a snippet whose host no provider knows is refused with a line saying so, and any other URL goes on its own line as a link (a preview card's place). A snippet pasted into the note is mapped the same way. `embeds.players` off shows none. A host adds its own case for such a URL (a link preview's card) after the players' with `addOwnLineCase(editor, (editor, href, paragraph) => card | null)` and `redrawOwnLines(view)` once its data is in |
 | Front matter | the note's properties as the YAML itself, a plain text block of the note, kept byte for byte. At rest (the caret elsewhere) one muted line above the title shows their values in the chrome's face, links first (`related Other note · tags design, editor · date 2026-10-26`), cut to one line with the whole on hover: `id` left out (`frontMatter.quiet`), `title` too when the first heading says the same, a link as its name (a press follows it), nothing at all when nothing is left, or a count (`frontMatter.summary`). ↑ from the note's first line, a press on the line, Tab to it and Enter, or "Edit properties" in the gutter menu puts the caret in the YAML, drawn in the code face with no surface: keys, dashes, quotes and comments muted, `id` fainter, links in the link colour and drawn as their names off the caret's line (⌘/Ctrl-Enter or ⌘-click follows one), a line the YAML parser rejects underlined and kept as written. Enter keeps the indent and a list's `- ` (after a bare `key:` it indents, for a map or, with `- ` typed, a list; on an empty entry it ends the list); `[[` offers the vault's notes and writes the quotes YAML needs (`related: "[[Other note]]"`); Backspace in an empty block removes it; Escape or ↓ past the last line leaves, and the YAML closes again unless `frontMatter.collapsed` is off. A note gets front matter by `---` typed on its first line (which asks: front matter, or a divider?), by pasting a `---` block at its top, or by the "Front matter" slash command. `id:` assigned on first open when the host asks (`assignId`); an empty block given to every note opened without one when it asks (`ensure`) |
 | Line breaks | every newline inside a paragraph is a line break, written back as it was typed (a plain newline, trailing spaces, or `\`); one made with Shift-Enter is written `\` |
 | Blank lines | blocks are spaced by the editor; a run of blank lines between two paragraphs, typed or pasted, is kept all the same, each past the first an empty paragraph (written as a non-breaking space, U+00A0; one read as `&nbsp;` or `&#160;` is written back so) |
@@ -285,7 +285,10 @@ glyph opens the block's menu (⌘/ from the keyboard), in sections with a
 line between, by what an action is for: what the block can become, then
 what its own kind can do (a list's marker and lifting it to paragraphs;
 a task list's marking; a table's rows, columns and header; a code block's
-copy; the front matter's properties), then what any block can: Comment
+copy; the front matter's properties; with the caret in a nested list,
+or in a list inside a quote or a callout, "Nested list to bullets /
+dashes / numbers / letters / tasks", which retypes that list alone, its
+parent and its own sub-lists kept), then what any block can: Comment
 (the block quoted, the composer by it), Fold, and Delete. Fold folds as a
 code editor does: the block stays, cut to its first line, an ellipsis at
 the line's end, a chevron in the gutter; a heading folds its section (to
@@ -415,7 +418,8 @@ in memory otherwise (`linkPreview.cacheFile` names another file, or
   it stops a player too). The link popover then fetches nothing on a
   click into the link: it shows the card only if the cache has it, else
   a "Preview" button that fetches on its press; for a URL on its own line
-  the pin on that card, "Show in note", takes the marker away (it stays
+  the pin, "Show in note" (an icon on the input's line, before Apply, as
+  a removed player's "Show player" is), takes the marker away (it stays
   while the target is edited, and applies the edited target too);
 - one note: `previews: false` in its front matter: no card, no hover, and
   nothing in or fetched by the link popover (`true` turns cards and hover
@@ -641,11 +645,21 @@ the focused pane, the splits' directions and fractions, a handle held, tab
 switches under way: busy as `workspace`; null for an editor alone),
 `comments` (threads, the note they were read for, those open and the one
 looked at, a posted one about to open (`revealing`), tags drawn and
-unread) and `busy`: the reasons it is not
+unread), `userCss` (the style sheet named by `editor.css`: its path,
+applied, the problems said, how many times its text was put in; a read is
+busy as `user-css`) and `busy`: the reasons it is not
 idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
-`live-work`, `presence`, `joining`, `preview`, `fence-files`, and
+`live-work`, `presence`, `joining`, `preview`, `fence-files`, `user-css`, and
 `host:<name>` for a host's work). Two pages are in step when both are
 idle and their `live.changes` agree.
+
+`watchChrome()` starts counting what the page's chrome panels do to their
+DOM (the outline, the file tree, the comments panel, the links panel, the
+title bar's toolbar, the indicators' slot; `CHROME_PANELS`), and
+`chromeMutations(reset)` reads it per panel: elements added and removed,
+text changed, whether a panel's root was taken out, and a few samples of
+what went. Watching only (a `MutationObserver` on the document): the way a
+scenario asserts that nothing flashes (typing redraws no panel's rows).
 
 A host's own work that moves what the editor shows (the demo's vault
 indexing, after which the comments panel lands) is counted as busy with
@@ -680,6 +694,12 @@ settings: nothing a reader would choose.
   file, a question such as "Delete …?") for the plain palette, as ⌘P
   opens it. Deeper in a folder Backspace goes up one; Delete on a file's
   row still asks to delete the file.
+  A question (delete a file, replace one on save-as, create or rename,
+  clear the vault) is asked in the list: the field says one word
+  ("Delete?"), the act and its "no" are rows ("Delete \"a.md\"", "Cancel"),
+  the act selected; Enter takes the selected row, the arrows move, Escape
+  or a click elsewhere is the "no" (codeblock's `ToolbarCore.askInList`,
+  so a code window's toolbar asks the same way).
 - A share link typed or pasted into the field (where the host gives
   `share`): "Open share link" first and selected, with what it grants and
   the note it opens; Enter joins it. Escape, an arrow or typing on
@@ -812,6 +832,25 @@ does never downloads ours. The chrome around the note (menus, panels,
 cards) is set in `--ezco-mde-chrome-font`. Colours follow `data-theme`
 (`light`, `dark`) on the root or the editor, or the system when there is
 none; every colour is a `--ezco-mde-*` custom property.
+
+**A style sheet of your own** (`editor.css`, a vault path: `theme.css`):
+its rules are laid over the editor's, inside the editor (nested under its
+root, so another editor on the page keeps its own; `:root`, `html` and
+`body` mean that root, so `:root { --ezco-mde-accent: teal }` works), in a
+`<style>` after the library's, read again when the file or the setting
+changes and gone with the editor. It fetches nothing from elsewhere:
+`@import` is not followed, a `url()` naming a file of the vault is read
+from the vault (an object URL, as images are), any other `url()` (and
+`image-set()`, `src()`) takes its declaration out; what was refused, or a
+file not there, turns the save dot red with the words in its title and
+menu. The menus, which float on the page, are outside its reach (TODO).
+The settings file is a hidden path, never shared: a peer's sheet never
+reaches you. [docs/settings.md](docs/settings.md) has the rule.
+
+*Typing*: `--` between words becomes an em dash on the key after, `...`
+an ellipsis (`typography.emDash`, `typography.ellipsis`, off by default;
+the platform's own substitution is refused either way); ⌘Z or Backspace
+right after gives the characters back for good; never in code.
 
 ## Develop
 

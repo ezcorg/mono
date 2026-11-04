@@ -30,8 +30,16 @@ export const EditorSettingsSchema = z.object({
         .object({
             font: z.string().default('').describe('The face the note is set in (a CSS font-family); empty for the editor’s own, Source Serif 4.'),
             measure: z.number().min(20).max(120).default(38).describe('How wide the note’s text column is, in ems of its text size.'),
+            css: z.string().default('').describe('A CSS file of the vault (a path such as `theme.css`) laid over the editor’s own styles, read again as it changes. Its rules apply inside the editor; `@import` and any `url()` that is not a file of the vault are not followed.'),
         })
         .meta({ title: 'The note' }),
+    // Read at each key by the input rules (extensions/typography.ts).
+    typography: z
+        .object({
+            emDash: z.boolean().default(false).describe('Turn two hyphens typed between words (`--`) into an em dash (—) as you type on; ⌘Z or Backspace right after gives the hyphens back, and they stay. Never in code.'),
+            ellipsis: z.boolean().default(false).describe('Turn three dots typed (`...`) into an ellipsis (…); ⌘Z or Backspace right after gives the dots back, and they stay. Never in code.'),
+        })
+        .meta({ title: 'Typing' }),
     // Offered only while the comments work is on (extensions/comments-feature.ts).
     comments: z
         .object({
@@ -161,6 +169,9 @@ export interface SettingsOptions {
 export type SettingPath =
     | 'editor.font'
     | 'editor.measure'
+    | 'editor.css'
+    | 'typography.emDash'
+    | 'typography.ellipsis'
     | 'comments.panel'
     | 'comments.anchored'
     | 'comments.showResolved'

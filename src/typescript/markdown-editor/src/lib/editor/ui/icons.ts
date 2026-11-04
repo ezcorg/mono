@@ -21,3 +21,11 @@ export const FACE_ICON = svg(
 export const CHECK_ICON = svg(`<path ${stroke} stroke-width="1.7" d="M3.5 8.5 6.5 11.5 12.5 4.5"/>`)
 /** A pushpin: put something back where it stood (a link's card into the note). */
 export const PIN_ICON = svg(`<path ${stroke} d="M6 2.5h4M7 2.5v4l-2.5 2.5h7L9 6.5v-4M8 9v4.5"/>`)
+/** Two links of a chain: a link (the selection menu's Link). */
+export const LINK_ICON = svg(`<path ${stroke} d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9"/>`)
+/** A speech bubble: a comment (the comment mark's shape, outlined). */
+export const COMMENT_ICON = svg(`<path ${stroke} d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H8l-3.5 2.75V11.5h-2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>`)
+/** A framed picture: an image. */
+export const IMAGE_ICON = svg(`<rect x="2" y="3" width="12" height="10" rx="1.5" ${stroke}/><circle cx="6" cy="6.5" r="1.2" fill="currentColor"/><path ${stroke} d="m2.5 11.5 3.5-3 2.5 2 2-1.5 3 2.5"/>`)
+/** A screen with a play mark: a player (put back into the note). */
+export const PLAYER_ICON = svg(`<rect x="1.5" y="3" width="13" height="10" rx="2" ${stroke}/><path fill="currentColor" d="M6.5 5.8v4.4L10.3 8z"/>`)

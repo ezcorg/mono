@@ -1082,3 +1082,38 @@ Incidental findings, deferred (see AGENTS.md).
   exited 1 and every other scenario was "not run". A rejection escaping
   `runOne` should fail that scenario only; the runner needs an
   `unhandledRejection` handler that charges the scenario of the moment.
+
+## Text and chrome (m4, found on the way)
+
+- macOS's own smart dashes in a WebKit view (eznote, Safari) are not
+  verifiable on this Linux VM: with `typography.emDash` off the editor
+  refuses a `beforeinput` substitution of `--` by `—` and marks inline code
+  `autocorrect="off"`, but whether WKWebView sends that substitution as
+  `insertReplacementText` (and honours `autocorrect` for smart dashes) is
+  unchecked. Check on a Mac.
+- A player held as an image (`![](url)`) has no pointer way back to its
+  card now the bar is gone (no × on it: the × is an own-line URL's);
+  Escape on the focused player, or Backspace on the selected block, are
+  the ways. A × there would need a "marked plain" form for `![](url)`.
+- The reader's style sheet cannot reach the menus and popovers (tippy
+  roots on `document.body`, outside the editor's root): a scope for them
+  (their roots carry no editor mark) is open.
+- The file tree's own Delete asks in its row ("Delete x? Enter / Esc"),
+  not in the toolbar's list: the toolbar's questions moved to rows
+  (mission 4), the tree's did not (not a toolbar; its row is wide enough).
+- `file-tree.test.ts` "shows nothing of itself until asked for, and goes
+  away on Escape" fails in Firefox on the base too (`editor.isFocused`
+  read at once after Escape; Tiptap's focus lands a frame later).
+- The link popover flips above a link whose own-line card is under it
+  and stands over the card above (embeds.md's CodePen line): it covers
+  the Bandcamp card's text. Not this stream's; placement as before.
+- `selection-menu.test.ts` in Firefox fails one or two focus cases a run
+  (lines 117, 162, 276: `editor.isFocused`), a different one each run,
+  the same on the base 4838f29a.
+- (acceptance pass, text-and-chrome) The title bar's results list a
+  `.crswap` file (Chromium's temporary file of a write to the OPFS, seen
+  between a save's start and end): the search should leave such files
+  out.
+- (acceptance pass, text-and-chrome) Enter at the end of a heading whose
+  title ends in inline code carries the `code` mark into the new
+  paragraph (the mark is inclusive): the new line types code.

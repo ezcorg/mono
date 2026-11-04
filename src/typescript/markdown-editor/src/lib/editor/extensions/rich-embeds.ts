@@ -27,7 +27,7 @@ import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { settingsOf } from '../settings'
 import { DEFAULT_EMBED_PROVIDERS, DEFAULT_SANDBOX, aspectOf, matchProvider, opensInTab, type EmbedContext, type EmbedMatch, type EmbedProvider } from './embed-providers'
 import type { MediaKind } from './assets'
-import { button, glyph, labelled, pressable } from '../ui/dom'
+import { glyph } from '../ui/dom'
 import { CLOSE_ICON } from '../ui/icons'
 import { samePage } from '../link-preview/key'
 
@@ -448,7 +448,6 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
     }
 
     let frame: HTMLIFrameElement | null = null
-    let bar: HTMLElement | null = null
     const press = () => {
         if (frame) return
         if (tab) {
@@ -492,31 +491,34 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
         // A tall player (a short) is not wider than its height allows.
         if (typeof aspect === 'number' && aspect < 1) dom.style.maxWidth = `${Math.round(480 * aspect)}px`
 
-        bar = span('ezco-mde-player-bar')
-        const title = span('ezco-mde-player-bar-title')
-        title.append(span('ezco-mde-player-name', provider.name), span('ezco-mde-player-label', label))
-        const stop = pressable(labelled(button('ezco-mde-player-close', 'Stop'), 'Close the player (Esc)'), () => unload())
-        bar.append(title, stop)
-        if (remove) bar.append(pressable(labelled(button('ezco-mde-player-remove-text', 'Remove'), 'Remove the player (the link stays)'), () => remove()))
+        // No bar over the frame (the maintainer: Stop and Remove are
+        // already Escape, Backspace on the selected block, and the ×): the
+        // × stays, at the frame's corner (styles.ts), the way to remove a
+        // player and keep its link; Tab from the player reaches it.
         dom.classList.add('is-loaded')
         dom.tabIndex = -1
         card.remove()
-        removeGlyph?.remove()
-        dom.append(bar, frame)
+        dom.append(frame)
         dom.focus({ preventScroll: true })
+        // Pressed by Enter on a selected `![](url)`, the note can take the
+        // focus back as the key's selection is drawn (Chromium, now and
+        // then): taken again a frame later, so Escape reaches the player
+        // (with no bar, the keyboard's way back to the card).
+        requestAnimationFrame(() => {
+            const active = document.activeElement as HTMLElement | null
+            if (frame && active && active !== dom && active.classList.contains('ProseMirror') && active.contains(dom)) dom.focus({ preventScroll: true })
+        })
     }
     const unload = () => {
         if (!frame) return
         const hadFocus = dom.contains(document.activeElement) || document.activeElement === frame
         frame.remove()
         frame = null
-        bar?.remove()
-        bar = null
         dom.classList.remove('is-loaded')
         dom.style.maxWidth = ''
         dom.removeAttribute('tabindex')
-        dom.append(card)
-        if (removeGlyph) dom.append(removeGlyph)
+        // The card back before the ×, as it was drawn.
+        dom.insertBefore(card, dom.firstChild)
         if (hadFocus) card.focus({ preventScroll: true })
     }
 
@@ -528,7 +530,10 @@ export function playerCard(provider: EmbedProvider, match: EmbedMatch, leave: Le
     // the caret there.
     card.addEventListener('mousedown', (e) => e.stopPropagation())
     dom.addEventListener('keydown', (e) => {
-        if (e.target !== card && e.target !== dom && !(e.target as HTMLElement).closest?.('.ezco-mde-player-bar')) return
+        // The card's keys, the loaded player's (Escape puts the card back),
+        // and Escape on the × too (it stands for the player).
+        const onX = e.target === removeGlyph
+        if (e.target !== card && e.target !== dom && !(onX && e.key === 'Escape')) return
         if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault()
             press()

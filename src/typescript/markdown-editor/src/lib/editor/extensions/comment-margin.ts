@@ -2035,11 +2035,17 @@ class Margin {
             this.dom.style.setProperty('--ezco-mde-comment-frame', `${Math.round(frameHeight)}px`)
             const at = (p: Placed) => (p.range ? this.coords(p.range.from, 1)?.top ?? 0 : 0)
             placed.sort((a, b) => at(a) - at(b))
+            // Moved only when the order changed: an append of a card already
+            // in its place takes it out and puts it back (every key typed,
+            // every pass: "nothing flashes").
+            const doms = new Set(placed.map((p) => p.dom))
+            const order = [...this.list.children].filter((child) => doms.has(child as HTMLElement))
+            const inOrder = order.length === placed.length && placed.every((p, i) => order[i] === p.dom)
             for (const p of placed) {
                 p.dom.style.top = ''
                 p.dom.style.left = ''
                 p.dom.style.right = ''
-                this.list.append(p.dom)
+                if (!inOrder) this.list.append(p.dom)
             }
             if (state.active && state.active !== this.scrolledTo) {
                 this.scrolledTo = state.active

@@ -94,7 +94,7 @@ describe('Callout view', () => {
         await userEvent.keyboard('{ArrowDown}{Enter}')
         await waitFor(() => !kindMenu(), 2000)
         expect(getMarkdownContent(editor)).toBe('> [!danger] x\n> y')
-        expect(icon.textContent).toBe('⚡')
+        expect(icon.textContent).toBe('\u26A1\uFE0E')
         // A second press closes it; Escape too; Backspace on no filter too.
         icon.click()
         await waitFor(() => !!kindMenu(), 2000)

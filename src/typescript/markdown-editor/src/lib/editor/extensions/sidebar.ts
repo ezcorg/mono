@@ -51,6 +51,10 @@ interface OutlineEntry {
      *  without rebuilding the list. */
     pos: number
     row: HTMLElement
+    /** What the row says (`outlineSignature` of its heading alone). */
+    key: string
+    /** The heading's runs the row was last drawn from. */
+    segments?: InlineSegment[]
 }
 
 /** A run of heading text sharing the same set of (rendered) inline marks. */
@@ -100,6 +104,14 @@ function segmentsToFragment(segments: InlineSegment[]): DocumentFragment {
         frag.appendChild(node)
     }
     return frag
+}
+
+/** The text nodes under `el`, in order: one per segment as drawn. */
+function textNodesOf(el: HTMLElement): Text[] {
+    const out: Text[] = []
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n as Text)
+    return out
 }
 
 /** Stable key for a heading list, EXCLUDING positions — so editing body text
@@ -190,13 +202,16 @@ class SidebarView {
     }
 
     /**
-     * Reconcile the outline with the document. The DOM is rebuilt only when the
-     * heading STRUCTURE changes (a heading added / removed / retitled / re-level
-     * / re-styled — `outlineSignature` deliberately ignores positions). Edits
-     * elsewhere merely shift heading positions, so we refresh the stored
-     * positions in place and re-evaluate the active row WITHOUT touching the
-     * DOM — which is what stops the selected row's highlight from flickering on
-     * every keystroke.
+     * Reconcile the outline with the document, patching it in place: nothing
+     * drawn is removed and drawn again ("nothing flashes"). Edits elsewhere
+     * only shift heading positions: the stored positions are refreshed and
+     * the active row re-evaluated, the DOM untouched. When the headings
+     * themselves change (one added, removed, retitled, re-levelled,
+     * re-styled), the rows that still say the same at the start and at the
+     * end are kept as they are (their positions, anchors and depth brought
+     * up to date), and only the run between is patched: row for row where
+     * the counts match (a heading being typed in: its text nodes take the
+     * new text), else the old rows of the run go and the new ones come.
      */
     private rebuild() {
         const headings = this.collectHeadings()
@@ -214,8 +229,6 @@ class SidebarView {
         }
         this.signature = signature
 
-        this.list.replaceChildren()
-        this.entries = []
         // Real header-anchor slugs (same dedup as the heading-id decorations),
         // so each outline entry links to its heading's actual `#id`. Walks
         // headings in the same order as `collectHeadings`, so indices align.
@@ -224,46 +237,94 @@ class SidebarView {
         // whose top level is H2 doesn't render with a wasted leading indent.
         const minLevel = headings.reduce((m, h) => Math.min(m, h.level), 6)
 
-        headings.forEach((h, i) => {
-            const li = document.createElement('li')
-            li.className = 'ezco-mde-sidebar-item'
-            li.style.setProperty('--depth', String(h.level - minLevel))
-
-            const a = document.createElement('a')
-            a.className = 'ezco-mde-sidebar-link'
-            a.setAttribute('data-level', String(h.level))
-            // Mirror the heading's own inline styling (code/bold/italic/strike);
-            // links render as plain text (the outline navigates by scroll).
-            if (h.segments.length) {
-                a.appendChild(segmentsToFragment(h.segments))
-            } else {
-                a.textContent = 'Untitled'
-            }
-            // A real anchor to the heading's generated id (deep-linkable); the
-            // click handler still drives the smooth in-editor scroll.
-            a.href = `#${slugs[i]?.slug ?? ''}`
-
-            // `entry.pos` is kept live by the fast path above, so a click always
-            // scrolls to the heading's CURRENT position even after later edits.
-            const entry: OutlineEntry = { level: h.level, pos: h.pos, row: a }
-            a.addEventListener('mousedown', (e) => e.preventDefault())
-            a.addEventListener('click', (e) => {
-                e.preventDefault()
-                this.pinned = this.entries.indexOf(entry)
-                this.pinUntil = Date.now() + 1200
-                this.scrolledSincePin = false
-                this.goTo(entry.pos)
-                this.updateActive()
+        // The run that changed: what is the same at either end is kept.
+        const keys = headings.map((h) => outlineSignature([h]))
+        const old = this.entries
+        let head = 0
+        while (head < old.length && head < keys.length && old[head].key === keys[head]) head++
+        let tail = 0
+        while (tail < old.length - head && tail < keys.length - head && old[old.length - 1 - tail].key === keys[keys.length - 1 - tail]) tail++
+        const oldRun = old.slice(head, old.length - tail)
+        const newRun = headings.slice(head, headings.length - tail)
+        let run: OutlineEntry[]
+        if (oldRun.length === newRun.length) {
+            // Row for row (a heading typed in): each row's own text patched.
+            oldRun.forEach((entry, i) => this.patchRow(entry, newRun[i]))
+            run = oldRun
+        } else {
+            const before = old[old.length - tail]?.row.parentElement ?? null
+            for (const entry of oldRun) entry.row.parentElement?.remove()
+            run = newRun.map((h) => {
+                const entry = this.makeRow(h)
+                this.list.insertBefore(entry.row.parentElement!, before)
+                return entry
             })
+        }
+        this.entries = [...old.slice(0, head), ...run, ...old.slice(old.length - tail)]
 
-            li.appendChild(a)
-            this.list.appendChild(li)
-            this.entries.push(entry)
+        // Every row's place, anchor and depth, set only where it differs.
+        this.entries.forEach((entry, i) => {
+            const h = headings[i]
+            entry.pos = h.pos
+            const href = `#${slugs[i]?.slug ?? ''}`
+            if (entry.row.getAttribute('href') !== href) entry.row.setAttribute('href', href)
+            const depth = String(h.level - minLevel)
+            const li = entry.row.parentElement as HTMLElement
+            if (li.style.getPropertyValue('--depth') !== depth) li.style.setProperty('--depth', depth)
         })
 
         // Hide the chrome entirely when there's nothing to outline.
         this.nav.classList.toggle('ezco-mde-sidebar--empty', this.entries.length === 0)
         this.updateActive()
+    }
+
+    /** A row for heading `h` (its `<li>` the row's parent), not yet placed. */
+    private makeRow(h: { level: number; segments: InlineSegment[]; pos: number }): OutlineEntry {
+        const li = document.createElement('li')
+        li.className = 'ezco-mde-sidebar-item'
+        const a = document.createElement('a')
+        a.className = 'ezco-mde-sidebar-link'
+        // `entry.pos` is kept live by `rebuild`, so a click always scrolls to
+        // the heading's CURRENT position even after later edits.
+        const entry: OutlineEntry = { level: h.level, pos: h.pos, row: a, key: '' }
+        this.patchRow(entry, h)
+        a.addEventListener('mousedown', (e) => e.preventDefault())
+        a.addEventListener('click', (e) => {
+            e.preventDefault()
+            this.pinned = this.entries.indexOf(entry)
+            this.pinUntil = Date.now() + 1200
+            this.scrolledSincePin = false
+            this.goTo(entry.pos)
+            this.updateActive()
+        })
+        li.appendChild(a)
+        return entry
+    }
+
+    /** Row `entry` made to say heading `h`: its level, and its text, the
+     *  text nodes' data changed where the marks are the same (so a heading
+     *  being typed in changes characters, not elements). */
+    private patchRow(entry: OutlineEntry, h: { level: number; segments: InlineSegment[] }) {
+        const key = outlineSignature([h])
+        if (entry.key === key) return
+        const a = entry.row
+        entry.level = h.level
+        if (a.getAttribute('data-level') !== String(h.level)) a.setAttribute('data-level', String(h.level))
+        const shape = (segments: InlineSegment[]) => segments.map((s) => s.marks.filter((m) => MARK_TAG[m]).join(',')).join('|')
+        const texts = [...a.childNodes].length ? textNodesOf(a) : []
+        if (entry.segments && h.segments.length && shape(entry.segments) === shape(h.segments) && texts.length === h.segments.length) {
+            // Mirror the heading's own inline styling (code/bold/italic/strike);
+            // links render as plain text (the outline navigates by scroll).
+            h.segments.forEach((seg, i) => {
+                if (texts[i].data !== seg.text) texts[i].data = seg.text
+            })
+        } else if (h.segments.length) {
+            a.replaceChildren(segmentsToFragment(h.segments))
+        } else {
+            a.textContent = 'Untitled'
+        }
+        entry.segments = h.segments
+        entry.key = key
     }
 
     /** Smoothly scroll the heading at `pos` into view. */

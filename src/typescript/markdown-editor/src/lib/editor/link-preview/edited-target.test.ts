@@ -3,6 +3,9 @@ import { userEvent } from '@vitest/browser/context'
 import { frames, tick, trackEditors, waitFor } from '../../../test/utils'
 import type { LinkPreviewHost } from './extension'
 
+/** The popover's pin: on its input's line (mission 4), shown. */
+const pinOf = () => [...document.querySelectorAll<HTMLButtonElement>('.ezco-mde-link-popover-restore[data-kind="pin"]')].find((b) => !b.hidden) ?? null
+
 /**
  * A link whose target is edited in the link popover (m3-links, item 3),
  * with real clicks and keys, in Chromium and Firefox. The maintainer's
@@ -117,10 +120,10 @@ describe('A link’s preview when its target is edited', () => {
         expect(cards(container)).toEqual([])
 
         await editTarget(container, OGP)
-        await waitFor(() => !!popoverCard()?.querySelector('.ezco-mde-link-card-pin'), 3000)
+        await waitFor(() => !!popoverCard() && !!pinOf(), 3000)
         await userEvent.keyboard('{Backspace}')
         await tick(700)
-        const pin = popoverCard()?.querySelector<HTMLButtonElement>('.ezco-mde-link-card-pin')
+        const pin = pinOf()
         expect(pin?.getAttribute('aria-label')).toBe('Show in note')
         await userEvent.click(pin!)
         await waitFor(() => cards(container).length === 1, 3000)

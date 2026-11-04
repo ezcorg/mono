@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { userEvent } from '@vitest/browser/context'
 import { createEditor } from '../index'
-import { trackEditors, waitFor } from '../../../test/utils'
+import { frames, trackEditors, waitFor } from '../../../test/utils'
 
 /** The outline follows the reader, and a click on it is believed. */
 
@@ -60,5 +61,50 @@ describe('The outline', () => {
         expect(rail.scrollTop).toBeGreaterThan(0)
         // The note stayed where the reader put it.
         expect(container.scrollTop + container.clientHeight).toBeGreaterThanOrEqual(container.scrollHeight - 2)
+    })
+
+    it('is patched in place as headings are typed, added and taken out: no row drawn again but the one that changed', async () => {
+        const container = document.createElement('div')
+        container.style.cssText = 'width: 900px; height: 420px; overflow-y: auto;'
+        document.body.append(container)
+        const editor = createEditor({ element: container, content: '# Start\n\nText.\n\n## Middle\n\nMore.\n\n## End\n\nLast.', sidebar: {} })
+        created.push({ editor, container })
+        const items = () => [...container.querySelectorAll<HTMLElement>('.ezco-mde-sidebar-item')]
+        await waitFor(() => items().length === 3, 5000)
+        const before = items()
+        const texts = before.map((li) => li.querySelector('a')!.firstChild)
+        // Typing in "Middle": its text node takes the characters; every row
+        // and every text node is the one drawn before.
+        await frames()
+        editor.commands.focus()
+        let middleEnd = -1
+        editor.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'heading' && node.textContent === 'Middle') middleEnd = pos + node.nodeSize - 1
+        })
+        editor.commands.setTextSelection(middleEnd)
+        // Tiptap's focus lands a frame later.
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await frames()
+        await userEvent.keyboard(' part')
+        await waitFor(() => items()[1].textContent === 'Middle part', 2000)
+        expect(items()).toEqual(before)
+        expect(items().map((li) => li.querySelector('a')!.firstChild)).toEqual(texts)
+        // Backspace: the same.
+        await userEvent.keyboard('{Backspace}{Backspace}')
+        await waitFor(() => items()[1].textContent === 'Middle pa', 2000)
+        expect(items()).toEqual(before)
+        // A heading added after it: one row more, the three kept.
+        await userEvent.keyboard('{End}{Enter}### Added')
+        await waitFor(() => items().length === 4 && items()[2].textContent === 'Added', 2000)
+        expect([items()[0], items()[1], items()[3]]).toEqual(before)
+        // Its level shows as depth, set on its row.
+        expect(items()[2].style.getPropertyValue('--depth')).toBe('2')
+        // Taken out by undoing it: the row goes, the first and last stay.
+        for (let i = 0; i < 6 && items().length !== 3; i++) {
+            await userEvent.keyboard('{Control>}z{/Control}')
+            await frames()
+        }
+        expect(items().length).toBe(3)
+        expect([items()[0], items()[2]]).toEqual([before[0], before[2]])
     })
 })

@@ -46,7 +46,7 @@ import { toolbarFieldFor } from './extensions/toolbar'
 // method that changes anything.
 
 /** Why the editor is not idle: one word per thing under way. */
-export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace'
+export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css'
 /** A caret's box on screen. */
 export interface CaretRect {
     x: number
@@ -187,6 +187,10 @@ export interface TestState {
      *  were last read, the threads open and the one looked at, the tags
      *  drawn and those unread. */
     comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number } | null
+    /** The reader's style sheet (`editor.css`, user-css.ts): the path named,
+     *  whether it is applied, what was refused or missing, how many times
+     *  its text was put in. Null without the extension. */
+    userCss: { path: string | null; applied: boolean; problems: string[]; writes: number } | null
     busy: Busy[]
 }
 
@@ -232,6 +236,113 @@ export interface Testing {
     /** Resolves when the editor is idle; rejects after `timeout` ms (10 s)
      *  naming what was still busy. Checked every 16 ms (a condition polled, not a time waited out). */
     whenIdle(options?: { timeout?: number }): Promise<void>
+    /** Start (again) counting what the page's chrome panels change in their
+     *  DOM (`CHROME_PANELS`): elements added and removed, text changed, and
+     *  whether a panel's root itself was taken out. Watching only: a
+     *  `MutationObserver` on the document. */
+    watchChrome(): void
+    /** What `watchChrome` counted since it started, or since the last call
+     *  with `reset` (then counting starts afresh). */
+    chromeMutations(reset?: boolean): Record<ChromePanel, ChromeMutations>
+}
+
+/** The chrome panels `watchChrome` tells apart, by their root's selector. A
+ *  toolbar inside the note (a code window's) is not the title bar. */
+export const CHROME_PANELS = {
+    outline: '.ezco-mde-sidebar',
+    files: '.ezco-mde-files',
+    comments: '.ezco-mde-comment-margin',
+    links: '.ezco-mde-links-panel',
+    toolbar: '.cm-toolbar-panel',
+    status: '.ezco-mde-chrome-end',
+} as const
+export type ChromePanel = keyof typeof CHROME_PANELS
+
+export interface ChromeMutations {
+    /** Elements put in, and taken out, anywhere under the panel's root. */
+    added: number
+    removed: number
+    /** Text nodes whose characters changed (and text nodes put in or out). */
+    text: number
+    /** The panel's root (or an element holding it) was taken out. */
+    rootReplaced: boolean
+    /** The first few elements taken out, as `tag.class` (what to look at). */
+    samples: string[]
+}
+
+/** `tag.class` of an element, for `samples`. */
+const sampleOf = (el: Element) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/).join('.')}` : ''}`
+
+const noMutations = (): Record<ChromePanel, ChromeMutations> =>
+    Object.fromEntries(Object.keys(CHROME_PANELS).map((k) => [k, { added: 0, removed: 0, text: 0, rootReplaced: false, samples: [] as string[] } satisfies ChromeMutations])) as Record<ChromePanel, ChromeMutations>
+
+/** The panel `node` stands in, or null (a toolbar in the note is not one). */
+function panelOf(node: Node): ChromePanel | null {
+    const el = node.nodeType === 1 ? (node as Element) : node.parentElement
+    if (!el) return null
+    for (const [panel, selector] of Object.entries(CHROME_PANELS) as [ChromePanel, string][]) {
+        const root = el.closest(selector)
+        if (!root) continue
+        if (panel === 'toolbar' && root.closest('.ezco-mde-body')) continue
+        return panel
+    }
+    return null
+}
+
+/** One observer per page, shared by its editors' surfaces. */
+let chromeWatch: { observer: MutationObserver; counts: Record<ChromePanel, ChromeMutations> } | null = null
+
+/** `records` counted into `counts`, per panel. */
+function countMutations(records: MutationRecord[], counts: Record<ChromePanel, ChromeMutations>): void {
+    for (const record of records) {
+        const panel = panelOf(record.target)
+        if (record.type === 'characterData') {
+            if (panel) counts[panel].text++
+            continue
+        }
+        // A root taken out: the record's target is outside every panel (a
+        // card holding a bubble editor's corner, in the comments panel, is
+        // that panel's row, not the status's root).
+        if (!panel) for (const node of record.removedNodes) {
+            if (node.nodeType !== 1) continue
+            const el = node as Element
+            for (const [name, selector] of Object.entries(CHROME_PANELS) as [ChromePanel, string][]) {
+                if (name === 'toolbar' && (record.target as Element).closest?.('.ezco-mde-body')) continue
+                if (el.matches(selector) || el.querySelector(selector)) {
+                    counts[name].rootReplaced = true
+                    if (counts[name].samples.length < 5) counts[name].samples.push(`root: ${sampleOf(el)} from ${sampleOf(record.target as Element)}`)
+                }
+            }
+        }
+        if (!panel) continue
+        for (const node of record.addedNodes) {
+            if (node.nodeType === 1) counts[panel].added++
+            else if (node.nodeType === 3) counts[panel].text++
+        }
+        for (const node of record.removedNodes) {
+            if (node.nodeType === 1 && counts[panel].samples.length < 5) counts[panel].samples.push(sampleOf(node as Element))
+            if (node.nodeType === 1) counts[panel].removed++
+            else if (node.nodeType === 3) counts[panel].text++
+        }
+    }
+}
+
+function watchChrome(): void {
+    chromeWatch?.observer.disconnect()
+    const observer = new MutationObserver((records) => {
+        if (chromeWatch) countMutations(records, chromeWatch.counts)
+    })
+    chromeWatch = { observer, counts: noMutations() }
+    observer.observe(document, { subtree: true, childList: true, characterData: true })
+}
+
+function chromeMutations(reset = false): Record<ChromePanel, ChromeMutations> {
+    if (!chromeWatch) return noMutations()
+    // What is queued but not yet delivered counts too.
+    countMutations(chromeWatch.observer.takeRecords(), chromeWatch.counts)
+    const out = JSON.parse(JSON.stringify(chromeWatch.counts)) as Record<ChromePanel, ChromeMutations>
+    if (reset) chromeWatch.counts = noMutations()
+    return out
 }
 
 /** The editor's test surface (`editor.storage.testing`). */
@@ -531,6 +642,11 @@ function readState(editor: Editor): TestState {
         ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length }
         : null
 
+    // The reader's style sheet being read (a change of the setting or the
+    // vault).
+    const css = (editor.storage as unknown as { userCss?: { state?: () => { path: string | null; applied: boolean; problems: string[]; writes: number; busy: boolean } } }).userCss?.state?.() ?? null
+    if (css?.busy) busy.push('user-css')
+
     return {
         file: {
             path: persistence?.options.filepath ?? null,
@@ -552,6 +668,7 @@ function readState(editor: Editor): TestState {
         previews,
         workspace,
         comments,
+        userCss: css ? { path: css.path, applied: css.applied, problems: css.problems, writes: css.writes } : null,
         busy,
     }
 }
@@ -576,6 +693,8 @@ export const Testing = Extension.create({
                 work.then(done, done)
             },
             state: () => readState(editor()!),
+            watchChrome,
+            chromeMutations,
             idle: () => readState(editor()!).busy.length === 0,
             whenIdle: ({ timeout = 10_000 } = {}) =>
                 new Promise<void>((resolve, reject) => {

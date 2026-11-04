@@ -24,6 +24,7 @@ import { SlashCommands, SlashCommand } from './extensions/slash-commands';
 import { EmojiPicker } from './extensions/emoji-picker';
 import { Toolbar, ToolbarOptions } from './extensions/toolbar';
 import { InlineCodeExit } from './extensions/inline-code';
+import { Typography } from './extensions/typography';
 import { WrapSelection } from './extensions/wrap-selection';
 import { MarkdownBlockPaste } from './extensions/markdown-paste';
 import { BlockActions, BlockActionsOptions } from './extensions/block-actions';
@@ -57,6 +58,7 @@ import { ShareFeature, type ShareHostOptions } from './live/share';
 import { Live, shortKey, type LiveHostOptions } from './live/live';
 import { SyncStatus } from './live/status';
 import { SaveIndicator } from './extensions/save-indicator';
+import { UserCss } from './extensions/user-css';
 import { Testing } from './testing';
 import { AutomergeSchema } from './live/automerge-adapter';
 import { liveCommands } from './live/commands';
@@ -483,6 +485,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
         // Saved, unsaved, saving: a dot at the chrome's end, quiet until
         // there is something to say (extensions/save-indicator.ts).
         ...(services.fs ? [SaveIndicator] : []),
+        // A style sheet of the reader's from the vault (`editor.css`).
+        ...(services.fs ? [UserCss.configure({ subscribe: services.subscribe })] : []),
         // The test surface (`editor.storage.testing`, testing.ts): read-only.
         Testing,
         // The reader's settings, over the editor's own (read where each
@@ -517,6 +521,10 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             // The divider (extensions/horizontal-rule.ts) leaves `---` on a
             // note's first line to the front matter extension's question.
             horizontalRule: false,
+            // Code is never touched by typing replacements: ours skip the
+            // mark (extensions/typography.ts), and these ask the platform's
+            // (WebKit's smart dashes, autocorrect) and spellcheck to.
+            code: { HTMLAttributes: { spellcheck: 'false', autocorrect: 'off' } },
         }),
         Paragraph,
         ExtendedHorizontalRule,
@@ -529,6 +537,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
         // decorations — never serialized), so an outline can link to `#id`.
         HeadingAnchors,
         InlineCodeExit,
+        // `--` and `...` as typed (settings `typography.*`; never in code).
+        Typography,
         // A path typed after a backtick, or as a link's destination, is
         // completed from the vault's files.
         ...(options.pathComplete !== false ? [PathComplete] : []),
@@ -861,6 +871,7 @@ export { BulletList, OrderedList, OrderedListStart, DashListKeymap, retypeListIt
 export type { ListTarget } from './extensions/lists';
 export { HeadingAnchors } from './extensions/heading-anchors';
 export { InlineCodeExit } from './extensions/inline-code';
+export { Typography } from './extensions/typography';
 export { WrapSelection } from './extensions/wrap-selection';
 export { MarkdownBlockPaste } from './extensions/markdown-paste';
 export { SlashCommands } from './extensions/slash-commands';

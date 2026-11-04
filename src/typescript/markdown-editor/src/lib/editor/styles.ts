@@ -1216,6 +1216,15 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // A task list's box: the size of the list's checkboxes (an em of the
     // glyph's font, which is the list's).
+    // An image's glyph (ui/icons.ts' picture), the gutter's and the
+    // indicator's: drawn in the glyph's colour, 14px like the menus' icons.
+    '.ezco-mde-block-icon-image': {
+        display: 'inline-flex',
+        'align-items': 'center',
+    },
+    '.ezco-mde-block-icon-image > svg': {
+        display: 'block',
+    },
     '.ezco-mde-block-icon > .ezco-mde-block-icon-box': {
         display: 'block',
         width: 'var(--ezco-mde-block-icon-size, var(--ezco-mde-checkbox-size))',
@@ -1708,6 +1717,8 @@ export const styleModule: StyleModule = new StyleModule({
         // the menu's labels for a coherent typographic feel.
         'font-family': 'inherit',
         'font-size': '12px',
+        // `</>` broke over two lines in Firefox's 20px box.
+        'white-space': 'nowrap',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         flex: 'none',
     },
@@ -2152,9 +2163,9 @@ export const styleModule: StyleModule = new StyleModule({
         'max-width': 'none',
         'object-fit': 'cover',
     },
-    // The × that hides a card in the note, and the pin that puts one back
-    // from the link popover: one look, at the card's corner.
-    '.ezco-mde-link-card-hide, .ezco-mde-link-card-pin': {
+    // The × that hides a card in the note, at the card's corner. (The pin
+    // that puts one back is the link popover's, on its input's line.)
+    '.ezco-mde-link-card-hide': {
         position: 'absolute',
         top: '6px',
         right: '6px',
@@ -2174,17 +2185,12 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-link-card:hover .ezco-mde-link-card-hide, .ezco-mde-link-card:focus-within .ezco-mde-link-card-hide': {
         opacity: 1,
     },
-    // In the popover the pin is the one thing to do with the card: always
-    // shown.
-    '.ezco-mde-link-card-pin': {
-        opacity: 1,
-    },
-    '.ezco-mde-link-card-hide:hover, .ezco-mde-link-card-hide:focus-visible, .ezco-mde-link-card-pin:hover, .ezco-mde-link-card-pin:focus-visible': {
+    '.ezco-mde-link-card-hide:hover, .ezco-mde-link-card-hide:focus-visible': {
         color: 'var(--ezco-mde-context-menu-color)',
         background: 'var(--ezco-mde-context-menu-bg-hover)',
         outline: 'none',
     },
-    '.ezco-mde-link-card-hide svg, .ezco-mde-link-card-pin svg': {
+    '.ezco-mde-link-card-hide svg': {
         width: '12px',
         height: '12px',
     },
@@ -2271,6 +2277,32 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-link-popover-clear svg': {
         width: '11px',
         height: '11px',
+    },
+    // The put-back icon (ui/link-popover.ts: the player, the pin) on the
+    // input's line, before Apply: Apply's box, muted until pointed at.
+    '.ezco-mde-link-popover-restore': {
+        appearance: 'none',
+        '-webkit-appearance': 'none',
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        flex: 'none',
+        width: '28px',
+        height: '28px',
+        padding: 0,
+        border: 'none',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-link-popover-restore[hidden]': {
+        display: 'none',
+    },
+    '.ezco-mde-link-popover-restore:hover, .ezco-mde-link-popover-restore:focus-visible': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        outline: 'none',
     },
     '.ezco-mde-link-popover-apply': {
         flex: 'none',
@@ -2902,7 +2934,7 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '4px',
     },
     '.ezco-mde-image.is-missing::before': {
-        content: '"⚠ " attr(data-missing)',
+        content: '"\\26A0\\FE0E  " attr(data-missing)',
         display: 'inline-block',
         padding: '0.3em 0.6em',
         'border-radius': '4px',
@@ -3091,50 +3123,25 @@ export const styleModule: StyleModule = new StyleModule({
         width: '12px',
         height: '12px',
     },
-    // Pressed: a bar (the provider, Stop, Remove) over the player's frame,
-    // as a code block's window has one, so no control of ours covers the
-    // provider's own (they sit in the frame's corners).
+    // Pressed: the provider's frame in a hairline, no bar over it (Stop is
+    // Escape, Remove the ×, Backspace on the selected block). The × stands
+    // half out of the frame's top-right corner, a round chip, so it covers
+    // no more of the provider's own controls (in the frame's corners) than
+    // a quarter of itself; quiet until the player is pointed at or focused.
     '.ezco-mde-player.is-loaded': {
-        overflow: 'hidden',
         'border-radius': '8px',
         border: '1px solid var(--ezco-mde-divider)',
         background: 'var(--ezco-mde-code-bg)',
     },
-    '.ezco-mde-player-bar': {
-        display: 'flex',
-        'align-items': 'center',
-        gap: '8px',
-        padding: '3px 4px 3px 10px',
-        'border-bottom': '1px solid var(--ezco-mde-divider)',
-        background: 'var(--ezco-mde-bg)',
-        'font-size': '12px',
-        'line-height': '20px',
+    '.ezco-mde-player.is-loaded > .ezco-mde-player-frame': {
+        'border-radius': '7px',
     },
-    '.ezco-mde-player-bar-title': {
-        display: 'flex',
-        gap: '6px',
-        flex: '1 1 auto',
-        'min-width': 0,
-        overflow: 'hidden',
-        'white-space': 'nowrap',
-    },
-    '.ezco-mde-player-bar-title .ezco-mde-player-label': {
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
-    },
-    '.ezco-mde-player-close, .ezco-mde-player-remove-text': {
-        flex: 'none',
-        padding: '0 8px',
-        border: '1px solid transparent',
-        'border-radius': '6px',
-        background: 'transparent',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        font: '12px/20px var(--ezco-mde-chrome-font)',
-        cursor: 'pointer',
-    },
-    '.ezco-mde-player-close:hover, .ezco-mde-player-close:focus-visible, .ezco-mde-player-remove-text:hover, .ezco-mde-player-remove-text:focus-visible': {
-        color: 'var(--ezco-mde-context-menu-color)',
-        background: 'var(--ezco-mde-context-menu-bg-hover)',
-        outline: 'none',
+    '.ezco-mde-player.is-loaded > .ezco-mde-player-remove': {
+        top: '-11px',
+        right: '-11px',
+        'border-radius': '50%',
+        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'z-index': 1,
     },
     '.ezco-mde-player-frame': {
         display: 'block',

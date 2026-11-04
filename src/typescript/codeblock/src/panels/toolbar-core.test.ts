@@ -147,6 +147,41 @@ describe('Create new file, for a language', () => {
     });
 });
 
+describe('Replacing a file from the field', () => {
+    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
+    const press = (core: ToolbarCore, key: string) => core.input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+    it('asks in the list before a new file takes a name already there: Keep leaves it, Replace empties it', async () => {
+        const fs = memoryVfs({ 'notes/a.md': '# A', 'notes/b.md': '# B' });
+        const core = new ToolbarCore({
+            fs, filepath: 'notes/a.md', openFile() {}, getDocContent: () => '# A', focusEditor() {}, persist: async () => {}, closeFile() {},
+            getCurrentFilePath: () => 'notes/a.md',
+        });
+        document.body.append(core.dom);
+        const labels = () => [...core.dom.querySelectorAll('.cm-search-result-label')].map((l) => l.textContent);
+        const selected = () => core.dom.querySelector('.cm-search-result.selected .cm-search-result-label')?.textContent;
+        const ask = async () => {
+            (core as unknown as { checkOverwriteAndExecute(p: string, a: string, x: () => void): Promise<void> }).checkOverwriteAndExecute('notes/b.md', 'create-file', () => {});
+            await new Promise((r) => setTimeout(r, 20));
+        };
+        await ask();
+        expect(core.input.placeholder).toBe('Replace?');
+        expect(labels()).toEqual(['Replace "notes/b.md"', 'Cancel']);
+        expect(selected()).toBe('Replace "notes/b.md"');
+        press(core, 'ArrowDown');
+        press(core, 'Enter');
+        await new Promise((r) => setTimeout(r, 20));
+        expect(await fs.readFile('notes/b.md')).toBe('# B');
+        expect(labels()).toEqual([]);
+        await ask();
+        press(core, 'Enter');
+        await new Promise((r) => setTimeout(r, 50));
+        expect(await fs.readFile('notes/b.md')).toBe('');
+        core.destroy();
+        core.dom.remove();
+    });
+});
+
 describe('Deleting a file from the field', () => {
     if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
     const press = (core: ToolbarCore, key: string) => core.input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
@@ -175,7 +210,32 @@ describe('Deleting a file from the field', () => {
         expect(labels).toContain('Delete "notes/a.md"');
         const row = [...core.dom.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.includes('Delete "notes/a.md"'))!;
         row.click();
-        expect(core.input.placeholder).toBe('Delete "notes/a.md"? (Enter to confirm, Esc to cancel)');
+        // The question in the list, the field one word: the act selected
+        // first, "Cancel" after it.
+        expect(core.input.placeholder).toBe('Delete?');
+        const asked = () => [...core.dom.querySelectorAll('.cm-search-result-label')].map((l) => l.textContent);
+        const selected = () => core.dom.querySelector('.cm-search-result.selected .cm-search-result-label')?.textContent;
+        expect(asked()).toEqual(['Delete "notes/a.md"', 'Cancel']);
+        expect(selected()).toBe('Delete "notes/a.md"');
+        // ↓ and Enter on "Cancel": nothing deleted, the field as it was.
+        press(core, 'ArrowDown');
+        expect(selected()).toBe('Cancel');
+        press(core, 'Enter');
+        await new Promise((r) => setTimeout(r, 20));
+        expect(await fs.exists('notes/a.md')).toBe(true);
+        expect(core.input.placeholder).not.toBe('Delete?');
+        // Asked again; Escape is a "no" too.
+        core.input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+        [...core.dom.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.includes('Delete "notes/a.md"'))!.click();
+        press(core, 'Escape');
+        expect(await fs.exists('notes/a.md')).toBe(true);
+        expect(asked()).toEqual([]);
+        // Asked a third time: Enter on the act selected first.
+        core.input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+        [...core.dom.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.includes('Delete "notes/a.md"'))!.click();
+        expect(selected()).toBe('Delete "notes/a.md"');
         press(core, 'Enter');
         await new Promise((r) => setTimeout(r, 20));
         expect(await fs.exists('notes/a.md')).toBe(false);

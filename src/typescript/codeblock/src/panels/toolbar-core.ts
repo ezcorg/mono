@@ -357,6 +357,9 @@ function languageToFileExtension(langOrExt: string): string {
 // Constants
 // ---------------------------------------------------------------------------
 export const SEARCH_ICON = '\uf002';
+/** A question's glyphs (the field's and its rows'; the trash is TRASH_ICON): nf-fa-warning, nf-fa-times. */
+const WARNING_ICON = '\uf071';
+const CANCEL_ICON = '\uf00d';
 const ELLIPSIS_ICON = '\uf141';
 export const DEFAULT_FILE_ICON = '\ue64e';
 export const COG_ICON = '\uf013';
@@ -2004,15 +2007,15 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     private enterDeleteMode(filePath: string) {
         this.deleteMode = { active: true, filePath };
-        this.setGlyph('\u2717');
-        this.input.value = '';
-        this.input.placeholder = `Delete "${filePath}"? (Enter to confirm, Esc to cancel)`;
-        this.input.focus();
-        this.setResults([]);
+        this.askInList('Delete?', TRASH_ICON, [
+            { label: `Delete "${filePath}"`, icon: TRASH_ICON, run: () => this.confirmDelete() },
+            { label: 'Cancel', icon: CANCEL_ICON, run: () => this.cancelConfirmation() },
+        ]);
     }
 
     private exitDeleteMode() {
         this.deleteMode = { active: false, filePath: '' };
+        delete this.dom.dataset.asking;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
     }
@@ -2051,22 +2054,65 @@ export class ToolbarCore {
      *  default; a vault command's own). */
     private pendingConfirm: (() => Promise<void>) | null = null;
 
-    /** Ask before acting: the field says `question` (Enter to confirm, Esc
-     *  to cancel), and `detail`, when given, stands in the list under it
-     *  (what is about to be lost, at a length a placeholder would cut). */
-    private enterClearFilesystemConfirm(question = 'Delete every file here? (Enter to confirm, Esc to cancel)', detail?: string, action?: () => Promise<void>) {
+    /** Ask before acting: the field says `word`, the list offers `yes`
+     *  (selected) and Cancel, and `detail`, when given, stands under them
+     *  (what is about to be lost, at a length a field would cut). */
+    private enterClearFilesystemConfirm(word = 'Delete all?', yes = 'Delete every file here', detail?: string, action?: () => Promise<void>) {
         this.clearFilesystemPending = true;
         this.pendingConfirm = action ?? null;
-        this.setGlyph('\u2717');
+        this.askInList(word, TRASH_ICON, [
+            { label: yes, icon: TRASH_ICON, run: () => this.confirmClearFilesystem() },
+            { label: 'Cancel', icon: CANCEL_ICON, run: () => this.cancelConfirmation() },
+        ], detail);
+    }
+
+    // -----------------------------------------------------------------------
+    // A question asked in the list
+    // -----------------------------------------------------------------------
+    //
+    // Deleting a file, replacing one, clearing the vault: the question and
+    // its answers are rows of the dropdown, the first (the act) selected,
+    // and the field says one short word ("Delete?"). The question once
+    // stood in the field's placeholder, whose width cut it off ("Delete
+    // "notes/a long na…"). Enter takes the selected row, the arrows move,
+    // a click takes any, Escape (or a click elsewhere) is the last, the "no".
+
+    /** The field says `word`; `answers` are the rows, the first selected. */
+    private askInList(word: string, glyph: string, answers: Array<{ label: string; icon: string; run: () => void | Promise<void> }>, detail?: string) {
+        this.setGlyph(glyph);
         this.input.value = '';
-        this.input.placeholder = question;
+        this.input.placeholder = word;
         this.input.focus();
+        this.selectedIndex = 0;
+        this.setResults(answers.map((answer) => ({
+            id: answer.label,
+            type: 'file-action' as const,
+            icon: answer.icon,
+            query: '',
+            action: () => void answer.run(),
+        })));
+        this.dom.dataset.asking = word;
+        if (detail) this.showStatus(detail, { below: true });
+        document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    /** Whether a question stands in the list. */
+    private isAsking(): boolean {
+        return this.deleteMode.active || this.overwriteMode.active || this.clearFilesystemPending;
+    }
+
+    /** The question put away unanswered: nothing done, the field as it was. */
+    private cancelConfirmation() {
+        if (this.deleteMode.active) this.exitDeleteMode();
+        if (this.overwriteMode.active) this.exitOverwriteMode();
+        if (this.clearFilesystemPending) this.exitClearFilesystemConfirm();
         this.setResults([]);
-        if (detail) this.showStatus(detail);
+        this.resetInputToCurrentFile();
     }
 
     private exitClearFilesystemConfirm() {
         this.clearFilesystemPending = false;
+        delete this.dom.dataset.asking;
         this.pendingConfirm = null;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
@@ -2101,8 +2147,8 @@ export class ToolbarCore {
         };
         const detail = await command.confirm?.();
         if (detail) {
-            // Short, as the field is narrow; the detail says the rest.
-            this.enterClearFilesystemConfirm(`${command.id}? (Enter/Esc)`, detail, run);
+            // The field a word; the question's rows and the detail in the list.
+            this.enterClearFilesystemConfirm(`${command.id}?`, command.id, detail, run);
             return;
         }
         this.resetInputToCurrentFile();
@@ -2114,15 +2160,15 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     private enterOverwriteMode(filePath: string, action: OverwriteMode['action'], oldPath?: string) {
         this.overwriteMode = { active: true, filePath, action, oldPath };
-        this.setGlyph('\u26A0');
-        this.input.value = '';
-        this.input.placeholder = `"${filePath}" exists. Overwrite? (Enter/Esc)`;
-        this.input.focus();
-        this.setResults([]);
+        this.askInList('Replace?', WARNING_ICON, [
+            { label: `Replace "${filePath}"`, icon: WARNING_ICON, run: () => this.confirmOverwrite() },
+            { label: 'Cancel', icon: CANCEL_ICON, run: () => this.cancelConfirmation() },
+        ]);
     }
 
     private exitOverwriteMode() {
         this.overwriteMode = { active: false, filePath: '', action: 'create-file' };
+        delete this.dom.dataset.asking;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
     }
@@ -2296,6 +2342,8 @@ export class ToolbarCore {
 
     private handleClickOutside(event: Event) {
         if (!this.dom.contains(event.target as Node)) {
+            // A question left unanswered is a "no".
+            if (this.isAsking()) return this.cancelConfirmation();
             if (this.settingsMode.active) this.exitSettingsMode();
             if (this.browseMode.active) this.exitBrowseMode();
             if (this.commandMode.active) this.exitCommandMode();
@@ -2547,24 +2595,14 @@ export class ToolbarCore {
             this.setResults(this.prioritizeResults(files, commands, intent, false));
             return;
         }
-        // Clear filesystem confirmation
-        if (this.clearFilesystemPending) {
-            if (event.key === "Enter") { event.preventDefault(); this.confirmClearFilesystem(); }
-            else if (event.key === "Escape") { event.preventDefault(); this.exitClearFilesystemConfirm(); this.resetInputToCurrentFile(); }
-            event.preventDefault();
-            return;
-        }
-        // Overwrite confirmation
-        if (this.overwriteMode.active) {
-            if (event.key === "Enter") { event.preventDefault(); this.confirmOverwrite(); }
-            else if (event.key === "Escape") { event.preventDefault(); this.exitOverwriteMode(); this.resetInputToCurrentFile(); }
-            event.preventDefault();
-            return;
-        }
-        // Delete confirmation
-        if (this.deleteMode.active) {
-            if (event.key === "Enter") { event.preventDefault(); this.confirmDelete(); }
-            else if (event.key === "Escape") { event.preventDefault(); this.exitDeleteMode(); this.resetInputToCurrentFile(); }
+        // A question in the list (delete, replace, clear): its rows by the
+        // arrows, Enter the selected, Escape the "no"; nothing is typed.
+        if (this.isAsking()) {
+            const results = this.results;
+            if (event.key === "ArrowDown" && results.length) { this.selectedIndex = mod(this.selectedIndex + 1, results.length); this.highlightSelection(true); }
+            else if (event.key === "ArrowUp" && results.length) { this.selectedIndex = mod(this.selectedIndex - 1, results.length); this.highlightSelection(true); }
+            else if (event.key === "Enter" && results[this.selectedIndex]) this.selectResult(results[this.selectedIndex]);
+            else if (event.key === "Escape") this.cancelConfirmation();
             event.preventDefault();
             return;
         }
