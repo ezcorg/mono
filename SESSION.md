@@ -986,3 +986,19 @@ Incidental findings, deferred (see AGENTS.md).
   `$DOCUMENT/eznote/**` and `terminal:default`: any script in the page's
   realm (an embed gone wrong, a future user mod) is a shell. Set a real
   CSP before user code of any kind runs there.
+
+## Licensing (m4, found on the way)
+
+- Root `tmp/` is not in `.gitignore`, though AGENTS.md says to put
+  intermediate files there: anything written there shows as untracked.
+- cargo-deny is not in the dev shell, so `just`'s `cargo deny check`
+  cannot run here.
+- Before m4, `cargo deny check` could not have passed: witmproxy was
+  AGPL-3.0-only and `AGPL-3.0-only` was not allowed for workspace crates.
+- The tauri crates (`eznote`, `ezfilter`) still have the template's
+  `authors = ["you"]`.
+- Typecheck outside the editor depends on build state: `icanhaz/web`
+  and `contact-form-worker` need `markdown-editor`'s / `shared`'s `dist`,
+  `iroh-web` needs `wasm-bindgen` 0.2.114 (not in the dev shell).
+- `ezfilter/public/fonts/Amanojaku.otf` (tkzgraphic, 2025) carries no
+  licence anywhere; see m4-licensing.md.

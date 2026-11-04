@@ -94,7 +94,11 @@ function parseArgs(argv) {
         else if (a === '--dark') args.dark = true
         else if (a === '--ff-disk') args.ffDisk = true
         else if (a === '--help' || a === '-h') {
-            console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(4, 8).join('\n').replace(/^\/\/ ?/gm, ''))
+            // The usage block in the header above: the four lines from "pnpm scenarios"
+            // (found by content, so a line added above it, such as the SPDX one, does not shift it).
+            const lines = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n')
+            const from = lines.findIndex((l) => l.startsWith('//   pnpm scenarios'))
+            console.log(lines.slice(from, from + 4).join('\n').replace(/^\/\/ ?/gm, ''))
             process.exit(0)
         } else throw new Error(`Unknown argument ${a}`)
     }

@@ -68,10 +68,19 @@ exceptions = [
 [licenses.private]
 ignore = true
 
+# ring 0.17.14 declares `Apache-2.0 AND ISC` itself (its LICENSE crc32 is
+# 0x96476bb3), so the clarify it once needed (`MIT AND ISC AND OpenSSL`, hash
+# 0xbd0eed23, for an older LICENSE) is gone.
+
+# dlopen2_derive (via tauri) has no `license` field; its LICENSE is the MIT
+# licence.
 [[licenses.clarify]]
-crate = "ring"
-expression = "MIT AND ISC AND OpenSSL"
-license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
+crate = "dlopen2_derive"
+expression = "MIT"
+license-files = [{ path = "LICENSE", hash = 0x1f99f2c9 }]
+
+# cargo-deny is not in the dev shell, so this file has not been run against
+# the tree since the licensing pass (2026-11-04).
 
 [bans]
 multiple-versions = "warn"

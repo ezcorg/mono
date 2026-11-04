@@ -22,7 +22,8 @@
 #    shebang), so a file copied out of the repository still says what it is.
 #    A file that already has an SPDX line keeps it: that is how a file with a
 #    different or compound licence (code copied from an upstream) says so.
-# 3. (--check only) The `license` field of every package.json and Cargo.toml.
+# 3. (--check only) The `license` field of every package.json and Cargo.toml
+#    ($SPDX_ID, or the package's entry in EXCEPTIONS below).
 #    The script does not edit manifests: rewriting JSON or TOML from bash
 #    would reformat them; they are set by hand and checked here.
 #
@@ -34,6 +35,42 @@
 set -euo pipefail
 
 SPDX_ID="AGPL-3.0-only"
+
+# Packages whose licence is not plain $SPDX_ID: manifest path -> SPDX
+# expression, which its `license` field must carry.
+#
+# - An expression that contains $SPDX_ID (ours, with code adapted from an
+#   upstream) still gets the root LICENSE copied beside it, and its files the
+#   plain header; the upstream's text sits beside it under another name and
+#   the adapted file carries the compound SPDX line by hand.
+# - Any other expression (a library moved to LGPL or MPL, say) means the
+#   package is not ours to license here: its LICENSE file is left alone, and
+#   its files get that expression as their header.
+declare -A EXCEPTIONS=(
+    # A port of wRPC's quinn transport (Apache-2.0 WITH LLVM-exception);
+    # the upstream text is LICENSE-APACHE beside it.
+    ["src/rust/wrpc-transport-iroh/Cargo.toml"]="AGPL-3.0-only AND Apache-2.0 WITH LLVM-exception"
+)
+
+# The SPDX id a manifest's `license` field must carry.
+manifest_id() {
+    echo "${EXCEPTIONS[$1]:-$SPDX_ID}"
+}
+
+# The header for a file: that of the nearest enclosing package that is wholly
+# under another licence, else ours.
+header_id() {
+    local manifest dir best="" id="$SPDX_ID"
+    for manifest in "${!EXCEPTIONS[@]}"; do
+        [[ "${EXCEPTIONS[$manifest]}" == *"$SPDX_ID"* ]] && continue
+        dir="$(dirname "$manifest")/"
+        if [[ "$1" == "$dir"* && ${#dir} -gt ${#best} ]]; then
+            best="$dir"
+            id="${EXCEPTIONS[$manifest]}"
+        fi
+    done
+    echo "$id"
+}
 
 cd "$(dirname "$0")/../.."
 
@@ -62,6 +99,8 @@ mapfile -t manifests < <(git ls-files | grep -E '(^|/)(package\.json|Cargo\.toml
 for manifest in "${manifests[@]}"; do
     dir="$(dirname "$manifest")"
     [[ "$dir" == "." ]] && continue
+    # A package wholly under another licence keeps its own LICENSE file.
+    [[ "$(manifest_id "$manifest")" == *"$SPDX_ID"* ]] || continue
     if ! cmp -s LICENSE "$dir/LICENSE"; then
         if $check; then
             report "LICENSE missing or different: $dir/LICENSE"
@@ -99,10 +138,11 @@ for file in "${sources[@]}"; do
     # An existing SPDX line (ours or an override) is left alone.
     head -n 5 "$file" | grep -q 'SPDX-License-Identifier:' && continue
 
+    id="$(header_id "$file")"
     case "$file" in
-        *.sh) line="# SPDX-License-Identifier: $SPDX_ID" ;;
-        *.css) line="/* SPDX-License-Identifier: $SPDX_ID */" ;;
-        *) line="// SPDX-License-Identifier: $SPDX_ID" ;;
+        *.sh) line="# SPDX-License-Identifier: $id" ;;
+        *.css) line="/* SPDX-License-Identifier: $id */" ;;
+        *) line="// SPDX-License-Identifier: $id" ;;
     esac
 
     if $check; then
@@ -139,7 +179,8 @@ if $check; then
                 id="${id:-none}"
                 ;;
         esac
-        [[ "$id" == "$SPDX_ID" ]] || report "license field is $id: $manifest"
+        want="$(manifest_id "$manifest")"
+        [[ "$id" == "$want" ]] || report "license field is $id, not $want: $manifest"
     done
 
     if [[ $problems -gt 0 ]]; then

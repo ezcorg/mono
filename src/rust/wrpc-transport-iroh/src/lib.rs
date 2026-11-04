@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0 WITH LLVM-exception
+// A port of wRPC's quinn transport (`src/rust/wrpc/crates/quic/src/lib.rs`,
+// https://github.com/bytecodealliance/wrpc, Copyright 2023 Romāns Volosatovs
+// and the wRPC authors, Apache-2.0 WITH LLVM-exception: see LICENSE-APACHE);
+// much of the framing glue is upstream's verbatim. The iroh adaptation is ours.
 //! wRPC transport adapter over [iroh] QUIC bi-streams.
 //!
 //! This is a port of wRPC's quinn-based QUIC transport (`wrpc-quic`) to

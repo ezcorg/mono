@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0 WITH LLVM-exception
+// `map_host_resources` (and `io_resources`, factored out of it) is adapted
+// from wrpc-wasmtime-cli's lib.rs (https://github.com/bytecodealliance/wrpc,
+// Copyright the wRPC authors, Apache-2.0 WITH LLVM-exception); the rest is ours.
 //! Serve a wasmtime **component's exports** over wRPC: resources, streams
 //! and async exports included. This is the daemon's one serving path: every
 //! shipped capability (`capabilities/`) and every novel component from the
