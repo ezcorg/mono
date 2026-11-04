@@ -1330,3 +1330,4 @@ failures are rerun alone.
 - (closed) The rebase onto `origin/main` would rewrite every hash the
   review document cites: asked as q2, answered: one merge commit
   (68307277), hashes kept.
+| text-and-chrome (a0a718aa; the run started on 1317b025 and finished after the finish and presence-selection landings; 21:20Z) | 762/792 passed, 11 of 14 open as recorded (three open cases passing now), 46 min wall | 30 failures (24 names) rerun alone on the tip after the run: the `final4-blind-keys-*`, `final4-title-bar-keys-before-first-frame` and `storage-switch-recipe` cases had been rewritten by the finish landing and the recipe fix while the run held the old files; the rest the known load intermittents (the next row) | the self-reference matrix after its landing: 36/36 |
