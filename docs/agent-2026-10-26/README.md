@@ -1260,6 +1260,7 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| ed706e45 | editor tabs and splits as injected interfaces (`tabs`, `splits`, `createWorkspace`; the pane's strip is codeblock's own tab code; keys as `keys.*` settings with web and native defaults; splits with a drag handle, RTL-mirrored; the demo under `?tabs`, eznote on the defaults) | B4 | demo `?tabs`, or the header link; `pnpm scenarios --grep accept-tabs-splits --browser both` | landed; gates: typecheck, the editor's, codeblock's and eznote's builds green on the branch; the whole fast suite run once after the landing (gate-suite, numbers below) |
 | b2397380..b76e6351 | the Rust dependency trees reduced for free: 15 unused dependencies dropped, icanhaz-host and ezfilter on the workspace's versions (notify 8, portable-pty 0.9, wit-parser 0.254, which 8), sqlx without a TLS stack, OTLP's gRPC exporter only, witmproxy and eznote on one crypto library (ring; AWS-LC and ittapi out of their per-package builds), wasmtime declared once without cache and profiling, `src/scripts/rust-dep-weight.py`, the note m4-deps.md with the plan for what is not free | C2 | `cargo tree --workspace --duplicates`; the lockfile 1235 to 1205 packages | landed; gates on the branch: check, clippy -D warnings, fmt, the tests of eznote, ezdb, wrpc-transport-iroh and iroh-web (gate-deps, 18:21Z; the three plugin crates need a placeholder `key.public`, gitignored, as SESSION.md records) |
 | aad0fb0d, f389a6db, 84ab5fa1 | AGPL-3.0-only as the licence of record on every package and crate of ours (LICENSE copies, `license` fields, `deny.toml`, `src/scripts/license.sh` with `--check` and per-manifest exceptions, attribution for the two adapted upstream files, font notices), the note m4-licensing.md (exceptions, dependency compatibility: `aws-lc-sys`'s OpenSSL part and an unlicensed font flagged; what the AGPL means for the published packages, as facts; the GPLv3 switch as a one-line decision) | C1; the operator's q1 answer kept AGPL | `src/scripts/license.sh --check` (715 headers reported missing until the header commit lands at the wrap-up) | landed |
 | 9afbb2e8 | m4-malleable.md: the design for molding the editor from within (declarative YAML mods first, scripts in a frame+worker sandbox behind consent, WASM through icanhaz; activation never syncs) | B9 asked for a design, no code | read the note | landed |
@@ -1272,7 +1273,7 @@ and screenshots are under `shots/m4-*`.
 | finish | A1-A4 (round 6, several shares, the commenter's blind keys, ogp) | 8 h | Opus | building |
 | files-collab | B1 | 10 h | Opus | building |
 | comments | B2 | 8 h | Opus | building |
-| tabs-splits | B4 | 10 h | Opus | building |
+| tabs-splits | B4 | 10 h | Opus | landed (ed706e45) after one critique (a blocker), the single acceptance pass (three item failures) and two bounded fix rounds; 4.3 h wall |
 | malleable | B9 (design only) | 3 h | Opus | landed (9afbb2e8) after one critique and one revision, 0.5 h wall |
 | licensing | C1 | 2 h | Opus | landed (aad0fb0d, f389a6db, 84ab5fa1) after one critique and one fix round; the SPDX header commit (`wip/licensing` bd72f92e, 715 files) lands at the wrap-up by re-running `src/scripts/license.sh`; 1.5 h + 0.5 h |
 | text-and-chrome | B5 | 8 h | | queued |
