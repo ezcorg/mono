@@ -41,11 +41,10 @@ ring = "0.17"
 time = { version = "0.3", features = ["macros"] }
 
 # WASM runtime (component-model + async)
-# Pinned exactly: wasmtime's wasip3 modules are explicitly outside semver
-# ("not compliant with semver ... bug and security fixes limited to wasip3
-# will not be given patch releases"), so upgrades are deliberate and gated
-# on the adversarial suite rather than picked up by a caret range.
-wasmtime = { features = ["component-model-async"], version = "=48.0.1" }
+# The version pin and the feature set are the workspace's (root Cargo.toml).
+# wasmtime-wasi{,-http} stay pinned here to the same exact version: wasip3 is
+# outside semver, so upgrades are deliberate and gated on the adversarial suite.
+wasmtime = { workspace = true }
 wasmtime-wasi = { features = ["p3"], version = "=48.0.1" }
 wasmtime-wasi-http = { features = ["p3"], version = "=48.0.1" }
 wit-bindgen = { version = "0.61.1", features = ["default"] }

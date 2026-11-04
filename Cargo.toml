@@ -38,6 +38,30 @@ exclude = [
     "src/rust/conf-rs",
 ]
 
+# ---------------------------------------------------------------------------
+# Shared dependency declarations
+#
+# wasmtime: witmproxy and icanhaz-host must resolve the same version anyway
+# (one lockfile, and icanhaz-host's wrpc-wasmtime types must unify with its
+# own), so the version and the feature set live here once. Pinned exactly:
+# wasmtime's wasip3 modules are outside semver ("bug and security fixes
+# limited to wasip3 will not be given patch releases"), so upgrades are
+# deliberate and gated on witmproxy's adversarial suite.
+#
+# Default features off, then named back minus two that nothing here calls:
+# `cache` (the on-disk compiled-module cache, `Config::cache`, never
+# configured) and `profiling` (perf/VTune/jitdump hooks, `Config::profiler`,
+# never set; it compiles `ittapi-sys`, a C library). Members add what they
+# need on top (`component-model-bytes` in icanhaz-host).
+# ---------------------------------------------------------------------------
+[workspace.dependencies]
+wasmtime = { version = "=48.0.1", default-features = false, features = [
+    "anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat",
+    "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line",
+    "coredump", "debug-builtins", "runtime", "component-model", "component-model-async",
+    "threads", "stack-switching", "std", "debug", "compile-time-builtins", "wit-parser",
+] }
+
 # Workspace-wide configuration
 [profile.release]
 opt-level = "s"
