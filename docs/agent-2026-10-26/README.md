@@ -1290,7 +1290,15 @@ and screenshots are under `shots/m4-*`.
 
 ## Gates on the branch
 
-(filled per landing)
+Each landing runs typecheck, the builds of what it touched and the
+stream's own matrix on the branch; the whole fast suite runs once per
+landing under a systemd unit on a gate server (port 5190), two workers
+per engine, while the other streams keep the machine loaded, and its
+failures are rerun alone.
+
+| After | Whole fast suite | Rerun alone | Notes |
+|---|---|---|---|
+| tabs-splits (ed706e45, run on 4838f29a, 18:52Z) | 631/638 passed, 6 open as recorded (the four `final-two-shares-*`, `open-ts-rtl-strip` twice), 38 min wall under four streams | 5 of the 7 pass alone first time (`accept-c-suggest-task-d1`, `accept-enter-in-suggestion-end`, `accept-replace-1400`, `acc3-away30-comment`, the live-edit link preview); `accept-c-suggest-link-preview-ogp` fails every run (the ogp.me fetch through this VM's proxy; the finish stream replaces the target); `acc3-caret-commenter-p2-item1` Firefox 5/6 alone (mission 3's known intermittent) | the comments matrix on the branch after its landing: 45/46 plus 8 open runs; the one, `accept-cm-2-reply-markdown-react-keys` Firefox, 5/6 alone ("0 assertions, error"): a new intermittent, recorded in SESSION.md |
 
 ## Critiques and what changed because of them
 

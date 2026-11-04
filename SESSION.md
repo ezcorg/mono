@@ -1059,3 +1059,8 @@ Incidental findings, deferred (see AGENTS.md).
   comment files included (share policy, predates m4).
 - An orphaned comment's card, opened while the deleted words' selection
   stands, floats over the paragraph's text.
+- (m4 lead, after the comments landing.) `accept-cm-2-reply-markdown-react-keys`
+  in Firefox fails about 1 run in 6 alone ("0 assertions, error": the
+  scenario throws, a wait running out) and passes the rest; 46/46 twice
+  on the stream's own server. An intermittent in the new comments
+  matrix, not traced.
