@@ -213,7 +213,11 @@ run**; the first `just` run with it installed is its test.
 
 ## Questions for the maintainer
 
-1. **GPLv3 instead of AGPL-3.0?** The one difference is the AGPL's section 13
+1. ~~GPLv3 instead of AGPL-3.0?~~ **Closed by the maintainer (operator message
+   m25, 2026-11-04 17:59Z): AGPL-3.0-only is the intended default; the
+   brief's "GPLv3" was a slip. No decision pending.** What follows is kept
+   as the reference for the mechanics, should the question ever return.
+   The one difference is the AGPL's section 13
    (network use): with the AGPL, anyone who modifies our code and runs it as a
    network service must offer its users the modified source; with the GPLv3
    they need not unless they distribute it. Everything else (copyleft on

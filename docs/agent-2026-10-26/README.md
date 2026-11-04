@@ -1305,9 +1305,10 @@ and screenshots are under `shots/m4-*`.
 
 ## Questions for the maintainer
 
-- The repository is AGPL-3.0-only (root LICENSE, root package.json);
-  the brief's C1 says GPLv3. Asked as q1; the licensing stream keeps
-  AGPL unless told otherwise, since relicensing is the maintainer's.
-- The rebase onto `origin/main` rewrites every hash the review
-  document's tables cite. Asked as q2 (rebase at the wrap-up, or one
-  merge commit).
+- (closed) The repository is AGPL-3.0-only while the brief's C1 said
+  GPLv3: asked as q1, answered by the operator (keep AGPL) and closed by
+  the maintainer (m25: AGPL-3.0-only is intended, the wording was a
+  slip). Nothing pending.
+- (closed) The rebase onto `origin/main` would rewrite every hash the
+  review document cites: asked as q2, answered: one merge commit
+  (68307277), hashes kept.

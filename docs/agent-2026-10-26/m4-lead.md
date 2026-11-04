@@ -47,3 +47,14 @@ The brief's streams, as written, with three changes:
 - m18, m19 (16:38Z): STATUS.md stale, no commit in two hours. STATUS.md
   rewritten with the burn-down at once; m20 (16:38Z) withdrew m18 (the
   watch had measured mission 3's last commit).
+- q1 and q2 answered 17:09Z: AGPL-3.0-only kept (the maintainer closed
+  it with m25 at 17:59Z: intended, no decision pending); origin/main
+  merged as one commit (68307277) rather than rebased.
+- m23 (17:09Z): the lead's turn had ended at 16:59Z and the harness cut
+  the five builders ten minutes later; all resumed from their worktrees
+  at 17:10Z (about ten minutes lost each). Rule kept since: the lead
+  stays in its turn on a Monitor while subagents run.
+- m24 (17:42Z): critique first, then the one acceptance pass on the
+  critiqued code. tabs-splits' early pass (run beside its critique) was
+  voided by the critique's blocker and the single pass ran after the fix
+  round; every later stream follows the order.
