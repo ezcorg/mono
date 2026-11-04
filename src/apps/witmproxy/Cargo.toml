@@ -26,19 +26,15 @@ tokio-util = { version = "0.7.16", features = ["codec", "compat"] }
 # HTTP/HTTPS
 hyper = { version = "1.7.0", features = ["http1", "http2", "server", "client"] }
 hyper-util = { version = "0.1.16", features = ["server", "client", "http1", "http2", "tokio"] }
-hyper-rustls = { version = "0.27.0", features = ["http1", "http2"] }
 http-body-util = "0.1"
 
 # TLS
 rustls = { version = "0.23.36", features = ["ring"] }
-rustls-pemfile = "2.0"
-rustls-native-certs = "0.8.0"
 tokio-rustls = "0.26"
 
 # Certificate generation
 rcgen = { version = "0.14.7", features = ["x509-parser"] }
 ring = "0.17"
-x509-parser = "0.18.1"
 time = { version = "0.3", features = ["macros"] }
 
 # WASM runtime (component-model + async)
@@ -52,10 +48,6 @@ wasmtime-wasi-http = { features = ["p3"], version = "=48.0.1" }
 wit-bindgen = { version = "0.61.1", features = ["default"] }
 # WASM signature verification
 wasmsign2 = "0.2.6"
-
-# Web server
-tower = "0.5.2"
-tower-http = { version = "0.6.6", features = ["fs", "cors"] }
 
 # HTTP client for plugins
 reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls", "stream", "http2", "multipart"] }
@@ -141,8 +133,6 @@ rpassword = "7"
 libc = "0.2"
 
 [dev-dependencies]
-# Test dependencies
-tokio-test = "0.4"
 tempfile = "3.8"
 
 [features]

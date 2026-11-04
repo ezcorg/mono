@@ -74,8 +74,6 @@ docker_credential = "1"
 
 [dev-dependencies]
 tempfile = "3"
-# For the WebTransport roundtrip test's insecure (self-signed) client verifier.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # This crate does not inherit [workspace.lints]: that set denies
 # unwrap/expect/panic, which the daemon uses throughout. These two are the
