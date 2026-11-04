@@ -31,6 +31,7 @@ export {
     importShare,
     verifyMetadata,
     shareCommentFolder,
+    inFolderEntry,
     shareChannel,
     type ShareMetadata,
     type ShareScope,

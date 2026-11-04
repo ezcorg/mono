@@ -55,6 +55,7 @@ import { parseTextFragment, type Reaction } from '@joinezco/vault'
 import { DELETED_BODY, RESOLVED, commentsKey, type CommentInfo, type CommentsStorage, clearNewDraft, keepDraftAnchor } from './comments'
 import { Composer } from './comment-composer'
 import { inlineKey } from './comment-inline'
+import { isUnread } from './comment-gutter'
 import { byline, clearDraft, draftKey, readDraft, renderReadOnly, when, writeDraft, type ReadOnlyView } from './comment-render'
 import { openReactionPicker, reactionGrid } from './emoji-picker'
 import { ContextMenu, isItem, type ContextMenuEntry, type ContextMenuItem } from '../ui/context-menu'
@@ -430,6 +431,7 @@ class Card {
         this.dom.classList.toggle('is-active', active)
         this.dom.classList.toggle('is-resolved', info.resolved)
         this.dom.classList.toggle('is-orphaned', info.target.orphaned)
+        this.dom.classList.toggle('is-unread', !active && isUnread(this.margin.editor, info))
         this.dom.setAttribute('aria-label', `Comment by ${byline(info)}`)
         if (!active) {
             this.stopEditing()
@@ -537,7 +539,7 @@ class Card {
         if (!depth) bubble.classList.add('is-anchor')
 
         const head = el('div', 'ezco-mde-comment-head')
-        head.append(el('span', 'ezco-mde-comment-author', byline(c)))
+        head.append(avatar(c.author), el('span', 'ezco-mde-comment-author', byline(c)))
         if (c.time) {
             const at = when(c.time)
             const time = el('time', 'ezco-mde-comment-time', at)
@@ -659,6 +661,23 @@ class Card {
                 if (!this.shown.has(c.id)) this.openings.push(foot)
             }
             bubble.append(foot)
+            // The study's foot for the thread open (floating, or looked at
+            // beside the note): "Reply…" where the reply is written (our
+            // Markdown composer, under the thread), and Resolve or Reopen.
+            if (!depth && author && !deleted && (this.margin.floating || this.isActive) && !replying) {
+                const quick = el('div', 'ezco-mde-comment-quick')
+                const field = control(`Reply…`, () => this.reply(c), 'ezco-mde-comment-reply-field', 'Reply (in the editor’s own syntax)')
+                quick.append(avatar(author), field)
+                // Resolving is a reaction: offered where reactions can be made.
+                if (this.margin.identity()) {
+                    quick.append(
+                        c.resolved
+                            ? control('Reopen', () => editor.commands.reopenComment(c.id), 'ezco-mde-comment-action is-text', 'Reopen this comment')
+                            : control('Resolve', () => editor.commands.resolveComment(c.id), 'ezco-mde-comment-action is-text', 'Resolve this comment'),
+                    )
+                }
+                bubble.append(quick)
+            }
         }
 
         // In the foot instead: the composer's buttons while the text is
@@ -925,6 +944,25 @@ class Card {
 }
 
 /** What a card shows of a comment, for telling whether to draw it again. */
+/** How many tints there are for writers (live mode's `AUTHOR_HUES`). */
+const HUES = 6
+/** A writer's tint: live mode's hash (`hueOf`, live/live.ts), so a person
+ *  has one colour across the chrome; not imported, to keep live mode's
+ *  code out of a comment's card. */
+function hueOf(key: string): number {
+    let h = 0
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
+    return h % HUES
+}
+
+/** An author's disc: their handle's first two letters, in their tint. */
+function avatar(author: string): HTMLElement {
+    const disc = el('span', 'ezco-mde-comment-avatar', author.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase() || '?')
+    disc.dataset.authorHue = String(hueOf(author))
+    disc.setAttribute('aria-hidden', 'true')
+    return disc
+}
+
 function summary(c: CommentInfo): unknown {
     return [c.ref.source, c.ref.line, c.ref.text, c.body, c.resolved, c.target.orphaned, c.reactions.map((r) => [r.by, r.emoji]), c.replies.map(summary)]
 }
@@ -958,7 +996,12 @@ class NewComment {
                 keepDraftAnchor(editor, markdown.trim() ? ranges()[0] ?? null : null)
             },
             onSubmit: (body) => {
-                if (editor.commands.addComment({ body, ranges: ranges() })) clearNewDraft(editor)
+                if (!editor.commands.addComment({ body, ranges: ranges() })) return
+                clearNewDraft(editor)
+                // Back to the note, where the writing was (the composer
+                // goes with the draft): Escape there puts the new thread
+                // away, and typing goes on.
+                editor.commands.focus()
             },
             onCancel: () => {
                 editor.commands.cancelComment()
@@ -1070,7 +1113,9 @@ class Margin {
     private unfollow: (() => void) | null = null
     /** A panel: a list beside the note (or over its edge) that scrolls on its own. */
     get panel() {
-        return this.layout === 'panel' && !this.floating
+        // Over the note's edge it is a list whatever the layout: there is no
+        // text beside it to stand level with.
+        return (this.layout === 'panel' || this.overlay) && !this.floating
     }
     /** The comment the reader is at: the one looked at, or, as the note
      *  scrolls, the one whose text is nearest the reading line. */
@@ -1082,7 +1127,7 @@ class Margin {
     private readonly spying = rafThrottle(() => this.spy())
     /** The host's layout: the panel, unless it said otherwise. */
     private get base(): CommentLayout {
-        return this.options.layout ?? 'panel'
+        return this.options.layout ?? 'float'
     }
     /** The reader chose over the host's layout. */
     get switched() {
@@ -1119,7 +1164,11 @@ class Margin {
         const room = this.room()
         const noteMin = this.noteMin()
         if (room - SIDE_MIN >= noteMin) return { floating: false, overlay: false, width: `${Math.round(Math.min(SIDE_WIDTH, Math.max(SIDE_MIN, room - noteMin)))}px` }
-        return this.layout === 'panel' && this.wanted ? { floating: false, overlay: true, width: '' } : { floating: true, overlay: false, width: '' }
+        // Asked for, the panel narrows the note's column below its measure
+        // (to NOTE_MIN at least) and stands beside it, as the study's does,
+        // rather than over the text.
+        if (this.wanted && room - SIDE_MIN >= NOTE_MIN) return { floating: false, overlay: false, width: `${SIDE_MIN}px` }
+        return this.wanted ? { floating: false, overlay: true, width: '' } : { floating: true, overlay: false, width: '' }
     }
     private readonly pass = rafThrottle(() => this.layout_())
     private headKey = ''
@@ -1141,7 +1190,7 @@ class Margin {
         private readonly storage: CommentMarginStorage,
     ) {
         this.settings = settingsOf(editor)
-        this.anchored = this.settings?.chosen('comments.anchored') ?? keptAnchored() ?? this.base === 'column'
+        this.anchored = this.settings?.chosen('comments.anchored') ?? keptAnchored() ?? this.base !== 'panel'
         const panel = this.settings?.chosen('comments.panel')
         const kept = panel === undefined ? keptLayout() : panel ? this.shownKind() : 'float'
         this.layout = kept === 'float' ? 'float' : kept || this.base !== 'float' ? this.shownKind() : 'float'
@@ -1191,7 +1240,7 @@ class Margin {
         if (!settings) return
         this.step()
         let changed = false
-        const anchored = settings.chosen('comments.anchored') ?? this.base === 'column'
+        const anchored = settings.chosen('comments.anchored') ?? keptAnchored() ?? this.base !== 'panel'
         if (anchored !== this.anchored) {
             this.anchored = anchored
             changed = true
@@ -1218,7 +1267,7 @@ class Margin {
     /** Whether open comments stand within the note: floating, and asked
      *  for (the reader's choice over the host's). */
     private inlineNow(): boolean {
-        return this.floating && (this.settings?.chosen('comments.inline') ?? this.options.inline ?? true)
+        return this.floating && (this.settings?.chosen('comments.inline') ?? this.options.inline ?? false)
     }
 
     /** Whether a comment within the note stands beside its text (the
@@ -2077,8 +2126,10 @@ class Margin {
         const top = end ? end.bottom - box.top + GAP : Math.max(0, frameTop + GAP)
         dom.style.top = `${Math.round(top)}px`
         if (end) {
+            // From the range's end (its tag), or, where the card would run
+            // past the text's right edge, flush with that edge.
             const width = dom.offsetWidth
-            dom.style.left = `${Math.round(Math.max(0, Math.min(end.left - box.left - 24, box.width - width)))}px`
+            dom.style.left = `${Math.round(Math.max(0, Math.min(end.left - box.left, box.width - width)))}px`
             dom.style.right = 'auto'
         } else {
             dom.style.left = ''
@@ -2130,7 +2181,7 @@ export const CommentMargin = Extension.create<CommentMarginOptions, CommentMargi
     name: 'commentMargin',
 
     addOptions() {
-        return { mount: undefined, layout: 'panel', composer: undefined }
+        return { mount: undefined, layout: 'float', composer: undefined }
     },
 
     addStorage() {

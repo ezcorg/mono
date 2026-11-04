@@ -630,7 +630,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                     ? [
                         CommentMargin.configure({
                             mount: options.comments?.margin?.mount,
-                            layout: options.comments?.margin?.layout ?? 'panel',
+                            layout: options.comments?.margin?.layout ?? 'float',
                             inline: options.comments?.margin?.inline,
                             // A comment is written and shown in this editor, in
                             // small: the same syntax and code blocks over the
@@ -703,7 +703,7 @@ export function createEditor(options: MarkdownEditorOptions = {}): MarkdownEdito
         // its own (the default, when there is room past the note's text
         // column) or a column level with the text. With `layout: 'float'`
         // comments float over the note's edge and take no room.
-        const layout = comments !== false && comments?.margin !== false ? comments?.margin?.layout ?? 'panel' : undefined
+        const layout = comments !== false && comments?.margin !== false ? comments?.margin?.layout ?? 'float' : undefined
         if (layout === 'column' || layout === 'panel') commentsHost = el('div', 'ezco-mde-comments')
         content.append(...[navHost, gutter, bodyHost, annotations, commentsHost].filter((host): host is HTMLElement => !!host))
         wrapper.append(toolbarSlot, content)

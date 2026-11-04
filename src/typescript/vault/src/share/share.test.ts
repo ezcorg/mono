@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { VersionLog, isHidden, toBase64, versionId, memoryNetwork, memoryVfs, normalizePath, peer, restoreSnapshot, serveSync, takeSnapshot, walk, RefusedError, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '../vault.js'
-import { createShare, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareCommentFolder, shareLink, verifyMetadata, type Share } from './share.js'
+import { createShare, inFolderEntry, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareCommentFolder, shareLink, verifyMetadata, type Share } from './share.js'
 import { makeGrant } from './auth.js'
 import { parseShareLink } from './link.js'
 import { deriveSecrets, deviceKey, publicIdOf, decodeKey } from './keys.js'
@@ -347,6 +347,38 @@ describe('A share and the vault it came from', () => {
         const copies = (await files(vault.fs)).filter((p) => p.startsWith('notes/plan ('))
         expect(copies).toHaveLength(1)
         expect([await vault.fs.readFile('notes/plan.md'), await vault.fs.readFile(copies[0])].sort()).toEqual(['mine', 'theirs'])
+    })
+
+    it('keeps the comments on a note under the shared one’s name out: its comment folder is not a prefix of theirs', async () => {
+        // `notes/plan.md` is shared; `notes/plan/secret.md` is not, and its
+        // comments sit in `comments/notes/plan/secret/`, under the shared
+        // note's folder `comments/notes/plan/`.
+        const secret = 'comments/notes/plan/secret/theo 2026-10-02 10.00.md'
+        const { vault, share } = await sharer({
+            follow: true,
+            now: Date.now,
+        })
+        expect(inFolderEntry('comments/notes/plan/', 'comments/notes/plan/ana 2026-10-27 09.00.md')).toBe(true)
+        expect(inFolderEntry('comments/notes/plan/', secret)).toBe(false)
+        const { network, address: sharerAt } = serve(share)
+        const editor = await joiner(await shareLink(share, { rights: 'edit', peers: [sharerAt] }), network, 'editor')
+        await waitFor(async () => editor.share.store.exists('notes/plan.md'))
+        // The sharer comments on both, through the vault's log (which the share follows).
+        const mine = 'comments/notes/plan/theo 2026-10-02 10.01.md'
+        await vault.versions.put('notes/plan/secret.md', null, '# Secret\n\nNot for the share.\n')
+        await vault.versions.put(secret, null, '![[notes/plan/secret#:~:text=Not%20for]]\n\nHush.\n')
+        await vault.versions.put(mine, null, '![[plan#:~:text=Ship%20it]]\n\nShared.\n')
+        await share.following!.idle()
+        await waitFor(async () => editor.share.store.exists(mine))
+        await share.following!.idle()
+        expect(await share.store.exists(secret)).toBe(false)
+        expect(await editor.share.store.exists(secret)).toBe(false)
+        // Nor taken when the share is made.
+        const again = await createShare(vault, { entry: 'notes/plan.md', store: memoryVfs(), device: deviceKey(), follow: false })
+        closers.push(() => again.close())
+        expect(await files(again.store)).not.toContain(secret)
+        // And a peer's version there is refused, signed or not.
+        await expect(editor.share.log.put('comments/notes/plan/secret/ana.md', null, 'x')).rejects.toThrow(/not in it/)
     })
 
     it('imports into the recipient’s vault, and a later import merges', async () => {

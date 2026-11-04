@@ -20,17 +20,18 @@
  */
 import { Extension, type Editor } from '@tiptap/core'
 import { settingsOf } from '../settings'
-import { keysPlugin } from '../keys'
+import { keyFor, keysPlugin, matchesKey } from '../keys'
 import { clearDraft, draftKey, readDraft, writeDraft } from './comment-render'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
 import type { Mapping } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { basename, dirname, joinPath, normalizePath, type FileOperations, type VfsInterface } from '@joinezco/storage'
-import { findTextFragment, formatReference, formatTextFragment, parseTextFragment, referenceKey, referencesIn, textFragmentFor, type CommentIndex, type CommentRef, type Reaction, type Reactions, type Wikilink } from '@joinezco/vault'
+import { findTextFragment, formatReference, formatTextFragment, parseTextFragment, referenceKey, referencesIn, spliceReference, textFragmentFor, type CommentIndex, type CommentRef, type Reaction, type Reactions, type Wikilink } from '@joinezco/vault'
 import { docText, findBlockId, findFragment, findPin, locateTextFragment, textOffset, type DocText } from './fragment'
 import { documentId } from './front-matter'
 import { loadedDocumentMeta, openNotePath, persistenceOf } from './filesystem'
+import { shareOf } from '../live/share'
 
 // ── What the plugin knows ───────────────────────────────────────────────────
 
@@ -83,11 +84,20 @@ interface CommentsState {
     /** Text chosen for a comment not yet written. */
     draft: { ranges: Range[] } | null
     decorations: DecorationSet
+    /** The note whose comments were last read in full (null before the
+     *  first read lands): what is shown is what its index answered. */
+    readFor: string | null
+    /** A comment just posted, to look at once a reading has it. */
+    reveal: string | null
 }
 
 interface CommentsMeta {
+    /** Look at this comment once it is read (one just posted). */
+    reveal?: string
     /** What the index found (a read). */
     found?: CommentInfo[]
+    /** The note `found` is for. */
+    readFor?: string | null
     /** Look at a comment (opened too), or at none (every one closed). */
     active?: string | null
     /** Open these comments over the note, or, all of them open, close them. */
@@ -426,6 +436,87 @@ function annotationsOf(editor: Editor, comments: CommentInfo[]): WebAnnotation[]
     return out
 }
 
+// ── Writing: through the open note's version log ────────────────────────────
+
+/** Who writes comments here: the host's author, unless the note shown is a
+ *  share's held under a read grant (its log would refuse the document). */
+function writer(editor: Editor, options: CommentsOptions): string | null {
+    if (!options.author) return null
+    return shareOf(editor)?.mayComment?.() === false ? null : options.author
+}
+
+/** Where the open note's comments are read: a joined share's own index
+ *  while the editor's files are its store (`ShareStorage.heldComments`),
+ *  else the host's. */
+function sourceOf(editor: Editor, options: CommentsOptions): { index?: CommentIndex; reactions?: Reactions } {
+    const held = shareOf(editor)?.heldComments?.(options.author ?? null)
+    return held ?? { index: options.index, reactions: options.reactions }
+}
+
+/** The comment documents' writes for `editor`. */
+function writesOf(editor: Editor, opts: () => CommentsOptions) {
+    const persistence = () => persistenceOf(editor)
+    const index = () => sourceOf(editor, opts()).index
+    // The open note's files: a joined share's (through its log, which
+    // refuses what the grant does not allow) while they are the
+    // editor's, else the host's.
+    const files = (): FileOperations | undefined => {
+        const held = shareOf(editor)?.held()
+        if (held) return held.files
+        const codeblock = editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')
+        return (codeblock?.options as { files?: FileOperations } | undefined)?.files
+    }
+    /**
+     * Write a comment's document through the open note's version log
+     * when it has one that keeps the path, else through `files` (a new
+     * document) or the index (a change). A share replicates versions,
+     * never bare files: written past the log (the vault's `files`, its
+     * index's own write), a comment on a shared note stayed on this
+     * replica (m4 item 1).
+     */
+    const logOf = () => {
+        const versions = persistence()?.options.versions
+        return versions && typeof versions.put === 'function' ? versions : undefined
+    }
+    const createDocument = async (path: string, text: string) => {
+        const log = logOf()
+        if (log && log.keeps(path)) {
+            const result = await log.put(path, null, text)
+            if (!result.ok) throw new Error(`${path} was written meanwhile`)
+            return
+        }
+        const ops = files()
+        if (!ops) throw new Error('Comments need the vault\'s files')
+        await ops.create(path, text)
+    }
+    const updateReference = async (ref: CommentRef, next: { link: Wikilink; body: string } | null) => {
+        const log = logOf()
+        const fs = persistence()?.options.fs
+        const ix = index()
+        if (!log || !fs || !log.keeps(ref.source)) {
+            if (!ix) throw new Error('No comment index')
+            return void (await ix.update(ref, next))
+        }
+        // The vault's `update`, through the log: the reference found as
+        // it was read, spliced, the document written on its head (or
+        // removed when nothing is left of it).
+        const head = await log.head(ref.source)
+        const text = await fs.readFile(ref.source)
+        const refs = referencesIn(text)
+        const found = refs.find((r) => r.start === ref.start && r.text === ref.text) ?? refs.find((r) => r.text === ref.text)
+        if (!found) throw new Error(`The reference in ${ref.source} changed since it was read`)
+        const updated = spliceReference(text, found, next === null ? null : formatReference(next.link, next.body))
+        if (next === null && !updated.trim()) {
+            const ops = files()
+            if (!ops) throw new Error('Comments need the vault\'s files')
+            return void (await ops.remove(ref.source))
+        }
+        const result = await log.put(ref.source, head?.id ?? null, updated)
+        if (!result.ok) throw new Error(`${ref.source} was written meanwhile`)
+    }
+    return { files, createDocument, updateReference }
+}
+
 // ── The extension ───────────────────────────────────────────────────────────
 
 export interface CommentsOptions {
@@ -444,6 +535,10 @@ export interface CommentsOptions {
 export interface CommentsStorage {
     /** Every comment about the open note, threaded. */
     comments: () => CommentInfo[]
+    /** The note whose comments were last read in full (null before). */
+    readFor: () => string | null
+    /** A comment just posted, to be looked at once a reading has it. */
+    revealing: () => string | null
     active: () => string | null
     /** The comments open over the note. */
     open: () => string[]
@@ -505,6 +600,8 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
     addStorage() {
         return {
             comments: () => [],
+            readFor: () => null,
+            revealing: () => null,
             active: () => null,
             open: () => [],
             draft: () => null,
@@ -520,6 +617,8 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
         const editor = this.editor
         const state = () => commentsKey.getState(editor.state)
         this.storage.comments = () => state()?.comments ?? []
+        this.storage.readFor = () => state()?.readFor ?? null
+        this.storage.revealing = () => state()?.reveal ?? null
         this.storage.active = () => state()?.active ?? null
         this.storage.open = () => state()?.open ?? []
         this.storage.draft = () => state()?.draft ?? null
@@ -527,21 +626,18 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
             editor.commands.focusComment(id)
         }
         this.storage.exportAnnotations = () => annotationsOf(editor, state()?.comments ?? [])
-        this.storage.author = () => this.options.author ?? null
-        this.storage.canReact = () => !!this.options.reactions?.identity
+        this.storage.author = () => writer(editor, this.options)
+        this.storage.canReact = () => !!sourceOf(editor, this.options).reactions?.identity
     },
 
     addCommands() {
         const editor = this.editor
-        const author = () => this.options.author ?? null
-        const index = () => this.options.index
-        const reactions = () => this.options.reactions
+        const author = () => writer(editor, this.options)
+        const index = () => sourceOf(editor, this.options).index
+        const reactions = () => sourceOf(editor, this.options).reactions
         const refresh = () => this.storage.refresh()
         const persistence = () => persistenceOf(editor)
-        const files = (): FileOperations | undefined => {
-            const codeblock = editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')
-            return (codeblock?.options as { files?: FileOperations } | undefined)?.files
-        }
+        const { files, createDocument, updateReference } = writesOf(editor, () => this.options)
         const find = (state: EditorState, id: string) => commentAt(commentsKey.getState(state)?.comments ?? [], id)
 
         /**
@@ -583,13 +679,13 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
         }
 
         /** A document at `folder` named for the author now, holding `link` and `body`. */
-        const writeDocument = async (folder: string, link: Wikilink, body: string) => {
-            const ops = files()
+        const writeDocument = async (folder: string, link: Wikilink, body: string, named?: (path: string) => void) => {
             const fs = persistence()?.options.fs
-            if (!ops || !fs) throw new Error('Comments need the vault\'s files')
+            if (!fs) throw new Error('Comments need the vault\'s files')
             let path = joinPath(folder, commentFileName(author()!))
             for (let n = 2; await fs.exists(path); n++) path = path.replace(/\.md$/, ` ${n}.md`)
-            await ops.create(path, formatReference(link, body) + '\n')
+            named?.(path)
+            await createDocument(path, formatReference(link, body) + '\n')
             return path
         }
         /** The document as the note in the editor; one left with nothing written goes again. */
@@ -601,8 +697,10 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                 if (ops && fs) discardIfLeftEmpty(path, ops, fs)
             }
         }
-        const write = async (folder: string, link: Wikilink, body: string, open: boolean) => {
-            const path = await writeDocument(folder, link, body)
+        const write = async (folder: string, link: Wikilink, body: string, open: boolean, written?: (path: string) => void) => {
+            // Told its name before it is written: no reading can have it
+            // before (the index's own, on the write, may land first).
+            const path = await writeDocument(folder, link, body, written)
             await refresh()
             if (open) await openAsNote(path, body)
             return path
@@ -624,7 +722,7 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                 const c = find(state, id)
                 if (!author() || !c || !ix) return false
                 if (dispatch) {
-                    void ix.update(c.ref, next(c)).then(refresh, (error) => {
+                    void updateReference(c.ref, next(c)).then(refresh, (error) => {
                         console.error('The comment could not be changed where it lives', error)
                         return refresh()
                     })
@@ -670,7 +768,12 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     // before the comment's document refers to it.
                     void (async () => {
                         await persistence()?.save()
-                        await write(commentsFolderFor(note), link, body.trim(), !!open)
+                        // Posted: its thread shows, once read back (its
+                        // reference on the document's first line). Once:
+                        // Escape puts it away.
+                        await write(commentsFolderFor(note), link, body.trim(), !!open, (path) => {
+                            if (!open && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(commentsKey, { reveal: `${path}#1` } satisfies CommentsMeta).setMeta('addToHistory', false))
+                        })
                     })().catch((error) => console.error('The comment could not be written', error))
                     return true
                 },
@@ -714,7 +817,7 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     dispatch(tr)
                     void (async () => {
                         await persistence()?.save()
-                        await index()?.update(c.ref, { link, body: c.ref.body })
+                        await updateReference(c.ref, { link, body: c.ref.body })
                         await refresh()
                     })().catch((error) => console.error('The comment could not be anchored', error))
                     return true
@@ -747,7 +850,7 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
             new Plugin<CommentsState>({
                 key: commentsKey,
                 state: {
-                    init: (_, state) => ({ comments: [], active: null, open: [], draft: null, decorations: DecorationSet.create(state.doc, []) }),
+                    init: (_, state) => ({ comments: [], active: null, open: [], draft: null, decorations: DecorationSet.create(state.doc, []), readFor: null, reveal: null }),
                     apply(tr, value, old, state) {
                         const meta = tr.getMeta(commentsKey) as CommentsMeta | undefined
                         // Unchanged (a selection moved): the same value, which is
@@ -785,13 +888,35 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                         if (active && !commentAt(comments, active)) active = null
                         // Read with the comment's text already selected (its link
                         // followed before the index answered): look at it.
-                        if (!active && meta?.found) active = exactly(comments, tr.selection)?.id ?? null
+                        // Only on a note's first reading: a later one (a new
+                        // comment written, a peer's arriving) found the words
+                        // just commented still selected and opened the thread
+                        // again after Escape had put it away.
+                        if (!active && meta?.found && meta.readFor !== value.readFor) active = exactly(comments, tr.selection)?.id ?? null
+                        // A comment just posted, looked at once it is read: once.
+                        // (Forgotten once the reader acts on the threads first:
+                        // a reading landing after their press opened what
+                        // they had just closed.)
+                        let reveal = meta?.reveal ?? (meta && (meta.toggle || 'active' in meta) ? null : value.reveal)
+                        if (reveal && commentAt(comments, reveal)) {
+                            active = reveal
+                            open = [reveal]
+                            reveal = null
+                        }
                         if (active && !open.includes(active)) open = [...open, active]
-                        return { comments, active, open, draft, decorations: decorate(state.doc, comments, active, draft) }
+                        const readFor = meta && 'readFor' in meta ? meta.readFor ?? null : value.readFor
+                        return { comments, active, open, draft, decorations: decorate(state.doc, comments, active, draft), readFor, reveal }
                     },
                 },
                 props: {
                     decorations: (state) => commentsKey.getState(state)?.decorations,
+                    // A thread open: the note's other text recedes, so the
+                    // range and its card are what reads (the study's
+                    // spotlight; styles.ts, `is-spotlit`).
+                    attributes: (state): Record<string, string> => {
+                        const s = commentsKey.getState(state)
+                        return s && (s.active || s.open.length) ? { class: 'is-spotlit' } : {}
+                    },
                     // A click on commented text looks at its comment (the caret
                     // still goes where it was clicked), when the host asks for
                     // that; a click elsewhere closes what is open over the note.
@@ -844,23 +969,24 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     }
                     const readNow = async () => {
                         const path = openNotePath(editor)
-                        const ix = options.index
+                        const source = follow()
+                        const ix = source.index
                         const mine = ++token
                         const fs = persistenceOf(editor)?.options.fs
-                        const gathered = ix && path ? await gather(path, ix, options.reactions, fs, new Map(), new Set([path])) : []
+                        const gathered = ix && path ? await gather(path, ix, source.reactions, fs, new Map(), new Set([path])) : []
                         if (mine !== token || destroyed) return
                         const found = gathered
-                        const current = commentsKey.getState(view.state)?.comments ?? []
-                        if (!found.length && !current.length) return
-                        view.dispatch(view.state.tr.setMeta(commentsKey, { found } satisfies CommentsMeta).setMeta('addToHistory', false))
+                        const before = commentsKey.getState(view.state)
+                        if (!found.length && !before?.comments.length && before?.readFor === (path ?? null)) return
+                        view.dispatch(view.state.tr.setMeta(commentsKey, { found, readFor: path ?? null } satisfies CommentsMeta).setMeta('addToHistory', false))
                     }
                     // A comment whose text was changed here is pointed at what
                     // the text is now, where the comment lives, when the note
                     // is saved (its file is then what the fragment is made of).
                     const reanchor = async () => {
-                        const ix = options.index
+                        const ix = sourceOf(editor, options).index
                         const note = openNotePath(editor)
-                        if (!ix || !options.author || !note) return
+                        if (!ix || !writer(editor, options) || !note) return
                         const state = commentsKey.getState(view.state)
                         const flat = docText(view.state.doc)
                         for (const c of state?.comments ?? []) {
@@ -868,10 +994,11 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                             if (!t.range || !t.approximate || !t.link.fragment?.startsWith(':~:text=')) continue
                             const f = textFragmentFor(flat.text, textOffset(flat, t.range.from), textOffset(flat, t.range.to))
                             if (!f) continue
-                            await ix.update(c.ref, { link: { ...c.ref.link, fragment: formatTextFragment(f) }, body: c.ref.body }).catch(() => null)
+                            await writes.updateReference(c.ref, { link: { ...c.ref.link, fragment: formatTextFragment(f) }, body: c.ref.body }).catch(() => null)
                         }
                     }
                     storage.refresh = read
+                    const writes = writesOf(editor, () => options)
                     const persistence = persistenceOf(editor)
                     const offFile = persistence?.subscribe?.((event) => {
                         // Closed (a workspace's empty tab, a deleted note): no
@@ -879,15 +1006,53 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                         if (event.type === 'load' || event.type === 'close') void read()
                         if (event.type === 'save') void reanchor().then(read)
                     })
-                    const offIndex = options.index?.subscribe?.(() => void read())
-                    const offReactions = options.reactions?.subscribe?.(() => void read())
+                    // The index and reactions listened to: the host's, or a
+                    // joined share's while its store is the editor's files
+                    // (`sourceOf`), changed when a share is joined or left.
+                    let followed: { index?: CommentIndex; reactions?: Reactions } = {}
+                    let offIndex: (() => void) | undefined
+                    let offReactions: (() => void) | undefined
+                    function follow() {
+                        const source = sourceOf(editor, options)
+                        if (source.index !== followed.index) {
+                            offIndex?.()
+                            offIndex = source.index?.subscribe?.(() => void read())
+                        }
+                        if (source.reactions !== followed.reactions) {
+                            offReactions?.()
+                            offReactions = source.reactions?.subscribe?.(() => void read())
+                        }
+                        const moved = source.index !== followed.index
+                        followed = source
+                        return Object.assign(source, { moved })
+                    }
+                    const offShare = shareOf(editor)?.subscribe?.(() => {
+                        if (!destroyed && follow().moved) void read()
+                    })
+                    follow()
                     void read()
+                    // A note this replica may not edit (a share's, not live,
+                    // under a comment grant) is not focusable: its keys reach
+                    // the document, not the view, and the comment key was
+                    // lost there. Taken from the document while the
+                    // selection is in the note.
+                    const readOnlyKeys = (event: KeyboardEvent) => {
+                        if (view.editable || event.defaultPrevented) return
+                        const selection = view.dom.ownerDocument.getSelection()
+                        if (!selection?.anchorNode || !view.dom.contains(selection.anchorNode)) return
+                        const active = view.dom.ownerDocument.activeElement
+                        if (active && active !== view.dom.ownerDocument.body && !view.dom.contains(active)) return
+                        if (matchesKey(keyFor(editor, 'keys.comment'), event) && editor.commands.startComment()) event.preventDefault()
+                    }
+                    view.dom.ownerDocument.addEventListener('keydown', readOnlyKeys)
                     return {
                         destroy() {
+                            view.dom.ownerDocument.removeEventListener('keydown', readOnlyKeys)
                             destroyed = true
                             offFile?.()
                             offIndex?.()
                             offReactions?.()
+                            offShare?.()
                         },
                     }
                 },

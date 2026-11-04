@@ -94,6 +94,17 @@ Every setting is reachable three ways, all of them the same files:
    text", "Show resolved", "Hide comments panel"), the front matter's
    "Collapse when not editing". These write the device scope.
 
+The comments' settings after the redesign in the line (mission 4,
+`docs/agent-2026-10-26/m4-comments.md`) keep their meaning, with new
+defaults: `comments.panel` is off (nothing beside the note until ⌘⇧M,
+the palette or a card's "Show in comments panel" asks; the reader's
+choice is kept as before), `comments.anchored` is on (the panel's cards
+level with their text, the study's margin cards; off, the list of its
+own), and `comments.inline` is off (a thread opens in a card under its
+words, over what follows; on, within the note, its text moving aside,
+`comments.beside` choosing beside or under the block as before).
+`comments.openOnClick` and `comments.step` are unchanged.
+
 ## Keys
 
 The palette's keys and two others are settings (`keys.*`): `keys.palette`

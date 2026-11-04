@@ -150,6 +150,20 @@ export function commentFolderOf(note: string): string {
     return `${COMMENTS}${normalizePath(note).replace(/\.md$/i, '')}/`
 }
 
+/**
+ * Whether a folder entry of a share's `paths` (`comments/plan/`) holds
+ * `path`: a document directly in it, never one in a folder under it. The
+ * comment folder of `plan.md` is a prefix of the comment folder of
+ * `plan/secret.md` (`comments/plan/secret/`): taken as a prefix, a share
+ * of `plan.md` carried the comments on an unshared note (m4 critique, the
+ * comment-folder leak). Every comment on a note, and every reply in its
+ * thread, sits directly in the note's folder (the editor's
+ * `commentsFolderFor`).
+ */
+export function inFolderEntry(folder: string, path: string): boolean {
+    return path.startsWith(folder) && !path.slice(folder.length).includes('/')
+}
+
 // ── The share ────────────────────────────────────────────────────────────────
 
 export class Share {
@@ -209,6 +223,13 @@ export class Share {
         if (this.expired) return 'the share has expired'
         const listed = this.metadata.files[at]
         if (listed && (listed.version === version.id || listed.versions?.includes(version.id))) return null
+        // Under a folder entry, only its own documents: a sub-folder is
+        // another note's comments (`inFolderEntry`). The sync's scope takes
+        // a folder entry as a prefix; this is where the share draws the line.
+        for (const path of [at, version.path].filter((p): p is string => typeof p === 'string').map((p) => normalizePath(p))) {
+            if (this.metadata.files[path]) continue
+            if (this.metadata.paths.some((entry) => entry.endsWith('/') && path.startsWith(entry) && !inFolderEntry(entry, path))) return `${path} is under a folder of the share, not in it`
+        }
         if (!version.author || !version.signature) return 'it is not signed'
         const role = this.auth.roleOf(version.author)
         if (!role) return `${version.author.slice(0, 8)} holds no grant`
@@ -310,7 +331,7 @@ export async function shareClosure(vault: Vault, entry: string, scope: ShareScop
     if (comments) {
         const folder = commentFolderOf(entry)
         for (const ref of await vault.comments.about(entry)) if (ref.source.startsWith(COMMENTS)) await take(ref.source)
-        for (const path of vault.paths()) if (path.startsWith(folder)) await take(path)
+        for (const path of vault.paths()) if (inFolderEntry(folder, path)) await take(path)
     }
     return [...out].sort()
 }

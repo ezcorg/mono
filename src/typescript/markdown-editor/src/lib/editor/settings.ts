@@ -35,12 +35,12 @@ export const EditorSettingsSchema = z.object({
     // Offered only while the comments work is on (extensions/comments-feature.ts).
     comments: z
         .object({
-            panel: z.boolean().default(true).describe('Show every comment in a panel beside the note, where there is room.'),
-            anchored: z.boolean().default(false).describe('Keep each comment level with its text, scrolling with the note, rather than in a list of its own.'),
+            panel: z.boolean().default(false).describe('Show every comment in a panel beside the note, where there is room (⌘⇧M shows or hides it).'),
+            anchored: z.boolean().default(true).describe('Keep each comment in the panel level with its text, scrolling with the note, rather than in a list of its own.'),
             showResolved: z.boolean().default(false).describe('Keep resolved comments in the panel.'),
-            openOnClick: z.boolean().default(false).describe('A click on commented text looks at its comment (the mark beside the note always does).'),
+            openOnClick: z.boolean().default(false).describe('A click on commented text looks at its comment (the comment’s tag at the end of its words always does).'),
             step: z.number().min(0).max(64).default(32).describe('How far a comment in the panel steps out towards its text as the note is read past it, in pixels.'),
-            inline: z.boolean().default(true).describe('Open a comment within the note, under the text it is about, so what follows moves down; off, it floats over the note.'),
+            inline: z.boolean().default(false).describe('Open a comment within the note, its text moving aside for it; off (the default), its card opens under the text it is about, over what follows.'),
             beside: z.boolean().default(true).describe('Open a comment beside the text it is about, the paragraph in one column and the comment in the other; off, under the paragraph.'),
         })
         .meta({ title: 'Comments' }),

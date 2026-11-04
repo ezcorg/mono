@@ -38,15 +38,11 @@ share folds away on the chevron in its corner, or ⌘⌥B. The note's text keeps
 to a column of some seventy-five characters (`--ezco-mde-measure`); the row
 of rail, gutter, column and comments is centred as one in a wider host, so
 the gutter stays at the text's edge. Right of the note stands the
-annotation column, with a mark on the first line of each comment's text
-(the comments and their columns are off until the work ships: see
-[Comments](#comments)). The note's comments take what is past that, in a
-panel beside the note, and open from their marks within the note, each
-beside its text with the paragraph in one column and the comment in the
-other, where there is no such room (or when the panel has been put away;
-the setting `comments.inline: false` floats them over the note's edge
-instead); asked for all the same, the panel slides over the note's edge
-instead.
+annotation column, the note's right inset (the comments are off until the
+work ships: see [Comments](#comments)). Each comment ends with its tag, in
+the line after its words, which opens its thread in a card under them;
+the panel of every comment stands beside the note on request (⌘⇧M), over
+the note's edge where there is no room.
 
 With `fs` alone the editor keeps a vault of its own over it, so wikilinks,
 search and renames work without the host building one.
@@ -103,29 +99,33 @@ the overlap is marked deeper, and clicking it looks at each in turn. A
 comment on the whole of a document (a reply quotes the whole of the comment
 it answers) highlights nothing and sits at the top.
 
-Each comment is marked in the annotation column right of the note too: a
-speech bubble in the comment colour on the first line of its text (empty
-and grey for a resolved comment, whose text reads as text again; one mark
-for a line two comments start on). The mark is the way to the comment: with
-nothing beside the note showing the comments, a click on it opens every
-comment on that line as a bubble within the note, beside the text it is
-about: the paragraph narrows into one column and the bubble stands in the
-other, level with the line the text starts on, as wide as half the
-paragraph (300px at most), and the paragraph grows to hold it, so what
-follows moves down and nothing is covered (one under the other where they
-share a paragraph; the note scrolls to show the whole bubble; the bubble
-slides in from under the mark as the column opens and the text re-wraps
-into it, and goes back out the same way, so the eye can follow from the
-mark). A block that cannot be narrowed (code, a table's cell), or the
-setting `comments.beside` off, stands the bubble under the block instead,
-across the column, and what follows moves down. A second click closes
-them. The setting `comments.inline` (off; or the host's
-`comments: { margin: { inline: false } }`) floats the bubbles over the
-note's edge instead, under their text and never off it, the note's end
-extended for one under the last lines. A click on the
+Commented text is tinted amber (the amber is for commented text alone;
+a resolved comment's in grey), and each comment ends with its **tag**, in
+the line, right after its last word: the speech bubble, and the number
+of messages in its thread past one (comments whose words end on the same
+character share one tag, a stack). The tag is the way to a comment: a
+press opens its thread in a card under the words' last line, from the
+tag, or flush with the text's right edge where it would run past it,
+and the rest of the note recedes while it is open; the tag again, a
+click elsewhere, or Escape (in the card or in the note, the caret left
+where it was) closes it, and one thread is open at a time. ⌥↓ and ⌥↑
+step through the threads in the note's order, opening each. A tag is ink
+while its thread is open, blue while the thread holds a message from
+someone else not yet opened here (unread is this browser's: a note's
+first reading is taken as read), and faded once resolved; a comment being
+written, or put down with its words kept, has a dashed tag of its own (a
+press brings its composer back), and a comment with a reply drafted a
+dot on its tag. (The tags replaced the marks in the annotation column,
+which stays as the note's right inset.) The setting `comments.inline`
+(off) opens a thread within the note instead, its text moving aside: the
+paragraph narrows into one column and the card stands in the other,
+level with the line the text starts on (or under the block where it
+cannot be narrowed, or with `comments.beside` off), and what follows
+moves down. A click on the
 highlighted text only places the caret, unless the host asks for more
 (`comments: { openOnClick: true }` looks at the comment clicked, or at each
-in turn where comments overlap). A bubble shows who and when, and
+in turn where comments overlap). A message in a card shows who (a disc
+of their initials in their writer's tint, and the handle) and when, and
 its text shown exactly as the note shows text (a read-only editor of the
 note's make, so a fence named by a file holds the file's lines, fences
 inside it included). Under the text, in the bubble, are its reactions,
@@ -140,29 +140,32 @@ around the row and the replies under it, each a bubble of its own, and
 shrinks back into the pill when they are folded away; a reply being
 written goes last in the frame. A reply's own answers stay behind its own
 count. [−] after any byline collapses that message and everything under it
-to the byline; [+] brings it back. Nothing holds the bubbles: they stand on
-the note (a floating bubble never runs past the note's frame: what is more
-scrolls inside it). Escape or Close closes the bubble, a click elsewhere in
-the note every one. With room past the note's text column, every comment
-shows from the start in a panel beside the note, a list that scrolls on
-its own under a fixed head; there the mark looks at its comment (at each in
-turn where two share the line). A bubble in the panel is the way to its
+to the byline; [+] brings it back. A card never runs past the note's frame: what is more scrolls inside it.
+Under the open thread, "Reply…" opens the reply's composer (the editor's
+own syntax) and Resolve (or Reopen) is a press away. The panel beside the
+note shows every comment, on request (⌘⇧M, the palette, "Show in comments
+panel"; the choice is kept, `comments.panel`): with room past the note's
+text column, each card level with its text (`comments.anchored`, on),
+resting in grey and in full ink when pointed at or looked at; there the
+tag looks at its comment (at each in turn on a stack). A bubble in the panel is the way to its
 text: a click on it (its text included) takes the note to it, the text's
 first line level with the top of the bubble (the list meeting it where the
 note cannot). As the note scrolls, each bubble steps out towards the text
 (32px at most) by how near the reading line is to its lines, and by that
 alone, so one steps out at a time; the one nearest is the current one, with
-the accent's hairline. The chevron in the panel's head holds its settings, as switches:
-"Anchor comments to text" keeps every bubble level with its lines instead,
+the accent's hairline (with "Anchor comments to text" off, the panel a list
+of its own). The chevron in the panel's head holds its settings, as switches:
+"Anchor comments to text" (on) keeps every card level with its lines,
 still, scrolling with the note under a head that stays at the top of the
 frame (the choice is kept), "Show resolved" brings the resolved ones back,
 and "Hide comments panel" puts the panel away, as ⌘⇧M does; it
 stays away, across notes and sessions, until "Show in comments panel" (or
 ⌘⇧M) brings it back; asked for where there is no room beside the note, it
-slides over the note's right edge instead, and
-rests at the edge, with a handle, when the pointer leaves it. A host can
-keep comments over the note (`comments: { margin: { layout: 'float' } }`) or
-start anchored (`layout: 'column'`). Quotes
+slides over the note's right edge instead, as a list, and
+rests at the edge, with a handle, when the pointer leaves it. Over the
+note is the host's default layout (`comments: { margin: { layout: 'float' } }`);
+a host can start with the panel shown, as a list (`layout: 'panel'`) or
+anchored (`layout: 'column'`). Quotes
 keep up with editing: words changed here are re-quoted where the comment
 lives when the note is saved; text no quote can tell apart is pinned instead.
 
@@ -175,10 +178,11 @@ answers) or an edit is typed in a bubble, in the editor's own syntax, its
 Cancel and its one filled button in the bubble's foot; ⌘/Ctrl+Enter posts. What is
 typed and not posted is a draft, kept in this browser on its own and back
 in the field when it is opened again. A new comment put down with
-something typed keeps a mark of its own on its line, a dashed bubble in
-the accent (lit while its composer is open): a click on it brings the
+something typed keeps a tag of its own after its words, dashed, in the
+accent (ink while its composer is open): a press on it brings the
 composer back on the same words; a comment whose reply is drafted carries
-a dot on its mark. Posting makes the comment's document,
+a dot on its tag. Posted, the new thread shows under its words and the
+focus is back in the note (Escape puts the thread away). Posting makes the comment's document,
 `comments/<note's path without .md>/<author> <date> <time>.md`, whose name is read back as
 who and when.
 
@@ -444,6 +448,17 @@ copying (this device the peer, `open=` the note), and starts replicating
 it. **Open share link…** (or `editor.storage.share.open(link)`) joins a
 share from its link into `store(id)` and opens its note there.
 
+A share's comments travel with it, both ways, live or not: a comment is
+a document in the note's comment folder (`comments/<note's path>/`),
+which the share replicates, written through the note's version log (the
+vault's on the sharer's side, the share's on a joiner's), and a joiner
+reads the comments from the share's own files
+(`ShareStorage.heldComments`), read again as the share's log takes a
+file. A commenter's and an editor's comments reach the others; a read
+link's holder writes none (no composer, no Comment, the log refusing it
+anyway). Reactions, and so a ✅'s resolution, are per replica: they live
+under `.vault/`, which no share replicates (open, m4-comments.md).
+
 While a share is open (or the note is live), beside the toolbar (never in
 its field: where the host puts `toolbar.indicators.mount`, else right
 after the toolbar; without a toolbar, the note's top right corner) shows
@@ -607,7 +622,10 @@ whether one is pending), `media` (players drawn and loaded, their frames
 loaded, images and those loading: not part of `busy`), `share` (id, role,
 peers, joining), `previews` in flight, `workspace` (the panes' tabs, files and boxes,
 the focused pane, the splits' directions and fractions, a handle held, tab
-switches under way: busy as `workspace`; null for an editor alone) and `busy`: the reasons it is not
+switches under way: busy as `workspace`; null for an editor alone),
+`comments` (threads, the note they were read for, those open and the one
+looked at, a posted one about to open (`revealing`), tags drawn and
+unread) and `busy`: the reasons it is not
 idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
 `live-work`, `presence`, `joining`, `preview`, `fence-files`, and
 `host:<name>` for a host's work). Two pages are in step when both are

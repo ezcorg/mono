@@ -15,9 +15,12 @@ import {
     type DeviceKey,
     type KeyStore,
     type Rights,
+    Vault,
+    inFolderEntry,
+    type CommentIndex,
+    type Reactions,
     type Share,
     type ShareScope,
-    type Vault,
 } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
 import { emptyUncoveredFences } from '../extensions/codeblock'
@@ -144,6 +147,21 @@ export interface ShareStorage {
      * shared note could not be found by name again.
      */
     held(): { files: FileOperations; search: FileSearch } | null
+    /**
+     * When the editor's files are the open share's store (a joiner's): the
+     * comments about its notes, read from the share's files (an index over
+     * the store, read again whenever the share's log takes a file, a
+     * peer's comment arriving), and reactions kept in the store under
+     * `identity`; null otherwise (the host's own index stands: the vault
+     * the share follows). Without it a joiner's comments were read from,
+     * and written to, the joiner's own vault, which holds none of the
+     * share's notes: neither side saw the other's comments.
+     */
+    heldComments(identity: string | null): { index: CommentIndex; reactions: Reactions } | null
+    /** Whether this replica may write a comment on the note shown: false
+     *  only while the editor's files are a share's held under a read grant
+     *  (the share's log would refuse the comment's document). */
+    mayComment(): boolean
     /** Peers connected now. */
     peers(): number
     subscribe(listener: () => void): () => void
@@ -155,7 +173,9 @@ export function inShare(share: Share, path: string): boolean {
     const at = normalizePath(path)
     return share.metadata.paths.some((entry) => {
         const own = normalizePath(entry)
-        return entry.endsWith('/') ? at.startsWith(own.endsWith('/') ? own : `${own}/`) : at === own
+        // A folder entry holds its own documents, not a folder under it
+        // (another note's comments: the vault's `inFolderEntry`).
+        return entry.endsWith('/') ? inFolderEntry(own.endsWith('/') ? own : `${own}/`, at) : at === own
     })
 }
 
@@ -204,6 +224,8 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             mayWrite: () => true,
             covers: () => true,
             held: () => null,
+            heldComments: () => null,
+            mayComment: () => true,
             peers: () => 0,
             subscribe: (listener: () => void) => {
                 listeners.add(listener)
@@ -287,6 +309,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         }
 
         storage.close = () => {
+            closeJoinedComments()
             unsubscribe?.()
             unsubscribe = null
             if (ticker) clearInterval(ticker)
@@ -369,6 +392,68 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 },
             }
             return { files, search }
+        }
+
+        // ── A joiner's comments: an index over the share's store ──────────
+        // The vault's own index is what reads comments, so a share's store
+        // gets one of its own (`watch: false`: it is read again when the
+        // share's log takes a file, which is how anything lands there). Its
+        // state directory is apart from the share's own `.vault/` records
+        // (it keeps the joiner's reactions, which no share replicates: a
+        // hidden path).
+        let joinedComments: { share: Share; identity: string | null; vault: Vault; index: CommentIndex; off: () => void } | null = null
+        const closeJoinedComments = () => {
+            joinedComments?.off()
+            joinedComments?.vault.close()
+            joinedComments = null
+        }
+        storage.heldComments = (identity) => {
+            const state = storage.state
+            const persistence = persistenceOf(editor)
+            if (!state || !persistence || persistence.options.fs !== state.share.store) return null
+            if (joinedComments && (joinedComments.share !== state.share || joinedComments.identity !== identity)) closeJoinedComments()
+            if (!joinedComments) {
+                const share = state.share
+                // Read-only reactions (no identity): a joiner's reaction, a
+                // ✅ included, would stay in its copy (a hidden path no share
+                // replicates), so none is offered (open, m4-comments.md).
+                void identity
+                const vault = new Vault(share.store, { watch: false, dir: '.vault/joined' })
+                // A burst of versions (a sync's exchange) is one read, and
+                // the index is asked only between rebuilds: a rebuild clears
+                // it first, and a reading in between found no comments, so
+                // the thread open (a reply just posted on the joiner's side)
+                // was closed for want of its comment.
+                let queued = false
+                let rebuilt: Promise<void> = vault.ready
+                const off = share.log.subscribe((path) => {
+                    if (isHidden(normalizePath(path)) || queued) return
+                    queued = true
+                    rebuilt = rebuilt.then(() => {
+                        queued = false
+                        return vault.rebuild()
+                    })
+                })
+                const settled = async () => {
+                    for (let seen: Promise<void> | null = null; seen !== rebuilt; ) {
+                        seen = rebuilt
+                        await seen.catch(() => {})
+                    }
+                }
+                const index: CommentIndex = {
+                    about: async (note) => (await settled(), vault.comments.about(note)),
+                    in: async (doc) => (await settled(), vault.comments.in(doc)),
+                    update: (ref, next) => vault.comments.update(ref, next),
+                    subscribe: (listener) => vault.subscribe(listener),
+                }
+                joinedComments = { share, identity, vault, index, off }
+            }
+            return { index: joinedComments.index, reactions: joinedComments.vault.reactions }
+        }
+        storage.mayComment = () => {
+            const share = storage.state?.share
+            if (!share || persistenceOf(editor)?.options.fs !== share.store) return true
+            return covers(share.role, 'comment')
         }
 
         // Peers by identity: a connection a joiner opened only to ask for the

@@ -75,19 +75,20 @@ demo. So, for any change that shows:
   head's chevron as switches (`checked` menu items; the head has no ×),
   anchored cards are still (no scroll translation) under a sticky head,
   a panel's cards step out by the note's scroll alone (never because one
-  was clicked), and a comment's mark is a bubble icon in the annotation
-  column right of the note (`.ezco-mde-annotations`, `comment-gutter.ts`),
-  the only way to a comment when nothing beside the note shows them: a
-  click opens every comment on that line within the note, beside its
-  text, the block narrowed into one column and the card in the other,
-  level with the text's line (`comment-inline.ts`: a node decoration
-  classes and pads the block, a widget at its start holds the card, the
-  margin measures; under the block where it cannot be narrowed, code or a
-  table's cell, or `comments.beside` is off; `comments.inline` off floats
-  them over the note's edge instead), a second closes them; a draft put
-  down keeps a dashed mark of its own; a
-  click on commented text only places the caret unless the host sets
-  `comments.openOnClick`. See the README.
+  was clicked), and (mission 4, after study 01 "In the line") a comment's
+  way in is its tag, in the line at the end of its range
+  (`comment-gutter.ts`, a widget): a press opens its thread in a card
+  under the range's last line, from the tag or flush with the text's
+  right edge, one thread at a time, the note receding (`is-spotlit`); the
+  tag again, Escape or a click elsewhere closes it; ⌥↓/⌥↑ step through
+  the threads. Amber is for commented text alone; a tag is ink when open,
+  blue when unread, faded when resolved, dashed for a draft. The panel is
+  on request (⌘⇧M) and anchored by default; `comments.inline` (off) opens
+  a thread within the note instead (`comment-inline.ts`: a node
+  decoration classes and pads the block, a widget at its start holds the
+  card; under the block where it cannot be narrowed, or `comments.beside`
+  off). A click on commented text only places the caret unless the host
+  sets `comments.openOnClick`. See the README.
 - Lists: every kind round-trips as written (markers, numbers, letters,
   delimiters); a marker typed at the start of an item retypes the item
   (`lists.ts`); Backspace in an empty item removes that item and nothing
@@ -712,3 +713,15 @@ demo. So, for any change that shows:
   test waits for the tab's path, not the editor's file alone. Keys taken
   outside ProseMirror for several bindings go through `runKeys` (all at
   once): `matchesKey` one by one let `Mod-\` take Ctrl+Shift+\.
+- A comment's tag is a widget keyed by what it shows, so a press that
+  changes its state draws it again: it acts on `mousedown` (a `click`
+  would land on another element, or none), and a click right after a
+  press is ignored. Never style it from outside.
+- A joiner's comments are read from the share's store and written through
+  the share's log (`ShareStorage.heldComments`, `writesOf` in
+  comments.ts); the sharer's through the note's version log. A comment
+  document written past the log (the vault's `files`, its index's own
+  `update`) never replicated: a share carries versions, not files.
+- A note this replica may not edit (a share's, not live, below edit) is
+  not focusable: its keys reach the document. The comment key, ⌥↑/⌥↓ and
+  Escape are taken there while the selection is in the note.

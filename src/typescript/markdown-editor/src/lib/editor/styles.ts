@@ -37,6 +37,14 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-chrome-shadow': '0 6px 20px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)',
     '--ezco-mde-bubble-shadow': '0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.25)',
     '--ezco-mde-danger': '#f07171',
+    '--ezco-mde-comment-highlight': '#3c3522',
+    '--ezco-mde-comment-highlight-hover': '#4f4323',
+    '--ezco-mde-comment-highlight-strong': '#655223',
+    '--ezco-mde-comment-highlight-faint': '#282721',
+    '--ezco-mde-comment-resolved': '#2a2d31',
+    '--ezco-mde-comment-unread': '#86adff',
+    '--ezco-mde-comment-action': '#f2c56a',
+    '--ezco-mde-comment-quiet': 'color-mix(in srgb, var(--ezco-mde-fg) 60%, var(--ezco-mde-bg))',
 }
 /** A code window in the note (`data-fence` on its `.cm-editor`). */
 const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
@@ -541,6 +549,21 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-danger': '#d33',
         '--ezco-mde-warning': '#ff9100',
         '--ezco-mde-comment-color': '#f5b400',
+        // Comments in the line (the study "In the line"): amber is for the
+        // commented text alone (its tint; deeper hovered; deepest for the
+        // thread open; faint for the others while one is), grey for a
+        // resolved one's; blue says a thread holds what you have not read;
+        // ink (the note's own colour) is a tag's open state; the amber's
+        // own ink names a card's actions.
+        '--ezco-mde-comment-highlight': '#fff1c4',
+        '--ezco-mde-comment-highlight-hover': '#ffe7a1',
+        '--ezco-mde-comment-highlight-strong': '#ffdf84',
+        '--ezco-mde-comment-highlight-faint': '#fff8e3',
+        '--ezco-mde-comment-resolved': '#ebedf1',
+        '--ezco-mde-comment-unread': '#2e63d6',
+        '--ezco-mde-comment-action': '#8a5a05',
+        // A panel card at rest: the note's ink, receded.
+        '--ezco-mde-comment-quiet': 'color-mix(in srgb, var(--ezco-mde-fg) 60%, var(--ezco-mde-bg))',
         // Writers in a live note (live/live.ts): a tint each, from the
         // theme's own colours, so they follow it.
         // Not the comments' colour nor the danger colour: a suggestion's
@@ -3379,99 +3402,122 @@ export const styleModule: StyleModule = new StyleModule({
     // in the note, and the cards that show the comments, in the chrome's
     // type and palette; a comment's own text in the note's.
     // ─────────────────────────────────────────────────────────────
-    // Commented text: a tint of the comment colour, deeper for the one
-    // looked at, deeper again where two comments overlap.
+    // Commented text (the study "In the line"): an opaque amber tint, its
+    // padding running the fragments on neighbouring lines together into
+    // one soft shape (the margin takes the padding back, so nothing moves).
+    // Hovered or overlapped, deeper; the thread open, deepest. A resolved
+    // comment's text is grey: still findable, no longer asking.
     '.ezco-mde-comment': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 22%, transparent)',
-        'border-bottom': '2px solid color-mix(in srgb, var(--ezco-mde-comment-color) 55%, transparent)',
+        background: 'var(--ezco-mde-comment-highlight)',
+        padding: '0.12em 3px',
+        margin: '0 -3px',
+        'border-radius': '4px',
+        '-webkit-box-decoration-break': 'clone',
+        'box-decoration-break': 'clone',
+        transition: 'background 180ms cubic-bezier(0.2, 0.7, 0.2, 1), color 300ms cubic-bezier(0.2, 0.7, 0.2, 1)',
     },
-    '.ezco-mde-comment-stack': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 40%, transparent)',
+    '.ezco-mde-comment-stack, .ezco-mde-comment:hover': {
+        background: 'var(--ezco-mde-comment-highlight-hover)',
     },
     '.ezco-mde-comment.is-active': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 42%, transparent)',
+        background: 'var(--ezco-mde-comment-highlight-strong)',
     },
-    '.ezco-mde-comment.is-active.ezco-mde-comment-stack': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 60%, transparent)',
-    },
-    // A resolved comment's text reads as text again: its mark beside the
-    // note (comment-gutter.ts) is what keeps it findable, and the panel's
-    // "Show resolved".
     '.ezco-mde-comment.is-resolved:not(.is-active)': {
-        background: 'transparent',
-        'border-bottom': 'none',
+        background: 'var(--ezco-mde-comment-resolved)',
     },
-    // A comment's mark in the annotation column (comment-gutter.ts): a
-    // speech bubble in the comment colour on the first line of the
-    // comment's text. The comment looked at, or open over the note, has
-    // the fuller bubble, a resolved one an empty, grey one.
-    '.ezco-mde-comment-mark': {
-        position: 'absolute',
-        left: '2px',
-        width: '28px',
-        'box-sizing': 'border-box',
-        display: 'flex',
+    // A thread open: the rest of the note recedes (`is-spotlit` on the
+    // note, comments.ts), the other comments' text to the faint tint, the
+    // open one's at full ink on the deepest.
+    '.ezco-mde-body.is-spotlit': {
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 34%, var(--ezco-mde-bg))',
+        transition: 'color 300ms cubic-bezier(0.2, 0.7, 0.2, 1)',
+    },
+    '.ezco-mde-body.is-spotlit .ezco-mde-comment': {
+        background: 'var(--ezco-mde-comment-highlight-faint)',
+    },
+    '.ezco-mde-body.is-spotlit .ezco-mde-comment.is-resolved': {
+        background: 'var(--ezco-mde-comment-resolved)',
+    },
+    '.ezco-mde-body.is-spotlit .ezco-mde-comment.is-active': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'var(--ezco-mde-comment-highlight-strong)',
+    },
+    // A comment's tag (comment-gutter.ts): a pill at the end of its range,
+    // in the line: the bubble, and the thread's message count past one.
+    // Ink while its thread is open; blue while it holds something unread;
+    // faded once resolved. Widgets ProseMirror draws: their look is their
+    // classes, set when drawn, and the pointer's (`:hover`) alone.
+    '.ezco-mde-body .ezco-mde-comment-tag': {
+        position: 'relative',
+        display: 'inline-flex',
         'align-items': 'center',
-        'justify-content': 'center',
-        padding: 0,
+        gap: '3px',
+        height: '20px',
+        'box-sizing': 'border-box',
+        margin: '0 1px 0 6px',
+        padding: '0 6px 0 5px',
         border: 0,
-        'border-radius': '3px',
-        background: 'transparent',
-        color: 'var(--ezco-mde-comment-color)',
+        'border-radius': '10px',
+        'vertical-align': '0.12em',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 7%, var(--ezco-mde-bg))',
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 55%, var(--ezco-mde-bg))',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '11px',
+        'font-weight': 500,
+        'line-height': '20px',
+        'font-variant-numeric': 'tabular-nums',
         cursor: 'pointer',
-        opacity: 0.85,
-        transition: 'opacity 120ms ease-out, color 120ms ease-out',
-        'z-index': 4,
+        'user-select': 'none',
+        transition: 'background 150ms ease-out, color 150ms ease-out, opacity 200ms ease-out',
     },
-    '.ezco-mde-comment-mark > svg': {
+    '.ezco-mde-body .ezco-mde-comment-tag > svg': {
         display: 'block',
-        width: '16px',
-        height: '16px',
-        fill: 'color-mix(in srgb, var(--ezco-mde-comment-color) 22%, transparent)',
-        transition: 'fill 120ms ease-out',
+        width: '12px',
+        height: '12px',
+        flex: 'none',
     },
-    '.ezco-mde-comment-mark:hover, .ezco-mde-comment-mark:focus-visible, .ezco-mde-comment-mark.is-active, .ezco-mde-comment-mark.is-open': {
-        opacity: 1,
+    '.ezco-mde-body .ezco-mde-comment-tag:hover, .ezco-mde-body .ezco-mde-comment-tag:focus-visible': {
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 13%, var(--ezco-mde-bg))',
+        color: 'var(--ezco-mde-fg)',
         outline: 'none',
     },
-    '.ezco-mde-comment-mark.is-active > svg, .ezco-mde-comment-mark.is-open > svg': {
-        fill: 'color-mix(in srgb, var(--ezco-mde-comment-color) 55%, transparent)',
+    '.ezco-mde-body .ezco-mde-comment-tag.is-unread': {
+        color: 'var(--ezco-mde-comment-unread)',
     },
-    '.ezco-mde-comment-mark.is-resolved:not(.is-active):not(.is-open)': {
-        color: 'var(--ezco-mde-block-action-btn-color)',
+    '.ezco-mde-body .ezco-mde-comment-tag.is-resolved': {
         opacity: 0.5,
     },
-    '.ezco-mde-comment-mark.is-resolved:not(.is-active):not(.is-open) > svg': {
-        fill: 'transparent',
+    '.ezco-mde-body .ezco-mde-comment-tag.is-open, .ezco-mde-body .ezco-mde-comment-tag.is-open:hover': {
+        background: 'var(--ezco-mde-fg)',
+        color: 'var(--ezco-mde-bg)',
+        opacity: 1,
     },
-    // A draft's mark: the bubble dashed, in the accent (as the draft's text
-    // is marked); fuller while its composer is open. A comment with a reply
-    // drafted carries the accent's dot.
-    '.ezco-mde-comment-mark.is-draft': {
+    // While a thread is open the other tags recede with the text.
+    '.ezco-mde-body.is-spotlit .ezco-mde-comment-tag:not(.is-open)': {
+        opacity: 0.55,
+    },
+    // A draft's tag: the bubble dashed, in the accent; ink while its
+    // composer is open. A tag whose comment has a reply drafted carries
+    // the accent's dot.
+    '.ezco-mde-body .ezco-mde-comment-tag.is-draft': {
         color: 'var(--ezco-mde-accent)',
-        opacity: 0.9,
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 12%, var(--ezco-mde-bg))',
     },
-    '.ezco-mde-comment-mark.is-draft > svg': {
-        fill: 'color-mix(in srgb, var(--ezco-mde-accent) 18%, transparent)',
-    },
-    '.ezco-mde-comment-mark.is-draft.is-active > svg': {
-        fill: 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
-    },
-    '.ezco-mde-comment-mark.has-draft::after': {
+    '.ezco-mde-body .ezco-mde-comment-tag.has-draft::after': {
         content: '""',
         position: 'absolute',
-        top: '2px',
-        right: '3px',
-        width: '6px',
-        height: '6px',
+        top: '-2px',
+        right: '-2px',
+        width: '7px',
+        height: '7px',
         'border-radius': '50%',
         background: 'var(--ezco-mde-accent)',
+        'box-shadow': '0 0 0 1.5px var(--ezco-mde-bg)',
     },
     // Text a comment is being written about: the accent. A draft's, the
     // accent dashed: only this browser has it.
     '.ezco-mde-comment.is-draft': {
-        background: 'color-mix(in srgb, var(--ezco-mde-accent) 20%, transparent)',
-        'border-bottom-color': 'var(--ezco-mde-accent)',
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 18%, var(--ezco-mde-bg))',
     },
     '.ezco-mde-comments': {
         flex: 'none',
@@ -3628,9 +3674,6 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-text-base': '16px',
         'overflow-wrap': 'anywhere',
         transition: 'border-color 120ms ease-out',
-    },
-    '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-bubble': {
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
     },
     // A comment within the note (comment-inline.ts): its card in a box
     // that stands in the note's flow after the text's block, in the
@@ -3870,9 +3913,10 @@ export const styleModule: StyleModule = new StyleModule({
         position: 'absolute',
         inset: 0,
         'box-sizing': 'border-box',
-        border: '1px solid color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+        // Neutral: blue is unread's (comment-gutter.ts), not a thread's.
+        border: '1px solid var(--ezco-mde-context-menu-border)',
         'border-radius': '10px',
-        background: 'color-mix(in srgb, var(--ezco-mde-accent) 5%, transparent)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3%, transparent)',
         'pointer-events': 'none',
         'z-index': 0,
     },
@@ -3949,8 +3993,8 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-comment-action.is-replies[aria-expanded="true"]': {
         color: 'var(--ezco-mde-fg)',
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 60%, transparent)',
-        background: 'color-mix(in srgb, var(--ezco-mde-accent) 14%, transparent)',
+        'border-color': 'var(--ezco-mde-context-menu-border)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 8%, transparent)',
     },
     '.ezco-mde-comment-action.is-replies[aria-expanded="true"] > .ezco-mde-comment-replies-caret': {
         transform: 'rotate(180deg)',
@@ -4124,11 +4168,106 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-margin-head': {
         display: 'none',
     },
+    // The card under its range (the study's): one surface for the whole
+    // thread, the menus' own, its messages flat on it.
     '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-card': {
         'pointer-events': 'auto',
         left: 'auto',
         right: 0,
-        width: 'min(400px, 100%)',
+        width: 'min(320px, 100%)',
+    },
+    '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-card, .ezco-mde-comment-over > .ezco-mde-comment-card': {
+        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '8px',
+        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+    },
+    '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-inside, .ezco-mde-comment-over .ezco-mde-comment-inside': {
+        padding: '10px 12px 10px',
+    },
+    // Flat on the card (floating) or on the page (beside the note): a
+    // message is its byline and its text, with no box of its own.
+    '.ezco-mde-comment-margin .ezco-mde-comment-bubble, .ezco-mde-comment-over .ezco-mde-comment-bubble': {
+        border: 0,
+        padding: 0,
+        background: 'transparent',
+        'box-shadow': 'none',
+    },
+    // Beside the note (the panel), the cards rest in grey and come up to
+    // full ink when pointed at or looked at; each on the page's own
+    // surface, no border.
+    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card': {
+        color: 'var(--ezco-mde-comment-quiet)',
+        'border-radius': '8px',
+        transition: 'color 180ms ease-out, opacity 180ms ease-out',
+    },
+    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:hover, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card.is-active, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:focus-within': {
+        color: 'var(--ezco-mde-fg)',
+    },
+    // The message's text is a read-only editor's body, which sets the
+    // note's ink: in a panel card it takes the card's.
+    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card .ezco-mde-readonly .ezco-mde-body, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card .ezco-mde-comment-time': {
+        color: 'inherit',
+    },
+    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card.is-active': {
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 4%, var(--ezco-mde-bg))',
+    },
+    // A comment's author as a disc of their initials, in their writer's
+    // tint (live mode's, by the same hash), before the name.
+    '.ezco-mde-comment-avatar': {
+        display: 'inline-grid',
+        'place-items': 'center',
+        width: '20px',
+        height: '20px',
+        'border-radius': '50%',
+        flex: 'none',
+        'font-size': '9px',
+        'font-weight': 600,
+        'letter-spacing': '0.02em',
+        color: 'var(--ezco-mde-bg)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 45%, var(--ezco-mde-bg))',
+    },
+    // Under an open thread: Reply… (a field in look, the composer when
+    // pressed) and Resolve, in the amber's ink.
+    '.ezco-mde-comment-quick': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        'margin-top': '8px',
+    },
+    '.ezco-mde-comment-quick > .ezco-mde-comment-reply-field': {
+        flex: '1 1 auto',
+        'min-width': 0,
+        height: '28px',
+        padding: '0 9px',
+        'text-align': 'left',
+        'font-size': '12.5px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        cursor: 'text',
+    },
+    '.ezco-mde-comment-quick > .ezco-mde-comment-reply-field:hover, .ezco-mde-comment-quick > .ezco-mde-comment-reply-field:focus-visible': {
+        'border-color': 'var(--ezco-mde-comment-action)',
+        outline: 'none',
+    },
+    '.ezco-mde-comment-quick > .ezco-mde-comment-action.is-text': {
+        flex: 'none',
+        padding: 0,
+        border: 0,
+        background: 'none',
+        'font-size': '12px',
+        'font-weight': 500,
+        color: 'var(--ezco-mde-comment-action)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-comment-quick > .ezco-mde-comment-action.is-text:hover': {
+        'text-decoration': 'underline',
+    },
+    // The unread dot on a card's first avatar (comment-gutter.ts's unread).
+    '.ezco-mde-comment-card.is-unread .ezco-mde-comment-bubble.is-anchor .ezco-mde-comment-avatar': {
+        'box-shadow': '0 0 0 2px var(--ezco-mde-context-menu-bg), 0 0 0 3.5px var(--ezco-mde-comment-unread)',
     },
     // The composer for a new comment: over the note, by the end of the text
     // it is about, whatever the layout (a panel beside the note shows the
@@ -4149,9 +4288,6 @@ export const styleModule: StyleModule = new StyleModule({
         left: 'auto',
         right: 0,
         width: 'min(340px, 100%)',
-    },
-    '.ezco-mde-comment-over .ezco-mde-comment-bubble': {
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
     },
     // A panel: the list beside the note, scrolling on its own within the
     // note's frame, the cards in the note's order.
@@ -4623,7 +4759,7 @@ export const styleModule: StyleModule = new StyleModule({
         'margin-left': '-4px',
     },
     ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
-        `.ezco-mde-live-avatar[data-author-hue="${k}"]`,
+        `.ezco-mde-live-avatar[data-author-hue="${k}"], .ezco-mde-comment-avatar[data-author-hue="${k}"]`,
         { background: `var(--ezco-mde-author-${k})` },
     ])),
     '.ezco-mde-live-more': {

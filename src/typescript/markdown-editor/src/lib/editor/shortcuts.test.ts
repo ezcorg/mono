@@ -180,7 +180,7 @@ describe('Panels', () => {
 
     it('⌘⇧M puts the comments panel beside the note away, and brings it back', async () => {
         // No rail: room beside the note for the panel the host asked for.
-        const { editor, container } = await open({ fileTree: undefined })
+        const { editor, container } = await open({ fileTree: undefined, comments: { margin: { layout: 'panel' } } })
         await (editor.storage as any).settings.ready
         const comments = (editor.storage as any).comments as CommentsStorage
         await waitFor(() => comments.comments().length === 1, 5000)

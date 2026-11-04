@@ -103,9 +103,9 @@ const menuLabels = async (message: HTMLElement) => {
 }
 /** How many groups the last menu read had (the lines between them, plus one). */
 let menuGroups = 0
-/** The marks in the annotation column beside the note. */
-const marks = (c: HTMLElement) => [...(c.querySelector('.ezco-mde-annotations') as HTMLElement).querySelectorAll<HTMLElement>('.ezco-mde-comment-mark')]
-/** The mark on the line comment `id` starts on. */
+/** The comments' tags, at the ends of their ranges in the note (comment-gutter.ts). */
+const marks = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.ezco-mde-body .ezco-mde-comment-tag')]
+/** The tag of comment `id` (drawn again as its state changes: found afresh each time). */
 const markOfIn = (c: HTMLElement, id: string) => marks(c).find((m) => (JSON.parse(m.dataset.comments!) as string[]).includes(id))!
 const clickText = async (editor: MarkdownEditor, comments: CommentsStorage, id: string) => {
     const r = comments.comments().find((c) => c.id === id)!.target.range!
@@ -120,7 +120,7 @@ async function write(field: HTMLElement, text: string) {
 }
 
 describe('Comments float over the note', () => {
-    it('show nothing until a comment’s mark is clicked, then the comment by its text, and close on Escape; a click on the text only places the caret', async () => {
+    it('show nothing until a comment’s tag is pressed, then its thread in a card under its text, and close on Escape; a click on the text only places the caret', async () => {
         const { editor, container, comments } = await open(1100, 'float')
         expect(container.querySelector('.ezco-mde-comments')).toBeNull()
         expect(margin(container).hidden).toBe(true)
@@ -135,65 +135,64 @@ describe('Comments float over the note', () => {
         expect(comments.active()).toBeNull()
         expect(visibleCards(container)).toEqual([])
         expect(editor.state.selection.from).toBeGreaterThanOrEqual(comments.comments().find((c) => c.id === first)!.target.range!.from)
-        // The second and third start on one line: its mark opens them both,
-        // one under the other; the first clicked (`toggleComments` would
-        // take either) is looked at.
+        // A tag at the end of each range, in the line: four ranges, four
+        // tags (the second and third start on one line and end apart).
         const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
         const third = idOf(comments, 'Third, same line.')
-        await waitFor(() => marks(container).length === 3, 3000)
+        await waitFor(() => marks(container).length === 4, 3000)
         const markOf = (id: string) => markOfIn(container, id)
-        expect(markOf(second)).toBe(markOf(third))
+        expect(markOf(second)).not.toBe(markOf(third))
+        // The tag stands right after the range's last character, on its line.
+        const range = comments.comments().find((c) => c.id === second)!.target.range!
+        const end = editor.view.coordsAtPos(range.to, -1)
+        const tagBox = markOf(second).getBoundingClientRect()
+        expect(Math.abs(tagBox.left - end.right) < 12 || Math.abs(tagBox.right - end.right) < 12).toBe(true)
+        expect(tagBox.top).toBeLessThan(end.bottom)
+        expect(tagBox.bottom).toBeGreaterThan(end.top)
+        // Three messages in the second's thread (bob's reply, carol's to it).
+        expect(markOf(second).textContent).toBe('3')
+        expect(markOf(third).textContent).toBe('')
         markOf(second).click()
-        await waitFor(() => visibleCards(container).length === 2, 2000)
-        await frames()
-        expect(comments.open().sort()).toEqual([second, third].sort())
-        // (The one whose text starts first on the line is looked at.)
-        expect(comments.active()).toBe((JSON.parse(markOf(second).dataset.comments!) as string[])[0])
-        expect(markOf(second).classList.contains('is-open')).toBe(true)
-        const [upper, lower] = visibleCards(container).map((c) => c.getBoundingClientRect()).sort((a, b) => a.top - b.top)
-        expect(lower.top).toBeGreaterThanOrEqual(upper.bottom)
-        // The mark again closes them both; Close in a card's menu, that card.
-        markOf(second).click()
-        await waitFor(() => visibleCards(container).length === 0 && comments.active() === null, 2000)
-        markOf(second).click()
-        await waitFor(() => visibleCards(container).length === 2, 2000)
-        await viaMenu(messageOf(card(container, third), third), 'Close')
         await waitFor(() => visibleCards(container).length === 1, 2000)
-        expect(comments.open()).toEqual([second])
-        await waitFor(() => comments.active() === second, 2000)
         await frames()
+        expect(comments.open()).toEqual([second])
+        expect(comments.active()).toBe(second)
+        expect(markOf(second).classList.contains('is-open')).toBe(true)
+        // The note recedes around the open thread.
+        expect(editor.view.dom.classList.contains('is-spotlit')).toBe(true)
+        // The card under the range's last line, from its tag, on the note.
         const box = visibleCards(container)[0].getBoundingClientRect()
-        const text = comments.comments().find((c) => c.id === second)!.target.range!
-        // Beside its text: level with the line it starts on, right of the text's column.
-        const start = editor.view.coordsAtPos(text.from, 1)
-        expect(Math.abs(box.top - start.top)).toBeLessThan(start.bottom - start.top + 12)
-        expect(box.left).toBeGreaterThan(start.right)
-        expect(box.right).toBeLessThanOrEqual(container.getBoundingClientRect().right)
+        expect(box.top).toBeGreaterThanOrEqual(end.bottom)
+        expect(box.top - end.bottom).toBeLessThan(24)
+        expect(box.right).toBeLessThanOrEqual(editor.view.dom.getBoundingClientRect().right + 9)
+        expect(Math.abs(box.left - end.right) < 12 || Math.abs(box.right - editor.view.dom.getBoundingClientRect().right) < 10).toBe(true)
         expect(editor.view.dom.getBoundingClientRect().width).toBe(noteWidth)
-        // Within the note, beside its text, in the note's flow (the margin
-        // has nothing to show): the test below measures what moves.
-        expect(editor.view.dom.contains(visibleCards(container)[0])).toBe(true)
-        expect(margin(container).hidden).toBe(true)
-        // The bubble is lifted by the chrome's shadow and points
-        // at the text; the card around it is nothing.
+        expect(editor.view.dom.contains(visibleCards(container)[0])).toBe(false)
+        // The card is one surface (the menus', with their shadow); its
+        // messages are flat on it.
+        const cardStyle = getComputedStyle(visibleCards(container)[0])
+        expect(cardStyle.boxShadow).not.toBe('none')
+        expect(cardStyle.backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
         const bubble = visibleCards(container)[0].querySelector('.ezco-mde-comment-bubble.is-anchor') as HTMLElement
-        expect(getComputedStyle(bubble).boxShadow).not.toBe('none')
-        expect(getComputedStyle(visibleCards(container)[0]).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+        expect(getComputedStyle(bubble).boxShadow).toBe('none')
+        expect(getComputedStyle(bubble).borderTopWidth).toBe('0px')
         expect(getComputedStyle(bubble).getPropertyValue('--ezco-mde-text-base').trim()).toBe('16px')
-        // In the bubble, under the text: React and the reply count, in a row of their own.
+        // In the bubble, under the text: React and the reply count, in a row
+        // of their own; under the thread, Reply… and Resolve.
         const foot = bubble.querySelector(':scope > .ezco-mde-comment-foot') as HTMLElement
         expect(foot).not.toBeNull()
-        expect(bubble.querySelector('.ezco-mde-comment-under')).toBeNull()
-        expect(visibleCards(container)[0].querySelector('.ezco-mde-comment-under')).toBeNull()
         expect([...foot.querySelectorAll(':scope > .ezco-mde-comment-foot-row > button')].map((b) => b.getAttribute('aria-label'))).toEqual(['React', 'Hide replies'])
+        const quick = bubble.querySelector(':scope > .ezco-mde-comment-quick') as HTMLElement
+        expect([...quick.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Reply…', 'Resolve'])
         // There is no close button: the chevron's menu has Close, in the
         // last of its groups; another's comment offers no composer panel.
         expect(tool(visibleCards(container)[0], 'Close')).toBeUndefined()
         expect(await menuLabels(visibleCards(container)[0])).toEqual(['Reply', 'Edit', 'Resolve', 'Open as file', 'Delete', 'Show in comments panel', 'Close'])
         expect(menuGroups).toBe(5)
-        // The byline: who, when, then the fold; the chevron at the right.
+        // The byline: a disc of initials, who, when, then the fold; the chevron at the right.
         const head = visibleCards(container)[0].querySelector('.ezco-mde-comment-head') as HTMLElement
-        expect([...head.children].map((c) => c.className.split(' ')[0])).toEqual(['ezco-mde-comment-author', 'ezco-mde-comment-time', 'ezco-mde-comment-fold', 'ezco-mde-comment-menu-button'])
+        expect([...head.children].map((c) => c.className.split(' ')[0])).toEqual(['ezco-mde-comment-avatar', 'ezco-mde-comment-author', 'ezco-mde-comment-time', 'ezco-mde-comment-fold', 'ezco-mde-comment-menu-button'])
+        expect(head.querySelector('.ezco-mde-comment-avatar')?.textContent).toBe('AL')
         // The comment with its first replies, who and when over each; a
         // reply's own answers behind its count.
         expect(visibleCards(container)[0].querySelectorAll('.ezco-mde-comment-message').length).toBe(2)
@@ -208,16 +207,58 @@ describe('Comments float over the note', () => {
         tool(visibleCards(container)[0], 'Hide replies').click()
         await waitFor(() => visibleCards(container)[0].querySelectorAll('.ezco-mde-comment-message').length === 1, 2000)
 
+        // The tag again closes it; Escape from the card closes it.
+        markOf(second).click()
+        await waitFor(() => visibleCards(container).length === 0 && comments.active() === null, 2000)
+        expect(editor.view.dom.classList.contains('is-spotlit')).toBe(false)
+        markOf(second).click()
+        await waitFor(() => visibleCards(container).length === 1, 2000)
         visibleCards(container)[0].focus()
         await userEvent.keyboard('{Escape}')
         await waitFor(() => comments.active() === null, 2000)
         expect(margin(container).hidden).toBe(true)
         await waitFor(() => editor.isFocused, 2000)
+        // Escape in the note too, the caret left where it was.
+        markOf(third).click()
+        await waitFor(() => visibleCards(container).length === 1, 2000)
+        editor.view.focus()
+        const caret = editor.state.selection.head
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => comments.active() === null && visibleCards(container).length === 0, 2000)
+        expect(editor.state.selection.head).toBe(caret)
         // Open again, a click elsewhere in the note closes what is open.
         markOf(second).click()
-        await waitFor(() => visibleCards(container).length === 2, 2000)
+        await waitFor(() => visibleCards(container).length === 1, 2000)
         await userEvent.click(editor.view.dom.querySelector('h1') as HTMLElement)
         await waitFor(() => comments.active() === null && visibleCards(container).length === 0, 2000)
+    })
+
+    it('steps through the threads in the note’s order with ⌥↓ and ⌥↑, one open at a time', async () => {
+        const { editor, container, comments } = await open(1100, 'float')
+        await waitFor(() => marks(container).length === 4, 3000)
+        const order = comments
+            .comments()
+            .filter((c) => c.target.range)
+            .sort((a, b) => a.target.range!.from - b.target.range!.from)
+            .map((c) => c.id)
+        editor.commands.setTextSelection(1)
+        editor.view.focus()
+        await raf(2)
+        const markdown = getMarkdownContent(editor)
+        await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+        await waitFor(() => comments.active() === order[0], 2000)
+        await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+        await waitFor(() => comments.active() === order[1], 2000)
+        expect(comments.open()).toEqual([order[1]])
+        await waitFor(() => visibleCards(container).length === 1, 2000)
+        await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+        await waitFor(() => comments.active() === order[0], 2000)
+        // Round the note's start to its last.
+        await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+        await waitFor(() => comments.active() === order[order.length - 1], 2000)
+        expect(comments.open()).toEqual([order[order.length - 1]])
+        // The keys move no text.
+        expect(getMarkdownContent(editor)).toBe(markdown)
     })
 
     it('keeps a resolved comment findable in the note, and reopens it', async () => {
@@ -274,10 +315,17 @@ describe('Comments float over the note', () => {
     })
 })
 
-describe('The panel, by default', () => {
-    it('shows every comment beside the note when there is room past its text column, floats when there is not, and stays put away', async () => {
+describe('The panel, on request', () => {
+    it('shows nothing beside the note until asked; asked (⌘⇧M), every comment beside it, level with its text, where there is room, over its edge where there is not; and stays put away', async () => {
         const wide = await open(1100, undefined)
-        await waitFor(() => margin(wide.container).classList.contains('is-panel'), 3000)
+        await frames()
+        expect(margin(wide.container).classList.contains('is-floating')).toBe(true)
+        expect(visibleCards(wide.container)).toEqual([])
+        wide.editor.view.focus()
+        await userEvent.keyboard('{Control>}{Shift>}m{/Shift}{/Control}')
+        await waitFor(() => !margin(wide.container).classList.contains('is-floating'), 3000)
+        // Anchored by default: each card level with its text (the study's margin cards).
+        expect(margin(wide.container).classList.contains('is-panel')).toBe(false)
         await frames()
         expect(visibleCards(wide.container).length).toBe(3)
         // The text column keeps its measure: the panel takes only what is past
@@ -288,6 +336,8 @@ describe('The panel, by default', () => {
         expect(wide.container.querySelector('.ezco-mde-gutter')!.getBoundingClientRect().right).toBeCloseTo(body.getBoundingClientRect().left, 0)
         const narrow = await open(560, undefined)
         await waitFor(() => margin(narrow.container).classList.contains('is-floating'), 3000)
+        // (The panel asked for in the wide editor is the reader's choice, in
+        // the files the two share: shown where there is room.)
         expect(narrow.editor.view.dom.getBoundingClientRect().width).toBeGreaterThan(400)
         expect(visibleCards(narrow.container)).toEqual([])
         narrow.editor.commands.focusComment(idOf(narrow.comments, 'First.'))
@@ -317,6 +367,7 @@ describe('The panel, by default', () => {
         expect(tool(margin(wide.container), 'Hide comments panel')).toBeUndefined()
         await viaHeadMenu(wide.container, 'Hide comments panel')
         await waitFor(() => margin(wide.container).classList.contains('is-floating'), 3000)
+        expect(visibleCards(wide.container)).toEqual([])
         // The choice is a setting, in this device's file in the vault.
         expect(settingsOf(wide.editor).get('comments.panel')).toBe(false)
         const deviceFile = settingsOf(wide.editor).file('device')!
@@ -329,7 +380,7 @@ describe('The panel, by default', () => {
         again.editor.commands.focusComment(first)
         await waitFor(() => !!card(again.container, first), 2000)
         await viaMenu(messageOf(card(again.container, first), first), 'Show in comments panel')
-        await waitFor(() => margin(again.container).classList.contains('is-panel'), 3000)
+        await waitFor(() => !margin(again.container).classList.contains('is-floating'), 3000)
         expect(settingsOf(again.editor).get('comments.panel')).toBe(true)
         // Nothing of the choice in this browser: the vault has it.
         expect(localStorage.getItem('ezco-mde-comments-panel')).toBeNull()
@@ -354,7 +405,7 @@ describe('A column of comments', () => {
     it('brings the card being looked at to its text, the others out of its way', async () => {
         const { editor, container, comments } = await open(1100, 'column')
         const third = idOf(comments, 'Third, same line.')
-        await waitFor(() => marks(container).length === 3, 3000)
+        await waitFor(() => marks(container).length === 4, 3000)
         // Beside the note, the mark looks at the comment (the second and
         // third share the line: the one after the one looked at).
         markOfIn(container, third).click()
@@ -364,6 +415,16 @@ describe('A column of comments', () => {
         await waitFor(() => Math.abs(card(container, third).getBoundingClientRect().top - anchorTop(editor, comments, third)) < 2, 2000)
         expect(card(container, third).classList.contains('is-active')).toBe(true)
         expect(container.querySelector('.ezco-mde-comment.is-active')?.textContent).toBe('Paragraph 3 says')
+        // At rest a card's text is grey; the one looked at, the note's ink.
+        const ink = (id: string) => getComputedStyle(card(container, id).querySelector('.ezco-mde-comment-body') as HTMLElement).color
+        const fg = getComputedStyle(editor.view.dom).getPropertyValue('--ezco-mde-fg').trim()
+        const probe = document.createElement('span')
+        probe.style.color = fg
+        document.body.append(probe)
+        const fgColour = getComputedStyle(probe).color
+        probe.remove()
+        await waitFor(() => ink(third) === fgColour, 2000)
+        expect(ink(idOf(comments, 'First.'))).not.toBe(fgColour)
         const boxes = visibleCards(container).map((c) => c.getBoundingClientRect())
         for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(overlap(boxes[i], boxes[j])).toBe(false)
     })
@@ -375,10 +436,12 @@ describe('A column of comments', () => {
         await viaHeadMenu(container, 'Show resolved (1)')
         await waitFor(() => !!card(container, done), 2000)
         expect(card(container, done).classList.contains('is-resolved')).toBe(true)
-        // Its text in the note reads as text: no mark of its own under it.
+        // Its text in the note in the resolved grey, not the amber: still
+        // findable, no longer asking.
         const text = editor.view.dom.querySelector('.ezco-mde-comment.is-resolved') as HTMLElement
-        expect(getComputedStyle(text).borderBottomStyle).toBe('none')
-        expect(getComputedStyle(text).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+        const asking = editor.view.dom.querySelector('.ezco-mde-comment:not(.is-resolved):not(.is-active)') as HTMLElement
+        expect(getComputedStyle(text).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+        expect(getComputedStyle(text).backgroundColor).not.toBe(getComputedStyle(asking).backgroundColor)
     })
 
     it('floats after all where there is no room beside the note', async () => {
@@ -549,9 +612,11 @@ describe('Writing', () => {
         tool(document.querySelector('.ezco-mde-reaction-grid') as HTMLElement, 'More emoji').click()
         await waitFor(() => !!document.querySelector('.ezco-mde-emoji-grid .ezco-mde-emoji-cell'), 3000)
         // The grid opens by the chevron it came from, not somewhere under the card.
+        // (The column's cards ease to their places: measured once still.)
+        await frames()
         const chevron = tool(messageOf(card(container, third), third), 'Comment menu').getBoundingClientRect()
         const grid = document.querySelector('.ezco-mde-emoji-menu')!.closest('.tippy-box')!.getBoundingClientRect()
-        expect(Math.abs(grid.top - chevron.bottom)).toBeLessThan(24)
+        expect(Math.min(Math.abs(grid.top - chevron.bottom), Math.abs(grid.bottom - chevron.top))).toBeLessThan(24)
         expect(document.querySelector('.ezco-mde-emoji-heading')?.textContent).toBe('Recent')
         expect(document.querySelector('.ezco-mde-emoji-row .ezco-mde-emoji-cell')?.textContent).toBe('👍')
         expect(document.querySelector('.ezco-mde-emoji-grid .ezco-mde-emoji-cell')?.textContent).toBe('😀')
@@ -646,9 +711,9 @@ describe('Writing', () => {
         await waitFor(() => messageOf(card(container, second), carol) === null, 2000)
         const folded = messageOf(card(container, second), bob)
         expect(folded.querySelector(':scope > .ezco-mde-comment-bubble')?.classList.contains('is-collapsed')).toBe(true)
-        // The byline sits where it did: the chevron stays, the padding too.
+        // The byline sits where it did: the chevron stays, the (flat) bubble's padding too.
         expect(tool(folded, 'Comment menu')).not.toBeUndefined()
-        expect(getComputedStyle(folded.querySelector(':scope > .ezco-mde-comment-bubble') as HTMLElement).paddingTop).toBe('7px')
+        expect(getComputedStyle(folded.querySelector(':scope > .ezco-mde-comment-bubble') as HTMLElement).paddingTop).toBe('0px')
         expect(folded.querySelector('.ezco-mde-comment-content')).toBeNull()
         expect(folded.querySelector('.ezco-mde-comment-folded-hint')?.textContent).toBe('1 reply')
         expect(tool(folded, 'Expand').textContent).toBe('[+]')
@@ -730,23 +795,23 @@ describe('Writing', () => {
         editor.commands.focusComment(first)
         await waitFor(() => !!card(container, first), 2000)
         await viaMenu(messageOf(card(container, first), first), 'Show in comments panel')
-        await waitFor(() => margin(container).classList.contains('is-panel'), 3000)
+        await waitFor(() => !margin(container).classList.contains('is-floating'), 3000)
         await frames()
         expect(visibleCards(container).length).toBe(3)
         expect(container.querySelector('.ezco-mde-comments .ezco-mde-comment-margin')).not.toBeNull()
         await viaHeadMenu(container, 'Hide comments panel')
         await waitFor(() => margin(container).classList.contains('is-floating'), 3000)
         expect(container.querySelector('.ezco-mde-comments')).toBeNull()
-        // Back within the note, beside its text again.
+        // Back over the note: the one looked at under its text again.
         expect(margin(container).style.width).toBe('')
-        await waitFor(() => !!card(container, first) && editor.view.dom.contains(card(container, first)), 2000)
+        await waitFor(() => !!card(container, first) && !card(container, first).hidden, 2000)
         await frames()
         const box = card(container, first).getBoundingClientRect()
-        const start = editor.view.coordsAtPos(comments.comments().find((c) => c.id === first)!.target.range!.from, 1)
-        expect(Math.abs(box.top - start.top)).toBeLessThan(start.bottom - start.top + 12)
-        expect(box.left).toBeGreaterThan(start.right)
+        const end = editor.view.coordsAtPos(comments.comments().find((c) => c.id === first)!.target.range!.to, -1)
+        expect(box.top).toBeGreaterThanOrEqual(end.bottom)
+        expect(box.top - end.bottom).toBeLessThan(24)
         expect(editor.commands.toggleCommentsPanel()).toBe(true)
-        await waitFor(() => margin(container).classList.contains('is-panel'), 3000)
+        await waitFor(() => !margin(container).classList.contains('is-floating'), 3000)
     })
 
     it('offers nothing to write or react with without an author', async () => {
@@ -797,25 +862,25 @@ describe('Writing', () => {
         await waitFor(() => comments.comments().find((c) => c.id === first)!.replies.length === 0, 3000)
     })
 
-    it('marks a draft comment on its line, dashed, keeps it there when put down, and brings its composer back from the mark', async () => {
+    it('marks a draft comment with a tag of its own at its text’s end, dashed, keeps it there when put down, and brings its composer back from the tag', async () => {
         const { editor, container, comments } = await open(900, 'float')
-        await waitFor(() => marks(container).length === 3, 3000)
+        await waitFor(() => marks(container).length === 4, 3000)
         const { from, to } = rangeOf(editor, 'number 7')
         const line = () => editor.view.coordsAtPos(from, 1)
         const draftMark = () => marks(container).find((m) => m.dataset.kind === 'draft')
         editor.commands.setTextSelection({ from, to })
         editor.commands.startComment()
         await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
-        // Being written: a dashed mark of its own on the text's line, lit.
+        // Being written: a dashed tag of its own after the text, lit.
         await waitFor(() => !!draftMark(), 2000)
         expect(draftMark()!.classList.contains('is-draft')).toBe(true)
-        expect(draftMark()!.classList.contains('is-active')).toBe(true)
+        expect(draftMark()!.classList.contains('is-open')).toBe(true)
         expect(draftMark()!.title).toBe('Your comment, being written')
         expect(draftMark()!.querySelector('path')?.getAttribute('stroke-dasharray')).not.toBeNull()
         const box = draftMark()!.getBoundingClientRect()
         expect(box.top + box.height / 2).toBeGreaterThan(line().top)
         expect(box.top + box.height / 2).toBeLessThan(line().bottom)
-        expect(marks(container).length).toBe(4)
+        expect(marks(container).length).toBe(5)
         // In the accent, not the comments' colour.
         expect(getComputedStyle(draftMark()!).color).not.toBe(getComputedStyle(markOfIn(container, idOf(comments, 'First.'))).color)
         const field = container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text') as HTMLElement
@@ -826,7 +891,7 @@ describe('Writing', () => {
         // Put down: the composer goes, the mark stays, unlit, with the draft.
         tool(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement, 'Cancel').click()
         await waitFor(() => !container.querySelector('.ezco-mde-comment-card.is-draft'), 2000)
-        await waitFor(() => !!draftMark() && !draftMark()!.classList.contains('is-active'), 2000)
+        await waitFor(() => !!draftMark() && !draftMark()!.classList.contains('is-open'), 2000)
         expect(draftMark()!.title).toBe('Your draft comment')
         expect(editor.view.dom.querySelector('.ezco-mde-comment.is-draft')).toBeNull()
         // The mark brings the composer back, on its words, with what was typed.
@@ -834,7 +899,7 @@ describe('Writing', () => {
         await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
         expect(container.querySelector('.ezco-mde-comment.is-draft')?.textContent).toBe('number 7')
         await waitFor(() => (container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text') as HTMLElement).textContent === 'Half a comment', 2000)
-        await waitFor(() => draftMark()?.classList.contains('is-active') === true, 2000)
+        await waitFor(() => draftMark()?.classList.contains('is-open') === true, 2000)
         // Pressed again while open, the composer takes the focus back.
         ;(editor.view.dom as HTMLElement).focus()
         draftMark()!.click()
@@ -843,7 +908,7 @@ describe('Writing', () => {
         await userEvent.keyboard(', finished.')
         await userEvent.keyboard('{Control>}{Enter}{/Control}')
         await waitFor(() => comments.comments().some((c) => c.author === 'theo'), 4000)
-        await waitFor(() => !draftMark() && marks(container).length === 4, 3000)
+        await waitFor(() => !draftMark() && marks(container).length === 5, 3000)
         expect(localStorage.getItem('ezco-mde-comment-draft:Review.md:new:')).toBeNull()
         expect(localStorage.getItem('ezco-mde-comment-draft:Review.md:new:at')).toBeNull()
         const mine = comments.comments().find((c) => c.author === 'theo')!
@@ -877,8 +942,8 @@ describe('Within the note', () => {
     const lineHeight = (block: HTMLElement) => parseFloat(getComputedStyle(block).lineHeight)
 
     it('stands an open comment beside its text, the paragraph in one column and the card in the other, and leaves the Markdown alone', async () => {
-        const { editor, container, comments } = await open(900, 'float')
-        await waitFor(() => marks(container).length === 3, 3000)
+        const { editor, container, comments } = await open(900, 'float', FILES, 'theo', false, undefined, true)
+        await waitFor(() => marks(container).length === 4, 3000)
         const first = idOf(comments, 'First.')
         const markdown = getMarkdownContent(editor)
         const p2 = paragraphOf(editor, 'Paragraph 2 says')
@@ -931,8 +996,8 @@ describe('Within the note', () => {
     })
 
     it('slides the card in from under the mark as the paragraph narrows into its column, and back out as the column is given back', async () => {
-        const { editor, container, comments } = await open(900, 'float')
-        await waitFor(() => marks(container).length === 3, 3000)
+        const { editor, container, comments } = await open(900, 'float', FILES, 'theo', false, undefined, true)
+        await waitFor(() => marks(container).length === 4, 3000)
         const first = idOf(comments, 'First.')
         const p2 = paragraphOf(editor, 'Paragraph 2 says')
         const p3 = paragraphOf(editor, 'Paragraph 3 says')
@@ -955,8 +1020,10 @@ describe('Within the note', () => {
         expect(p.height).toBeCloseTo(wide.height, 0)
         expect(p3.getBoundingClientRect().top).toBeCloseTo(p3Top, 0)
         expect(b.left).toBeGreaterThanOrEqual(p.right)
-        expect(Math.abs(b.left - mark.left)).toBeLessThan(32)
-        expect(Math.abs(b.top - mark.top)).toBeLessThan(lineHeight(p2))
+        // (From the note's right edge: the tag is in the line now, not in
+        // the column beside it.)
+        expect(b.left).toBeGreaterThanOrEqual(mark.right)
+        expect(Math.abs(b.top - lineTop(editor, 'Paragraph 2 says'))).toBeLessThan(lineHeight(p2))
         expect(getComputedStyle(p2).overflow).toBe('clip')
         // Half way: the column part open and the text in it, the card part way in.
         for (const a of moving()) a.currentTime = 150
@@ -996,10 +1063,16 @@ describe('Within the note', () => {
     })
 
     it('opens two comments on a paragraph one under the other beside it, and a click elsewhere closes them', async () => {
-        const { editor, container, comments } = await open(900, 'float')
-        await waitFor(() => marks(container).length === 3, 3000)
+        const { editor, container, comments } = await open(900, 'float', FILES, 'theo', false, undefined, true)
+        await waitFor(() => marks(container).length === 4, 3000)
         const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
+        const third = idOf(comments, 'Third, same line.')
+        // (A tag opens its own thread and closes the others: two stand open
+        // together as a stack does, or as the command opens them.)
         markOfIn(container, second).click()
+        await waitFor(() => visibleCards(container).length === 1, 2000)
+        await frames()
+        editor.commands.toggleComments([third])
         await waitFor(() => visibleCards(container).length === 2, 2000)
         await frames()
         const p3 = paragraphOf(editor, 'Paragraph 3 says')
@@ -1019,7 +1092,7 @@ describe('Within the note', () => {
     })
 
     it('stands the card under the paragraph instead where the reader asks, moving what follows down', async () => {
-        const { editor, container, comments } = await open(900, 'float')
+        const { editor, container, comments } = await open(900, 'float', FILES, 'theo', false, undefined, true)
         await settingsOf(editor).set('comments.beside', false)
         const first = idOf(comments, 'First.')
         const p2 = paragraphOf(editor, 'Paragraph 2 says')
@@ -1048,7 +1121,7 @@ describe('Within the note', () => {
     })
 
     it('writes a reply within the note without touching the note', async () => {
-        const { editor, container, comments } = await open(900, 'float')
+        const { editor, container, comments } = await open(900, 'float', FILES, 'theo', false, undefined, true)
         const first = idOf(comments, 'First.')
         const markdown = getMarkdownContent(editor)
         editor.commands.focusComment(first)
@@ -1414,48 +1487,49 @@ describe('What a comment shows', () => {
         expect(settingsOf(again.editor).get('comments.anchored')).toBe(false)
     })
 
-    it('marks each comment’s first line with a bubble in the column beside the note, level with the line; beside a panel a click looks at the comment, or at each in turn', async () => {
-        const { editor, container, comments } = await open(1100, 'panel')
+    it('tags each range at its end, in the line; ranges ending together share one tag; beside a panel a press looks at the comment, or at each in turn', async () => {
+        // A fifth comment whose quote ends where the first's does: a stack.
+        const files = { ...FILES, ...Object.fromEntries([comment('dave', '07', '2 says', 'Stacked.')]) }
+        const { editor, container, comments } = await open(1100, 'panel', files)
         await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
-        // Four comments on three lines: the second and third start on the
-        // same paragraph (one mark for both); the fourth is resolved, and
-        // marked still, its text no longer highlighted.
-        await waitFor(() => marks(container).length === 3, 3000)
+        // Five comments, four range ends: the first and dave's share one
+        // tag; the resolved fourth is tagged still, faded.
+        await waitFor(() => marks(container).length === 4, 3000)
         const first = idOf(comments, 'First.')
-        const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
+        const stacked = idOf(comments, 'Stacked.')
         const third = idOf(comments, 'Third, same line.')
         const done = idOf(comments, 'Done already.')
         const markOf = (id: string) => markOfIn(container, id)
-        expect(markOf(third)).toBeDefined()
-        expect(markOf(third)).toBe(markOf(second))
+        expect(markOf(stacked)).toBe(markOf(first))
+        expect(markOf(third)).not.toBe(markOf(first))
         expect(markOf(done).classList.contains('is-resolved')).toBe(true)
         expect(markOf(first).classList.contains('is-resolved')).toBe(false)
         expect(markOf(first).querySelector('svg')).not.toBeNull()
-        expect(markOf(third).title).toBe('2 comments')
-        // The column stands right of the note, before the panel, and the
-        // mark on the first line of its comment's text.
-        const column = container.querySelector('.ezco-mde-annotations') as HTMLElement
-        const note = editor.view.dom.getBoundingClientRect()
-        expect(column.getBoundingClientRect().left).toBeGreaterThanOrEqual(note.right - 1)
-        expect(column.getBoundingClientRect().right).toBeLessThanOrEqual(margin(container).getBoundingClientRect().left + 1)
-        const lineOf = (id: string) => editor.view.coordsAtPos(comments.comments().find((c) => c.id === id)!.target.range!.from, 1)
+        expect(markOf(first).title).toBe('2 comments')
+        expect(markOf(first).textContent).toBe('2')
+        // In the note's flow, after the range's last character, on its line;
+        // nothing in the annotation column or the block gutter.
+        const range = comments.comments().find((c) => c.id === first)!.target.range!
+        const end = editor.view.coordsAtPos(range.to, -1)
         const box = markOf(first).getBoundingClientRect()
-        expect(box.top + box.height / 2).toBeGreaterThan(lineOf(first).top)
-        expect(box.top + box.height / 2).toBeLessThan(lineOf(first).bottom)
-        expect(box.left).toBeGreaterThanOrEqual(column.getBoundingClientRect().left)
-        expect(box.right).toBeLessThanOrEqual(column.getBoundingClientRect().right)
-        // The block glyphs in the gutter are untouched by the marks.
-        expect(container.querySelectorAll('.ezco-mde-gutter .ezco-mde-comment-mark').length).toBe(0)
-        // A click looks at the comment; on a line two start on, at each in turn.
+        expect(editor.view.dom.contains(markOf(first))).toBe(true)
+        expect(box.top + box.height / 2).toBeGreaterThan(end.top)
+        expect(box.top + box.height / 2).toBeLessThan(end.bottom)
+        expect(box.right).toBeLessThanOrEqual(editor.view.dom.getBoundingClientRect().right)
+        expect((container.querySelector('.ezco-mde-annotations') as HTMLElement).children.length).toBe(0)
+        expect(container.querySelectorAll('.ezco-mde-gutter .ezco-mde-comment-tag').length).toBe(0)
+        // The note's text is the same with the tags in it.
+        expect(editor.getText()).not.toContain('2 comments')
+        // A press looks at the comment; on a stack, at each in turn.
+        markOf(third).click()
+        await waitFor(() => comments.active() === third, 2000)
+        await waitFor(() => markOf(third).classList.contains('is-active'), 2000)
         markOf(first).click()
         await waitFor(() => comments.active() === first, 2000)
-        await waitFor(() => markOf(first).classList.contains('is-active'), 2000)
-        markOf(third).click()
-        await waitFor(() => comments.active() === third, 2000)
-        markOf(third).click()
-        await waitFor(() => comments.active() === second, 2000)
-        markOf(third).click()
-        await waitFor(() => comments.active() === third, 2000)
+        markOf(first).click()
+        await waitFor(() => comments.active() === stacked, 2000)
+        markOf(first).click()
+        await waitFor(() => comments.active() === first, 2000)
     })
 
     it('shows a quoted passage as a portal: its paragraph around it, the words marked, and where they are', async () => {

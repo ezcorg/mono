@@ -136,6 +136,10 @@ export interface TestState {
      *  for an editor on its own: every pane's tabs, which is focused, the
      *  splits, and whether a handle is held. */
     workspace: WorkspaceTestState | null
+    /** The open note's comments: how many threads, for which note they
+     *  were last read, the threads open and the one looked at, the tags
+     *  drawn and those unread. */
+    comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number } | null
     busy: Busy[]
 }
 
@@ -351,6 +355,12 @@ function readState(editor: Editor): TestState {
     // pane) is busy, as a load is.
     const workspace = workspaces.get(editor)?.() ?? null
     if (workspace && workspace.switching > 0) busy.push('workspace')
+    // Comments (comments.ts) and their tags (comment-gutter.ts).
+    const c = (editor.storage as unknown as { comments?: { comments?: () => unknown[]; readFor?: () => string | null; revealing?: () => string | null; open?: () => string[]; active?: () => string | null } }).comments
+    const tags = dom ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-comment-tag')] : []
+    const comments = c?.comments
+        ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length }
+        : null
 
     return {
         file: {
@@ -372,6 +382,7 @@ function readState(editor: Editor): TestState {
         share: shareState,
         previews,
         workspace,
+        comments,
         busy,
     }
 }

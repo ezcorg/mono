@@ -1036,3 +1036,26 @@ Incidental findings, deferred (see AGENTS.md).
 - witmproxy's `Cargo.toml` comment "# HTTP client for plugins" sits above
   `reqwest`, which serves the CLI, the updater and tenant resolution,
   not plugins.
+## Comments (m4, found on the way)
+
+- Reactions (and so a ✅'s resolution) never cross a share: they live in
+  `.vault/state/<identity>/reactions.jsonl`, a hidden path the share's
+  policy refuses. A joiner's reactions stay in its copy of the share
+  (`.vault/joined/state/`). Needs a decision in the vault (a replicated,
+  per-identity reactions file under the comment folder, or a hidden path
+  the policy admits for `comment` grants).
+- A share's `paths` are fixed at creation: an attachment added to the
+  note after it was shared (a new `![[image.png]]`) is not covered and
+  never replicates; only the comment folder grows (it is a prefix).
+- In a read-only note (a reader's share copy, not live) the selection
+  menu's button is drawn but covered: the note's subtree takes the
+  pointer (Playwright: "ezco-mde-body intercepts pointer events").
+- `codeblock.test.ts` fails three cases in Firefox on the base commit
+  too (c99bc398): the plain-fence, ArrowDown-out and copy/cut cases.
+- Every demo joiner writes comments as `guest` (App.tsx), and comment
+  files are named by handle and minute: two joiners in one minute make a
+  conflict copy whose name `authorOf` cannot parse.
+- The `comment` role may write any path under `comments/`, others'
+  comment files included (share policy, predates m4).
+- An orphaned comment's card, opened while the deleted words' selection
+  stands, floats over the paragraph's text.

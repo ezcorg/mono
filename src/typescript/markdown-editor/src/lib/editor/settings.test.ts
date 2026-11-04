@@ -122,7 +122,7 @@ describe('Settings', () => {
         expect(settings.get('comments.openOnClick')).toBe(true)
         expect(settings.chosen('comments.step')).toBeUndefined()
         expect(settings.get('comments.step')).toBe(32)
-        expect(settings.get('comments.anchored')).toBe(false)
+        expect(settings.get('comments.anchored')).toBe(true)
         expect(settings.scopes()).toEqual(['global', 'device', 'instance'])
         expect(settings.file('instance')).toBe('.settings/theo/instances/test.yaml')
         // The schema beside the files, for other editors.
@@ -209,7 +209,7 @@ describe('Settings', () => {
         // Narrowed by what is typed after `settings/`.
         await userEvent.clear(input(container))
         await userEvent.type(input(container), 'settings/anch')
-        await waitFor(() => labels(container).filter((l) => !l.startsWith('Change') && !l.startsWith('Open')).join() === 'Comments › Anchored: off', 2000)
+        await waitFor(() => labels(container).filter((l) => !l.startsWith('Change') && !l.startsWith('Open')).join() === 'Comments › Anchored: on', 2000)
         // The file, opened as code: the YAML in a code view with the
         // schema (completion and checking) and the note's chrome put away.
         await userEvent.clear(input(container))
@@ -692,10 +692,14 @@ describe('Settings', () => {
     it('keeps the panel’s choices and the fold as settings; without settings, in this browser as before', async () => {
         const { container, vault, settings } = await open({ 'Note.md': NOTE, [COMMENT[0]]: COMMENT[1] })
         const margin = () => container.querySelector('.ezco-mde-comment-margin') as HTMLElement
+        // Nothing beside the note until asked (the panel's default is off).
+        await waitFor(() => !!margin()?.classList.contains('is-floating'), 3000)
+        // Shown, and a list of its own, by the file.
+        await vault.fs.mkdir('.settings/theo', { recursive: true })
+        await vault.fs.writeFile('.settings/theo/global.yaml', 'comments:\n  panel: true\n  anchored: false\n')
         await waitFor(() => !!margin()?.classList.contains('is-panel'), 3000)
         // Anchored by the file: the panel becomes a column, level with the text.
-        await vault.fs.mkdir('.settings/theo', { recursive: true })
-        await vault.fs.writeFile('.settings/theo/global.yaml', 'comments:\n  anchored: true\n  step: 8\n')
+        await vault.fs.writeFile('.settings/theo/global.yaml', 'comments:\n  panel: true\n  anchored: true\n  step: 8\n')
         await waitFor(() => settings.get('comments.anchored') === true, 3000)
         await waitFor(() => !margin().classList.contains('is-panel') && !margin().classList.contains('is-floating'), 3000)
         expect(getComputedStyle(margin()).getPropertyValue('--ezco-mde-comment-step').trim()).toBe('8px')
@@ -715,9 +719,9 @@ describe('Settings', () => {
         })
         created.push({ editor, container: box, vault: plain })
         expect(settingsOf(editor)).toBeNull()
-        await waitFor(() => !!box.querySelector('.ezco-mde-comment-margin')?.classList.contains('is-panel'), 3000)
+        await waitFor(() => !!box.querySelector('.ezco-mde-comment-margin')?.classList.contains('is-floating'), 3000)
         editor.commands.toggleCommentsPanel()
-        await waitFor(() => localStorage.getItem('ezco-mde-comments-panel') === 'float', 2000)
+        await waitFor(() => localStorage.getItem('ezco-mde-comments-panel') === 'column', 2000)
         expect(await plain.fs.exists('.settings')).toBe(false)
     })
 })

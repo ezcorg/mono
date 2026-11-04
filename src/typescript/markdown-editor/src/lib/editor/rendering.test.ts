@@ -116,6 +116,9 @@ async function open(width: number, theme: Theme) {
         autoSave: true,
         size: { width, height: 700, scroll: true },
         services: ['resolver', 'index', 'search', 'files', 'comments'],
+        // The host asks for the panel (the default is nothing beside the
+        // note until asked): the picture with it beside the note.
+        comments: { margin: { layout: 'panel' } },
     })
     const { editor, container } = made
     setTheme(theme, editor)
@@ -276,12 +279,13 @@ describe('The note rendered, every block kind and a comment', () => {
                 expect(margin(container).classList.contains('is-panel')).toBe(false)
                 expect(noteBox.width).toBeGreaterThan(400)
             }
-            // The comment's mark in the annotation column, on its line.
-            const mark = container.querySelector('.ezco-mde-annotations .ezco-mde-comment-mark') as HTMLElement
+            // The comment's tag, in the line after its words' end.
+            const mark = container.querySelector('.ezco-mde-body .ezco-mde-comment-tag') as HTMLElement
             expect(mark).not.toBeNull()
-            const commented = editor.view.coordsAtPos(comments.comments()[0].target.range!.from)
-            expect(mark.getBoundingClientRect().top).toBeGreaterThanOrEqual(commented.top - 2)
-            expect(mark.getBoundingClientRect().top).toBeLessThan(commented.bottom)
+            const commented = editor.view.coordsAtPos(comments.comments()[0].target.range!.to, -1)
+            const tagBox = mark.getBoundingClientRect()
+            expect(tagBox.top + tagBox.height / 2).toBeGreaterThan(commented.top)
+            expect(tagBox.top + tagBox.height / 2).toBeLessThan(commented.bottom)
 
             // ── Nothing wider than the host ──
             expect(pastTheSides(container)).toEqual([])
@@ -321,6 +325,8 @@ describe('The note rendered, every block kind and a comment', () => {
             record('note', themed(note, allowed, 'the note'))
             record('wrapper', themed(container.querySelector('.ezco-mde'), allowed, 'the editor'))
             record('composer bubble', themed(bubble, allowed, 'the composer bubble'))
+            // The composer's surface is its card (the message flat on it).
+            record('composer card', themed(draft, allowed, 'the composer card'))
             record('composer field', themed(draft.querySelector('.ezco-mde-comment-text'), allowed, 'the composer field'))
             themed(post, allowed, 'the Comment button')
             themed(cancel, allowed, 'the Cancel button')
@@ -355,11 +361,11 @@ describe('The note rendered, every block kind and a comment', () => {
                 const light = seen.light!
                 expect(colours.bg).not.toBe(light.bg)
                 expect(colours.fg).not.toBe(light.fg)
-                for (const what of ['note color', 'composer bubble background', 'toolbar background', 'slash menu background', 'slash menu color', 'code background']) {
+                for (const what of ['note color', 'composer card background', 'toolbar background', 'slash menu background', 'slash menu color', 'code background']) {
                     expect(colours[what], `${what} in dark should differ from light's ${light[what]}`).not.toBe(light[what])
                 }
                 // Darker surfaces, lighter text: the code blocks flipped with the note.
-                for (const what of ['bg', 'composer bubble background', 'toolbar background', 'slash menu background', 'code background']) {
+                for (const what of ['bg', 'composer card background', 'toolbar background', 'slash menu background', 'code background']) {
                     expect(lightness(colours[what]), `${what} in dark (${colours[what]}) should be darker than light's ${light[what]}`).toBeLessThan(lightness(light[what]))
                 }
                 for (const what of ['fg', 'note color', 'slash menu color']) {
