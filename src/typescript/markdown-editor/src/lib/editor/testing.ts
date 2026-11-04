@@ -198,6 +198,11 @@ export interface TestState {
      *  still loading. Not part of `busy` (a provider's page may never
      *  come back offline): wait on them where a step needs them. */
     media: { players: number; playing: number; framesLoaded: number; images: number; imagesLoading: number }
+    /** The note's doodles (extensions/doodle.ts), as drawn: each one's
+     *  file, its strokes (`author/t` keys, in the drawing's order), whether
+     *  a stroke is being drawn, and the refusal said (a commenter's press),
+     *  or null. */
+    doodles: { file: string | null; strokes: string[]; drawing: boolean; refused: string | null }[]
     /** The current share (the note shown is in it), or null; `all`: every
      *  share open here, in the order opened. */
     share: { id: string; role: string | null; peers: number; joining: boolean; all: { id: string; entry: string; role: string | null; peers: number }[] } | null
@@ -700,6 +705,16 @@ function readState(editor: Editor): TestState {
         imagesLoading: images.filter((img) => !img.complete).length,
     }
 
+    // Doodles, from their drawing.
+    const doodles = dom
+        ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-doodle')].map((box) => ({
+              file: box.dataset.file ?? null,
+              strokes: [...box.querySelectorAll<SVGPathElement>('.ezco-mde-doodle-sheet g > path')].map((p) => `${p.dataset.author}/${p.dataset.t}`),
+              drawing: box.dataset.drawing === 'true',
+              refused: box.dataset.refused || null,
+          }))
+        : []
+
     // Link previews in flight.
     // (The extension's storage is `linkPreviews`: read as `linkPreview`
     // before m4, `previews` was always 0 and idle never waited for one.)
@@ -748,6 +763,7 @@ function readState(editor: Editor): TestState {
         toolbar,
         popover,
         media,
+        doodles,
         share: shareState,
         previews,
         workspace,

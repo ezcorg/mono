@@ -1292,7 +1292,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'none',
     },
     // (`!important`: CodeMirror's own base theme makes the scroller a flex box with one.)
-    '.ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-terminal': {
+    '.ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-terminal, .ezco-mde-body .cm-editor[data-fold="head"] > .ezco-mde-doodle, .ezco-mde-body .cm-editor[data-doodle] > .cm-svg-preview': {
         display: 'none !important',
     },
     // A code block's scroller is folded away (and a terminal's never shown)
@@ -1302,7 +1302,7 @@ export const styleModule: StyleModule = new StyleModule({
     // With `display: none` the gutter measured 0, and the first tab's icon
     // column fell to the toolbar's floor, narrower than a fence's beside
     // it. Hidden, the code takes no focus; clipped, nothing of it shows.
-    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence][data-terminal] > .cm-scroller': {
+    '.ezco-mde-body .cm-editor[data-fold="head"] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence][data-terminal] > .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence][data-doodle] > .cm-scroller': {
         height: '0 !important',
         'min-height': '0 !important',
         'max-height': '0 !important',
@@ -1455,6 +1455,123 @@ export const styleModule: StyleModule = new StyleModule({
         'line-height': '20px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'user-select': 'none',
+    },
+    // A doodle (extensions/doodle.ts): the code area's surface and edges,
+    // as a terminal's, the sheet in it at the drawing's 2:1, the tools in
+    // a row under it in the chrome's type. Each ink is the chrome's own
+    // meaning colour (the file carries literals for elsewhere), so a
+    // drawing follows the theme.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
+        background: 'var(--cm-background)',
+        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-radius': '0 8px 8px 8px',
+        padding: '0',
+        'min-width': '0',
+        overflow: 'hidden',
+        '--ezco-mde-doodle-ink': 'var(--ezco-mde-fg)',
+        '--ezco-mde-doodle-blue': 'var(--ezco-mde-accent)',
+        '--ezco-mde-doodle-red': 'var(--ezco-mde-danger)',
+        '--ezco-mde-doodle-amber': 'var(--ezco-mde-warning, var(--ezco-mde-comment-color))',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet': {
+        display: 'block',
+        width: '100%',
+        height: 'auto',
+        'aspect-ratio': '2 / 1',
+        background: 'var(--ezco-mde-bg)',
+        'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
+        cursor: 'crosshair',
+        // The pointer draws: no scrolling or zooming by touch on the sheet.
+        'touch-action': 'none',
+        'user-select': 'none',
+        outline: 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet:focus, .ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet:focus-visible': {
+        outline: 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-sheet': {
+        cursor: 'default',
+    },
+    // Nothing to choose for a reader who may not draw: the row stays (its
+    // height, for the refusal said on a press), its tools do not.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-tools > :not(.ezco-mde-doodle-notice)': {
+        display: 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="ink"]': { stroke: 'var(--ezco-mde-doodle-ink)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="blue"]': { stroke: 'var(--ezco-mde-doodle-blue)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="red"]': { stroke: 'var(--ezco-mde-doodle-red)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="amber"]': { stroke: 'var(--ezco-mde-doodle-amber)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '12px',
+        padding: '4px 8px',
+        'min-height': '28px',
+        'box-sizing': 'border-box',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': '20px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'user-select': 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-group': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '2px',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '22px',
+        height: '22px',
+        padding: '0',
+        border: '0',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'inherit',
+        font: 'inherit',
+        cursor: 'pointer',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button[aria-checked="true"]': {
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // An ink's swatch: a dot of the colour.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink::before': {
+        content: '""',
+        width: '12px',
+        height: '12px',
+        'border-radius': '50%',
+        background: 'currentColor',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="ink"]': { color: 'var(--ezco-mde-doodle-ink)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="blue"]': { color: 'var(--ezco-mde-doodle-blue)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="red"]': { color: 'var(--ezco-mde-doodle-red)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="amber"]': { color: 'var(--ezco-mde-doodle-amber)' },
+    // A width's sample: a bar as thick as the line (3, 6, 12 units drawn
+    // at 2, 3 and 5 px).
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width::before': {
+        content: '""',
+        width: '12px',
+        height: '2px',
+        'border-radius': '2px',
+        background: 'var(--ezco-mde-fg)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="6"]::before': { height: '3px' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="12"]::before': { height: '5px' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:disabled': {
+        opacity: '0.4',
+        cursor: 'default',
+        background: 'transparent',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-notice': {
+        'margin-left': 'auto',
+        'white-space': 'nowrap',
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
     },
     // ─────────────────────────────────────────────────────────────
     // A workspace (src/lib/workspace): panes placed by the splits in one

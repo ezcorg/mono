@@ -3,6 +3,9 @@ import type { Transaction } from '@tiptap/pm/state'
 import { keepApartFromCodeAbove } from '../extensions/code-tabs'
 import { TERMINAL_LANGUAGE } from '../extensions/terminal'
 import { openEmbedPrompt } from '../extensions/embed-command'
+import { DOODLE_LANGUAGE, doodleFileName, emptyDoodle } from '../extensions/doodle'
+import { NAMED_HERE } from '../extensions/code-inner'
+import { persistenceOf } from '../extensions/filesystem'
 
 /**
  * Default slash-command palette for the markdown editor.
@@ -94,6 +97,17 @@ export const defaultSlashCommands: SlashCommand[] = ([
                 .run(),
     },
     {
+        title: 'Doodle',
+        description: 'A drawing anyone in the note can draw on, kept as an SVG file',
+        icon: '✎',
+        // A ```doodle <file> fence (extensions/doodle.ts): a code block
+        // naming a new SVG file, its window drawing the file. The file is
+        // written from the fence's sheet when the block opens it (off
+        // line), or by live mode's writer (live, named here: the writer's
+        // own new file). "draw" finds it too (the description's "drawing").
+        command: ({ editor, range }) => insertDoodle(editor, range),
+    },
+    {
         title: 'Quote',
         description: 'Capture a quotation',
         icon: '“',
@@ -169,3 +183,22 @@ export const defaultSlashCommands: SlashCommand[] = ([
         },
     },
 ] satisfies SlashCommand[]).map((command) => ({ ...command, kind: 'insert' as const }))
+
+/** `/doodle`: a doodle fence after the caret's block, naming a new file
+ *  beside the note's attachments, its body the empty sheet. Named here
+ *  (`NAMED_HERE`), so a live writer takes the file for its person's own
+ *  (fence-files.ts) as a file named in a fence's field is. */
+function insertDoodle(editor: any, range: any): void {
+    const file = doodleFileName(persistenceOf(editor)?.options.filepath)
+    editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({ type: 'ezcodeBlock', attrs: { language: DOODLE_LANGUAGE, file }, content: [{ type: 'text', text: emptyDoodle() }] })
+        .command(({ tr }: { tr: Transaction }) => {
+            keepApartFromCodeAbove(tr)
+            tr.setMeta(NAMED_HERE, file)
+            return true
+        })
+        .run()
+}

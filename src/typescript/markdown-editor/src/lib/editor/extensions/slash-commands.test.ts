@@ -47,7 +47,7 @@ describe('Slash commands', () => {
         const editor = await typing('Hello')
         await userEvent.keyboard('{Enter}/')
         await waitFor(() => !!menu(), 2000)
-        expect(titles()).toEqual(['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter'])
+        expect(titles()).toEqual(['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Doodle', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter'])
         expect(selected()).toBe('Heading 1')
         expect(rows()[0].getAttribute('aria-selected')).toBe('true')
         expect(rows()[1].getAttribute('aria-selected')).toBe('false')
@@ -93,6 +93,21 @@ describe('Slash commands', () => {
         expect(heading.textContent).toBe('')
         await userEvent.keyboard('Third')
         expect(getMarkdownContent(editor)).toMatch(/^Hello\n\n### Third/)
+    })
+
+    it('finds Doodle by /draw too, and puts a doodle fence naming a new SVG under attachments/', async () => {
+        const editor = await typing('Sketch')
+        await userEvent.keyboard('{Enter}/draw')
+        await waitFor(() => rows().length === 1, 2000)
+        expect(titles()).toEqual(['Doodle'])
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => !menu(), 2000)
+        const fence = editor.state.doc.content.content.find((n) => n.type.name === 'ezcodeBlock')!
+        expect(fence.attrs.language).toBe('doodle')
+        expect(fence.attrs.file).toMatch(/^attachments\/doodle-[a-z0-9]{1,6}\.svg$/)
+        expect(fence.textContent.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
+        expect(getMarkdownContent(editor)).toContain(`\`\`\`doodle ${fence.attrs.file}\n<svg`)
+        await waitFor(() => !!document.querySelector('.cm-editor[data-doodle] .ezco-mde-doodle-sheet'), 8000)
     })
 
     it('runs a command on a press, keeping the note’s focus', async () => {

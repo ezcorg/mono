@@ -1036,3 +1036,78 @@ Builder's note checked against this: the layout numbers (443 px at 1400;
 472 + 960 at 1000) and the counts (12-14 steps, about 2 s, no line on a
 later open) are as seen; the snapshot is now 339 files, not 323. The note
 does not cover a snapshot that fails to load.
+
+## doodle (2026-11-04)
+
+Acceptance pass for `wip/doodle` at 0252f6d3. My own dev server on
+5225, both browsers, 2 workers, `--acceptance`. Cases are
+`accept-dd-*` in `scenarios/accept-doodle.scenario.mjs`. Final run:
+11/12 (the one failure is a neighbour, Chromium only). Shots are
+under `shots/m4-accept-doodle-*.png`, at 50%.
+
+The item: "A `/doodle` or `/draw` component (a simple collaborative
+drawing canvas, where content is synchronized to a file …)". Try:
+`/doodle` and `/draw`, draw, undo, reload, the file in the vault (open
+it from the title bar), two peers drawing at the same time on a share,
+a commenter drawing.
+
+### The item
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| New note, `/doodle`, three strokes (ink, blue, red). Undo by the button under the sheet, a new stroke, then Ctrl+Z. The vault file holds the 2 strokes left. Reload: the same 2 strokes. The SVG opened from the title bar (typed its name, pressed its row): a picture of both strokes. Back to the note: still 2 | pass | pass | `accept-dd-doodle-draw-undo-reload-open` | `undo-chromium`, `reloaded-firefox`, `file-opened-chromium` |
+| New note, `/draw` makes the doodle. Shared to edit; the peer joins by pasting the link. Both draw twice. In Chromium both buttons are held at once and released together. In Firefox the strokes go one after the other with no wait between, because Playwright's Firefox has one pointer across pages (the harness's limit). Both sides show the same 4 strokes in the same order, from 2 authors; the host's file holds all 4. The host's Ctrl+Z takes only its own last stroke, on both sides | pass | pass (one after the other) | `accept-dd-draw-two-peers-at-once` | `two-peers-host-chromium`, `two-peers-peer-firefox` |
+| Shared to comment; the commenter sees no inks and no Undo. It draws anyway and gets "Drawing needs edit rights: you may comment on this note" under the sheet. Its Ctrl+Z takes nothing. Both sides and the file are unchanged | pass | pass | `accept-dd-commenter-draws` | `commenter-chromium`, `commenter-firefox` |
+
+### Neighbours (three)
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Two doodles in one note: a stroke in the first, a press under it to keep writing, a line, `/draw`. Each doodle gets its own file. Ctrl+Z in the second leaves the first alone. Each file holds 1 stroke, and both come back after a reload | **fails**: the press under the doodle puts the focus in the doodle's file-name field (below) | pass | `accept-dd-n-two-doodles-one-note` | `press-under-chromium`, `two-doodles-firefox` |
+| The peer (edit link) opens the doodle's SVG from its own title bar: a picture of the host's 2 strokes | pass | pass | `accept-dd-n-peer-opens-file` | `peer-file-firefox` |
+| Dark theme by the title bar's ☾ after drawing: the sheet turns dark (rgb 30,30,30), the ink stroke turns light (rgb 228,228,231), amber is the theme's warning colour | pass | pass | `accept-dd-n-dark-ink` | `dark-firefox` |
+
+### What failed or looked wrong, ranked
+
+1. **Chromium: a press under a doodle that ends the note focuses the
+   doodle's file-name field, not the note** (neighbour,
+   `accept-dd-n-two-doodles-one-note`). Steps: new note, `# Title`,
+   Enter, `/doodle`, draw a stroke. Then click about 30 px below the
+   sheet and type `Second one:`. Seen: the text goes into the tab's
+   field (`…doodle-gycaf.svgSecond one:draw`), and its dropdown offers
+   *Save as* / *Rename to* that name. One Enter would rename or copy
+   the drawing's file. In Firefox the same press adds a paragraph after
+   the doodle, and typing lands there. The note ends with the fence
+   (no paragraph after it). Not checked: whether any code fence that
+   ends a note does this too, or only the doodle.
+2. **Typing the doodle's file name whole into the title bar and
+   pressing Enter creates an empty file instead of opening the
+   doodle's file** (the item's "open it from the title bar";
+   neighbouring behaviour, title bar). Steps: type
+   `dd-sketch-…-doodle-….svg` (the name without `attachments/`) and
+   press Enter. The first row is "Create new file", so you get an
+   empty `.svg` at the root, shown as the bare text "SVG parse error".
+   The real file is the fourth row. Pressing that row works, which is
+   what the case does now. A person reading the tab's name would type
+   it like this.
+3. Minor, cosmetic: the tab's name is cut mid-extension with no
+   ellipsis (`attachments/dd-pair-z9ndo-doodle-xd2tn.s`). The generated
+   name repeats the note's and the kind's words
+   (`attachments/doodle-hy0h5-doodle-7oqee.svg` for `doodle-hy0h5.md`).
+   The opened SVG is drawn at a fixed size in the top-left corner with
+   no edge for the sheet (`file-opened-chromium`).
+
+The builder's note (m4-doodle.md) matches what I saw: the format, the
+commenter's refusal and its wording, the Firefox pointer limit, and
+inks that follow the theme.
+
+### Verdicts
+
+- `/doodle` and `/draw`, draw, undo, reload, the file opened from the
+  title bar: **passes as asked**. A neighbour fails in Chromium (1); an
+  Enter on the typed name creates a file (2).
+- Two peers drawing at the same time on a share: **passes as asked**.
+  Truly at once in Chromium, one after the other in Firefox (harness).
+- A commenter drawing: **passes as asked** (refused with a word).
+
+Time: about 0.6 h.

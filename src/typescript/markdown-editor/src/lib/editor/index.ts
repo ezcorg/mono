@@ -869,6 +869,7 @@ export type { WikilinkOptions, WikilinkStorage } from './extensions/wikilink';
 export { findFragment, revealFragment } from './extensions/fragment';
 export { ExtendedCodeblock, codeblockRegistry } from './extensions/codeblock';
 export { mountTerminal, isTerminal, TERMINAL_LANGUAGE, TERMINAL_ROWS, type TerminalHandle, type TerminalHost, type MountedTerminal } from './extensions/terminal';
+export { isDoodle, parseDoodle, addStroke, removeLastStroke, emptyDoodle, strokeMarkup, DOODLE_LANGUAGE, DOODLE_WIDTH, DOODLE_HEIGHT, INKS as DOODLE_INKS, type Stroke as DoodleStroke } from './extensions/doodle';
 export type { ExtendedCodeblockOptions } from './extensions/codeblock';
 export { ExtendedTaskItem } from './extensions/taskitem';
 export type { ExtendedTaskItemOptions } from './extensions/taskitem';

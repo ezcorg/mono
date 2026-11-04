@@ -162,6 +162,11 @@ export type CodeblockConfig = {
      * into it would be an edit by everyone who opens the note).
      */
     detached?: boolean;
+    /** Whether an SVG file is drawn under its text (the preview, on by
+     *  default). False for a host that draws the file itself (the
+     *  markdown editor's doodle), so its markup is never put into the page
+     *  as it stands. */
+    svgPreview?: boolean;
     /** Show and edit only these lines of `filepath` (a region, as a note's
      *  ```` ```src/lib.rs#L40-L80 ```` fence is). The file is the source of
      *  truth: the lines are read from it (found again by `content`, the
@@ -461,7 +466,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -472,7 +477,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,
@@ -785,6 +790,8 @@ const codeblockView = ViewPlugin.define((view) => {
     }
 
     let previewUrl: string | null = null;
+    /** The object URL the SVG preview shows, revoked when replaced. */
+    let svgUrl: string | null = null;
 
     function removePreview() {
         if (previewEl) {
@@ -794,6 +801,10 @@ const codeblockView = ViewPlugin.define((view) => {
         if (previewUrl) {
             URL.revokeObjectURL(previewUrl);
             previewUrl = null;
+        }
+        if (svgUrl) {
+            URL.revokeObjectURL(svgUrl);
+            svgUrl = null;
         }
         svgViewMode = 'preview';
         showScroller();
@@ -841,26 +852,42 @@ const codeblockView = ViewPlugin.define((view) => {
         view.dom.appendChild(previewEl);
     }
 
+    /**
+     * Draw an SVG file's text as an image: an `<img>` of a `blob:` URL of
+     * type `image/svg+xml`. As an image the document runs nothing (no
+     * script, no event attribute, no `javascript:` link) and loads nothing
+     * outside itself (an external `<use>`): a file from a share, or a
+     * fence a peer typed, is only ever seen. It was imported into the page
+     * as markup (`importNode`), where `<image onerror>` and a
+     * `<foreignObject>`'s `<img onerror>` ran in the host's page. The
+     * parse is kept only to say when the text is not an SVG.
+     */
     function renderSvgInto(container: HTMLElement, content: string) {
-        container.innerHTML = '';
-        try {
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(content, 'image/svg+xml');
-            const svgEl = doc.documentElement;
-            if (svgEl.tagName === 'svg') {
-                svgEl.style.maxWidth = '100%';
-                svgEl.style.maxHeight = '300px';
-                svgEl.removeAttribute('width');
-                svgEl.removeAttribute('height');
-                container.appendChild(document.importNode(svgEl, true));
-            } else {
-                container.textContent = 'Invalid SVG';
-                container.style.color = 'var(--cm-toolbar-color, #ccc)';
-            }
-        } catch {
-            container.textContent = 'SVG parse error';
-            container.style.color = 'var(--cm-toolbar-color, #ccc)';
+        container.replaceChildren();
+        if (svgUrl) {
+            URL.revokeObjectURL(svgUrl);
+            svgUrl = null;
         }
+        let root: string | null = null;
+        try {
+            const doc = new DOMParser().parseFromString(content, 'image/svg+xml');
+            root = doc.querySelector('parsererror') ? null : doc.documentElement.localName;
+        } catch {
+            root = null;
+        }
+        if (root !== 'svg') {
+            container.textContent = root === null ? 'SVG parse error' : 'Invalid SVG';
+            container.style.color = 'var(--cm-toolbar-color, #ccc)';
+            return;
+        }
+        svgUrl = URL.createObjectURL(new Blob([content], { type: 'image/svg+xml' }));
+        const img = document.createElement('img');
+        img.className = 'cm-svg-preview-image';
+        img.alt = '';
+        img.src = svgUrl;
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = '300px';
+        container.appendChild(img);
     }
 
     function showSvgView(content: string, mode: 'preview' | 'source') {
@@ -1134,7 +1161,7 @@ const codeblockView = ViewPlugin.define((view) => {
                 });
 
                 // SVG: show live preview below the editor
-                if (isSvg) {
+                if (isSvg && view.state.facet(CodeblockFacet).svgPreview !== false) {
                     showSvgView(content, 'preview');
                 }
 
@@ -1188,7 +1215,7 @@ const codeblockView = ViewPlugin.define((view) => {
                 if (e.is(setLanguageEffect)) {
                     setLanguageSupport(e.value);
                 }
-                if (e.is(toggleSvgPreviewEffect)) {
+                if (e.is(toggleSvgPreviewEffect) && u.state.facet(CodeblockFacet).svgPreview !== false) {
                     const newMode = svgViewMode === 'preview' ? 'source' : 'preview';
                     showSvgView(view.state.doc.toString(), newMode);
                 }

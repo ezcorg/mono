@@ -4,6 +4,33 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- (doodle, m4) codeblock.test.ts "writes a fence typed with ``` and no
+  language as a plain one" fails now and then in its file at this tip's
+  parent too (1 of 3 runs): nothing typed after the stub before it was
+  given up by Escape. Passes alone.
+- (doodle, m4) In Firefox, `codeblock.test.ts` fails 3 of 19 (the ```
+  plain fence, ArrowDown/ArrowUp through a block, copy/cut in
+  CodeMirror) at 0252f6d3 as at this tip: Chromium-written cases.
+- (doodle, m4) The title bar: a doodle's bare file name typed without
+  `attachments/` and Enter creates a new empty file of that name (the
+  "Create new file" row ranks first) rather than opening
+  `attachments/doodle-<id>.svg`: the title bar's ranking, for any file
+  in a folder.
+- (doodle, m4) A fence's tab caps its field at 28ch (`toolbar-core.ts`):
+  every long named fence's name shows cut (a doodle's
+  `attachments/doodle-<id>.svg`, 26 characters, now fits).
+- (doodle, m4) `visible.test.ts` "a link preview's card" fails now and
+  then beside other files under load (load average ~40); passes alone.
+- (doodle, m4) A fence named by a missing file is created empty by
+  codeblock (`create`), and the empty text replaces the fence's body: a
+  note brought from elsewhere loses its named fences' code (read from
+  codeblock's open, `keep`; not reproduced for code fences). Doodles
+  write the file from the fence first (`writeMissing`); other fences do not.
+- (doodle, m4) A peer's `/doodle` while live names a file the share does
+  not cover: the sharer sees the proposed-file row (✓ to write it), as for
+  any fence a peer names (files-collab's rule); the drawing works in the
+  note meanwhile.
+
 - Firefox, `code-tabs.test.ts` "keeps the caret out of hidden blocks"
   and its nested twin fail alone at the base tip's `codeblock.ts` too
   (2 of 14, `63b07a90`): pre-existing.

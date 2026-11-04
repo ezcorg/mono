@@ -305,7 +305,8 @@ export async function openShare(store: VfsInterface, options: OpenShareOptions):
 export async function shareClosure(vault: Vault, entry: string, scope: ShareScope = 'note', comments = true): Promise<string[]> {
     if (scope === 'all') return vault.paths()
     const out = new Set<string>()
-    const linksOf = async (note: string) => (isNote(note) ? parseNote(await vault.fs.readFile(note)).links : [])
+    const parsedOf = async (note: string) => (isNote(note) ? parseNote(await vault.fs.readFile(note)) : null)
+    const linksOf = async (note: string) => (await parsedOf(note))?.links ?? []
     const resolve = async (target: string, from: string, link: Parameters<typeof syntaxOf>[0]) => {
         if (!target.trim()) return null
         const found = await vault.links.resolve(target, from, syntaxOf(link))
@@ -314,11 +315,17 @@ export async function shareClosure(vault: Vault, entry: string, scope: ShareScop
     const take = async (path: string): Promise<void> => {
         if (out.has(path)) return
         out.add(path)
-        for (const link of await linksOf(path)) {
+        const parsed = await parsedOf(path)
+        for (const link of parsed?.links ?? []) {
             if (link.kind !== 'embed' && link.kind !== 'image') continue
             const target = await resolve(link.target, path, link)
             if (target) await take(target)
         }
+        // A doodle's file is the note's picture, drawn in it: embedded. Its
+        // path is the vault's as written (the editor opens it so).
+        // Only an `.svg` that is no hidden path: a doodle fence naming
+        // anything else (a private note) takes nothing into the share.
+        for (const file of parsed?.doodles ?? []) if (/\.svg$/i.test(file) && !file.split('/').some((segment) => segment.startsWith('.')) && vault.paths().includes(file)) out.add(file)
     }
     await take(entry)
     if (scope === 'linked') {

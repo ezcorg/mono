@@ -2,6 +2,37 @@ import { defineConfig } from 'vitest/config'
 import { playwright } from '@vitest/browser-playwright'
 import path from 'path'
 
+/** Press at the first point, move through the others (a few steps each),
+ *  release: a stroke by the browser's own mouse, in the test frame's
+ *  client coordinates (the frame's offset and scale in the page taken
+ *  into account). */
+async function pointerStroke(ctx: any, points: [number, number][]): Promise<void> {
+    const frame = await ctx.frame()
+    const element = await frame.frameElement()
+    const box = await element.boundingBox()
+    const width: number = await frame.evaluate(() => window.innerWidth)
+    const scale = box && width ? box.width / width : 1
+    const at = ([x, y]: [number, number]): [number, number] => [(box?.x ?? 0) + x * scale, (box?.y ?? 0) + y * scale]
+    // Files run side by side are frames of one page, which may overlap:
+    // this one is raised over the others for the stroke, so the mouse
+    // reaches it.
+    const was = await element.evaluate((el: HTMLElement) => {
+        const before = el.style.cssText
+        el.style.position = el.style.position || 'relative'
+        el.style.zIndex = '2147483647'
+        return before
+    })
+    try {
+        const [first, ...rest] = points
+        await ctx.page.mouse.move(...at(first))
+        await ctx.page.mouse.down()
+        for (const point of rest) await ctx.page.mouse.move(...at(point), { steps: 4 })
+        await ctx.page.mouse.up()
+    } finally {
+        await element.evaluate((el: HTMLElement, before: string) => { el.style.cssText = before }, was)
+    }
+}
+
 export default defineConfig({
     // `BAKEOFF_MEASURE=1` runs the live-mode bake-off's measurements
     // (src/lib/editor/live/bakeoff-measure.test.ts), skipped otherwise.
@@ -23,6 +54,11 @@ export default defineConfig({
             // in CI, nothing changes.
             provider: playwright(process.env.CHROMIUM_BIN ? { launchOptions: { executablePath: process.env.CHROMIUM_BIN } } : {}),
             headless: true,
+            // Real pointer input, as Playwright's mouse gives it (a doodle's
+            // strokes, doodle.test.ts): `pointerStroke(points)` presses at
+            // the first point, moves through the rest and releases; points
+            // are the test frame's client coordinates.
+            commands: { pointerStroke },
             instances: [
                 {
                     browser: 'chromium',

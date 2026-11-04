@@ -816,6 +816,28 @@ demo. So, for any change that shows:
   paragraph it stands in: a locator `hasText` the paragraph's whole
   sentence misses it when a caret stands mid-sentence; match a prefix, and
   readers of the note's text leave `.ezco-mde-presence` out.
+- A doodle (`extensions/doodle.ts`) is a named fence of language `doodle`
+  (```` ```doodle <file>.svg ````: markdown-it puts only the first info
+  word on the `<code>`, so `keepFenceInfo` keeps the whole info string as
+  `data-info` and `fenceInfo` reads the file from it); `syncFileAttrs`
+  keeps its language `doodle` whatever the file's extension says. Its code
+  is hidden as a terminal's and its sheet appended to the `.cm-editor`; a
+  stroke is a change dispatched to the hidden CodeMirror (forwarded to the
+  note as any edit of the block), and the sheet redraws from the code on
+  every change, keeping each stroke's element by `author/t` (nothing
+  flashes). Codeblock's SVG preview is off for it (`svgPreview: false`):
+  the sheet draws paths from their attributes alone, never the file's
+  markup. While codeblock reads the file, its CodeMirror is read-only
+  (`fileReadOnly`): that is no refusal (the tools stay) and a press waits
+  (`DoodleHost.reading`); whether the reader may draw is asked again after
+  every transaction (a live start holds the input for a moment).
+- Real pointer input in vitest: `commands.pointerStroke(points)`
+  (vitest.config.ts) drives Playwright's mouse in the test frame's
+  coordinates, the frame raised over the others run beside it. In the
+  scenarios, Firefox has one pointer for all the pages of a browser: with
+  one page's button held, another page's moves reach the first page's
+  captured sheet (accept-doodle-3-two-peers-at-once draws one after the
+  other there).
 - `initLive` is one instantiation for every caller: two editors of a page
   starting at once (`?peer=N`) each instantiated Automerge's wasm, the
   second replaced the first, and the first's documents were freed against

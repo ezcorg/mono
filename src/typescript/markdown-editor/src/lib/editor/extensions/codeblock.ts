@@ -10,6 +10,7 @@ import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, curre
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
+import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
 import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
 import { EditorView, ViewUpdate, KeyBinding, keymap } from '@codemirror/view';
@@ -136,8 +137,15 @@ function getFileSystemWorker(): Promise<VfsInterface> {
  * A word with a dot in it is a file.
  */
 function fenceInfo(element: HTMLElement, prefix: string): { file: string | null; lines: string | null; language: string | undefined } {
-    const className = element.querySelector('code')?.getAttribute('class') ?? '';
+    const code = element.querySelector('code');
+    const className = code?.getAttribute('class') ?? '';
     const word = className.split(/\s+/).find((c) => c.startsWith(prefix))?.slice(prefix.length) ?? (className || undefined);
+    // A doodle (doodle.ts): ```` ```doodle <file> ````, the kind, then the
+    // file it draws (its second word, kept by `keepFenceInfo`).
+    if (word === DOODLE_LANGUAGE) {
+        const file = (code?.getAttribute('data-info') ?? '').trim().split(/\s+/)[1] ?? '';
+        return { file: file || null, lines: null, language: DOODLE_LANGUAGE };
+    }
     if (!word || !word.includes('.')) return { file: null, lines: null, language: word };
     const hash = word.indexOf('#');
     const range = hash > 0 ? lineRange(word.slice(hash + 1)) : null;
@@ -336,6 +344,21 @@ export interface ExtendedCodeblockOptions {
     terminal?: TerminalHost;
 }
 
+/** markdown-it draws a fence's first info word alone (its class): a
+ *  doodle's file is the second, so the whole info string is kept on the
+ *  `<code>` as `data-info` for `fenceInfo` to read. Once per instance. */
+function keepFenceInfo(markdownit: any): void {
+    if (markdownit.__ezcoFenceInfo) return;
+    markdownit.__ezcoFenceInfo = true;
+    const fence = markdownit.renderer.rules.fence;
+    markdownit.renderer.rules.fence = (tokens: any[], idx: number, options: any, env: any, self: any) => {
+        const token = tokens[idx];
+        const info = String(token.info ?? '').trim();
+        if (/\s/.test(info) && info.split(/\s+/)[0] === DOODLE_LANGUAGE) token.attrSet('data-info', info);
+        return fence(tokens, idx, options, env, self);
+    };
+}
+
 /** Backticks for a fence around `code`: three, or one more than the
  *  longest bare run opening a line in it (backticks and nothing else, which
  *  is what a closing fence is), so a fence inside stays inside. A run with
@@ -345,6 +368,48 @@ export function fenceFor(code: string): string {
     let longest = 2;
     for (const run of code.match(/^ {0,3}`{3,}[ \t]*$/gm) ?? []) longest = Math.max(longest, run.trim().length);
     return '`'.repeat(longest + 1);
+}
+
+/** Who draws in a doodle here: the start of this device's key (a share's
+ *  device, which signs the live changes too), else `local`. */
+function doodleAuthor(editor: any): string {
+    const id = (editor.storage as any).share?.options?.device?.id;
+    return typeof id === 'string' && id ? id.replace(/[^\w-]/g, '').slice(0, 12) || 'local' : 'local';
+}
+
+/** Why this reader may not draw in a doodle, in a word, or null: a
+ *  commenter's or a reader's share (a commenter's stroke is refused, not
+ *  held as a suggestion: m4-doodle.md), a note only shown. */
+function doodleRefusal(editor: any, cm: EditorView): string | null {
+    const share = (editor.storage as any).share;
+    if (share?.mayWrite?.() === false) {
+        return share.state?.share?.role === 'comment'
+            ? 'Drawing needs edit rights: you may comment on this note'
+            : 'This share is read only: drawing needs edit rights';
+    }
+    if ((editor.storage as any).liveSession?.live && (editor.storage as any).liveSession?.readOnly?.()) return 'This share is read only: drawing needs edit rights';
+    // A file still being read is read-only to CodeMirror for a moment
+    // (codeblock's `fileReadOnly`): no refusal (the tools stay, nothing
+    // flashes), and the press waits for it (`DoodleHost.reading`).
+    const loading = !!cm.state.field(currentFileField, false)?.loading;
+    if (editor.options.editable === false || (cm.state.readOnly && !loading)) return 'This drawing is only shown here';
+    return null;
+}
+
+/** Write `text` to `path` unless the file is there: through the version
+ *  log when it keeps the path (codeblock reads it from there). */
+async function writeMissing(fs: VfsInterface, versions: FileVersions | undefined, path: string, text: string): Promise<void> {
+    if (versions?.keeps(path)) {
+        if (await versions.head(path)) return;
+        const parent = dirname(path);
+        if (parent) await fs.mkdir(parent, { recursive: true }).catch(() => {});
+        await versions.put(path, null, text);
+        return;
+    }
+    if (await fs.exists(path)) return;
+    const parent = dirname(path);
+    if (parent) await fs.mkdir(parent, { recursive: true }).catch(() => {});
+    await fs.writeFile(path, text);
 }
 
 // ==============================================================================
@@ -571,6 +636,16 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 rendered: false,
                 parseHTML: () => true,
             },
+            // A doodle fence's info string past its file (```` ```doodle a.svg x ````:
+            // `x`), kept so the fence is written back as it was read.
+            infoRest: {
+                default: null,
+                rendered: false,
+                parseHTML: (element) => {
+                    const words = (element.querySelector('code')?.getAttribute('data-info') ?? '').trim().split(/\s+/);
+                    return words[0] === DOODLE_LANGUAGE && words.length > 2 ? words.slice(2).join(' ') : null;
+                },
+            },
             lines: {
                 default: null,
                 // Which of the file's lines the block shows (`L40-L80`), as
@@ -590,7 +665,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // A fence longer than any the code holds (a file of Markdown
                     // with fences in it), so the code stays one block when read.
                     const fence = fenceFor(node.textContent);
-                    if (node.attrs.file) {
+                    if (node.attrs.language === DOODLE_LANGUAGE && node.attrs.file) {
+                        // The words after the file, as they were read (`infoRest`).
+                        state.write(`${fence}${DOODLE_LANGUAGE} ${node.attrs.file}${node.attrs.infoRest ? ` ${node.attrs.infoRest}` : ''}\n`);
+                    } else if (node.attrs.file) {
                         state.write(`${fence}${node.attrs.file}${node.attrs.lines ? `#${node.attrs.lines}` : ''}\n`);
                     } else {
                         state.write(fence + (node.attrs.language || "") + "\n");
@@ -609,6 +687,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         markdownit.set({
                             langPrefix: this.options.languageClassPrefix ?? 'language-',
                         });
+                        keepFenceInfo(markdownit);
                     },
                     updateDOM(element) {
                         element.innerHTML = element.innerHTML.replace(/\n<\/code><\/pre>/g, '</code></pre>')
@@ -649,6 +728,88 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     // through natively, line by line into the code; both now take the
     // fence whole, as a drag over it does. Where no prose lies beyond (a
     // fence that starts or ends the note), the native key is left alone.
+    // A press on the note just under a code window (the empty paragraph
+    // after it, or the note's own padding when the window ends the note)
+    // places the caret in the note. Chromium resolved such a press to the
+    // nearest text, which for a window is in it (its bar's: a doodle's
+    // code is hidden), so the caret went into the fence and the
+    // node view's `setSelection` focused the file-name field, where typing
+    // offered to rename the file (accept-dd-n-two-doodles-one-note).
+    // Under a window ending the note, a paragraph is put there for the
+    // caret, as Firefox did.
+    addProseMirrorPlugins() {
+        const type = this.type;
+        return [
+            // Self-fences (above): a pasted one comes in empty; each named
+            // fence carries the note's path.
+            emptyPastedSelfFences(this.editor, this.type),
+            noteDecorations(this.editor, this.type),
+            new Plugin({
+                // A capturing listener on the editable, ahead of
+                // ProseMirror's own: the press is taken before the
+                // browser places a caret, and ProseMirror never sees it.
+                view: (view) => {
+                    const press = (event: MouseEvent): boolean => {
+                            const target = event.target as HTMLElement | null;
+                            if (event.button !== 0 || !view.editable || !target || !view.dom.contains(target) || target.closest('.cm-editor')) return false;
+                            const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+                            if (!at) return false;
+                            let pos: number | null = null;
+                            let tr = view.state.tr;
+                            if (target !== view.dom) {
+                                // An empty textblock right after a window:
+                                // ProseMirror resolves the press to it, but
+                                // Chromium puts its caret in the window's
+                                // bar (the nearest text), and that caret,
+                                // read back, is the fence's.
+                                try {
+                                    pos = view.posAtDOM(target, 0);
+                                } catch {
+                                    return false;
+                                }
+                                const $pos = view.state.doc.resolve(pos);
+                                if (!$pos.parent.isTextblock || $pos.parent.type === type || $pos.parent.content.size > 0) return false;
+                                const before = view.state.doc.resolve($pos.before()).nodeBefore;
+                                if (before?.type !== type) return false;
+                            } else {
+                                if (view.state.doc.resolve(at.pos).parent.type !== type) return false;
+                                // The note's own box under a window (its
+                                // padding, the gap before the next block):
+                                // the next textblock's start, or a new
+                                // paragraph after the window when none follows.
+                                const $at = view.state.doc.resolve(at.pos);
+                                const fencePos = $at.before();
+                                const fence = view.state.doc.nodeAt(fencePos);
+                                const fenceDom = view.nodeDOM(fencePos) as HTMLElement | null;
+                                if (!fence || !fenceDom || event.clientY <= fenceDom.getBoundingClientRect().bottom) return false;
+                                const after = fencePos + fence.nodeSize;
+                                const next = Selection.findFrom(view.state.doc.resolve(after), 1, true);
+                                if (next instanceof TextSelection && next.$from.parent.type !== type) {
+                                    pos = next.from;
+                                } else {
+                                    try {
+                                        tr = tr.insert(after, view.state.schema.nodes.paragraph.create());
+                                    } catch {
+                                        return false;
+                                    }
+                                    pos = after + 1;
+                                }
+                            }
+                            event.preventDefault();
+                            view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos)));
+                            view.focus();
+                            return true;
+                    };
+                    const listener = (event: MouseEvent) => {
+                        if (press(event)) event.stopImmediatePropagation();
+                    };
+                    view.dom.addEventListener('mousedown', listener, true);
+                    return { destroy: () => view.dom.removeEventListener('mousedown', listener, true) };
+                },
+            }),
+        ];
+    },
+
     addKeyboardShortcuts() {
         const across = (dir: -1 | 1) => () => {
             const { view, state } = this.editor
@@ -1043,7 +1204,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 if (!current || current.type !== node.type) return;
 
                 const newFile = next.path ?? null;
-                const newLang = next.language ?? current.attrs.language ?? 'markdown';
+                // A doodle stays one whatever its file's extension says
+                // (an `.svg` reads as XML): renamed in its field, it draws
+                // the file named.
+                const newLang = current.attrs.language === DOODLE_LANGUAGE && newFile ? DOODLE_LANGUAGE : next.language ?? current.attrs.language ?? 'markdown';
                 const newLines = live ? current.attrs.lines ?? null : region ? formatLineRange(region) : null;
                 if (current.attrs.file === newFile && current.attrs.language === newLang && current.attrs.lines === newLines) return;
                 // The same language under another name (`ts` for `javascript`)
@@ -1147,7 +1311,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     EditorView.updateListener.of((update) => { forwardUpdate(cm, update) }),
                     ...shown,
                     // A terminal's code is hidden from the start (`hideCode`).
-                    hiddenCode.of(isTerminal(node.attrs) ? notEditable : []),
+                    hiddenCode.of(isTerminal(node.attrs) || isDoodle(node.attrs) ? notEditable : []),
                     // Others' carets and suggestions (code-inner.ts), drawn
                     // before the file is there too.
                     collab(),
@@ -1193,9 +1357,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // terminal's `kept` became `keabcpt`): hidden, the code is not
             // editable (`contenteditable="false"`, an island the caret steps
             // over, as it did over `display: none`) and `inert`.
-            let codeHidden = isTerminal(node.attrs);
+            let codeHidden = isTerminal(node.attrs) || isDoodle(node.attrs);
             const hideCode = (folded: boolean) => {
-                const hidden = terminalBlock || folded;
+                const hidden = terminalBlock || doodleBlock || folded;
                 if (cm.scrollDOM.inert !== hidden) cm.scrollDOM.inert = hidden;
                 if (hidden === codeHidden) return;
                 codeHidden = hidden;
@@ -1220,6 +1384,25 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 // there (the toolbar's ArrowDown, a caret arrowed in) means
                 // the terminal.
                 cm.contentDOM.addEventListener('focus', () => terminal?.focus());
+            }
+
+            // A ```doodle <file> fence (doodle.ts): the same window, a
+            // drawing where the code would be. The code is the file's text
+            // (the SVG), hidden; the drawing is drawn from it and a stroke is
+            // a change to it, so the file, the note and live mode carry it as
+            // any named fence's text. The box goes after the scroller, as the
+            // terminal's does.
+            const doodleBlock = isDoodle(node.attrs);
+            let doodle: MountedDoodle | null = null;
+            const doodleAccess = () => doodle?.access();
+            let doodleBox: HTMLElement | null = null;
+            if (doodleBlock) {
+                dom.setAttribute('data-doodle', '');
+                hideCode(false);
+                doodleBox = document.createElement('div');
+                doodleBox.dataset.file = node.attrs.file;
+                dom.appendChild(doodleBox);
+                cm.contentDOM.addEventListener('focus', () => doodle?.focus());
             }
 
             // Reassign z-indexes for all codeblocks whenever a new one is created
@@ -1368,6 +1551,16 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     withheld = arrived;
                 }
                 if (destroyed || editor.isDestroyed) return;
+                // A doodle whose file is not there yet (made by the slash
+                // command, or a note brought from elsewhere): the file is
+                // written from the fence first, as codeblock would create it
+                // empty. The fence is the drawing until then (drawn from it).
+                if (doodleBlock && !live && mayWrite && !outside && node.textContent) {
+                    // Its clean form (`cleanDoodle`): a note brought from
+                    // elsewhere is no more trusted than a peer.
+                    await writeMissing(fs, versions, node.attrs.file, cleanDoodle(node.textContent)).catch((error) => console.warn(`The doodle's file ${node.attrs.file} could not be written:`, error));
+                    if (destroyed || editor.isDestroyed) return;
+                }
                 // A self-fence is read-only, but takes a caret and a selection
                 // (to copy from): keys typed in it change nothing.
                 const shownHere = self ? (editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [EditorState.readOnly.of(true)])
@@ -1397,6 +1590,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         EditorView.updateListener.of(syncFileAttrs),
                         // The theme switched: the terminal's colours read
                         // again once CodeMirror's theme class has changed.
+                        // A doodle's text changed (a stroke here, a peer's, the
+                        // file read in): its drawing follows.
+                        ...(doodleBlock ? [EditorView.updateListener.of((update) => {
+                            if (update.docChanged) doodle?.redraw();
+                            else doodle?.access();
+                        })] : []),
                         ...(terminalBlock ? [EditorView.updateListener.of((update) => {
                             if (update.transactions.some((t) => t.effects.some((e) => e.is(setThemeEffect)))) requestAnimationFrame(() => terminal?.retheme());
                         })] : []),
@@ -1417,6 +1616,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // note's text set here (`showSelf`), no file.
                             filepath: self || detachedHere ? node.attrs.file ?? undefined : shadow ?? node.attrs.file,
                             detached: self || detachedHere,
+                            // A doodle's SVG is drawn by the doodle, from its
+                            // strokes alone (doodle.ts), never as the file's markup.
+                            svgPreview: !doodleBlock,
                             anonymous: shadow !== null,
                             range: self ? selfRange ?? undefined : !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
@@ -1496,6 +1698,23 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 drawInner(true);
                 // The note may have changed while the block was being made.
                 if (self) showSelf();
+                if (doodleBlock && doodleBox) {
+                    doodle = mountDoodle(doodleBox, {
+                        text: () => cm.state.doc.toString(),
+                        // A change of the code, forwarded to the note as any
+                        // edit of the block (`forwardUpdate`), saved to the
+                        // file by codeblock (off line) or by live mode's writer.
+                        change: (change) => cm.dispatch({ changes: change, userEvent: 'input.doodle' }),
+                        author: () => doodleAuthor(editor),
+                        refusal: () => doodleRefusal(editor, cm),
+                        reading: () => !!cm.state.field(currentFileField, false)?.loading,
+                    });
+                    // Whether this reader may draw changes with the editor
+                    // (its input held while live mode starts, a role learnt):
+                    // asked again after every transaction, a cheap check.
+                    editor.on('transaction', doodleAccess);
+                    editor.on('update', doodleAccess);
+                }
                 if (terminalBlock && terminalBox) {
                     // The note's folder, as a path in the editor's filesystem.
                     const note = persistenceOf(editor)?.options.filepath;
@@ -1610,12 +1829,17 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     destroyed = true;
                     if (self) editor.off('transaction', onNoteChange);
                     terminal?.destroy();
+                    doodle?.destroy();
+                    if (doodle) {
+                        editor.off('transaction', doodleAccess);
+                        editor.off('update', doodleAccess);
+                    }
                     // Unregister before destroying
                     codeblockRegistry.unregister(cm);
                     cm.destroy();
                     requestAnimationFrame(reassignZIndexes);
                 },
-                selectNode() { if (terminal) terminal.focus(); else cm.focus() },
+                selectNode() { if (terminal) terminal.focus(); else if (doodle) doodle.focus(); else cm.focus() },
                 stopEvent() { return true },
                 update(updated, decorations, innerDecorations) {
                     if (updated.type != node.type) return false
@@ -1729,10 +1953,6 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 }
             };
         }
-    },
-
-    addProseMirrorPlugins() {
-        return [emptyPastedSelfFences(this.editor, this.type), noteDecorations(this.editor, this.type)];
     },
 
     addCommands() {

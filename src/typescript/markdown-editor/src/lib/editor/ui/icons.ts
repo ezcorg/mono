@@ -29,3 +29,6 @@ export const COMMENT_ICON = svg(`<path ${stroke} d="M2.5 3h11a1 1 0 0 1 1 1v6.5a
 export const IMAGE_ICON = svg(`<rect x="2" y="3" width="12" height="10" rx="1.5" ${stroke}/><circle cx="6" cy="6.5" r="1.2" fill="currentColor"/><path ${stroke} d="m2.5 11.5 3.5-3 2.5 2 2-1.5 3 2.5"/>`)
 /** A screen with a play mark: a player (put back into the note). */
 export const PLAYER_ICON = svg(`<rect x="1.5" y="3" width="13" height="10" rx="2" ${stroke}/><path fill="currentColor" d="M6.5 5.8v4.4L10.3 8z"/>`)
+
+/** Undo: an arrow back and round (the doodle's "Undo your last stroke"). */
+export const UNDO_ICON = svg(`<path ${stroke} d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"/>`)

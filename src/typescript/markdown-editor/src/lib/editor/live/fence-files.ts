@@ -12,6 +12,7 @@ import type { LiveStorage } from './live'
 import { shareOf, viewOf } from './share'
 import { nameOwn, namedOwn, vaultPath, writablePath } from './share-paths'
 import { NAMED_HERE } from '../extensions/code-inner'
+import { cleanDoodle, isDoodle } from '../extensions/doodle'
 
 // ==============================================================================
 // A live note's fences named by a file, written through to their files
@@ -96,7 +97,10 @@ export { writablePath }
 function namedFences(doc: PMNode): Map<string, string> {
     const fences = new Map<string, string>()
     doc.descendants((node) => {
-        if (node.type.name === 'ezcodeBlock' && node.attrs.file && !node.attrs.lines && !fences.has(node.attrs.file)) fences.set(node.attrs.file, node.textContent)
+        // A doodle's file holds its sheet and strokes alone (`cleanDoodle`):
+        // whatever else a peer's client wrote into the fence stays in the
+        // note's text and never reaches the file.
+        if (node.type.name === 'ezcodeBlock' && node.attrs.file && !node.attrs.lines && !fences.has(node.attrs.file)) fences.set(node.attrs.file, isDoodle(node.attrs) ? cleanDoodle(node.textContent) : node.textContent)
         return !node.isTextblock
     })
     return fences

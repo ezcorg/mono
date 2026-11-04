@@ -45,6 +45,11 @@ export interface ParsedNote {
     paragraphs: LineRange[]
     /** Every link, by position. */
     links: ScannedLink[]
+    /** The files the note's doodles draw (```` ```doodle <file> ````, the
+     *  editor's drawing: a fence whose file is its picture), in order. A
+     *  doodle's file is part of the note as an embed is (a share takes it),
+     *  but it is no link: nothing rewrites or resolves it. */
+    doodles: string[]
 }
 
 let blocks: MarkdownIt | null = null
@@ -94,6 +99,7 @@ export function parseNote(text: string): ParsedNote {
     const headings: Heading[] = []
     const paragraphs: LineRange[] = []
     const links: ScannedLink[] = []
+    const doodles: string[] = []
     for (let i = 1; i < close; i++) scanLine(lines[i], offsets[i], i + 1, links, { wikilinksOnly: true })
     const tokens = parser().parse(lines.slice(body).join('\n'), {})
     for (let t = 0; t < tokens.length; t++) {
@@ -103,6 +109,8 @@ export function parseNote(text: string): ParsedNote {
         const to = token.map[1] + body
         if (token.type === 'fence' || token.type === 'code_block') {
             for (let l = from; l < to && l < lines.length; l++) code[l] = true
+            const [kind, file] = token.type === 'fence' ? token.info.trim().split(/\s+/) : []
+            if (kind === 'doodle' && file) doodles.push(file)
         } else if (token.type === 'heading_open') {
             headings.push({ from, to, level: Number(token.tag.slice(1)), depth: token.level, text: tokens[t + 1]?.content ?? '' })
         } else if (token.type === 'paragraph_open' && token.level === 0) {
@@ -111,7 +119,7 @@ export function parseNote(text: string): ParsedNote {
     }
     for (let i = body; i < lines.length; i++) if (!code[i]) scanLine(lines[i], offsets[i], i + 1, links)
     links.sort((a, b) => a.start - b.start)
-    return { text, lines, offsets, frontMatter, code, headings, paragraphs, links }
+    return { text, lines, offsets, frontMatter, code, headings, paragraphs, links, doodles }
 }
 
 /** Every link in a note: `parseNote(text).links`. */

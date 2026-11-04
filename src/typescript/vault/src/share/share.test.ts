@@ -86,6 +86,32 @@ describe('A share’s closure', () => {
         expect(share.metadata.paths).toContain('comments/notes/plan/')
     })
 
+    it('takes a doodle’s file as embedded: the note’s picture, drawn in it', async () => {
+        const device = deviceKey()
+        const sketch = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" data-doodle="1">\n</svg>\n'
+        const vault = await Vault.open(memoryVfs({ ...NOTES, 'notes/plan.md': `# Plan\n\n\`\`\`doodle attachments/plan-doodle-a1.svg\n${sketch}\`\`\`\n`, 'attachments/plan-doodle-a1.svg': sketch, 'attachments/other.svg': sketch }), { versions: { signer: device.signer } })
+        const share = await createShare(vault, { entry: 'notes/plan.md', store: memoryVfs(), device, follow: false })
+        closers.push(() => {
+            share.close()
+            vault.close()
+        })
+        expect(share.metadata.paths).toContain('attachments/plan-doodle-a1.svg')
+        expect(await share.store.readFile('attachments/plan-doodle-a1.svg')).toBe(sketch)
+        expect(await files(share.store)).not.toContain('attachments/other.svg')
+    })
+
+    it('takes nothing but an .svg for a doodle fence: one naming a private note leaves it out', async () => {
+        const device = deviceKey()
+        const vault = await Vault.open(memoryVfs({ ...NOTES, 'notes/plan.md': '# Plan\n\n```doodle private.md\n```\n\n```doodle .vault/x.svg\n```\n' }), { versions: { signer: device.signer } })
+        const share = await createShare(vault, { entry: 'notes/plan.md', store: memoryVfs(), device, follow: false })
+        closers.push(() => {
+            share.close()
+            vault.close()
+        })
+        expect(share.metadata.paths).not.toContain('private.md')
+        expect(await files(share.store)).not.toContain('private.md')
+    })
+
     it('keys the comment folder by the note’s path: comments on another plan.md stay out', async () => {
         // A note of the same name elsewhere, unshared, with a comment of its
         // own (the editor's `commentsFolderFor`: `comments/docs/plan/`).

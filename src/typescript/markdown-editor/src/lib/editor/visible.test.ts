@@ -173,6 +173,28 @@ describe('What the editor draws can be seen', () => {
         expect(problems).toEqual([])
     })
 
+    it('a doodle: its tab, the sheet, its strokes, the inks, the widths and Undo', async () => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" data-doodle="1">\n<path data-author="ann" data-t="1" data-ink="blue" stroke="#2490e9" stroke-width="6" fill="none" d="M100 100L400 300"/>\n</svg>\n'
+        const problems: string[] = []
+        const note = (why: string | null) => why && problems.push(why)
+        const { container } = await openVault({ 'Sketch.md': `A sketch:\n\n\`\`\`doodle sketch.svg\n${svg}\`\`\`\n\nAfter.`, 'sketch.svg': svg }, { path: 'Sketch.md', size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!container.querySelector('.ezco-mde-doodle-sheet g > path') && !!container.querySelector('.cm-editor[data-doodle] .cm-toolbar-input'), 5000)
+        note(unseen(container.querySelector('.cm-editor[data-doodle] .cm-toolbar-input'), 'the doodle’s tab'))
+        note(unseen(container.querySelector('.ezco-mde-doodle-sheet'), 'the doodle’s sheet'))
+        const path = container.querySelector<SVGPathElement>('.ezco-mde-doodle-sheet g > path')!
+        note(unseen(path, 'a stroke'))
+        if (getComputedStyle(path).stroke === 'none') problems.push('a stroke: no colour')
+        // A swatch and a width are drawn by their `::before` (a dot, a bar).
+        for (const el of container.querySelectorAll('.ezco-mde-doodle-ink, .ezco-mde-doodle-width')) {
+            const what = el.getAttribute('aria-label') ?? 'a tool'
+            note(unseen(el, what))
+            const mark = getComputedStyle(el, '::before')
+            if (parseFloat(mark.width) < 1 || parseFloat(mark.height) < 1 || mark.backgroundColor === 'rgba(0, 0, 0, 0)') problems.push(`${what}: its mark is not drawn`)
+        }
+        note(blank(container.querySelector('.ezco-mde-doodle-undo'), 'Undo'))
+        expect(problems).toEqual([])
+    })
+
     it('a link preview’s card: its site, title, description, image and ×', async () => {
         const image = new URL(cardImage, location.href).href
         const { container } = make('Intro.\n\nhttps://blog.example.com/posts/ship-it\n\nOutro.', {
