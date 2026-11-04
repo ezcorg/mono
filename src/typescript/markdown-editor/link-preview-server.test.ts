@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { previewRoute, type PreviewNetwork, type PreviewResponse } from './link-preview-server'
+import { fixturePage, PREVIEW_FIXTURE, previewRoute, type PreviewNetwork, type PreviewResponse } from './link-preview-server'
 
 /**
  * The demo's `/__preview` route over a fake network: pages and redirects
@@ -24,6 +24,17 @@ const html = (body: string, type = 'text/html; charset=utf-8') => () => response
 const route = (url: string, network: PreviewNetwork, log?: (line: string) => void) => previewRoute(`/?url=${encodeURIComponent(url)}`, network, log)
 
 describe('the /__preview route', () => {
+    it('answers the harness’s own target from the dev server’s loopback page, and only that loopback page', async () => {
+        const own = 'http://127.0.0.1:5175'
+        const { network, requests } = fakeNetwork({ [`${own}/__preview-fixture/page`]: html(fixturePage(own)) })
+        const preview = JSON.parse(await previewRoute(`/?url=${encodeURIComponent(`${PREVIEW_FIXTURE}typed-1`)}`, network, undefined, own))
+        expect(preview).toEqual({ title: 'The harness’s own page', description: expect.stringContaining('fixed page'), image: `${own}/__preview-fixture/card.svg`, siteName: 'ezco harness' })
+        expect(requests.map((r) => r.url)).toEqual([`${own}/__preview-fixture/page`])
+        // The loopback page named directly is still refused.
+        expect(await previewRoute(`/?url=${encodeURIComponent(`${own}/__preview-fixture/page`)}`, network, undefined, own)).toBe('null')
+        expect(requests).toHaveLength(1)
+    })
+
     it('answers with the page’s preview, asking with a plain User-Agent and handling redirects itself', async () => {
         const { network, requests } = fakeNetwork({
             'https://example.com/a': () => response(null, { status: 301, headers: { location: '/b' } }),

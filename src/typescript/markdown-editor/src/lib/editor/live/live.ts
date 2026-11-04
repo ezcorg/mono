@@ -133,8 +133,17 @@ export interface LiveStorage {
      *  left the note for another file (`away`: still in the share, not here). */
     people(): { key: string; seen: number | null; away: boolean }[]
     /** Live on a note this editor has left for another file: live again,
-     *  by itself, when the note is opened again. */
+     *  by itself, when the note is opened again. With several shares open,
+     *  any of them (one away slot per share: `awayFrom`). */
     suspended(): boolean
+    /** The notes left live, one per share (the note's id, its share's id,
+     *  the live connections kept for the return): what each share's peers
+     *  see as "elsewhere in the share". */
+    awayFrom(): { share: string | null; docId: string; connections: number }[]
+    /** The live envelopes received here lately (at most the last 2000),
+     *  by the share whose live channel brought them: the test surface's
+     *  proof that nothing of one share's note reaches another's peers. */
+    received(): { share: string; doc: string; t: string }[]
     /** Whether the note shown may go live: always without a share; with
      *  one, only a note its grant covers (its paths), so nothing of a note
      *  outside it travels on the share's live channel. */
@@ -487,6 +496,8 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             carets: () => [],
             people: () => [],
             suspended: () => false,
+            awayFrom: () => [],
+            received: () => [],
             mayGoLive: () => true,
             subscribe: (listener: () => void) => {
                 listeners.add(listener)
@@ -667,6 +678,8 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         const editor = this.editor
         const host = this.options.host ?? {}
         const storage = this.storage as LiveStorage & { notify: () => void }
+        /** The running session's live connections (none while not live:
+         *  a note left keeps its own in its away slot, below). */
         let connections: Connection[] = []
         let peerTimer: ReturnType<typeof setInterval> | undefined
         let unsubscribeShare: (() => void) | null = null
@@ -718,7 +731,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
 
         /** The keys of peers that said they left the note for another file
          *  (`away`), until they say they are back (`here`, or a caret). */
-        const awayKeys = new Set<string>()
+        let awayKeys = new Set<string>()
         storage.people = () => {
             const session = storage.session
             if (!session) return []
@@ -741,7 +754,20 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             return [...byKey.values()]
         }
 
-        const share = () => shareOf(editor)?.state?.share ?? null
+        /** The share the running session is on, for the session's life.
+         *  Not the editor's current share: a joiner's files are switched to
+         *  another share's store before the load that suspends the session,
+         *  and read from the current share then, the session's heartbeat
+         *  would reach the other share's holders. */
+        let sessionShare: Share | null = null
+        const share = () => (storage.session ? sessionShare : (shareOf(editor)?.state?.share ?? null))
+        /** That share's state (its replication, its link): the session's
+         *  own, not the current share's (a joiner's heartbeat once synced and
+         *  dialled the other link's holders on this channel). */
+        const shareState = () => {
+            const s = share()
+            return s ? (shareOf(editor)?.shares?.().find((state) => state.share.id === s.id) ?? null) : null
+        }
         const transport = () => shareOf(editor)?.options?.transport ?? null
 
         /**
@@ -774,6 +800,10 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             if (!s) return true
             const persistence = persistenceOf(editor)
             const path = persistence?.options.filepath
+            // Not live: the current share must hold the note shown (a joined
+            // share only in its own store, never the person's own note of
+            // the same path: `holdsNote`).
+            if (!storage.session) return shareOf(editor)?.holdsNote?.() ?? (!!path && inShare(s, path))
             return !!path && inShare(s, path)
         }
 
@@ -816,6 +846,12 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
          *  caret goes (`prune`, on the session's update). */
         const dropConnection = (connection: Connection) => {
             connections = connections.filter((c) => c !== connection)
+            // Or one kept while away from its note (its peer went).
+            for (const slot of awaySlots.values()) {
+                if (!slot.connections.includes(connection)) continue
+                slot.connections = slot.connections.filter((c) => c !== connection)
+                if (connection.remote && !slot.connections.some((c) => c.remote === connection.remote)) slot.awayKeys.delete(connection.remote)
+            }
             // Away stays away while another connection to it stands (a
             // second one refused or replaced is no sign it came back).
             if (connection.remote && !connections.some((c) => c.remote === connection.remote)) awayKeys.delete(connection.remote)
@@ -824,6 +860,33 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             storage.notify()
         }
 
+        /** What takes the connections opened to this replica on one
+         *  share's live channel: the session, when it is on that share; the
+         *  share's away slot, kept for the return, while its note is left
+         *  (the peer sees this replica elsewhere in the share, not gone);
+         *  else nobody (a goodbye). Never the session of another share. */
+        const takeFor = (shareId: string) => (connection: Connection) => {
+            const current = storage.session
+            const s = share()
+            if (current && s && s.id === shareId) return take(connection)
+            const slot = awaySlots.get(shareId)
+            const kept = slot?.bound.share
+            // Kept only from a holder this slot has no connection to (one
+            // that joined, or came back, while the note was left): a second
+            // one is refused, as it was while away with a single share.
+            // Replacing the kept one raced the holder's own choice between
+            // the two (it keeps the one the lower key opened) and both
+            // closed: the host was gone, not away (acc3-away30).
+            if (slot && kept && covers(kept.auth.roleOf(connection.remote), 'read') && !slot.connections.some((c) => c.remote === connection.remote)) {
+                taken.add(connection)
+                watch(connection, shareId)
+                slot.connections.push(connection)
+                connection.addEventListener('close', () => dropConnection(connection))
+                return
+            }
+            connection.postMessage({ v: 1, doc: slot?.bound.docId ?? '', t: 'bye' })
+            connection.close?.()
+        }
         const take = (connection: Connection) => {
             const current = storage.session
             const s = share()
@@ -837,7 +900,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 // synced now, and every holder then known connected to, not
                 // a heartbeat or two later (two peers drew no caret of each
                 // other for seconds).
-                if (current && s) void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(true), () => {})
+                if (current && s) void shareState()?.replication?.syncAll().then(() => connectPeers(true), () => {})
                 return
             }
             // A second connection from a holder already connected: when the
@@ -856,6 +919,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 dropConnection(twin)
             }
             taken.add(connection)
+            watch(connection, s.id)
             connections.push(connection)
             current.connect(connection)
             connection.addEventListener('close', () => dropConnection(connection))
@@ -867,6 +931,20 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         }
         /** The connections taken (the other side opened them). */
         const taken = new WeakSet<Connection>()
+
+        /** The live envelopes received, by share (`received`). */
+        const wire: { share: string; doc: string; t: string }[] = []
+        const watched = new WeakSet<Connection>()
+        const watch = (connection: Connection, shareId: string) => {
+            if (watched.has(connection)) return
+            watched.add(connection)
+            connection.addEventListener('message', (event: Event) => {
+                const data = ((event as MessageEvent).data ?? {}) as { doc?: unknown; t?: unknown }
+                wire.push({ share: shareId, doc: String(data.doc ?? ''), t: String(data.t ?? '') })
+                if (wire.length > 2000) wire.splice(0, wire.length - 2000)
+            })
+        }
+        storage.received = () => [...wire]
 
         /** `eager` (a session starting): every holder known is connected to,
          *  whichever key is lower. A joiner knows the others' grants at once,
@@ -880,11 +958,11 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const session = storage.session
             if (!s || !t || !session) return
             const channel = liveChannel(s.id)
-            acceptOn(t, channel, take)
+            acceptOn(t, channel, takeFor(s.id))
             const known = new Set<string>()
-            for (const sync of shareOf(editor)?.state?.replication?.sessions ?? []) if (sync.remote) known.add(sync.remote)
+            for (const sync of shareState()?.replication?.sessions ?? []) if (sync.remote) known.add(sync.remote)
             for (const record of s.auth.all()) if (record.kind === 'grant') known.add(record.subject)
-            const link = parseShareLink(shareOf(editor)?.state?.link ?? '')
+            const link = parseShareLink(shareState()?.link ?? '')
             for (const address of link?.peers ?? []) known.add(address.startsWith('memory:') ? address.slice('memory:'.length) : address)
             known.delete(t.identity)
             // Every holder at once, none waiting on another: a holder that
@@ -918,6 +996,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                         twin.close?.()
                         dropConnection(twin)
                     }
+                    watch(connection, s.id)
                     connections.push(connection)
                     session.connect(connection)
                     // A peer gone (its page reloaded or closed: the relay and
@@ -972,9 +1051,20 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
          *  meanwhile does not lose it). */
         type Bound = { fs: VfsInterface | undefined; path: string | undefined; docId: string; share: Share | null; transport: Transport | null }
         let bound: Bound | null = null
-        /** Live on a note left for another file: what to resume. */
-        let away: Bound | null = null
-        storage.suspended = () => !!away
+        /**
+         * Live on a note left for another file: what to resume, one slot per
+         * share (m4: a host with sharing.md shared to one person and test.md
+         * to another goes between the two; each share's peers keep their
+         * connection and see the host away, never gone). A slot holds the
+         * note left and its live connections, kept open while away; going
+         * live on any note of that share takes them back (`begin`). Keyed
+         * by the share's id ('' for live mode without a share).
+         */
+        type Slot = { bound: Bound; connections: Connection[]; awayKeys: Set<string> }
+        const awaySlots = new Map<string, Slot>()
+        const slotKey = (s: Share | null | undefined) => s?.id ?? ''
+        storage.suspended = () => awaySlots.size > 0
+        storage.awayFrom = () => [...awaySlots.values()].map((slot) => ({ share: slot.bound.share?.id ?? null, docId: slot.bound.docId, connections: slot.connections.length }))
 
         const noteIdOf = () => {
             const persistence = persistenceOf(editor)
@@ -982,27 +1072,35 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             return id ?? `path:${persistence?.options.filepath ?? 'note'}`
         }
 
-        /** The kept connections closed, with a goodbye (the share changed,
-         *  live mode stopped while away, the editor gone). */
-        const dropAway = () => {
-            // Said on the note's id, which the peers' sessions take (one
-            // with another id is dropped before it is heard).
-            const doc = away?.docId ?? ''
-            away = null
-            const closing = connections
-            connections = []
-            awayKeys.clear()
+        /** A share's kept connections closed, with a goodbye (its share
+         *  closed, live mode stopped while away, the editor gone); every
+         *  share's with no `key`. */
+        const dropAway = (key?: string) => {
+            const keys = key === undefined ? [...awaySlots.keys()] : [key]
+            for (const each of keys) {
+                const slot = awaySlots.get(each)
+                if (!slot) continue
+                awaySlots.delete(each)
+                // Said on the note's id, which the peers' sessions take (one
+                // with another id is dropped before it is heard).
+                const doc = slot.bound.docId
+                // After the last change of the note has gone out on them (it
+                // is signed after `suspend` made it): closed at once, the
+                // words typed just before the share was closed never left.
+                void leaving.then(() => {
+                    for (const connection of slot.connections) {
+                        connection.postMessage({ v: 1, doc, t: 'bye' })
+                        connection.close?.()
+                    }
+                })
+            }
             storage.notify()
-            // After the last change of the note has gone out on them (it is
-            // signed after `suspend` made it): closed at once, the words
-            // typed just before another share was opened never left.
-            void leaving.then(() => {
-                for (const connection of closing) {
-                    connection.postMessage({ v: 1, doc, t: 'bye' })
-                    connection.close?.()
-                }
-            })
         }
+        // A share closed while its note is left: its slot goes with it.
+        shareOf(editor)?.subscribe(() => {
+            const open = new Set(shareOf(editor)?.shares?.().map((state) => state.share.id) ?? [])
+            for (const key of [...awaySlots.keys()]) if (key && !open.has(key)) dropAway(key)
+        })
         /** The leaving session's last change sent (`suspend`). */
         let leaving: Promise<unknown> = Promise.resolve()
 
@@ -1010,7 +1108,13 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         const suspend = () => {
             const session = storage.session
             if (!session || !bound) return
-            away = bound
+            // The note's connections kept in its share's slot, for the return.
+            const key = slotKey(bound.share)
+            const prior = awaySlots.get(key)
+            if (prior) for (const connection of prior.connections) if (!connections.includes(connection)) connection.close?.()
+            awaySlots.set(key, { bound, connections, awayKeys })
+            connections = []
+            awayKeys = new Set()
             const store = bound.share?.store ?? bound.fs ?? null
             const docId = bound.docId
             // The note's version as it is now: the load about to replace it
@@ -1023,6 +1127,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             unsubscribeSettings?.()
             clearInterval(peerTimer)
             storage.session = null
+            sessionShare = null
             storage.live = false
             storage.docId = null
             editor.unregisterPlugin(liveSessionKey)
@@ -1046,26 +1151,53 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             if (storage.session) suspend()
         })
         persistenceOf(editor)?.subscribe((event) => {
-            if (event.type !== 'load' || !away || storage.session) return
+            if (event.type !== 'load' || storage.session || !awaySlots.size) return
             const persistence = persistenceOf(editor)
-            // Another share opened here since: the note's live connections
-            // are that share's no more.
-            if ((share()?.id ?? null) !== (away.share?.id ?? null)) {
-                dropAway()
+            // Back on a note left live (its store, its id): live again, on
+            // its share (the current one: the note is in it), on the
+            // connections its slot kept.
+            const id = noteIdOf()
+            for (const slot of awaySlots.values()) {
+                if (persistence?.options.fs !== slot.bound.fs || id !== slot.bound.docId) continue
+                if (slotKey(share()) !== slotKey(slot.bound.share)) continue
+                void storage.start().catch((error) => console.warn('live: back to the note', error))
                 return
             }
-            if (persistence?.options.fs !== away.fs || noteIdOf() !== away.docId) return
-            away = null
-            void storage.start().catch((error) => console.warn('live: back to the note', error))
         })
-        ;(storage as { teardown?: () => void }).teardown = () => dropAway()
+        ;(storage as { teardown?: () => void }).teardown = () => {
+            dropAway()
+            for (const connection of connections) {
+                connection.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye' })
+                connection.close?.()
+            }
+            connections = []
+        }
 
         let starting: Promise<void> | null = null
+        /** The note a start under way is for (its store and path). */
+        let startingFor: { fs: unknown; path: string | undefined } | null = null
         storage.start = () => {
             // One at a time: a resume on load and the join's `live.auto` can
-            // ask together.
-            starting ??= begin().finally(() => (starting = null))
-            return starting
+            // ask together. A start under way for another note (a joiner's
+            // first link, its start still connecting to holders, when the
+            // second link's note is shown) does not stand for this note's:
+            // given the other's promise, the second note never went live (accept-fn-two-shares-joiner-two-links).
+            const persistence = persistenceOf(editor)
+            const note = { fs: persistence?.options.fs, path: persistence?.options.filepath }
+            if (starting && startingFor && startingFor.fs === note.fs && startingFor.path === note.path) return starting
+            // Not waited for: the other note's start, past making its
+            // session, only connects (on that session, which checks it is
+            // still the one), and before it, gives up when the note shown
+            // is not its own (`begin`'s note check).
+            const mine: Promise<void> = begin().finally(() => {
+                if (starting === mine) {
+                    starting = null
+                    startingFor = null
+                }
+            })
+            starting = mine
+            startingFor = note
+            return mine
         }
 
         const begin = async () => {
@@ -1076,9 +1208,6 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             await initLive()
             const s = share()
             const t = transport()
-            // A share opened here while away: the kept connections are not its.
-            if (away && (s?.id ?? null) !== (away.share?.id ?? null)) dropAway()
-            away = null
             const device = shareOf(editor)?.options?.device
             const signer = host.signer ?? (device ? liveSigner(device) : null)
             if (!signer) throw new Error('Live mode needs a signer (live.signer, or share.device)')
@@ -1127,6 +1256,16 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             storage.provenance = null
             let connectedPeers = 0
             const hadFocus = !!viewOf(editor)?.hasFocus()
+            // This share's slot, kept while away from its note (this one or
+            // another of the share's): its connections carry the session.
+            // Nothing of another share's slot is touched: their peers keep
+            // the connection and see this replica elsewhere in the share.
+            const slot = awaySlots.get(slotKey(s))
+            if (slot) {
+                awaySlots.delete(slotKey(s))
+                connections = [...connections, ...slot.connections]
+                awayKeys = slot.awayKeys
+            }
             const session = liveSession({
                 signer,
                 id: docId,
@@ -1207,7 +1346,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     ;(storage as { presence?: Presence }).presence?.receive(body, from)
                     if (body.t === 'away') storage.notify()
                     if (body.t === 'holder' && typeof body.key === 'string' && body.key !== shareOf(editor)?.options?.device.id && !connections.some((c) => c.remote === body.key)) {
-                        void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(true), () => connectPeers(true))
+                        void shareState()?.replication?.syncAll().then(() => connectPeers(true), () => connectPeers(true))
                     }
                     if (body.t === 'bye') {
                         storage.session?.disconnect(from)
@@ -1216,9 +1355,11 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     }
                 },
             })
+            sessionShare = s
             storage.session = session
             storage.docId = docId
             storage.live = true
+            shareOf(editor)?.pin?.(s?.id ?? null)
             bound = { fs: persistence?.options.fs, path, docId, share: s, transport: t }
             // Open, as the sidecar says until the session ends by leaving the
             // note or "Stop editing live" (read on the next start).
@@ -1241,9 +1382,11 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 // share's note, whose holders alone may hear it. It ends
                 // now, before anything reaches the new share's peers, and
                 // does not come back by itself.
-                if (storage.session === session && (share()?.id ?? null) !== (s?.id ?? null)) {
+                const open = shareOf(editor)?.shares?.() ?? []
+                const gone = s ? !open.some((state) => state.share.id === s.id) : open.length > 0
+                if (storage.session === session && gone) {
                     suspend()
-                    dropAway()
+                    dropAway(slotKey(s))
                     return
                 }
                 const now = s?.auth.all().length ?? 0
@@ -1257,7 +1400,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // holders this replica has not met), then every holder known looked
             // for on the live channel.
             peerTimer = setInterval(() => {
-                void shareOf(editor)?.state?.replication?.syncAll().then(() => connectPeers(), () => connectPeers())
+                void shareState()?.replication?.syncAll().then(() => connectPeers(), () => connectPeers())
             }, host.heartbeat ?? 10_000)
             unsubscribeSettings = settingsOf(editor)?.subscribe(redrawSoon) ?? null
             // Each write of the note made while live is the CRDT's render:
@@ -1284,9 +1427,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
 
         storage.stop = async () => {
             const session = storage.session
-            // Stopped while away from the note: it does not come back.
+            // Stopped while away from the notes: none comes back.
             if (!session) {
-                if (away) dropAway()
+                dropAway()
                 return
             }
             await session.flush()
@@ -1302,11 +1445,13 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             session.destroy()
             for (const connection of connections) connection.close?.()
             connections = []
-            awayKeys.clear()
+            awayKeys = new Set()
             editor.unregisterPlugin(liveSessionKey)
             storage.session = null
+            sessionShare = null
             storage.live = false
             bound = null
+            shareOf(editor)?.pin?.(null)
             rebuildFences()
             storage.notify()
             redraw()

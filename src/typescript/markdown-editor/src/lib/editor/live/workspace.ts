@@ -5,6 +5,7 @@ import { covers } from '@joinezco/vault'
 import { decodeChange } from '@automerge/automerge/slim'
 import { settingsOf } from '../settings'
 import { shareOf, viewOf } from './share'
+import { liveTiming } from '../link-preview/extension'
 import { hueOf, type LiveStorage } from './live'
 import { consentTo, freeCopyName, writablePath } from './fence-files'
 import type { LivePort, LiveSession, RejectionNotice } from './sync-plugin'
@@ -788,13 +789,36 @@ function suggestionSerializer(schema: Schema, files: FileProposal[], editor?: Ed
 const askedPreviews = new WeakMap<Editor, Set<string>>()
 /** How many such previews have come in, per editor (part of the keys). */
 const previewsIn = new WeakMap<Editor, number>()
+/** When each suggested own-line URL was last drawn, per editor. */
+const drawnPreviews = new WeakMap<Editor, Map<string, number>>()
+/**
+ * A suggested own-line URL's preview, asked for once it has stood still:
+ * a commenter typing a URL live suggests it a change at a time
+ * (`https://previe`, `https://preview.examp`, …), and each part was asked
+ * of the host. Asked live mode's `maxWait` after it was first drawn (the
+ * longest a peer typing on goes without a change), unless a longer URL of
+ * which it is the start was drawn since (the next part came: it was
+ * half-typed); as the note's own-line URLs from a peer (link-preview).
+ */
 function askPreview(editor: Editor, view: EditorView, href: string): void {
     const cache = (editor.storage as { linkPreviews?: { cache?: { request(href: string, fetch: unknown): Promise<unknown> } | null } }).linkPreviews?.cache
     const host = (editor.extensionManager.extensions.find((e) => e.name === 'linkPreviews')?.options as { host?: { fetch?: unknown } | null } | undefined)?.host
     if (!cache || !host?.fetch) return
     if (!askedPreviews.has(editor)) askedPreviews.set(editor, new Set())
+    if (!drawnPreviews.has(editor)) drawnPreviews.set(editor, new Map())
     const asked = askedPreviews.get(editor)!
-    if (asked.has(href)) return
+    const drawn = drawnPreviews.get(editor)!
+    const first = !drawn.has(href)
+    drawn.set(href, Date.now())
+    if (asked.has(href) || !first) return
+    const since = Date.now()
+    setTimeout(() => {
+        if (editor.isDestroyed || asked.has(href)) return
+        const superseded = [...drawn].some(([other, at]) => other !== href && other.startsWith(href) && at >= since)
+        if (superseded) return
+        ask()
+    }, liveTiming(editor).maxWait)
+    const ask = () => {
     asked.add(href)
     void cache.request(href, host.fetch).then((preview) => {
         if (!preview || editor.isDestroyed) return
@@ -802,6 +826,7 @@ function askPreview(editor: Editor, view: EditorView, href: string): void {
         previewsIn.set(editor, (previewsIn.get(editor) ?? 0) + 1)
         redrawSuggestions(view)
     }).catch(() => {})
+    }
 }
 
 /** Where a block's controls go: the end of its last line of text. */

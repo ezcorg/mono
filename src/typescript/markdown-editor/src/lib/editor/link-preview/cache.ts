@@ -83,6 +83,9 @@ export class LinkPreviewCache {
     get pending(): number {
         return this.inFlight.size
     }
+    /** The URLs asked of the host, in order (the last 200): the test
+     *  surface's count of what a peer's typing made this editor fetch. */
+    readonly asked: string[] = []
     private listeners = new Set<(url: string) => void>()
     private loaded: Promise<void> | null = null
     private writeTimer: ReturnType<typeof setTimeout> | null = null
@@ -160,6 +163,8 @@ export class LinkPreviewCache {
         if (running) return running
         const hash = url.indexOf('#')
         const asWritten = hash < 0 ? url : url.slice(0, hash)
+        this.asked.push(asWritten)
+        if (this.asked.length > 200) this.asked.splice(0, this.asked.length - 200)
         const result = this.slot(() => this.fetchOnce(asWritten, fetch)).then((outcome) => {
             this.inFlight.delete(key)
             if (outcome.ok) {

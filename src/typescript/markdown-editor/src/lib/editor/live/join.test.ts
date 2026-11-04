@@ -244,9 +244,10 @@ describe('Typing the instant a joined note shows', () => {
         expect((bob.editor.view.dom.querySelector('li[data-type="taskItem"] input[type=checkbox]') as HTMLInputElement).checked).toBe(true)
     }, 30_000)
 
-    it('after Enter on a pasted link: keys in the field stay out of the note, keys once the focus is in the note go in once', async () => {
+    it('after Enter on a pasted link: an editor’s keys in the field are kept and typed once in a paragraph of their own, keys once the focus is in the note go in once', async () => {
         const { alice, bob, go } = await heldJoin(NOTE)
-        // No click, the field still focused: the field's.
+        // No click, the field still focused: kept for the note (m4 finish:
+        // they were dropped and the acceptance pass found them lost).
         expect(document.activeElement).toBe(field(bob.container))
         await userEvent.keyboard('zqx')
         await waitFor(() => text(bob).includes('First paragraph.'), 8000, 5)
@@ -257,10 +258,27 @@ describe('Typing the instant a joined note shows', () => {
         await until([alice, bob], () => !!liveOf(bob.editor)!.session?.ready && markdown(alice).includes('wvk'), 8000).catch(() => {
             throw new Error(JSON.stringify({ alice: markdown(alice).slice(0, 60), bob: markdown(bob).slice(0, 60) }))
         })
+        await until([alice, bob], () => markdown(alice).includes('zqx'), 8000)
         for (const p of [alice, bob]) {
-            expect(markdown(p)).not.toContain('zqx')
+            expect(markdown(p).split('zqx').length - 1).toBe(1)
             expect(markdown(p).split('wvk').length - 1).toBe(1)
+            expect(markdown(p)).toMatch(/^# Plan/m)
         }
+    }, 30_000)
+
+    it('types the keys held over a word selected while the start is held, once, on both sides', async () => {
+        const { alice, bob, go } = await heldJoin(NOTE)
+        await waitFor(() => text(bob).includes('First paragraph.'), 8000, 5)
+        // A double-click on "Plan" in the heading, then keys, while held.
+        const h1 = bob.editor.view.dom.querySelector('h1') as HTMLElement
+        await userEvent.dblClick(h1, { position: { x: 8, y: h1.getBoundingClientRect().height / 2 } })
+        await waitFor(() => !bob.editor.state.selection.empty, 3000)
+        expect((bob.editor.storage as any).persistence.switching).toBeGreaterThan(0)
+        await userEvent.keyboard('Draft')
+        go()
+        await until([alice, bob], () => /^# Draft$/m.test(markdown(alice)) && /^# Draft$/m.test(markdown(bob)), 8000).catch(() => {
+            throw new Error(JSON.stringify({ alice: markdown(alice).slice(0, 60), bob: markdown(bob).slice(0, 60) }))
+        })
     }, 30_000)
 
     it('ticks a task box clicked while the start is held though the host typed meanwhile', async () => {

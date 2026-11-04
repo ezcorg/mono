@@ -63,17 +63,20 @@ export interface ShareHostOptions {
      *  default the editor's filesystem becomes the share's store and the
      *  note is loaded there. */
     open?: (share: Share, path: string) => void | Promise<void>
-    /** Told which share is open here (the key it was kept under with
-     *  `store`, and its link), so a host can open it again after a reload:
-     *  one this editor made by `ShareStorage.reopen`, one it joined
-     *  (`joined`) by `open(link)` again. */
-    remember?: (opened: { store: string; link: string | null; joined?: boolean } | null) => void
+    /** Told of each share opened here (the key it was kept under with
+     *  `store`, and its link), so a host can open them again after a
+     *  reload: one this editor made by `ShareStorage.reopen`, one it joined
+     *  (`joined`) by `open(link)` again. Several may be open at once (a
+     *  share per note): an entry is kept per `store`, told again when its
+     *  link changes. `null` with a `store` forgets that one (Leave share);
+     *  `null` alone forgets them all (Clear vault). */
+    remember?: (opened: { store: string; link: string | null; joined?: boolean } | null, store?: string) => void
     /** How long a join waits for the shared note's first version before
      *  opening what has come (ms, 10 s). */
     joinTimeout?: number
 }
 
-/** The share open in this editor, and how it is doing. */
+/** A share open in this editor, and how it is doing. */
 export interface ShareState {
     share: Share
     replication: Replication | null
@@ -94,7 +97,22 @@ export interface JoinedFrom {
 
 export interface ShareStorage {
     options: ShareHostOptions | null
-    state: ShareState | null
+    /** The current share: the one the note shown is in (its store's, the
+     *  live session's, else the one opened last that covers it; with none
+     *  covering it, the one opened last), or null with none open. What the
+     *  status, the palette, `covers`, `held`, `mayWrite` and `peers` read. */
+    readonly state: ShareState | null
+    /** Every share open here, in the order they were opened. */
+    shares(): ShareState[]
+    /** The share open here made of `entry` with `scope` (this editor its
+     *  admin), if any: `make` gives a link of it rather than another share. */
+    noteShare(entry: string, scope: ShareScope): ShareState | null
+    /** Whether the note shown is the current share's: one joined here only
+     *  in its own store (the person's own note of the same path is not). */
+    holdsNote(): boolean
+    /** @internal The share live mode's session is on (null: none), kept as
+     *  the current one while it covers the note shown. */
+    pin(id: string | null): void
     /** Make a share of the open note, start replicating it, and return its link. */
     make(choice: { scope: ShareScope; rights: Rights }): Promise<string>
     /** Join the share a link names and open its note. */
@@ -103,12 +121,14 @@ export interface ShareStorage {
      *  `remember` was told), as its admin, the vault following it, and
      *  replicate it as before: a host's reload no longer ends its share. */
     reopen(store: string, link: string | null): Promise<Share>
-    /** Stop replicating (the share's store stays). */
-    close(): void
-    /** Close the share and have the host forget it (`remember(null)`): it
-     *  is not opened again after a reload (the vault it was made from has
-     *  been cleared). */
-    forget(): void
+    /** Stop replicating the share `id`, or every share open here (the
+     *  stores stay). */
+    close(id?: string): void
+    /** Close the share `id` (or every one) and have the host forget it
+     *  (`remember(null, store)`, or `remember(null)`): it is not opened
+     *  again after a reload (the share left, the vault it was made from
+     *  cleared). */
+    forget(id?: string): void
     /** Where the editor's files were before a link was joined here (the
      *  person's own vault: its store, version log and the note it had
      *  open), while the editor's files are a joined share's store; null on
@@ -208,6 +228,10 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         return {
             options: null,
             state: null,
+            shares: () => [],
+            noteShare: () => null,
+            holdsNote: () => false,
+            pin: () => {},
             make: async () => {
                 throw new Error('share: not ready')
             },
@@ -260,12 +284,102 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         const storage = this.storage as ShareStorage & { notify: () => void }
         storage.options = host
         if (!host) return
-        let unsubscribe: (() => void) | null = null
-        let ticker: ReturnType<typeof setInterval> | null = null
+        // ----------------------------------------------------------------------
+        // Several shares open at once: one per note shared (m4)
+        // ----------------------------------------------------------------------
+        //
+        // A host shares sharing.md with one person and test.md with another;
+        // a joiner holds two links. Each share open here keeps its own state
+        // and replication (`open`, by share id): opening a second never ends
+        // the first (it did: `start` closed the open share first, and the
+        // first share's peer lost the host; final-two-shares-*).
+        //
+        // What the editor reads as "the" share (`state`: the status, the
+        // palette's Edit live, `covers`, `held`, `mayWrite`, `peers`) is the
+        // *current* one, chosen by the note shown:
+        //
+        // 1. the share whose store the editor's files are (a joiner's note
+        //    is in its share's own store: that share, whatever the path);
+        // 2. else the share live mode's session is on (`pin`), while it
+        //    covers the note: a session keeps its share;
+        // 3. else, among the shares covering the note, the one opened last
+        //    (made, joined or reopened most recently): the newest link is
+        //    the one the person just handed out;
+        // 4. else (a note no share covers) the one opened last, as with a
+        //    single share before: the note is "not in the share", so it may
+        //    not go live (its words would go to that share's holders).
+        //
+        // Weighed for 3: the widest grant. A host holds every share it made
+        // as admin, so "widest" would mean the widest scope (the whole vault
+        // over one note), which is not the share the person is thinking of
+        // when they have just made a link for this note.
+        type Open = { state: ShareState; key: string | null; order: number; off: () => void; ticker: ReturnType<typeof setInterval> }
+        const open = new Map<string, Open>()
+        let order = 0
+        let pinned: string | null = null
+        /** Every share opened here, closed or not: an editor's last save
+         *  comes after its share has stopped (`mayWrite`). */
+        const known = new Map<string, Share>()
 
-        const start = (share: Share, link: string | null, peers: string[] = []) => {
-            storage.close()
-            made = null
+        /**
+         * Whether the note shown is `share`'s. A share joined here (another's)
+         * holds only the files of its own store: the person's own note of the
+         * same path is not its (critique m4: a joiner back on its own files,
+         * a link still open, went live on its own sharing.md and its words
+         * reached the host). One made here holds the vault's notes it took.
+         */
+        const holds = (share: Share) => {
+            const persistence = persistenceOf(editor)
+            if (share.metadata.creator !== share.device.id) return persistence?.options.fs === share.store
+            const note = persistence?.options.filepath
+            return !!note && inShare(share, note)
+        }
+        storage.holdsNote = () => {
+            const share = storage.state?.share
+            return !!share && holds(share)
+        }
+        const current = (): ShareState | null => {
+            if (!open.size) return null
+            const persistence = persistenceOf(editor)
+            const all = [...open.values()]
+            const held = all.find((entry) => entry.state.share.store === persistence?.options.fs)
+            if (held) return held.state
+            const note = persistence?.options.filepath
+            const pin = pinned ? open.get(pinned) : undefined
+            if (pin && (!note || holds(pin.state.share))) return pin.state
+            const covering = note ? all.filter((entry) => holds(entry.state.share)) : []
+            const pool = covering.length ? covering : all
+            return pool.reduce((a, b) => (b.order > a.order ? b : a)).state
+        }
+        // A getter on the storage object Tiptap hands every reader (its
+        // `addStorage` copy is spread once, so the getter is defined here).
+        Object.defineProperty(storage, 'state', { get: current, configurable: true, enumerable: true })
+        storage.shares = () => [...open.values()].sort((a, b) => a.order - b.order).map((entry) => entry.state)
+        storage.pin = (id) => {
+            pinned = id
+        }
+
+        /** Peers by identity on one share's replication: a connection a
+         *  joiner opened only to ask for the metadata stays among the
+         *  sessions where the platform sends no `close` for a `MessagePort`
+         *  (Chromium), so sessions overcount. */
+        const peersOn = (state: ShareState | null | undefined) => new Set([...(state?.replication?.sessions ?? [])].map((session) => session.remote).filter(Boolean)).size
+
+        /** One share's replication and listeners ended (its store stays). */
+        const closeOne = (id: string) => {
+            const entry = open.get(id)
+            if (!entry) return
+            open.delete(id)
+            entry.off()
+            clearInterval(entry.ticker)
+            entry.state.replication?.close()
+            if (pinned === id) pinned = null
+        }
+
+        /** A share open here, beside the others; the same share opened
+         *  again (a link pasted twice, a reopen) replaces its own entry. */
+        const start = (share: Share, link: string | null, peers: string[] = [], key: string | null = null) => {
+            closeOne(share.id)
             const state: ShareState = { share, replication: null, link, lastSync: null, error: null }
             if (host.transport) {
                 state.replication = replicateShare(share, host.transport, {
@@ -281,14 +395,10 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                     },
                 })
             }
-            storage.state = state
-            // What fences naming files outside the share read into the note
-            // before it was shared leaves the note now (5b).
-            emptyUncoveredFences(editor)
             // A file the share's log takes (a peer's edit) reaches the open
             // note as the vault's follow does: the editor reads it again,
             // unless the note is live (the CRDT carries it then).
-            unsubscribe = share.log.subscribe((path) => {
+            const off = share.log.subscribe((path) => {
                 const persistence = persistenceOf(editor)
                 if (persistence?.options.fs === share.store && persistence.options.filepath === path) void persistence.refresh()
                 storage.notify()
@@ -296,26 +406,34 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             // "a minute ago" moves on (quietly: every 15 s); a peer newly
             // connected is synced with (an exchange this side starts, so it
             // is heard here).
-            let known = 0
+            let peersKnown = 0
             let ticks = 0
-            ticker = setInterval(() => {
-                const peers = storage.peers()
-                const moved = peers !== known
-                if (peers > known) void state.replication?.syncAll()
-                known = peers
+            const ticker = setInterval(() => {
+                const peers = peersOn(state)
+                const moved = peers !== peersKnown
+                if (peers > peersKnown) void state.replication?.syncAll()
+                peersKnown = peers
                 if (moved || ++ticks % 15 === 0) storage.notify()
             }, 1000)
+            open.set(share.id, { state, key, order: ++order, off, ticker })
+            known.set(share.id, share)
+            // What fences naming files outside the share read into the note
+            // before it was shared leaves the note now (5b).
+            emptyUncoveredFences(editor)
             storage.notify()
+            return state
         }
 
-        storage.close = () => {
-            closeJoinedComments()
-            unsubscribe?.()
-            unsubscribe = null
-            if (ticker) clearInterval(ticker)
-            ticker = null
-            storage.state?.replication?.close()
-            storage.state = null
+        storage.close = (id) => {
+            // A joiner's comment index belongs to the share whose store the
+            // editor's files are: it goes when every share goes.
+            if (id) {
+                closeOne(id)
+                if (!open.size) closeJoinedComments()
+            } else {
+                closeJoinedComments()
+                for (const each of [...open.keys()]) closeOne(each)
+            }
             storage.notify()
         }
 
@@ -325,17 +443,23 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             joined = null
         }
 
-        storage.forget = () => {
+        storage.forget = (id) => {
+            if (id) {
+                const key = open.get(id)?.key ?? id
+                storage.close(id)
+                host.remember?.(null, key)
+                return
+            }
             storage.close()
-            made = null
             host.remember?.(null)
         }
 
-        let lastShare: Share | null = null
         storage.mayWrite = () => {
-            const share = (lastShare = storage.state?.share ?? lastShare)
-            if (!share || covers(share.role, 'contribute')) return true
-            return persistenceOf(editor)?.options.fs !== share.store
+            // The share whose store the editor's files are (open or closed
+            // since: the last save of its note comes after).
+            const fs = persistenceOf(editor)?.options.fs
+            const share = [...known.values()].reverse().find((each) => each.store === fs)
+            return !share || covers(share.role, 'contribute')
         }
 
         storage.covers = (path) => {
@@ -348,7 +472,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             const note = persistence?.options.filepath
             // The editor on a note of the share (the sharer's vault or the
             // share's own store): its fences must name the share's files.
-            if (!note || !inShare(share, note)) return true
+            if (!note || !holds(share)) return true
             // The person's own new file, named in a fence's field here.
             return inShare(share, path) || namedOwn(editor, path)
         }
@@ -460,19 +584,27 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         // Peers by identity: a connection a joiner opened only to ask for the
         // metadata stays among the sessions where the platform sends no
         // `close` for a `MessagePort` (Chromium), so sessions overcount.
-        storage.peers = () => new Set([...(storage.state?.replication?.sessions ?? [])].map((session) => session.remote).filter(Boolean)).size
+        storage.peers = () => peersOn(storage.state)
+
+        storage.noteShare = (entry, scope) => {
+            const mine = [...open.values()].filter((each) => each.state.share.metadata.entry === entry && each.state.share.metadata.scope === scope && !!each.state.share.secretFor('admin'))
+            return mine.length ? mine.reduce((a, b) => (b.order > a.order ? b : a)).state : null
+        }
 
         storage.make = async ({ scope, rights }) => {
             const persistence = persistenceOf(editor)
             const entry = persistence?.options.filepath
             if (!entry) throw new Error('No note is open to share')
-            // The share open here, of this note and scope, makes the link:
-            // another share each time would split the note's holders.
-            const open = storage.state?.share
-            if (open && open.metadata.entry === entry && open.metadata.scope === scope && open.secretFor('admin')) {
-                const link = await shareLink(open, { rights, peers: host.transport ? [host.transport.address] : [], open: entry })
-                storage.state!.link = link
-                if (made) host.remember?.({ store: made, link })
+            // The note's share, open here, of this scope, makes the link: a
+            // note shared twice is one share (another share each time would
+            // split the note's holders, and its live session could be on
+            // one of them only). A link of other rights is a link of it.
+            const reused = storage.noteShare(entry, scope)
+            if (reused) {
+                const link = await shareLink(reused.share, { rights, peers: host.transport ? [host.transport.address] : [], open: entry })
+                reused.link = link
+                const key = open.get(reused.share.id)?.key
+                if (key) host.remember?.({ store: key, link })
                 storage.notify()
                 return link
             }
@@ -482,14 +614,10 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             const store = await host.store(key)
             const share = await createShare(host.vault, { entry, scope, store, device: host.device, ...(host.keys ? { keys: host.keys } : {}) })
             const link = await shareLink(share, { rights, peers: host.transport ? [host.transport.address] : [], open: entry })
-            start(share, link)
-            made = key
+            start(share, link, [], key)
             host.remember?.({ store: key, link })
             return link
         }
-
-        /** The key of the store of the share this editor made, open now. */
-        let made: string | null = null
 
         storage.reopen = async (key, link) => {
             const store = await host.store(key)
@@ -498,8 +626,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             // The holders it had: synced with again at once (they reach this
             // replica by its key; it no longer knows their addresses).
             const holders = [...new Set(share.auth.all().filter((record) => record.kind === 'grant' && record.subject !== host.device.id).map((record) => record.subject))]
-            start(share, link, holders)
-            made = key
+            start(share, link, holders, key)
             return share
         }
 
@@ -517,7 +644,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             if (!host.transport) throw new Error('No transport to reach the share’s peers')
             const store = await host.store(parsed.share)
             const share = await joinShare(parsed, { store, device: host.device, transport: host.transport })
-            start(share, link, parsed.peers)
+            const state = start(share, link, parsed.peers, parsed.share)
             // Kept by the host as the sharer's is, so a reload joins again
             // (its store kept the share's files; the link holds the grant).
             host.remember?.({ store: parsed.share, link, joined: true })
@@ -525,7 +652,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             // The note arrives with the first exchange.
             const deadline = Date.now() + (host.joinTimeout ?? 10_000)
             while (!(await share.log.head(path)) && Date.now() < deadline) {
-                await storage.state?.replication?.idle()
+                await state.replication?.idle()
                 await new Promise((resolve) => setTimeout(resolve, 50))
             }
             if (host.open) {

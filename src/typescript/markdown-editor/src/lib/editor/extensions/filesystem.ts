@@ -32,6 +32,11 @@ import { diffRange, keptPosition } from './doc-diff'
 // (which would mangle code — `#` → headings, ``` fences, etc.).
 const PROSE_EXTENSIONS = new Set(['md', 'markdown', 'mdx', 'txt', 'text'])
 
+/** A held key that opens a paragraph of its own before the caret's block
+ *  first (an editor's keys typed blind in the field during a join:
+ *  toolbar.ts). */
+export const BLIND_PARAGRAPH = 'P:blind'
+
 /** True for Markdown / plain-text files (and extensionless paths). */
 function isProseFile(path: string): boolean {
     const base = path.split('/').pop() ?? path
@@ -622,7 +627,12 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         storage.fieldClaimed = true
                     }
                     const onKey = (event: KeyboardEvent) => {
-                        if (storage.switching <= 0 || event.ctrlKey || event.metaKey || event.altKey) return
+                        if (storage.switching <= 0) return
+                        // A word step (Ctrl+←/→, Alt on a Mac; Shift to select)
+                        // is a caret key too (the acceptance pass:
+                        // Ctrl+Shift+← then a word typed went in after it).
+                        const wordStep = (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (event.ctrlKey || event.altKey) && !event.metaKey
+                        if (!wordStep && (event.ctrlKey || event.metaKey || event.altKey)) return
                         // Keys meant for the note: in it, in a file shown as
                         // code, or in the toolbar's field. Not another input
                         // of the editor's (the file tree's rename, a comment's
@@ -667,7 +677,10 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                         // Caret keys too, in the note (End after a click, as a
                         // person does), not in a field.
                         const caretKey = ['End', 'Home', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !(target as Element).closest?.('input, .cm-editor')
-                        const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : caretKey ? event.key : null
+                        if (wordStep && !caretKey) return
+                        const caretName = wordStep ? (event.key === 'ArrowLeft' ? 'WordLeft' : 'WordRight') : event.key
+                        // (Shift held on a caret key: the selection extended, `S:End`.)
+                        const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : caretKey ? (event.shiftKey ? `S:${caretName}` : caretName) : null
                         if (key === null) return
                         storage.heldKeys.push(key)
                         event.preventDefault()
@@ -1511,10 +1524,16 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     return
                 }
                 if (!editor.view.hasFocus()) editor.view.focus()
-                // Where a click while held put the caret.
+                // Where a click while held put the caret: unless the note holds
+                // a selection now (a word double-clicked, a drag, Shift and an
+                // arrow while held), carried across the session's reading-in
+                // (`keepCaret`) and the others' changes like any selection: the
+                // keys are typed over it, once. Set to the press point, they
+                // went in before the word selected ("SRharing":
+                // critic5-join-keys-over-selection).
                 const click = storage.heldClick
                 storage.heldClick = null
-                if (click !== null) {
+                if (click !== null && editor.state.selection.empty) {
                     try {
                         editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(Math.min(click, editor.state.doc.content.size)))))
                     } catch {
@@ -1522,13 +1541,43 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     }
                 }
                 for (const key of keys) {
+                    if (key === BLIND_PARAGRAPH) {
+                        // Keys typed blind in the field during a join (an
+                        // editor's): a paragraph of their own before the
+                        // caret's block, so they do not split the title the
+                        // caret starts in.
+                        const { $from } = editor.state.selection
+                        const paragraph = editor.schema.nodes.paragraph
+                        if (!paragraph || $from.depth < 1) continue
+                        const at = $from.before($from.depth)
+                        const tr = editor.state.tr.insert(at, paragraph.create())
+                        editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)))
+                        continue
+                    }
                     if (key.length > 1) {
-                        // A caret key, within the line's block.
-                        const { $head } = editor.state.selection
+                        // A caret key, within the line's block; with Shift, the
+                        // selection extended from its anchor. `Word…`: a word
+                        // step (Ctrl+←/→; Alt on a Mac), over spaces then a word.
+                        const extend = key.startsWith('S:')
+                        const name = extend ? key.slice(2) : key
+                        const { $head, anchor } = editor.state.selection
                         const start = $head.start()
                         const end = $head.end()
-                        const to = key === 'End' ? end : key === 'Home' ? start : key === 'ArrowLeft' ? Math.max(start, $head.pos - 1) : Math.min(end, $head.pos + 1)
-                        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, to)))
+                        const text = $head.parent.textBetween(0, $head.parent.content.size, undefined, '\ufffc')
+                        const wordStep = (dir: number) => {
+                            let at = $head.parentOffset
+                            const word = (i: number) => /[\p{L}\p{N}_]/u.test(text[i] ?? '')
+                            if (dir < 0) {
+                                while (at > 0 && !word(at - 1)) at--
+                                while (at > 0 && word(at - 1)) at--
+                            } else {
+                                while (at < text.length && !word(at)) at++
+                                while (at < text.length && word(at)) at++
+                            }
+                            return start + at
+                        }
+                        const to = name === 'End' ? end : name === 'Home' ? start : name === 'WordLeft' ? wordStep(-1) : name === 'WordRight' ? wordStep(1) : name === 'ArrowLeft' ? Math.max(start, $head.pos - 1) : Math.min(end, $head.pos + 1)
+                        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, extend ? anchor : to, to)))
                         continue
                     }
                     if (key === '\n') editor.commands.keyboardShortcut('Enter')

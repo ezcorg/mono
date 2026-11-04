@@ -77,6 +77,22 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     return parts.join(' · ')
 }
 
+/** The other shares open in this editor than the current one, in words:
+ *  `Also shared: test.md · 1 peer · live, away` (its note left live). */
+export function otherSharesText(editor: Editor): string[] {
+    const share = shareOf(editor)
+    const current = share?.state
+    const away = new Set(liveOf(editor)?.awayFrom?.().map((slot) => slot.share) ?? [])
+    return (share?.shares?.() ?? [])
+        .filter((state) => state !== current)
+        .map((state) => {
+            const peers = new Set([...(state.replication?.sessions ?? [])].map((session) => session.remote).filter(Boolean)).size
+            const parts = [`Also shared: ${state.share.metadata.entry}`, peers ? `${peers} peer${peers === 1 ? '' : 's'}` : 'waiting for a peer']
+            if (away.has(state.share.id)) parts.push('live, away')
+            return parts.join(' · ')
+        })
+}
+
 /** The provenance warning, when a change was refused. */
 export function provenanceText(editor: Editor): string | null {
     const provenance = liveOf(editor)?.provenance
@@ -205,6 +221,14 @@ function openPane(editor: Editor, anchor: HTMLElement, onClose: (chosen: boolean
     sync.className = 'ezco-mde-live-pane-sync'
     sync.textContent = syncText(editor) ?? ''
     info.append(sync)
+    // The other shares open here (a share per note): a line each, so the
+    // person sees that sharing test.md did not end sharing.md's.
+    for (const line of otherSharesText(editor)) {
+        const other = document.createElement('div')
+        other.className = 'ezco-mde-live-pane-other'
+        other.textContent = line
+        info.append(other)
+    }
     const provenance = provenanceText(editor)
     if (provenance) {
         const warning = document.createElement('div')

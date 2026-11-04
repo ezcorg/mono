@@ -1526,7 +1526,6 @@ export const scenarios = [
 
 const caseTwoShares = (rights) => ({
     name: `final-two-shares-${rights}`,
-    open: 'final pass 2026-10-31: a second share drops the first share’s peer; the host back in the first note is not live',
     tags: ['accept', 'live-boundary', 'final', '5b'],
     async run(t) {
         const { host, peer, link } = await sharedPair(t, rights)
@@ -1598,6 +1597,13 @@ const caseTwoShares = (rights) => ({
         await t.settled([host, peer])
         await idle(peer2)
         t.log('host status back', await statusOf(host), 'peer A status', await statusOf(peer))
+        // A share per note (m4): back on sharing.md the host is live on its
+        // share again, not "away from the live note"; test.md's share is
+        // still open, its note left live (peer B sees the host elsewhere).
+        const hostBack = await stateOf(host)
+        t.expect(hostBack?.live?.on && !/away from the live note/.test(hostBack?.status ?? ''), 'the host live on sharing.md, not away')
+        t.eq(hostBack?.share?.all?.length, 2, 'both shares open on the host')
+        t.eq((hostBack?.live?.away ?? []).length, 1, 'test.md left live (one away slot)')
         t.expect(!(await textOf(peer2)).includes(back.trim()), 'peer B never shows them')
         t.expect(!(await envelopesOf(peer2)).some((e) => e.body.includes(back.trim()) || e.body.includes(marker)), 'sharing.md in no envelope of peer B’s')
         t.eq((await visibleCarets(peer2)).length, 0, 'no caret on peer B')

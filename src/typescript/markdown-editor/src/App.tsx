@@ -12,7 +12,7 @@ import { shareOf } from './lib/editor/live/share';
 import { liveByDefault } from './lib/editor/live/live';
 import { persistenceOf } from './lib/editor/extensions/filesystem';
 import { relayUrl, wsTransport } from './demo/ws';
-import { IROH_NOT_BUILT, demoComments, demoDriver, keepLiveChoice, keepShare, keptDevice, keptShare, rememberShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, forgetShare, keepLiveChoice, keptDevice, keptShares, rememberShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
@@ -581,57 +581,63 @@ function App() {
       // (the editor's test surface, `testing.ts`).
       if (!TABS) testingOf(ed)?.track('vault', vault.ready);
       keepStore.attach(ed);
-      // The share this tab made or joined, open before a reload: open again,
-      // and live again by `live.auto` once its note is shown (what was held,
-      // the peers' suggestions included, comes back from its sidecar). A
-      // joined one is joined again by its link (its store kept its files;
-      // a `?join` page's own vault is in memory and empty again, but the
-      // share's store is the browser's); when that fails, the field says so.
-      const kept = side ? keptShare(sessionStorage) : null;
-      // What the person chose about live editing on the kept share, kept
-      // with it; a reload goes live again only when it was.
+      // The shares this tab made or joined, open before a reload (a share
+      // per note: several), open again in the order they were opened, and
+      // live again by `live.auto` where the person had not stopped (what
+      // was held, the peers' suggestions included, comes back from each
+      // sidecar). A joined one is joined again by its link (its store kept
+      // its files; a `?join` page's own vault is in memory and empty
+      // again, but the share's store is the browser's), so the last joined
+      // is the note shown; when one fails, the field says so and the
+      // others still open.
+      const kept = side ? keptShares(sessionStorage) : [];
+      // What the person chose about live editing on each kept share, kept
+      // with it; a reload goes live again only where it was.
       if (side && ed) keepLiveChoice(ed, sessionStorage);
-      const goLive = kept?.live !== false;
-      if (kept && ed) {
+      if (kept.length && ed) {
         const opened = ed;
-        // Live once the note is in the editor (its id names the session).
-        const loaded = new Promise<void>((resolve) => {
-          const off = persistenceOf(opened)?.subscribe((event) => {
-            if (event.type !== 'load') return;
-            off?.();
-            resolve();
-          });
-        });
         // After the editor's extensions are made (Tiptap's `create`, a tick
         // after construction): the share's methods are installed then.
         const made = new Promise<void>((resolve) => (opened as unknown as { isInitialized?: boolean }).isInitialized ? resolve() : opened.on('create', () => resolve()));
-        if (kept.joined && kept.link) {
-          const link = kept.link;
-          showToolbarStatus(opened, 'Joining the share open before the reload…');
-          void made
-            .then(() => shareOf(opened)!.open(link))
-            .then(
-              () => {
+        // A host's note of a kept share, shown (now or later), goes live
+        // as it was: a share made here is reopened without its note, and
+        // only the note shown at load went live before (m4: the second
+        // share's note, opened after the reload, stayed not live).
+        const liveOnLoad = new Set(kept.filter((entry) => !entry.joined && entry.live !== false).map((entry) => entry.store));
+        const goLiveIfKept = () => {
+          const state = shareOf(opened)?.state;
+          const live = liveOf(opened);
+          if (!state || !live || live.live || !live.mayGoLive()) return;
+          const entry = keptShares(sessionStorage).find((each) => !each.joined && each.link === state.link);
+          if (!entry || !liveOnLoad.has(entry.store)) return;
+          liveOnLoad.delete(entry.store);
+          void liveByDefault(opened);
+        };
+        persistenceOf(opened)?.subscribe((event) => {
+          if (event.type === 'load') goLiveIfKept();
+        });
+        void made.then(async () => {
+          for (const entry of kept) {
+            try {
+              if (entry.joined && entry.link) {
+                showToolbarStatus(opened, 'Joining the share open before the reload…');
+                await shareOf(opened)!.open(entry.link);
                 clearToolbarStatus(opened);
-                if (!goLive) return;
-                return liveByDefault(opened).then((error) => {
-                  if (error) showToolbarStatus(opened, `Opened again, not live: ${error.message}`);
-                });
-              },
-              (error) => {
-                console.warn('The share joined before the reload could not be joined again:', error);
-                keepShare(sessionStorage, null);
-                showToolbarStatus(opened, `The share open before the reload was not opened again: ${String((error as Error)?.message ?? error)}`);
-              },
-            );
-        } else
-        void made.then(() => shareOf(opened)!.reopen(kept.store, kept.link)).then(
-          () => (goLive ? loaded.then(() => liveByDefault(opened)) : undefined),
-          (error) => {
-            console.warn('The share open before the reload could not be opened again:', error);
-            keepShare(sessionStorage, null);
-          },
-        );
+                if (entry.live === false) continue;
+                const error = await liveByDefault(opened);
+                if (error) showToolbarStatus(opened, `Opened again, not live: ${error.message}`);
+              } else {
+                await shareOf(opened)!.reopen(entry.store, entry.link);
+              }
+            } catch (error) {
+              console.warn('A share open before the reload could not be opened again:', error);
+              forgetShare(sessionStorage, entry.store);
+              if (entry.joined) showToolbarStatus(opened, `The share open before the reload was not opened again: ${String((error as Error)?.message ?? error)}`);
+            }
+          }
+          // The host's note shown at load (its load may have come first).
+          if (persistenceOf(opened)?.options.filepath) goLiveIfKept();
+        });
       }
       // Expose for manual debugging / inspection in the dev preview.
       (window as unknown as { editor?: MarkdownEditor }).editor = ed;

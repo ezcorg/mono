@@ -771,3 +771,22 @@ demo. So, for any change that shows:
   question off. A loaded player has no bar: its × sits at the frame's
   corner, and the player takes the focus back a frame after a press by
   Enter on a selected `![](url)` (the note took it now and then).
+- Several shares are open at once (one per note shared, m4): `ShareStorage.state`
+  is a getter for the *current* share (the files' store's, else the live
+  session's, else the one opened last covering the note), defined in
+  `onCreate` on the storage object (Tiptap spreads `addStorage`'s object,
+  which would flatten a getter written there). Live mode reads the
+  session's own share while a session runs (`sessionShare`), never the
+  current one: a joiner's files switch to another share's store before the
+  load that suspends the session. Each share keeps an away slot of its
+  connections while its note is left (`awaySlots`); a share's channel
+  never hands a connection to another share's session (`takeFor`).
+- `editor.storage.linkPreviews` is the link previews' storage (plural):
+  the test surface read `linkPreview` until m4, so `previews` was always 0.
+- A peer's change is marked `preventAutolink` (sync-plugin.ts); the link
+  previews read that mark to wait out a URL being typed live (`maxWait`)
+  before asking the host for it.
+- The scenario harness writes the demo's seeds again on every load
+  (`ezco-demo-seeds` removed by an init script): a seeded note given an id
+  while live (test.md) comes back from a host's reload without it, as
+  another live note. A reload case shares a note the scenario wrote.

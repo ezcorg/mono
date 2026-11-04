@@ -542,3 +542,50 @@ mode), 8 of 9 alone. Ten slowest: `final-two-shares-*` 40.1-41.2 s
 `acc3-caret-commenter-p2-item2` 24.2 s (Firefox) and 21.1 s (Chromium),
 `acc3-caret-commenter-p2-item2-settled` 21.0 s (Firefox).
 
+
+## Round 6: the round-5 critic's finding (worktree final-fixes5, on 2279ead7)
+
+The critic's five cases are in the matrix (`critic5-*`); its `open` one
+counts now.
+
+**Keys held while a joined note starts went in before a selected word**
+(`critic5-join-keys-over-selection`, both browsers, every run: a
+double-click on "Sharing" at the first frame, still held, then `R…`, gave
+`# SR…haring a note, live` on both sides). Cause: the held keys were
+replayed at the press point (`heldClick`, the mousedown's position); the
+selection the double-click made, which ProseMirror had read into the
+note's state and `keepCaret` carried across the reading-in, was set back
+to that point. Fix (`filesystem.ts`, `replay`): the press point is used
+only when the note's selection is a collapsed caret; a selection standing
+when the hold ends (carried across the read-in and the others' changes as
+any selection is) is typed over, once. Shift with a caret key while held
+is kept as such (`S:End`) and extends the selection when replayed.
+Proof: the critic's case and `final6-join-keys-over-selection-drag` (a
+drag across the word) and `-shift-end` (Home, Shift+End: the whole
+heading replaced), both browsers, three runs; vitest `join.test.ts`
+"types the keys held over a word selected while the start is held, once,
+on both sides" fails without the fix ("# DraftPlan").
+
+Open at the end of this round: `critic5-first-click-other-made-twin`
+(the host turns task A's text into B's while the joiner presses B)
+passed in two runs and then failed every run in both browsers, alone
+too, and the same on the round's base 2279ead7 (so not this round's
+change): both sides end with one task, ticked, holding two paragraphs.
+Recorded in SESSION.md with what was seen; not traced for lack of time
+(the operator's wrap-up).
+
+Gates (round 6): typecheck, build clean; `test:node` 19/19; vitest
+`live/` and `demo/sharing`: Chromium 301/301, Firefox 300/300.
+`--grep final` (174) both browsers three times: 172/174 (Chromium
+`accept-c-suggest-final-heading-3`, Firefox `final2-first-click-preview-hide`,
+each 3/3 alone; run alongside the verification's whole suite on 5196),
+173/174 (Firefox `final-preview-equivalent-forms`, 3/3 alone), 174/174.
+`--grep critic` (58): 58/58, 58/58, 56/58 (`critic5-first-click-other-made-twin`,
+both browsers, open above). The whole fast suite, both browsers, 2
+workers, under systemd once `wt-final5-suite` had ended: **577/580 in
+22 min 8 s wall** (40 min 21 s CPU), 4 open; failures:
+`critic5-first-click-other-made-twin` (both browsers, the open finding,
+failing on the base too) and `fence-outside-share` (Firefox, 3/3 alone).
+Not clean: by the wrap-up rule this round stays on its branch unless the
+lead decides otherwise.
+

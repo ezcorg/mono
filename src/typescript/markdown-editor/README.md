@@ -412,7 +412,13 @@ default port and any `user:pw@` folded, `http` and `https` one; the path's case,
 fetch per URL and four in all at a time, eight seconds each; in the vault as `.vault/state/<identity>/link-previews.json`
 when there is an identity (`comments.author`, or `linkPreview.identity`),
 in memory otherwise (`linkPreview.cacheFile` names another file, or
-`false`). Previews are turned off, most specific first:
+`false`). A URL that arrives from a peer typing it live (an own-line URL
+of the note, or of a suggestion) is asked for only once it has stayed the
+same for live mode's `maxWait` (2 s by default), so the parts of it that
+arrive as it is typed are not asked of the host. In the demo, URLs under
+`https://preview.example.com/` are answered by the dev server from a page
+of its own (the scenarios' preview target). Previews are turned off, most
+specific first:
 
 - one link: `[https://example.com]{.nopreview}` (the card's × writes it;
   it stops a player too). The link popover then fetches nothing on a
@@ -463,6 +469,22 @@ link's holder writes none (no composer, no Comment, the log refusing it
 anyway). Reactions, and so a ✅'s resolution, are per replica: they live
 under `.vault/`, which no share replicates (open, m4-comments.md).
 
+Several shares stand at once, one per note shared: sharing test.md after
+sharing.md leaves sharing.md's share open, replicating, its live
+connections kept (its peers see the host "elsewhere in the share" while it
+is in test.md, and live again when it comes back); a joiner may hold two
+links the same way. *Share this note…* on a note shared already (the same
+scope) gives a link of its share, and the dialog says so ("Shared
+already: a link of the same share"). What the status, the palette and the
+editor read as *the* share (`ShareStorage.state`) is the one the note
+shown is in: the share whose store the files are (a joiner's), else the
+one live mode's session is on, else the one opened last that covers the
+note, else (a note no share covers: it may not go live) the one opened
+last. `shares()` lists them all; `close(id?)` and `forget(id?)` take one
+or all. The host is told of each (`remember({ store, link, joined? })`,
+`remember(null, store)` to forget one, `remember(null)` all); the demo
+keeps the list across a reload.
+
 While a share is open (or the note is live), beside the toolbar (never in
 its field: where the host puts `toolbar.indicators.mount`, else right
 after the toolbar; without a toolbar, the note's top right corner) shows
@@ -477,7 +499,9 @@ what is shared and what you may do, each person with their role and when
 they were last heard from (or, muted, "elsewhere in the share": another
 file, or not live), the sync state in words ("synced with 2 peers ·
 just now · live · verified"), the provenance warning, then *Edit live* or
-*Stop editing live* and *Show who wrote what*. Nothing shows otherwise
+*Stop editing live* and *Show who wrote what*; with other shares open
+here, a line for each ("Also shared: test.md · 1 peer · live, away").
+Nothing shows otherwise
 (`share.status: true` shows it always). Comments are written as the device
 key's start when the host names no author.
 
@@ -635,12 +659,16 @@ fence's window); a drawn caret and `self` add `rect` (the bar's box, or
 the caret's) and `charX`, the x of the edge of the character it follows
 (at a line's start, precedes), from a DOM `Range` over the drawn text, so
 a test asserts the drawing against the report (`fc-cursor-api`), `presencePending`, `suggestions` held and
-drawn, `refused`), `toolbar` (the field's text, the text its list last
+drawn, `refused`, `away`: the notes left live, one per share, with the
+connections kept for each, `received`: the live envelopes received
+lately, by the share whose channel brought them, `doc` the note's id), `toolbar` (the field's text, the text its list last
 answered, whether a search runs, its status line: "Joining…", "Not
 opened…"), `popover` (the link popover's input, the URL its preview shows,
 whether one is pending), `media` (players drawn and loaded, their frames
-loaded, images and those loading: not part of `busy`), `share` (id, role,
-peers, joining), `previews` in flight, `workspace` (the panes' tabs, files and boxes,
+loaded, images and those loading: not part of `busy`), `share` (the current
+share's id, role, peers, joining, and `all`: every share open here),
+`previews` in flight, `previewsAsked` (the URLs whose preview was asked of
+the host, in order), `workspace` (the panes' tabs, files and boxes,
 the focused pane, the splits' directions and fractions, a handle held, tab
 switches under way: busy as `workspace`; null for an editor alone),
 `comments` (threads, the note they were read for, those open and the one
@@ -799,7 +827,7 @@ cleared vault is left unseeded until an import.
 *Clear vault* with a share open ends the share first: live mode stops
 (the peers are told the sharer left), the share is closed and its host
 told to forget it (`ShareHostOptions.remember(null)`: not opened again on
-reload), the note is closed and the field names none, then "Cleared the
+reload; every share open here, when there are several), the note is closed and the field names none, then "Cleared the
 vault" is said. A share does not survive the switch recipe: its store
 (the replicated copy, the peers' grants) is kept beside the vault, not in
 it, so the archive does not carry it, and a store switched to has none.
@@ -815,7 +843,8 @@ clears the vault; with nothing in the vault to clear (a `?join` page's)
 it does nothing and says so, the share left open.
 
 *Leave share* (Commands, offered on a peer that joined one): live mode
-stopped (the host told), the share closed and forgotten (a reload does
+stopped (the host told), the share shown closed and forgotten (another
+joined share stays open, its note left live) (a reload does
 not join it again), the editor back on its own files, on the note it had
 open before the join when that is there. Pasting the link again joins
 again. In the demo a joined share is otherwise kept across a reload and

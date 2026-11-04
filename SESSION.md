@@ -251,6 +251,54 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 files-collab) A suggested fence next to the note's own group is drawn
   as a window of its own, not as a tab of that group: code-tabs counts
   nodes, and a suggested fence is a widget.
+### Mission 4, stream finish (found on the way)
+
+- `testing.ts` read `editor.storage.linkPreview` for the preview cache;
+  the storage is `linkPreviews`, so `previews` was always 0 and `idle`
+  never waited for a preview fetch. Fixed (m4 finish); a scenario that
+  idled past a fetch before may now wait for it.
+- The scenario harness removes `ezco-demo-seeds` on every load, so a
+  host's reload writes test.md again without the id live mode gave it:
+  the note comes back as another live note (a new root), and its peers'
+  copies no longer meet. A note whose front-matter id changes under a
+  share starts a new live document; nothing says so.
+- A joiner who opens a link while the host is away from that note (the
+  host on another note) does not go live until the host is back: nobody
+  holds the live document to give it (`join: true` waits for a peer). The
+  host's away slot keeps the connection, but has no session to answer.
+- A note covered by two shares (two scopes) is live with one of them (the
+  current share); the other share's holders see it synced, not live.
+- With two shares, Leave share leaves the one shown; another joined share
+  stays open, its note left live (away), and is rejoined on reload.
+- (item 1.) `critic5-first-click-other-made-twin` passed 15 runs of 15
+  here (both browsers, alone and in its group), after failing once in
+  Firefox on the merge's first `--grep critic5`. Ruled out: the host's
+  Shift+Home and retyping in a task line alone
+  (`finish-twin-host-shift-home-alone`), and the joiner's press itself
+  (`finish-twin-concurrent-none` passes like `-press`). Not traced
+  further; timing-dependent (it failed at 8 s a run, passes at 13 s under
+  load). The gate run then reproduced it with `finish-twin-concurrent-press`
+  (Firefox) while `-none` passed: the replayed press is needed. Both
+  cases `open`.
+- A peer's own-line URL now waits live mode's `maxWait` (2 s) before its
+  preview is asked for (the receiving side's debounce): its card comes
+  that much later. The typing side still asks for its own half-typed
+  URLs when it pauses mid-URL (`finish-preview-typed-live-*` logs them).
+- (fix round.) A second share's peer once never went live under load
+  (`finish-two-shares-wire-edit`, Chromium: the host's words by sync, 0
+  live envelopes, people [] for ~40 s); not reproduced alone. Candidate
+  fixed: live mode synced and dialled the current share's holders, not
+  its session's own. If it is seen again, look at the host's `take` for
+  an unknown holder (bye, then a sync of the session's share).
+- (fix round.) `idle` waits for test.md's real ogp.me preview on a host
+  that opens test.md: the gate depends on this machine's proxy for up to
+  8 s. Not changed (a choice for the lead).
+- (fix round 2.) Once, after the host's reload with two shares open, the
+  host's words typed at the end of test.md's first paragraph (click its
+  last line, End, type) landed at the paragraph's start on both sides, the
+  host's caret drawn at the end (`accept-fn-two-shares-asked`, Chromium;
+  not reproduced in 4 runs by the pass). Suspect the caret read before
+  End after the reload's live start (the toolbar and plugin views rebuilt).
 
 ## codeblock
 
@@ -1006,6 +1054,22 @@ Incidental findings, deferred (see AGENTS.md).
   `answered` state rather than a 3 s bound. `final2-card-cut-paste`
   (Firefox) once in nine `--grep final` runs ("at the note's end"), 3/3
   alone.
+- (round 6.) Keys held while a joined note starts are typed over the
+  note's selection as it stands when the hold ends (a word double-clicked,
+  a drag, Shift with a caret key while held), carried across the read-in
+  by `keepCaret`; the press point (`heldClick`) is used only for a
+  collapsed caret. Only Home, End, ← and → (with or without Shift) are
+  kept as caret keys while held; ↑ ↓ and word moves are not.
+- (round 6, open.) `critic5-first-click-other-made-twin` passed in the
+  first two `--grep critic` runs of the round and then failed every run
+  in both browsers, alone too, and the same on the round's base
+  (2279ead7): both sides end with ONE task, ticked, holding two
+  paragraphs (`* [x] <u>` and `  Bravo <u>`) where tasks A and B should
+  stand (A's text replaced by B's, B ticked). The host's edit (End of A,
+  Shift+Home, then typing B's text over the selection) concurrent with
+  the joiner's first press on B merges the two items. Not traced: whether
+  the host's Shift+Home in a task line selects across the item boundary
+  (the box's label), or the merge comes from the concurrent changes.
 
 
 ## eznote (m4 malleable, found on the way)

@@ -25,8 +25,11 @@ export async function leaveShare(editor: Editor): Promise<boolean> {
     const from = share?.joinedFrom()
     const persistence = persistenceOf(editor)
     if (!share || !from || !persistence) return false
+    // The share joined here whose note is shown (a joiner may hold
+    // several: the others stay open, their notes left live).
+    const id = share.state?.share.id
     await liveOf(editor)?.stop()
-    share.forget()
+    share.forget(id)
     // The share's copy put down (what was typed in it written to it), then
     // the person's own files again.
     await persistence.close()

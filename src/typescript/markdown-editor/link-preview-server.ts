@@ -111,10 +111,62 @@ export async function fetchPreview(start: string, signal: AbortSignal, network: 
     }
 }
 
+// ------------------------------------------------------------------------------
+// The harness's own preview target
+// ------------------------------------------------------------------------------
+//
+// A scenario about a fetched preview once asked for https://ogp.me/, and on
+// this machine the route's own fetch of it hit its 8 s timeout now and then
+// (while curl answered in 0.1 s): the case was the network's, not the
+// editor's. URLs under `PREVIEW_FIXTURE` (a name under example.com, which
+// IANA keeps for documentation; `.com`, so the editor's link rules take it
+// as any other) are answered from a page this server serves itself at a
+// loopback URL, `/__preview-fixture/page` (title, description, image, site
+// name), fetched and parsed as any page is; its image is served beside it.
+// Only this server's own page is fetched on loopback: any other loopback
+// or private URL is still refused.
+
+/** The harness's preview target: a URL under it is the dev server's page. */
+export const PREVIEW_FIXTURE = 'https://preview.example.com/'
+
+/** The fixture page, its image at `own` (the dev server's origin). */
+export function fixturePage(own: string): string {
+    return [
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+        '<title>A page of the harness</title>',
+        '<meta property="og:title" content="The harness’s own page">',
+        '<meta property="og:description" content="A fixed page the dev server serves, so a preview case is the editor’s alone.">',
+        `<meta property="og:image" content="${own}/__preview-fixture/card.svg">`,
+        '<meta property="og:site_name" content="ezco harness">',
+        '</head><body><p>Fixed content.</p></body></html>',
+    ].join('\n')
+}
+
+const FIXTURE_IMAGE = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="126" viewBox="0 0 240 126"><rect width="240" height="126" fill="#5b7fb6"/><text x="120" y="70" font-size="20" text-anchor="middle" fill="#fff">harness</text></svg>'
+
 /** The route's answer for the request path `path` (`?url=…`): the
- *  preview as JSON, or `null` for none, a refusal or a failure (logged). */
-export async function previewRoute(path: string, network: PreviewNetwork, log: (line: string) => void = () => {}): Promise<string> {
+ *  preview as JSON, or `null` for none, a refusal or a failure (logged).
+ *  `own`, the dev server's origin, answers `PREVIEW_FIXTURE`'s URLs from
+ *  its fixture page. */
+export async function previewRoute(path: string, network: PreviewNetwork, log: (line: string) => void = () => {}, own?: string): Promise<string> {
     const target = new URL(path, 'http://localhost').searchParams.get('url') ?? ''
+    if (own && target.startsWith(PREVIEW_FIXTURE)) {
+        try {
+            const response = await network.fetch(`${own}/__preview-fixture/page`, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': USER_AGENT } })
+            const reader = response.body?.getReader()
+            const chunks: Uint8Array[] = []
+            for (;;) {
+                const part = await reader?.read()
+                if (!part || part.done) break
+                if (part.value) chunks.push(part.value)
+            }
+            const html = Buffer.concat(chunks).toString('utf8')
+            return JSON.stringify(parseLinkPreview(html, target))
+        } catch (error) {
+            log(`[link-preview] ${target} (the fixture): ${error instanceof Error ? error.message : String(error)}`)
+            return 'null'
+        }
+    }
     try {
         return JSON.stringify(await fetchPreview(target, AbortSignal.timeout(TIMEOUT_MS), network))
     } catch (error) {
@@ -128,8 +180,26 @@ export function linkPreviewServer(): Plugin {
     return {
         name: '@joinezco/link-preview',
         configureServer(server) {
+            // The fixture: its page and its image (connect's `/__preview`
+            // below does not take `/__preview-fixture`: a mount matches at
+            // a path segment's end).
+            // This server's own origin (its address, not the request's Host
+            // header, which a page could name another machine with).
+            const ownOrigin = () => {
+                const address = server.httpServer?.address()
+                const port = address && typeof address === 'object' ? address.port : 5173
+                return `http://127.0.0.1:${port}`
+            }
+            server.middlewares.use('/__preview-fixture', (req, res) => {
+                const own = ownOrigin()
+                const image = (req.url ?? '').startsWith('/card.svg')
+                res.setHeader('content-type', image ? 'image/svg+xml' : 'text/html; charset=utf-8')
+                res.setHeader('cache-control', 'no-store')
+                res.end(image ? FIXTURE_IMAGE : fixturePage(own))
+            })
             server.middlewares.use('/__preview', (req, res) => {
-                void previewRoute(req.url ?? '', nodeNetwork, (line) => server.config.logger.info(line)).then((body) => {
+                const own = ownOrigin()
+                void previewRoute(req.url ?? '', nodeNetwork, (line) => server.config.logger.info(line), own).then((body) => {
                     res.setHeader('content-type', 'application/json')
                     res.setHeader('cache-control', 'no-store')
                     res.end(body)

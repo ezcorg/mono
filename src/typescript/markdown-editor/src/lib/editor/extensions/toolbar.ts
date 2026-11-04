@@ -17,7 +17,7 @@ import { fileOperations, type FileOperations, type FileSearch, type VfsInterface
 import type { SlashCommand } from './slash-commands'
 import { setToolbarPanel } from '../ui/chrome-end'
 import { revealFragment } from './fragment'
-import { persistenceOf } from './filesystem'
+import { BLIND_PARAGRAPH, persistenceOf } from './filesystem'
 import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY } from '../settings'
 import type { Scope } from '@joinezco/config'
 import { parseShareLink } from '@joinezco/vault'
@@ -152,6 +152,59 @@ export function showToolbarStatus(editor: object, text: string): void {
 export function clearToolbarStatus(editor: object): void {
     waiting.delete(editor)
     cores.get(editor)?.clearStatus()
+}
+
+// ------------------------------------------------------------------------------
+// A commenter's blind keys after Enter on a share link (m4)
+// ------------------------------------------------------------------------------
+//
+// Enter on a pasted link joins; an editor's note takes the focus then, and
+// keys typed on reach it. A commenter's (or reader's) note takes none (not
+// editable until live, and live mode's start rebuilds the toolbar, which
+// drops the focus to the page), so keys typed on, without looking, went
+// nowhere and nothing said so. Until the person clicks somewhere or the
+// note takes the focus, such keys (in the field, or on the page's body) are
+// kept from going anywhere and the field says why.
+
+/** The words the field says for keys typed blind after a join. */
+export function blindJoinWord(rights: string): string {
+    return rights === 'read' ? 'Joined to read: the note takes no typing' : 'Joined as a commenter: click into the note to suggest'
+}
+
+function watchBlindKeys(editor: { on(event: 'destroy', fn: () => void): unknown; off?(event: 'destroy', fn: () => void): unknown }, note: HTMLElement, rights: string): { say: () => void; typed: () => boolean } {
+    let typed = false
+    const say = () => showToolbarStatus(editor, blindJoinWord(rights))
+    const onKey = (event: KeyboardEvent) => {
+        // A shortcut (the palette's ⇧⌘P, a command) is the person acting:
+        // the watch ends, the key goes where it goes.
+        if (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab') return stop()
+        if (event.isComposing) return
+        if (event.key.length !== 1 && event.key !== 'Enter' && event.key !== 'Backspace') return
+        const target = event.target as Element | null
+        // This editor's own field (another editor's on the page is not it).
+        const blind = target === document.body || (!!target && cores.get(editor)?.input === target)
+        if (!blind) return
+        event.preventDefault()
+        event.stopPropagation()
+        typed = true
+        say()
+    }
+    const stop = () => {
+        document.removeEventListener('keydown', onKey, true)
+        document.removeEventListener('mousedown', stop, true)
+        document.removeEventListener('focusin', stop, true)
+        note.removeEventListener('focusin', stop)
+        editor.off?.('destroy', stop)
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', stop, true)
+    // Any move of the focus (Tab, a script, the note taking it) is the
+    // person somewhere: keys typed after are theirs (the critique: one Tab
+    // from the body reached the field, and its keys were held).
+    document.addEventListener('focusin', stop, true)
+    note.addEventListener('focusin', stop)
+    editor.on('destroy', stop)
+    return { say, typed: () => typed }
 }
 
 /** A line said while the toolbar could not show it, shown now. */
@@ -351,7 +404,45 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         // `joiningFromField`): they once landed in its heading.
                         const persistence = persistenceOf(editor)
                         if (persistence) persistence.joiningFromField = true
+                        // Keys typed in the field while it joins (the field's,
+                        // dropped as it names the note): counted, so a
+                        // commenter is told why they went nowhere.
+                        const rights = parseShareLink(link)?.rights ?? 'edit'
+                        let typedBlind = 0
+                        const countKeys = (event: KeyboardEvent) => {
+                            if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) typedBlind++
+                        }
+                        const input = core.input
+                        input.addEventListener('keydown', countKeys)
+                        // An editor's keys typed on in the field while it joins
+                        // (the acceptance pass: lost in every run, nothing
+                        // said): kept, not given to the field (whose text
+                        // gives way to the note's name, and whose Enter would
+                        // join again), and typed once into the joined note
+                        // when it takes the focus, as a joiner's first keys
+                        // are (`heldKeys`, replayed when live mode's hold
+                        // ends). A commenter's are said instead (below).
+                        const kept: string[] = []
+                        const keep = (event: KeyboardEvent) => {
+                            if (rights !== 'edit' || event.target !== input || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+                            const key = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : event.key.length === 1 ? event.key : null
+                            if (key === null) return
+                            event.preventDefault()
+                            event.stopImmediatePropagation()
+                            kept.push(key)
+                        }
+                        document.addEventListener('keydown', keep, true)
+                        // A press anywhere since Enter: the person is no longer
+                        // typing blind (a click into the note as the join ends
+                        // came before the watch under load, and the watch then
+                        // took the keys meant for the note).
+                        let pressed = false
+                        const onPress = () => (pressed = true)
+                        document.addEventListener('mousedown', onPress, true)
                         const joined = () => {
+                            document.removeEventListener('keydown', keep, true)
+                            document.removeEventListener('mousedown', onPress, true)
+                            input.removeEventListener('keydown', countKeys)
                             if (persistence) persistence.joiningFromField = false
                         }
                         const wait = extension.options.joinTimeout ?? 20_000
@@ -371,13 +462,33 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 // to be built again (live mode's start); with
                                 // `live.auto` off it stayed.
                                 core.clearStatus()
+                                document.removeEventListener('keydown', keep, true)
                                 if (document.activeElement === core.input) editorView.focus()
+                                // The editor's kept keys: typed once the hold
+                                // live mode's start takes now ends, at the caret.
+                                // (A hold of the join's own around the start, so
+                                // they are typed with live mode off too.)
+                                const holding = kept.length > 0 && !!persistence
+                                if (holding) {
+                                    persistence!.heldKeys.push(BLIND_PARAGRAPH, ...kept.splice(0))
+                                    persistence!.hold(true)
+                                }
+                                const letGo = () => {
+                                    if (holding && !editor.isDestroyed) persistence!.hold(false)
+                                }
                                 core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
+                                // A note that took no focus (a commenter's, a
+                                // reader's): keys typed blind are said, not
+                                // dropped without a word.
+                                const blind = rights !== 'edit' && !pressed && document.activeElement !== editorView.dom ? watchBlindKeys(editor, editorView.dom, rights) : null
                                 // As from the dialogs: live at once (`live.auto`);
                                 // when it cannot start, the field says why.
-                                void liveByDefault(editor).then((error) => {
+                                void liveByDefault(editor).finally(letGo).then((error) => {
                                     joined()
                                     if (error && !editor.isDestroyed) core.showStatus(`Opened, not live: ${error.message}`)
+                                    // (After the start, which draws the toolbar
+                                    // again: said in the one shown.)
+                                    else if (blind && (typedBlind > 0 || blind.typed()) && !editor.isDestroyed) blind.say()
                                 }, joined)
                             },
                             (error: unknown) => {

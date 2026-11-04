@@ -536,3 +536,107 @@ selected; outline patched in place, panels still. Stale: "Open, and for
 the lead" still says the replacements "are on", but 7b5fb6a5 and
 docs/settings.md make them off. Not in the note: rank 1 (lists in a
 quote), rank 3 (`-->`).
+## finish (2026-11-04)
+
+Branch `wip/finish` at 1bbe4157, dev server on 5215, 2 workers, both
+browsers, `--acceptance`. Cases: `scenarios/accept-finish.scenario.mjs`,
+`accept-fn-*`. Shots: `docs/agent-2026-10-26/shots/m4-accept-finish-*.png`
+(light, 50%).
+
+### Item 1: a selection made while a joined note starts; the twin press
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Joiner (edit) pastes the link, Enter; at the first frame (input held) double-clicks a word and types a new one | pass | pass | `accept-fn-select-at-join-dblclick` | `item1-dblclick-peer-light-firefox` |
+| Host turns task A's text into B's while the joiner presses B's box (x4 runs each) | pass 4/4 (nothing ticks) | pass 4/4 (nothing ticks) | `accept-fn-twin-press` | `item1-twin-peer-light-chromium` |
+| Neighbour: the same double-click as a commenter | pass (host: one suggestion, word struck + new; commenter shows it once) | pass | `accept-fn-select-at-join-comment` | - |
+| Neighbour: word selected by keys during the hold (click, End, ←, Ctrl+Shift+←, type) | FAIL | FAIL | `accept-fn-select-at-join-keys` | `item1-keys-selection-lost-light-chromium` |
+| (control for the above: the same keys once live and idle) | pass | pass | `accept-fn-select-at-join-keys-settled` | - |
+
+### Item 2: several concurrent shares per editor
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Host shares sharing.md to A, opens test.md, shares it to B (`t.side('peer-b')`). A keeps its note and session, sees the host "owner · elsewhere in the share"; B sees the host here. Host and B type in test.md. Host back on sharing.md: live, A sees it here, B "elsewhere"; host and A type. From each peer's side, after each step: none of the other note's words (nor its seed text). Host detail: "Also shared: test.md · 1 peer · live, away". Host reload (seeds kept, as a real reload): two shares, live on sharing.md, A gets new words; test.md live with B's earlier words, B gets new words; nothing crossed | pass (3/3 runs) | pass (3/3) | `accept-fn-two-shares-asked` | `item2-peer-a-elsewhere-light-chromium`, `item2-host-also-shared-light-firefox`, `item2-host-after-reload-light-firefox`, `item2-peer-b-after-reload-light-chromium` |
+| Neighbour: peer A a commenter, suggesting while the host is on test.md; the host back sees it; B never | pass | pass | `accept-fn-two-shares-commenter-a` | - |
+| Neighbour: peer A reloads while the host is on test.md: back on sharing.md, live, its words kept; nothing of test.md | pass | pass | `accept-fn-two-shares-reload-a` | - |
+| Neighbour: a joiner holding two links (sharing.md, then test.md where peer B already is, host on test.md) | FAIL 3/3 (1 more run stopped early: the host's `idle` held by `comments`) | FAIL 2/3 | `accept-fn-two-shares-joiner-two-links` | `item2-joiner-two-links-light-firefox` |
+
+### Item 3: blind keys after Enter on a share link
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Commenter pastes the link, Enter, types at once: field says "Joined as a commenter: click into the note to suggest"; no keys in either note | pass | pass | `accept-fn-blind-keys-comment` | `item3-commenter-word-light-chromium` |
+| Editor pastes the link, Enter, types at once: keys in the note once on both sides | FAIL | FAIL | `accept-fn-blind-keys-edit` | `item3-editor-keys-lost-light-firefox` |
+| Neighbour: read link, the same: "Joined to read: the note takes no typing" | pass | pass | `accept-fn-blind-keys-read` | - |
+| Neighbour: commenter then clicks into the note and types: one suggestion on the host | pass | pass | `accept-fn-blind-keys-comment-click` | - |
+| Neighbour: editor's blind keys hold an Enter (two paragraphs) | FAIL | FAIL | `accept-fn-blind-keys-edit-enter` | - |
+
+### Item 4: the preview target; a peer typing a URL
+
+| What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|
+| Host types a `https://preview.example.com/…` URL on its own line: the card ("ezco harness · The harness's own page") | pass | pass | `accept-fn-preview-fixture-card` | - |
+| Peer types such a URL live, 6 keys per live change: host asked once, for the whole URL; both draw the card | pass | pass | `accept-fn-preview-peer-typed` | `item4-host-card-light-chromium` |
+| Neighbour: peer pastes the URL | pass (asked once) | pass | `accept-fn-preview-peer-pasted` | - |
+| Neighbour: peer types a wrong ending, Backspace x5, types the right one | pass (asked only for the final URL) | pass | `accept-fn-preview-peer-retyped` | - |
+
+### What failed or looked wrong, ranked
+
+1. **An editor's keys typed at once after Enter on a share link are lost**
+   (item 3 itself, both browsers, every run). Steps: host shares sharing.md
+   with edit rights; peer clicks the title bar's field, pastes the link,
+   presses Enter, types `blindxxxx` right away. Result: nothing in the peer's
+   note, nothing on the host, the field shows `sharing.md`, no word in it
+   (`toolbar.status` null), focus ends in the note. Typing a moment later
+   (at the first frame) works, which is what the stream's own case
+   `finish-blind-keys-edit-first-frame` tests. The commenter half works.
+   Cases: `accept-fn-blind-keys-edit`, `accept-fn-blind-keys-edit-enter`.
+2. **A joiner holding two links does not go live on the second when that
+   share already has a peer** (item 2 neighbour, 5 of 6 runs). Steps: host
+   shares sharing.md, joiner J joins; host opens test.md, shares it; peer B
+   joins (live); J pastes the test.md link. J shows test.md and holds two
+   shares, but `live.on` stays false, `people` empty, for 10 s and more
+   (once it went live just after 10 s); J's words in test.md never reach B.
+   With the host on test.md this is not the "host away" case the note
+   lists as open. In one of the three Chromium failures it was peer B
+   (joining test.md, the host there) that did not go live within 10 s, and
+   J then did. Case: `accept-fn-two-shares-joiner-two-links`.
+3. **A selection made with keys while the joined note starts is lost**
+   (item 1 neighbour, both browsers, every run). Steps: joiner (edit)
+   joins; at the first frame, while its input is held, clicks past the end
+   of `Before zebraX after.`, End, ← x7, Ctrl+Shift+←, types `lionY`.
+   Result on both sides: `Before zebraXlionY after.` (the caret moves are
+   kept, the selection is not). The same keys once live give
+   `Before lionY after.` (`-keys-settled`). The double-click selection
+   works. Case: `accept-fn-select-at-join-keys`.
+4. **Seen once, not reproduced (Chromium):** after the host's reload, the
+   words the host typed into test.md's first paragraph (click its last
+   line, End, type) landed at the paragraph's start on both sides; the
+   host's own caret was drawn at the end. 4 later runs (with an assertion
+   added) put them at the end. Shot: `item2-peer-b-after-reload-light-chromium`.
+   Case: `accept-fn-two-shares-asked`.
+5. **Harness, not the editor:** with `t.host()`, whose seeds are written
+   again on every load, test.md comes back from a reload as another live
+   note (no peer B words, B gets nothing). The stream's note lists this.
+   `accept-fn-two-shares-asked` uses a host whose seeds are written once.
+6. Minor: in `accept-fn-twin-press` the joiner's press on B's box never
+   ticked it (4/4 runs, both browsers). The item allows "ticks or nothing";
+   a person may still find a press that does nothing odd.
+
+### Verdicts
+
+- **Item 1: passes with a neighbour failing.** The double-click typed over
+  at the join and the twin press pass; a keyboard selection made during
+  the hold is lost (failure 3).
+- **Item 2: passes with a neighbour failing.** Everything the item asks
+  passes in both browsers, including nothing of either note reaching the
+  other share's peer and the host's reload. A joiner taking a second link
+  into a share that already has a peer does not go live (failure 2).
+- **Item 3: fails.** The commenter's word in the field is there; an
+  editor's keys typed at once after Enter are dropped silently (failure 1).
+- **Item 4: passes as asked**, neighbours included.
+
+Builder's note checked against this: its item 3 verification covers the
+editor only at the first frame, which is why failure 1 was not caught; its
+item 2 "open" list does not cover failure 2 (the host was on the note).

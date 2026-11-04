@@ -1,5 +1,5 @@
 import { memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
-import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, type DeviceKey } from '@joinezco/vault'
+import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, parseShareLink, type DeviceKey } from '@joinezco/vault'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../lib/editor'
 import { shareOf } from '../lib/editor/live/share'
 import { FAST_LIVE_TIMING, liveOf } from '../lib/editor/live/live'
@@ -129,9 +129,11 @@ export function timingOf(search: string): Timing {
     return new URLSearchParams(search).get('timing') === 'fast' ? 'fast' : 'real'
 }
 
-/** The share the page made and has open, kept across a reload (the
- *  key its store is kept under, and its link): the page reopens it on load
- *  (`ShareStorage.reopen`), so a host's reload no longer ends its share. */
+/** A share the page made or joined and has open, kept across a reload
+ *  (the key its store is kept under, and its link): the page reopens each
+ *  on load (`ShareStorage.reopen`, or `open(link)` for a joined one), so a
+ *  host's reload no longer ends its shares. Several at once: a share per
+ *  note (`keptShares`). */
 export interface KeptShare {
     store: string
     link: string | null
@@ -142,63 +144,115 @@ export interface KeptShare {
     live?: boolean
 }
 
+/** The kept shares, a list (m4); `KEPT_SHARE`, one entry, was the key
+ *  before and is read once as a list of one. */
+const KEPT_SHARES = 'ezco-demo-open-shares'
 const KEPT_SHARE = 'ezco-demo-open-share'
 
-/** The kept share in `storage` (the tab's sessionStorage), or null. */
-export function keptShare(storage: Storage): KeptShare | null {
+/** One kept entry as read back, or null when it is not one. */
+function readKept(kept: unknown): KeptShare | null {
+    if (!kept || typeof (kept as KeptShare).store !== 'string') return null
+    const entry = kept as KeptShare
+    const link = typeof entry.link === 'string' ? entry.link : null
+    const live = entry.live === false ? { live: false } : {}
+    return entry.joined === true ? (link ? { store: entry.store, link, joined: true, ...live } : null) : { store: entry.store, link, ...live }
+}
+
+/** The kept shares in `storage` (the tab's sessionStorage), in the order
+ *  they were opened: the last is the one shown after a reload. */
+export function keptShares(storage: Storage): KeptShare[] {
     try {
-        const kept = JSON.parse(storage.getItem(KEPT_SHARE) ?? 'null')
-        if (!kept || typeof kept.store !== 'string') return null
-        const link = typeof kept.link === 'string' ? kept.link : null
-        const live = kept.live === false ? { live: false } : {}
-        return kept.joined === true ? (link ? { store: kept.store, link, joined: true, ...live } : null) : { store: kept.store, link, ...live }
+        const list = JSON.parse(storage.getItem(KEPT_SHARES) ?? 'null')
+        if (Array.isArray(list)) return list.map(readKept).filter((entry): entry is KeptShare => !!entry)
+        const one = readKept(JSON.parse(storage.getItem(KEPT_SHARE) ?? 'null'))
+        return one ? [one] : []
     } catch {
-        return null
+        return []
     }
 }
 
+export function keepShares(storage: Storage, list: KeptShare[]): void {
+    storage.removeItem(KEPT_SHARE)
+    if (list.length) storage.setItem(KEPT_SHARES, JSON.stringify(list))
+    else storage.removeItem(KEPT_SHARES)
+}
+
+/** The kept share opened last, or null. */
+export function keptShare(storage: Storage): KeptShare | null {
+    return keptShares(storage).at(-1) ?? null
+}
+
+/** One share kept (put last; an entry of the same store replaced), or,
+ *  with null, every kept share forgotten. */
 export function keepShare(storage: Storage, kept: KeptShare | null): void {
-    if (kept) storage.setItem(KEPT_SHARE, JSON.stringify(kept))
-    else storage.removeItem(KEPT_SHARE)
+    if (!kept) return keepShares(storage, [])
+    keepShares(storage, [...keptShares(storage).filter((entry) => entry.store !== kept.store), kept])
 }
 
-/** `ShareHostOptions.remember` for the page: the share kept in `storage`,
+/** One kept share forgotten, by its store. */
+export function forgetShare(storage: Storage, store: string): void {
+    keepShares(storage, keptShares(storage).filter((entry) => entry.store !== store))
+}
+
+/** `ShareHostOptions.remember` for the page: each share kept in `storage`,
  *  its live choice kept when it is the same share opened again (a reload's
- *  rejoin is no choice); null forgets it. */
-export function rememberShare(storage: Storage): (opened: KeptShare | null) => void {
-    return (opened) => {
-        const before = keptShare(storage)
-        const same = opened && before && before.store === opened.store && before.link === opened.link
-        keepShare(storage, opened && (same && before.live === false ? { ...opened, live: false } : opened))
+ *  rejoin is no choice); null with a store forgets that one, null alone
+ *  all of them. */
+export function rememberShare(storage: Storage): (opened: KeptShare | null, store?: string) => void {
+    return (opened, store) => {
+        if (!opened) return store ? forgetShare(storage, store) : keepShares(storage, [])
+        const before = keptShares(storage).find((entry) => entry.store === opened.store)
+        const same = before && before.link === opened.link
+        keepShare(storage, same && before.live === false ? { ...opened, live: false } : opened)
     }
+}
+
+/** A kept entry changed in place (its order kept). */
+function updateKept(storage: Storage, store: string, patch: Partial<KeptShare>): void {
+    keepShares(storage, keptShares(storage).map((entry) => (entry.store === store ? { ...entry, ...patch } : entry)))
+}
+
+/** The share id a kept entry names: a joined one is kept under it; one
+ *  made here names it in its link. */
+function shareIdOf(entry: KeptShare): string | null {
+    return entry.joined ? entry.store : entry.link ? (parseShareLink(entry.link)?.share ?? null) : null
 }
 
 /**
- * The person's live choice on the kept share, kept with it: "Stop editing
- * live" marks it not live, going live again marks it live, so a reload
- * honours what was chosen (a joiner that stopped came back live and showed
- * itself to the host again: critic-rejoin-after-stop-live). Leaving the
- * note for another file (away) is no choice. Returns an unsubscribe.
+ * The person's live choice on each kept share, kept with it: "Stop editing
+ * live" marks the share it was on not live, going live again marks it
+ * live, so a reload honours what was chosen (a joiner that stopped came
+ * back live and showed itself to the host again:
+ * critic-rejoin-after-stop-live). Leaving the note for another file (away,
+ * its share's slot kept) is no choice. Returns an unsubscribe.
  */
 export function keepLiveChoice(editor: MarkdownEditor, storage: Storage): () => void {
     const live = liveOf(editor)
     if (!live) return () => {}
+    const entryOf = (shareId: string | null) => (shareId ? (keptShares(storage).find((entry) => shareIdOf(entry) === shareId) ?? null) : null)
     // Read afresh each time: an editor's storage may be a copy of the one
     // the extension writes (its listeners shared).
-    const on = () => {
-        const current = liveOf(editor)
-        return !!current && (current.live || current.suspended())
-    }
-    let was = on()
+    let was = !!live.live
+    let onShare: string | null = was ? (shareOf(editor)?.state?.share.id ?? null) : null
     return live.subscribe(() => {
-        const now = on()
+        const current = liveOf(editor)
+        const now = !!current?.live
         if (now === was) return
         was = now
-        const kept = keptShare(storage)
-        // Only while the kept share is the one open (a share being left or
-        // forgotten has its own word).
-        if (!kept || !shareOf(editor)?.state) return
-        keepShare(storage, { ...kept, live: now })
+        if (now) {
+            onShare = shareOf(editor)?.state?.share.id ?? null
+            const entry = entryOf(onShare)
+            if (entry) updateKept(storage, entry.store, { live: true })
+            return
+        }
+        const left = onShare
+        onShare = null
+        // Away: its note left for another file, live again on the return.
+        if (left && current?.awayFrom?.().some((slot) => slot.share === left)) return
+        // Only while the share is open (a share being left or forgotten has
+        // its own word).
+        const entry = entryOf(left)
+        if (entry && shareOf(editor)?.shares?.().some((state) => state.share.id === left)) updateKept(storage, entry.store, { live: false })
     })
 }
 

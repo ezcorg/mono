@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import type { Rights, ShareScope } from '@joinezco/vault'
 import { popover, type Popover } from '../ui/popover'
 import { shareOf } from './share'
+import { persistenceOf } from '../extensions/filesystem'
 import { liveByDefault } from './live'
 
 // ==============================================================================
@@ -136,6 +137,10 @@ export function openShareDialog(editor: Editor): void {
             event.preventDefault()
             made = true
             foot.textContent = 'Making the share…'
+            // A note shared already (this scope) is one share: the link is
+            // a link of it, and the dialog says so.
+            const entry = persistenceOf(editor)?.options.filepath
+            const again = !!entry && !!share.noteShare?.(entry, scope)
             try {
                 const link = await share.make({ scope, rights })
                 what.group.remove()
@@ -144,7 +149,7 @@ export function openShareDialog(editor: Editor): void {
                 field.readOnly = true
                 field.value = link
                 field.setAttribute('aria-label', 'The share link')
-                foot.textContent = 'Copy the link (⌘C) · Esc closes'
+                foot.textContent = again ? 'Shared already: a link of the same share (⌘C) · Esc closes' : 'Copy the link (⌘C) · Esc closes'
                 dom.insertBefore(field, foot)
                 open?.update()
                 field.focus()

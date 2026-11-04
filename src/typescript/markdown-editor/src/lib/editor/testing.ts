@@ -116,6 +116,12 @@ export interface TestState {
         on: boolean
         /** Live on a note this editor has left for another file. */
         suspended: boolean
+        /** The notes left live, one per share, with the live connections
+         *  kept for each (`LiveStorage.awayFrom`). */
+        away: { share: string | null; docId: string; connections: number }[]
+        /** The live envelopes received lately, by the share whose channel
+         *  brought them (`LiveStorage.received`): `doc` is the note's id. */
+        received: { share: string; doc: string; t: string }[]
         docId: string | null
         /** The note is shown (false while a joiner waits for it). */
         ready: boolean
@@ -175,8 +181,9 @@ export interface TestState {
      *  still loading. Not part of `busy` (a provider's page may never
      *  come back offline): wait on them where a step needs them. */
     media: { players: number; playing: number; framesLoaded: number; images: number; imagesLoading: number }
-    /** The share open here, or null. */
-    share: { id: string; role: string | null; peers: number; joining: boolean } | null
+    /** The current share (the note shown is in it), or null; `all`: every
+     *  share open here, in the order opened. */
+    share: { id: string; role: string | null; peers: number; joining: boolean; all: { id: string; entry: string; role: string | null; peers: number }[] } | null
     /** Link previews being fetched. */
     previews: number
     /** The workspace this editor is a pane of (src/lib/workspace), or null
@@ -191,6 +198,9 @@ export interface TestState {
      *  whether it is applied, what was refused or missing, how many times
      *  its text was put in. Null without the extension. */
     userCss: { path: string | null; applied: boolean; problems: string[]; writes: number } | null
+    /** The URLs whose preview this editor asked of the host, in order
+     *  (the last 200): a peer typing a URL live is asked for once. */
+    previewsAsked: string[]
     busy: Busy[]
 }
 
@@ -567,6 +577,8 @@ function readState(editor: Editor): TestState {
         liveState = {
             on: !!session,
             suspended: live.suspended(),
+            away: live.awayFrom?.() ?? [],
+            received: live.received?.() ?? [],
             docId: live.docId,
             ready: !!session?.ready,
             readOnly: !!session && live.readOnly(),
@@ -596,7 +608,9 @@ function readState(editor: Editor): TestState {
     const opened = share?.state?.share as { id?: string; role?: string | null } | undefined
     const joining = ((share as unknown as { opening?: number } | undefined)?.opening ?? 0) > 0
     if (joining) busy.push('joining')
-    if (share && (opened || joining)) shareState = { id: opened?.id ?? '', role: opened?.role ?? null, peers: share.peers(), joining }
+    // Every share open here (a share per note), the current one first in `id`.
+    const all = (share?.shares?.() ?? []).map((state) => ({ id: state.share.id, entry: state.share.metadata.entry, role: state.share.role ?? null, peers: new Set([...(state.replication?.sessions ?? [])].map((s) => s.remote).filter(Boolean)).size }))
+    if (share && (opened || joining)) shareState = { id: opened?.id ?? '', role: opened?.role ?? null, peers: share.peers(), joining, all }
 
     // The toolbar, by its field.
     const field = toolbarFieldOf(editor)
@@ -627,7 +641,9 @@ function readState(editor: Editor): TestState {
     }
 
     // Link previews in flight.
-    const cache = (editor.storage as unknown as { linkPreview?: { cache?: { pending?: number } | null } }).linkPreview?.cache
+    // (The extension's storage is `linkPreviews`: read as `linkPreview`
+    // before m4, `previews` was always 0 and idle never waited for one.)
+    const cache = (editor.storage as unknown as { linkPreviews?: { cache?: { pending?: number; asked?: string[] } | null } }).linkPreviews?.cache
     const previews = cache?.pending ?? 0
     if (previews > 0) busy.push('preview')
 
@@ -669,6 +685,7 @@ function readState(editor: Editor): TestState {
         workspace,
         comments,
         userCss: css ? { path: css.path, applied: css.applied, problems: css.problems, writes: css.writes } : null,
+        previewsAsked: [...(cache?.asked ?? [])],
         busy,
     }
 }

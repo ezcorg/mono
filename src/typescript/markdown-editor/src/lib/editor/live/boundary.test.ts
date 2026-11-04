@@ -462,7 +462,7 @@ describe('The grant boundary of a live share', () => {
         expect(await share.store.readFile('notes/plan.md')).toContain('Bob writes.')
     }, 40_000)
 
-    it('ends the session when another share is opened over the live note, sending neither note to the other share', async () => {
+    it('leaves the live note when another share is opened over it (its slot kept: the peer sees the host away), sending neither note to the other share', async () => {
         const { alice, bob, aliceKey } = await sharedLive('edit')
         const carolNote = ['---', 'id: carols-1', '---', '', '# Carol’s Plan', '', 'Carol’s own words.'].join('\n')
         const carol = await person('carol', { 'notes/carol.md': carolNote }, 'notes/carol.md')
@@ -477,7 +477,10 @@ describe('The grant boundary of a live share', () => {
         await shareOf(alice.editor)!.open(carolLink)
         await waitFor(() => text(alice).includes('Carol’s own words.'), 5000)
         expect(liveOf(alice.editor)!.live).toBe(false)
-        expect(liveOf(alice.editor)!.suspended()).toBe(false)
+        // A share per note (m4): the plan's share stays open, its note left
+        // live (an away slot), not ended.
+        expect(liveOf(alice.editor)!.suspended()).toBe(true)
+        expect(shareOf(alice.editor)!.shares()).toHaveLength(2)
         // Alice live on Carol's note now (as a person's join would make her).
         await liveOf(alice.editor)!.start()
         await waitFor(() => !!liveOf(alice.editor)!.session?.ready, 6000)
@@ -491,7 +494,10 @@ describe('The grant boundary of a live share', () => {
         // Carol's; no envelope but the plan's; Alice's caret gone.
         expect(text(bob)).toBe(before.replace('First paragraph.', 'First paragraph. Last words here.'))
         expect(atBob.filter((r) => r.doc !== 'plan-1')).toEqual([])
-        expect(atBob.some((r) => r.t === 'bye')).toBe(true)
+        // Away, not gone: Bob keeps Alice, elsewhere in the share.
+        expect(atBob.some((r) => r.t === 'away')).toBe(true)
+        expect(atBob.some((r) => r.t === 'bye')).toBe(false)
+        expect(liveOf(bob.editor)!.people()).toEqual([expect.objectContaining({ key: aliceKey, away: true })])
         expect(JSON.stringify(atBob)).not.toContain('Carol')
         await until([bob], () => !caretsIn(bob).includes(aliceKey))
         // Carol: nothing of the plan.

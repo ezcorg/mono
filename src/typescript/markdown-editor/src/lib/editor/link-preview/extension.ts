@@ -143,6 +143,13 @@ export interface OwnLineLink {
 
 /** The URL `node` is on its own line (the seam's rule, `ownLineUrl`), and
  *  whether it is marked plain (`markedPlain`); null when it is not one. */
+/** Live mode's flush pause and `maxWait` as the host set them (750 ms and
+ *  2 s by default, LiveHostOptions): how often a peer's typing arrives. */
+export function liveTiming(editor: Editor): { pause: number; maxWait: number } {
+    const host = (editor.extensionManager.extensions.find((e) => e.name === 'liveSession')?.options as { host?: { pause?: number; maxWait?: number } | null } | undefined)?.host
+    return { pause: host?.pause ?? 750, maxWait: host?.maxWait ?? 2000 }
+}
+
 export function ownLineLink(node: PMNode): OwnLineLink | null {
     const href = ownLineUrl(node)
     return href ? { href, nopreview: markedPlain(node) } : null
@@ -411,6 +418,19 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
         const host = this.options.host
         if (!host) return []
         const cache = () => storage.cache!
+        /** The own-line URLs a peer's change brought (sync-plugin marks a
+         *  peer's change `preventAutolink`), with when each came: each waits
+         *  to stay the same before it is fetched, whatever changes after
+         *  (a key of this editor's elsewhere once had a peer's half-typed
+         *  URL fetched at once: the critique). */
+        const fromPeer = new Map<string, number>()
+        /** Live mode's flush pause: how long a peer's typing may stand
+         *  still before it is a change (750 ms by default). */
+        const remotePause = () => liveTiming(editor).pause
+        /** How long a URL arriving from a peer must stay the same before it
+         *  is fetched: live mode's `maxWait`, the longest a peer typing on
+         *  goes without making a change. */
+        const stillFor = () => liveTiming(editor).maxWait
 
         // The floating card, for links in the prose.
         let floating: { href: string; popover: Popover; anchor: HTMLElement } | null = null
@@ -560,6 +580,12 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
         return [
             new Plugin({
                 key,
+                appendTransaction: (transactions, before, after) => {
+                    if (!transactions.some((tr) => tr.docChanged && tr.getMeta('preventAutolink') === true)) return null
+                    const had = new Set(ownLineLinks(before.doc).map(({ link }) => link.href))
+                    for (const { link } of ownLineLinks(after.doc)) if (!had.has(link.href) && !fromPeer.has(link.href)) fromPeer.set(link.href, Date.now())
+                    return null
+                },
                 props: {
                     handleKeyDown: (view, event) => {
                         // Tab with the caret in a link in prose floats its card
@@ -606,17 +632,50 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
                             if (!editor.isDestroyed) redrawOwnLines(view)
                         })
                     }
+                    // A URL another person is typing live arrives a change at
+                    // a time (`https://o`, `https://og`, `https://ogp.`), each
+                    // an own-line URL of its own: fetched as it came, every
+                    // partial one was asked of the host (SESSION.md). After a
+                    // change from elsewhere (`preventAutolink`, live mode's
+                    // mark on a peer's change) a URL is fetched only once it
+                    // has stayed the same for live mode's `maxWait` (2 s by
+                    // default): a peer typing on makes a change at least that
+                    // often, so a part of a URL never lasts that long.
+                    // Weighed: the flush pause alone (the peer's pause between
+                    // changes is about that long, and parts were still asked
+                    // for); the peer's caret leaving the line (presence lags
+                    // the change, so the first parts were asked before the
+                    // caret was drawn). The cost: a peer's card comes 2 s
+                    // after its URL. A person's own typing is fetched as
+                    // before.
                     const fetchSoon = () => {
                         clearTimeout(fetchTimer)
+                        const waiting = ownLineLinks(view.state.doc).some(({ link }) => fromPeer.has(link.href))
                         fetchTimer = setTimeout(() => {
                             if (editor.isDestroyed) return
+                            let unsettled = false
                             for (const { node, link } of ownLineLinks(view.state.doc)) {
                                 // A provider's URL is its player's (nothing of
                                 // the page is fetched for it).
                                 if (playerCase(editor, link.href, node)) continue
-                                if (previewsAllowed(editor, 'cards', link) && cache().stale(link.href)) void cache().request(link.href, host.fetch)
+                                if (!previewsAllowed(editor, 'cards', link) || !cache().stale(link.href)) continue
+                                // Still being typed, maybe: not yet the same
+                                // for `stillFor()` (a peer typing on makes a
+                                // change at least that often).
+                                const came = fromPeer.get(link.href)
+                                if (came !== undefined && Date.now() - came < stillFor()) {
+                                    unsettled = true
+                                    continue
+                                }
+                                fromPeer.delete(link.href)
+                                void cache().request(link.href, host.fetch)
                             }
-                        }, FETCH_DELAY_MS)
+                            // A peer's half-typed URLs gone from the note are forgotten.
+                            const shown = new Set(ownLineLinks(view.state.doc).map(({ link }) => link.href))
+                            for (const href of [...fromPeer.keys()]) if (!shown.has(href)) fromPeer.delete(href)
+                            // Asked again a pause later: stood still, fetched.
+                            if (unsettled) fetchSoon()
+                        }, waiting ? remotePause() : FETCH_DELAY_MS)
                     }
                     // Wanted URLs only: a fetch landing for a link this note
                     // does not draw redraws nothing.
