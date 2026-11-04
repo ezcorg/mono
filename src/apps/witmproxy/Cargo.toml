@@ -81,7 +81,7 @@ tracing-appender = "0.2"
 # OpenTelemetry (behind `otel` feature flag)
 opentelemetry = { version = "0.30", optional = true }
 opentelemetry_sdk = { version = "0.30", features = ["rt-tokio", "metrics"], optional = true }
-opentelemetry-otlp = { version = "0.30", features = ["grpc-tonic", "metrics", "logs", "trace"], optional = true }
+opentelemetry-otlp = { version = "0.30", default-features = false, features = ["grpc-tonic", "metrics", "logs", "trace", "internal-logs"], optional = true }
 opentelemetry-semantic-conventions = { version = "0.30", optional = true }
 tracing-opentelemetry = { version = "0.31", optional = true }
 sysinfo = { version = "0.35", optional = true }
