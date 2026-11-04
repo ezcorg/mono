@@ -112,7 +112,7 @@ fn rust_type(resolve: &Resolve, ty: &Type, module: &str) -> Option<String> {
                 | TypeDefKind::Enum(_)
                 | TypeDefKind::Flags(_) => format!("{module}::{}", camel(def.name.as_deref()?)),
                 TypeDefKind::List(inner) => format!("Vec<{}>", rust_type(resolve, inner, module)?),
-                TypeDefKind::FixedSizeList(inner, n) => {
+                TypeDefKind::FixedLengthList(inner, n) => {
                     format!("[{}; {n}]", rust_type(resolve, inner, module)?)
                 }
                 TypeDefKind::Option(inner) => {
@@ -401,7 +401,7 @@ fn rust_arg(resolve: &Resolve, ty: &Type, name: &str, owned: bool) -> String {
                 Some(TypeDefKind::Handle(_)) => false,
                 Some(
                     TypeDefKind::List(_)
-                    | TypeDefKind::FixedSizeList(..)
+                    | TypeDefKind::FixedLengthList(..)
                     | TypeDefKind::Record(_)
                     | TypeDefKind::Variant(_)
                     | TypeDefKind::Tuple(_)
@@ -489,8 +489,8 @@ fn guest_impl(resolve: &Resolve, iface_name: &str, wrapping: bool) -> anyhow::Re
     let mut named = Vec::new();
     if wrapping {
         for f in interface.functions.values() {
-            for (_, t) in &f.params {
-                named_types(resolve, t, &mut named);
+            for param in &f.params {
+                named_types(resolve, &param.ty, &mut named);
             }
             if let Some(t) = &f.result {
                 named_types(resolve, t, &mut named);
@@ -567,7 +567,12 @@ fn function_impl(
             | FunctionKind::AsyncStatic(_)
     );
     // A method's first parameter is `self`.
-    let params: Vec<&(String, Type)> = func.params.iter().skip(usize::from(is_method)).collect();
+    let params: Vec<(&String, &Type)> = func
+        .params
+        .iter()
+        .skip(usize::from(is_method))
+        .map(|param| (&param.name, &param.ty))
+        .collect();
     let typed: Vec<(String, Option<String>)> = params
         .iter()
         .map(|(name, ty)| (snake(name), rust_type(resolve, ty, sig_module)))
