@@ -24,7 +24,7 @@ import {
 } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
 import { emptyUncoveredFences } from '../extensions/codeblock'
-import { writablePath } from './share-paths'
+import { writablePath, namedOwn } from './share-paths'
 
 // ==============================================================================
 // Sharing a note (RFC §3.1): a share made from the open note, a link, a peer
@@ -349,7 +349,8 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             // The editor on a note of the share (the sharer's vault or the
             // share's own store): its fences must name the share's files.
             if (!note || !inShare(share, note)) return true
-            return inShare(share, path)
+            // The person's own new file, named in a fence's field here.
+            return inShare(share, path) || namedOwn(editor, path)
         }
 
         storage.held = () => {

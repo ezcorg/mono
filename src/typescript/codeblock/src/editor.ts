@@ -30,6 +30,7 @@ import { navigationHistory } from "./navigation";
 import { StyleModule } from "style-mod";
 import { dirname } from "path-browserify";
 import { clampRange, findRegion, followRange, lineCount, rangeOf, sliceLines, spliceLines, type LineRange } from "./utils/region";
+import { collab } from "./collab";
 export type { CommandResult, BrowseEntry } from "./panels/toolbar";
 
 // --- File change notification bus for multi-view sync ---
@@ -494,6 +495,9 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
         keymap.of(navigationKeymap.concat([indentWithTab])),
         vscodeLightDark,
         searchResultsField,
+        // Other people in the code: their carets, selections and
+        // suggestions, drawn as the host says (collab.ts).
+        collab(),
     ];
 };
 

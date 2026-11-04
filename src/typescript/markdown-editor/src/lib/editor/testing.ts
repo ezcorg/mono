@@ -1,6 +1,8 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { EditorView as CodeView } from '@codemirror/view'
-import { currentFileField } from '@joinezco/codeblock'
+import { charEdgeX, currentFileField, peerCaretsOf } from '@joinezco/codeblock'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import type { EditorView as PMView } from '@tiptap/pm/view'
 import { persistenceOf } from './extensions/filesystem'
 import { fenceFilesPending } from './live/fence-files'
 import { liveOf } from './live/live'
@@ -45,6 +47,43 @@ import { toolbarFieldFor } from './extensions/toolbar'
 
 /** Why the editor is not idle: one word per thing under way. */
 export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace'
+/** A caret's box on screen. */
+export interface CaretRect {
+    x: number
+    y: number
+    width: number
+    height: number
+}
+
+/** Where a caret is: the note position (null: nowhere), its selection's
+ *  other end (null: none), and inside a fence which one (its position, its
+ *  index among the note's fences in document order, its file) and where in
+ *  its code: `line` 1-based, `column` the characters before the caret on
+ *  its line (`anchorLine`/`anchorColumn` the same for the other end, when
+ *  it is in that fence). */
+export interface CaretPlace {
+    pos: number | null
+    anchor: number | null
+    fence: {
+        pos: number
+        index: number
+        path: string | null
+        line: number
+        column: number
+        anchorLine: number | null
+        anchorColumn: number | null
+        /** In a suggested fence (a suggestion's code window, not yet the
+         *  note's): the suggestion; `pos` is where it is drawn and `index`
+         *  the fence's among its window's. */
+        suggestion?: string
+    } | null
+}
+
+/** A caret as drawn (`live.drawnCarets`). */
+export type DrawnCaret = { key: string; rect: CaretRect | null; charX: number | null; selection: boolean } & CaretPlace
+/** This page's caret (`live.self`). */
+export type SelfCaret = { rect: CaretRect | null; charX: number | null } & CaretPlace
+
 
 export interface TestState {
     /** The open file and its writes. */
@@ -101,12 +140,20 @@ export interface TestState {
         /** The live peers connected now: their key, when last heard from,
          *  and whether they left the note for another file. */
         people: { key: string; seen: number | null; away: boolean }[]
-        /** The others' carets: known (by key and name) and drawn in the
-         *  note now. */
-        carets: { key: string; name: string }[]
-        /** The others' carets drawn in the note now: whose, and where (a
-         *  document position). */
-        drawnCarets: { key: string; pos: number | null }[]
+        /** The others' carets as this editor places them: who, the note
+         *  position (null: placed nowhere), their selection's other end, and
+         *  inside a fence which one and the line and column (`CaretPlace`). */
+        carets: ({ key: string; name: string } & CaretPlace)[]
+        /** The others' carets as drawn: whose, where (as above, read from
+         *  the drawing: a widget's position in prose, codeblock's caret in a
+         *  fence), the bar's box, and `charX`, the x of the edge of the
+         *  character it follows (or, at a line's start, precedes), measured
+         *  with a DOM `Range` over the drawn text: equal to the bar's x
+         *  within a pixel when the caret is drawn where it is reported. */
+        drawnCarets: DrawnCaret[]
+        /** This page's own caret: where it is (as above) and drawn (the
+         *  native caret in prose, CodeMirror's in a fence). */
+        self: SelfCaret | null
         /** This replica's caret waits to be sent (presence's throttle). */
         presencePending: boolean
         /** Suggestions held (not dropped) and drawn as bars in the note. */
@@ -215,6 +262,135 @@ function toolbarFieldOf(editor: Editor): HTMLInputElement | null {
     return (toolbarFieldFor as (editor: object) => HTMLInputElement | undefined)(editor) ?? null
 }
 
+// ------------------------------------------------------------------------------
+// Carets: where they are reported, where they are drawn
+// ------------------------------------------------------------------------------
+
+/** `pos` (and `anchor`) of `doc` as a `CaretPlace`. */
+function placeOf(doc: PMNode, pos: number | null, anchor: number | null = null): CaretPlace {
+    if (pos === null || pos < 0 || pos > doc.content.size) return { pos, anchor, fence: null }
+    const $pos = doc.resolve(pos)
+    if ($pos.parent.type.name !== 'ezcodeBlock') return { pos, anchor, fence: null }
+    const start = $pos.start()
+    const fencePos = $pos.before()
+    let index = 0
+    doc.descendants((node, at) => {
+        if (at >= fencePos) return false
+        if (node.type.name === 'ezcodeBlock') index++
+        return !node.isTextblock
+    })
+    const text = $pos.parent.textContent
+    const lineCol = (offset: number) => {
+        const before = text.slice(0, offset)
+        const line = before.split('\n').length
+        return { line, column: offset - (before.lastIndexOf('\n') + 1) }
+    }
+    const here = lineCol(pos - start)
+    const there = anchor !== null && anchor >= start && anchor <= $pos.end() ? lineCol(anchor - start) : null
+    return { pos, anchor, fence: { pos: fencePos, index, path: ($pos.parent.attrs.file as string | null) ?? null, line: here.line, column: here.column, anchorLine: there?.line ?? null, anchorColumn: there?.column ?? null } }
+}
+
+const rectOf = (r: DOMRect | null | undefined): CaretRect | null => (r && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null)
+
+/** The x of the drawn edge of the character before `pos` (its right), or
+ *  at a textblock's start of the one after (its left), from a DOM `Range`
+ *  over the note's text (the same measure as codeblock's `charEdgeX`). */
+function proseCharX(view: PMView, pos: number): number | null {
+    const measure = (node: Node, from: number, to: number, edge: 'left' | 'right') => {
+        const range = document.createRange()
+        range.setStart(node, from)
+        range.setEnd(node, to)
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0)
+        const rect = edge === 'right' ? rects[rects.length - 1] : rects[0]
+        return rect ? rect[edge] : null
+    }
+    try {
+        const before = view.domAtPos(pos, -1)
+        if (before.node.nodeType === 3 && before.offset > 0) return measure(before.node, before.offset - 1, before.offset, 'right')
+        const after = view.domAtPos(pos, 1)
+        if (after.node.nodeType === 3 && after.offset < (after.node.textContent?.length ?? 0)) return measure(after.node, after.offset, after.offset + 1, 'left')
+    } catch {}
+    return null
+}
+
+/** The CodeMirror of the fence at `fencePos`, if drawn. */
+function codeViewAt(view: PMView, fencePos: number): CodeView | null {
+    const dom = view.nodeDOM(fencePos)
+    return dom instanceof HTMLElement ? CodeView.findFromDOM(dom) : null
+}
+
+/** The others' carets as drawn in this note: in prose the presence
+ *  widgets, in a fence its code block's (`peerCaretsOf`). */
+function drawnCaretsOf(view: PMView): DrawnCaret[] {
+    const doc = view.state.doc
+    const out: DrawnCaret[] = []
+    for (const el of view.dom.querySelectorAll<HTMLElement>('.ezco-mde-presence')) {
+        let pos: number | null = null
+        try {
+            pos = view.posAtDOM(el, 0)
+        } catch {}
+        const bar = el.querySelector('.ezco-mde-presence-bar')
+        out.push({ key: el.dataset.author ?? '', ...placeOf(doc, pos), rect: rectOf(bar?.getBoundingClientRect()), charX: pos === null ? null : proseCharX(view, pos), selection: false })
+    }
+    doc.descendants((node, at) => {
+        if (node.type.name !== 'ezcodeBlock') return !node.isTextblock
+        const cm = codeViewAt(view, at)
+        if (!cm) return false
+        for (const caret of peerCaretsOf(cm)) {
+            const head = at + 1 + caret.head
+            const anchor = caret.anchor !== caret.head ? at + 1 + caret.anchor : null
+            const place = placeOf(doc, head, anchor)
+            // The line and column as codeblock draws it: a caret in a
+            // suggester's pending words is past them, where the note's text
+            // has none (its `head` is where they go).
+            if (place.fence) Object.assign(place.fence, { line: caret.line, column: caret.column })
+            out.push({ key: caret.key, ...place, rect: caret.rect, charX: caret.charX, selection: anchor !== null && !!cm.dom.querySelector(`.cm-peer-selection[data-peer="${CSS.escape(caret.key)}"]`) })
+        }
+        return false
+    })
+    // Suggested fences: code windows a suggestion draws (suggested-code.ts).
+    for (const win of view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-window')) {
+        let at: number | null = null
+        try {
+            at = view.posAtDOM(win, 0)
+        } catch {}
+        ;[...win.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-fence')].forEach((part, index) => {
+            const cm = CodeView.findFromDOM(part.querySelector<HTMLElement>('.cm-editor') ?? part)
+            if (!cm) return
+            for (const caret of peerCaretsOf(cm)) {
+                out.push({
+                    key: caret.key,
+                    pos: at,
+                    anchor: null,
+                    fence: { pos: at ?? -1, index, path: part.dataset.file ?? null, line: caret.line, column: caret.column, anchorLine: null, anchorColumn: null, suggestion: win.dataset.suggestion },
+                    rect: caret.rect,
+                    charX: caret.charX,
+                    selection: false,
+                })
+            }
+        })
+    }
+    return out
+}
+
+/** This page's caret: where it is and where it is drawn. */
+function selfOf(view: PMView): SelfCaret {
+    const { head, anchor, empty } = view.state.selection
+    const place = placeOf(view.state.doc, head, empty ? null : anchor)
+    if (place.fence) {
+        const cm = codeViewAt(view, place.fence.pos)
+        const offset = head - place.fence.pos - 1
+        const cursor = cm?.dom.querySelector('.cm-cursor-primary, .cm-cursor')
+        return { ...place, rect: rectOf(cursor?.getBoundingClientRect()), charX: cm ? charEdgeX(cm, Math.min(offset, cm.state.doc.length)) : null }
+    }
+    let rect: CaretRect | null = null
+    try {
+        const c = view.coordsAtPos(head)
+        rect = { x: c.left, y: c.top, width: 0, height: c.bottom - c.top }
+    } catch {}
+    return { ...place, rect, charX: proseCharX(view, head) }
+}
+
 /** The host's work tracked per editor (`Testing.track`). */
 const hostWork = new WeakMap<Editor, Map<string, number>>()
 
@@ -292,16 +468,9 @@ function readState(editor: Editor): TestState {
             lastFlush: session?.lastFlushAt?.() ?? 0,
             beats: session?.beats ?? 0,
             people: live.people(),
-            carets: live.carets(),
-            drawnCarets: dom
-                ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-presence')].map((el) => {
-                      let pos: number | null = null
-                      try {
-                          pos = editor.view.posAtDOM(el, 0)
-                      } catch {}
-                      return { key: el.dataset.author ?? '', pos }
-                  })
-                : [],
+            carets: live.carets().map((caret) => ({ key: caret.key, name: caret.name, ...placeOf(editor.state.doc, caret.pos, caret.anchor) })),
+            drawnCarets: dom ? drawnCaretsOf(editor.view) : [],
+            self: dom ? selfOf(editor.view) : null,
             presencePending,
             suggestions: {
                 held: session ? session.suggestions().filter((s) => !s.dropped).length : 0,

@@ -1081,6 +1081,32 @@ export class LiveSession {
     }
 
     /**
+     * Where `cursor` (a character a held suggestion inserted) stands in the
+     * note as that suggestion would make it (`suggested(hash)`): a position
+     * of that fork, or null. A caret in pending code is drawn by it.
+     */
+    suggestedPosition(hash: string, cursor: string): number | null {
+        const suggestion = this.held.get(hash)
+        if (!suggestion || !this.adapter || !this.schema) return null
+        const chain: Uint8Array[] = []
+        const take = (h: string) => {
+            const held = this.held.get(h)
+            if (!held) return
+            for (const dep of held.decoded.deps) take(dep)
+            if (!chain.includes(held.change.bytes)) chain.push(held.change.bytes)
+        }
+        take(hash)
+        try {
+            const [fork] = A.applyChanges(A.clone(this.doc), chain)
+            if (!fork.text) return null
+            const doc = fromSpans(this.adapter, A.spans(fork, PATH), this.schema)
+            return Math.min(doc.content.size, pmPosition(doc, A.getCursorPosition(fork, PATH, cursor)) + 1)
+        } catch {
+            return null
+        }
+    }
+
+    /**
      * Accept a suggestion: it goes into the document, then a change of this
      * replica's depending on it (its heads) says so, so every replica that
      * takes the acceptance takes the suggestion with it, and the suggester's

@@ -5123,6 +5123,51 @@ export const styleModule: StyleModule = new StyleModule({
         `.ezco-mde-presence[data-author-hue="${k}"]`,
         { '--ezco-mde-presence-color': `var(--ezco-mde-author-${k})` },
     ])),
+    // The same people inside a fence: codeblock draws their carets,
+    // selections and suggestions there (its collab.ts); restyled here in
+    // the writers' hues and the meaning colours, as in the prose.
+    '.cm-peer-caret': {
+        '--cm-peer-color': 'var(--ezco-mde-presence-color, var(--ezco-mde-accent))',
+        '--cm-peer-name-color': 'var(--ezco-mde-accent-fg)',
+    },
+    '.cm-peer-caret-name': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '11px',
+        'line-height': 1.4,
+        padding: '0 4px',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.cm-peer-caret[data-author-hue="${k}"], .cm-peer-selection[data-author-hue="${k}"]`,
+        {
+            '--ezco-mde-presence-color': `var(--ezco-mde-author-${k})`,
+            '--cm-peer-selection': `color-mix(in srgb, var(--ezco-mde-author-${k}) 25%, transparent)`,
+        },
+    ])),
+    // A fence proposed for removal is struck by its code (its lines) and
+    // its own tab's name, never as a whole window: a line through the
+    // window's element would strike the group's other tabs too.
+    '.cm-editor[data-fence].ezco-mde-suggestion-del': {
+        'text-decoration': 'none',
+        background: 'none',
+    },
+    '.cm-suggestion-del, .cm-suggestion-line-del': {
+        'text-decoration': 'line-through',
+        'text-decoration-color': 'var(--ezco-mde-danger)',
+        background: 'color-mix(in srgb, var(--ezco-mde-danger) 12%, transparent)',
+    },
+    '.cm-suggestion-ins': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 24%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+    },
+    '.cm-suggestion-line-ins': {
+        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 14%, transparent)',
+    },
+    // A suggested fence's proposed-file tag beside its ✓/× (suggested-code.ts).
+    '.ezco-mde-suggestion-code-controls': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '6px',
+    },
     '.ezco-mde-author-card-time': {
         'font-size': '11px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',

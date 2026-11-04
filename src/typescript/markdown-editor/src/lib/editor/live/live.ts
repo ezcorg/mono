@@ -127,7 +127,7 @@ export interface LiveStorage {
     /** The host allows carets (`live.presence` decides beyond it). */
     presenceAllowed(): boolean
     /** The others' carets drawn now (tests, a host's list of who is here). */
-    carets(): { key: string; name: string }[]
+    carets(): { key: string; name: string; pos: number | null; anchor: number | null }[]
     /** The live peers connected now, by key, when each was last heard from
      *  (ms since the epoch; null when not yet), and whether they said they
      *  left the note for another file (`away`: still in the share, not here). */
@@ -505,7 +505,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         storage.presenceAllowed = () => host.presence !== false
         const carets = presence(editor, storage, hueOf, host.presenceTiming)
         storage.presence = carets
-        storage.carets = () => carets.carets().map(({ key, name }) => ({ key, name }))
+        // Where each is placed in this note (as last drawn), and the other
+        // end of their selection (testing.ts reads the fence, line, column).
+        storage.carets = () => carets.carets().map(({ key, name, at, anchorAt }) => ({ key, name, pos: at, anchor: anchorAt }))
         let card: Popover | null = null
         return [
             suggestionsPlugin(editor, storage),

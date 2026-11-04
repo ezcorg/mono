@@ -9,7 +9,8 @@ import { ContextMenu } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
 import type { LiveStorage } from './live'
 import { shareOf, viewOf } from './share'
-import { vaultPath, writablePath } from './share-paths'
+import { nameOwn, namedOwn, vaultPath, writablePath } from './share-paths'
+import { NAMED_HERE } from '../extensions/code-inner'
 
 // ==============================================================================
 // A live note's fences named by a file, written through to their files
@@ -134,7 +135,7 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
 
     const filesOf = () => persistenceOf(editor)?.options.fs as unknown as Files | undefined
     const writer = () => storage.live && storage.owner() && !storage.readOnly()
-    const covered = (path: string) => !!shareOf(editor)?.covers?.(path) || !!consented.get(editor)?.has(path)
+    const covered = (path: string) => !!shareOf(editor)?.covers?.(path) || !!consented.get(editor)?.has(path) || namedOwn(editor, path)
 
     const sync = async (doc: PMNode) => {
         const files = filesOf()
@@ -312,7 +313,24 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
         key: fenceFilesKey,
         state: {
             init: () => DecorationSet.empty,
-            apply: (tr, set, _old, state) => (tr.getMeta(fenceFilesKey) || (tr.docChanged && storage.live && !writer()) ? decorate(state) : tr.docChanged ? set.map(tr.mapping, tr.doc) : set),
+            apply: (tr, set, _old, state) => {
+                // A name the writer's person gave in a fence's own field: their
+                // own new file, made as off line (no proposal, item 3). A
+                // name a peer gives arrives as a change, without this meta.
+                // Only a *new* file: one this vault has stays under the
+                // share's rule (5b: shown from disk, kept out of the note).
+                const named = tr.getMeta(NAMED_HERE) as string | undefined
+                const files = filesOf()
+                if (named && files && writer() && writablePath(named) && !namedOwn(editor, named)) {
+                    void files.exists(named).catch(() => true).then((exists) => {
+                        if (exists) return
+                        nameOwn(editor, named)
+                        const view = viewOf(editor)
+                        if (view) schedule(view.state.doc)
+                    })
+                }
+                return tr.getMeta(fenceFilesKey) || (tr.docChanged && storage.live && !writer()) ? decorate(state) : tr.docChanged ? set.map(tr.mapping, tr.doc) : set
+            },
         },
         props: { decorations: (state) => fenceFilesKey.getState(state) },
         view: (view) => {

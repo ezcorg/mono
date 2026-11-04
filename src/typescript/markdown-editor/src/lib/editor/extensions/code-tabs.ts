@@ -65,6 +65,20 @@ function labelOf(node: PMNode): string {
     return file || language || 'text'
 }
 
+/** Whether another plugin's decorations mark the block at `pos` as
+ *  proposed for removal (a node decoration whose spec says `struckFence`:
+ *  live/workspace.ts's struck blocks). Read through the plugins'
+ *  `decorations` props, so tabs know nothing of live mode. */
+function struckAt(state: EditorState, pos: number): boolean {
+    for (const plugin of state.plugins) {
+        if (plugin.spec.key === codeTabsKey) continue
+        const decorations = plugin.props.decorations?.call(plugin, state)
+        if (!decorations || !('find' in decorations)) continue
+        if ((decorations as DecorationSet).find(pos, pos + 1, (spec) => !!spec?.struckFence).length) return true
+    }
+    return false
+}
+
 /** The tabs of the group the block at `pos` stands in, for its toolbar. */
 export function codeTabsAt(state: EditorState, pos: number): ToolbarTab[] {
     const run = codeRunAt(state.doc, pos)
@@ -73,7 +87,7 @@ export function codeTabsAt(state: EditorState, pos: number): ToolbarTab[] {
     return run.blocks.map((block, i) => {
         const { file, language } = block.node.attrs as { file?: string | null; language?: string }
         const icon = getFileIcon(file || (language ? `file.${language}` : 'file'))
-        return { id: String(i), label: labelOf(block.node), icon: icon.glyph, iconColor: icon.color, active: block.pos === active }
+        return { id: String(i), label: labelOf(block.node), icon: icon.glyph, iconColor: icon.color, active: block.pos === active, struck: struckAt(state, block.pos) }
     })
 }
 
@@ -235,7 +249,7 @@ export const CodeTabs = Extension.create({
                             // What the group's tabs are, as a string: a change in
                             // it (a block added, taken, renamed, or shown instead)
                             // reaches every block's view, which draws its tabs again.
-                            const tabs = run.blocks.map((b) => `${labelOf(b.node)}${b.pos === shown ? '*' : ''}`).join('|')
+                            const tabs = run.blocks.map((b) => `${labelOf(b.node)}${b.pos === shown ? '*' : ''}${struckAt(state, b.pos) ? '~' : ''}`).join('|')
                             // An attribute, not a class: CodeMirror writes the
                             // block's `class` whole whenever its own changes (on
                             // focus, say), and a class ProseMirror added would go

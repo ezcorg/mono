@@ -12,3 +12,6 @@ export { lineRange, formatLineRange, type LineRange } from './utils/region';
  *  block turns none on itself, and a host importing its own copy of
  *  `@codemirror/autocomplete` could load a second one. */
 export { autocompletion } from '@codemirror/autocomplete';
+/** Other people in the code (a host's live mode): their carets and
+ *  selections, and the changes they suggest (collab.ts). */
+export { collab, setPeerCarets, peerCaretsOf, charEdgeX, setCodeSuggestions, codeSuggestionsOf, type PeerCaret, type DrawnPeerCaret, type CodeSuggestion } from './collab';

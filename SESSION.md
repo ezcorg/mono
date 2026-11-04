@@ -240,6 +240,17 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 tabs-splits) eznote's App.css keeps the title-bar toolbar's rules
   (`.titlebar-toolbar`, `.mac-titlebar-search`), unused since its panes
   hold their own heads.
+- (m4 files-collab) A file the live writer's person named in a fence's
+  field is covered for the session only (`nameOwn`, share-paths.ts): after
+  a reload, a fence naming it falls under 5b again (shown from disk,
+  read-only, kept out of the note) unless the share's paths hold it.
+- (m4 files-collab) Firefox vitest under the machine's load (four streams):
+  `suggestions.test.ts` (End/↓ cases, a strict-mode double match) and
+  `components.test.ts` "a table" failed once each and passed alone, as
+  on the base tip.
+- (m4 files-collab) A suggested fence next to the note's own group is drawn
+  as a window of its own, not as a tab of that group: code-tabs counts
+  nodes, and a suggested fence is a widget.
 
 ## codeblock
 

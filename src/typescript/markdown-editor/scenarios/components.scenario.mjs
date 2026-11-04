@@ -35,9 +35,17 @@ const listOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezc
 /** The fence cards a suggestion draws: name, tag, code. */
 const cardsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-suggestion-fence')].map((c) => ({
     file: c.dataset.file ?? null,
-    name: c.querySelector('.ezco-mde-suggestion-fence-name')?.textContent,
+    // A suggested fence is a code window (suggested-code.ts): its name is
+    // its field's, its code CodeMirror's lines.
+    name: c.querySelector('.cm-toolbar-input')?.value,
     tag: c.querySelector('.ezco-mde-suggestion-fence-tag')?.textContent ?? null,
-    code: c.querySelector('.ezco-mde-suggestion-fence-code')?.textContent,
+    // The code's own text: not what widgets draw in its lines (the
+    // controls, the tag, a peer's caret name).
+    code: [...c.querySelectorAll('.cm-line')].map((l) => {
+        const copy = l.cloneNode(true)
+        copy.querySelectorAll('.cm-peer-caret, .cm-suggestion-controls, .cm-suggestion-ins, .cm-widgetBuffer').forEach((w) => w.remove())
+        return copy.textContent
+    }).join('\n'),
 })))
 
 /** A file of the page's vault (reading is fine; nothing acts through it). */
@@ -155,7 +163,7 @@ export const scenarios = [
             await controls(host).first().locator('.is-accept').click()
             await t.within(host, async () => (await fileOf(host, name)) === 'export const plan = 1', 6000, 'the file created in the host’s vault')
             await t.within(host, async () => (await markdownOf(host)).includes(`\`\`\`${name}\nexport const plan = 1\n\`\`\``), 6000, 'the fence in the host’s note')
-            await t.within(host, () => host.evaluate((n) => [...document.querySelectorAll('.ezco-mde-body .cm-editor[data-fence]')].some((w) => w.querySelector('.cm-toolbar-input')?.value === n && w.querySelector('.cm-content')?.textContent === 'export const plan = 1'), name), 6000, 'a window named by the file, its code in it')
+            await t.within(host, () => host.evaluate((n) => [...document.querySelectorAll('.ezco-mde-body .cm-editor[data-fence]')].some((w) => w.querySelector('.cm-toolbar-input')?.value === n && (() => { const copy = w.querySelector('.cm-content')?.cloneNode(true); copy?.querySelectorAll('.cm-peer-caret, .cm-suggestion-controls, .cm-suggestion-ins, .cm-widgetBuffer').forEach((x) => x.remove()); return copy?.textContent })() === 'export const plan = 1'), name), 6000, 'a window named by the file, its code in it')
             await t.shots('accepted')
         },
     },
@@ -208,7 +216,7 @@ export const scenarios = [
             t.step(`the peer makes ${name}, live`)
             await addFence(t, peer, name, 'export const live = 1')
             await t.within(host, async () => (await markdownOf(host)).includes(`\`\`\`${name}\nexport const live = 1\n\`\`\``), 6000, 'the host’s note: the fence, named')
-            await t.within(host, () => host.evaluate((n) => [...document.querySelectorAll('.ezco-mde-body .cm-editor[data-fence]')].some((w) => w.querySelector('.cm-toolbar-input')?.value === n && w.querySelector('.cm-content')?.textContent === 'export const live = 1'), name), 6000, 'the host’s window named, the code in it')
+            await t.within(host, () => host.evaluate((n) => [...document.querySelectorAll('.ezco-mde-body .cm-editor[data-fence]')].some((w) => w.querySelector('.cm-toolbar-input')?.value === n && (() => { const copy = w.querySelector('.cm-content')?.cloneNode(true); copy?.querySelectorAll('.cm-peer-caret, .cm-suggestion-controls, .cm-suggestion-ins, .cm-widgetBuffer').forEach((x) => x.remove()); return copy?.textContent })() === 'export const live = 1'), name), 6000, 'the host’s window named, the code in it')
             t.expect(!(await host.evaluate(() => !!document.querySelector('.ezco-mde-body .cm-search-results .cm-search-result'))), 'no dropdown opened on the host')
             // A file the share does not hold: proposed to the host, not
             // written until she presses ✓ (an edit grant covers the share's

@@ -2,8 +2,9 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { Node, mergeAttributes, InputRule, type Editor } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
 import { fileReadMeta, persistenceOf } from './filesystem';
-import { basicSetup, codeblock, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
+import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
+import { innerDrawings, NAMED_HERE } from './code-inner';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
@@ -560,7 +561,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
         // Snapshot the configured defaults; `lineWrap: true` unless a
         // consumer overrode it via `configure({ settings })`.
         const codeblockSettings = { lineWrap: true, ...(this.options.settings || {}) };
-        return ({ editor, node, getPos }: any) => {
+        return ({ editor, node, getPos, innerDecorations }: any) => {
             const { view, schema } = editor;
             let updating = false;
             let cm: EditorView;
@@ -822,6 +823,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     language: newLang,
                     lines: newLines,
                 });
+                // Named here, in this field (live: the writer's consent to
+                // make the file, fence-files.ts).
+                if (newFile && current.attrs.file !== newFile) tr.setMeta(NAMED_HERE, newFile);
                 // Where the lines are is the file's doing, not an edit to undo.
                 if (current.attrs.file === newFile && current.attrs.language === newLang) tr.setMeta('addToHistory', false);
                 // An unnamed block given a language with services (the
@@ -897,10 +901,36 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     ...shown,
                     // A terminal's code is hidden from the start (`hideCode`).
                     hiddenCode.of(isTerminal(node.attrs) ? notEditable : []),
+                    // Others' carets and suggestions (code-inner.ts), drawn
+                    // before the file is there too.
+                    collab(),
                 ]
             });
 
             cm = new EditorView({ state: initialState });
+
+            // What the note's decorations inside this fence ask CodeMirror
+            // to draw (code-inner.ts: the others' carets and selections,
+            // suggestions and their controls): handed to codeblock's
+            // drawing whenever they change. `updating`: the dispatch is no
+            // edit or caret of this reader's, and must not move the note's
+            // caret (forwardUpdate).
+            let inner = innerDecorations;
+            let innerDrawn: string | null = null;
+            let innerQueued = false;
+            const drawInner = (force = false) => {
+                const { carets, suggestions, signature } = innerDrawings(inner);
+                if (!force && signature === innerDrawn) return;
+                innerDrawn = signature;
+                const was = updating;
+                updating = true;
+                try {
+                    cm.dispatch({ effects: [setPeerCarets.of(carets), setCodeSuggestions.of(suggestions)] });
+                } finally {
+                    updating = was;
+                }
+            };
+            drawInner(true);
             const dom = cm.dom;
             // A fence of the note, at any depth, which the window chrome
             // (styles.ts) keys off: the front matter's editor and the
@@ -1203,6 +1233,8 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 }));
 
                 ready = true;
+                // The state was replaced: what is drawn inside, again.
+                drawInner(true);
                 if (terminalBlock && terminalBox) {
                     // The note's folder, as a path in the editor's filesystem.
                     const note = persistenceOf(editor)?.options.filepath;
@@ -1293,8 +1325,19 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 },
                 selectNode() { if (terminal) terminal.focus(); else cm.focus() },
                 stopEvent() { return true },
-                update(updated, decorations) {
+                update(updated, decorations, innerDecorations) {
                     if (updated.type != node.type) return false
+                    // Drawn once this update is over: it may run inside one of
+                    // CodeMirror's (a change of this block forwarded to the
+                    // note, `forwardUpdate`), where a dispatch to it throws.
+                    inner = innerDecorations
+                    if (!innerQueued) {
+                        innerQueued = true
+                        queueMicrotask(() => {
+                            innerQueued = false
+                            if (!destroyed) drawInner()
+                        })
+                    }
                     // The group's tabs changed (code-tabs.ts): drawn again.
                     const tabs = (decorations as readonly { spec?: { tabs?: string } }[]).find((d) => d.spec?.tabs !== undefined)?.spec?.tabs;
                     hiddenDrawn = (decorations as readonly { type?: { attrs?: Record<string, string> } }[]).some((d) => d.type?.attrs?.['data-tab-hidden'] === 'true');
@@ -1367,16 +1410,22 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             newEnd--
                         }
                         updating = true
-                        cm.dispatch({
-                            changes: {
-                                from: start, to: curEnd,
-                                insert: newText.slice(start, newEnd)
-                            },
-                            // From the note as it was read (a refresh): the
-                            // block's copy brought in line, not an edit to save.
-                            ...(fromNote ? { annotations: syncFromHost.of(true) } : {}),
-                        })
-                        updating = false
+                        try {
+                            cm.dispatch({
+                                changes: {
+                                    from: start, to: curEnd,
+                                    insert: newText.slice(start, newEnd)
+                                },
+                                // From the note as it was read (a refresh): the
+                                // block's copy brought in line, not an edit to save.
+                                ...(fromNote ? { annotations: syncFromHost.of(true) } : {}),
+                            })
+                        } finally {
+                            // Never left set: every later change of the note
+                            // would be kept from the block (a dispatch that
+                            // threw once froze a fence's text).
+                            updating = false
+                        }
                     }
                     return true
                 }

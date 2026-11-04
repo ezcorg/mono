@@ -503,7 +503,12 @@ change inside a paragraph as a proposed insertion (tinted, its marks and
 inline nodes drawn) or deletion (struck); a change across blocks as whole
 blocks, the note's struck and the suggested drawn as the blocks they are
 (items added to a list are items of that list, numbered on; a fence is a
-card under its file's name or language). Beside it, for a contributor, ✓
+read-only code window, its name in its field, its language highlighted,
+every line tinted as proposed, and fences suggested side by side are one
+window with a tab each). A suggestion inside a fence's code is drawn in
+the code (struck, and the proposed text after it), a fence removed has
+its code struck, each with ✓ and × after its code (codeblock's
+`setCodeSuggestions`). Beside it, for a contributor, ✓
 and × (titled "Accept suggestion by Carol" and "Reject", the suggester's
 hue around them; ↓ from the end of the block reaches ✓, ←/→ between them,
 Enter presses, ↑ or Escape go back). A suggested fence named by a file no
@@ -518,7 +523,9 @@ its author (a suggester's successive edits to one stretch are one
 suggestion, what she took back shown nowhere; a rejection reaches her, her
 text leaves her note, and a notice says who rejected it); a change by a key with no grant is refused and never
 forwarded, and the live status says "provenance broken". Each peer's caret
-shows with its name (`live.presence`). **Show who wrote what** tints each
+shows with its name (`live.presence`), inside a fence too, with
+their selection there (drawn by the code block: codeblock's `setPeerCarets`,
+fed from the fence's inner decorations). **Show who wrote what** tints each
 writer's text in a colour of their own (`live.showAuthors`), and names them
 and when on hover. The history is kept beside the note (`.vault/live/<id>/`
 in the share's store), so **Stop editing live** and Edit live again go on
@@ -534,7 +541,8 @@ that writes the note writes a named fence through to its file a moment
 after it changes, only for a file the share covers (or one its person
 consented to) and never a hidden path or the note itself: a fence a peer
 names after any other file is shown to that person as a proposed file
-(✓ writes it). A file is written only while it still holds what this
+(✓ writes it). A file the writer's own person names in a fence's field is
+theirs: created and written as when not live, nothing asked. A file is written only while it still holds what this
 replica last read or wrote there; a file changed elsewhere is never
 written over (an edited fence's text goes to a conflict copy beside it).
 An inline node's marks (a bold wikilink) are carried with it.
@@ -613,8 +621,16 @@ as code, version), `blocks` (code blocks, and those still reading their
 file), `save` (the dot's state and words), `status` (the live status's
 words), `live` (on, suspended, ready, readOnly, owner, `pending` edits
 not yet a change, `working`, `waiting`, `changes` held, `heads`,
-`lastFlush`, `beats`, `people` here or away, `carets` known and
-`drawnCarets` (whose, where), `presencePending`, `suggestions` held and
+`lastFlush`, `beats`, `people` here or away, `carets` (each person's,
+as placed here), `drawnCarets` (as drawn) and `self` (this page's own
+caret): each a `CaretPlace`, `pos` (the note position) and `anchor` (the
+selection's other end), and inside a fence `fence: { pos, index, path,
+line, column, anchorLine, anchorColumn }` (`line` 1-based, `column` the
+characters before the caret on its line; `suggestion` for a suggested
+fence's window); a drawn caret and `self` add `rect` (the bar's box, or
+the caret's) and `charX`, the x of the edge of the character it follows
+(at a line's start, precedes), from a DOM `Range` over the drawn text, so
+a test asserts the drawing against the report (`fc-cursor-api`), `presencePending`, `suggestions` held and
 drawn, `refused`), `toolbar` (the field's text, the text its list last
 answered, whether a search runs, its status line: "Joining…", "Not
 opened…"), `popover` (the link popover's input, the URL its preview shows,

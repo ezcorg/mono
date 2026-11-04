@@ -122,6 +122,10 @@ export interface ToolbarTab {
     /** Edits not yet written: the tab's close button shows a dot until
      *  pointed at (an editor's tabs; a code window's never say it). */
     dirty?: boolean;
+    /** The tab's block is proposed for removal (a host's suggestion): its
+     *  name drawn struck (`cm-toolbar-tab-struck`; the field's, when it is
+     *  the shown one, `cm-toolbar-field-struck`). */
+    struck?: boolean;
 }
 
 export interface NamingMode {
@@ -555,6 +559,9 @@ const toolbarStyleModule = new StyleModule({
     '.cm-toolbar-tab:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-input-container:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-tab-close.cm-toolbar-tab-dirty:focus-visible::before': {
         display: 'none',
     },
+    '.cm-toolbar-tab-struck .cm-toolbar-tab-label, .cm-toolbar-field-struck .cm-toolbar-input': {
+        textDecoration: 'line-through',
+    },
     '.cm-toolbar-tab-add': {
         padding: '0 7px',
         fontSize: '1.15em',
@@ -908,6 +915,7 @@ export class ToolbarCore {
         // coming and going, another tab shown): nothing in the strip is
         // taken down and put back that has not changed.
         const drawn = new Map<string, HTMLElement>();
+        this.inputContainer.classList.toggle("cm-toolbar-field-struck", !!tabs[active]?.struck);
         if (tabs.length) {
             this.activeTabId = tabs[active].id;
             this.closeButton.title = `Close ${tabs[active].label}`;
@@ -975,7 +983,7 @@ export class ToolbarCore {
     private renderTab(tab: ToolbarTab): HTMLElement {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "cm-toolbar-tab";
+        button.className = tab.struck ? "cm-toolbar-tab cm-toolbar-tab-struck" : "cm-toolbar-tab";
         button.title = tab.label;
         const icon = document.createElement("span");
         icon.className = "cm-toolbar-tab-icon";

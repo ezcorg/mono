@@ -263,3 +263,132 @@ what the item asked for.
   study.
 - **Item 3: passes as asked.** It was a decision, recorded with its
   reasons and costs.
+## files-collab (2026-11-04)
+
+Acceptance pass on `wip/files-collab` at 06661b5e, done without reading
+the stream's code. Own dev server on 5216; two browsers on one share
+(`t.host()` / `t.peer()` through the relay; the link pasted into the
+title bar); real keys and clicks. Cases are `accept-fc-*` in
+`scenarios/accept-files-collab.scenario.mjs`. Final full run: both browsers,
+2 workers, `--acceptance`: 30 of 32 non-open passed. The 2 failures
+were in my test code, not the editor (below); after fixing them, both
+cases passed when re-run in both browsers. The 3 cases marked `open`
+fail in both browsers on the findings below. Shots are light only, at 50%, in
+`shots/m4-accept-files-collab-*.png`.
+
+The caret checks measure the drawing independently: the x of the
+character's edge comes from my own DOM `Range` over the owner's drawn
+`.cm-line`, not from the test surface's `charX`. In every case that
+reached that check, the bar stood within 1.5 px of the edge.
+
+### Item 1: suggested files (`hello.md`, `test.py`, by a commenter)
+
+| what was done | Chromium | Firefox | case | shots |
+|---|---|---|---|---|
+| As reported: the guest types ```` ``` ```` `hello.md`, its text, "+" `test.py`, its text (straight after naming each). Both sides show one window with tabs `hello.md` \| `test.py`, and the owner's is marked suggested (no card). The guest's caret is checked at the end of test.py and 6 to the left (14): the owner reports the same path, line and column, and draws it on the character's edge. The owner presses ✓ (one ✓ for the group). Both notes hold both fences. Each tab pressed on each side keeps `hello.md` \| `test.py`. Both files are in the vault. | pass | pass | `accept-fc-1-hello-test` | `1-owner-caret-light-chromium`, `1-guest-caret-light-chromium`, `1-accepted-light-firefox` |
+| Neighbour: the guest presses `hello.md` and puts the caret at 2:10 (column read off the guest's DOM). The owner shows hello.md and draws the caret at 2:10, on the edge. | pass | pass | `accept-fc-1n-caret-other-tab` | |
+| Neighbour: the owner presses × on the two files. Fences leave both notes, no file is written, no window is left. | pass | pass | `accept-fc-1n-reject-both` | |
+| Neighbour: the first file made with `/code`, then "+" `test.py`. The tabs, the caret, ✓, the files and the tab names are as above. | pass | pass | `accept-fc-1n-slash-command` | |
+
+The "text" | "text" names did not reproduce with the exact names, at the
+maintainer's pace, in either browser (the builder's note also records
+item 1.3 as not reproduced).
+
+### Item 2: a removed file reference gets ✓ and ×
+
+| what was done | Chromium | Firefox | case | shots |
+|---|---|---|---|---|
+| As reported: the owner writes a named fence. The commenter clicks into its code, Ctrl+A, Backspace, Backspace, which removes the fence. The owner sees the fence's code and name struck, with one ✓/× after the code. The commenter sees no ✓/×. ✓ removes the fence from both notes and leaves the file in the vault. | pass | pass | `accept-fc-2-remove-fence` | `2-removal-light-chromium` |
+| Neighbour: in a two-file group, the commenter presses × on the second tab. The commenter's note keeps only the first. The owner gets ✓/× and the struck code, and ✓ keeps only the first. But the owner's bar strikes the kept file's tab too (see failures, 3). | open (fails) | open (fails) | `accept-fc-2n-tab-close` | `2n-tab-close-light-chromium`, `2n-tab-close-light-firefox` |
+| Neighbour: the removal (field emptied, Backspace) is rejected. The fence comes back in the commenter's note and window, and the file is untouched. | pass | pass | `accept-fc-2n-reject-removal` | |
+
+Not tried: an embed line (`![[file]]`) as the "file reference". I could
+not type an embed into the shared note. `keyboard.insertText` gave
+literal escaped text (`!\[\[…\]\]`), and typing `![[` opened no menu
+within 5 s. I dropped that case rather than spend the budget on it. It
+is unclear whether that is the harness or the editor.
+
+### Item 3: the owner's new file in a live note is created, nothing asked
+
+| what was done | Chromium | Firefox | case | shots |
+|---|---|---|---|---|
+| As reported: live with an editor, the owner types ```` ``` ```` + a new name + text. No proposal or ✓/× is shown on either side. The file is created in the owner's vault, the editor has the fence, and nothing is written in the peer's vault. | pass | pass | `accept-fc-3-owner-new-file` | `3-peer-light-firefox` |
+| Neighbour: the same with a commenter joined instead | pass | pass | `accept-fc-3n-with-commenter` | |
+| Neighbour: the new file as the second tab ("+") | pass | pass | `accept-fc-3n-plus-tab` | |
+| Neighbour: the new file by `/code` | pass | pass | `accept-fc-3n-slash` | |
+
+### Item 4: a peer's caret and selection in a code block
+
+| what was done | Chromium | Firefox | case | shots |
+|---|---|---|---|---|
+| As reported, both directions (edit link). The peer's caret at the end of line 2 is drawn on the owner at 2:16, on the edge. The peer's Ctrl+Shift+← selection of `alpha` has the same range on the owner and is drawn over "alpha". The owner's Shift+Ctrl+→ selection of `alpha` on line 1 is drawn on the peer the same way. | pass | pass | `accept-fc-4-caret-selection` | `4-selection-light-chromium` |
+| Neighbour: a selection across two lines (Shift+↓). It is drawn over `e = 1` / `tw`. | pass | pass | `accept-fc-4n-two-line-selection` | `4n-two-lines-light-firefox` |
+| Neighbour: a fence inside a list item. Carets both ways and a selection to the line's end are drawn there. | pass | pass | `accept-fc-4n-fence-in-list` | |
+| Neighbour: the peer's caret in a tab the owner does not show. Nothing is drawn in the shown tab. When the owner presses that tab, the caret is drawn at 1:10, on the edge. | pass | pass | `accept-fc-4n-hidden-tab` | |
+
+### Item 5: a suggester's edits in a named fence reach the owner
+
+| what was done | Chromium | Firefox | case | shots |
+|---|---|---|---|---|
+| As reported: the commenter types " green" inside "red blue", then Enter and "yellow". The owner sees both insertions and ✓/×. ✓ writes `red green blue\nyellow` to the file and both notes. However, the new line is drawn inline on line 1, and the commenter's caret is placed at the base text and not drawn (see failures, 1 and 2). | open (the edits pass, the caret and line checks fail) | same | `accept-fc-5-suggest-in-fence` | `5-owner-inline-line-light-firefox` |
+| Neighbour: a deletion (4× Backspace). The owner draws " cut" struck, and ✓ writes "keep". | pass | pass | `accept-fc-5n-delete-in-fence` | |
+| Neighbour: the owner rejects " plus". The commenter's text leaves and the file is unchanged. Before the rejection, the caret check fails (failure 1). | open (fails on the caret) | same | `accept-fc-5n-reject` | `5n-caret-owner-light-chromium`, `5n-caret-guest-light-chromium` |
+| Neighbour: an edit in the second tab of a group. "0" is drawn in that tab on the owner, ✓ writes it, and the first file is untouched. | pass | pass | `accept-fc-5n-second-tab` | |
+
+### What failed or looked wrong, ranked
+
+1. **The suggester's caret inside a fence with its own pending text is
+   misplaced on the owner and not drawn** (the cursor API, inside a
+   fence; the same symptom as the report's 1(2), "several characters to
+   the left"). Steps: the owner writes a named fence `as is`. The
+   commenter clicks into it, presses End and types ` plus`. The commenter
+   reports `self.fence` 1:10. The owner's `live.carets` places the
+   commenter at **1:5** (before the pending ` plus`), and `drawnCarets`
+   is `[]`: no bar is drawn for the commenter at all. Likewise after a
+   suggested new line: the commenter is at 2:6 and the owner places it
+   at 1:8. Seen in both browsers, every run. Cases:
+   `accept-fc-5n-reject` (neighbour), `accept-fc-5-suggest-in-fence`
+   (the item's own case). The builder's 1.2 fix (`showHeldCaret` by
+   character count) covers carets in a suggested *new* file. It does not
+   cover a suggestion inside an existing fence. The note's claim that
+   the two sides report the same line and column holds only without
+   pending text.
+2. **A suggested new line inside a fence is drawn inline.** On the
+   owner, "yellow" typed on a new line appears on line 1 after "blue".
+   The window has one line (the gutter shows 1 only), so the owner
+   cannot see that it is a new line. The accepted text is right. The
+   ✓/× pill also sits mid-line after "green", which splits "red green |
+   blue". Case: `accept-fc-5-suggest-in-fence` (the item's own case),
+   both browsers. Shot: `5-owner-inline-line-light-firefox`.
+3. **Removing one tab of a group strikes the whole bar on the owner.**
+   Steps: the owner makes a group `keep.md` + `drop.py`, and the
+   commenter presses × on `drop.py`'s tab. On the owner, the kept tab's
+   label is struck too. Computed `line-through` reaches both labels. In
+   Firefox the shown tab's field (an `<input>`) is not drawn struck, so
+   only the kept file looks removed. The result after ✓ is right. Case:
+   `accept-fc-2n-tab-close` (neighbour). Shots: `2n-tab-close-*`.
+4. Low: once in Chromium (the first run of `accept-fc-1-hello-test`),
+   the ✓ was detached between being found and being pressed. It looked
+   like a redraw under the press. It did not recur in 4 later runs.
+   `pressAgain` now retries and logs it; no retry was logged since.
+5. Observation, not a failure: the owner's suggested window switches to
+   the tab the guest is typing in, with no press by the owner. This is
+   the builder's documented decision ("the window shows the fence being
+   typed in").
+
+Two failures on the test side, fixed in my cases and not the editor's:
+a `[0].accept` read racing the last ✓, and the selection text read one
+frame early (Firefox).
+
+### Verdicts
+
+- Item 1: **passes as asked**. The exact report (`hello.md`, `test.py`)
+  did not reproduce, and all three neighbours pass.
+- Item 2: **passes with a neighbour failing**: the kept tab is struck
+  when one tab is removed (3).
+- Item 3: **passes as asked**, and all three neighbours pass.
+- Item 4: **passes as asked**, and all three neighbours pass.
+- Item 5: **passes as asked for the edits** (they appear, ✓ and × work).
+  The same case fails on the drawing of a new line (2) and on the cursor
+  API (1). The cursor API is part of the items' requirement, so the
+  stream as a whole has 1 as its top open finding.

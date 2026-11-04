@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { EditorView as CodeView } from '@codemirror/view'
 import { userEvent } from 'vitest/browser'
 import { shareLink } from '@joinezco/vault'
 import { frames, waitFor } from '../../../test/utils'
@@ -542,11 +543,15 @@ describe('Files', () => {
         await typeFence(carol, 'Para 3.', 'ideas/plan.ts', 'export const plan = 1')
         await until([alice, carol], () => allHeld(carol, alice) && controls(alice).length === 1, 8000)
         const card = alice.editor.view.dom.querySelector<HTMLElement>('.ezco-mde-suggestion-fence[data-file="ideas/plan.ts"]')!
-        expect(card.querySelector('.ezco-mde-suggestion-fence-name')!.textContent).toBe('ideas/plan.ts')
+        // A code window (codeblock's, read-only), named in its field.
+        await waitFor(() => card.querySelector<HTMLInputElement>('.cm-toolbar-input')?.value === 'ideas/plan.ts', 3000)
         await waitFor(() => card.isConnected ? card.querySelector('.ezco-mde-suggestion-fence-tag')?.textContent === 'new file' : !!alice.editor.view.dom.querySelector('.ezco-mde-suggestion-fence-tag'), 3000)
         expect(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-fence-tag')!.textContent).toBe('new file')
         // Drawn whole once her last change is in (a frame after it is held).
-        await waitFor(() => alice.editor.view.dom.querySelector('.ezco-mde-suggestion-fence-code')?.textContent === 'export const plan = 1', 3000)
+        await waitFor(() => {
+            const dom = alice.editor.view.dom.querySelector<HTMLElement>('.ezco-mde-suggestion-fence .cm-editor')
+            return !!dom && CodeView.findFromDOM(dom)?.state.doc.toString() === 'export const plan = 1'
+        }, 3000)
         expect(await readFile(alice, 'ideas/plan.ts')).toBeNull()
         await press(alice, () => controls(alice)[0]?.querySelector<HTMLElement>('.is-accept'))
         await until([alice, bob, carol], () => same([alice, bob, carol]) && text(alice).includes('```ideas/plan.ts\nexport const plan = 1\n```'))

@@ -725,3 +725,24 @@ demo. So, for any change that shows:
 - A note this replica may not edit (a share's, not live, below edit) is
   not focusable: its keys reach the document. The comment key, ⌥↑/⌥↓ and
   Escape are taken there while the selection is in the note.
+
+- A fence's node view has no `contentDOM`: ProseMirror draws nothing
+  inside it, and a decoration at a position in a fence reaches the view
+  only as `innerDecorations`. Anything meant to show in code (a peer's
+  caret, a suggestion, its ✓/×) is a widget whose spec carries
+  `codePeer` or `codeSuggestion` (`extensions/code-inner.ts`); the node
+  view reads them (`forEachSet` → `find()`) and hands them to codeblock's
+  `setPeerCarets`/`setCodeSuggestions` (codeblock's `collab.ts`). A key
+  must change with what the spec says: an equal key keeps the old
+  decoration, and the view is not told. The handing over is a microtask
+  after `update`: `update` can run inside a CodeMirror update (a change
+  forwarded from the block), where dispatching to it throws, and a throw
+  there once left `updating` set and froze the fence's text.
+- A suggested fence is a read-only `detached` codeblock window built by
+  its widget (`live/suggested-code.ts`), its tabs the run's fences (shown
+  by `hidden` on the part, not by decoration), destroyed with the widget
+  (`spec.destroy`). The suggester's caret in it is a codeblock peer caret,
+  placed from the suggestion's character count (`showHeldCaret`).
+- ProseMirror marks a node view's outer element `contenteditable="false"`:
+  `closest('[contenteditable="false"]')` from text inside a fence always
+  matches. Scope such tests to the line (`charEdgeX`).

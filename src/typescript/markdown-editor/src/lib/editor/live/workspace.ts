@@ -17,6 +17,8 @@ import { menuPopover, type Popover } from '../ui/popover'
 import { katexRenderer, type MathRenderer } from '../extensions/math'
 import { ownLineCard, ownLineUrl, quietCard } from '../extensions/rich-embeds'
 import { calloutIcon, calloutType } from '../extensions/callout'
+import { CODE_PEER, CODE_SUGGESTION, type CodePeerSpec, type CodeSuggestionSpec } from '../extensions/code-inner'
+import { showHeldCaret, suggestedWindow, updateSuggestedWindow, type WindowArgs } from './suggested-code'
 
 // ==============================================================================
 // Suggestions as a workspace, and the others' carets
@@ -105,6 +107,43 @@ function diffRange(a: PMNode, b: PMNode, offset: number): { from: number; toA: n
     let toB = from
     for (let i = first; i < endB; i++) toB += b.child(i).nodeSize
     return { from, toA, toB }
+}
+
+/**
+ * Where code `b` differs from `a`, as runs `{ from, to, insert }` of `a`
+ * (characters `from`–`to` replaced by `insert`), from the longest common
+ * subsequence of their characters; one run for the whole when the two are
+ * too long to compare that way (a dynamic programme of |a|·|b|).
+ */
+function codeDiff(a: string, b: string): { from: number; to: number; insert: string }[] {
+    if (a.length * b.length > 250_000) return [{ from: 0, to: a.length, insert: b }]
+    const n = a.length
+    const m = b.length
+    const table: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+    const runs: { from: number; to: number; insert: string }[] = []
+    let i = 0
+    let j = 0
+    let open: { from: number; to: number; insert: string } | null = null
+    const close = () => {
+        if (open) runs.push(open)
+        open = null
+    }
+    while (i < n || j < m) {
+        if (i < n && j < m && a[i] === b[j]) {
+            close()
+            i++
+            j++
+        } else if (j < m && (i === n || table[i][j + 1] >= table[i + 1][j])) {
+            open ??= { from: i, to: i, insert: '' }
+            open.insert += b[j++]
+        } else {
+            open ??= { from: i, to: i, insert: '' }
+            open.to = ++i
+        }
+    }
+    close()
+    return runs.length ? runs : [{ from: 0, to: 0, insert: '' }]
 }
 
 /** A fragment's text, its blocks on lines of their own. */
@@ -832,6 +871,9 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             })
         }
     }
+    // The suggested windows' new contents, sent once the view has drawn
+    // (a kept window's widget is not drawn again).
+    const windowUpdates = new Map<string, WindowArgs>()
     const decorate = (state: EditorState): DecorationSet => {
         const session = storage.session
         if (!session) return DecorationSet.empty
@@ -896,6 +938,25 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                 }, { side: 1, key: `fm-${tip}-${hashOf(nowText)}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
                 continue
             }
+            // Inside a fence: drawn by its code block (code-inner.ts), its
+            // struck code, its words and the controls after them. ProseMirror
+            // draws nothing inside a node view without content.
+            if (group.shape === 'inline' && $from.parent.type.name === FENCE) {
+                const insert = group.content.size > 0 ? textOf(group.content) : ''
+                // The stretch as code changes go: each run of what it takes
+                // out and puts in drawn where it is (" green" after "red",
+                // a new line after "blue"), not the whole stretch struck and
+                // typed again. The controls after the last.
+                const parts = codeDiff(state.doc.textBetween(group.from, group.to), insert)
+                const attributes = { 'data-suggestion': tip, title, 'data-author-hue': String(hueOf(keyOfAuthor(group.author))) }
+                parts.forEach((part, i) => {
+                    const last = i === parts.length - 1
+                    const signature = `${tip}-${i}-${hashOf(part.insert)}-${part.to - part.from}-${last ? stateKey : ''}`
+                    const spec: CodeSuggestionSpec = { id: tip, length: part.to - part.from, insert: part.insert, attributes, controls: canAccept && last ? () => makeControls()! : undefined, controlsKey: `${group.members[0]}-${stateKey}`, signature }
+                    decorations.push(Decoration.widget(group.from + part.to, () => document.createElement('span'), { side: 1, key: `code-${signature}`, ignoreSelection: true, [CODE_SUGGESTION]: spec }))
+                })
+                continue
+            }
             if (group.shape === 'inline') {
                 if (group.to > group.from) decorations.push(Decoration.inline(group.from, group.to, { class: 'ezco-mde-suggestion-del', 'data-suggestion': tip, title }))
                 if (group.content.size > 0) {
@@ -924,9 +985,25 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                 struck.push({ pos, node })
                 return false
             })
-            for (const { pos, node } of struck) decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'ezco-mde-suggestion-del is-block', 'data-suggestion': tip, title }))
+            // A struck fence is said so to its group's tabs (`struckFence`:
+            // its own tab's name struck, not its neighbours').
+            for (const { pos, node } of struck) decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'ezco-mde-suggestion-del is-block', 'data-suggestion': tip, title }, node.type.name === FENCE ? { struckFence: true } : undefined))
             const blocks: PMNode[] = []
             group.content.forEach((node) => blocks.push(node))
+            // A struck fence: every line of its code struck by its code block
+            // (a class on its element is CodeMirror's to rewrite), and, when
+            // the suggestion only takes blocks out and the fence is the last,
+            // the controls after its code (inside it, where the prose rule
+            // below would put them, nothing is drawn).
+            struck.forEach(({ pos, node }, i) => {
+                if (node.type.name !== FENCE) return
+                const withControls = blocks.length === 0 && canAccept && i === struck.length - 1
+                const signature = `${tip}-del-${node.content.size}-${withControls ? stateKey : ''}`
+                const spec: CodeSuggestionSpec = { id: tip, length: node.content.size, lines: 'deleted', attributes: { 'data-suggestion': tip, title }, controls: withControls ? () => makeControls()! : undefined, signature }
+                decorations.push(Decoration.widget(pos + 1 + node.content.size, () => document.createElement('span'), { side: 1, key: `code-${signature}`, ignoreSelection: true, [CODE_SUGGESTION]: spec }))
+            })
+            const lastStruck = struck[struck.length - 1]
+            const controlsInFence = blocks.length === 0 && lastStruck?.node.type.name === FENCE
             // The controls go on the last block with something in it: an
             // empty paragraph after an own-line URL (Enter) or a divider
             // left them standing alone on a line of their own.
@@ -941,7 +1018,82 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                 return leaf
             }
             while (withControls > 0 && !visible(blocks[withControls])) withControls--
+            // Each block's text starts after how many of the suggestion's
+            // characters (a caret in a suggested fence is placed by them).
+            const starts: number[] = []
+            blocks.reduce((at, node) => (starts.push(at), at + node.textContent.length), 0)
+            // Runs of suggested fences: one code window each, drawn by
+            // codeblock (suggested-code.ts), the run's fences its tabs.
+            const fenceRun = (i: number) => {
+                let end = i
+                while (end < blocks.length && blocks[end].type.name === FENCE) end++
+                return end
+            }
+            // A window opens its blocks on the note's filesystem (a name
+            // only, nothing read): without one, the card below.
+            const windowed = !!persistenceOf(editor)?.options.fs
+            for (let i = 0; i < blocks.length; ) {
+                if (blocks[i].type.name !== FENCE || !windowed) {
+                    i++
+                    continue
+                }
+                const end = fenceRun(i)
+                const run = blocks.slice(i, end)
+                const runStarts = starts.slice(i, end)
+                const last = withControls >= i && withControls < end
+                const first = i
+                const attributes = { 'data-suggestion': tip, title }
+                const tagFor = (fence: PMNode) => {
+                    const proposal = fence.attrs.file ? files.find((file) => file.path === fence.attrs.file) : undefined
+                    if (!proposal) return null
+                    const tag = document.createElement('span')
+                    tag.className = 'ezco-mde-suggestion-fence-tag'
+                    tag.textContent = proposal.hidden ? 'a hidden path: never written' : proposal.exists ? 'a file of this name exists' : 'new file'
+                    if (proposal.exists || proposal.hidden) tag.classList.add('is-conflict')
+                    return tag
+                }
+                const destroyers = new WeakMap<Node, () => void>()
+                const args: WindowArgs = {
+                    tip,
+                    fences: run,
+                    starts: runStarts,
+                    controls: (fence) => {
+                        const tag = tagFor(fence)
+                        const ctl = last ? makeControls() : null
+                        if (!tag && !ctl) return null
+                        const slot = document.createElement('span')
+                        slot.className = 'ezco-mde-suggestion-code-controls'
+                        if (tag) slot.append(tag)
+                        if (ctl) slot.append(ctl)
+                        return slot
+                    },
+                    attributes,
+                }
+                // Kept while the suggester types on (nothing flashes): by the
+                // suggestion's first change (its tip moves with every word),
+                // the run's place and its fences' names; a new text is sent
+                // to the window drawn (`updateSuggestedWindow`, after the
+                // view's update). The controls look the suggestion up at
+                // their press (`now()`), so kept ones act on it as it is.
+                const kept = `${group.members[0]}-${first}-${hashOf(run.map((n) => `${n.attrs.file ?? ''}:${n.attrs.language ?? ''}`).join('|'))}${last ? `-${stateKey}` : ''}`
+                windowUpdates.set(kept, args)
+                decorations.push(Decoration.widget(group.to, () => {
+                    const made = suggestedWindow(editor, kept, args)
+                    if (!made) return document.createElement('span')
+                    destroyers.set(made.dom, made.destroy)
+                    return made.dom
+                }, {
+                    side: 1 + first,
+                    key: `win-${kept}`,
+                    stopEvent: () => true,
+                    ignoreSelection: true,
+                    destroy: (dom: Node) => destroyers.get(dom)?.(),
+                }))
+                i = end
+            }
             blocks.forEach((node, i) => {
+                // Drawn above as a code window.
+                if (node.type.name === FENCE && windowed) return
                 const last = i === withControls
                 decorations.push(Decoration.widget(group.to, () => {
                     let dom = serializer.serializeNode(node) as HTMLElement
@@ -966,7 +1118,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             })
             // Only struck (blocks taken out): the controls at the end of the
             // last struck block's text, or after it when it has none.
-            if (blocks.length === 0 && canAccept && struck.length > 0) {
+            if (blocks.length === 0 && canAccept && struck.length > 0 && !controlsInFence) {
                 let at = group.to
                 const { pos, node } = struck[struck.length - 1]
                 node.descendants((child, offset) => {
@@ -999,6 +1151,12 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             init: () => DecorationSet.empty,
             apply: (tr, set, _old, state) => (tr.getMeta(suggestionsKey) ? decorate(state) : tr.docChanged ? set.map(tr.mapping, tr.doc) : set),
         },
+        view: () => ({
+            update: () => {
+                for (const [kept, args] of windowUpdates) updateSuggestedWindow(editor, kept, args)
+                windowUpdates.clear()
+            },
+        }),
         props: {
             decorations: (state) => suggestionsKey.getState(state),
             handleKeyDown: (view, event) => {
@@ -1105,8 +1263,15 @@ interface Caret {
      *  change it follows, which waits for its verification). */
     cursor: string
     next: string | null
+    /** The other end of their selection (an Automerge cursor, as `cursor`),
+     *  or null with none. */
+    anchor: string | null
     port: LivePort
     seen: number
+    /** Where it was last drawn in this note (a position), and its
+     *  selection's other end there; null when it is drawn nowhere. */
+    at: number | null
+    anchorAt: number | null
 }
 
 export interface Presence {
@@ -1199,6 +1364,52 @@ function offsetInGroup(session: LiveSession, members: string[], target: string):
     return at >= 0 && !order[at].char ? -(chars + 1) : chars
 }
 
+/** Whether the character after `offset` of suggestion `tip`'s inserted
+ *  text (`offsetInGroup`) stands in one of its top-level fences: those
+ *  are drawn as code windows, which draw the caret. */
+function fenceOffsetIn(session: LiveSession, doc: PMNode, tip: string, offset: number): boolean {
+    const group = suggestionGroups(session, doc).find((g) => g.tip === tip)
+    if (!group || group.shape !== 'block') return false
+    const chars = offset < 0 ? -offset - 1 : offset
+    let start = 0
+    let found = false
+    group.content.forEach((node) => {
+        const end = start + node.textContent.length
+        if (node.type.name === FENCE && (offset < 0 ? chars === start : chars >= start && chars <= end)) found = true
+        start = end
+    })
+    return found
+}
+
+/**
+ * How many of an in-fence suggestion's proposed characters stand before
+ * the caret `cursor` (a character it proposes), counted in the code's
+ * order (`codeDiff`'s runs, as codeblock draws them): read from where the
+ * cursor is in the suggestion's fork. `offsetInGroup` counts in the order
+ * the characters were typed, which is not the code's when some follow the
+ * note's own characters (" green" after "red", then a line after "blue").
+ */
+function pendingOffset(session: LiveSession, doc: PMNode, tip: string, cursor: string): number | null {
+    const group = suggestionGroups(session, doc).find((g) => g.tip === tip)
+    const at = session.suggestedPosition(tip, cursor)
+    if (!group || group.shape !== 'inline' || at === null) return null
+    const k = at - group.from
+    const runs = codeDiff(doc.textBetween(group.from, group.to), textOf(group.content))
+    let a = 0
+    let b = 0
+    let inserted = 0
+    for (const run of runs) {
+        b += run.from - a
+        if (k <= b) return inserted
+        const take = Math.min(run.insert.length, k - b)
+        inserted += take
+        if (take < run.insert.length) return inserted
+        b += run.insert.length
+        a = run.to
+    }
+    return inserted
+}
+
 /** The end of `key`'s latest suggestion (by its tip's time), or null. */
 function latestSuggestionEnd(session: LiveSession, doc: PMNode, key: string): number | null {
     const time = new Map(session.suggestions().map((s) => [s.hash, s.time]))
@@ -1268,6 +1479,13 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
                 pos = latestSuggestionEnd(session, state.doc, caret.key)
                 if (pos !== null) inSuggestion = true
             }
+            caret.at = null
+            caret.anchorAt = null
+            // In a suggested fence (drawn as a code window by its suggestion,
+            // suggested-code.ts): its caret is that window's to draw.
+            const inWindow = within ? fenceOffsetIn(session, state.doc, within.tip, within.offset) : false
+            showHeldCaret(editor, caret.key, inWindow && within ? { tip: within.tip, offset: within.offset, caret: { key: caret.key, name: caret.name, attributes: { 'data-author': caret.key, 'data-author-hue': String(caret.hue) } } } : null)
+            if (inWindow) continue
             if (pos === null || pos > state.doc.content.size) continue
             // A caret in the front matter (a note opened puts it at its
             // start, which is there) is drawn where the note's text begins:
@@ -1276,6 +1494,28 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             const first = state.doc.firstChild
             if (first?.type.name === 'frontMatter' && pos <= first.nodeSize) pos = Math.min(first.nodeSize + 1, state.doc.content.size)
             const at = TextSelection.near(state.doc.resolve(pos)).head
+            caret.at = at
+            // Their selection's other end, where it resolves (an anchor
+            // naming a character not here yet draws the caret alone).
+            const anchorPos = caret.anchor && !inSuggestion ? session.positionOf(caret.anchor, state.doc) : null
+            caret.anchorAt = anchorPos !== null && anchorPos <= state.doc.content.size ? anchorPos : null
+            // Inside a fence: drawn by its code block (code-inner.ts), with
+            // the selection when both ends are in this fence. ProseMirror
+            // draws nothing inside a node view without content.
+            const $at = state.doc.resolve(at)
+            if ($at.parent.type.name === 'ezcodeBlock') {
+                const start = $at.start()
+                const end = $at.end()
+                const delta = caret.anchorAt !== null && caret.anchorAt >= start && caret.anchorAt <= end && !inSuggestion ? caret.anchorAt - at : 0
+                // In the suggester's own pending words (a suggestion inside
+                // this fence): drawn among them, after the characters it
+                // follows, as the suggester has it (codeblock places it by
+                // the suggestion's parts).
+                const inside = within ? { id: within.tip, offset: pendingOffset(session, state.doc, within.tip, caret.next ?? caret.cursor) ?? within.offset } : undefined
+                const peer: CodePeerSpec = { key: caret.key, name: caret.name, anchorDelta: delta, inSuggestion: inside, attributes: { 'data-author': caret.key, 'data-author-hue': String(caret.hue) } }
+                decorations.push(Decoration.widget(at, () => document.createElement('span'), { side: 1, key: `presence-code-${caret.key}-${caret.name}-${caret.hue}-${delta}-${inside ? `${inside.id}:${inside.offset}` : ''}`, ignoreSelection: true, [CODE_PEER]: peer }))
+                continue
+            }
             decorations.push(Decoration.widget(at, () => {
                 // Chrome, not content: not editable (ProseMirror ignores what
                 // happens inside), not selectable, not hit by the pointer
@@ -1367,11 +1607,17 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
         // The caret as it is when the message goes, not when it was asked for.
         const go = () => {
             pending = null
-            const cursor = storage.session?.cursorAt(editor.state.selection.head)
-            if (!cursor || cursor === sentCursor) return
+            const { head, anchor: anchorPos, empty } = editor.state.selection
+            const cursor = storage.session?.cursorAt(head)
+            // The selection's other end, as a cursor too (`anchor`): drawn by
+            // the others as a selection (inside a fence by its code block;
+            // prose selections are the presence-selection stream's).
+            const anchor = empty ? null : storage.session?.cursorAt(anchorPos) ?? null
+            const said = `${cursor}|${anchor ?? ''}`
+            if (!cursor || said === sentCursor) return
             last = Date.now()
-            sentCursor = cursor
-            session.sendEphemeral({ t: 'presence', key: share.device.id, name: storage.nameOf(share.device.id) === 'You' ? shortName(share) : storage.nameOf(share.device.id), cursor })
+            sentCursor = said
+            session.sendEphemeral({ t: 'presence', key: share.device.id, name: storage.nameOf(share.device.id) === 'You' ? shortName(share) : storage.nameOf(share.device.id), cursor, ...(anchor ? { anchor } : {}) })
         }
         if (immediately || now - last >= throttle) {
             if (pending) clearTimeout(pending)
@@ -1443,7 +1689,8 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             // Only a holder's: a caret naming a key with no grant is not drawn.
             if (share && !share.auth.roleOf(body.key)) return
             const known = carets.get(body.key)
-            carets.set(body.key, { key: body.key, name: String(body.name ?? body.key.slice(0, 8)).slice(0, 40), hue: hueOf(body.key), cursor: known?.cursor ?? body.cursor, next: body.cursor, port: from, seen: Date.now() })
+            const anchor = typeof body.anchor === 'string' ? body.anchor : null
+            carets.set(body.key, { key: body.key, name: String(body.name ?? body.key.slice(0, 8)).slice(0, 40), hue: hueOf(body.key), cursor: known?.cursor ?? body.cursor, next: body.cursor, anchor, port: from, seen: Date.now(), at: known?.at ?? null, anchorAt: known?.anchorAt ?? null })
             redraw()
         },
         prune() {
