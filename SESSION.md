@@ -978,3 +978,11 @@ Incidental findings, deferred (see AGENTS.md).
   (Firefox) once in nine `--grep final` runs ("at the note's end"), 3/3
   alone.
 
+
+## eznote (m4 malleable, found on the way)
+
+- `src-tauri/tauri.conf.json` has `"security": { "csp": null }`, and the
+  main window's capability (`capabilities/default.json`) grants `fs:*` on
+  `$DOCUMENT/eznote/**` and `terminal:default`: any script in the page's
+  realm (an embed gone wrong, a future user mod) is a shell. Set a real
+  CSP before user code of any kind runs there.
