@@ -12,6 +12,7 @@ import type { LivePort, LiveSession, RejectionNotice } from './sync-plugin'
 import { DOMSerializer, Fragment, type Node as PMNode, type Schema } from '@tiptap/pm/model'
 import { conflictCopyName } from '@joinezco/storage'
 import { persistenceOf } from '../extensions/filesystem'
+import { namesNote } from '../extensions/self-fence'
 import { CHECK_ICON, CLOSE_ICON } from '../ui/icons'
 import { ContextMenu, type ContextMenuEntry } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
@@ -419,7 +420,7 @@ function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup
     }
     const accept = glyphButton(CHECK_ICON, 'is-accept', `Accept suggestion by ${name}${about}${more(group.earlier, 'it was made on')}${conflict ? ` (a file named ${conflict.path} exists here: choose which to keep)` : ''}`, async () => {
         const current = now()
-        const proposed = current === group ? files : proposedFiles(current, view.state.doc, new Map())
+        const proposed = current === group ? files : proposedFiles(current, view.state.doc, new Map(), host ? persistenceOf(host.editor)?.options.filepath : undefined)
         // Looked up again at the press: the vault may have changed since.
         if (host) for (const file of proposed) if (!file.hidden) file.exists = await host.fs.exists(file.path).catch(() => false)
         if (proposed.some((file) => file.exists && !file.hidden)) chooseForFile(view, storage, current, proposed, host, accept)
@@ -519,8 +520,9 @@ const FENCE = 'ezcodeBlock'
 
 /** The fences named by a file in what a suggestion inserts, whose file no
  *  fence of the note names now (a region, `file#L2-L5`, is a view of a
- *  file, not a new one). */
-function proposedFiles(group: SuggestionGroup, doc: PMNode, known: Map<string, boolean>): FileProposal[] {
+ *  file, not a new one), and that do not name the note itself (`note`: a
+ *  self-fence is a window on the note, never a file to make). */
+export function proposedFiles(group: Pick<SuggestionGroup, 'content'>, doc: PMNode, known: Map<string, boolean>, note: string | undefined): FileProposal[] {
     const named = new Set<string>()
     doc.descendants((node) => {
         if (node.type.name === FENCE && node.attrs.file) named.add(node.attrs.file)
@@ -528,7 +530,7 @@ function proposedFiles(group: SuggestionGroup, doc: PMNode, known: Map<string, b
     })
     const out: FileProposal[] = []
     group.content.descendants((node) => {
-        if (node.type.name === FENCE && node.attrs.file && !node.attrs.lines && !named.has(node.attrs.file)) {
+        if (node.type.name === FENCE && node.attrs.file && !node.attrs.lines && !named.has(node.attrs.file) && !namesNote(node.attrs.file, note)) {
             const hidden = !writablePath(node.attrs.file)
             out.push({ path: node.attrs.file, content: node.textContent, exists: hidden ? false : known.get(node.attrs.file) ?? null, hidden })
         }
@@ -911,7 +913,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
         // controls say which text they are about.
         const overlaps = (g: SuggestionGroup) => groups.some((other) => other !== g && other.from <= g.to && other.to >= g.from)
         for (const group of groups) {
-            const files = canAccept ? proposedFiles(group, state.doc, known) : []
+            const files = canAccept ? proposedFiles(group, state.doc, known, persistenceOf(editor)?.options.filepath) : []
             lookUp(files.filter((file) => file.exists === null))
             const name = storage.nameOf(keyOfAuthor(group.author))
             const pending = canAccept ? '' : ' · pending'

@@ -4,6 +4,7 @@ import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { conflictCopyName } from '@joinezco/storage'
 import { persistenceOf } from '../extensions/filesystem'
+import { namesNote } from '../extensions/self-fence'
 import { CHECK_ICON, CLOSE_ICON } from '../ui/icons'
 import { ContextMenu } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
@@ -144,7 +145,7 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
         for (const [path, text] of namedFences(doc)) {
             // Rule 1: never a hidden path or a path out of the vault, and
             // never the note itself (its writer writes it as the note).
-            if (path === persistenceOf(editor)?.options.filepath) continue
+            if (namesNote(path, persistenceOf(editor)?.options.filepath)) continue
             if (!writablePath(path)) {
                 if (!declined.has(path)) next.push({ path, exists: false, refused: vaultPath(path) === null ? 'outside' : 'hidden' })
                 continue

@@ -766,6 +766,23 @@ demo. So, for any change that shows:
   descriptor), nested under `[data-ezco-mde-css]` on the `.ezco-mde`
   wrapper. Its storage methods exist before its `onCreate` (the save dot's
   `onCreate` runs first and subscribes).
+- A fence naming the note it is in (a self-fence, `namesNote` in
+  codeblock.ts) is fixed as one when its view is made: a detached,
+  read-only codeblock given the note's Markdown (`showSelf`, a frame after
+  each change of the note), whose node keeps its body as read and empty
+  otherwise. It forwards nothing (neither text nor caret: the node holds
+  none of what it shows), and Backspace in it never deletes the empty
+  node. A fence named for the note in its field, or a self-fence named
+  away, is made again (`syncFileAttrs` dispatches without `updating`); the
+  read of the note an ordinary fence made on the way is dropped in
+  `forwardUpdate`. A pasted one is emptied by `selfFencePaste`, which
+  knows `markdown-paste.ts`'s route by its own meta (`MARKDOWN_PASTE`, not
+  ProseMirror's `paste`/`uiEvent`, which would run Tiptap's paste rules).
+  ProseMirror calls no `update` for a node that did not change, so the
+  open note's path rides on every named fence as a node decoration
+  (`noteDecorations`, `data-note`): a load, Save as or rename changes it
+  and the views see it. Save as and Rename from the title bar rename the
+  note's self-fences to the new path as it loads (`noteMoving`).
 - The toolbar's questions (delete, replace, clear) are rows of its list
   (`ToolbarCore.askInList`), the field one word: a placeholder cut the
   question off. A loaded player has no bar: its × sits at the frame's

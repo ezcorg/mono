@@ -949,9 +949,14 @@ const codeblockView = ViewPlugin.define((view) => {
             });
 
             // Detached (`CodeblockConfig.detached`): the name and its
-            // language, nothing read, nothing written, the text kept.
+            // language, nothing read, nothing written, the text kept. The
+            // lines the host gave with the name (`range`) stay the block's
+            // while it shows that name: a host whose text is a region of
+            // its own (a note's window on its own lines) numbers them so.
             if (view.state.facet(CodeblockFacet).detached) {
                 if (ticket !== latestOpen) return;
+                const cfg = view.state.facet(CodeblockFacet);
+                const lines = path === cfg.filepath ? cfg.range ?? null : null;
                 activePath = path;
                 version = null;
                 shown = null;
@@ -960,7 +965,7 @@ const codeblockView = ViewPlugin.define((view) => {
                 safeDispatch(view, () => ({
                     effects: [
                         fileLoadedEffect.of({ path, content: view.state.doc.toString(), language: lang }),
-                        setRegionEffect.of(null),
+                        setRegionEffect.of(lines),
                     ],
                     annotations: Transaction.addToHistory.of(false),
                 }));

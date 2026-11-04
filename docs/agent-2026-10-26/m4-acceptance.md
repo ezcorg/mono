@@ -745,3 +745,89 @@ and no Citation.
   wrong but follow the documented rules.
 
 Time: about 1 h.
+
+## self-reference (2026-11-04)
+
+Branch `wip/self-reference` at ee839433 (after the fix round), the demo's
+`?ws` on a dev server of its own (port 5222), Linux. The rule tried is the
+README's ("A fence naming its own note" row under "What it understands"):
+a read-only window on the note's own Markdown, its body never shown nor
+filled, keys dropped, the name following Save as and Rename, each side's
+own copy live. New cases `accept-sr-*` in
+`scenarios/accept-self-reference.scenario.mjs`. Final run:
+`--grep accept-sr- --browser both --workers 2 --acceptance`: 16/20 pass;
+2 cases fail in both engines (4 runs), Chromium and Firefox agree
+everywhere. Shots `docs/agent-2026-10-26/shots/m4-accept-self-reference-*.png`
+(50 %, light).
+
+### The item: a note naming itself in a fence
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Under the list, "```" typed, `shar` in the field: the note is offered (first row, `sharing.md` with its line-2 match); Enter. The window shows the note's source, read-only, its own fence one line of it; the note's fence empty | pass | pass | `accept-sr-search-follow-drop-reopen` | `search-light-chromium` |
+| Typed in a list item of the note: the window shows the words | pass | pass | same | `follows-light-firefox` |
+| In the window: letters, Enter, Ctrl+A Delete, a paste, Ctrl+Z twice: the note unchanged, the window still the note | pass | pass | same | `keys-dropped-light-chromium` |
+| Saved, opened three times from the title bar: the file the same size each time, the fence empty | pass | pass | same | |
+| Pasted: a paragraph, a self-fence with two body lines (one `# not a heading`), a paragraph: the body dropped, the paragraphs kept; two opens, the size kept | pass | pass | `accept-sr-paste-chunk-with-body` | |
+| Loaded from a file with a stale body (another tool's write), then the heading edited: the body written back once as read, one self-fence, two opens keep the size | pass | pass | `accept-sr-loaded-body-then-edited` | `loaded-light-firefox` |
+| The same: the stale body is not shown in the window (README: "never shown") | **fail** | **fail** | same | |
+| A region typed in the field, `sharing.md#L5-L7`: three lines from the heading, read-only, the field naming them; typing in the heading shows in the region's first line; keys in it dropped; an open keeps the size and the three lines | pass | pass | `accept-sr-region-typed-in-field` | `region-light-firefox` |
+| A self-fence named in the field, then Rename (title bar), typed in the heading (the window follows), then Save as: each time the fence names the new path, the window is the note's own; the renamed note still names itself; nothing made at `sharing.md`; opening each leaves both sizes as they were | pass | pass | `accept-sr-rename-then-save-as` | `saved-as-light-chromium` |
+| A live share joined after the self-fence was made: the peer's window shows its copy; the peer's keys in its window reach neither side; the host types in the heading and the peer in item 1: both windows show both words; the host's file has both words and one self-fence | pass | pass | `accept-sr-live-joined-with-self-fence` | `live-host-light-chromium`, `live-peer-light-firefox` |
+| Nesting: a self-fence typed in a quote (`> ` then "```"), another in a new list item: two windows, both the note's own and read-only; two opens keep the size and both windows | pass | pass | `accept-sr-nested-in-quote-and-item` | `nested-light-chromium` |
+| The same: both written empty | **fail** | **fail** | same | |
+
+### Neighbours (three)
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Two notes naming each other (`ping` holds a fence of `pong`, `pong` of `ping`), each opened three times in turn: `pong` grows once (47 to 227 chars: `ping` read into it, two levels), then neither changes | pass | pass | `accept-sr-n-two-notes-name-each-other` | `ping-pong-light-firefox` |
+| "+" on a self-fence's tab bar, `sharing.md#L5-L7` in the new tab: one window, two tabs, both self, both empty in the note; saved and opened, the size kept | pass | pass | `accept-sr-n-plus-tab-second-window` | `plus-tab-light-chromium` |
+| `./sharing.md` pasted with a body: recognised as the note's own (read-only window on the source), three opens the same size | pass | pass | `accept-sr-n-dot-slash-path` | `dot-slash-light-chromium` |
+
+### What failed or looked wrong, ranked
+
+1. **A self-fence inside a quote or a list item is written with a blank
+   body line** (the item, nesting). Under the list, `> ` and "```", the
+   field `sharing.md`, Enter; then a new list item, "```", the field
+   `sharing.md`, Enter. The Markdown (and the file) says
+
+       > ```sharing.md
+       > 
+       > ```
+
+   and `   ```sharing.md` / `   ` / `   ```` in the item, where the
+   top-level one is "```sharing.md" then "```" on the next line. It does
+   not grow (two opens keep the size), so it is cosmetic in the file, but
+   it is not "written empty". Not checked whether any empty fence in a
+   container does the same (the serializer) or only a self-fence.
+   `accept-sr-nested-in-quote-and-item`, both engines.
+2. **A stale body read from the file shows in the window** (the item,
+   load). A file whose self-fence holds text (another tool's, an older
+   editor's): the body is kept as read (right, nothing rewritten), and the
+   window, which shows the note's Markdown as the editor holds it, shows
+   that body inside its own fence's lines. The README says the body is
+   "never shown"; either the window should draw the fence's own lines
+   empty, or the README should say a read body is shown as part of the
+   source. `accept-sr-loaded-body-then-edited`, both engines.
+3. Looked odd, not about this stream: "```" typed in a new, empty list
+   item leaves an empty paragraph (`4.  ` then the fence) in the item
+   (`nested-light-chromium`); and a Ctrl+A selection made in a window
+   stays drawn full-strength after the focus leaves it
+   (`live-peer-light-firefox`, the peer's window after the keys step).
+
+### Verdict
+
+- **A note naming itself: passes as asked**, with two small departures
+  from the README's rule (ranked 1 and 2: a blank body line written for a
+  self-fence in a quote or item; a read body visible in the window). No
+  case found the note eating itself or the file growing, in either
+  engine, on either side of a share, through Rename and Save as, or
+  through the three neighbours.
+
+The builder's note checked after the attempts: its claims (search offers
+the path, pasted bodies emptied, read bodies kept as read, keys dropped,
+one level of nesting, the name following Save as and Rename, each side's
+own copy live) match what was seen, except "its body is never shown" for
+a read body (2) and "one made in this editor is empty" inside a container
+(1).

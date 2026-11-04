@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { DOMParser, Slice } from '@tiptap/pm/model'
 import { pasteEmbedSnippet } from './embed-command'
 
@@ -99,6 +99,14 @@ function isPlainTextWrapperHTML(html: string): boolean {
     return !RICH_TAGS.test(html)
 }
 
+/** A paste's transaction says so (`MARKDOWN_PASTE`), as ProseMirror's
+ *  own paste says it with its `paste` meta: what reacts to pasted text (a
+ *  self-fence pasted with a body, codeblock.ts) sees this route too. Not
+ *  ProseMirror's own meta or `uiEvent`: Tiptap's paste rules run on those,
+ *  and they never ran on this route. */
+export const MARKDOWN_PASTE = 'ezcoMarkdownPaste'
+const pasted = (tr: Transaction) => tr.setMeta(MARKDOWN_PASTE, true)
+
 export const MarkdownBlockPaste = Extension.create({
     name: 'markdownBlockPaste',
 
@@ -180,10 +188,10 @@ export const MarkdownBlockPaste = Extension.create({
                             const rest = new Slice(slice.content.cut(first.nodeSize), 0, slice.openEnd)
                             const tr = state.tr.insert(0, first)
                             if (rest.content.size) tr.replaceSelection(rest)
-                            view.dispatch(tr.scrollIntoView())
+                            view.dispatch(pasted(tr).scrollIntoView())
                             return true
                         }
-                        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+                        view.dispatch(pasted(view.state.tr.replaceSelection(slice)).scrollIntoView())
                         return true
                     },
                 },

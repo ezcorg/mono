@@ -1,7 +1,11 @@
-import { Selection, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, TextSelection, type Transaction as PMTransaction } from '@tiptap/pm/state';
 import { Node, mergeAttributes, InputRule, type Editor } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { fileReadMeta, persistenceOf } from './filesystem';
+import { MARKDOWN_PASTE } from './markdown-paste';
+import { namesNote } from './self-fence';
+export { namesNote } from './self-fence';
 import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
@@ -339,6 +343,171 @@ export function fenceFor(code: string): string {
     return '`'.repeat(longest + 1);
 }
 
+// ==============================================================================
+// Self-fences: a fence naming the note it is in
+// ==============================================================================
+//
+// A fence named by the note's own path (```` ```plan.md ```` in `plan.md`)
+// would read the note's file into the note: every open doubled it, every
+// save wrote the copy, and a self-fence read back held the note inside the
+// note. The rule (docs/agent-2026-10-26/m4-self-reference.md): such a fence
+// is a read-only window on the note's own Markdown as the editor holds it
+// now (never the file), a region fence on those lines of it. Its body is
+// never shown and nothing fills it: one made here (typed, named in the
+// field, pasted) is empty, one read from the file or a peer is written back
+// as read, so the Markdown round-trips. Keys typed in the window are
+// dropped (read-only). Nesting stops at one level by construction: the
+// window shows the note's source as text, and its own fence is one line of
+// it.
+
+/**
+ * The open note's path on every fence named by a file, as a node decoration
+ * (`data-note`): when the note's path changes (another note loaded, Save as,
+ * a rename) the decoration does, so ProseMirror calls each such view's
+ * `update` even for a node that did not change, and a view that was a
+ * self-fence and no longer is (or the other way) is made again. The path is
+ * read when the decorations are drawn: the persistence sets it before it
+ * puts the new note in place.
+ */
+const noteDecorationsOf = new WeakMap<PMNode, { note: string; set: DecorationSet }>();
+function noteDecorations(editor: Editor, type: NodeType) {
+    return new Plugin({
+        key: new PluginKey('selfFenceNote'),
+        props: {
+            decorations(state) {
+                const note = persistenceOf(editor)?.options.filepath ?? '';
+                const cached = noteDecorationsOf.get(state.doc);
+                if (cached && cached.note === note) return cached.set;
+                const found: Decoration[] = [];
+                state.doc.descendants((node, pos) => {
+                    if (node.type !== type) return true;
+                    if (node.attrs.file) found.push(Decoration.node(pos, pos + node.nodeSize, { 'data-note': note }));
+                    return false;
+                });
+                const set = DecorationSet.create(state.doc, found);
+                noteDecorationsOf.set(state.doc, { note, set });
+                return set;
+            },
+        },
+    });
+}
+
+/** The note's next path, while its own title bar moves it (Save as, Rename:
+ *  `noteMoving`): taken when that path loads. */
+const moving = new WeakMap<object, { from: string; to: string }>();
+
+/**
+ * The open note is being moved from `from` to `to` by its own toolbar (a
+ * Save as writes its Markdown to `to`, a rename moves its file there; either
+ * opens `to` next). A self-fence means "this note", so when `to` loads its
+ * fences naming `from` are named `to` (an edit, saved like any: the Markdown
+ * written names the note by its new name). Any other load forgets it.
+ */
+export function noteMoving(editor: Editor, from: string, to: string): void {
+    moving.set(editor, { from, to });
+}
+
+/** On each load of the note: the move asked for (`noteMoving`), if it is
+ *  this path's. */
+function followMove(editor: Editor, type: NodeType, path: string): void {
+    const move = moving.get(editor);
+    moving.delete(editor);
+    if (!move || !namesNote(move.to, path) || namesNote(move.from, path)) return;
+    let view;
+    try {
+        view = editor.view;
+    } catch {
+        return;
+    }
+    const tr = view.state.tr;
+    view.state.doc.descendants((node, pos) => {
+        if (node.type !== type) return true;
+        if (namesNote(node.attrs.file, move.from)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, file: path });
+        return false;
+    });
+    if (tr.docChanged) view.dispatch(tr.setMeta('addToHistory', false));
+}
+
+/** The note's Markdown for each document shown, as a self-fence shows
+ *  it: every self-fence in it empty (a body read from the file is kept in
+ *  the note and written back, but never shown, here either). Cached per
+ *  document, so several self-fences serialize the note once per change. */
+const markdownOfDoc = new WeakMap<PMNode, string>();
+function noteMarkdown(editor: Editor): string {
+    const doc = editor.state.doc;
+    let md = markdownOfDoc.get(doc);
+    if (md === undefined) {
+        const markdown = (editor.storage as unknown as { markdown?: { getMarkdown(): string; serializer?: { serialize(doc: PMNode): string } } }).markdown;
+        const note = persistenceOf(editor)?.options.filepath;
+        const bodies: { from: number; to: number }[] = [];
+        doc.descendants((node, pos) => {
+            if (node.type.name !== 'ezcodeBlock') return true;
+            if (node.content.size > 0 && namesNote(node.attrs.file, note)) bodies.push({ from: pos + 1, to: pos + node.nodeSize - 1 });
+            return false;
+        });
+        if (bodies.length && markdown?.serializer) {
+            const tr = editor.state.tr;
+            for (const { from, to } of bodies.reverse()) tr.delete(from, to);
+            md = markdown.serializer.serialize(tr.doc);
+        } else {
+            md = markdown?.getMarkdown() ?? '';
+        }
+        markdownOfDoc.set(doc, md);
+    }
+    return md;
+}
+
+/** What a self-fence shows: the note's Markdown, or its lines `from`-`to`
+ *  (numbered as the file numbers them) for a region. */
+function selfText(editor: Editor, region: { from: number; to: number } | null): string {
+    const md = noteMarkdown(editor);
+    return region ? md.split('\n').slice(region.from - 1, region.to).join('\n') : md;
+}
+
+/** A transaction that brings text into the note from the clipboard or a
+ *  drop (ProseMirror's own paste, and `markdown-paste.ts`'s, which says so). */
+const pastes = (tr: PMTransaction) => tr.getMeta('paste') === true || tr.getMeta(MARKDOWN_PASTE) === true || tr.getMeta('uiEvent') === 'paste' || tr.getMeta('uiEvent') === 'drop';
+
+/**
+ * A pasted or dropped self-fence comes in empty: the body pasted with it is
+ * a copy of some note's text, which the window would never show, and which
+ * would otherwise ride along in the file. A body read from the file or
+ * arriving from a peer is left as it is (written back as read).
+ */
+function emptyPastedSelfFences(editor: Editor, type: NodeType) {
+    return new Plugin({
+        key: new PluginKey('selfFencePaste'),
+        appendTransaction(transactions, _old, state) {
+            if (!transactions.some((tr) => tr.docChanged && pastes(tr))) return null;
+            const note = persistenceOf(editor)?.options.filepath;
+            if (!note) return null;
+            // Where the pasted text landed, in the document as it is now:
+            // each pasting step's new range, mapped through the steps and
+            // transactions after it.
+            const landed: { from: number; to: number }[] = [];
+            transactions.forEach((tr, k) => {
+                if (!tr.docChanged || !pastes(tr)) return;
+                tr.steps.forEach((step, i) => step.getMap().forEach((_from, _to, from, to) => {
+                    let a = from, b = to;
+                    const rest = [tr.mapping.slice(i + 1), ...transactions.slice(k + 1).map((t) => t.mapping)];
+                    for (const m of rest) { a = m.map(a, -1); b = m.map(b, 1); }
+                    landed.push({ from: a, to: b });
+                }));
+            });
+            const bodies: { from: number; to: number }[] = [];
+            for (const range of landed) state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+                if (node.type !== type) return true;
+                if (node.content.size > 0 && namesNote(node.attrs.file, note) && !bodies.some((b) => b.from === pos + 1)) bodies.push({ from: pos + 1, to: pos + node.nodeSize - 1 });
+                return false;
+            });
+            if (!bodies.length) return null;
+            const tr = state.tr;
+            for (const { from, to } of bodies.sort((a, b) => b.from - a.from)) tr.delete(from, to);
+            return tr;
+        },
+    });
+}
+
 export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     name: 'ezcodeBlock', // Unique name for your node
     group: 'block', // Belongs to the 'block' group (like paragraph, heading)
@@ -421,7 +590,11 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     } else {
                         state.write(fence + (node.attrs.language || "") + "\n");
                     }
-                    state.text(node.textContent, false);
+                    // An empty body writes no line: `state.text('')` would
+                    // still put down the container's prefix (a quote's
+                    // `> `, an item's indent) as a line of its own, which
+                    // reads back as a body of one blank line.
+                    if (node.textContent) state.text(node.textContent, false);
                     state.ensureNewLine();
                     state.write(fence);
                     state.closeBlock(node);
@@ -602,6 +775,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const { view, schema } = editor;
             let updating = false;
             let cm: EditorView;
+            // A fence naming the note it is in (see "Self-fences" above):
+            // a read-only window on the note's Markdown, nothing read or
+            // written, nothing forwarded. Fixed for the view: a name given
+            // or taken away in its field builds the block again.
+            const notePath = () => persistenceOf(editor)?.options.filepath;
+            const self = namesNote(node.attrs.file, notePath());
 
             // A fence naming a file the open share does not cover (5b): the
             // block shows the file, read from the file, but none of its text
@@ -627,6 +806,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             let withheld = false
             const forwardUpdate = (cmView: EditorView, update: ViewUpdate) => {
                 if (updating) return
+                // A self-fence's text is the note's own, shown: none of it
+                // (nor its caret, in text the node does not hold) is the note's.
+                if (self) return
+                // A fence just pointed at the note in its field read the
+                // note's file: that read never goes into the note (the block
+                // is made again as a self-fence, `syncFileAttrs`).
+                if (update.docChanged && namesNote(update.state.field(currentFileField, false)?.path, notePath())) return
                 // A file outside the share shown from disk: nothing of it
                 // goes into the note (5b). A detached block (live, no such
                 // file here) is the note's text and goes on as any.
@@ -769,7 +955,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
 
             const maybeDelete = () => {
                 // if the codeblock is empty, delete it and move our cursor to the previous position
-                if (node.textContent.length == 0) {
+                // (a self-fence's node is empty but its window is not:
+                // Backspace in it is a key dropped, as any other)
+                if (node.textContent.length == 0 && !self) {
                     const pos = getPos();
 
                     if (pos !== undefined) {
@@ -793,17 +981,21 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     { key: "ArrowRight", run: () => maybeEscape("char", 1) },
                     { key: "Shift-Enter", run: maybeExit },
                     { key: "Ctrl-Enter", run: maybeExit },
+                    // A self-fence's window takes the undo keys and does
+                    // nothing: nothing typed there is kept, and the note's
+                    // history (an edit elsewhere) is not what a key pressed
+                    // in the window means.
                     {
                         key: "Ctrl-z", mac: "Cmd-z",
-                        run: () => undo(view.state, view.dispatch)
+                        run: () => self || undo(view.state, view.dispatch)
                     },
                     {
                         key: "Shift-Ctrl-z", mac: "Shift-Cmd-z",
-                        run: () => redo(view.state, view.dispatch)
+                        run: () => self || redo(view.state, view.dispatch)
                     },
                     {
                         key: "Ctrl-y", mac: "Cmd-y",
-                        run: () => redo(view.state, view.dispatch)
+                        run: () => self || redo(view.state, view.dispatch)
                     }
                 ] as KeyBinding[]
             }
@@ -860,6 +1052,19 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     language: newLang,
                     lines: newLines,
                 });
+                // Named for the note itself, or a self-fence named for another
+                // file: the block is made again as its kind. One becoming a
+                // self-fence is emptied (an edit, undoable): a self-fence
+                // holds nothing of its own. The caret goes after it, as the
+                // old view's field (which held the focus) goes with it.
+                if (namesNote(newFile, notePath()) !== self) {
+                    if (!self && current.content.size) tr.delete(pos + 1, pos + current.nodeSize - 1);
+                    const made = tr.doc.nodeAt(pos)!;
+                    tr.setSelection(Selection.findFrom(tr.doc.resolve(pos + made.nodeSize), 1, true) ?? Selection.near(tr.doc.resolve(pos + made.nodeSize), -1));
+                    view.dispatch(tr);
+                    view.focus();
+                    return;
+                }
                 // Named here, in this field (live: the writer's consent to
                 // make the file, fence-files.ts).
                 if (newFile && current.attrs.file !== newFile) tr.setMeta(NAMED_HERE, newFile);
@@ -974,6 +1179,8 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // code host are CodeMirror too and are not windows. CodeMirror
             // rewrites the element's class, never this attribute.
             dom.setAttribute('data-fence', '');
+            // A window on the note itself (tests, a host's styles).
+            if (self) dom.setAttribute('data-self-fence', '');
             // A terminal's code and a folded block's are laid out with no
             // height (styles.ts), so the gutter keeps its width. Laid out,
             // Firefox could put its caret in that zero-high text on
@@ -1136,7 +1343,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 // peer's view of the host's private file: empty, read-only,
                 // 5b). A fence being named here (the caret in it: a peer
                 // proposing a new file) stays detached, typed and sent.
-                if (live && outside) {
+                if (live && outside && !self) {
                     const onDisk = await fs.exists(node.attrs.file).catch(() => false);
                     const named = namedHere.has(node);
                     // Only a joiner (its files the share's store) is shown a
@@ -1156,9 +1363,15 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     withheld = arrived;
                 }
                 if (destroyed || editor.isDestroyed) return;
-                const shownHere = detachedHere && live ? (editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) : shown;
+                // A self-fence is read-only, but takes a caret and a selection
+                // (to copy from): keys typed in it change nothing.
+                const shownHere = self ? (editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [EditorState.readOnly.of(true)])
+                    : detachedHere && live ? (editor.options.editable === false ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) : shown;
                 const at = getPos();
-                shadow = !live && mayWrite && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
+                shadow = !self && !live && mayWrite && this.options.standIns && editorFs && at !== undefined ? shadowPath(view.state.doc, at, node, persistenceOf(editor)?.options.filepath) : null;
+                // The window's lines: the note's, never the node's body.
+                const selfRange = self ? lineRange(node.attrs.lines) ?? null : null;
+                const shownText = self ? selfText(editor, selfRange) : node.textContent || '';
                 const blockFs = shadow ? standInFs(fs, shadow, node.textContent) : fs;
                 // The code is set at 16px unless the host says otherwise
                 // (`settings.fontSize`): smaller than the prose, as code in
@@ -1169,7 +1382,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 const resolvedSettings = { fontSize: DEFAULT_CODE_FONT_PX, ...codeblockSettings };
                 // Reconfigure with codeblock extension once fs is ready
                 cm.setState(EditorState.create({
-                    doc: node.textContent || '',
+                    doc: shownText,
                     extensions: [
                         ...shownHere,
                         hiddenCode.of(codeHidden ? notEditable : []),
@@ -1183,7 +1396,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             if (update.transactions.some((t) => t.effects.some((e) => e.is(setThemeEffect)))) requestAnimationFrame(() => terminal?.retheme());
                         })] : []),
                         codeblock({
-                            content: node.textContent,
+                            content: shownText,
                             fs: blockFs,
                             language: node.attrs.language,
                             // A fence with neither (```` ``` ````) is plain
@@ -1194,13 +1407,16 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // text is the note's (the shared document's), the name
                             // only names it (codeblock's `detached`); a file outside
                             // the share this replica holds is shown from disk (5b).
-                            filepath: detachedHere ? node.attrs.file ?? undefined : shadow ?? node.attrs.file,
-                            detached: detachedHere,
+                            // A self-fence is detached too: its name (and its
+                            // lines, numbered as the note numbers them), the
+                            // note's text set here (`showSelf`), no file.
+                            filepath: self || detachedHere ? node.attrs.file ?? undefined : shadow ?? node.attrs.file,
+                            detached: self || detachedHere,
                             anonymous: shadow !== null,
-                            range: !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
+                            range: self ? selfRange ?? undefined : !live && node.attrs.file ? lineRange(node.attrs.lines) ?? undefined : undefined,
                             // A stand-in has no history worth keeping.
-                            versions: shadow ? undefined : versions,
-                            create: mayWrite && !outside,
+                            versions: shadow || self ? undefined : versions,
+                            create: mayWrite && !outside && !self,
                             // The field names files as the title bar may: not
                             // where the share's grant writes none (asked at
                             // each listing).
@@ -1272,6 +1488,8 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 ready = true;
                 // The state was replaced: what is drawn inside, again.
                 drawInner(true);
+                // The note may have changed while the block was being made.
+                if (self) showSelf();
                 if (terminalBlock && terminalBox) {
                     // The note's folder, as a path in the editor's filesystem.
                     const note = persistenceOf(editor)?.options.filepath;
@@ -1310,6 +1528,36 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             }).catch(error => {
                 console.error('Failed to initialize filesystem worker:', error);
             });
+
+            // A self-fence follows the note: after each change of the note
+            // (typed here, a peer's, a load), once per frame, the window is
+            // given the note's Markdown as it is now, the lines its region
+            // names. Not an edit of anyone's: `updating`, out of history.
+            let selfQueued = false;
+            const showSelf = () => {
+                if (!self || destroyed || !ready || editor.isDestroyed) return;
+                const text = selfText(editor, cm.state.field(regionField, false) ?? null);
+                const current = cm.state.doc.toString();
+                if (text === current) return;
+                let start = 0, curEnd = current.length, newEnd = text.length;
+                while (start < curEnd && current.charCodeAt(start) === text.charCodeAt(start)) ++start;
+                while (curEnd > start && newEnd > start && current.charCodeAt(curEnd - 1) === text.charCodeAt(newEnd - 1)) { curEnd--; newEnd--; }
+                updating = true;
+                try {
+                    cm.dispatch({ changes: { from: start, to: curEnd, insert: text.slice(start, newEnd) }, annotations: [Transaction.addToHistory.of(false), syncFromHost.of(true)] });
+                } finally {
+                    updating = false;
+                }
+            };
+            const onNoteChange = ({ transaction }: { transaction: PMTransaction }) => {
+                if (!transaction.docChanged || selfQueued) return;
+                selfQueued = true;
+                requestAnimationFrame(() => {
+                    selfQueued = false;
+                    showSelf();
+                });
+            };
+            if (self) editor.on('transaction', onNoteChange);
 
             // Register the codeblock instance
             codeblockRegistry.register(cm);
@@ -1354,6 +1602,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 },
                 destroy() {
                     destroyed = true;
+                    if (self) editor.off('transaction', onNoteChange);
                     terminal?.destroy();
                     // Unregister before destroying
                     codeblockRegistry.unregister(cm);
@@ -1401,8 +1650,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             updated.attrs.lines !== node.attrs.lines)) {
                         return false
                     }
+                    // The same fence in another note (a load that reused the
+                    // view): a self-fence there or no longer one, made again.
+                    if (namesNote(updated.attrs.file, notePath()) !== self) return false
                     node = updated
                     if (updating) return true
+                    // A self-fence shows the note, whatever its body says
+                    // (`showSelf`, on the note's change).
+                    if (self) return true
                     // A fence a joiner took for one withheld (empty, naming a
                     // file outside the share) that gets text after all: another
                     // peer's new file, typed into. Made again, detached.
@@ -1470,6 +1725,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
         }
     },
 
+    addProseMirrorPlugins() {
+        return [emptyPastedSelfFences(this.editor, this.type), noteDecorations(this.editor, this.type)];
+    },
+
     addCommands() {
         return {
             setCodeblockTheme: (options) => () => {
@@ -1488,9 +1747,14 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             settingDocument.set(editor, transaction.steps.some((step) => (step as unknown as { from?: number }).from === 0 && (step as unknown as { to?: number }).to === transaction.before.content.size));
         });
         editor.on('transaction', () => settingDocument.delete(editor));
-        if (!this.options.standIns) return;
         const type = this.type;
         const persistence = persistenceOf(editor);
+        // Self-fences follow the note when its own toolbar moves it.
+        const offMoves = persistence?.subscribe((event) => {
+            if (event.type === 'load') followMove(editor, type, event.path);
+        });
+        if (offMoves) moveCleanups.set(editor, offMoves);
+        if (!this.options.standIns) return;
         // Stand-ins a loaded note has no fence for any more go when it opens.
         const off = persistence?.subscribe((event) => {
             const fs = persistence.options.fs;
@@ -1503,10 +1767,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
     onDestroy() {
         standInCleanups.get(this.editor)?.();
         standInCleanups.delete(this.editor);
+        moveCleanups.get(this.editor)?.();
+        moveCleanups.delete(this.editor);
     },
 });
 
 const standInCleanups = new WeakMap<object, () => void>();
+const moveCleanups = new WeakMap<object, () => void>();
 /** Blocks whose view is being built again to take a stand-in file (see
  *  `syncFileAttrs`): the new view focuses the code, not the toolbar. */
 const adoptingStandIn = new WeakSet<PMNode>();

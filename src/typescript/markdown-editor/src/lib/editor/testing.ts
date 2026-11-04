@@ -115,8 +115,9 @@ export interface TestState {
         /** The version the file was loaded or last saved as. */
         version: string | null
     }
-    /** The note's code blocks, and those still reading their file. */
-    blocks: { total: number; loading: number }
+    /** The note's code blocks, those still reading their file, and those
+     *  naming the note itself (self-fences: windows on its Markdown). */
+    blocks: { total: number; loading: number; self: number }
     /** The save dot as drawn: its state (`saved`, `dirty`, `saving`) and
      *  title, or null when it is hidden. */
     save: { state: string | null; title: string | null } | null
@@ -725,7 +726,7 @@ function readState(editor: Editor): TestState {
             code: !!persistence?.codeView,
             version: persistence?.version ?? null,
         },
-        blocks: { total: fences.length, loading: blocksLoading },
+        blocks: { total: fences.length, loading: blocksLoading, self: fences.filter((el) => el.hasAttribute('data-self-fence')).length },
         save: dot && !dot.hidden ? { state: dot.dataset.state ?? null, title: dot.getAttribute('title') } : null,
         status: status && !status.hidden ? status.getAttribute('title') : null,
         live: liveState,

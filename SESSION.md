@@ -325,6 +325,34 @@ Incidental findings, deferred (see AGENTS.md).
   host's caret drawn at the end (`accept-fn-two-shares-asked`, Chromium;
   not reproduced in 4 runs by the pass). Suspect the caret read before
   End after the reload's live start (the toolbar and plugin views rebuilt).
+- (m4 self-reference) A fence pasted as plain text at the end of a
+  paragraph (```` ```a.md\nbody\n``` ```` with the caret after text) loses
+  its fence: the slice is opened into the paragraph, and the code's lines
+  join the paragraph's text. Pasted on an empty line it is a fence.
+- (m4 self-reference) `pasteIntoNote` (scenarios/lib.mjs) waits for the
+  doc's size to change: a paste that replaces an empty paragraph with an
+  empty block of the same size (a self-fence, emptied) never "arrives".
+  The self-reference matrix waits on the Markdown instead.
+- (m4 self-reference, not checked) A *suggested* self-fence (a
+  commenter's, live) is drawn by its widget (`live/suggested-code.ts`),
+  which knows nothing of self-fences: it would show the suggested body
+  (empty), not the note. Accepted, it is a self-fence like any.
+- (m4 self-reference fix round) A commenter's *empty* fence (pasted
+  ```` ```any.md\n``` ````) is suggested as an empty block: the host sees
+  a tinted empty row with ✓/×, no fence, and ✓ adds nothing. With a body
+  it is a proposed fence as it should be. Open scenario:
+  `sr-commenter-self-fence-is-no-proposed-file`.
+- (m4 self-reference) Self-fences follow the note only through the title
+  bar's Save as and Rename (`noteMoving`); the file tree's rename of the
+  open note does not mark a move.
+- (m4 self-reference acceptance) A fence started in a new empty list item
+  (``` typed there) gets an empty paragraph before it in the item.
+- (m4 self-reference acceptance) Ctrl+A in a code window, then the focus
+  moved out: the window's selection stays drawn at full strength, as if
+  focused.
+- (m4 self-reference, not checked) A note embedding itself as a note
+  (`![[sharing]]` in `sharing.md`, extensions/embed.ts) is the other
+  self-reference; the stream covered fences only.
 
 ## codeblock
 

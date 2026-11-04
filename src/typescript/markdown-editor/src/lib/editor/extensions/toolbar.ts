@@ -9,6 +9,7 @@
  * mirroring the codeblock's auto-hide toolbar. Where it mounts, how it looks,
  * and whether it auto-hides are all configurable.
  */
+import { namesNote, noteMoving } from './codeblock'
 import { Extension } from '@tiptap/core'
 import { isPageScroller, resolveMount, scrollContainerOf, type Mount } from '../ui/layout'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -515,9 +516,20 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             search: (query: string, options?: Parameters<FileSearch['search']>[1]) => (held()?.search ?? ownSearch)?.search(query, options) ?? Promise.resolve([]),
                         } : undefined,
                         files: ownFiles || shareOf(editor)?.options ? {
-                            create: (path: string, content?: string | Uint8Array, options?: { overwrite?: boolean }) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).create(path, content, options),
+                            // The note's own Markdown written to a new path (Save
+                            // as), or the note's file moved (Rename): the note
+                            // opens there next, and its self-fences follow it
+                            // (`noteMoving`, codeblock.ts).
+                            create: (path: string, content?: string | Uint8Array, options?: { overwrite?: boolean }) => {
+                                const note = persistenceOf(editor)?.options.filepath
+                                if (note && typeof content === 'string' && !persistenceOf(editor)?.codeView && content === (editor.storage as any).markdown?.getMarkdown?.()) noteMoving(editor, note, path)
+                                return (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).create(path, content, options)
+                            },
                             mkdir: (path: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).mkdir(path),
-                            rename: (from: string, to: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).rename(from, to),
+                            rename: (from: string, to: string) => {
+                                if (namesNote(from, persistenceOf(editor)?.options.filepath)) noteMoving(editor, from, to)
+                                return (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).rename(from, to)
+                            },
                             remove: (path: string) => (held()?.files ?? ownFiles ?? fileOperations(persistenceOf(editor)?.options.fs ?? fs)).remove(path),
                         } satisfies FileOperations : undefined,
                         // No name may be made, moved or deleted where the share's

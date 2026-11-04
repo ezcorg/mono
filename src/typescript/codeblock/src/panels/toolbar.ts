@@ -332,6 +332,10 @@ export const toolbarPanel = (view: EditorView): Panel => {
     // the field (Escape in it, a click away from its dropdown) wrote the
     // stand-in's path there (`.note.1.js`) for good.
     if (anonymous && filepath) core.setFilePath(filepath, shownAs(filepath, null, null));
+    // Likewise a region given with the block (the facet's `range`): a
+    // detached block keeps it through its open, so no change of region
+    // tells the core either, and the field said the path alone.
+    else if (filepath && view.state.field(regionField, false)) core.setFilePath(filepath, shownAs(filepath, null, view.state.field(regionField, false) ?? null));
 
     const dom = core.dom;
     if (view.state.facet(CodeblockFacet).toolbarLayout === 'compact') dom.classList.add('cm-toolbar-compact');   // icon column hugs the text (see CodeblockConfig.toolbarLayout)
