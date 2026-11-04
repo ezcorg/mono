@@ -76,6 +76,9 @@ async function backendRow(page) {
 
 async function download(page, t, file) {
     const wait = page.waitForEvent('download', { timeout: 120_000 })
+    // Handled now, awaited below: if the title bar throws first, the wait
+    // would reject later, unheard, when the context closes.
+    wait.catch(() => {})
     await titleBar(page, '>Export vault', 'Export vault')
     const d = await wait
     await d.saveAs(file)

@@ -13,6 +13,7 @@ Start the dev server (it carries the `?ws` relay), then:
     pnpm scenarios [--browser chromium|firefox|both] [--grep <name|tag|file>]
                    [--workers N] [--slow] [--acceptance] [--url http://127.0.0.1:5173/]
                    [--out <dir>] [--keep] [--headed] [--dark] [--ff-disk]
+                   [--rerun <dir of an earlier run>]
 
 On this machine the browsers are the wrappers:
 
@@ -62,6 +63,32 @@ On this machine the browsers are the wrappers:
   moment end `stopped`, the rest `not run`, the report is written, exit
   143. A browser that goes away mid-run costs its worker only the scenario
   it went away in: the worker relaunches it.
+- `--rerun <dir>` runs only what failed in `<dir>/report.json` (not the
+  `open` ones), each in the engine it failed in and only in this run's
+  `--browser`; "nothing to rerun" and exit 0 when nothing did. A report
+  with a stray rejection outside any scenario exits 1: no rerun clears
+  it.
+- Stray rejections: a promise a scenario left pending (a `waitForEvent`
+  before an action that threw) rejects when its context closes, with no
+  one listening. The runner takes it rather than letting Node exit, and
+  it counts: it is charged to every scenario running at that moment (a
+  worker keeps its scenario one event-loop turn past closing its
+  contexts, when such a rejection arrives), each of which fails with it
+  among its failures, even if it had passed; with several workers a
+  neighbour may be charged too (Node does not say whose it was), which
+  a rerun alone settles. One with no scenario running fails the run.
+  All are in `report.json` (`strays`: time, message, scenarios charged)
+  and counted in the summary line. Handle a wait you may not reach
+  (`wait.catch(() => {})`, then `await wait`).
+- CI: `src/scripts/check-editor-scenarios.sh` (the workflow
+  `.github/workflows/editor-scenarios.yml`) starts the dev server, runs
+  the suite, then its failures again one engine at a time with one
+  worker, then what failed there once more: a failure counts only if it
+  fails both reruns. It stops the server; runnable at home in the
+  dev shell (`PORT=5187 dev src/scripts/check-editor-scenarios.sh
+  --grep <x>` for a part). The browsers there are
+  `src/scripts/pw-chromium.sh` and `pw-firefox.sh`: Playwright's
+  downloads through nix-ld with the dev shell's libraries.
 - `<out>/events.log`: every page, context and browser `crash`, `close`
   and `disconnected`, a signal, a relaunch, each scenario's start and end,
   with the worker, scenario and step; every ten seconds the free memory,

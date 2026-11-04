@@ -1,0 +1,6 @@
+# actionlint (`nix run nixpkgs#actionlint`): the self-hosted pools' labels.
+self-hosted-runner:
+  labels:
+    - nix        # the isolated Linux pool (pengutron): a fresh NixOS VM per job
+    - linux-vm
+    - linux-vm-trusted   # the trusted pool: jobs that publish from main

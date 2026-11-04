@@ -6,6 +6,7 @@
 //   pnpm scenarios [--browser chromium|firefox|both] [--grep <name|tag>]
 //                  [--workers N] [--slow] [--acceptance] [--url http://127.0.0.1:5173/]
 //                  [--out <dir>] [--keep] [--headed] [--dark] [--ff-disk]
+//                  [--rerun <dir of an earlier run>]
 //
 // Each `scenarios/*.scenario.mjs` exports `scenarios = [{ name, tags?,
 // browsers?, timeout?, slow?, solo?, timing?, run: async (t) => {} }]`. A
@@ -49,6 +50,12 @@
 // wall and CPU time; `<out>/report.json`, and screenshots under
 // `<out>/<browser>[-dark]/<scenario>/`. The exit code is 1 on any failure.
 // `--out` defaults to `tmp/scenarios`.
+//
+// `--rerun <dir>`: only the scenarios that failed (not the `open` ones) in
+// `<dir>/report.json`, each in the engine it failed in. The suite's load
+// intermittents (SESSION.md) pass alone, so a failure counts once it fails
+// again on its own: CI runs the suite, then `--rerun` its out dir with
+// `--workers 1` (src/scripts/check-editor-scenarios.sh).
 
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
@@ -74,7 +81,7 @@ const pw = require('playwright')
 const DEFAULT_WORKERS = Math.max(1, Math.floor((os.availableParallelism?.() ?? os.cpus().length) / 6))
 
 function parseArgs(argv) {
-    const args = { browser: 'both', grep: null, url: 'http://127.0.0.1:5173/', keep: false, headed: false, dark: false, ffDisk: false, workers: DEFAULT_WORKERS, slow: false, acceptance: false, out: null }
+    const args = { browser: 'both', grep: null, url: 'http://127.0.0.1:5173/', keep: false, headed: false, dark: false, ffDisk: false, workers: DEFAULT_WORKERS, slow: false, acceptance: false, out: null, rerun: null }
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i]
         const value = () => {
@@ -93,12 +100,13 @@ function parseArgs(argv) {
         else if (a === '--headed') args.headed = true
         else if (a === '--dark') args.dark = true
         else if (a === '--ff-disk') args.ffDisk = true
+        else if (a === '--rerun') args.rerun = value()
         else if (a === '--help' || a === '-h') {
             // The usage block in the header above: the four lines from "pnpm scenarios"
             // (found by content, so a line added above it, such as the SPDX one, does not shift it).
             const lines = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n')
             const from = lines.findIndex((l) => l.startsWith('//   pnpm scenarios'))
-            console.log(lines.slice(from, from + 4).join('\n').replace(/^\/\/ ?/gm, ''))
+            console.log(lines.slice(from, from + 5).join('\n').replace(/^\/\/ ?/gm, ''))
             process.exit(0)
         } else throw new Error(`Unknown argument ${a}`)
     }
@@ -240,6 +248,33 @@ for (const signal of Object.keys(SIGNALS)) {
 }
 const noSignalHandlers = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }
 
+// A scenario's stray promise must not end the suite, nor pass unseen. A
+// `waitForEvent` set up before an action that then throws is left pending;
+// when the runner closes that scenario's context it rejects with no one
+// listening, and Node's default for an unhandled rejection is to exit: the
+// whole run died so, with no report, on accept-idb's export under load
+// (m4-ci.md). So the runner takes the rejection itself, and it counts:
+//
+// - It is charged to every scenario running at that moment (a worker keeps
+//   its scenario until a turn of the event loop after its contexts closed,
+//   which is when such a rejection arrives), and each of them fails, with
+//   the rejection among its failures, even one that had passed. Node does
+//   not say which promise chain a rejection came from, so with several
+//   workers an innocent neighbour may be charged too; the rerun (one
+//   engine, one worker: one scenario running) settles which.
+// - One with no scenario running (between scenarios) fails the run.
+// - Every one is in `report.json` (`strays`) and the summary line.
+const strays = []
+const running = new Set()
+process.on('unhandledRejection', (error) => {
+    const what = String(error?.message ?? error).split('\n')[0]
+    const during = [...running]
+    for (const current of during) current.strays.push(what)
+    strays.push({ at: new Date().toISOString(), message: what, scenarios: during.map((c) => `${c.engine} ${c.name}`) })
+    event(null, `UNHANDLED REJECTION during ${during.map((c) => `${c.engine} ${c.name}`).join(', ') || 'no scenario'}: ${what}`)
+    console.log(`\n    !! a stray promise rejected (${during.length ? `charged to ${during.map((c) => `${c.engine} ${c.name}`).join(', ')}` : 'no scenario running: the run fails'}): ${what}`)
+})
+
 // ------------------------------------------------------------------------------
 // The scenarios, from every `*.scenario.mjs` here
 // ------------------------------------------------------------------------------
@@ -255,9 +290,33 @@ for (const s of all) {
     if (names.has(s.name)) throw new Error(`Two scenarios are named ${s.name}`)
     names.add(s.name)
 }
-const matches = (s) => !args.grep || s.name.includes(args.grep) || (s.tags ?? []).includes(args.grep) || s.file.includes(args.grep)
-// A slow scenario runs with `--slow`, or when the grep names it exactly.
-const wanted = all.filter((s) => matches(s) && (!s.slow || args.slow || s.name === args.grep))
+// `--rerun`: the `<engine> <name>` pairs that failed in the earlier run.
+let rerun = null
+if (args.rerun) {
+    const report = JSON.parse(fs.readFileSync(path.resolve(pkg, args.rerun, 'report.json'), 'utf8'))
+    const earlier = report.results ?? []
+    // A stray rejection outside any scenario cannot be rerun: it stands.
+    const outside = (report.strays ?? []).filter((s) => !s.scenarios.length)
+    if (outside.length) {
+        console.log(`${args.rerun} had ${outside.length} stray rejection${outside.length === 1 ? '' : 's'} outside any scenario, which no rerun clears: ${outside.map((s) => s.message).join('; ')}`)
+        process.exit(1)
+    }
+    // Only the engines of this run (`--browser`), so that one engine's
+    // rerun of a two-engine report finds nothing to do when only the other
+    // failed.
+    const inRun = (browser) => args.browser === 'both' || args.browser === browser
+    rerun = new Set(earlier.filter((r) => !r.ok && !r.open && inRun(r.browser)).map((r) => `${r.browser} ${r.name}`))
+    if (!rerun.size) {
+        console.log(`nothing failed in ${args.rerun}: nothing to rerun`)
+        process.exit(0)
+    }
+    console.log(`rerunning ${rerun.size} failed in ${args.rerun}: ${[...rerun].join(', ')}`)
+}
+const rerunNames = rerun && new Set([...rerun].map((key) => key.slice(key.indexOf(' ') + 1)))
+const matches = (s) => (!args.grep || s.name.includes(args.grep) || (s.tags ?? []).includes(args.grep) || s.file.includes(args.grep)) && (!rerunNames || rerunNames.has(s.name))
+// A slow scenario runs with `--slow`, or when the grep names it exactly
+// (or, with `--rerun`, when it failed: it ran then).
+const wanted = all.filter((s) => matches(s) && (!s.slow || args.slow || s.name === args.grep || rerunNames))
 const skippedSlow = all.filter((s) => matches(s) && s.slow && !wanted.includes(s))
 if (!wanted.length) {
     console.error(`No scenario matches ${args.grep}${skippedSlow.length ? ` (${skippedSlow.length} slow: --slow)` : ''}`)
@@ -368,6 +427,8 @@ async function runOne(worker, scenario) {
     if (!args.keep) fs.rmSync(dir, { recursive: true, force: true })
     const t = makeT({ browserName: worker.engine, url: args.url, dir, browser: worker.browser, dark: args.dark, acceptance: args.acceptance, timing: scenario.timing ?? 'fast' })
     Object.assign(worker, { scenario: scenario.name, t })
+    const current = { engine: worker.engine, name: scenario.name, strays: [] }
+    running.add(current)
     event(worker, 'start')
     const t0 = Date.now()
     let error = null
@@ -391,6 +452,11 @@ async function runOne(worker, scenario) {
     // A failure leaves a last picture of each side.
     if (error || t.failures.length) await t.lastShots().catch(() => {})
     await t.close().catch(() => {})
+    // A rejection its closed contexts caused arrives after this turn: the
+    // scenario stays the current one until the next.
+    await new Promise((resolve) => setImmediate(resolve))
+    running.delete(current)
+    for (const message of current.strays) t.failures.push({ step: 'a stray promise', message: `rejected with no one listening: ${message}` })
     const ms = Date.now() - t0
     event(worker, `end ${error ? `error ${String(error.message ?? error).split('\n')[0]}` : `${t.failures.length} failures`}`)
     const ok = !error && !t.failures.length
@@ -430,7 +496,7 @@ async function pool(engine, queue, count) {
     )
 }
 
-const byEngine = new Map(engines.map((engine) => [engine, wanted.filter((s) => !s.browsers || s.browsers.includes(engine))]))
+const byEngine = new Map(engines.map((engine) => [engine, wanted.filter((s) => (!s.browsers || s.browsers.includes(engine)) && (!rerun || rerun.has(`${engine} ${s.name}`)))]))
 const longestFirst = (engine) => (a, b) => (lastTimes.get(`${engine} ${b.name}`) ?? 30_000) - (lastTimes.get(`${engine} ${a.name}`) ?? 30_000)
 await Promise.all(engines.map((engine) => pool(engine, byEngine.get(engine).filter((s) => !s.solo).sort(longestFirst(engine)), args.workers)))
 // The scenarios that need the machine to themselves, one at a time.
@@ -442,7 +508,7 @@ for (const engine of engines) for (const s of byEngine.get(engine).filter((s) =>
 
 const wall = Date.now() - started
 const cpu = cpuSeconds()
-fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ url: args.url, at: new Date().toISOString(), workers: args.workers, wallMs: wall, cpuS: cpu, results }, null, 2))
+fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ url: args.url, at: new Date().toISOString(), workers: args.workers, wallMs: wall, cpuS: cpu, results, strays }, null, 2))
 const verdict = (r) => (r.ok ? 'ok' : r.open && !/^not run|^Error: interrupted/.test(r.error ?? '') ? 'open' : /^not run/.test(r.error ?? '') ? 'not run' : /^Error: interrupted by/.test(r.error ?? '') ? 'stopped' : 'FAILED')
 const sorted = [...results].sort((a, b) => a.browser.localeCompare(b.browser) || a.file.localeCompare(b.file) || a.name.localeCompare(b.name))
 const rows = sorted.map((r) => [r.browser, r.name, verdict(r), `${(r.ms / 1000).toFixed(1)} s`, r.ok ? '' : `${r.failures.length} assertion${r.failures.length === 1 ? '' : 's'}${r.error ? ', error' : ''}`])
@@ -462,7 +528,9 @@ const over = results.filter((r) => !r.slow && r.ms > 20_000)
 if (over.length) console.log(`over 20 s and not marked slow: ${over.map((r) => `${r.browser} ${r.name}`).join(', ')}`)
 const minutes = (ms) => `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
 const gate = results.filter((r) => !r.open)
-console.log(`\n${gate.filter((r) => r.ok).length}/${gate.length} passed (and ${opens.filter((r) => r.ok).length}/${opens.length} open ones) in ${minutes(wall)} wall, ${cpu === null ? '?' : minutes(cpu * 1000)} CPU (runner and browsers), scenarios summed ${minutes(results.reduce((s, r) => s + r.ms, 0))} · ${path.relative(process.cwd(), path.join(OUT, 'report.json'))}`)
+const outside = strays.filter((s) => !s.scenarios.length)
+const strayNote = strays.length ? `, ${strays.length} stray rejection${strays.length === 1 ? '' : 's'} (${outside.length} outside any scenario)` : ''
+console.log(`\n${gate.filter((r) => r.ok).length}/${gate.length} passed (and ${opens.filter((r) => r.ok).length}/${opens.length} open ones)${strayNote} in ${minutes(wall)} wall, ${cpu === null ? '?' : minutes(cpu * 1000)} CPU (runner and browsers), scenarios summed ${minutes(results.reduce((s, r) => s + r.ms, 0))} · ${path.relative(process.cwd(), path.join(OUT, 'report.json'))}`)
 if (skippedSlow.length) console.log(`${skippedSlow.length} slow scenario${skippedSlow.length === 1 ? '' : 's'} not run (--slow): ${skippedSlow.map((s) => s.name).join(', ')}`)
 if (interrupted) console.log(`stopped by ${interrupted}: ${results.filter((r) => /^not run/.test(r.error ?? '')).length} scenarios not run`)
-process.exit(interrupted ? 128 + SIGNALS[interrupted] : gate.every((r) => r.ok) ? 0 : 1)
+process.exit(interrupted ? 128 + SIGNALS[interrupted] : gate.every((r) => r.ok) && !outside.length ? 0 : 1)

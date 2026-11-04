@@ -380,6 +380,23 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 self-reference, not checked) A note embedding itself as a note
   (`![[sharing]]` in `sharing.md`, extensions/embed.ts) is the other
   self-reference; the stream covered fences only.
+- (m4 ci) `accept-idb.scenario.mjs` sets up `waitForEvent('filechooser')`
+  before an action at two more places (lines ~191, ~346) without handling
+  it, as its `download` helper did; the runner now survives the stray
+  rejection, but those scenarios could handle their waits as `download`
+  does.
+- (m4 ci) This VM's `/etc/set-environment` exports `CHROMIUM_BIN` (nixpkgs'
+  Chromium 151, which the dev shell's alsa breaks: GLIBC_2.43) to every
+  login shell: a command run without its own `CHROMIUM_BIN` gets it, not
+  Playwright's Chromium. And `dev` enters /work/mono's flake whatever the
+  directory (`PROJECT_DIR=<worktree> dev ...` for a worktree's flake).
+- (m4 ci) Chromium vitest from a clean checkout at `--maxWorkers 2` beside
+  the scenario suite: `own-line-keys.test.ts` "The caret across a card
+  under a URL on its own line" (2 cases) failed, passed alone.
+- (m4 ci) `final2-join-and-rejoin-real-timing` (Firefox) failed in the
+  whole suite and again in the rerun alone ("joined: one host caret on
+  the peer (not within 8000 ms)", real timing), then passed alone: an
+  intermittent that a single rerun does not absorb.
 
 - (m4 peer-and-loading) A host's own page made with `t.newContext()` +
   `context.newPage()` is not watched by the runner: its page errors are
@@ -422,6 +439,12 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 tabs-splits) `pnpm test` runs the e2e files, which fail to launch
   (`/usr/bin/google-chrome` not found) on this machine: 4 files fail, the
   88 tests that run pass.
+- (m4 ci) With `CHROME_PATH` set to `src/scripts/pw-chromium.sh`
+  (Playwright's Chrome 153) the e2e files launch: three pass,
+  `src/e2e/editor.spec.ts` fails 7 (alone too; "type content into a file
+  and verify persistence": `expected '' to contain 'const x = 42;'`, the
+  TypeScript and JavaScript highlighting/diagnostics cases). Untriaged:
+  the test or the Chrome version. CI keeps the image's google-chrome.
 
 ## terminal (stream C)
 

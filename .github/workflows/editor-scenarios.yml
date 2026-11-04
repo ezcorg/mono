@@ -1,0 +1,68 @@
+# The markdown editor's scenario suite (src/typescript/markdown-editor/scenarios):
+# the demo driven in Chromium and Firefox as a person drives it, two browsers
+# joined over the dev server's relay where a note is shared.
+#
+# UNTESTED IN GITHUB ACTIONS: every command was proved on a NixOS VM through
+# the dev shell, from a clean checkout, in this order
+# (docs/agent-2026-10-26/m4-ci.md has each step's time and exit code).
+#
+# A workflow of its own rather than a job in pr-tests.yml: the suite takes
+# about 15 minutes at two workers per engine on an idle 12-core VM (40-50
+# under load), so it runs only when something the demo is built from
+# changed, and a newer push cancels the run before it. Failures are run again
+# alone, one engine at a time, and what fails there once more; a failure
+# counts only if it fails both (src/scripts/check-editor-scenarios.sh): the
+# suite's load intermittents pass on their own.
+name: editor scenarios
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - src/typescript/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - package.json
+      - flake.nix
+      - flake.lock
+      - src/scripts/pw-*.sh
+      - src/scripts/check-editor-scenarios.sh
+      - .github/workflows/editor-scenarios.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editor-scenarios-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scenarios:
+    runs-on: [nix, linux-vm]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive   # lsp-client and tiptap-markdown are submodules
+      - run: nix develop -c pnpm install --frozen-lockfile
+      - run: nix develop -c pnpm --filter "@joinezco/markdown-editor^..." run build   # its workspace dependencies
+      - run: nix develop -c pnpm --dir src/typescript/markdown-editor exec playwright install chromium firefox
+      # The dev server, the suite, the failures again alone; Playwright's
+      # browsers through nix-ld with the dev shell's libraries (pw-browser.sh).
+      - run: nix develop -c src/scripts/check-editor-scenarios.sh
+        env:
+          CHROMIUM_BIN: ${{ github.workspace }}/src/scripts/pw-chromium.sh
+          FIREFOX_BIN: ${{ github.workspace }}/src/scripts/pw-firefox.sh
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: editor-scenarios
+          path: |
+            src/typescript/markdown-editor/tmp/ci-scenarios*
+            src/typescript/markdown-editor/tmp/ci-dev-server.log
+          if-no-files-found: warn
+          retention-days: 14

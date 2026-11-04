@@ -28,6 +28,16 @@ changing the editor's UI.
   `../codemirror-json-schema`, behind the settings file's completion and
   checking) are consumed from their `dist`: after editing any of them,
   `pnpm build` there.
+- CI (`.github/workflows/pr-tests.yml`, `editor-scenarios.yml`): the
+  Chromium suites gate; the Firefox suite (`vitest.firefox.config.ts`,
+  one file at a time) runs `continue-on-error` while its known failures
+  stand (SESSION.md); the scenarios run through
+  `src/scripts/check-editor-scenarios.sh`, which reruns failures alone,
+  one engine at a time, twice: a failure counts only if it fails both.
+  A stray rejection (a wait left pending) fails the scenario running. A scenario that only passes on this VM's wrappers
+  (`/work/bin/pw-*`) fails there: CI's browsers are
+  `src/scripts/pw-chromium.sh`/`pw-firefox.sh` (Playwright's downloads,
+  libraries from the dev shell's `playwrightLibs`).
 
 ## Verify UI work in a browser, before and after
 

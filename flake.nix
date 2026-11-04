@@ -32,6 +32,27 @@
             targets = toolchainFile.toolchain.targets
               ++ lib.optionals stdenv.isDarwin [ "x86_64-apple-darwin" "aarch64-apple-darwin" ];
           });
+          # The libraries Playwright's own Chromium and Firefox downloads load
+          # (`playwright install chromium firefox`). Those binaries expect a
+          # conventional Linux, so on NixOS they run through nix-ld, whose
+          # default library set (the host's `programs.nix-ld.libraries`) lacks
+          # most of these. They are not put on LD_LIBRARY_PATH for the whole
+          # shell: only src/scripts/pw-browser.sh hands them to nix-ld, for the
+          # browser it starts. Resolved here, from the locked nixpkgs, so no
+          # script names a store path. nixpkgs' own `playwright-driver.browsers`
+          # would need no nix-ld, but it is pinned to nixpkgs' Playwright (1.59
+          # in nixos-26.05), and the packages' Playwright (1.63) refuses another
+          # build of its browsers.
+          playwrightLibs = with pkgs; [
+            glib nss nspr dbus cups at-spi2-core alsa-lib expat libdrm libgbm
+            libxkbcommon libglvnd libepoxy wayland
+            gtk3 pango cairo harfbuzz freetype fontconfig gdk-pixbuf graphite2
+            fribidi libthai libdatrie pixman libpng zlib bzip2 brotli libxml2
+            libffi pcre2 libselinux util-linux stdenv.cc.cc
+            libx11 libxcb libxcb-util libxau libxdmcp libxext libxfixes libxi
+            libxrandr libxrender libxcomposite libxdamage libxcursor libxinerama
+            libxtst libxt libxshmfence
+          ];
         in {
           default = pkgs.mkShell {
             name = "mono";
@@ -67,6 +88,9 @@
               # target is pointed at it: host builds keep `cc`, and nothing joins PATH.
               export CC_wasm32_unknown_unknown=${pkgs.llvmPackages.clang-unwrapped}/bin/clang
               export AR_wasm32_unknown_unknown=${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar
+            '' + lib.optionalString stdenv.isLinux ''
+              # Read by src/scripts/pw-browser.sh (see playwrightLibs above).
+              export PLAYWRIGHT_NIX_LD_LIBRARY_PATH=${lib.makeLibraryPath playwrightLibs}
             '';
           };
         });

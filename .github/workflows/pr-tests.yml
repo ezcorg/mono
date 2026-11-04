@@ -51,9 +51,42 @@ jobs:
           submodules: recursive   # lsp-client and tiptap-markdown are submodules
       - run: nix develop -c pnpm install --frozen-lockfile
       - run: nix develop -c pnpm --filter "@joinezco/markdown-editor^..." run build   # its workspace dependencies
-      - run: nix develop -c pnpm --dir src/typescript/markdown-editor exec playwright install chromium   # runs under nix-ld in the CI image
+      - run: nix develop -c pnpm --dir src/typescript/markdown-editor exec playwright install chromium
+      # Playwright's Chromium runs under nix-ld; pw-chromium.sh hands it the
+      # dev shell's libraries (flake.nix, playwrightLibs), so the job does not
+      # depend on the image's nix-ld library set. UNTESTED IN GITHUB ACTIONS
+      # on the wrapper: proved on a NixOS VM at --maxWorkers 2, not at CI's
+      # settings (docs/agent-2026-10-26/m4-ci.md).
       - run: nix develop -c pnpm --dir src/typescript/markdown-editor run test:run
+        env:
+          CHROMIUM_BIN: ${{ github.workspace }}/src/scripts/pw-chromium.sh
 
+  # The editor's browser suites again in Firefox (vitest.firefox.config.ts),
+  # for what differs between engines. UNTESTED IN GITHUB ACTIONS: its
+  # commands were proved on a NixOS VM through the dev shell
+  # (docs/agent-2026-10-26/m4-ci.md). continue-on-error: the suite has known
+  # Firefox-only failures (SESSION.md, the markdown-editor section: synthetic
+  # clipboard events, rich embeds' frames, focus after the selection menu...),
+  # so it reports without gating until they are fixed or marked. One file at
+  # a time: files that move the focus fail together when run in parallel.
+  # No path filter, as for every job of this workflow.
+  markdown-editor-firefox:
+    runs-on: [nix, linux-vm]
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive   # lsp-client and tiptap-markdown are submodules
+      - run: nix develop -c pnpm install --frozen-lockfile
+      - run: nix develop -c pnpm --filter "@joinezco/markdown-editor^..." run build   # its workspace dependencies
+      - run: nix develop -c pnpm --dir src/typescript/markdown-editor exec playwright install firefox
+      # Playwright's Firefox through nix-ld with the dev shell's libraries (src/scripts/pw-browser.sh).
+      - run: nix develop -c pnpm --dir src/typescript/markdown-editor exec vitest run --config vitest.firefox.config.ts --no-file-parallelism
+        env:
+          FIREFOX_BIN: ${{ github.workspace }}/src/scripts/pw-firefox.sh
+
+  # codeblock has no Firefox suite (its vitest config runs Chromium alone).
   codeblock:
     runs-on: [nix, linux-vm]
     steps:
@@ -62,5 +95,11 @@ jobs:
           submodules: recursive   # lsp-client and tiptap-markdown are submodules
       - run: nix develop -c pnpm install --frozen-lockfile
       - run: nix develop -c pnpm --filter "@joinezco/codeblock^..." run build   # its workspace dependencies
-      - run: nix develop -c pnpm --dir src/typescript/codeblock exec playwright install chromium   # runs under nix-ld in the CI image
+      - run: nix develop -c pnpm --dir src/typescript/codeblock exec playwright install chromium
       - run: nix develop -c pnpm --dir src/typescript/codeblock run test
+        env:
+          # As in markdown-editor (UNTESTED IN GITHUB ACTIONS on the wrapper;
+          # m4-ci.md). The puppeteer e2e (src/e2e) keeps the image's
+          # /usr/bin/google-chrome: on Playwright's Chrome (CHROME_PATH) its
+          # editor.spec.ts fails 7 tests here (m4-ci.md), untriaged.
+          CHROMIUM_BIN: ${{ github.workspace }}/src/scripts/pw-chromium.sh
