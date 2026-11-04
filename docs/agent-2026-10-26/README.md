@@ -1260,6 +1260,7 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 4bcc313c | CI parity: the editor's Firefox vitest job (`continue-on-error`), a scenario workflow gating on failures that fail twice alone, Playwright's browsers under nix-ld from the flake, the runner's `--rerun` and stray-rejection accounting; untested in GitHub Actions | A7 | `src/scripts/check-editor-scenarios.sh`; m4-ci.md lists each command with its time | landed; gates: shellcheck, `nix flake check`, the dev shell's tools unchanged, `accept-idb` through the changed runner (10/10) |
 | c7b165ac | `/doodle`: one SVG per drawing, a path per stroke, merged through the live note, two peers at once, a commenter refused; every `.svg` preview now an image (a peer's SVG markup ran on the host's page before) | B8 | `/doodle` in a note; two browsers on a share | landed; gates: typecheck, the builds, codeblock (99), vault (128), doodle/self-fence/codeblock/visible/slash (54) green on the branch |
 | 431af0dd | `?peer=N` (several peers in one window, flex-wrapped), Automerge's wasm loaded once for every live editor (it was loaded twice and killed sessions), the snapshot restore's progress shown in the title bar and codeblock's toolbar, keys typed during the first load kept | B7 | `?peer=3`; a fresh browser's first open | landed; gates: typecheck, the builds, codeblock (98), storage (242), `visible` and `demo/` (13) green on the branch |
 | edb4e010 | eznote: the 1 GB traced to the TypeScript language server per fence (codeblock's `languageServer: 'focus'`, 990 to 543 MiB), a signed-release workflow (Linux proved; macOS and Windows untested here; the secrets listed), a real CSP, the `eznote [PATH]` command line with its cases and tests, and the CLI proposal (m4-eznote-cli.md) | D | `src/apps/eznote/scripts/test-cli.sh` on the Linux build; the note's Mac plan | landed; gates: fmt, clippy -D warnings, `cargo test -p eznote` (25), the eznote build and tsc, codeblock's suites, shellcheck green on the branch; actionlint by the stream |
@@ -1293,7 +1294,7 @@ and screenshots are under `shots/m4-*`.
 | doodle | B8 | 5 h | Opus | landed (c7b165ac) after one critique (a security hole across a share, pre-existing: SVG previews ran a peer's markup; closed for every .svg), the single acceptance pass and two bounded fix rounds; 1.8 h wall |
 | deps | C2 | 3 h | Opus | landed (b2397380..b76e6351, 11 commits) after one critique (code accepted; note and plan corrected, ring installed once in eznote) and a 20-minute fix round; 1.1 h + 0.3 h |
 | load | A5 (the editor under load) | 3 h | | queued (needs a quiet machine or its own throttling) |
-| ci | A7 (CI parity) | 2 h | | queued |
+| ci | A7 (CI parity) | 2 h | Opus | landed (4bcc313c) after one critique (the rerun policy, stray rejections, two jobs unmarked) and one fix round; the proof runs from a clean checkout stand in for an acceptance pass (no demo behaviour to try); untested in GitHub Actions; 1.5 h |
 | lead | A6 (the rebase, at the wrap-up), A8 (cleanup) | | Fable | |
 
 ## Gates on the branch
