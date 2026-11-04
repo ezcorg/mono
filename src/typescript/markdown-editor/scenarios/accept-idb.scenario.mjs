@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { typeKeys, fileOpen, frames, idle, joinByToolbar, pasteText, ready, shareNote, stateOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
+import { clickOn, typeKeys, fileOpen, frames, idle, joinByToolbar, pasteText, ready, shareNote, stateOf, titleBarOf, typeAt, waitFor } from './lib.mjs'
 
 const field = (page) => page.locator('.mac-titlebar .cm-toolbar-input').first()
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].filter((r) => r.getBoundingClientRect().height > 0).map((r) => r.textContent ?? ''))
@@ -202,10 +202,27 @@ export const scenarios = [
                 await t.within(page, async () => (await textOf(page)) === before[name], 15_000, `${name} as it was`)
             }
             await openNote(page, mine)
-            // Waited for, not slept on: over Firefox's OPFS on a disk the
-            // comment's document is read in seconds, not two.
-            const shows = await waitFor(page, () => bodyHas(page, comment), 60_000, 'my comment').catch(() => false)
-            t.expect(shows, 'my comment shows after the recipe')
+            // The comment read back: its note's reading holds it (waited
+            // for, not slept on: over Firefox's OPFS on a disk the
+            // comment's document is read in seconds, not two), and its tag
+            // is in the line. Since study 01 "In the line" (m4 comments,
+            // item 2) a thread's words show only once it is open: the one
+            // just posted is opened once, as it is posted, and never again
+            // on a later reading, so the text is not on the page by itself
+            // after the reload. A press on its tag opens it, as a person
+            // would.
+            const found = await waitFor(page, () => page.evaluate((words) => {
+                const id = window.editor.storage.comments.comments().find((x) => x.body.includes(words))?.id
+                if (!id) return null
+                const i = [...document.querySelectorAll('.ezco-mde-body .ezco-mde-comment-tag')].findIndex((tag) => JSON.parse(tag.dataset.comments ?? '[]').includes(id))
+                return i < 0 ? null : String(i)
+            }, comment), 60_000, 'my comment read back, its tag drawn').catch(() => null)
+            t.expect(found !== null, 'my comment is read back after the recipe, its tag in the line')
+            if (found !== null) {
+                await clickOn(page, page.locator('.ezco-mde-body .ezco-mde-comment-tag').nth(Number(found)))
+                const shows = await waitFor(page, () => bodyHas(page, comment), 10_000, 'my comment').catch(() => false)
+                t.expect(shows, 'my comment shows after the recipe, its tag pressed')
+            }
             await t.shot(page, 'my-note-after')
             const second = path.join(dir, `${t.browser}-second.zip`)
             await download(page, t, second)

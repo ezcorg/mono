@@ -108,6 +108,28 @@ describe('Writing comments', () => {
         expect(textAt(editor, mine.target.range)).toBe('jumps')
     })
 
+    it('opens a comment just posted once, and not when its note is read again (a reload, an import)', async () => {
+        // What the storage switch recipe meets (idb-switch-recipe): the
+        // comment posted before the export is read back after the import
+        // as one of the note's comments, at rest (its tag drawn, its
+        // thread closed), not looked at again as if just posted.
+        const { editor, comments } = await open()
+        const from = editor.getText().indexOf('jumps') + 1
+        editor.commands.setTextSelection({ from, to: from + 'jumps'.length })
+        editor.commands.addComment({ body: 'A leap, really.' })
+        await waitFor(() => comments.comments().length === 3, 4000)
+        const mine = byAuthor(comments, 'theo').id
+        await waitFor(() => comments.active() === mine && comments.revealing() === null, 4000)
+        expect(comments.open()).toEqual([mine])
+        const persistence = (editor.storage as any).persistence
+        await persistence.loadFile('Zoology.md')
+        await waitFor(() => comments.readFor() === 'Zoology.md', 4000)
+        await persistence.loadFile('Animals.md')
+        await waitFor(() => comments.readFor() === 'Animals.md' && comments.comments().some((c) => c.id === mine), 4000)
+        expect(comments.active()).toBeNull()
+        expect(comments.open()).toEqual([])
+    })
+
     it('pins the text when no quote could tell it apart', async () => {
         // Twenty of the same word: no context makes the tenth unique.
         const words = Array.from({ length: 20 }, () => 'ha').join(' ')
