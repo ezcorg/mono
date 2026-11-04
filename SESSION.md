@@ -1002,3 +1002,19 @@ Incidental findings, deferred (see AGENTS.md).
   `iroh-web` needs `wasm-bindgen` 0.2.114 (not in the dev shell).
 - `ezfilter/public/fonts/Amanojaku.otf` (tkzgraphic, 2025) carries no
   licence anywhere; see m4-licensing.md.
+## Rust dependencies (m4 deps, found on the way)
+
+- `cel-cxx-ffi`'s build script skips its Bazel build when
+  `CEL_CXX_FFI_SKIP_BUILD` is set (and by itself under clippy), so
+  `CEL_CXX_FFI_SKIP_BUILD=1 cargo check --workspace --all-targets` and
+  `cargo clippy --workspace` do work here; only linking (tests,
+  binaries) of what reaches `cel-cxx` cannot. The notes above that say
+  the workspace cannot be checked predate this.
+- The repository root's `tmp/` is not gitignored (only the packages'
+  are), though AGENTS.md says to use `tmp/` for intermediate files.
+- The lockfile carries `wasip3` -> `wit-bindgen` 0.51 -> `wit-parser`
+  0.244 for `getrandom` 0.4 on `wasm32-wasip3`, a target nothing here
+  builds: it inflates lockfile counts, not builds.
+- witmproxy's `Cargo.toml` comment "# HTTP client for plugins" sits above
+  `reqwest`, which serves the CLI, the updater and tenant resolution,
+  not plugins.
