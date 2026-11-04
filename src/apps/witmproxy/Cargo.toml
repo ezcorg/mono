@@ -29,8 +29,11 @@ hyper-util = { version = "0.1.16", features = ["server", "client", "http1", "htt
 http-body-util = "0.1"
 
 # TLS
-rustls = { version = "0.23.36", features = ["ring"] }
-tokio-rustls = "0.26"
+# `ring` only. rustls's and tokio-rustls's default features also compile
+# AWS-LC (`aws_lc_rs`), a second crypto library witmproxy never selects: it
+# installs `ring` as the process default before it builds a TLS config.
+rustls = { version = "0.23.36", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 
 # Certificate generation
 rcgen = { version = "0.14.7", features = ["x509-parser"] }
@@ -50,7 +53,13 @@ wit-bindgen = { version = "0.61.1", features = ["default"] }
 wasmsign2 = "0.2.6"
 
 # HTTP client for plugins
-reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls", "stream", "http2", "multipart"] }
+# `rustls-no-provider`, not `rustls`: reqwest's `rustls` feature compiles
+# AWS-LC as its fallback provider, while witmproxy installs `ring` as the
+# process default (src/main.rs, `Witmproxy::start`), which reqwest uses when
+# one is installed. Without a provider reqwest panics building a client, so
+# the dev-dependency below keeps the fallback for tests that build one
+# before anything installs `ring`.
+reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls-no-provider", "stream", "http2", "multipart"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -142,6 +151,7 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.8"
+reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] }
 
 [features]
 default = ["otel"]
