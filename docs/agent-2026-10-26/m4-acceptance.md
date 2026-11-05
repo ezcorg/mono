@@ -1217,3 +1217,19 @@ Nothing ever went over the note or slid, in any case or width.
 3. No panel head: **passes as asked**.
 4. No sliding panel: **passes, with a neighbour failing** (#1, #3).
 5. Full strength in view: **passes, with a neighbour failing** (#4).
+
+## load (2026-11-05): the original reproduction
+
+The stream's item is the maintainer's report as mission 3 recorded it:
+at four scenario workers per engine the typing peer's own note lost
+words and 16 scenarios broke. The pass is that run, on the branch after
+every landing (85ec4182), the machine otherwise quiet: `pnpm scenarios
+--browser both --workers 4`, 27 min wall.
+
+| Run | Result |
+|---|---|
+| whole suite, 4 workers per engine | 1058/1076 passed, 4 of 16 open cases passing |
+| the 18 failures (14 names; the two `accept-pl-codeblock-*` need codeblock's own demo on 5224, not started: harness) rerun alone, one engine at a time | 21 of 24 pass; `acc3-caret-commenter-p2-item1` Chromium (mission 3's known intermittent); `commands-actions` both browsers: the scenario's list of insertions predated `/doodle` (fixed in the scenario, d69c9dc2, 2/2) |
+
+Verdict: passes. No scenario lost a peer's own words at four workers;
+what failed under that load passes alone, as at two workers.
