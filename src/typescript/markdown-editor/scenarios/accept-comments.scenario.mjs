@@ -610,7 +610,9 @@ item1.push({
         const { id, tag } = await tagOf(host, words)
         await clickOn(host, tag)
         await t.within(host, async () => (await cardsOf(host)).length === 1, 3000, 'the host’s card')
-        await clickOn(host, host.locator('.ezco-mde-comment-quick .ezco-mde-comment-action', { hasText: 'Resolve' }).first())
+        // (From the card's menu: the Resolve button is gone, m4 comments-2.)
+        await clickOn(host, host.locator('.ezco-mde-comment-card .ezco-mde-comment-bubble.is-anchor .ezco-mde-comment-menu-button').first())
+        await clickOn(host, host.locator('.ezco-mde-comment-menu [role^="menuitem"]', { hasText: 'Resolve' }).first())
         await t.within(host, () => host.evaluate((cid) => window.editor.storage.comments.comments().find((c) => c.id === cid)?.resolved === true, id), 5000, 'resolved on the host')
         await t.within(peer, async () => (await tagsOf(peer)).some((x) => x.ids.length && /is-resolved/.test(x.cls)), 10_000, 'resolved on the peer too')
     },
@@ -965,3 +967,6 @@ accept.push({
 })
 
 export const scenarios = [...item1, ...item2, ...accept]
+
+// Shared with `accept-comments-2.scenario.mjs` (the follow-up stream).
+export { selectWord, commentWithKey, tagOf, tagsOf, cardsOf, demoComment, layoutOf, stillLayout, trimmedWord, hasComment }

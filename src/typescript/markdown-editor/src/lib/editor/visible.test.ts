@@ -149,6 +149,60 @@ describe('What the editor draws can be seen', () => {
         expect(problems).toEqual([])
     })
 
+    it('a comment’s thread: its tag, the byline, the text, the tools pointed at, a reaction, a reply’s composer and whom it answers, the reply field, a panel card', async () => {
+        const files = {
+            'Seen.md': '# Seen\n\nA paragraph worth a comment.\n',
+            'comments/Seen/alice 2026-09-13 12.01.md': '![[Seen#:~:text=worth%20a%20comment]]\n\nA first word.\n',
+            'comments/Seen/bob 2026-09-13 12.02.md': '![[comments/Seen/alice 2026-09-13 12.01#:~:text=A%20first%20word.]]\n\nA reply.\n',
+        }
+        const { editor, container } = await openVault(files, {
+            path: 'Seen.md',
+            identity: 'theo',
+            autoSave: true,
+            size: { width: 1100, height: 700, scroll: true },
+            services: ['resolver', 'index', 'search', 'files', 'comments'],
+            comments: { author: 'theo' },
+        })
+        const comments = (editor.storage as any).comments
+        await waitFor(() => comments.comments().length === 1 && !!container.querySelector('.ezco-mde-body .ezco-mde-comment-tag'), 5000)
+        const id = comments.comments()[0].id
+        const bob = comments.comments()[0].replies[0].id
+        await editor.commands.reactToComment(id, '👍')
+        await waitFor(() => comments.comments()[0].reactions.length === 1, 3000)
+        const problems: string[] = []
+        const note = (why: string | null) => why && problems.push(why)
+        note(blank(container.querySelector('.ezco-mde-body .ezco-mde-comment-tag'), 'the comment’s tag'))
+        editor.commands.focusComment(id)
+        await waitFor(() => !!container.querySelector('.ezco-mde-comment-card:not([hidden]) .ezco-mde-comment-reaction'), 3000)
+        await frames(3)
+        const card = container.querySelector<HTMLElement>('.ezco-mde-comment-card:not([hidden])')!
+        const message = (cid: string) => card.querySelector<HTMLElement>(`.ezco-mde-comment-message[data-comment="${cid}"]`)!
+        note(blank(card.querySelector('.ezco-mde-comment-avatar'), 'the byline’s avatar'))
+        note(blank(card.querySelector('.ezco-mde-comment-author'), 'the byline’s author'))
+        note(blank(card.querySelector('.ezco-mde-comment-time'), 'the byline’s time'))
+        note(blank(card.querySelector('.ezco-mde-comment-body'), 'the comment’s text'))
+        note(blank(card.querySelector('.ezco-mde-comment-reaction'), 'a reaction'))
+        note(blank(card.querySelector('.ezco-mde-comment-reply-field'), 'the thread’s Reply… field'))
+        // The tools by a byline, shown once its message is pointed at.
+        await userEvent.hover(message(bob).querySelector('.ezco-mde-comment-author') as HTMLElement)
+        await waitFor(() => getComputedStyle(message(bob).querySelector('.ezco-mde-comment-tools')!).opacity === '1', 2000)
+        note(blank(message(bob).querySelector('.ezco-mde-comment-tool-button.is-react'), 'a reply’s React'))
+        note(blank(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply'), 'a reply’s Reply'))
+        note(blank(message(bob).querySelector('.ezco-mde-comment-menu-button'), 'a reply’s menu'))
+        ;(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply') as HTMLButtonElement).click()
+        await waitFor(() => !!card.querySelector('.ezco-mde-comment-reply-to'), 2000)
+        note(blank(card.querySelector('.ezco-mde-comment-reply-to'), 'whom a reply answers'))
+        note(unseen(card.querySelector('.is-reply-composer .ezco-mde-comment-text'), 'the reply’s field'))
+        // The panel's card, beside the note.
+        await userEvent.keyboard('{Escape}')
+        editor.commands.toggleCommentsPanel()
+        await waitFor(() => !container.querySelector('.ezco-mde-comment-margin')!.classList.contains('is-floating'), 3000)
+        await frames(3)
+        note(blank(container.querySelector('.ezco-mde-comments .ezco-mde-comment-card'), 'a panel card'))
+        editor.commands.toggleCommentsPanel()
+        expect(problems).toEqual([])
+    })
+
     it('a terminal block: its tab, its icon, and the terminal, or the message saying how to get one', async () => {
         const TERMINAL = 'A shell:\n\n```terminal\n```\n\nAfter.'
         const problems: string[] = []

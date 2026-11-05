@@ -81,11 +81,20 @@ demo. So, for any change that shows:
   for anything that shows a document, the composer's buttons inside the
   bubble, a floating card stays under its text (the note scrolls for it),
   the composer for a new comment floats over the note by its text in every
-  layout (`.ezco-mde-comment-over`), the panel's settings live in its
-  head's chevron as switches (`checked` menu items; the head has no ×),
-  anchored cards are still (no scroll translation) under a sticky head,
-  a panel's cards step out by the note's scroll alone (never because one
-  was clicked), and (mission 4, after study 01 "In the line") a comment's
+  layout (`.ezco-mde-comment-over`), the panel has no head (its switches
+  are the settings `comments.anchored` and `comments.showResolved`;
+  ⌘⇧M, the palette or a card's menu shows or hides it), it opens on
+  request only and never goes over the note's edge or slides (with
+  little room the note narrows; with none, no panel), a panel card whose
+  words are in the frame is at full strength and the others quiet
+  (`is-in-view`, turned by `spy` only when it changes), anchored cards are
+  still (no scroll translation), a list's cards step out by the note's
+  scroll alone (never because one was clicked), a thread has one
+  affordance per act (React, Reply for a reply and the menu at the
+  byline's end, shown on the message pointed at; the comment's reply is
+  the field at the thread's foot; no Resolve button: the menu or a ✅;
+  the menu holds neither Reply nor reactions), and (mission 4, after
+  study 01 "In the line") a comment's
   way in is its tag, in the line at the end of its range
   (`comment-gutter.ts`, a widget): a press opens its thread in a card
   under the range's last line, from the tag or flush with the text's

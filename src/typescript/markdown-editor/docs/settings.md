@@ -90,9 +90,13 @@ Every setting is reachable three ways, all of them the same files:
    What is lost: personal settings have no versions and no conflict
    copies. They are never replicated anyway, and `@joinezco/config`'s own
    `watch` carries a change from another editor.
-3. **The chrome itself**: the panel's switches ("Anchor comments to
-   text", "Show resolved", "Hide comments panel"), the front matter's
-   "Collapse when not editing". These write the device scope.
+3. **The chrome itself**: ⌘⇧M and a card's "Show/Hide comments panel"
+   (`comments.panel`), the front matter's "Collapse when not editing".
+   These write the device scope. (The comments panel's head, with its
+   switches "Anchor comments to text" and "Show resolved", is gone, m4
+   comments-2: those are `comments.anchored` and `comments.showResolved`,
+   set in the toolbar's settings mode or the file, which the panel
+   follows as they change.)
 
 The comments' settings after the redesign in the line (mission 4,
 `docs/agent-2026-10-26/m4-comments.md`) keep their meaning, with new

@@ -45,6 +45,7 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-comment-unread': '#86adff',
     '--ezco-mde-comment-action': '#f2c56a',
     '--ezco-mde-comment-quiet': 'color-mix(in srgb, var(--ezco-mde-fg) 60%, var(--ezco-mde-bg))',
+    '--ezco-mde-comment-quiet-opacity': '0.5',
 }
 /** A code window in the note (`data-fence` on its `.cm-editor`). */
 const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
@@ -564,6 +565,8 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-comment-action': '#8a5a05',
         // A panel card at rest: the note's ink, receded.
         '--ezco-mde-comment-quiet': 'color-mix(in srgb, var(--ezco-mde-fg) 60%, var(--ezco-mde-bg))',
+        // How faint a panel card whose words are out of the frame is.
+        '--ezco-mde-comment-quiet-opacity': '0.55',
         // Writers in a live note (live/live.ts): a tint each, from the
         // theme's own colours, so they follow it.
         // Not the comments' colour nor the danger colour: a suggestion's
@@ -3668,45 +3671,10 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-comment-margin[hidden]': {
         display: 'none !important',
     },
-    // The column's head, as a panel's title.
-    '.ezco-mde-comment-margin-head': {
-        display: 'flex',
-        'justify-content': 'space-between',
-        'align-items': 'baseline',
-        gap: '8px',
-        padding: '4px 2px 8px',
-    },
-    '.ezco-mde-comment-margin-title': {
-        'font-size': '11px',
-        'font-weight': 600,
-        'text-transform': 'uppercase',
-        'letter-spacing': '0.06em',
-        opacity: 0.5,
-    },
-    // The head's tools at its end: the menu's chevron, then ×.
-    '.ezco-mde-comment-margin-head > .ezco-mde-comment-tool': {
-        width: '22px',
-        height: '22px',
-        'align-self': 'center',
-    },
-    '.ezco-mde-comment-margin-head > .ezco-mde-comment-tool.is-menu': {
-        'margin-left': 'auto',
-    },
-    '.ezco-mde-comment-margin-head > .ezco-mde-comment-tool.is-menu[aria-expanded="true"]': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        color: 'var(--ezco-mde-fg)',
-    },
-    // Anchored beside the note (a column, as tall as the note), the head
-    // stays at the top of the frame as the note scrolls, the cards passing
-    // under it.
+    // Anchored beside the note: a column as tall as the note, the cards
+    // level with their text. (No head over it: m4 comments-2.)
     '.ezco-mde-comments > .ezco-mde-comment-margin:not(.is-panel):not(.is-floating)': {
         'min-height': '100%',
-    },
-    '.ezco-mde-comment-margin:not(.is-panel):not(.is-floating) > .ezco-mde-comment-margin-head': {
-        position: 'sticky',
-        top: 0,
-        'z-index': 3,
-        background: 'var(--ezco-mde-bg)',
     },
     '.ezco-mde-comment-list': {
         position: 'relative',
@@ -3987,9 +3955,21 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-link-color)',
         cursor: 'pointer',
     },
-    // A composer's buttons stand in its bubble's foot, at the row's end,
-    // as pills like the row's other chips; so does a deletion asked about.
-    '.ezco-mde-comment-foot-row > .ezco-mde-comment-composer-actions': {
+    // A composer's buttons stand in its bubble's foot, at the row's end, as
+    // pills; so does a deletion asked about.
+    '.ezco-mde-comment-foot': {
+        'box-sizing': 'border-box',
+        margin: '4px 0 0',
+        'font-size': '12.5px',
+    },
+    '.ezco-mde-comment-foot-actions': {
+        display: 'flex',
+        'align-items': 'center',
+        'flex-wrap': 'wrap',
+        gap: '4px',
+        'min-height': '24px',
+    },
+    '.ezco-mde-comment-foot-actions > .ezco-mde-comment-composer-actions': {
         'margin-left': 'auto',
     },
     '.ezco-mde-comment-foot .ezco-mde-comment-button': {
@@ -4007,63 +3987,47 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         color: 'var(--ezco-mde-fg)',
     },
-    // In the bubble, under the text: the reactions, React at their right,
-    // and at the row's end the reply count, the handle of the thread. The
-    // foot reaches into the bubble's padding, so that the frame around an
-    // open thread (below) has room, while the chips keep to the text's edge.
-    '.ezco-mde-comment-foot': {
-        position: 'relative',
-        'box-sizing': 'border-box',
-        margin: '3px -6px -4px',
-        padding: '4px 6px',
-        'font-size': '12.5px',
-    },
-    '.ezco-mde-comment-foot-row': {
-        position: 'relative',
-        'z-index': 1,
-        display: 'flex',
-        'align-items': 'center',
-        'flex-wrap': 'wrap',
-        gap: '4px',
-        'min-height': '24px',
-    },
-    '.ezco-mde-comment-foot-row > .ezco-mde-comment-action.is-replies': {
-        'margin-left': 'auto',
-    },
-    // The frame of an open thread: it grows out of the count's pill
-    // (comment-margin.ts moves it) to stand around the row and the replies
-    // under it, and back into the pill when the thread is closed.
-    '.ezco-mde-comment-thread-frame': {
-        position: 'absolute',
-        inset: 0,
-        'box-sizing': 'border-box',
-        // Neutral: blue is unread's (comment-gutter.ts), not a thread's.
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        'border-radius': '10px',
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3%, transparent)',
-        'pointer-events': 'none',
-        'z-index': 0,
-    },
-    '.ezco-mde-comment-foot:not(.is-open) > .ezco-mde-comment-thread-frame': {
-        display: 'none',
-    },
-    // Clipped while it moves: what the frame has not yet reached is not shown.
-    '.ezco-mde-comment-foot.is-moving': {
-        overflow: 'hidden',
-    },
-    // The thread: the replies, each a bubble of its own, the reply being
-    // written last of them.
+    // The thread (m4 comments-2, after study 01): the comment's replies
+    // flat under it, a conversation; a reply's own replies indented on a
+    // neutral rule (blue is unread's), the reply being written to it last
+    // among them.
     '.ezco-mde-comment-thread': {
-        position: 'relative',
-        'z-index': 1,
         display: 'flex',
         'flex-direction': 'column',
-        gap: '8px',
-        margin: 0,
-        padding: '8px 0 2px',
+        gap: '10px',
+        margin: '10px 0 0',
+    },
+    '.ezco-mde-comment-thread.is-nested': {
+        margin: '8px 0 0 9px',
+        padding: '0 0 0 14px',
+        'border-left': '1.5px solid var(--ezco-mde-context-menu-border)',
     },
     '.ezco-mde-comment-thread > .ezco-mde-comment-message + .ezco-mde-comment-message, .ezco-mde-comment-thread > .ezco-mde-comment-message.is-composer': {
         'margin-top': 0,
+    },
+    // A reply's replies behind their count, a quiet word under it.
+    '.ezco-mde-comment-replies-toggle': {
+        'align-self': 'flex-start',
+        margin: '2px 0 0',
+        padding: 0,
+        border: 0,
+        background: 'none',
+        font: 'inherit',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-comment-replies-toggle:hover, .ezco-mde-comment-replies-toggle:focus-visible': {
+        color: 'var(--ezco-mde-fg)',
+        'text-decoration': 'underline',
+        outline: 'none',
+    },
+    // The reactions given, under the text (React is in the byline).
+    '.ezco-mde-comment-reactions': {
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        gap: '4px',
+        margin: '4px 0 0',
     },
     '.ezco-mde-comment-action': {
         display: 'inline-flex',
@@ -4090,38 +4054,6 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'default',
         background: 'var(--ezco-mde-context-menu-bg)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-    },
-    '.ezco-mde-comment-action.is-icon': {
-        width: '24px',
-        height: '24px',
-        padding: 0,
-    },
-    '.ezco-mde-comment-action.is-icon > svg, .ezco-mde-comment-action.is-replies > svg': {
-        display: 'block',
-    },
-    // The reply count: the handle of the thread. Open, it takes the accent
-    // and its caret turns; the thread's frame grows out of it.
-    '.ezco-mde-comment-action.is-replies': {
-        gap: '4px',
-        padding: '0 6px 0 7px',
-        transition: 'background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out',
-    },
-    '.ezco-mde-comment-replies-caret': {
-        display: 'inline-flex',
-        transition: 'transform 200ms ease-out',
-    },
-    '.ezco-mde-comment-replies-caret > svg': {
-        display: 'block',
-        width: '12px',
-        height: '12px',
-    },
-    '.ezco-mde-comment-action.is-replies[aria-expanded="true"]': {
-        color: 'var(--ezco-mde-fg)',
-        'border-color': 'var(--ezco-mde-context-menu-border)',
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 8%, transparent)',
-    },
-    '.ezco-mde-comment-action.is-replies[aria-expanded="true"] > .ezco-mde-comment-replies-caret': {
-        transform: 'rotate(180deg)',
     },
     '.ezco-mde-comment-action.is-danger': {
         color: 'var(--ezco-mde-danger)',
@@ -4177,9 +4109,6 @@ export const styleModule: StyleModule = new StyleModule({
         outline: 'none',
     },
     '@media (prefers-reduced-motion: reduce)': {
-        '.ezco-mde-comment-replies-caret': {
-            transition: 'none',
-        },
         '.ezco-mde-comment-margin.is-panel .ezco-mde-comment-card': {
             transform: 'none',
         },
@@ -4289,9 +4218,6 @@ export const styleModule: StyleModule = new StyleModule({
         'z-index': 500,
         'pointer-events': 'none',
     },
-    '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-margin-head': {
-        display: 'none',
-    },
     // The card under its range (the study's): one surface for the whole
     // thread, the menus' own, its messages flat on it.
     '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-card': {
@@ -4317,16 +4243,20 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'transparent',
         'box-shadow': 'none',
     },
-    // Beside the note (the panel), the cards rest in grey and come up to
-    // full ink when pointed at or looked at; each on the page's own
-    // surface, no border.
+    // Beside the note (the panel), a card whose words are in the frame is
+    // at full strength, ink and opaque, as one pointed at or looked at
+    // (`is-in-view`, comment-margin.ts's `spy`, turned as the note
+    // scrolls); the others rest quiet, grey and faded. Each on the page's
+    // own surface, no border.
     '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card': {
         color: 'var(--ezco-mde-comment-quiet)',
+        opacity: 'var(--ezco-mde-comment-quiet-opacity)',
         'border-radius': '8px',
         transition: 'color 180ms ease-out, opacity 180ms ease-out',
     },
-    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:hover, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card.is-active, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:focus-within': {
+    '.ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card.is-in-view, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:hover, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card.is-active, .ezco-mde-comment-margin:not(.is-floating) .ezco-mde-comment-card:focus-within': {
         color: 'var(--ezco-mde-fg)',
+        opacity: 1,
     },
     // The message's text is a read-only editor's body, which sets the
     // note's ink: in a panel card it takes the card's.
@@ -4351,20 +4281,27 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-bg)',
         background: 'color-mix(in srgb, var(--ezco-mde-fg) 45%, var(--ezco-mde-bg))',
     },
-    // Under an open thread: Reply… (a field in look, the composer when
-    // pressed) and Resolve, in the amber's ink.
-    '.ezco-mde-comment-quick': {
+    // Under an open thread: Reply… (a field in look, the composer for a
+    // reply to the comment when pressed, in its place). Nothing else: the
+    // comment is resolved from its menu (or a ✅), m4 comments-2.
+    '.ezco-mde-comment-reply': {
         display: 'flex',
         'align-items': 'center',
         gap: '8px',
-        'margin-top': '8px',
+        'margin-top': '10px',
     },
-    '.ezco-mde-comment-quick > .ezco-mde-comment-reply-field': {
+    '.ezco-mde-comment-reply > .ezco-mde-comment-message.is-composer': {
+        flex: '1 1 auto',
+        'min-width': 0,
+        'margin-top': 0,
+    },
+    '.ezco-mde-comment-reply > .ezco-mde-comment-reply-field': {
         flex: '1 1 auto',
         'min-width': 0,
         height: '28px',
         padding: '0 9px',
         'text-align': 'left',
+        font: 'inherit',
         'font-size': '12.5px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         background: 'var(--ezco-mde-context-menu-bg)',
@@ -4372,22 +4309,70 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '6px',
         cursor: 'text',
     },
-    '.ezco-mde-comment-quick > .ezco-mde-comment-reply-field:hover, .ezco-mde-comment-quick > .ezco-mde-comment-reply-field:focus-visible': {
-        'border-color': 'var(--ezco-mde-comment-action)',
+    '.ezco-mde-comment-reply > .ezco-mde-comment-reply-field:hover, .ezco-mde-comment-reply > .ezco-mde-comment-reply-field:focus-visible': {
+        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
         outline: 'none',
     },
-    '.ezco-mde-comment-quick > .ezco-mde-comment-action.is-text': {
-        flex: 'none',
+    // A reply being written: its own frame in the accent, and over its
+    // field whom it answers. It stands where the reply will be: at the
+    // thread's foot for the comment, in a reply's own thread for a reply.
+    '.ezco-mde-comment-margin .ezco-mde-comment-message.is-reply-composer > .ezco-mde-comment-bubble': {
+        padding: '5px 9px 7px',
+        border: '1px solid color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
+        'border-radius': '8px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+    },
+    '.ezco-mde-comment-reply-to': {
+        'font-size': '11.5px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-comment-reply-to > b': {
+        'font-weight': 600,
+        color: 'var(--ezco-mde-fg)',
+    },
+    // A message's tools at its byline's end (React, Reply for a reply, the
+    // menu): quiet until the message is pointed at or holds the focus, or
+    // one of them has its menu open; always there without a pointer.
+    '.ezco-mde-comment-tools': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '1px',
+        'margin-left': 'auto',
+        opacity: 0,
+        transition: 'opacity 120ms ease-out',
+    },
+    '.ezco-mde-comment-tools > .ezco-mde-comment-menu-button': {
+        'margin-left': 0,
+    },
+    '.ezco-mde-comment-bubble:hover > .ezco-mde-comment-head > .ezco-mde-comment-tools, .ezco-mde-comment-bubble:focus-within > .ezco-mde-comment-head > .ezco-mde-comment-tools, .ezco-mde-comment-tools:has([aria-expanded="true"]), .ezco-mde-comment-message.is-composer .ezco-mde-comment-tools': {
+        opacity: 1,
+    },
+    '@media (hover: none)': {
+        '.ezco-mde-comment-tools': {
+            opacity: 1,
+        },
+    },
+    '.ezco-mde-comment-tool-button': {
+        width: '22px',
+        height: '22px',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
         padding: 0,
         border: 0,
-        background: 'none',
-        'font-size': '12px',
-        'font-weight': 500,
-        color: 'var(--ezco-mde-comment-action)',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
         cursor: 'pointer',
+        transition: 'background-color 120ms ease-out, color 120ms ease-out',
     },
-    '.ezco-mde-comment-quick > .ezco-mde-comment-action.is-text:hover': {
-        'text-decoration': 'underline',
+    '.ezco-mde-comment-tool-button:hover, .ezco-mde-comment-tool-button:focus-visible': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-fg)',
+        outline: 'none',
+    },
+    '.ezco-mde-comment-tool-button > svg': {
+        display: 'block',
     },
     // The unread dot on a card's first avatar (comment-gutter.ts's unread).
     '.ezco-mde-comment-card.is-unread .ezco-mde-comment-bubble.is-anchor .ezco-mde-comment-avatar': {
@@ -4424,9 +4409,6 @@ export const styleModule: StyleModule = new StyleModule({
         'max-height': 'var(--ezco-mde-comment-frame, 100vh)',
         'padding-bottom': 0,
     },
-    '.ezco-mde-comment-margin.is-panel > .ezco-mde-comment-margin-head': {
-        flex: 'none',
-    },
     '.ezco-mde-comment-margin.is-panel > .ezco-mde-comment-list': {
         flex: '1 1 auto',
         'min-height': 0,
@@ -4442,73 +4424,6 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-comment-margin.is-panel .ezco-mde-comment-inside': {
         overflow: 'visible',
         'max-height': 'none',
-    },
-    // The panel with no room beside the note: over the note's right edge
-    // instead, in a frame the size of the note's own that clips it as it
-    // slides in; away to the edge, faded, with a handle, when the pointer
-    // leaves it (comment-margin.ts).
-    '.ezco-mde-comment-overlay-frame': {
-        position: 'fixed',
-        'z-index': 600,
-        overflow: 'hidden',
-        'pointer-events': 'none',
-    },
-    '.ezco-mde-comment-margin.is-overlay': {
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        height: '100%',
-        'max-height': 'none',
-        'pointer-events': 'auto',
-        padding: '0 8px 0 30px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        'border-right': 0,
-        'border-radius': '10px 0 0 10px',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
-        transition: 'transform 220ms ease, opacity 220ms ease',
-    },
-    '.ezco-mde-comment-margin.is-overlay.is-entering': {
-        transform: 'translateX(100%)',
-    },
-    '.ezco-mde-comment-margin.is-overlay.is-away': {
-        opacity: 0.55,
-        transform: 'translateX(calc(100% - 30px))',
-    },
-    '.ezco-mde-comment-margin.is-overlay.is-away > .ezco-mde-comment-overlay-handle': {
-        opacity: 1,
-        'pointer-events': 'auto',
-    },
-    '.ezco-mde-comment-margin.is-overlay > .ezco-mde-comment-margin-head': {
-        'padding-top': '10px',
-    },
-    // The overlaid panel's handle (comment-margin.ts): at its edge, shown
-    // when the panel has gone away to it.
-    '.ezco-mde-comment-overlay-handle': {
-        position: 'absolute',
-        left: 0,
-        top: 0,
-        bottom: 0,
-        width: '30px',
-        display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        padding: 0,
-        border: 0,
-        background: 'transparent',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        cursor: 'pointer',
-        opacity: 0,
-        'pointer-events': 'none',
-        transition: 'opacity 160ms ease',
-    },
-    '.ezco-mde-comment-overlay-handle-label': {
-        'writing-mode': 'vertical-rl',
-        transform: 'rotate(180deg)',
-        'font-size': '11px',
-        'font-weight': 600,
-        'letter-spacing': '0.06em',
-        'text-transform': 'uppercase',
     },
     // ─────────────────────────────────────────────────────────────
     // File tree (extensions/file-tree.ts): the vault's folders and files,

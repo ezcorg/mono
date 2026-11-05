@@ -128,41 +128,41 @@ in turn where comments overlap). A message in a card shows who (a disc
 of their initials in their writer's tint, and the handle) and when, and
 its text shown exactly as the note shows text (a read-only editor of the
 note's make, so a fence named by a file holds the file's lines, fences
-inside it included). Under the text, in the bubble, are its reactions,
-React (the common and recent reactions by the control, the whole grid
-behind them) and, at the row's end, the reply count. The chevron in the
-bubble's corner opens on the reactions to give too, and then the actions
-in groups: Edit and Reply, Resolve, Open as file, Delete, Show in comments
-panel and Close. Long
-text folds after a few lines, with "Show more" under it. The reply count is
-the handle of the comment's thread: pressed, its pill grows into a frame
-around the row and the replies under it, each a bubble of its own, and
-shrinks back into the pill when they are folded away; a reply being
-written goes last in the frame. A reply's own answers stay behind its own
-count. [−] after any byline collapses that message and everything under it
-to the byline; [+] brings it back. A card never runs past the note's frame: what is more scrolls inside it.
-Under the open thread, "Reply…" opens the reply's composer (the editor's
-own syntax) and Resolve (or Reopen) is a press away. The panel beside the
-note shows every comment, on request (⌘⇧M, the palette, "Show in comments
-panel"; the choice is kept, `comments.panel`): with room past the note's
-text column, each card level with its text (`comments.anchored`, on),
-resting in grey and in full ink when pointed at or looked at; there the
-tag looks at its comment (at each in turn on a stack). A bubble in the panel is the way to its
-text: a click on it (its text included) takes the note to it, the text's
-first line level with the top of the bubble (the list meeting it where the
-note cannot). As the note scrolls, each bubble steps out towards the text
-(32px at most) by how near the reading line is to its lines, and by that
-alone, so one steps out at a time; the one nearest is the current one, with
-the accent's hairline (with "Anchor comments to text" off, the panel a list
-of its own). The chevron in the panel's head holds its settings, as switches:
-"Anchor comments to text" (on) keeps every card level with its lines,
-still, scrolling with the note under a head that stays at the top of the
-frame (the choice is kept), "Show resolved" brings the resolved ones back,
-and "Hide comments panel" puts the panel away, as ⌘⇧M does; it
-stays away, across notes and sessions, until "Show in comments panel" (or
-⌘⇧M) brings it back; asked for where there is no room beside the note, it
-slides over the note's right edge instead, as a list, and
-rests at the edge, with a handle, when the pointer leaves it. Over the
+inside it included), and under the text the reactions given. One
+affordance per act (m4 comments-2): at the byline's end, shown on the
+message pointed at (or holding the focus), are React (the common and recent
+reactions by the control, the whole grid behind them), Reply for a reply,
+and the chevron with the rest, in groups: Edit, Resolve (or Reopen), Open
+as file, Delete, Show (or Hide) comments panel and Close. Resolving is
+there, or a ✅ reaction (the same mark). Long text folds after a few lines,
+with "Show more" under it. The comment's replies stand flat under it, as a
+conversation; a reply's own replies are indented on a rule, behind "N
+replies" until opened. [−] after any byline collapses that message and
+everything under it to the byline; [+] brings it back. A card never runs
+past the note's frame: what is more scrolls inside it. Under the thread,
+"Reply…" opens the composer of a reply to the comment there (the editor's
+own syntax); Reply by a reply's byline opens one in that reply's thread;
+either says whom it answers ("Reply to @bob") and is framed in the
+accent. The panel beside the note shows every comment, on request only
+(⌘⇧M, the palette, "Show in comments panel"; the choice is kept,
+`comments.panel`), never by itself, and has no head: each card level with
+its text (`comments.anchored`, on), or, off, a list of its own; resolved
+ones kept with `comments.showResolved` (the settings, in the toolbar's
+settings mode or the file). There the tag looks at its comment (at each in
+turn on a stack). A card whose words are in the frame is at full strength
+(ink, opaque), the others quiet (grey, faded), as the note scrolls; pointed
+at or looked at, full too. A bubble in the panel is the way to its text: a
+click on it (its text included) takes the note to it, the text's first line
+level with the top of the bubble (the list meeting it where the note
+cannot). In a list, as the note scrolls, each bubble steps out towards the
+text (32px at most) by how near the reading line is to its lines, and by
+that alone, so one steps out at a time; the one nearest is the current one,
+with the accent's hairline. With no room past the note's measure, the
+note's column narrows (to 400px, then in a narrow window to 260px beside a
+188px panel) and the panel stands beside it; with less, there is no panel:
+a thread opens under its tag as with the panel put away, and the panel is
+back when the window widens. Nothing goes over the note's edge or slides.
+Over the
 note is the host's default layout (`comments: { margin: { layout: 'float' } }`);
 a host can start with the panel shown, as a list (`layout: 'panel'`) or
 anchored (`layout: 'column'`). Quotes

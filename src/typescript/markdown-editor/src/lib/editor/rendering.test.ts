@@ -8,7 +8,7 @@ import { frames, rangeOf, trackEditors, waitFor } from '../../test/utils'
  * comment on a passage, at two widths in both themes, measured where the
  * owner has corrected things before: each gutter glyph level with its
  * block's first line, the gutter at the note's edge, the comments panel
- * beside the note where it fits and floating where it does not, nothing
+ * beside the note, the note narrowed where it must be, nothing
  * wider than the host, the composer's buttons in its bubble, and every
  * colour of the surfaces one of the theme's own tokens (a literal that
  * does not follow the theme is caught).
@@ -220,8 +220,8 @@ const seen: Partial<Record<Theme, Record<string, string>>> = {}
 describe('The note rendered, every block kind and a comment', () => {
     const cases: Array<[Theme, number]> = [['light', 1400], ['light', 1000], ['dark', 1400], ['dark', 1000]]
     for (const [theme, width] of cases) {
-        const beside = width >= 1400
-        it(`at ${width}px in ${theme}: glyphs on their lines, the panel ${beside ? 'beside the note' : 'floating'}, nothing past the host, the composer in its bubble, every colour a token`, async () => {
+        const wide = width >= 1400
+        it(`at ${width}px in ${theme}: glyphs on their lines, the panel beside the note${wide ? '' : ' narrowed'}, nothing past the host, the composer in its bubble, every colour a token`, async () => {
             await page.viewport(Math.max(1280, width + 100), 800)
             const { editor, container, comments } = await open(width, theme)
             const box = container.getBoundingClientRect()
@@ -264,20 +264,20 @@ describe('The note rendered, every block kind and a comment', () => {
             expect(Math.abs(gutter.right - noteBox.left)).toBeLessThan(1)
             const annotations = (container.querySelector('.ezco-mde-annotations') as HTMLElement).getBoundingClientRect()
             expect(annotations.left).toBeGreaterThanOrEqual(noteBox.right - 1)
-            if (beside) {
+            {
                 await waitFor(() => margin(container).classList.contains('is-panel') && !margin(container).hidden, 3000)
                 await frames(3)
                 const panel = margin(container).getBoundingClientRect()
                 expect(annotations.right).toBeLessThanOrEqual(panel.left + 1)
                 expect(panel.left).toBeGreaterThanOrEqual(noteBox.right)
                 expect(panel.right).toBeLessThanOrEqual(box.right + 1)
-                // The note keeps its measure beside the panel.
-                expect(noteBox.width).toBeCloseTo(parseFloat(getComputedStyle(note.parentElement!).maxWidth), 0)
+                // The note keeps its measure beside the panel where there is
+                // room; narrower, it narrows (to 400 px at least) rather than
+                // anything going over it (m4 comments-2: no sliding panel).
+                if (wide) expect(noteBox.width).toBeCloseTo(parseFloat(getComputedStyle(note.parentElement!).maxWidth), 0)
+                else expect(noteBox.width).toBeGreaterThanOrEqual(399)
+                expect(document.querySelector('.ezco-mde-comment-overlay-frame')).toBeNull()
                 await waitFor(() => container.querySelectorAll('.ezco-mde-comment-card:not([hidden])').length === 1, 3000)
-            } else {
-                await waitFor(() => margin(container).classList.contains('is-floating') || margin(container).classList.contains('is-overlay'), 3000)
-                expect(margin(container).classList.contains('is-panel')).toBe(false)
-                expect(noteBox.width).toBeGreaterThan(400)
             }
             // The comment's tag, in the line after its words' end.
             const mark = container.querySelector('.ezco-mde-body .ezco-mde-comment-tag') as HTMLElement
@@ -330,8 +330,8 @@ describe('The note rendered, every block kind and a comment', () => {
             record('composer field', themed(draft.querySelector('.ezco-mde-comment-text'), allowed, 'the composer field'))
             themed(post, allowed, 'the Comment button')
             themed(cancel, allowed, 'the Cancel button')
-            if (beside) {
-                record('panel head', themed(margin(container).querySelector('.ezco-mde-comment-margin-head'), allowed, 'the panel head'))
+            {
+                record('panel card', themed(container.querySelector('.ezco-mde-comment-card:not(.is-draft)'), allowed, 'a panel card'))
                 record('card bubble', themed(container.querySelector('.ezco-mde-comment-card:not(.is-draft) .ezco-mde-comment-bubble'), allowed, 'a card bubble'))
             }
             const toolbar = container.querySelector('.ezco-mde-toolbar')

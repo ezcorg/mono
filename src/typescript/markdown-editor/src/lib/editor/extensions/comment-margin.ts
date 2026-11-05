@@ -1,48 +1,39 @@
 /**
  * Where a note's comments are read and answered (comments RFC).
  *
- * By default every comment shows in a panel beside the note, a list that
- * scrolls on its own, when there is room past the note's text column
- * (`layout: 'panel'`); the reader can put it away from its head's menu or
- * ⌘⇧M, and ask for it again from a bubble's menu. With no room beside the note, the
- * panel asked for slides over the note's right edge instead, and rests at
- * the edge when the pointer leaves it. Otherwise nothing
- * shows beside the note: commented text is marked, and the comment's mark
- * in the annotation column (comment-gutter.ts) opens its comments within
- * the note, each under its text in the note's own flow (comment-inline.ts;
- * with `comments.inline` off, over the note's edge instead, above the text
- * when there is no room under), one under the other where they share a
- * line; the mark again, Escape or Close in a card's menu closes it, a
- * click elsewhere in the note closes them all (`layout: 'float'`). Or every comment stands in a column beside
- * the note, each level with its text (`layout: 'column'`; floating after
- * all where the note would be too narrow).
+ * By default nothing shows beside the note: commented text is marked, and
+ * the comment's tag at the end of its words (comment-gutter.ts) opens its
+ * thread in a card under them, over what follows (`layout: 'float'`; with
+ * `comments.inline` on, within the note's own flow instead,
+ * comment-inline.ts); the tag again, Escape or a click elsewhere closes
+ * it. On request (⌘⇧M, the palette, a card's menu) every comment stands
+ * in a panel beside the note: each card level with its text (`column`,
+ * `comments.anchored`) or a list that scrolls on its own (`panel`). With
+ * little room the note's column and the panel narrow; with none, there is
+ * no panel (the threads open under their tags as with it put away).
+ * Nothing goes over the note's edge or slides, and the panel has no head:
+ * its switches are settings (m4 comments-2). A panel card whose words are
+ * in the frame is at full strength, the others quiet.
  *
- * A comment is a bubble: who and when, its text as the note shows text (a
- * read-only editor of the note's make, so a fence in a fence shows as the
- * note shows it), and under the text its reactions, React, and the reply
- * count. A chevron in the bubble's corner holds the rest: first the
- * reactions to give (the common and recent ones, and the whole grid behind
- * the last), then the actions in groups: Edit and Reply, Resolve, the
- * file, Delete, the comments panel and Close.
- * Long text folds after a few lines, with the fold to open it. [−] after
- * a byline collapses that message and everything under it to the byline;
- * [+] brings it back. The reply count is the handle of the thread: pressed,
- * its pill grows into a frame around the row and the replies under it,
- * each a bubble of its own, and shrinks back into the pill when they are
- * folded away. A comment's first replies are shown; a reply's own are
- * behind its count. Beside the note, a bubble is the way to its text: a
- * click takes the note there, the text level with the bubble, and in a
- * panel, as the note is read past commented text, that comment's bubble
- * is the current one, stepping out a little from the others (anchored to
- * their text from the head's menu, the bubbles are still, and the head
- * stays at the top of the frame).
+ * A thread, after study 01 "In the line": each message its byline (who,
+ * when, [−] to collapse it and everything under it) and its text as the
+ * note shows text (a read-only editor of the note's make), the reactions
+ * given under the text. One affordance per act: at the byline's end, shown
+ * on the message pointed at, React (the common and recent reactions, the
+ * whole grid behind them), Reply for a reply, and the menu's chevron with
+ * the rest (Edit, Resolve or Reopen, Open as file, Delete, the panel,
+ * Close). The comment's replies stand flat under it, a conversation; a
+ * reply's own replies are indented on a rule, behind their count until
+ * opened. The reply to the comment is the field at the thread's foot; a
+ * reply to a reply is written in that reply's thread; either composer
+ * says whom it answers. Long text folds after a few lines. Beside the
+ * note, a card is the way to its text: a click takes the note there.
  *
  * Writing happens in a bubble: a new comment in a composer over the note
- * by the end of the text it is about, whatever the layout; a reply in a
- * composer right under the comment it answers; an edit in the bubble
- * itself, which keeps its shape and takes the accent while it is written
- * in; the composer's Cancel and its one filled button stand in the
- * bubble's foot. What is typed is a draft,
+ * by the end of the text it is about, whatever the layout; a reply where
+ * it will stand; an edit in the bubble itself, which keeps its shape and
+ * takes the accent while it is written in; the composer's Cancel and its
+ * one filled button stand in the bubble's foot. What is typed is a draft,
  * kept in this browser until posted; nothing has to be asked for. A comment
  * written at length is a document like any other: Open as file loads it
  * in the editor itself.
@@ -57,13 +48,13 @@ import { Composer } from './comment-composer'
 import { inlineKey } from './comment-inline'
 import { isUnread } from './comment-gutter'
 import { byline, clearDraft, draftKey, readDraft, renderReadOnly, when, writeDraft, type ReadOnlyView } from './comment-render'
-import { openReactionPicker, reactionGrid } from './emoji-picker'
+import { openReactionPicker } from './emoji-picker'
 import { ContextMenu, isItem, type ContextMenuEntry, type ContextMenuItem } from '../ui/context-menu'
 import { button, el, glyph, labelled, pressable } from '../ui/dom'
 import { CHEVRON_DOWN_ICON, CLOSE_ICON, FACE_ICON, FILE_ICON, stroke, svg } from '../ui/icons'
 import { readKept, writeKept } from '../ui/kept'
 import { settingsOf, type SettingsStorage } from '../settings'
-import { frameOver, followPage, rafThrottle, resolveMount, restable, scrollerOf, sizeObserver, type Mount, type Restable } from '../ui/layout'
+import { rafThrottle, resolveMount, scrollerOf, sizeObserver, type Mount } from '../ui/layout'
 import { persistenceOf } from './filesystem'
 
 export type CommentLayout = 'float' | 'column' | 'panel'
@@ -72,12 +63,13 @@ export interface CommentMarginOptions {
     /** Where a column or a panel goes (`createEditor` gives it the column
      *  beside the note; without a mount the margin makes one). */
     mount?: Mount
-    /** `panel` (default): every comment in a list beside the note that
-     *  scrolls on its own, when there is room beside the note's text
-     *  column; `float`: the comment looked at, over the note's edge;
-     *  `column`: every comment beside the note, level with its text. A
-     *  panel or column floats where there is no room for it. The reader's
-     *  choice (the panel shown or put away) is kept over the host's. */
+    /** `float` (default): nothing beside the note, a thread opened under
+     *  its text; `panel`: every comment in a list beside the note that
+     *  scrolls on its own; `column`: every comment beside the note, level
+     *  with its text. A panel or column narrows the note where there is
+     *  little room, and is not shown where there is none (the threads
+     *  open as with `float`). The reader's choice (the panel shown or put
+     *  away) is kept over the host's. */
     layout?: CommentLayout
     /** Where nothing beside the note shows the comments, an open comment
      *  stands within the note under its text (default), or floats over the
@@ -133,6 +125,11 @@ const ANCHORED_KEY = 'ezco-mde-comments-anchored'
  *  would otherwise be squeezed, never narrower than the least. */
 const SIDE_WIDTH = 360
 const SIDE_MIN = 240
+/** In a narrow window (under the room for the two above), the panel and
+ *  the note narrow further, as the study's do under 640 px; under even
+ *  that, no panel (the comments open under their tags). */
+const SIDE_NARROW = 188
+const NOTE_NARROW = 260
 const GAP = 8
 /** Reactions shown on a comment before the rest fold behind "+n". */
 const REACTIONS_SHOWN = 4
@@ -144,8 +141,6 @@ const READING = 0.3
 const REACH = 0.5
 /** How long after an alignment the scroll is the editor's, not the reader's. */
 const QUIET = 1500
-/** How long a thread's frame takes to grow out of its count, or back. */
-const MORPH = 220
 const EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)'
 const stillness = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -159,8 +154,6 @@ const control = (label: string, onPress: (b: HTMLButtonElement) => void, classNa
 
 /** The React control's glyph: a face, as reactions are drawn. */
 const REACT_ICON = FACE_ICON
-/** The replies control's glyph: a speech bubble, the count beside it. */
-const REPLIES_ICON = svg(`<path ${stroke} d="M2.5 3.5h11v7H7.5l-3 2.5v-2.5h-2z"/>`)
 /** The menu's glyph, in a bubble's corner: a chevron. */
 const CHEVRON_ICON = CHEVRON_DOWN_ICON
 // The menu's glyphs, one per thing to do.
@@ -170,9 +163,6 @@ const REOPEN_ICON = svg(`<path ${stroke} d="M13 8a5 5 0 1 1-1.5-3.6M13 3v2.5h-2.
 const EDIT_ICON = svg(`<path ${stroke} d="M3 13h3l7-7-3-3-7 7zM9 4l3 3"/>`)
 const DELETE_ICON = svg(`<path ${stroke} d="M3 4.5h10M6.5 4.5v-1h3v1M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4"/>`)
 const PANEL_ICON = svg(`<path ${stroke} d="M3 4.5h10M3 8h10M3 11.5h6"/>`)
-/** The head's menu: anchored, comments stand level with their text. */
-const ANCHOR_ICON = svg(`<path ${stroke} d="M2.5 8h3M10.5 8h3"/><circle cx="8" cy="8" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/>`)
-const RESOLVED_ICON = RESOLVE_ICON
 
 /** The words for the two ways to write at length. */
 const FILE_LABEL = 'Open as file'
@@ -256,7 +246,7 @@ function openMenu(anchor: HTMLElement, items: ContextMenuEntry[], onClose: () =>
 /** The chevron in a bubble's corner, with `items` behind it (and `before`
  *  them, when given, the reactions to give). */
 function chevron(items: () => ContextMenuEntry[], holder: { menu: (() => void) | null }, before?: (close: () => void, anchor: HTMLElement) => HTMLElement): HTMLButtonElement {
-    const more = glyph(CHEVRON_ICON, 'Comment menu', 'ezco-mde-comment-menu-button', (b) => {
+    const toggle = (b: HTMLButtonElement) => {
         if (holder.menu) {
             holder.menu()
             return
@@ -267,6 +257,20 @@ function chevron(items: () => ContextMenuEntry[], holder: { menu: (() => void) |
             holder.menu = null
             more.setAttribute('aria-expanded', 'false')
         }, before?.(close, b))
+    }
+    // Acting on the press (as a tag does), the click after it ignored: a
+    // card drawn again between the press and the release (a late reading
+    // of the comments, Firefox) took the click, and the menu never opened.
+    // A click with no press before it (Enter, Space) still acts.
+    let pressed = 0
+    const more = glyph(CHEVRON_ICON, 'Comment menu', 'ezco-mde-comment-menu-button', (b) => {
+        if (Date.now() - pressed < 1000) return
+        toggle(b)
+    })
+    more.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
+        pressed = Date.now()
+        toggle(more)
     })
     more.setAttribute('aria-haspopup', 'menu')
     more.setAttribute('aria-expanded', 'false')
@@ -278,7 +282,7 @@ function chevron(items: () => ContextMenuEntry[], holder: { menu: (() => void) |
  *  button stand too, so the bubble is whole. */
 function footWith(...controls: Node[]): HTMLElement {
     const foot = el('div', 'ezco-mde-comment-foot')
-    const row = el('div', 'ezco-mde-comment-foot-row')
+    const row = el('div', 'ezco-mde-comment-foot-actions')
     row.append(...controls)
     foot.append(row)
     return foot
@@ -290,11 +294,20 @@ function footWith(...controls: Node[]): HTMLElement {
  * bubble's foot. A reply right under the comment it answers, and a new
  * comment.
  */
-function composerBlock(composer: Composer, author: string, items: () => ContextMenuEntry[], holder: { menu: (() => void) | null }): HTMLElement {
-    const box = el('div', 'ezco-mde-comment-message is-composer')
+function composerBlock(composer: Composer, author: string, items: () => ContextMenuEntry[], holder: { menu: (() => void) | null }, to?: string): HTMLElement {
+    const box = el('div', to ? 'ezco-mde-comment-message is-composer is-reply-composer' : 'ezco-mde-comment-message is-composer')
     const bubble = el('div', 'ezco-mde-comment-bubble is-editing')
     const head = el('div', 'ezco-mde-comment-head')
-    head.append(el('span', 'ezco-mde-comment-author', `@${author}`), chevron(items, holder))
+    // A reply says whom it answers, over its field: it stands under that
+    // message (or at the foot of the thread it ends), framed in the accent.
+    if (to) {
+        const says = el('span', 'ezco-mde-comment-reply-to', 'Reply to ')
+        says.append(el('b', undefined, to))
+        head.append(says)
+    } else head.append(el('span', 'ezco-mde-comment-author', `@${author}`))
+    const tools = el('span', 'ezco-mde-comment-tools')
+    tools.append(chevron(items, holder))
+    head.append(tools)
     const content = el('div', 'ezco-mde-comment-content is-editing')
     content.append(composer.field)
     bubble.append(head, content, footWith(composer.actions))
@@ -323,14 +336,6 @@ class Card {
     private allReactions = new Set<string>()
     /** Comments whose long text is shown in full. */
     private expanded = new Set<string>()
-    /** The messages whose thread is shown, by the last render and by this
-     *  one: a thread shown now that was not grows out of its count. */
-    private shown = new Set<string>()
-    private folds = new Set<string>()
-    /** The feet whose thread opened in this render, to grow. */
-    private openings: HTMLElement[] = []
-    /** Drawn once already: a thread open from the start does not grow. */
-    private drawn = false
     /** The menu open, if one is. */
     readonly holder: { menu: (() => void) | null } = { menu: null }
     /** The read-only views showing the texts, gone with the next render. */
@@ -481,20 +486,22 @@ class Card {
         this.context.replaceChildren(...context)
         this.context.hidden = !context.length
 
-        this.shown = this.folds
-        this.folds = new Set()
-        this.openings = []
         this.messages.replaceChildren(this.message(info, 0, author))
-        // A thread opened by this render grows out of its count, once the
-        // card has been seen as it was (not one open from the start).
-        if (this.drawn) for (const foot of this.openings) this.grow(foot)
-        this.drawn = true
-        this.openings = []
         requestAnimationFrame(() => this.clamp())
         // A text grows after it is shown (a quoted passage arrives once its
         // document is read): the fold is measured again.
         if (this.sizes) for (const view of this.views) this.sizes.observe(view.dom)
         this.margin.schedule()
+    }
+
+    /** After a render: the focus on message `id`'s nested thread (opened)
+     *  or its "N replies" toggle (hidden), when the card held it. */
+    private focusAfter(id: string, what: 'thread' | 'toggle') {
+        const message = this.dom.querySelector<HTMLElement>(`.ezco-mde-comment-message[data-comment="${CSS.escape(id)}"]`)
+        const target = what === 'thread' ? message?.querySelector<HTMLElement>(':scope > .ezco-mde-comment-thread') : message?.querySelector<HTMLElement>(':scope > .ezco-mde-comment-replies-toggle')
+        if (!target) return
+        if (what === 'thread') target.tabIndex = -1
+        target.focus({ preventScroll: true })
     }
 
     /** Long texts folded after a few lines, each with its fold to open it. */
@@ -518,11 +525,11 @@ class Card {
         this.margin.schedule()
     }
 
-    /** A comment as a bubble: [−], who and when, the menu's chevron; the
-     *  text; under it its reactions, React and the reply count, and the
-     *  thread the count opens, the reply being written to it last. While
-     *  the text is edited, or its deletion asked about, the foot holds the
-     *  composer's buttons, or the question, instead. */
+    /** A message: its bubble (the byline with its tools; the text; the
+     *  reactions given), then its replies, then, for the comment, the reply
+     *  to it (the field, or its composer). While the text is edited, or its
+     *  deletion asked about, the bubble's foot holds the composer's
+     *  buttons, or the question. */
     private message(c: CommentInfo, depth: number, author: string | null): HTMLElement {
         const { editor } = this.margin
         const deleted = c.body === DELETED_BODY
@@ -563,12 +570,19 @@ class Card {
         if (c.resolved) head.append(el('span', 'ezco-mde-comment-status', 'Resolved'))
         if (editing) head.append(el('span', 'ezco-mde-comment-status is-editing', 'Editing'))
         if (collapsed && count(c)) head.append(el('span', 'ezco-mde-comment-folded-hint', plural(count(c), 'reply')))
-        const mine = author !== null && c.author === author
         const me = this.margin.identity()
-        const items = () => (editing ? this.editingItems(c) : this.menuFor(c, depth, author, mine, deleted))
+        const items = () => (editing ? this.editingItems(c) : this.menuFor(c, depth, author, deleted))
         const mineReactions = () => new Set(c.reactions.filter((r) => r.by === me).map((r) => r.emoji))
-        const reactions = me && !editing && !deleted ? (close: () => void, anchor: HTMLElement) => reactionGrid({ mine: mineReactions(), anchor, close, onPick: (emoji) => editor.commands.reactToComment(c.id, emoji) }) : undefined
-        if (items().length || reactions) head.append(chevron(items, this.holder, reactions))
+        // The message's tools at the byline's end, one per act, shown on
+        // the message pointed at (or holding the focus): React (the common
+        // and recent reactions, the whole grid behind them), Reply for a
+        // reply (the comment's own reply is the field at the thread's foot),
+        // and the menu's chevron with the rest.
+        const tools = el('span', 'ezco-mde-comment-tools')
+        if (me && !editing && !deleted) tools.append(glyph(REACT_ICON, 'React', 'ezco-mde-comment-tool-button is-react', (b) => openReactionPicker(b, (emoji) => editor.commands.reactToComment(c.id, emoji), mineReactions())))
+        if (depth && author && !editing && !deleted) tools.append(glyph(REPLY_ICON, `Reply to ${byline(c)}`, 'ezco-mde-comment-tool-button is-reply', () => this.reply(c)))
+        if (items().length) tools.append(chevron(items, this.holder))
+        if (tools.childElementCount) head.append(tools)
         bubble.append(head)
         box.append(bubble)
         if (collapsed) return box
@@ -595,88 +609,69 @@ class Card {
         more.hidden = !this.expanded.has(c.id)
         bubble.append(content, more)
 
-        // In the bubble, under the text: the reactions, React at their
-        // right, and the reply count at the row's end, the handle of the
-        // thread. The thread it opens (this message's replies, each a
-        // message of its own, and last the reply being written) stands
-        // under the row, in a frame grown out of the count.
+        // Under the text, in the bubble: the reactions given, only when
+        // there are some (React itself is in the byline). Under the bubble,
+        // the replies: the comment's flat under it as the study's thread, a
+        // reply's own indented on a rule, behind their count until opened.
+        // Last, under the comment's thread, the reply to it: the study's
+        // field, or the composer in its place.
         if (!editing && this.confirming !== c.id) {
-            const foot = el('div', 'ezco-mde-comment-foot')
-            const row = el('div', 'ezco-mde-comment-foot-row')
             const reactions = reactionsOf(c)
-            const all = this.allReactions.has(c.id)
-            const shown = all || reactions.length <= REACTIONS_SHOWN ? reactions : reactions.slice(0, REACTIONS_SHOWN - 1)
-            for (const [emoji, given] of shown) {
-                const chip = control(`${emoji} ${given.length}`, () => editor.commands.reactToComment(c.id, emoji), 'ezco-mde-comment-reaction', given.map((r) => `@${r.by}`).join(', '))
-                chip.setAttribute('aria-pressed', String(!!me && given.some((r) => r.by === me)))
-                chip.disabled = !me
-                row.append(chip)
-            }
-            if (reactions.length > REACTIONS_SHOWN) {
-                row.append(
-                    control(all ? 'fewer' : `+${reactions.length - shown.length}`, () => {
-                        if (all) this.allReactions.delete(c.id)
-                        else this.allReactions.add(c.id)
-                        this.render()
-                    }, 'ezco-mde-comment-reaction is-more', all ? 'Show fewer reactions' : `Show all ${reactions.length} reactions`),
-                )
-            }
-            // React: the common and recent reactions by the control, the
-            // whole grid behind them.
-            if (me && !deleted) row.append(glyph(REACT_ICON, 'React', 'ezco-mde-comment-action is-icon is-react', (b) => openReactionPicker(b, (emoji) => editor.commands.reactToComment(c.id, emoji), mineReactions())))
-            // The reply count: it shows or hides the replies right under
-            // this message (a reply's own answers stay behind their own
-            // count); with nothing to show, it starts the first reply.
-            const n = c.replies.length
-            const open = this.threadOpen(c, depth)
-            const replying = this.replying?.id === c.id
-            const opened = open && (n > 0 || replying)
-            const replies = control(String(n), () => {
-                if (!n && !replying) {
-                    if (author) this.reply(c)
-                    return
+            if (reactions.length) {
+                const row = el('div', 'ezco-mde-comment-reactions')
+                const all = this.allReactions.has(c.id)
+                const shown = all || reactions.length <= REACTIONS_SHOWN ? reactions : reactions.slice(0, REACTIONS_SHOWN - 1)
+                for (const [emoji, given] of shown) {
+                    const chip = control(`${emoji} ${given.length}`, () => editor.commands.reactToComment(c.id, emoji), 'ezco-mde-comment-reaction', given.map((r) => `@${r.by}`).join(', '))
+                    chip.setAttribute('aria-pressed', String(!!me && given.some((r) => r.by === me)))
+                    chip.disabled = !me
+                    row.append(chip)
                 }
-                if (opened) this.closeThread(c.id, foot)
-                else {
-                    this.threads.set(c.id, true)
-                    this.render()
-                }
-            }, 'ezco-mde-comment-action is-replies', n ? (opened ? 'Hide replies' : `Show ${plural(n, 'reply')}`) : author ? 'Reply' : 'No replies')
-            replies.insertAdjacentHTML('afterbegin', REPLIES_ICON)
-            replies.insertAdjacentHTML('beforeend', `<span class="ezco-mde-comment-replies-caret">${CHEVRON_ICON}</span>`)
-            replies.setAttribute('aria-expanded', String(opened))
-            replies.disabled = !n && !author
-            row.append(replies)
-            foot.append(row)
-            if (opened) {
-                foot.classList.add('is-open')
-                const thread = el('div', 'ezco-mde-comment-thread')
-                for (const r of c.replies) thread.append(this.message(r, depth + 1, author))
-                if (replying && author) {
-                    const composer = this.replying!.composer
-                    thread.append(composerBlock(composer, author, () => this.longForms(() => this.replyInFull(c)), this.holder))
-                }
-                foot.append(thread, el('div', 'ezco-mde-comment-thread-frame'))
-                this.folds.add(c.id)
-                if (!this.shown.has(c.id)) this.openings.push(foot)
-            }
-            bubble.append(foot)
-            // The study's foot for the thread open (floating, or looked at
-            // beside the note): "Reply…" where the reply is written (our
-            // Markdown composer, under the thread), and Resolve or Reopen.
-            if (!depth && author && !deleted && (this.margin.floating || this.isActive) && !replying) {
-                const quick = el('div', 'ezco-mde-comment-quick')
-                const field = control(`Reply…`, () => this.reply(c), 'ezco-mde-comment-reply-field', 'Reply (in the editor’s own syntax)')
-                quick.append(avatar(author), field)
-                // Resolving is a reaction: offered where reactions can be made.
-                if (this.margin.identity()) {
-                    quick.append(
-                        c.resolved
-                            ? control('Reopen', () => editor.commands.reopenComment(c.id), 'ezco-mde-comment-action is-text', 'Reopen this comment')
-                            : control('Resolve', () => editor.commands.resolveComment(c.id), 'ezco-mde-comment-action is-text', 'Resolve this comment'),
+                if (reactions.length > REACTIONS_SHOWN) {
+                    row.append(
+                        control(all ? 'fewer' : `+${reactions.length - shown.length}`, () => {
+                            if (all) this.allReactions.delete(c.id)
+                            else this.allReactions.add(c.id)
+                            this.render()
+                        }, 'ezco-mde-comment-reaction is-more', all ? 'Show fewer reactions' : `Show all ${reactions.length} reactions`),
                     )
                 }
-                bubble.append(quick)
+                bubble.append(row)
+            }
+            const n = c.replies.length
+            const replying = this.replying?.id === c.id
+            // A reply being written to a reply stands in that reply's
+            // thread; to the comment, at the thread's foot.
+            const nestedReply = replying && depth > 0 && !!author
+            const open = this.threadOpen(c, depth) || nestedReply
+            if (n && depth && !open) {
+                box.append(control(`${plural(n, 'reply')}`, () => {
+                    this.threads.set(c.id, true)
+                    this.render()
+                    // The card is drawn again: the focus goes to what the
+                    // press opened (the next Tab reaches its first control),
+                    // not to the page's body.
+                    this.focusAfter(c.id, 'thread')
+                }, 'ezco-mde-comment-replies-toggle', `Show ${plural(n, 'reply')}`))
+            }
+            if (open && (n || nestedReply)) {
+                const thread = el('div', depth ? 'ezco-mde-comment-thread is-nested' : 'ezco-mde-comment-thread')
+                for (const r of c.replies) thread.append(this.message(r, depth + 1, author))
+                if (nestedReply) thread.append(composerBlock(this.replying!.composer, author!, () => this.longForms(() => this.replyInFull(c)), this.holder, byline(c)))
+                box.append(thread)
+                if (depth && n) {
+                    box.append(control('Hide replies', () => {
+                        this.threads.set(c.id, false)
+                        this.render()
+                        this.focusAfter(c.id, 'toggle')
+                    }, 'ezco-mde-comment-replies-toggle', `Hide the ${plural(n, 'reply')} to ${byline(c)}`))
+                }
+            }
+            if (!depth && author && !deleted && (this.margin.floating || this.isActive)) {
+                const foot = el('div', 'ezco-mde-comment-reply')
+                if (replying) foot.append(composerBlock(this.replying!.composer, author, () => this.longForms(() => this.replyInFull(c)), this.holder, byline(c)))
+                else foot.append(avatar(author), control('Reply…', () => this.reply(c), 'ezco-mde-comment-reply-field', `Reply to ${byline(c)} (in the editor’s own syntax)`))
+                box.append(foot)
             }
         }
 
@@ -702,88 +697,17 @@ class Card {
         return box
     }
 
-    /** The parts of a thread's foot that move: its count, its frame, its thread. */
-    private partsOf(foot: HTMLElement) {
-        return {
-            pill: foot.querySelector<HTMLElement>(':scope > .ezco-mde-comment-foot-row > .is-replies'),
-            row: foot.querySelector<HTMLElement>(':scope > .ezco-mde-comment-foot-row'),
-            frame: foot.querySelector<HTMLElement>(':scope > .ezco-mde-comment-thread-frame'),
-            thread: foot.querySelector<HTMLElement>(':scope > .ezco-mde-comment-thread'),
-        }
-    }
-
-    /** The thread under `foot` just opened: its frame grows out of the
-     *  count's pill to stand around the row and the replies, which come
-     *  in as it does; the foot takes its height as the frame grows. */
-    private grow(foot: HTMLElement) {
-        const { pill, row, frame, thread } = this.partsOf(foot)
-        if (!pill || !row || !frame || !thread || stillness() || typeof foot.animate !== 'function') return
-        const box = foot.getBoundingClientRect()
-        const from = pill.getBoundingClientRect()
-        if (!box.height || !from.height) return
-        foot.classList.add('is-moving')
-        const closed = box.height - thread.getBoundingClientRect().height
-        const timing = { duration: MORPH, easing: EASE }
-        const moving = [
-            foot.animate([{ height: `${closed}px` }, { height: `${box.height}px` }], timing),
-            frame.animate(
-                [
-                    { left: `${from.left - box.left}px`, top: `${from.top - box.top}px`, width: `${from.width}px`, height: `${from.height}px`, borderRadius: '999px' },
-                    { left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px`, borderRadius: '10px' },
-                ],
-                timing,
-            ),
-            thread.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], timing),
-        ]
-        Promise.all(moving.map((a) => a.finished.catch(() => undefined))).then(() => foot.classList.remove('is-moving'))
-        this.margin.schedule()
-    }
-
-    /** Hide the thread under `id`: its frame shrinks back into the count,
-     *  the replies going as it does; then they are gone. */
-    private closeThread(id: string, foot: HTMLElement) {
-        let done = false
-        const finish = () => {
-            if (done) return
-            done = true
-            this.threads.set(id, false)
-            this.render()
-        }
-        const { pill, row, frame, thread } = this.partsOf(foot)
-        if (!pill || !row || !frame || !thread || stillness() || typeof foot.animate !== 'function') return finish()
-        const box = foot.getBoundingClientRect()
-        const to = pill.getBoundingClientRect()
-        if (!box.height || !to.height) return finish()
-        foot.classList.add('is-moving')
-        const closed = box.height - thread.getBoundingClientRect().height
-        const timing = { duration: MORPH, easing: EASE, fill: 'forwards' as const }
-        const moving = [
-            foot.animate([{ height: `${box.height}px` }, { height: `${closed}px` }], timing),
-            frame.animate(
-                [
-                    { left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px`, borderRadius: '10px' },
-                    { left: `${to.left - box.left}px`, top: `${to.top - box.top}px`, width: `${to.width}px`, height: `${to.height}px`, borderRadius: '999px' },
-                ],
-                timing,
-            ),
-            thread.animate([{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }], timing),
-        ]
-        pill.setAttribute('aria-expanded', 'false')
-        Promise.all(moving.map((a) => a.finished.catch(() => undefined))).then(finish)
-        setTimeout(finish, MORPH * 2)
-    }
-
-    /** What the chevron offers for `c`, in groups: to answer or change it
-     *  (Edit first for one's own, Reply first for another's); to settle it;
+    /** What the chevron offers for `c`, in groups: to change it (one's
+     *  own); to settle it;
      *  the long ways (the composer panel for one's own only); to delete it;
      *  the panel and Close (the bubble put away; not Resolve). */
-    private menuFor(c: CommentInfo, depth: number, author: string | null, mine: boolean, deleted: boolean): ContextMenuEntry[] {
+    private menuFor(c: CommentInfo, depth: number, author: string | null, deleted: boolean): ContextMenuEntry[] {
         const { editor } = this.margin
         const me = this.margin.identity()
         const groups: ContextMenuItem[][] = []
-        const reply: ContextMenuItem = { label: 'Reply', icon: REPLY_ICON, onSelect: () => this.reply(c) }
-        const edit: ContextMenuItem = { label: 'Edit', icon: EDIT_ICON, onSelect: () => this.edit(c) }
-        if (author && !deleted) groups.push(mine ? [edit, reply] : [reply, edit])
+        // (Reply and React are the message's own tools, by its byline, or
+        // the thread's field: not offered here a second time.)
+        if (author && !deleted) groups.push([{ label: 'Edit', icon: EDIT_ICON, onSelect: () => this.edit(c) }])
         if (me && !depth) {
             groups.push([
                 c.resolved
@@ -859,7 +783,7 @@ class Card {
         this.collapsed.delete(c.id)
         // The reply is written in the thread, so the thread shows.
         this.threads.set(c.id, true)
-        const [who] = byline(c)
+        const who = byline(c)
         const draft = this.draftKey(c.id)
         const posted = () => {
             clearDraft(draft)
@@ -878,15 +802,25 @@ class Card {
             onSubmit: (body) => {
                 if (editor.commands.replyToComment(c.id, body)) posted()
             },
-            // Done for now: the draft is kept, the card closes.
+            // Done for now: the draft is kept, the card closes (a reply to
+            // a reply only puts its composer away: the thread is still
+            // being read).
             onCancel: () => {
                 this.stopReplying()
-                this.margin.close()
+                if (c.id !== this.id) this.render()
+                else this.margin.close()
             },
         })
         this.replying = { id: c.id, composer }
         this.render()
         composer.focus()
+        // The composer and its buttons in the frame: the card grew under
+        // its text, and the focus taken may have cut short the scroll the
+        // growth asked for.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const box = composer.field.closest<HTMLElement>('.ezco-mde-comment-message.is-composer')
+            if (box?.isConnected) this.margin.bringIntoFrame(box)
+        }))
     }
 
     private stopReplying() {
@@ -1063,7 +997,6 @@ function margins(box: HTMLElement) {
 
 class Margin {
     readonly dom: HTMLElement
-    private readonly head: HTMLElement
     private readonly list: HTMLElement
     /** Over the note: the composer for a new comment, by its text, in
      *  every layout. */
@@ -1086,16 +1019,9 @@ class Margin {
     private layout: CommentLayout
     /** A column the margin made for itself (the host gave none). */
     private column: HTMLElement | null = null
-    /** Comments float over the note's edge (the layout, or a column that
-     *  would not fit). */
+    /** Comments float over the note, under their text (the layout, or a
+     *  column or panel with no room at all). */
     floating: boolean
-    /** The panel over the note's right edge: asked for, with no room beside
-     *  the note. */
-    overlay = false
-    /** The reader asked for the panel (not the host, not a kept choice):
-     *  with no room beside the note, it goes over the note's edge rather
-     *  than nowhere. */
-    private wanted = false
     /** Comments level with their text, scrolling with the note (a column),
      *  rather than a list beside it that scrolls on its own (a panel). */
     private anchored: boolean
@@ -1103,19 +1029,9 @@ class Margin {
      *  choices (shown, anchored, the resolved ones) are kept, and read. */
     private readonly settings: SettingsStorage | null
     private unsubscribe: (() => void) | null = null
-    /** The head's menu, while open. */
-    private readonly holder: { menu: (() => void) | null } = { menu: null }
-    /** The overlay's frame on the page, and its handle at the edge. */
-    private clip: HTMLElement | null = null
-    private handle: HTMLButtonElement | null = null
-    /** Over the note's edge: aside when left alone, and following the page. */
-    private resting: Restable | null = null
-    private unfollow: (() => void) | null = null
-    /** A panel: a list beside the note (or over its edge) that scrolls on its own. */
+    /** A panel: a list beside the note that scrolls on its own. */
     get panel() {
-        // Over the note's edge it is a list whatever the layout: there is no
-        // text beside it to stand level with.
-        return (this.layout === 'panel' || this.overlay) && !this.floating
+        return this.layout === 'panel' && !this.floating
     }
     /** The comment the reader is at: the one looked at, or, as the note
      *  scrolls, the one whose text is nearest the reading line. */
@@ -1145,7 +1061,7 @@ class Margin {
         const host = this.view.dom.parentElement
         if (!host) return 0
         const row = host.parentElement
-        if (!row?.classList.contains('ezco-mde-content')) return host.clientWidth + (this.floating || this.overlay ? 0 : this.dom.offsetWidth)
+        if (!row?.classList.contains('ezco-mde-content')) return host.clientWidth + (this.floating ? 0 : this.dom.offsetWidth)
         let taken = 0
         for (const child of row.children) {
             if (child === host || child === this.column || child.contains(this.dom)) continue
@@ -1157,21 +1073,24 @@ class Margin {
     fits(): boolean {
         return this.room() - SIDE_MIN >= this.noteMin()
     }
-    /** How the layout is shown now: beside the note at this width, or over
-     *  its edge (a panel), or floating (a column). */
-    private decide(): { floating: boolean; overlay: boolean; width: string } {
-        if (this.layout === 'float') return { floating: true, overlay: false, width: '' }
+    /** How the layout is shown now: beside the note at this width, or,
+     *  with no room even for a narrowed note beside a narrow panel, not at
+     *  all (the comments open under their tags, as with the panel off).
+     *  Nothing goes over the note's edge or slides (the maintainer: "just
+     *  keep the regular panel"). */
+    private decide(): { floating: boolean; width: string } {
+        if (this.layout === 'float') return { floating: true, width: '' }
         const room = this.room()
         const noteMin = this.noteMin()
-        if (room - SIDE_MIN >= noteMin) return { floating: false, overlay: false, width: `${Math.round(Math.min(SIDE_WIDTH, Math.max(SIDE_MIN, room - noteMin)))}px` }
-        // Asked for, the panel narrows the note's column below its measure
-        // (to NOTE_MIN at least) and stands beside it, as the study's does,
-        // rather than over the text.
-        if (this.wanted && room - SIDE_MIN >= NOTE_MIN) return { floating: false, overlay: false, width: `${SIDE_MIN}px` }
-        return this.wanted ? { floating: false, overlay: true, width: '' } : { floating: true, overlay: false, width: '' }
+        if (room - SIDE_MIN >= noteMin) return { floating: false, width: `${Math.round(Math.min(SIDE_WIDTH, Math.max(SIDE_MIN, room - noteMin)))}px` }
+        // The note's column narrows below its measure (to NOTE_MIN at
+        // least) and the panel stands beside it, as the study's does; in
+        // a narrow window both narrow further (the study's 640 px step).
+        if (room - SIDE_MIN >= NOTE_MIN) return { floating: false, width: `${SIDE_MIN}px` }
+        if (room - SIDE_NARROW >= NOTE_NARROW) return { floating: false, width: `${Math.round(Math.min(SIDE_MIN, room - NOTE_NARROW))}px` }
+        return { floating: true, width: '' }
     }
     private readonly pass = rafThrottle(() => this.layout_())
-    private headKey = ''
     /** The comment the panel last scrolled to. */
     private scrolledTo: string | null = null
     /** Each floating card's height as last laid out: one that grew is
@@ -1194,14 +1113,15 @@ class Margin {
         const panel = this.settings?.chosen('comments.panel')
         const kept = panel === undefined ? keptLayout() : panel ? this.shownKind() : 'float'
         this.layout = kept === 'float' ? 'float' : kept || this.base !== 'float' ? this.shownKind() : 'float'
-        this.wanted = panel === true
         this.floating = this.layout === 'float'
         this.showResolved = this.settings?.get('comments.showResolved') ?? false
         this.dom = el('section', 'ezco-mde-comment-margin')
         this.dom.setAttribute('aria-label', 'Comments')
-        this.head = el('header', 'ezco-mde-comment-margin-head')
+        // No head (the maintainer asked for it to go): the panel's switches
+        // are settings (`comments.anchored`, `comments.showResolved`), and
+        // ⌘⇧M or the palette puts it away.
         this.list = el('div', 'ezco-mde-comment-list')
-        this.dom.append(this.head, this.list)
+        this.dom.append(this.list)
         this.over = el('div', 'ezco-mde-comment-over')
         this.over.hidden = true
         view.dom.after(this.over)
@@ -1249,13 +1169,11 @@ class Margin {
         const layout: CommentLayout = panel === false ? 'float' : panel === true || this.layout !== 'float' ? this.shownKind() : 'float'
         if (layout !== this.layout) {
             this.layout = layout
-            this.wanted = layout !== 'float'
             changed = true
         }
         const showResolved = settings.get('comments.showResolved')
         if (showResolved !== this.showResolved) {
             this.showResolved = showResolved
-            this.headKey = ''
             changed = true
         }
         if (changed) this.relayout()
@@ -1498,22 +1416,20 @@ class Margin {
      *  them, else in this browser. */
     private keep() {
         if (this.settings) {
-            void this.settings.set('comments.panel', this.layout !== 'float')
-            void this.settings.set('comments.anchored', this.anchored)
+            const writing = Promise.all([this.settings.set('comments.panel', this.layout !== 'float'), this.settings.set('comments.anchored', this.anchored)])
+            // Busy until written (the test surface's `track`): a reload
+            // right after ⌘⇧M once lost the choice to the write in flight.
+            ;(this.editor.storage as any).testing?.track?.('comments-panel-choice', writing)
+            void writing.catch(() => {})
         } else {
             keepLayout(this.switched ? this.layout : null)
             keepAnchored(this.anchored)
         }
     }
 
-    /** The margin where its layout puts it: over the note, beside it, or
-     *  over its edge. */
+    /** The margin where its layout puts it: over the note (its cards
+     *  under their text), or beside it. */
     private place() {
-        if (this.overlay) {
-            this.placeOver()
-            return
-        }
-        this.unplaceOver()
         if (this.floating) {
             // Over the note it is as wide as the note; a width kept from a
             // column or panel would pen the cards in.
@@ -1540,58 +1456,6 @@ class Margin {
         else this.view.dom.after(this.dom)
     }
 
-    /** The panel over the note's right edge, in a frame the size of the
-     *  note's own that clips it as it slides in; its own `.ezco-mde`, so
-     *  the theme's variables reach it on the page. */
-    private placeOver() {
-        if (this.clip) return
-        const root = (this.view.dom.closest('.ezco-mde') as HTMLElement | null) ?? this.view.dom
-        this.clip = el('div', 'ezco-mde-comment-overlay-frame')
-        this.dom.classList.add('ezco-mde', 'is-entering')
-        const theme = root.closest('[data-theme]')?.getAttribute('data-theme')
-        if (theme) this.dom.dataset.theme = theme
-        this.handle = labelled(button('ezco-mde-comment-overlay-handle'), 'Show the comments')
-        this.handle.append(el('span', 'ezco-mde-comment-overlay-handle-label', 'Comments'))
-        // The press keeps the note's selection; the click bubbles on (not `pressable`).
-        this.handle.addEventListener('mousedown', (e) => e.preventDefault())
-        this.handle.addEventListener('click', () => this.resting?.wake())
-        this.dom.prepend(this.handle)
-        this.resting = restable(this.dom)
-        this.clip.append(this.dom)
-        document.body.append(this.clip)
-        this.unfollow = followPage(this.schedule)
-        if (this.column) {
-            this.column.remove()
-            this.column = null
-        }
-        this.fit()
-        // In from the edge: laid out at the edge first, then let in.
-        requestAnimationFrame(() => requestAnimationFrame(() => this.dom.classList.remove('is-entering')))
-    }
-
-    private unplaceOver() {
-        if (!this.clip) return
-        this.resting?.stop()
-        this.resting = null
-        this.unfollow?.()
-        this.unfollow = null
-        this.handle?.remove()
-        this.handle = null
-        this.dom.classList.remove('ezco-mde', 'is-entering')
-        delete this.dom.dataset.theme
-        this.dom.remove()
-        this.clip.remove()
-        this.clip = null
-    }
-
-    /** The overlay's frame over the note's frame, the panel at its right edge. */
-    private fit() {
-        if (!this.clip) return
-        const root = (this.view.dom.closest('.ezco-mde') as HTMLElement | null) ?? this.view.dom
-        const { width } = frameOver(this.clip, root)
-        this.dom.style.width = `${Math.round(Math.min(width, Math.max(SIDE_MIN, Math.min(SIDE_WIDTH, width * 0.85))))}px`
-    }
-
     /** How comments are shown when shown beside the note: anchored to
      *  their text, or a list of their own. */
     private shownKind(): CommentLayout {
@@ -1600,62 +1464,66 @@ class Margin {
 
     /** Every comment beside the note, or put away; the choice kept. */
     togglePanel(): boolean {
-        // Shown beside the note (or over its edge): put away; else (floating,
-        // whatever the layout, for want of room): beside the note. Decided
-        // afresh: what is shown may not have been laid out yet.
-        const shown = this.layout !== 'float' && !this.decide().floating
-        this.layout = shown ? 'float' : this.shownKind()
-        this.wanted = !shown
+        // The reader's choice turned: beside the note where there is room
+        // (with none, the comments open under their tags until there is).
+        this.layout = this.layout !== 'float' ? 'float' : this.shownKind()
         this.keep()
-        this.relayout()
-        return true
-    }
-
-    /** Comments level with their text, or a list that scrolls on its own;
-     *  the choice kept. */
-    toggleAnchored(): boolean {
-        this.anchored = !this.anchored
-        if (this.layout !== 'float') this.layout = this.shownKind()
-        this.keep()
-        if (this.layout === 'float') return true
         this.relayout()
         return true
     }
 
     /** The layout changed: placed and drawn again. */
     private relayout() {
-        const { floating, overlay, width } = this.decide()
+        // The panel shown or put away re-wraps the note (its column narrows
+        // or widens): the line in the middle of the frame is kept there, or
+        // the note would show some other part of itself (a long note jumped
+        // into an unrelated code block).
+        const keep = this.readingPlace()
+        const wide = this.view.dom.getBoundingClientRect().width
+        const { floating, width } = this.decide()
         this.floating = floating
-        this.overlay = overlay
         this.dom.style.width = width
         this.scrolledTo = null
         this.place()
-        this.headKey = ''
         this.update()
         this.refreshInline()
+        // Only when the note did re-wrap; and a frame later only if nothing
+        // (the reader) scrolled it in between.
+        if (keep && Math.abs(this.view.dom.getBoundingClientRect().width - wide) >= 1) {
+            this.restore(keep)
+            const scroller = scrollerOf(this.view.dom)
+            const at = () => (scroller ? scroller.scrollTop : window.scrollY)
+            const was = at()
+            requestAnimationFrame(() => {
+                if (at() === was) this.restore(keep)
+            })
+        }
     }
 
-    /** What the head's chevron offers: the settings as switches (anchoring,
-     *  the resolved comments), and the way to put the panel away. */
-    private headItems(resolved: number): ContextMenuEntry[] {
-        return [
-            { label: 'Anchor comments to text', icon: ANCHOR_ICON, checked: this.anchored, onSelect: () => this.toggleAnchored() },
-            SEPARATOR,
-            {
-                label: `Show resolved (${resolved})`,
-                icon: RESOLVED_ICON,
-                checked: this.showResolved,
-                disabled: !resolved && !this.showResolved,
-                onSelect: () => {
-                    this.showResolved = !this.showResolved
-                    void this.settings?.set('comments.showResolved', this.showResolved)
-                    this.headKey = ''
-                    this.update()
-                },
-            },
-            SEPARATOR,
-            { label: 'Hide comments panel', icon: CLOSE_ICON, onSelect: () => this.togglePanel() },
-        ]
+    /** The note's position in the middle of the frame, and where it is on screen. */
+    private readingPlace(): { pos: number; top: number } | null {
+        // The middle of the frame: what is being read (the line at the top
+        // kept, re-wrapping pushed the words under it out of the frame).
+        const scroller = scrollerOf(this.view.dom)
+        const frame = scroller ? scroller.getBoundingClientRect() : new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+        const note = this.view.dom.getBoundingClientRect()
+        const y = Math.min(Math.max(frame.top + frame.height / 2, note.top + 4), note.bottom - 4)
+        if (y <= note.top) return null
+        const at = this.view.posAtCoords({ left: note.left + Math.min(40, note.width / 2), top: y })
+        if (!at) return null
+        const top = this.coords(at.pos, 1)?.top
+        return top === undefined ? null : { pos: at.pos, top }
+    }
+
+    /** The note scrolled so that `place.pos` is where it was on screen. */
+    private restore(place: { pos: number; top: number }) {
+        if (this.view.isDestroyed) return
+        const now = this.coords(place.pos, 1)?.top
+        if (now === undefined || Math.abs(now - place.top) < 1) return
+        // (Not quieting the spy: the place kept is the reader's own.)
+        const scroller = scrollerOf(this.view.dom)
+        if (scroller) scroller.scrollTop += now - place.top
+        else window.scrollBy(0, now - place.top)
     }
 
     private get comments(): CommentsStorage {
@@ -1704,7 +1572,7 @@ class Margin {
     /** Scroll the note so that the text of comment `id` starts level with
      *  the top of its bubble: what is read and what is said about it on one
      *  line. The panel beside the note scrolls with it until it sticks at
-     *  the top of the frame (over the note's edge it stays put), which the
+     *  the top of the frame, which the
      *  scroll allows for; what the note cannot do (its end reached, or the
      *  panel moving with it), the list does, the bubble brought to the text
      *  instead. */
@@ -1726,11 +1594,11 @@ class Margin {
         const now = scroller ? scroller.scrollTop : window.scrollY
         const most = scroller ? scroller.scrollHeight - scroller.clientHeight : document.documentElement.scrollHeight - window.innerHeight
         const panelTop = this.dom.getBoundingClientRect().top
-        const columnTop = this.overlay ? panelTop : (this.dom.parentElement?.getBoundingClientRect().top ?? panelTop)
+        const columnTop = this.dom.parentElement?.getBoundingClientRect().top ?? panelTop
         const inPanel = bubble.getBoundingClientRect().top - panelTop
         // Where the panel's top is once the note is scrolled to `s`: where
         // its column puts it, or stuck at the frame's top.
-        const panelAt = (s: number) => (this.overlay ? panelTop : Math.max(frameTop, columnTop + now - s))
+        const panelAt = (s: number) => Math.max(frameTop, columnTop + now - s)
         const to = Math.max(0, Math.min(most, text + now - frameTop - inPanel))
         this.quietUntil = Date.now() + QUIET
         if (to !== now) {
@@ -1741,14 +1609,19 @@ class Margin {
         if (Math.abs(left) > 1) this.list.scrollTo({ top: Math.max(0, this.list.scrollTop - left), behavior: 'smooth' })
     }
 
-    /** As the note scrolls, in a panel: every card steps out by how near
-     *  the reading line is to its text (by that alone: a click on a card
-     *  takes the note to its text, and the scroll does the rest), and the
-     *  comment whose text is nearest the line, among those in view, is the
-     *  current one (not while the scroll is the editor's own: an
-     *  alignment). Anchored to their text, the cards are still. */
+    /** As the note scrolls, beside the note: every card whose text is in
+     *  the frame is drawn at full strength (`is-in-view`), the others quiet
+     *  (the maintainer: "fully opaque (appear focused) when the editor
+     *  scrolls to their position"), a class turned only when it changes,
+     *  so nothing is drawn again. In a panel, besides, every card steps out
+     *  by how near the reading line is to its text (by that alone: a click
+     *  on a card takes the note to its text, and the scroll does the
+     *  rest), and the comment whose text is nearest the line, among those
+     *  in view, is the current one (not while the scroll is the editor's
+     *  own: an alignment). Anchored to their text, the cards are still. */
     private spy() {
-        if (!this.panel || this.dom.hidden || !this.view.dom.isConnected) return
+        this.keepPlace()
+        if (this.floating || this.dom.hidden || !this.view.dom.isConnected) return
         const state = commentsKey.getState(this.view.state)
         if (!state) return
         const scroller = scrollerOf(this.view.dom)
@@ -1760,8 +1633,11 @@ class Margin {
         for (const c of state.comments) {
             const card = this.cards.get(c.id)
             const range = c.target.whole ? null : c.target.range
-            if (!card || card.dom.hidden) continue
+            if (!card || card.dom.hidden || this.inlined.has(c.id)) continue
             let near = 0
+            // A comment on the whole note (or one whose words are gone) is
+            // about all of it: always in view.
+            let inView = !range
             if (range) {
                 let top: number
                 let bottom: number
@@ -1773,11 +1649,13 @@ class Margin {
                 }
                 const away = Math.abs(top - line)
                 near = Math.max(0, 1 - away / reach)
-                if (!(bottom < frameTop || top > frameTop + frameHeight) && (!best || away < best.away)) best = { id: c.id, away }
+                inView = bottom > frameTop && top < frameTop + frameHeight
+                if (inView && (!best || away < best.away)) best = { id: c.id, away }
             }
-            card.setNear(near)
+            card.dom.classList.toggle('is-in-view', inView)
+            if (this.panel) card.setNear(near)
         }
-        if (best && Date.now() >= this.quietUntil) this.setCurrent(best.id)
+        if (this.panel && best && Date.now() >= this.quietUntil) this.setCurrent(best.id)
     }
 
     /** Mark comment `id` the current one, and keep its card in view in a panel. */
@@ -1816,6 +1694,30 @@ class Margin {
         }
     }
 
+    /** `el` (a composer in a card under its text) brought into the frame:
+     *  the note scrolled down by what the frame cannot show of it, its end
+     *  grown first where the note cannot scroll so far, a layout forced
+     *  before the scroll (CLAUDE.md). Over the note only: a panel's
+     *  list keeps its own. */
+    bringIntoFrame(el: HTMLElement) {
+        if (!this.floating) return
+        const scroller = scrollerOf(this.view.dom)
+        const frame = scroller ? scroller.getBoundingClientRect() : new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+        const bottom = el.getBoundingClientRect().bottom + GAP
+        const over = bottom - frame.bottom
+        if (over <= 0) return
+        const host = this.view.dom.parentElement
+        const end = host ? host.getBoundingClientRect().bottom : frame.bottom
+        if (bottom > end) this.grow(bottom - end)
+        else if (host) void host.offsetHeight
+        this.quietUntil = Date.now() + QUIET
+        // At once, not smoothly: in Chromium the composer's own caret
+        // scrolling (typing starts at once) cut a smooth scroll short.
+        const now = scroller ? scroller.scrollTop : window.scrollY
+        if (scroller) scroller.scrollTo({ top: now + over })
+        else window.scrollTo({ top: now + over })
+    }
+
     /** Room under the note's last lines, by `px` more; laid out at once,
      *  so a scroll asked for next can reach it (a smooth scroll is held to
      *  the range as it was when asked for). */
@@ -1851,8 +1753,13 @@ class Margin {
         const target: EventTarget = scrollerOf(this.view.dom) ?? window
         if (target === this.scrollTarget) return
         this.scrollTarget?.removeEventListener('scroll', this.spying.schedule)
+        this.scrollTarget?.removeEventListener('scroll', this.schedule)
         this.scrollTarget = target
         target.addEventListener('scroll', this.spying.schedule, { passive: true })
+        // A pass too (the cards placed again, once a frame at most): a
+        // keyboard scroll (Ctrl+End) through a note whose blocks change
+        // size as they come into view left the cards where they were.
+        target.addEventListener('scroll', this.schedule, { passive: true })
     }
 
     /** Done looking: the card closed (`id`, over the note), or every one;
@@ -1898,7 +1805,6 @@ class Margin {
             this.heights.delete('new')
         }
         this.over.hidden = !this.draft
-        const resolved = state.comments.filter((c) => c.resolved).length
         const visible = this.floating
             ? state.comments.filter((c) => state.open.includes(c.id))
             : state.comments.filter((c) => !c.resolved || this.showResolved || c.id === state.active)
@@ -1906,23 +1812,6 @@ class Margin {
         if ((!this.floating || this.dom.hidden) && !this.draft) this.ungrow()
         this.dom.classList.toggle('is-floating', this.floating)
         this.dom.classList.toggle('is-panel', this.panel)
-        this.dom.classList.toggle('is-overlay', this.overlay)
-
-        // The head beside the note: how many, and a chevron with the rest
-        // (anchoring, the resolved ones, putting the panel away).
-        const open = state.comments.length - resolved
-        const headKey = `${this.floating}/${this.panel}/${this.anchored}/${open}/${resolved}/${this.showResolved}`
-        if (headKey !== this.headKey) {
-            this.headKey = headKey
-            this.holder.menu?.()
-            const title = el('span', 'ezco-mde-comment-margin-title', plural(open, 'comment'))
-            this.head.replaceChildren(title)
-            if (!this.floating) {
-                const more = labelled(chevron(() => this.headItems(resolved), this.holder), 'Comments panel menu')
-                more.classList.add('ezco-mde-comment-tool', 'is-menu')
-                this.head.append(more)
-            }
-        }
 
         const seen = new Set<string>()
         const inline = this.inlineNow()
@@ -1954,14 +1843,10 @@ class Margin {
             this.dom.hidden = true
             if (!this.draft) this.ungrow()
         }
-        // The comment looked at is the current one; an overlaid panel comes
-        // back from the edge to show it.
+        // The comment looked at is the current one.
         if (state.active !== this.lastActive) {
             this.lastActive = state.active
-            if (state.active) {
-                this.setCurrent(state.active)
-                this.resting?.wake()
-            }
+            if (state.active) this.setCurrent(state.active)
         }
         for (const [id, card] of this.cards) {
             if (seen.has(id)) continue
@@ -1982,29 +1867,59 @@ class Margin {
      *  card under its text, never past the note's frame. Beside the note:
      *  level with its text, none overlapping, the one looked at exactly at
      *  its text. In a panel: in the note's order. Every card fits the frame. */
+    /** Where the reader was, beside the panel: the place in the middle of
+     *  the frame and the note's width then. A layout pass that finds the
+     *  note re-wrapped (a window resized, the panel narrowed or widened)
+     *  puts that place back. */
+    private kept: { place: { pos: number; top: number }; width: number } | null = null
+
     private layout_() {
         if (!this.view.dom.isConnected) return
+        const kept = this.kept
+        this.layoutPass()
+        const width = this.view.dom.getBoundingClientRect().width
+        // Kept while the panel is asked for, shown or (no room) not.
+        if (this.layout === 'float') {
+            this.kept = null
+            return
+        }
+        if (kept && Math.abs(width - kept.width) >= 1) this.restore(kept.place)
+        const place = this.readingPlace()
+        this.kept = place ? { place, width } : null
+    }
+
+    /** The reading place taken again as the reader scrolls (not while the
+     *  note has re-wrapped and a pass has yet to put it back). */
+    private keepPlace() {
+        if (this.layout === 'float' || !this.kept) return
+        const width = this.view.dom.getBoundingClientRect().width
+        if (Math.abs(width - this.kept.width) >= 1) return
+        const place = this.readingPlace()
+        if (place) this.kept = { place, width }
+    }
+
+    private layoutPass() {
         this.placeBeside()
         this.listen()
         if (this.draft) this.placeDraft(commentsKey.getState(this.view.state)?.draft?.ranges[0] ?? null)
-        if (this.dom.hidden) return
-        if (this.overlay) this.fit()
         // A column or panel beside the note takes what is past the note's
-        // column, down to SIDE_MIN; one that would squeeze the column even
-        // then goes over the note's edge (a panel) or floats (a column).
+        // column, down to SIDE_MIN, then narrows the note (`decide`); with
+        // no room at all, it is not shown. Decided before anything else,
+        // hidden or not: asked for and floating for want of room, the
+        // margin is hidden with nothing open, and the panel must come
+        // back when the window widens.
         if (this.layout !== 'float') {
-            const { floating, overlay, width } = this.decide()
-            if (!overlay) this.dom.style.width = width
-            if (floating !== this.floating || overlay !== this.overlay) {
+            const { floating, width } = this.decide()
+            this.dom.style.width = width
+            if (floating !== this.floating) {
                 this.floating = floating
-                this.overlay = overlay
                 this.place()
-                this.headKey = ''
                 this.update()
                 this.refreshInline()
                 return
             }
         }
+        if (this.dom.hidden) return
         const state = commentsKey.getState(this.view.state)
         if (!state) return
         const scroller = scrollerOf(this.list)
@@ -2104,6 +2019,7 @@ class Margin {
             bottom = Math.max(bottom, p.top + p.height)
         }
         this.list.style.minHeight = `${Math.ceil(bottom)}px`
+        this.spy()
     }
 
     private coords(pos: number, side: -1 | 1) {
@@ -2158,10 +2074,9 @@ class Margin {
         this.pass.cancel()
         this.spying.cancel()
         this.unsubscribe?.()
-        this.holder.menu?.()
         this.ungrow()
         this.scrollTarget?.removeEventListener('scroll', this.spying.schedule)
-        this.unplaceOver()
+        this.scrollTarget?.removeEventListener('scroll', this.schedule)
         this.observer?.disconnect()
         for (const card of this.cards.values()) card.destroy()
         this.cards.clear()

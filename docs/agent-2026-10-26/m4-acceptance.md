@@ -1111,3 +1111,109 @@ inks that follow the theme.
 - A commenter drawing: **passes as asked** (refused with a word).
 
 Time: about 0.6 h.
+## comments-2 (2026-11-04)
+
+Branch `wip/comments-2` at `b7506819`, my own dev server on port 5226, 2
+workers. Cases: `accept-c2-*` in
+`src/typescript/markdown-editor/scenarios/accept-comments-2.scenario.mjs`
+(17 cases, both browsers, light and `--dark`, `--acceptance`). Last full
+run: 29/34 (light); the dark run had the same failures plus one flake.
+Study 01 of `comments-design.html` was opened in light and dark and
+compared. Shots: `docs/agent-2026-10-26/shots/m4-accept-comments-2-*.png`
+(50%).
+
+### Item 1: redesign the expanded foot row
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Open the demo thread by its tag; no foot row, no control doubled; Reply… at the foot, says whom it answers; post; React by the byline; a nested reply by my reply's Reply; drawn at depth 2 | fails (one assertion: the composer's buttons fall 31 px below the note's frame) | fails (same, 32 px) | `accept-c2-1-reply-react-nested` | `1-open-light-chromium`, `1-composer-clipped-light-firefox`, `1-nested-{light,dark}-chromium` |
+| Neighbour: two browsers on one share; peer replies, host answers nested, peer sees it | pass | pass | `accept-c2-1n-shared-reply-nested` | `1-shared-peer-light-firefox` |
+| Neighbour: a reaction chip clicked again is taken back | pass | pass (one dark run: the tag click did not open the card, 1 of 6 runs) | `accept-c2-1n-reaction-toggles` | |
+| Neighbour: a reply three deep, three indents | pass | pass | `accept-c2-1n-three-deep` | `1-three-deep-light-chromium` |
+
+Seen: close to study 01 (flat messages, a disc, the handle, the time,
+"Reply…" with my disc); React/Reply/menu show only on the message
+pointed at; the reply-to composer is framed in the accent with "Reply
+to @name", distinct in light and dark. Looked wrong: nested bylines
+truncate the time ("Nov 4, 11:41 …", "Nov 4, 11…") with room to spare in
+the card; at 1400×900 the whole demo page scrolls ~10 px when the card
+opens near the frame's foot (the title bar moves up).
+
+### Item 2: no Resolve button
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Card open: no Resolve/Reopen control, nor any `ezco-mde-comment-action`, with each message pointed at; the menu's Resolve resolves | pass | pass | `accept-c2-2-no-resolve-button` | `2-no-resolve-light-chromium` |
+| Neighbour: the panel's cards, pointed at and clicked | pass | pass | `accept-c2-2n-panel-no-resolve` | |
+| Neighbour: a resolved card shows no Reopen button; the menu's Reopen works | pass | pass | `accept-c2-2n-resolved-no-reopen-button` | |
+
+### Item 3: no panel head
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| ⌘⇧M: no `ezco-mde-comment-margin-head`, no title; ⌘⇧M again puts it away | pass | pass | `accept-c2-3-panel-no-head` | `3-panel-{light,dark}-chromium` |
+| Neighbour: the palette shows and hides it | pass | pass | `accept-c2-3n-palette-toggles` | |
+| Neighbour: a note with no comments (`sharing.md`): no head, nothing shown | pass | pass | `accept-c2-3n-empty-note` | |
+
+### Item 4: no sliding panel
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| 800 and 600 wide: a tag, a posted comment, the pointer at the right edge bring no panel; ⌘⇧M puts it beside the note (800) or not at all (600) | pass | pass | `accept-c2-4-narrow-{800,600}` | `4-narrow-800-asked-light-chromium`, `4-narrow-600-asked-light-firefox` |
+| Neighbour: panel out, window 1000 → 700 → 1000 → 520 → 1400 | fails | fails | `accept-c2-4n-resize-with-panel` | `4-resize-1400-panel-lost-light-chromium` |
+| Neighbour: ⌘⇧M, reload (1400, 800); put away, reload | intermittent (3 of 6 runs fail) | pass (6 of 6) | `accept-c2-4n-reload-keeps-choice` | |
+
+Nothing ever went over the note or slid, in any case or width.
+
+### Item 5: the card in view at full strength
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| A second comment at the top, ⌘⇧M, the wheel only, down to the demo's comment and back up: the card in view opaque, the other faded, each way | pass | pass | `accept-c2-5-wheel-{1400,1000}` | `5-wheel-1000-scrolled-dark-chromium`, `5-wheel-1400-scrolled-light-firefox` |
+| Neighbour: Ctrl+End then Ctrl+Home | pass (once: card 750 px off its words) | fails | `accept-c2-5n-keyboard-scroll` | `5-ctrl-end-blank-light-firefox` |
+
+### What failed or looked wrong, ranked
+
+1. **The panel never comes back after a narrow window** (item 4,
+   neighbour; both browsers, every run). `accept-c2-4n-resize-with-panel`:
+   demo at 1400, ⌘⇧M, resize to 1000 (panel beside, fine), 700 (no
+   panel, as the README says for too little room), back to 1000: no
+   panel; 1400: no panel. The README and the builder's note say "the
+   panel is back when the window widens". Also, the reading place is
+   lost on the way (Comments → Link previews; the builder's open
+   `cm2-critic-resize-keeps-place`).
+2. **Composer buttons below the note's frame** (item 1 itself; both
+   browsers). `accept-c2-1-reply-react-nested`: 1400×900, open the demo's
+   thread, click Reply…, type: Cancel and the filled button sit at
+   y 786 vs the frame's bottom 755 (Chromium; 798 vs 766 in Firefox);
+   the nested composer is clipped the same way. README: "A card never
+   runs past the note's frame". ⌘↵ still posts.
+3. **⌘⇧M is not always kept over a reload in Chromium** (item 4,
+   neighbour; Chromium only, 3 of 6 runs). `accept-c2-4n-reload-keeps-choice`:
+   fresh browser, ⌘⇧M, wait for `idle`, reload: no panel within 5 s
+   (twice at both 1400 and 800, once the opposite: put away, reloaded,
+   back out). Firefox 6/6. Looks like a write that `idle` does not cover
+   or that races the reload.
+4. **Ctrl+End with the panel out: the card and the note disagree**
+   (item 5, neighbour; Firefox 3 of 3 runs with the check, Chromium once).
+   `accept-c2-5n-keyboard-scroll`: two comments, ⌘⇧M, click in the note,
+   Ctrl+End. Firefox: the note's scroll stands still, the frame shows
+   blank with the caret at its top, the commented words are at y −89,
+   yet the demo's card stays at y 657 at full strength. Chromium once:
+   card at y 1411, its words at 657.
+5. Minor: times truncated in nested bylines and in the 188 px panel
+   ("Sep 2…", "Se…", "@theo N."); the demo page scrolls ~10 px when a
+   card opens near the frame's foot; a tag click once did not open its
+   card (Firefox dark, `accept-c2-1n-reaction-toggles`, 1 of 6);
+   `selectWord`'s double click once selected nothing (Chromium, a
+   harness flake in `accept-c2-5n-keyboard-scroll`'s setup).
+
+### Verdicts
+
+1. Foot row redesign: **fails** on the composer running out of the
+   frame (#2); replying, reacting, nested replies and their rendering
+   (also across a share) otherwise pass.
+2. No Resolve button: **passes as asked**.
+3. No panel head: **passes as asked**.
+4. No sliding panel: **passes, with a neighbour failing** (#1, #3).
+5. Full strength in view: **passes, with a neighbour failing** (#4).

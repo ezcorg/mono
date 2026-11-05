@@ -410,6 +410,21 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 peer-and-loading, acceptance) Several peers' carets at one spot
   (`?peer=3`, all at a note's start) stack their name labels over each
   other, unreadable (cosmetic; the presence widget places each alone).
+- (m4 comments-2, read in the code, not tried) A resolved comment stays resolved while anyone's ✅
+  stands (`resolved: mine.some(✅)` in comments.ts reads every
+  identity's): Reopen toggles only the reader's own ✅, so a comment
+  resolved by someone else cannot be reopened by the reader.
+- (m4 comments-2) Headless Chromium here draws emoji as empty boxes (no
+  emoji font on the machine): reactions in the shots look blank.
+- (m4 comments-2) `shortcuts.test.ts` "⌘⇧E shows the file tree…" fails in
+  Firefox alone (the tree's row does not take the focus); not comments'.
+- (m4 comments-2 fix round 2) Under load in Firefox, the first press on
+  a card's chevron right after resolving sometimes opens no menu (once
+  per full matrix run; passes alone). The chevron acts on the press now;
+  cause not found. Times are cut in nested bylines ("Sep 23, 1…").
+- (m4 comments-2 fix round) A thread opened with ⌥↓ is not reachable by
+  Tab from the note (the card is outside its tab order). At about 420 px
+  of room the floating thread card is 64 px wide.
 
 ## codeblock
 
