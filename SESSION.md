@@ -53,7 +53,8 @@ Incidental findings, deferred (see AGENTS.md).
   `expect(editor.isFocused).toBe(true)` after Enter on Italic): the
   focus comes back to the note a frame later in Firefox; pre-existing,
   not presence-selection's.
-- The selection menu's Link and Comment items use emoji for icons
+- (fixed: a0a718aa, Link and Comment take `ui/icons`' glyphs; ⌫ stays.)
+  The selection menu's Link and Comment items use emoji for icons
   (`🔗`, `💬` in `selection-menu.ts`), and Clear formatting `⌫`: the
   rest of the editor's chrome uses its icon font or plain glyphs
   (Footnote took the slash command's `¹`).
@@ -245,7 +246,8 @@ Incidental findings, deferred (see AGENTS.md).
   the flush rule (about a change a word) an hour of typing is ~7200 files.
   Packing a session's changes into one appended file would scale better.
 
-- The demo takes over two minutes to open in Firefox the first time:
+- (progress shown: 431af0dd, in the title bar and codeblock's toolbar;
+  the restore's speed is unchanged.) The demo takes over two minutes to open in Firefox the first time:
   the snapshot restore (`restoreSnapshot`, about 240 files) writes
   roughly 1.7 files a second into Firefox's OPFS through the store
   worker (139 s measured in Playwright's Firefox 155; Chromium takes a
@@ -306,7 +308,7 @@ Incidental findings, deferred (see AGENTS.md).
   nodes, and a suggested fence is a widget.
 ### Mission 4, stream finish (found on the way)
 
-- `testing.ts` read `editor.storage.linkPreview` for the preview cache;
+- (fixed: 94713a92) `testing.ts` read `editor.storage.linkPreview` for the preview cache;
   the storage is `linkPreviews`, so `previews` was always 0 and `idle`
   never waited for a preview fetch. Fixed (m4 finish); a scenario that
   idled past a fetch before may now wait for it.
@@ -488,7 +490,8 @@ Incidental findings, deferred (see AGENTS.md).
   the passwd entry's shell (`getpwuid` through `nix`), `$SHELL` only as a
   fallback when `/etc/shells` lists it (here even the dev shell's bash is
   listed, so the list alone would not have caught it).
-- `@tauri-apps/api` 2.11 against the `tauri` 2.10 crate: `tauri dev` warns
+- (fixed: edb4e010, for eznote: pinned ~2.10.1; ezfilter and icanhaz-app
+  still pin ^2.11.1, below.) `@tauri-apps/api` 2.11 against the `tauri` 2.10 crate: `tauri dev` warns
   of mismatched versions (the pin in Cargo.toml).
 - The terminal's ANSI palette is xterm's default; its blue is dim on the
   dark surface.
@@ -593,7 +596,8 @@ Incidental findings, deferred (see AGENTS.md).
 - The peer's titlebar search sometimes shows no file name after a share is
   opened in it (the toolbar's filepath is not updated by `share.open`
   every time).
-- Two writers' keys can hash to the same one of the six tint hues
+- (fixed: a05a7aba, the tints of the people present spread over the
+  three pairs; a fourth person shares a pair.) Two writers' keys can hash to the same one of the six tint hues
   (`hueOf`): their text and carets are then indistinguishable.
 - Live mode's `connectPeers` adds a link's non-`memory:` peer addresses
   to the set of keys it compares and connects by; with iroh those are
@@ -1055,7 +1059,8 @@ Incidental findings, deferred (see AGENTS.md).
   "javascript" in the field) and `fence-outside-share` 5 of 6, Chromium
   too: left to the fast-suite stream (nothing in this stream's diff
   explains them).
-- (live-fixes, critique 3.) Link previews are fetched for half-typed URLs
+- (fixed: 94713a92, the receiving side waits live mode's `maxWait`; the
+  typing side's own pauses mid-URL still fetch.) (live-fixes, critique 3.) Link previews are fetched for half-typed URLs
   while a peer types one live (`https://o`, `https://og`, `https://ogp.`
   in the dev server's log): the own-line rule takes an unlinked URL, so
   each change arriving mid-URL is a new own-line URL and a new fetch.
@@ -1303,7 +1308,8 @@ Incidental findings, deferred (see AGENTS.md).
   scenario throws, a wait running out) and passes the rest; 46/46 twice
   on the stream's own server. An intermittent in the new comments
   matrix, not traced.
-- (m4 lead.) The scenario runner died whole on an unhandled rejection
+- (fixed: 4bcc313c, an `unhandledRejection` handler charges the scenario
+  of the moment.) (m4 lead.) The scenario runner died whole on an unhandled rejection
   from `accept-idb.scenario.mjs`'s `download()` ("waiting for event
   'download'" ran out after the scenario had ended, Firefox) during a
   whole-suite run on the gate server: 26 scenarios in, the process

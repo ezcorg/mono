@@ -75,7 +75,7 @@ const twinHostAlone = {
  * critic5-first-click-other-made-twin; `none`: it presses nothing).
  */
 /** Why the twin case is `open` (here and critic5-first-click-other-made-twin). */
-export const TWIN_OPEN = 'reproduced once (Firefox, a gate run), passing in every run since (7 and more): the joiner’s replayed press on task B while the host retypes task A into B’s text ends with one ticked item holding both paragraphs, on both sides; the press is needed (finish-twin-concurrent-none passes), the host’s half alone is fine; not traced (m4 finish, item 1’s bounded hour)'
+export const TWIN_OPEN = 'reproduced once (Firefox, a gate run), then failing 3 of 3 in Firefox in the m4 cleanup (Chromium 3 of 3 passing): the joiner’s replayed press on task B while the host retypes task A into B’s text ends with one ticked item holding both paragraphs, on both sides; the press is needed (finish-twin-concurrent-none passes), the host’s half alone is fine; not traced (m4 finish, item 1’s bounded hour)'
 
 const twinConcurrent = (press) => ({
     name: `finish-twin-concurrent-${press}`,
@@ -943,8 +943,9 @@ const fnJoinerTwoLinks = {
     // m4 finish, fix round 2: one cause fixed (a start for another note was
     // handed the start under way); still seen once in 10 runs after, under
     // load: the joiner on test.md, no session at all (`live.on` false, no
-    // error said), share B current and synced. Not traced further.
-    open: 'intermittent under load: the joiner shows the second link’s note with no live session started and nothing said; one cause fixed (start() handed another note’s start), the rest not traced',
+    // error said), share B current and synced. Not traced further. Its
+    // `open` marker went in the m4 cleanup (3 of 3 runs in both browsers,
+    // one worker); if the whole suite's load brings it back, it is that.
     tags: ['accept', 'accept-fn', 'item-2'],
     async run(t) {
         const host = await t.host()

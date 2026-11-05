@@ -41,8 +41,8 @@ the gutter stays at the text's edge. Right of the note stands the
 annotation column, the note's right inset (the comments are off until the
 work ships: see [Comments](#comments)). Each comment ends with its tag, in
 the line after its words, which opens its thread in a card under them;
-the panel of every comment stands beside the note on request (⌘⇧M), over
-the note's edge where there is no room.
+the panel of every comment stands beside the note on request (⌘⇧M), the
+note narrowing for it; with no room at all there is no panel.
 
 With `fs` alone the editor keeps a vault of its own over it, so wikilinks,
 search and renames work without the host building one.
@@ -693,9 +693,9 @@ busy as `user-css`), `restore` (the host's preparation of the vault,
 `showVaultProgress`: the last `done`/`total` said, kept after the end,
 `active`, and whether the title bar's line is `drawn`; busy as `restore`
 while active; null when none was said) and `busy`: the reasons it is not
-idle (`settings`, `loading`, `blocks`, `held`, `save`, `live-typing`,
-`live-work`, `presence`, `joining`, `preview`, `fence-files`, `user-css`,
-`restore`, and
+idle (`settings`, `loading`, `blocks`, `comments`, `held`, `save`,
+`live-typing`, `live-work`, `presence`, `joining`, `preview`,
+`fence-files`, `workspace`, `user-css`, `restore`, and
 `host:<name>` for a host's work). Two pages are in step when both are
 idle and their `live.changes` agree.
 

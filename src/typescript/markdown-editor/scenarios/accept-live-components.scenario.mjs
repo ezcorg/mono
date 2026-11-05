@@ -2539,7 +2539,7 @@ for (const variant of ['other-made-twin', 'both-twins-edited']) {
         // host's clipboard holds the share link the scenario copied.)
         name: `critic5-first-click-${variant}`,
         // (m4 finish, item 1: the bounded look; see accept-finish's twin cases.)
-        ...(variant === 'other-made-twin' ? { open: 'reproduced once on the merge (Firefox) and once by finish-twin-concurrent-press, passing in every run since: the joiner’s replayed press on task B while the host retypes task A into B’s text ends with one ticked item holding both paragraphs, on both sides; the press is needed (finish-twin-concurrent-none passes), the host’s half alone is fine; not traced (m4 finish, item 1’s bounded hour)' } : {}),
+        ...(variant === 'other-made-twin' ? { open: 'reproduced once on the merge (Firefox) and once by finish-twin-concurrent-press, then failing 2 of 3 in Firefox in the m4 cleanup (Chromium 3 of 3 passing): the joiner’s replayed press on task B while the host retypes task A into B’s text ends with one ticked item holding both paragraphs, on both sides; the press is needed (finish-twin-concurrent-none passes), the host’s half alone is fine; not traced (m4 finish, item 1’s bounded hour)' } : {}),
         tags: ['accept', 'final3', 'item-5a', 'critic'],
         async run(t) {
             const host = await t.host()

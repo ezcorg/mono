@@ -197,7 +197,7 @@ demo. So, for any change that shows:
   calling it a regression. A vitest run can also wedge on a cold cache's
   "optimized dependencies changed. reloading" mid-run; if a run is silent
   for minutes with idle Chromium processes, kill it and run again.
-- Comment ids in a mark's `data-comments` are in text order: on a line two
+- Comment ids in a tag's `data-comments` (`comment-gutter.ts`) are in text order: on a line two
   comments start on, the one whose text starts first comes first, and is
   the one a toggle looks at.
 - Settings are read asynchronously (a file read): a feature built before
@@ -307,8 +307,8 @@ demo. So, for any change that shows:
   gutter's less the pill's inset.
 - The toolbar's state icon is the open file's at rest and the search's
   while the field is focused, has results, or is pointed at
-  (`updateStateIcon`); the copy button still takes it over on hover inside
-  a code block. A mode's own glyph (naming, settings, browse, delete) is
+  (`updateStateIcon`); nothing else takes it over (the copy button that did
+  on hover in a code block is gone). A mode's own glyph (naming, settings, browse, delete) is
   left alone.
 - Adjacent fences are one window with tabs (`extensions/code-tabs.ts`,
   runs from `code-runs.ts`). Which fence is shown is view state like a
