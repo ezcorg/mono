@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream self-reference (B6): a note that embeds itself, one matrix
 // ==============================================================================

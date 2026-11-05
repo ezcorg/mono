@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Publishes witmproxy to crates.io at a version. Usage: release-witmproxy.sh <version> [--dry-run]
 # cargo reads the token from CARGO_REGISTRY_TOKEN.
 set -euo pipefail

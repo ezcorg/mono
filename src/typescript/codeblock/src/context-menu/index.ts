@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { currentFileField, regionField } from "../editor";
 import type { LineRange } from "../utils/region";
 import { Extension } from "@codemirror/state";

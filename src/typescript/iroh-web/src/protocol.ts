@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What the main thread and the endpoint's worker say to each other.
  *

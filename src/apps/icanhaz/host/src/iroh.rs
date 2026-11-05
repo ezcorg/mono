@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The peer path: wRPC over iroh. The daemon's endpoint id *is* the broker's
 //! identity, and the QUIC handshake proves the caller's, which every
 //! invocation carries as its context.

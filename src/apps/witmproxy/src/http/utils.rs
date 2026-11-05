@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use salvo::http::response::Parts;
 use wasmtime_wasi_http::p3::Response as WasiResponse;
 

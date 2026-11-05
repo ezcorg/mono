@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Extracts the OpenAPI spec from a running witmproxy server (or starts a temp one)
 # and stores it in the well-known api/generated/ directory.
 #

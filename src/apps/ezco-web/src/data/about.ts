@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Who we are. The framed manifesto in the room, the sections on /about. */
 export interface Statement {
 	text: string;

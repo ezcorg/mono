@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Lightweight i18n module inspired by chrome.i18n.
 //
 // Usage:

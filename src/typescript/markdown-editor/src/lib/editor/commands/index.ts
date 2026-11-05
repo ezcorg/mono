@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { SlashCommand } from '../extensions/slash-commands'
 import type { Transaction } from '@tiptap/pm/state'
 import { keepApartFromCodeAbove } from '../extensions/code-tabs'

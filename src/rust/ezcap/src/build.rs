@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Build-script support: generate a host's CEL environments from its WIT and
 //! write them where `include_str!` can embed them, so the daemon needs no WIT
 //! on disk at runtime. Call from `build.rs`:

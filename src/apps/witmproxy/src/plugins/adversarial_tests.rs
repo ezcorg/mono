@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Adversarial tests: hostile plugin behaviour exercised against the host.
 //!
 //! Split into two layers.

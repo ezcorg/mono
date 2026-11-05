@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Core proxy functionality and plugin API surface tests.
 //!
 //! These tests use only the `reqwest` HTTP client (no external binaries

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A comment's Markdown shown as the note shows it: a read-only editor of
  * the note's own make (the host's extensions, so the same code blocks over

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Search over a vault: every file by its path and name, and every note by
  * its title, headings and text. The index holds tokens, not text: the

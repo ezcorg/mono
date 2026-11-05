@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Which files a share may write on the replica that holds the vault
 // ==============================================================================

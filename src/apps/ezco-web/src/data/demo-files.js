@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export const files = [
 	['example.ts', `// Type inference and generics
 interface User {

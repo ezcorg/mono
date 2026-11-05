@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * How replicas reach each other: a transport, beneath the port protocol.
  *

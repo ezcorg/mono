@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Test scaffolding shared by unit tests and the `e2e` integration crate.
 //!
 //! Exempt from the panic-adjacent lints the rest of the crate denies. These

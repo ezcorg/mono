@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A tiny stateful resource component: `counter` with a constructor + two
 //! methods. It exists only to prove the host can serve guest-exported resources
 //! over wRPC — the same machinery (a shared `Store` + `SharedResourceTable`) the

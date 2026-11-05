@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /* witmproxy/noshorts: Shorts UI, and the ad slots that sit in the same feed. */
 ytd-guide-entry-renderer:has(a[title="Shorts"]),
 ytd-mini-guide-entry-renderer[aria-label="Shorts"],

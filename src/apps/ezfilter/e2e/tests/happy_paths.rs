@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! End-to-end happy-path tests for ezfilter.
 //!
 //! Each test spins up a real witmproxy backend, launches the ezfilter Tauri app

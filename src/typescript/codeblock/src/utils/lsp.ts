@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { vfsPort, type VfsInterface } from "@joinezco/storage";
 import * as Comlink from 'comlink';
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";

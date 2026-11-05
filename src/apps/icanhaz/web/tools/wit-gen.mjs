@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
 // WIT → TypeScript wRPC binding generator.
 //
 //   wit-gen.mjs <wit-dir> <interface> <out.ts>

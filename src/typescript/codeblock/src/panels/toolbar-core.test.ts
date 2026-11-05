@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { memoryVfs } from '@joinezco/storage';

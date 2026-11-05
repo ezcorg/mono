@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export { Vault, type VaultOptions, type VaultLinks } from './vault.js'
 export * from './links/types.js'
 export {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Node as PMNode } from '@tiptap/pm/model'
 
 /** Slugify heading text into a URL-fragment-safe id (lowercase, hyphenated). */

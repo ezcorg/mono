@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The `conf` Subcommands derive emits private helper structs for named-field
 // variants, which surface through the generated impls on our `pub` command
 // enums. This is benign (the helpers are an implementation detail), so allow it.

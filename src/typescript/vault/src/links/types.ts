@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The link contracts a host supplies to the editor. The editor renders and
  * follows links through a `LinkResolver` and shows backlinks through a

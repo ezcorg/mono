@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A filesystem on the other side of a message port: a worker's
  * `VfsInterface`, used here as if it were local.

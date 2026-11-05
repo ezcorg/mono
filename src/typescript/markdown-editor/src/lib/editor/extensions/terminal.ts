@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Terminals in the note: a ```` ```terminal ```` fence is a code window
  * whose code area is a live shell (xterm.js) instead of CodeMirror's text.

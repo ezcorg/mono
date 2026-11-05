@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { InputRule, nodeInputRule } from '@tiptap/core'
 import HorizontalRule from '@tiptap/extension-horizontal-rule'
 import { asksForFrontMatter } from './front-matter'

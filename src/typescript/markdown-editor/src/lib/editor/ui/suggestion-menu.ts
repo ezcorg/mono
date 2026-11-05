@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The menus that open under what is being typed: the slash commands after
  * `/`, the vault's notes after `[[`, the emoji after `:`. Each extension

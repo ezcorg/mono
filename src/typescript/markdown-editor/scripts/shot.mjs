@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
 // A screenshot of the demo (`pnpm dev`, http://127.0.0.1:5173) after a snippet
 // has run against the editor: the way to look at what a change does, in
 // light or dark, at any width, before and after.

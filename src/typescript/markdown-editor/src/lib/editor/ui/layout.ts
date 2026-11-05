@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What the chrome needs to know about where it stands: where a piece of it
  * is mounted, and what scrolls the note; and how it keeps up when that

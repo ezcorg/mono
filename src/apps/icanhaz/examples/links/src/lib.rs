@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Backlinks for a vault of markdown notes: a capability someone authored
 //! for the editor, not one the daemon ships. It imports the filesystem
 //! capability and opens the vault with the grant it was itself opened with:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! OpenTelemetry integration for witmproxy.
 //!
 //! Provides tracing, metrics, and logging export via OTLP when the `otel` feature

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A filesystem **wrapper**: the reference for sitting in front of the
 //! filesystem capability. It imports `wasi:filesystem/types` and
 //! `icanhaz:nocap/filesystem` from the component behind it (the shipped capability, or

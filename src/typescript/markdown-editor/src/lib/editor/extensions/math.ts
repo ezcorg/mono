@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Math: `$…$` inline and `$$…$$` as a block, typeset until the caret enters
  * it, then edited as TeX source (see `source-view.ts`).

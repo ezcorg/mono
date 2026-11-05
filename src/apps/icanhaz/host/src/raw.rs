@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The daemon's own capability implementations, as the host layer a shipped
 //! capability component imports (`wit/host.wit`): the consent gate, and the
 //! raw operations behind process, terminal, watch, inference and workspace.

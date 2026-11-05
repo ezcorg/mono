@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Storage in a browser: vaults in the Origin Private File System or in
  * IndexedDB, kept off the main thread and shared by every page and worker

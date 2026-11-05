@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! icanhazd — serve the NoCap surface (the consent **broker** plus the real
 //! `wasi:filesystem`, **terminal**, **process**, **workspace**, and **watch**
 //! capabilities) over BOTH WebTransport (QUIC, the primary browser transport) and

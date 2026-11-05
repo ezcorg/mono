@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // `witm` is a user-facing CLI: printing results to stdout is the whole point
 // here. The workspace-level `print_stdout`/`print_stderr` lints exist to keep
 // diagnostics out of the daemon and proxy paths, where they must go to

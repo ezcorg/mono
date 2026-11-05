@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault in the Origin Private File System: the browser's own disk.
  *

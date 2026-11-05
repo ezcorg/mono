@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A novel capability that builds on the filesystem. The daemon composes the
 //! shipped filesystem capability in front of this component; `open` presents
 //! the component grant, which the gate resolves to the filesystem grant

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A first pass at recognising clickbait and ragebait from a title alone.
 //!
 //! This is deliberately a transparent, testable heuristic rather than a

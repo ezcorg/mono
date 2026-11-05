@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Types matching the witmproxy WIT world plugin interface (wit/world.wit).
 // These represent the plugin input-config schema and are NOT part of the
 // REST API -- they're used by the plugin config UI to render dynamic forms.

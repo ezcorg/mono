@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Performance-characteristic tests for the plugin execution path.
 
 use crate::events::Event;

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # The memory of a running eznote, process by process (Linux).
 #
 #   scripts/memory.sh [<pid>]

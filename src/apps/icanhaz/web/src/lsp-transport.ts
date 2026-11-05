@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An LSP transport over the wRPC **process** capability: spawn a host language
 //! server (e.g. rust-analyzer) and bridge its stdio LSP wire to the `Transport`
 //! shape `@codemirror/lsp-client` consumes (send / subscribe / unsubscribe of raw

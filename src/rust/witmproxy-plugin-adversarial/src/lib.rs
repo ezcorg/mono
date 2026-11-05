@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A deliberately hostile witmproxy plugin, used as a test fixture.
 //!
 //! Each attack is selected at runtime through the plugin's `mode` configuration

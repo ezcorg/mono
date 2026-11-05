@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Blockquote } from '@tiptap/extension-blockquote'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'

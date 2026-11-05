@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Drives a real Chrome through witmproxy against the stand-in YouTube page
 // and reports what the plugin's injected agent did, as one JSON line on
 // stdout. Invoked by tests/integration_tests.rs; runnable by hand:

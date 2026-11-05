@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, TokenData, Validation, decode, encode};
 use salvo::handler;
 use salvo::http::StatusCode;

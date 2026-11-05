@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The radio on the shelf: a YouTube player kept out of sight (audio only). Hovering the radio warms the player up so the
    click that switches it on can call play synchronously, which Safari's autoplay rules require. Nothing from YouTube loads
    before you hover or touch the radio. */

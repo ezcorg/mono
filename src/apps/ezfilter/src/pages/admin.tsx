@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, createResource, For, Show } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import {

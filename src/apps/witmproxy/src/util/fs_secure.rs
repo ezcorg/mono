@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Helpers for writing files and directories that may contain secrets with
 //! restrictive permissions.
 //!

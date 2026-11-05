@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import Link, { type LinkOptions } from "@tiptap/extension-link";
 import { InputRule } from "@tiptap/core";
 import type { Mark, Node as PMNode } from "@tiptap/pm/model";

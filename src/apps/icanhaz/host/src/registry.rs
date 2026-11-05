@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The daemon's own OCI registry, when one is served: the component store
 //! behind the distribution API, so `wkg`, `oras`, wassette and another
 //! icanhaz can pull a component by `name:tag` and push one. It holds only

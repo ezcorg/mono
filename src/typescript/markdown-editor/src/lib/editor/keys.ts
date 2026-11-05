@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The editor's configurable keys: the palette's (⌘P, and its commands
  * alone), the block menu's and the comment's, as settings (`keys.*` in

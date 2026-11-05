@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // The live timing windows, proved fast and (once each, `slow`) in real time
 // ==============================================================================

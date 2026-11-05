@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The link grammar of a note, in one place: the editor's Markdown parser and
  * the vault's link index both use it, so what the editor renders as a link is

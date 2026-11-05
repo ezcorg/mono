@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="vite/client" />
 
 /** Set by vitest.config.ts: whether the bake-off's measurements run (`BAKEOFF_MEASURE=1`). */

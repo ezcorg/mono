@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Minimal wRPC client for *simple* functions (string / list<u8> / result; no
  * resources or streams), over either transport the browser offers:

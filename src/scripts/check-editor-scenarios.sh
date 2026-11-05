@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # The markdown editor's scenario suite (src/typescript/markdown-editor/scenarios)
 # as CI runs it, runnable at home inside the dev shell: the demo's dev server
 # in the background, the whole fast suite in Chromium and Firefox, then the

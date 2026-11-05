@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Regions: some lines of a file, shown and edited on their own (in a note,
  * a fence such as ```` ```src/lib.rs#L40-L80 ````). The file stays the

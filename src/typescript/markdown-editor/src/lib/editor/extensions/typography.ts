@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Typing replacements: `--` becomes an em dash and `...` an ellipsis as
  * they are typed in prose, each a setting (`typography.emDash`,

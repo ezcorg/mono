@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The store: a dedicated worker holding vaults in the OPFS or IndexedDB (in
  * memory where there is neither). Only a dedicated worker gets synchronous

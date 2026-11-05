@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault in IndexedDB: the browser store Firefox makes cheap.
  *

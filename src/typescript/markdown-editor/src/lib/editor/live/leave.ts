@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Editor } from '@tiptap/core'
 import { persistenceOf } from '../extensions/filesystem'
 import { liveOf } from './live'

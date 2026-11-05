@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Generate the `ezco:ezcap` CEL environments for icanhaz's capability kinds
 //! from `../wit` at build time and embed them as JSON (see
 //! `ezcap::build::write_envs`). One environment per grant *kind* tag (`kind_tag`

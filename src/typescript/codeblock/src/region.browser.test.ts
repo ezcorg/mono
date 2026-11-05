@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EditorView } from '@codemirror/view';
 import { memoryVfs, type VfsInterface } from '@joinezco/storage';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use salvo::http::{StatusCode, StatusError};
 use salvo::oapi::extract::{JsonBody, PathParam};
 use salvo::oapi::{ToSchema, endpoint};

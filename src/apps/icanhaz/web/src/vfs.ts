@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A `VfsInterface` (`@joinezco/storage`'s contract) backed by the host's
 //! real `wasi:filesystem@0.2` over wRPC — the seam that lets the markdown-editor /
 //! codeblock edit host files remotely, gated + scoped by a NoCap grant.

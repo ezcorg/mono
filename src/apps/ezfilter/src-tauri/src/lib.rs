@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use serde::Serialize;
 use std::process::Command;
 use std::sync::Mutex;

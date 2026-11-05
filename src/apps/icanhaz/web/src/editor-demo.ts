@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Flagship demo — the real @joinezco/markdown-editor editing real HOST files in
 //! the browser over wRPC, gated by consent, styled as the "custom" mac-window.
 //! All the wiring lives in `mac-demo.ts`; this page just picks the default file.

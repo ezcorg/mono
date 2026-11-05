@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { StyleModule } from 'style-mod';
 
 const darkModeStyles: Record<string, string> = {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Router, Route } from "@solidjs/router";
 import { Layout } from "./components/layout";
 import LoadingPage from "./pages/loading";

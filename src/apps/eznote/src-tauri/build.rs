@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 fn main() {
     // The terminal (src/terminal.rs) is an inlined plugin, so its commands
     // get permissions of their own (`terminal:allow-open`, …, and

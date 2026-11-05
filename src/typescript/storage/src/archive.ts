@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault as one archive: every file and folder of a `VfsInterface` (the
  * notes, the version log in `.vault/`, comments, settings) in a zip, and

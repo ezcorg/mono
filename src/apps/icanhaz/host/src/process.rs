@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **process** capability — spawn a host program the requestor *names* (its
 //! `image` pinned by the grant) over wRPC, with piped stdio and no PTY. `spawn(
 //! grant, args, stdin) -> result<stream<u8>, string>`: `stdin` carries bytes to

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A wRPC client for the daemon's WebSocket port from a native program (the
 //! `icanhaz` command line). The daemon multiplexes every invocation over one
 //! socket (`serve::serve_ws_mux`: frames of `[id: u32 LE][kind: u8][payload]`,

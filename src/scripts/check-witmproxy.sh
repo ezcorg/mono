@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Everything CI checks for witmproxy, runnable at home: formatting and clippy (LINT=0 skips the lint-only steps, which CI
 # runs on Linux alone), the signed test plugins, the library tests, the docs, and the binary.
 set -euo pipefail

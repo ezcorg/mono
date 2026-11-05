@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
 import { memoryVfs } from '../memory.js'
 import { isHidden, normalizePath } from '../path.js'

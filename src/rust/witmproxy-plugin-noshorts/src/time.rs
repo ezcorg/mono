@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local wall-clock arithmetic on top of `(unix seconds, utc offset)`.
 //!
 //! The host clock hands the guest a Unix timestamp and its own time zone

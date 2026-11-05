@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The daemon's durable store: an encrypted SQLite file (`ezdb`) keyed from the
 //! OS keychain, or a `0600` key file beside it where there is no keychain.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The editor's popovers: one tippy, one "closed by a press elsewhere", one
  * rect from a range of text. Every floating surface of the chrome (the

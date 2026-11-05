@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Show, createSignal, onCleanup, createEffect } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { Bug, Trash2, RotateCcw, Info, X, AlertTriangle, Activity } from "lucide-solid";

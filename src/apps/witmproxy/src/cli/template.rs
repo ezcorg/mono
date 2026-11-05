@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plugin project scaffolding.
 //!
 //! Replaces the `cargo-generate` dependency, which pulled in libgit2, libssh2

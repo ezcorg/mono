@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! icanhaz, as witmproxy uses it: install-time consent and plugin
 //! configuration, both decided and edited at the tray app.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, createEffect, createResource, For, Show, Switch as SolidSwitch, Match } from "solid-js";
 import { useParams, useNavigate } from "@solidjs/router";
 import {

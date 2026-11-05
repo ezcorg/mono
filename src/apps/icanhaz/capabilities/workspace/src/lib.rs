@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `workspace` capability: a `workspace` object is the capability
 //! for one filesystem grant; `root-path` discloses the host path of its jail
 //! through the raw layer.

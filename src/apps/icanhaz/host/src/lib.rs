@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! icanhaz host — the daemon's capability providers + serving layer.
 //!
 //! Authority is never ambient: every capability is consent-gated through the

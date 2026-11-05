@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Builds the iroh-web crate for the browser and runs wasm-bindgen over it,
 # into src/wasm/ (gitignored; `build` copies it into dist/).
 #

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
 // The storage benchmark: the maintainer's shape (Mozilla bug 2072928:
 // 2,000 files of 4 KiB, each created, written, closed, then deleted) in a
 // dedicated worker of each browser, raw and through each backend, printing

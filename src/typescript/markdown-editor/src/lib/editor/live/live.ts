@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { decodeChange } from '@automerge/automerge/slim'
 import { keptPosition } from '../extensions/doc-diff'

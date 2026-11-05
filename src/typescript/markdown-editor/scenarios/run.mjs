@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // The scenario runner: the demo driven as the maintainer drives it
 // ==============================================================================

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A comment's tag: the way to a comment, in the line (the study "In the
  * line", /work/handoff/comments-design.html #s1). At the end of each

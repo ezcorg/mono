@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A share (RFC §3.1): a snapshot of chosen files, forked out of a vault into
  * a store of its own, with a link. Not the vault: nothing of the vault

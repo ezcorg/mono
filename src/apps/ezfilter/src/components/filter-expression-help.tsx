@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { HelpCircle } from "lucide-solid";
 import { Tooltip } from "@kobalte/core/tooltip";
 import { t } from "../lib/i18n";

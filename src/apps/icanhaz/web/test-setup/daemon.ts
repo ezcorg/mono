@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Vitest globalSetup: build + launch the icanhaz daemon on a FREE port, and hand its
 // WebSocket URL to the tests via `provide` / `inject`. This makes the browser suite
 // self-contained and — crucially — immune to a running `icanhaz` app already holding

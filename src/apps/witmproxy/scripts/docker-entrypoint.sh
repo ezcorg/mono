@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
 set -e
 
 # If no args, or the first arg is a flag (starts with '-'), assume the user

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::cert::CertificateFormat;
 use crate::cert::generator::{CertificateBundle, DeviceInfo, Platform};
 use askama::Template;

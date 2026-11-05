@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The site: its address, its one line, and the pages that exist as real URLs (see src/pages/*). */
 export const SITE = 'https://joinez.co';
 export const TAGLINE = 'your friendly neighborhood tech collective';

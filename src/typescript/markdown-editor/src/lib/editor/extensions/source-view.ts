@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Source on focus: nodes shown rendered (math typeset, front matter as a
  * table of properties) until the caret is in them, then as the source they

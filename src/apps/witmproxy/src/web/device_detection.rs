@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::cert::generator::{Browser, DeviceInfo, Platform};
 
 pub fn detect_device_from_user_agent(user_agent: &str) -> DeviceInfo {

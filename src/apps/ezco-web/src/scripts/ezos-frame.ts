@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The chrome of a demo document framed by the laptop's OS window (src/room/demos.js): a title bar carrying the program's
    icon, its file-search toolbar (centred, like a window's search field), a link to its source and the window buttons,
    which ask the room (postMessage) to minimise or close. The room passes its theme as ?lit at first, then by message;

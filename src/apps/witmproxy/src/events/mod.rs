@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use anyhow::{Result, bail};
 use cel_cxx::Activation;
 use wasmtime::Store;

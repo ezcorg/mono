@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Front matter: the YAML block a note may open with, between `---` fences.
  * It is where a note keeps its properties, and its identity (`id:`, RFC §3).

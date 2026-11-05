@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::config::{AppConfig, Instance, UpdateConfig, system_app_dir};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};

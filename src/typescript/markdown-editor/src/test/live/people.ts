@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { memoryNetwork, memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Callouts: a blockquote whose first line names a kind, as Obsidian writes
  * them (GitHub's alerts are the same syntax):

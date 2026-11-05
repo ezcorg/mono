@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # A bidiff patch from the previous witmproxy release's binary to this one's, at dist/<artifact>.bidiff-from-<prev>.
 # Usage: patch-witm.sh <version> <artifact>   (needs gh, signed in; prints the patch path, or nothing if there is no previous release)
 set -euo pipefail

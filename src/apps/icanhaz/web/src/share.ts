@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Share bundles: how a document travels with the authority its blocks need.
 //
 // A bundle is `{document, issuer, grants: [certificate…]}` as a prefixed

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault on the local disk through Node's `fs`, rooted at a directory:
  * every path resolves inside it (`..` cannot climb out). For tests, command

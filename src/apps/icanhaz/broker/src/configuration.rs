@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Declared configuration: what a capability asks the user to fill in, typed by
 //! an `ezco:ezcap/forms` schema (the analogue of a witmproxy plugin's
 //! configuration), and the generic operations the consent app uses to list,

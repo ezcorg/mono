@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A plugin's configuration and scopes as a file beside it.
 //!
 //! `--plugin-dir` makes a directory the deployment: drop a component in, it

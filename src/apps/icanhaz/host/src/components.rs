@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The component store (Tier 3 of authoring, §14 of the RFC): capability
 //! components a user brings, validated and kept by hash. Code is fetched and
 //! stored freely; authority is granted separately, when a component is

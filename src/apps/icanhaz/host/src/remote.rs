@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Other brokers, over iroh. A **locator** names one:
 //! `iroh:<identity>?addr=<ip:port>&addr=…`, the identity being the Ed25519
 //! key that signs its certificates and authenticates its QUIC handshake.

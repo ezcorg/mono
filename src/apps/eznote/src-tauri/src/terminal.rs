@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The terminal: the user's login shell in a PTY, for the editor's
 //! ```` ```terminal ```` blocks (`@joinezco/markdown-editor`'s `terminal`
 //! option; the frontend half is `src/lib/terminal.ts`).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Editor } from '@tiptap/core'
 import type { Rights, ShareScope } from '@joinezco/vault'
 import { popover, type Popover } from '../ui/popover'

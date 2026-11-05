@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Loopback invoke/serve over real iroh
 //! endpoints — toy interface roundtrip, concurrent invocations, ≥4 MiB
 //! payloads, and clean errors on peer disconnect mid-call.

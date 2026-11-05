@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
 import { createEditor, MarkdownEditor, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
 import { createWorkspace, type Workspace } from './lib/workspace';

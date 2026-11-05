@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // The chrome: menus, the Commands, save as you type, the indicators' place
 // ==============================================================================

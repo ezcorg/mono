@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Tauri's file watcher events (plugin-fs, `notify` underneath) as the
  * storage contract's `WatchEvent`s: one per path the event names, relative

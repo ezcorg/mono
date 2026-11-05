@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 
 export const detectIndentationUnit = (content: string, limit: number = 1024): string | null => {
     const lines = content.split(/\r?\n/, limit).filter(line => line.trim().length > 0);

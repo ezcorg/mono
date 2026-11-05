@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::context::MonoContext;
 use crate::error::MonoError;
 use crate::project::{Project, ProjectKind, read_cargo_version, write_cargo_version};

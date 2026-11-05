@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The HTML the plugin serves and injects: the block page, the agent
 //! document, and the fragments spliced into YouTube's own pages.
 

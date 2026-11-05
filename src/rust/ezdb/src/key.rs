@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where the database key comes from.
 
 use std::path::PathBuf;

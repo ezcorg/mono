@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { EditorView } from '@codemirror/view';
 
 // Font size helpers — all relative to --cm-font-size so changing the

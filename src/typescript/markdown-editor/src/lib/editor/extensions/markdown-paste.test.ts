@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createEditor, MarkdownEditor } from '../index'
 import { createTestContainer, cleanupEditor, getMarkdownContent, posOf } from '../../../test/utils'

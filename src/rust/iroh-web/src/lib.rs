@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An iroh endpoint for the sync layer, built for the browser.
 //!
 //! The sync layer (`@joinezco/storage`'s `Transport`) needs three things of a

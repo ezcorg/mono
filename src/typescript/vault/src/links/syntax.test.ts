@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
 import { decodeDestination, formatWikilink, parseWikilink } from './syntax.js'
 import { rewriteLinks, scanLinks } from '../parse.js'

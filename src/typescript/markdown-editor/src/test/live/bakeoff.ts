@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { commands } from 'vitest/browser'
 import { Extension } from '@tiptap/core'
 import { Node as PMNode, type Schema } from '@tiptap/pm/model'

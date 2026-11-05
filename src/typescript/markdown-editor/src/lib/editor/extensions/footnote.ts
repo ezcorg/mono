@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Footnotes: a reference `[^label]` in the text and its definition
  * `[^label]: …` as a block, where it was written (footnote plugins usually

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The previews the host has fetched, kept so a link is fetched once a week
  * at most, whatever the editors, notes and sessions that show it.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A style sheet of the reader's own, from the vault (`editor.css`, a vault
  * path): "it should be possible to change any editor styling in the editor

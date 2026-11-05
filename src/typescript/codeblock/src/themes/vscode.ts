@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { tags as t } from "@lezer/highlight";
 import { createTheme, type CreateThemeOptions } from "./util";
 import { StyleModule } from "style-mod";

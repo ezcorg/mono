@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { statTime, type VfsInterface } from "@joinezco/storage";
 import { FileSystem, FileType } from '@volar/language-service';
 import { URI } from 'vscode-uri';

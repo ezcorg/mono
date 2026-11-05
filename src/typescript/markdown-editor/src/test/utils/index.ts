@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What a test of the editor reaches for: the base (a container, an editor,
  * a wait), tracked editors and vaults, the chrome by its labels, places in

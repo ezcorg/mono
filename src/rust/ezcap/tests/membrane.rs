@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The membrane end to end: dotted declarations type-check, admission binds
 //! and evaluates, narrowing never widens, unbound variables deny, counters
 //! advance only on admission, revocation cascades.

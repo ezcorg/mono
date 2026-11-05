@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Main library entry point
 export * from './editor/index';
 export type { MarkdownEditor, MarkdownEditorOptions } from './editor/index';

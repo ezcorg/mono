@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `ezdb`: an encrypted SQLite store shared by the ezco hosts.
 //!
 //! The database is SQLCipher (via `libsqlite3-sys`'s bundled build), so the

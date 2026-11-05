@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The WIT-to-CEL type model.
 //!
 //! A WIT method signature is flattened into a list of *declarations*: dotted

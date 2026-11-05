@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 mod cli;
 mod link_preview;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).

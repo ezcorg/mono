@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { userEvent } from 'vitest/browser'
 import { EditorView } from '@codemirror/view'
 import type { MarkdownEditor } from '../../lib/editor'

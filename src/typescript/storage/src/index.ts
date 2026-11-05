@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export * from './vfs.js'
 export * from './path.js'
 export { memoryVfs } from './memory.js'

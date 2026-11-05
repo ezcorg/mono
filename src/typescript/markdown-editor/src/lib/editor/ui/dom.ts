@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The DOM the chrome is built from: an element with its class and text in
  * one line, a `<button>` that is one, a control that acts on a press

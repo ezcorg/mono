@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
 import { commands, userEvent } from '@vitest/browser/context'
 import { addStroke, cleanDoodle, emptyDoodle, parseDoodle, removeLastStroke, strokeKey, type Stroke } from './doodle'

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `process` capability. A `process` object is the capability
 //! for one grant: `open` validates the token with the gate once, and `spawn`
 //! runs under that grant through the daemon's raw layer, which pins the

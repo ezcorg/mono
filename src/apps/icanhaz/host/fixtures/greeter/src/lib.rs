@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An icanhaz capability. See AGENTS.md for the rules and the build.
 
 #[allow(warnings)]

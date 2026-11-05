@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The `Conf` and `Subcommands` derives generate public interfaces referencing
 // these types, so they must stay `pub` even though nothing outside this
 // `#[cfg(test)]` module can name them.

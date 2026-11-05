@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The demo's two-browser relay: a WebSocket endpoint on Vite's dev server,
  * `/__ezco_relay`, that joins the page's `?ws` transports

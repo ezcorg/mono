@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Grant-scoped streaming — one mechanism every streaming capability shares.
 //!
 //! A capability (terminal / process / watch) validates its grant once, then returns a

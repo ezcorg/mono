@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Changing what files a vault holds: creating, moving and deleting them, the
  * way a host means it. A plain VFS moves a file; a `Vault` moves it and keeps

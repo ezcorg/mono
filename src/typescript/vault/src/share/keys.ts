@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The keys a share is made of (RFC §3.1, §3.2).
  *

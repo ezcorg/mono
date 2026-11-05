@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What is kept in this browser and nowhere else (a choice, a draft, the
  * emoji picked lately): read and written through localStorage, which may be

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A share's link (RFC §3.1): everything is in the fragment, which never
  * reaches a server (the path and query do, and travel in Referer headers).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Shared toolbar core — host-agnostic toolbar logic for file search, browse,
  * naming, delete/overwrite confirmation, settings, and import.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Stream `live-fixes` (mission 3): the editor bugs the fast suite exposed,
 // where no earlier scenario does what the person does

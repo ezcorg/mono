@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { MarkdownEditor } from '../../lib/editor'
 
 /** Keys as `userEvent.keyboard` and the keymap take them. */

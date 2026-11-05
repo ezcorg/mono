@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Editor } from '@tiptap/core'
 
 /** The clipboard and drops, as the browser delivers them: real events with real payloads. */

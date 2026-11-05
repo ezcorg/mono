@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A comment opened within the note (`comments.inline`, the default where
  * nothing beside the note shows the comments): its card stands beside the

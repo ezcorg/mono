@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Two endpoints, each in a worker of its own, reaching each other through
  * n0's public relays: what two browsers holding a share link do. These need

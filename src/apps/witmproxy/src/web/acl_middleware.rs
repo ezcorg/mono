@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use salvo::handler;
 use salvo::http::StatusCode;
 use salvo::prelude::*;

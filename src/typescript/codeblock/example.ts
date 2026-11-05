@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createCodeblock } from "./src/editor";
 import { browserVfs } from "@joinezco/storage/browser";
 import { deferredVfs } from "@joinezco/storage";

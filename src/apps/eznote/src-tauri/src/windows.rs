@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! eznote's windows: one per vault (or per `--new-window`), each told its
 //! vault and first note by the `launch` command, and a second launch of
 //! the binary handed to the running app (the single-instance plugin).

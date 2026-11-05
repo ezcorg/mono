@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **Rust language server in the browser**, now as a @joinezco/markdown-editor
 //! instance (styled as the "custom" mac-window) rather than a bare codeblock: the
 //! host's rust-analyzer, reached over the wRPC `process` capability, driving the

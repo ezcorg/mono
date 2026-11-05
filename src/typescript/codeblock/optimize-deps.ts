@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What Vite pre-bundles for this package's pages, in the demo and under the
  * tests (vite.config.ts and vitest.config.ts take it alike): everything the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Node proof of the *streaming* wRPC client: opens an interactive terminal over
  * wRPC streams (a stdin sub-channel + a stdout sub-channel multiplexed on a

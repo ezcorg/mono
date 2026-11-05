@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! icanhaz — the native (tray) app. It *is* the daemon: the whole NoCap surface
 //! (broker + capabilities served over WebSocket + WebTransport) runs inside this
 //! process, spawned from the Tauri `setup` hook onto Tauri's async runtime.

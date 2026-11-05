@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Scaffolds for authoring capabilities (`icanhaz capability new|wrap`):
 //! a Rust component crate with the WIT vendored, a devShell, an agent
 //! instructions file, and a `src/lib.rs` generated from the WIT: a

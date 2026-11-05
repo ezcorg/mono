@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /* Nerd font for codeblock icons. Mirrors the @font-face the codeblock
    library injects dynamically; declaring it statically here keeps the
    font available regardless of when the library's own <style> lands. */

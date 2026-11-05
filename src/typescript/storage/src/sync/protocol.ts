@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Replication of the version log between two replicas, as request kinds of
  * the port protocol (`peer()`), over any port a transport gives.

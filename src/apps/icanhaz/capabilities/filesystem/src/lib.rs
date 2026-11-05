@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `filesystem` capability: re-exports the host `wasi:filesystem`
 //! unchanged, so the daemon can serve real `wasi:filesystem@0.2` over wRPC
 //! (descriptors + streams) to a browser. The root comes from the raw

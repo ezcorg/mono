@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from "vitest";
 import { completeText } from "@joinezco/markdown-editor";
 import { createEditor } from "@joinezco/markdown-editor";

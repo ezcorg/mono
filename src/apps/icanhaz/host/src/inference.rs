@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **inference** capability — LLM completions through the host's configured
 //! providers, served over wRPC. `complete(grant, request) -> stream<u8>` streams
 //! text deltas and ends with a usage record; `models(grant)` lists what the

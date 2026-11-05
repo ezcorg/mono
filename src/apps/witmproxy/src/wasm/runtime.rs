@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::plugins::limits::{BreachRecorder, ResolvedLimits};
 use crate::wasm::{Host, WitmProxyCtxView, bindgen::Plugin};
 use anyhow::Result;

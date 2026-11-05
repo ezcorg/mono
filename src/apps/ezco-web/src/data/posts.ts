@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The blog: every post in src/content/blog, newest first (drafts left out). Read by the tablet in the room and by /blog/. */
 import type { MarkdownInstance } from 'astro';
 

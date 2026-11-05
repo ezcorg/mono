@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! icanhaz broker — the consent gate as a library.
 //!
 //! Authority is never ambient: a caller `request`s a capability, which raises

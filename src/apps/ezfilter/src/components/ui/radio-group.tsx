@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { RadioGroup as KRadioGroup } from "@kobalte/core/radio-group";
 import { splitProps, For } from "solid-js";
 import { cn } from "../../lib/cn";

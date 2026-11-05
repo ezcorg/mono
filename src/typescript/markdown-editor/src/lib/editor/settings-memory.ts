@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Files for an editor made without a filesystem: settings kept in this
  * browser (localStorage, under `ezco-settings:`), shared by every editor

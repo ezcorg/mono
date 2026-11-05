@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A filesystem that is not open yet: every call waits for `opening`, then
  * goes to the filesystem it resolves to.

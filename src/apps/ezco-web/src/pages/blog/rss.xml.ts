@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The blog as a feed. */
 import type { APIRoute } from 'astro';
 import { SITE as PROD } from '../../data/site';

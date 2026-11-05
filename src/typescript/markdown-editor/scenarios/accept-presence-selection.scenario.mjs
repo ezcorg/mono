@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream presence-selection (B3): peers' selected ranges, and a
 // footnote from the selection menu, one matrix

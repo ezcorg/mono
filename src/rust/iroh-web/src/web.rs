@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The browser bindings: [`SyncEndpoint`] and [`SyncConnection`] as JS
 //! classes, `Endpoint` and `Connection`.
 //!

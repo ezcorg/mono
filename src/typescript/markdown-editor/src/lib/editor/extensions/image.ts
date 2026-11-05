@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Images: `![alt](path "title")`, an inline node as in Markdown. A URL shows
  * as itself; a path is a file in the vault, read as bytes through the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Generic keyboard-accessible context menu. Intended for use behind any
  * affordance that opens a list of actions (the block-action indicator

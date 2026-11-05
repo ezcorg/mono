@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The few members of `@joinezco/iroh-web` the demo uses (`iroh.ts`), so the
  * editor's typecheck reads no types from that package's `dist/` (built only

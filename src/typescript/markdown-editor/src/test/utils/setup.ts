@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, afterEach } from 'vitest'
 import { enableComments } from '../../lib/editor/extensions/comments-feature'
 

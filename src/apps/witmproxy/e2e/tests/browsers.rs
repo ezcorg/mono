@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Browser-based e2e tests using WebDriver (desktop) and Appium (mobile).
 //!
 //! Each test checks for the required host binary at runtime and skips with a

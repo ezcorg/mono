@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Files a note shows rather than links: images and other attachments,
  * reached through the vault's `VfsInterface` as bytes (a vault path is not

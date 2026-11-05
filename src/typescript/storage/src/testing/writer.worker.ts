@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A worker for the browser tests: given a port to a vault, it writes one
  * file over and over with bytes of its own (`fill`), reading it between

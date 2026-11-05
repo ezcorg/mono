@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The syntax every editor built here shares, and the lean setup made of it:
  * the note's editor (`markdownSetup`) adds its chrome on top, a comment's

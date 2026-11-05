@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build every wasm32-wasip2 guest the daemon and its tests need, from the
 # daemon's current WIT: fetch the WIT deps, build the shipped capabilities,
 # refresh the WIT each fixture crate vendors, build the fixtures and install

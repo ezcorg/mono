@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The workspace: editors in panes, each pane a group of tabs, the panes
  * split side by side or stacked (m4-tabs-splits.md has the design).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from "vitest";
 import { leb128, readLeb128, readLeb128Big, sleb128, readSleb128Big, readU8, readS8, encChar, readChar } from "./wrpc";
 

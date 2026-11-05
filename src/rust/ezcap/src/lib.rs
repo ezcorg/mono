@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `ezcap`: the shared capability scope model behind `ezco:ezcap@0.1.0`.
 //!
 //! Three things live here, used by every host that grants capabilities

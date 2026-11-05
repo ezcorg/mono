@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Text fragments (`#:~:text=[prefix-,]start[,end][,-suffix]`, the form a
  * browser's "copy link to highlight" produces): what a comment's anchor and

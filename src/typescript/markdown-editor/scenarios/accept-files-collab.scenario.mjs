@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream files-collab (B1): suggested files and code blocks in
 // collaboration, one matrix

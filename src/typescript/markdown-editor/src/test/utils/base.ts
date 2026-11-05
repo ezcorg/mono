@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { MarkdownEditor, createEditor, MarkdownEditorOptions } from '../../lib/editor'
 import { browserVfs } from '@joinezco/storage/browser'
 import type { VfsInterface } from '@joinezco/storage'

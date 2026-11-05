@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Publishes @joinezco/shared to npm at a version. Usage: publish-shared.sh <version> [--dry-run]
 # npm reads the token from NODE_AUTH_TOKEN (with a registry-url configured) or ~/.npmrc.
 set -euo pipefail

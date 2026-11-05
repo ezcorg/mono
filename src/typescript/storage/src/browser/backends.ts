@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Which browser store holds a vault, and moving a vault from one to the
  * other when that changes.

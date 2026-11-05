@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The filesystem contract, as tests: every implementation is held to it
  * (memory and Node in `vfs.test.ts`, a remote one in `remote.test.ts`,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Folding: a block, or the blocks a selection spans, folded as a code
  * editor folds a function. The first block (the fold's head) stays, cut to

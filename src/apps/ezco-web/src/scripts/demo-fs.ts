@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { browserVfs } from "@joinezco/storage/browser";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";

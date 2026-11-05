@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Golden environments generated from witmproxy's real `world.wit`.
 //
 // Test helpers panic on setup failure by design; the workspace's panic lint

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An icanhaz capability. See AGENTS.md for the rules and the build.
 //!
 //! The oracle builds on a native capability: it answers a question by asking

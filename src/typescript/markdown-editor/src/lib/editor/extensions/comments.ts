@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Comments (comments RFC): every comment is a document. A note may hold
  * reference blocks, an embed of a range of another document with text

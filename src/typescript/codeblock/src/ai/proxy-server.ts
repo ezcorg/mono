@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Dev proxy server that bridges browser HTTP requests to the local `claude` CLI.
  *

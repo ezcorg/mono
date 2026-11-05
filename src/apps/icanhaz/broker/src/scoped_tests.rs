@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Scoped grants end to end: `request-scoped` type-checks a scope at grant
 //! time, native handlers admit calls through the grant's membrane, `narrow`
 //! only ever conjoins, and revoking a parent takes its children with it.

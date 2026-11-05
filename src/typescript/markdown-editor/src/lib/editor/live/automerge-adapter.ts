@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, Mark as TiptapMark, Node as TiptapNode } from '@tiptap/core'
 import type { Mark, MarkSpec, Node, NodeSpec, Schema } from '@tiptap/pm/model'
 import { EditorState, Plugin as PMPlugin, type Plugin, type Transaction } from '@tiptap/pm/state'

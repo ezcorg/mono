@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A settings file opened as code: completion, checking and hover from its
  * schema, through `@joinezco/codemirror-json-schema` (its YAML or JSON mode, loaded

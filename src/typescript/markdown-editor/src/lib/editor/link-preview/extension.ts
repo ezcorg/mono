@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Link previews: a card for a URL standing on its own line, and a floating
  * card for a link in the prose when it is pointed at (or asked for from the

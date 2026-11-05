@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { EditorView as CodeView } from '@codemirror/view'
 import { charEdgeX, currentFileField, peerCaretsOf } from '@joinezco/codeblock'

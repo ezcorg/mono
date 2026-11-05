@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Reactions: a statement by an identity about a document or one of its
  * references (an emoji), kept as per-identity state rather than as a

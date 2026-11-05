@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! End-to-end tests: the signed component running inside a real witmproxy,
 //! fronting a stand-in "YouTube" on 127.0.0.1.
 //!

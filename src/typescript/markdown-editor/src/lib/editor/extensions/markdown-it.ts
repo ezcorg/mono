@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What every extension's markdown-it setup shares. tiptap-markdown calls
  * each extension's `parse.setup` with the editor's one parser on every

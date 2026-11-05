@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::env::Environment;
 use crate::error::MonoError;
 use crate::shell::MonoShell;

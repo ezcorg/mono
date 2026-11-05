@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Navigation history — VS Code-like Go Back / Go Forward.
  *

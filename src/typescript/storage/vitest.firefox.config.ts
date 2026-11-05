@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The browser suites in Firefox: `pnpm exec vitest run --config vitest.firefox.config.ts`.
 // The default config runs them in Chromium; this one only the browser
 // project, with Firefox. `FIREFOX_BIN` names a Firefox to run instead of

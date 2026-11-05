@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What a link points at. Two rule sets, because the two syntaxes mean
  * different things:

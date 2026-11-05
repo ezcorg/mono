@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import { Config, NotPermitted, fromZod, fieldsOf, defaultsOf, check, z } from './index.js'

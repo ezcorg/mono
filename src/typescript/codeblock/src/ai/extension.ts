@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * CodeMirror AI extension — integrates @marimo-team/codemirror-ai with the
  * codeblock editor. Uses the `agentUrl` setting to send requests to a dev

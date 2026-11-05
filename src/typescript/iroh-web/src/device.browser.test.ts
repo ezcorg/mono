@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * `deviceTransport` without a relay: the key's two spellings, and how a
  * bare device key is turned into an address (a fake iroh transport records

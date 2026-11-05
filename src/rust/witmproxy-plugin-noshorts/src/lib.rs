@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `noshorts`: a witmproxy plugin that makes YouTube less compulsive.
 //!
 //! * Shorts are refused at the request level (pages and the playback API)

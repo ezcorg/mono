@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **workspace** capability — host metadata for a consented filesystem grant.
 //! `root-path(grant) -> result<string, string>` returns the host absolute path the
 //! grant is jailed to, so a browser client can form real `file://` URIs for a

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { type JSX, Show, onMount, createSignal, createEffect } from "solid-js";
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { Puzzle, Settings, LogOut, Power, Loader2, ShieldCheck } from "lucide-solid";

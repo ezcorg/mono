@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The daemon's serving layer: one wRPC `Server` per transport (WebSocket,
 //! WebTransport, iroh), serving everything on it. wRPC routes by the instance
 //! name in each invocation header, so one port covers the control plane (the

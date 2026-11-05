@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The membrane runtime: minted instances, narrowing, admission, counters.
 //!
 //! One [`Membrane`] serves one capability kind: it holds the compiled CEL

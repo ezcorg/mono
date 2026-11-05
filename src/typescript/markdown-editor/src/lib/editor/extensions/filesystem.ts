@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Editor, Extension } from '@tiptap/core'
 import {
     extOrLanguageToLanguageId,

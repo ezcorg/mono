@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* Every real address on the site, for crawlers (robots.txt points here). */
 import type { APIRoute } from 'astro';
 import { SITE as PROD, routes } from '../data/site';

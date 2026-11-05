@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The benchmark's body, in a dedicated worker (where the store runs and
 // where OPFS has synchronous access handles). Given { files, size, cases },
 // it runs each case and posts back per-file costs in milliseconds.

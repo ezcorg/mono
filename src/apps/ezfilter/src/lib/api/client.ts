@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Witmproxy API client.
 //
 // Uses the generated client instance from the OpenAPI SDK for configuration,

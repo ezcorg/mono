@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Other people in the code: their carets and selections, and the changes
 // they propose

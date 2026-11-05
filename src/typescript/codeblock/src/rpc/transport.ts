@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Transport } from "@codemirror/lsp-client"
 
 /// Creates a Transport adapter that bridges a MessagePort (which

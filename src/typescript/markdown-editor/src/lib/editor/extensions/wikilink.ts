@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Wikilinks: `[[note]]`, `[[note|shown text]]`, `[[note#heading]]`,
  * `[[#heading]]` — an inline node that round-trips to exactly the text it

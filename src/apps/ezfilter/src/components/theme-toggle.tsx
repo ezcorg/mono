@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Sun, Moon, Monitor } from "lucide-solid";
 import { getTheme, setTheme, type Theme } from "../lib/stores/theme";
 import { cn } from "../lib/cn";

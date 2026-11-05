@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Inline link popover, shown when the caret is inside a link (or when
  * creating a link from a selection). One always-editable surface:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{GlobalArgs, ServiceCtlArgs};
 #[cfg(target_os = "linux")]
 use crate::config::TransparentProxyConfig;

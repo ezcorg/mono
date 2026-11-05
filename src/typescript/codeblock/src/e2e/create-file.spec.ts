@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { Browser, Page } from 'puppeteer-core';
 import { getDevServerUrl, launchBrowser, waitForFileLoaded } from './helpers';

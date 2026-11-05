@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # The command line's cases (src-tauri/src/cli.rs), against a built eznote on
 # an X display, each proven by its exit status, what it printed, and the
 # windows on the screen (their titles name the vault).

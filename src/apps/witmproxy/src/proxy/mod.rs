@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::cert::CertificateAuthority;
 use crate::config::AppConfig;
 use crate::events::Event;

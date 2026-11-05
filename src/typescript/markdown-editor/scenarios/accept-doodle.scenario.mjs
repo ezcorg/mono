@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream doodle (B8): a collaborative drawing in the note, one
 // matrix

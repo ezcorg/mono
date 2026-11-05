@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* @refresh reload */
 // First: zod must see its config before it loads (src/lib/zod-jitless.ts).
 import "./lib/zod-jitless";

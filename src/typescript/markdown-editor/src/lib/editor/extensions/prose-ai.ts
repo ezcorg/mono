@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Prose actions over a model the host provides (RFC §2: rewrite, continue,
  * summarize, an instruction of the user's; §7: the model is an interface,

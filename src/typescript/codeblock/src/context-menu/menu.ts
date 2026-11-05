@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { EditorView } from "@codemirror/view";
 import type { ContextMenuItem, MenuContext } from "./items";
 import { mountContextMenuStyles } from "./styles";

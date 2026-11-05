@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A tab group's model (`TabGroup`): the files a pane keeps open, in order,
  * one of them shown. No DOM and no editor: the workspace draws the tabs in

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Binding call arguments into a CEL activation.
 //!
 //! Hosts hand the membrane a [`Val`] per argument (already flattened to the

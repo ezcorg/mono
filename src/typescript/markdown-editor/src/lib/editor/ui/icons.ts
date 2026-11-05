@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The glyphs the chrome draws itself, as inline SVG: one 16-unit box, 14px
  * on screen, in the current colour; `stroke` is the line the menus' icons

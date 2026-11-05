@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The vault over the browser's stores: the OPFS and IndexedDB, each forced,
  * through storage's workers (`browserVfs`), in Chromium (`vitest.config.ts`)

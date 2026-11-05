@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A note's block structure, read once. The link index, the full-text index
  * and the comment index all take a note from here, so they agree with each

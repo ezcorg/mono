@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Operations on a key, run one after another: each waits for every earlier
  * one on the same key to settle, whether it succeeded or failed. The version

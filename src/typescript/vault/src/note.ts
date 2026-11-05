@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What makes a file a note, and a note's identity: an `id:` in its front
  * matter, generated once and kept through renames and moves (RFC §3). Ids

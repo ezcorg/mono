@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use anyhow::Result;
 use bytes::Bytes;
 use http_body_util::BodyExt;

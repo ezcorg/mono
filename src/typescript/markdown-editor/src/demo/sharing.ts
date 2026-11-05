@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
 import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, parseShareLink, type DeviceKey } from '@joinezco/vault'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../lib/editor'

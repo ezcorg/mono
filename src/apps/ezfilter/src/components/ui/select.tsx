@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Select as KSelect } from "@kobalte/core/select";
 import { type JSX, splitProps, For } from "solid-js";
 import { ChevronDown, Check } from "lucide-solid";

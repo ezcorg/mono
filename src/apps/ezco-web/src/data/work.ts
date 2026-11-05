@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The things we've built. Programs on the laptop in the room, cards on /work. */
 export interface Project {
 	id: string;

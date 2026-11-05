@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `terminal` capability: a `terminal` object is the capability
 //! for one grant; `attach` opens the host's login shell in a PTY under that
 //! grant through the raw layer, which admits the window and binds the

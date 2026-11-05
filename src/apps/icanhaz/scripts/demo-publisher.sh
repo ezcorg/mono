@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # The realistic path for a novel capability in the demo: a second, distinct
 # daemon (the "publisher") serves its own OCI registry with the links example
 # published; the daemon behind the demo (the "consumer", ws://127.0.0.1:7777

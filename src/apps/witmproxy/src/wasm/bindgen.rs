@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 pub use crate::events::content::InboundContent;
 pub use crate::wasm::bindgen::exports::witmproxy::plugin::witm_plugin::{
     ActualInput, ConfigureError, Event, InputSchema, InputType, PluginManifest, UserInput,

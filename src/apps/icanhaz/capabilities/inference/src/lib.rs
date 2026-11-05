@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `inference` capability: a `session` object is the capability
 //! for one grant; `complete` and `models` run under it through the raw
 //! layer, which applies the grant's model list, clauses and budget. A

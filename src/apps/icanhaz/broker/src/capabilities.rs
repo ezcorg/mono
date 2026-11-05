@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The registry of host **capabilities** the daemon can serve — what the consent
 //! app's "Capabilities" tab enumerates. Ours are installed as defaults; the shape
 //! leaves room for third-party capabilities to register later.

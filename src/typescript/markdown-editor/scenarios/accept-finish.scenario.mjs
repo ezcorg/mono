@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream `finish`: one matrix (items 2-4; item 1's cases stay in
 // accept-live-components)

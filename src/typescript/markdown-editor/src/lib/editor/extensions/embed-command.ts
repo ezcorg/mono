@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * `/embed`: putting a player (or a page's card) into the note from a link
  * or a platform's "Embed" code.

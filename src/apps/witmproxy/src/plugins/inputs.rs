@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Turning operator-supplied text into the typed inputs a plugin declared.
 //!
 //! `witm plugin configure --set key=value` can only carry strings, but a

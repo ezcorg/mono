@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * What settings there are, as a JSON Schema: their types, defaults,
  * titles and descriptions. A host writes its schema in zod (`fromZod`)

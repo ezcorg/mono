@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Snapshots: a folder of files as one blob, to ship a vault with a page (a
  * demo, a template, a package's own sources) and restore it into any

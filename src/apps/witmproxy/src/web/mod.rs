@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 pub mod acl_middleware;
 pub mod auth;
 pub mod auth_endpoints;

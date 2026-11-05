@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Who this device's user is, as far as eznote knows before devices have
  * identities of their own (RFC §9): a handle to write comments as.

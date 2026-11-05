@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import { StyleModule } from 'style-mod'

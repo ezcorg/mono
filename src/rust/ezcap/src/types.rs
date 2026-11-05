@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rust mirrors of `ezco:ezcap/types`.
 
 use serde::{Deserialize, Serialize};

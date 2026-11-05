@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model'
 import { next as am } from '@automerge/automerge/slim'
 import { pmDocFromSpans, type SchemaAdapter } from '@automerge/prosemirror'

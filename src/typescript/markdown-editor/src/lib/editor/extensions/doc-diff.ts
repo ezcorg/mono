@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Fragment, Mark, Node as PMNode } from '@tiptap/pm/model'
 
 // ==============================================================================

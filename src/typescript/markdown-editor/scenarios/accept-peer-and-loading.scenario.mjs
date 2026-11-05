@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Mission 4, stream peer-and-loading: several peers in one window, and a
 // loading state while the vault is first prepared

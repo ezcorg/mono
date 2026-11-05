@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An icanhaz capability fixture: a session that upper-cases a byte stream.
 //! Resource-shaped: the grant token is seen once, at `open`; `run` carries
 //! streams each way and is an `async func`, since it awaits both ends.

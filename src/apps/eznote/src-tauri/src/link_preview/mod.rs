@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Link previews for the editor: the `link_preview` command fetches a page
 //! and answers with its Open Graph preview (`parse.rs`), or `null`. The
 //! frontend wires the editor's `linkPreview.fetch` to it (src/App.tsx).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Application configuration.
 //!
 //! Config is defined once as a set of nested structs and layered from four

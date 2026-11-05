@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Streaming HTML rewriting: append fragments to `<head>` and `<body>`.
 
 use encoding_rs::Encoding;

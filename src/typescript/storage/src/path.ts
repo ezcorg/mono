@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Vault paths: `/`-separated, relative to the vault root, with no leading
  * slash (`notes/plan.md`). The VFS accepts a leading `/` as the root too;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Public library surface for @joinezco/icanhaz-web.
 
 // The terminal block is the editor's (`terminal` option); this is its

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{CertError, CertResult};
 use base64::{Engine as _, engine::general_purpose};
 use serde::Serialize;

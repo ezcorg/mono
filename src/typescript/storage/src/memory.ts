@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault held in memory: every method of the contract, no persistence. For
  * tests, demos, and a scratch space before a real store is chosen.

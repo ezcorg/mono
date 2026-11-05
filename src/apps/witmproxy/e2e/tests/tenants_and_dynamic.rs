@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Tenant-specific functionality and dynamic server update tests.
 //!
 //! These tests verify that:

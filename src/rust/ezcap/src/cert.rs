@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Certificates: how a grant travels.
 //!
 //! A [`Certificate`] is a **sturdy reference** to an instance the issuing

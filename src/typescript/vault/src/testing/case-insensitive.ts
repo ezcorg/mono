@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A store as a disk that ignores case (macOS, Windows): a path finds an
  * entry however it is spelled, and names keep the spelling they were

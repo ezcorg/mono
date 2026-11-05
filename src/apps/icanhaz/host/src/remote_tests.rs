@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Sharing across machines: a certificate issued by one daemon is redeemed
 //! at it by another over iroh, which then holds the grant and forwards its
 //! caller's calls there. The remote serves its capabilities the way the

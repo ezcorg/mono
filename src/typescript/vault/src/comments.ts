@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Comments, as Markdown: a comment is a document that references a range of
  * another document. Any note may hold **references**, and everything is a

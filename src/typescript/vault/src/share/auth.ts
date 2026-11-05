@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A share's auth log (RFC §3.2): signed records of who may do what, in
  * `.vault/auth/<id>.json` of the share's store.

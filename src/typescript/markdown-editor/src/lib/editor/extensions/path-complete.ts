@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Paths completed as they are typed: after a backtick (`` `./src/li ``, on
  * its way to being inline code that names a file) and as a Markdown link's

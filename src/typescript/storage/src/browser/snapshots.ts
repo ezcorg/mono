@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A snapshot as the workers are given one: its bytes, or a URL to fetch;
  * and restoring one into a vault only when it is not the one already

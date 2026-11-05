@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, createEffect } from "solid-js";
 
 export type Theme = "light" | "dark" | "auto";

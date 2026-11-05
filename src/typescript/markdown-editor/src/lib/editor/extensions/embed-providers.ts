@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Provider embeds: which URLs are a provider's player, and the frame the
  * player is loaded in once the reader presses its card (`rich-embeds.ts`).

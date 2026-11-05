@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **consent surface** — how a *backgrounded* daemon asks a human to approve a
 //! request, when there's no console to prompt at.
 //!

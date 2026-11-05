@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use anyhow::{Result, anyhow};
 use cel_cxx::{Env, Program};
 use serde::{Deserialize, Serialize};

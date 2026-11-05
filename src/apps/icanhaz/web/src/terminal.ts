@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The interactive terminal a page opens: the host's login shell in a PTY,
 //! through the `terminal` capability. Resource-shaped, like every capability:
 //! the grant token is presented once, at `open`, and the `terminal` object it

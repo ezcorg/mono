@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The IndexedDB backend on this thread, and the choice of store
  * (`backends.ts`): run in Chromium and in Firefox (`vitest.firefox.config.ts`).

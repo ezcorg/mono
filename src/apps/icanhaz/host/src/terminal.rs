@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **terminal** capability — a native interactive PTY exposed over wRPC
 //! streams. `open(grant, stdin, cols, rows) -> result<stream<u8>, string>`:
 //! `stdin` carries keystrokes (client→host), the returned stream carries merged

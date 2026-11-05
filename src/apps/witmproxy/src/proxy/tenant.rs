@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /// Context identifying the tenant for a given connection/request.
 #[derive(Debug, Clone)]
 pub struct TenantContext {

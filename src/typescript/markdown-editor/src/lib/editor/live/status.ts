@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { covers, type Role } from '@joinezco/vault'
 import { settingsOf } from '../settings'

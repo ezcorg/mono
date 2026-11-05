@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The editor's settings: what a reader may choose over the editor's own
  * choices, kept as files (`@joinezco/config`) in the vault the editor is

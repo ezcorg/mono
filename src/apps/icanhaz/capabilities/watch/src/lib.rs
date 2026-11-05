@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The shipped `watch` capability: a `watcher` object is the capability for
 //! one filesystem grant; `watch` streams change events for a path under its
 //! jail through the raw layer, which confines and admits the path.

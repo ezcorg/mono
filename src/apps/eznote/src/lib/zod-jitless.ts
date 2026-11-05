@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * zod (through `@joinezco/config`) compiles its object parsers with
  * `new Function` unless told not to, and probes for it at start: under

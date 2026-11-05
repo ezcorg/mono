@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Tiptap/ProseMirror adapter for the shared ToolbarCore.
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded duplication of event bodies, so a failed guest can be recovered from.
 //!
 //! # Why this is not free

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, describe, expect, it } from 'vitest'
 import { browserVfs, idbVfs, openIdbVault, opfsBucket, opfsVfs, removeIdbVault, removeOpfsBucket, type Backend } from './index.js'
 import { peer, type Peer } from '../remote.js'

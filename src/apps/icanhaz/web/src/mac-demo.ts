@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The flagship icanhaz demo: a **@joinezco/markdown-editor** instance styled
 //! exactly like the "custom" variant of the package's `mac-window` dev preview
 //! (traffic-light titlebar, the file-search toolbar mounted *into* the titlebar,

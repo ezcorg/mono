@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Every component on both sides: the maintainer's two cases, and a sample
 // ==============================================================================

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The broker: one shared worker per origin, through which every page and
  * worker of the origin reaches the same vaults in the same store. One store

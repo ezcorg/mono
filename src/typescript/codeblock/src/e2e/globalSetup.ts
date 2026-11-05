@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createServer, type ViteDevServer } from 'vite';
 import path from 'path';
 

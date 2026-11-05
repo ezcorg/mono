@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Keeping a log replicated: every connection a transport accepts or opens
  * is served, and synced when it opens and whenever the log changes.

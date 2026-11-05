@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The rendering profile: the clause shapes a consent window can show as a
 //! sentence.
 //!

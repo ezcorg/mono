@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The `Conf` / `Subcommands` derives generate public interfaces over these
 // types, so they must stay `pub` even though this module is private and
 // nothing outside the crate can name them. `pub(crate)` fails with E0446.

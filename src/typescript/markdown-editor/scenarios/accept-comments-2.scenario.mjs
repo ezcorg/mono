@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Stream `comments-2` (mission 4): the maintainer's follow-up on the comments
 // landing

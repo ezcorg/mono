@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A string secret (database password, JWT signing secret, admin password).
 //!
 //! What this type guarantees:

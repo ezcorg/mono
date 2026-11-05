@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Root as KButtonRoot } from "@kobalte/core/button";
 import { splitProps } from "solid-js";
 import { cva, type VariantProps } from "class-variance-authority";

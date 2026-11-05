@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Edits into open documents: how something other than the person typing
  * (an agent, a language tool, a collaborator's client) changes a file that

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { TerminalHost } from "@joinezco/markdown-editor";
 import { connect, type ConnectOptions } from "./wrpc";
 import { openTerminal } from "./terminal";

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Starts Playwright's own download of a browser (`playwright install chromium
 # firefox`) on a NixOS host, for the editor's browser suites and scenarios:
 #

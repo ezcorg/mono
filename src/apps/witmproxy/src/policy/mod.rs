@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Who may dial what: the policy a witmproxy applies to every connection it
 //! makes on a client's behalf.
 //!

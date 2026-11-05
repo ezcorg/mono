@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Splits: the workspace's panes laid out as a tree of halvings (`Splits`),
  * the default drawn by `createSplits`. A host with a docking library of its

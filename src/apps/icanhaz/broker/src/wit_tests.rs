@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The daemon's WIT deps are committed (`../wit/deps`), so nothing fetches at
 //! build time; these keep the copies true to their sources. `ezco:ezcap` is
 //! `wkg wit fetch`'s print of `src/rust/ezcap/wit` (wkg.toml's override), and

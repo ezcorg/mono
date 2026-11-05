@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Acceptance (mission 3, stream `chrome`): items 8, 9 and 10, as a person
 // tries them, in two browsers on one share where it matters

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // The browser suites in Firefox, for what differs between engines (the
 // caret over a widget, focus inside `contenteditable="false"`, key
 // bindings): `pnpm exec vitest run --config vitest.firefox.config.ts <file>`.

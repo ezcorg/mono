@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! End-to-end test infrastructure for ezfilter.
 //!
 //! Spins up a real witmproxy backend via [`witmproxy_test::TestEnv`] and drives

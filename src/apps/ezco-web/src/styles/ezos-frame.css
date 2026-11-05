@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /* The chrome of a demo document framed by the laptop's OS window (src/room/demos.js, src/scripts/ezos-frame.ts):
    a title bar in the OS's own idiom — the program's icon, its file-search toolbar as a centred search field, a link to
    its source and the window buttons. The room's theme arrives as `.lit` + `data-theme` on the root; paper and ink of the

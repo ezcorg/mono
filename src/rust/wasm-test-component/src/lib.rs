@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     exports::witmproxy::plugin::witm_plugin::{
         Capability, CapabilityProvider, ConfigureError, Guest, GuestPlugin,

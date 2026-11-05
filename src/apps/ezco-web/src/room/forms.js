@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The new-project form: posts JSON to the contact-form worker (src/apps/contact-form-worker), guarded by Turnstile. */
 const PROD_API = 'https://newproject.joinez.co';
 

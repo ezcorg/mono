@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it } from 'vitest'
 import { VersionLog, isHidden, toBase64, versionId, memoryNetwork, memoryVfs, normalizePath, peer, restoreSnapshot, serveSync, takeSnapshot, walk, RefusedError, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '../vault.js'

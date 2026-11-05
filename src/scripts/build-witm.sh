@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Builds the witm binary for a target and leaves it at dist/<artifact>. Usage: build-witm.sh <target> <artifact> [version]
 # ZIGBUILD=1 (Linux, on a Nix host) links with zig against glibc 2.28, for a binary that runs anywhere.
 set -euo pipefail

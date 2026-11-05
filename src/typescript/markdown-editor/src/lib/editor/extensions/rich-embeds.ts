@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Rich embeds: video, audio and PDFs from the vault, and providers'
  * players (YouTube, Vimeo, SoundCloud, Bandcamp, CodePen, a PDF on the

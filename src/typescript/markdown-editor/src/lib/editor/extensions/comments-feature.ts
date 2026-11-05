@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The switch the comments work is behind. Comments (`comments.ts`, the
  * marks in `comment-gutter.ts`, the margin in `comment-margin.ts` with

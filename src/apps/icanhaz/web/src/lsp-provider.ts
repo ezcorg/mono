@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A codeblock `RemoteLspProvider` backed by the icanhaz/wRPC **process**
 //! capability. Each served language spawns its native language server on the host
 //! (consent-gated, the binary pinned by the grant) and bridges its stdio LSP wire

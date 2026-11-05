@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where a component's bytes come from when they are not on this machine:
 //! an OCI registry (`oci://ghcr.io/org/name:tag`, the way `wkg` and
 //! wassette publish components), or another daemon that holds it

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from "vitest";
 import { connect, invoke, encodeString, readString, readU8, resultValue } from "./wrpc";
 import { add } from "./generated/components";

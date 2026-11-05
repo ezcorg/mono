@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Where a comment is written: the editor itself, in small. The composer is
  * a Tiptap editor built from the extensions its host gives it (the note's

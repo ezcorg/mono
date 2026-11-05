@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * How the front matter looks (front-matter.ts holds the node, its syntax
  * and its commands). The node is a plain text block of the note, the YAML

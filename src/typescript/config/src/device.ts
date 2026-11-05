@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A name for this device, kept where the device keeps things (the
  * browser's localStorage; a host may keep it elsewhere and pass it in):

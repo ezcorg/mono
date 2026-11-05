@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
 import { EditorView as CodeView } from '@codemirror/view'
 import { userEvent } from 'vitest/browser'

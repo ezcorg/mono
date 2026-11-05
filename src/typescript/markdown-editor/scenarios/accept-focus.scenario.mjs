@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Acceptance (mission 3, stream `focus`): nothing in a note takes the focus
 // on load or when the note opens; a click places the caret; a typed fence

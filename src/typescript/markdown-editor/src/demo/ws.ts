@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { decodeCbor, encodeCbor, type Connection, type Transport } from '@joinezco/storage'
 
 // ==============================================================================

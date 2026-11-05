@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Inference providers: the backends the host is configured with, their
 //! credentials, and streaming clients for them. A caller never sees any of
 //! this; it holds a grant and names a model, and the model name picks the

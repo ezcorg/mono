@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* @refresh reload */
 import { render } from "solid-js/web";
 import App from "./App";

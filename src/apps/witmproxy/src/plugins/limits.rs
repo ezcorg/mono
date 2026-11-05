@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Per-plugin resource limits and quota accounting.
 //!
 //! # Threat model

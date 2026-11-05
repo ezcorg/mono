@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Hosts carry `ezco:ezcap` under `wit/deps` (witmproxy commits its copy;
 //! icanhaz fetches it with `wkg wit fetch`). Copies must stay byte-identical
 //! to the crate's own package and resolve beside each host's world.

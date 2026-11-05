@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Search over a folder of files, as a host provides it: files by their path
  * and name, and text files by what they say. The vault package implements

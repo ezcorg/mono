@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Runs of code blocks: fences standing next to each other, nothing between
  * them, as siblings of one parent: at the top of the note, inside a list

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The command line: `eznote [OPTIONS] [PATH]`.
 //!
 //! One command, parsed before the app starts (and again in the running

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Embeds: `![[target]]`, the wikilink grammar with a `!`. What shows depends
  * on what the target is, resolved through the host's resolver as a wikilink

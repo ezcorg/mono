@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * CBOR (RFC 8949), as much as snapshots need: the encoder writes null,
  * booleans, numbers, strings, bytes, arrays and string-keyed maps; the

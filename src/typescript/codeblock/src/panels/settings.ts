@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { EditorView } from "@codemirror/view";
 import { Facet, StateEffect, StateField } from "@codemirror/state";
 import { setThemeEffect, lineWrappingCompartment } from "../editor";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Where a note's comments are read and answered (comments RFC).
  *

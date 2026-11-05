@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One-call daemon bring-up, shared by the headless `icanhazd` binary and the
 //! native (Tauri) app. Seeds the demo jail, builds every capability provider against
 //! a shared grant store + consent, generates (or loads) the WebTransport identity,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A tag-keyed registry of [`Membrane`]s: the piece every host needs once it
 //! has more than one capability kind. A host embeds the environments its
 //! build script generated (see [`crate::build`]), then mints, narrows, admits

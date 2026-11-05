@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A model for the editor: the daemon's `inference` capability as the
 //! editor's `Inference` (`@joinezco/markdown-editor`'s interface). The editor asks;
 //! nothing it does knows it is icanhaz behind the answer.

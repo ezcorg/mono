@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Bracketed spans, `[text]{#id .class key=value}` (Pandoc's and Djot's):
  * text with attributes and no look of its own. A comment pins its text with

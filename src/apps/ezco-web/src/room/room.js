@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* the room — ported from experiments/cube-room.html (the experiment stays as the reference copy) */
 let THREE, CSS3DRenderer, CSS3DObject;   // loaded behind the loading label, see boot()
 import { submitProject, checkProject, turnstile } from './forms.js';

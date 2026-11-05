@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The links of the open note: what links to it (backlinks), and the links in
  * it that point at notes not written yet.

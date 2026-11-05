@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, describe, it } from 'vitest'
 import { page } from 'vitest/browser'
 import { shareLink } from '@joinezco/vault'

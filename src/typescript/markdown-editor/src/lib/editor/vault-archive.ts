@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Export vault, Import vault, Clear vault: the toolbar's commands on the
  * whole vault (the editor's filesystem), offered in the Commands mode

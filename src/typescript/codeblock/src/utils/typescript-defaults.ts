@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { VfsInterface } from "@joinezco/storage";
 
 const LIB_DIR = '/node_modules/typescript/lib';

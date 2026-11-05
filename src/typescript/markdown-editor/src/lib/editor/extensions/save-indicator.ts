@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { settingsOf } from '../settings'
 import { ContextMenu, isItem, type ContextMenuEntry } from '../ui/context-menu'

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // ==============================================================================
 // Stream `comments` (mission 4): comments across a share, and the redesign
 // ==============================================================================

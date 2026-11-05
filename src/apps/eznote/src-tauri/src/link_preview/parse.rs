@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A page's preview, read from its HTML: the Open Graph tags (ogp.me), the
 //! Twitter card's where Open Graph says nothing, and the page's own
 //! `<title>` and `<meta name="description">` last.

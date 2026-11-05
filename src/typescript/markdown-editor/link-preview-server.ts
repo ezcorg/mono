@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The demo's link previews: a route on Vite's dev server,
  * `/__preview?url=…`, that fetches a page with Node's `fetch` and answers

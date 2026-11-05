@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { DeviceTransport } from '@joinezco/iroh-web'
 import type { DeviceKey } from '@joinezco/vault'
 

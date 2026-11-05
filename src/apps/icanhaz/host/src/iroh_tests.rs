@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The peer path end to end: wRPC over iroh, the remote endpoint id as the
 //! caller's identity, and a certificate bound to a peer key redeemed only by
 //! that peer.

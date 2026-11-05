@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, afterAll } from 'vitest'
 import { page, userEvent } from '@vitest/browser/context'
 import { settingsOf, codeblockRegistry, type MarkdownEditor } from './index'

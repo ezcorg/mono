@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where the proxy may connect on a client's behalf: the policy stack,
 //! applied at the dial.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, beforeEach } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import { clip, frames, getMarkdownContent, tick, trackEditors, waitFor } from '../../../test/utils'

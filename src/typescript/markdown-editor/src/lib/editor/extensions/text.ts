@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Text } from '@tiptap/extension-text'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'

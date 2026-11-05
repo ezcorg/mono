@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { For, createSignal, onCleanup, onMount } from "solid-js";
 import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";

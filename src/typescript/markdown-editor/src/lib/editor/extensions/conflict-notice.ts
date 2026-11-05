@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The review entry for a conflict (RFC §3): when a save is refused because
  * the file changed elsewhere, the edits are kept in a conflict copy beside

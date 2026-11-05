@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The native consent surface's IPC layer: serde DTOs mirroring the NoCap capability
 //! types (the generated wRPC types aren't `serde`), plus the Tauri commands the consent
 //! window calls — `list_pending` to render, `decide` to resolve.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { validateContactForm, getValidationErrorMessage, type ContactFormData, describeBudget } from '@joinezco/shared';
 import { WorkerMailer } from 'worker-mailer';
 

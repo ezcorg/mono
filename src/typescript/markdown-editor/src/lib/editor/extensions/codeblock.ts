@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Plugin, PluginKey, Selection, TextSelection, type Transaction as PMTransaction } from '@tiptap/pm/state';
 import { Node, mergeAttributes, InputRule, type Editor } from '@tiptap/core';
 import type { NodeType, Node as PMNode } from '@tiptap/pm/model';

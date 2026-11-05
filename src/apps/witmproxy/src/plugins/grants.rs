@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plugin capabilities are **icanhaz grants**: the registry embeds
 //! `icanhaz_broker::GrantStore` over the CEL environments `build.rs`
 //! generated from `wit/world.wit`, one membrane per provider capability kind

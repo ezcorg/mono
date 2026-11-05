@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The links between a vault's files, held in memory: which files exist,
  * every link in every note as written, and what each resolves to.

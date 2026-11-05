@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **watch** capability — native filesystem change events streamed over wRPC.
 //! `open(grant, path, recursive) -> result<stream<u8>, string>`: the `notify` crate
 //! (FSEvents / inotify / …) watches a path under a consented filesystem grant's

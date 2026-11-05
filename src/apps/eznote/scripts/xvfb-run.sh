@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Run an eznote binary on a headless X server (Xvfb), for the scripts here
 # and for measuring it.
 #

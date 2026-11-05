@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Builds the package: the wasm (scripts/build-wasm.sh), then the TypeScript
 # into dist/ with the wasm beside it.
 #

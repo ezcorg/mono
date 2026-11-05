@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::project::rust::RustProject;
 use crate::project::wasm::WasmComponentProject;
 use crate::project::{Project, ProjectKind};

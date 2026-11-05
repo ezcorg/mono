@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Code tabs: fences standing next to each other in the note (nothing
  * between them, siblings in one parent: the note, a list item, a quote;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::events::Event;
 use crate::plugins::cel::{CelRequest, CelTime};
 use crate::wasm::Host;

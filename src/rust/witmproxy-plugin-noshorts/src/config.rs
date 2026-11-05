@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! User configuration, decoupled from the WIT input types so it can be
 //! parsed and tested on the host.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export { createCodeblock, codeblock, basicSetup, type CodeblockConfig, CodeblockFacet, setThemeEffect, setLanguageEffect, refreshTabsEffect, fileChangeBus, UNDERLYING_FS, settingsChangeBus, lineNumbersCompartment, foldGutterCompartment, toggleSvgPreviewEffect, currentFileField, regionField, syncFromHost, numberedLines, persistFile, closeFile, onFileEvent, whenFileLoaded, type FileEvent, type FileVersions } from "./editor";
 export { settingsField, updateSettingsEffect, InitialSettingsFacet, type EditorSettings } from "./panels/settings";
 export { registerFileAction, showToolbarProgress, toolbarProgressEffect, type FileActionEntry, type ToolbarProgress } from "./panels/toolbar";

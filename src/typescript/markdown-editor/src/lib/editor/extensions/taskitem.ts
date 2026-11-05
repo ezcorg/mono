@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { TaskItem } from '@tiptap/extension-task-item';
 import { taskListRules } from './lists';
 

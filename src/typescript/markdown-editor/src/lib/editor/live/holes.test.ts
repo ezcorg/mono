@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, afterEach } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { decodeChange } from '@automerge/automerge/slim'

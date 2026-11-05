@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `icanhaz:nocap/configuration` over wRPC: another local host declares a
 //! `forms` schema, the tray app renders it, the values land in the store and
 //! the declaring host reads them back. Browser origins are refused every

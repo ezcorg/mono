@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The CEL environment a capability's scope is checked against.
 //!
 //! [`CallEnv::for_kind`] resolves a [`Kind`] path against a WIT [`Resolve`]

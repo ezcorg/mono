@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The decisions, with no I/O: given the settings, the local time, the path
 //! and today's usage, should this request go through, and if not, why.
 

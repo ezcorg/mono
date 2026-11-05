@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Everything CI checks for icanhaz, runnable at home: formatting and clippy (LINT=0 skips
 # the lint-only steps), the wasm guests (the shipped capabilities and the test fixtures,
 # rebuilt from the daemon's WIT), and the host and broker tests. The browser suite is not

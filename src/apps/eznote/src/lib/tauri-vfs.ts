@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Host-filesystem adapter for `@joinezco/markdown-editor`.
  *

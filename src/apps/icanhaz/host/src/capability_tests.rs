@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Each shipped capability, served on its own the way the daemon serves it
 //! (`serve_capability` over the raw layer built from its provider) and driven
 //! from its generated wRPC client: the smallest test that localizes a

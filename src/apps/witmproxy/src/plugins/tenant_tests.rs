@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::db::tenants::{TenantPluginConfig, TenantPluginOverride};
 use crate::test_utils::{create_plugin_registry, register_noop_plugin, register_test_component};
 

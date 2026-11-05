@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The `workspace` capability from a page: the host absolute path a
 //! filesystem grant is jailed to, so the page can form the `file://` URIs a
 //! native language server speaks. Resource-shaped: `open` presents the grant

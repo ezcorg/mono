@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { create as createTypeScriptServicePlugins } from 'volar-service-typescript'
 import type { VfsInterface } from "@joinezco/storage";
 import { Connection, createServerBase, createTypeScriptProject } from '@volar/language-server/browser';

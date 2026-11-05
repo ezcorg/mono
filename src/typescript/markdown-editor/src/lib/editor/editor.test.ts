@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { JSONContent } from '@tiptap/core'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { userEvent } from '@vitest/browser/context'

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Backlinks in the editor: the `example:links/links` capability, a store
 //! component nobody native provides. The page holds a filesystem grant for
 //! the vault and asks the daemon for a `links` grant that lends it; the

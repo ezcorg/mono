@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * A vault: a folder of files behind any `VfsInterface`, with the indexes
  * derived from it kept current.

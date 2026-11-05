@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * The editor's `terminal` option for eznote: each terminal block's shell is
  * a PTY on the Tauri side (`src-tauri/src/terminal.rs`, the `terminal`

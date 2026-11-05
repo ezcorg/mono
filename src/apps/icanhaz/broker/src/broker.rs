@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The **consent broker** — the NoCap gate. Authority is never ambient: a caller
 //! must `request` a capability, which raises a **consent decision** on the host;
 //! on approval it is issued an unforgeable bearer **grant token** (a secret +

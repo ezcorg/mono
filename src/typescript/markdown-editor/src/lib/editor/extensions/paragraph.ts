@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Node, mergeAttributes } from '@tiptap/core'
 import type { MarkdownNodeSpec } from 'tiptap-markdown'
 import { eachToken, setupOnce } from './markdown-it'

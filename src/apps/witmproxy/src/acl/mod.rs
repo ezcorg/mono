@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Who may do what to the management API.
 //!
 //! A permission names a resource as three fields: what kind of thing, which

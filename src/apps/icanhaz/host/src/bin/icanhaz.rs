@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `icanhaz`: the command line for authoring capabilities.
 //!
 //!   icanhaz capability inspect <wasm>            validate + print the world

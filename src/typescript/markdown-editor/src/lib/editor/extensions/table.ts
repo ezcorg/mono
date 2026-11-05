@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Tables as GFM writes them: tiptap-markdown's serializer, except that every
  * cell is written and nothing is ever lost. Its version skipped a cell with

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /* The demo programs run in their own documents (src/pages/apps/*), framed inside the OS window, so their tooltips,
    popovers and layout can't spill past the window and the room's CSS can't leak in. Each document draws its own title bar
    (src/scripts/ezos-frame.ts) and follows the room's theme: passed as ?lit at first, then by message. */

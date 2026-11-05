@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // A build script's only way to fail the build is to panic; the workspace's
 // production-code lints do not apply to it.
 #![allow(clippy::panic)]

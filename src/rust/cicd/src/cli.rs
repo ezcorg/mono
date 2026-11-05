@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::types::{BuildTarget, ProjectId, Version};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
