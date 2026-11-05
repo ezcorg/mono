@@ -1870,13 +1870,20 @@ add({
 // ==============================================================================
 
 // A1n: the same double-click at the join as a commenter: one suggestion.
-add({
-    name: 'final-m4-n-a1-commenter-dblclick-at-join',
-    tags: ['neighbour'],
-    async run(t) {
+// `sameLast`: the new word ends in the old word's last letter (the final
+// pass's 2 of 17: random words that happened to). The host draws the
+// suggestion as a diff of the note against the suggested text, which keeps
+// a common suffix as the owner's: `zebra…g` to `lion…g` draws `zebra…`
+// struck, `lion…` inserted, the caret and the ✓/× at the insertion's end,
+// then the owner's own `g`. The owner's text is never touched (asserted);
+// only the drawing splits the word. Otherwise the last letters differ, so
+// the drawing is asserted whole.
+async function commenterDblclickAtJoin(t, sameLast) {
         const host = await t.host()
         const old = `zebra${rnd()}`
-        const neu = `lion${rnd()}`
+        const tail = rnd().slice(0, 4)
+        const other = old.slice(-1) === 'q' ? 'r' : 'q'
+        const neu = `lion${tail}${sameLast ? old.slice(-1) : other}`
         await afterList(host)
         await typeKeys(host, `Before ${old} after.`)
         await idle(host)
@@ -1911,8 +1918,33 @@ add({
         t.log(`host: the word ${JSON.stringify(word)} the ✓/× ${JSON.stringify(pill)}`)
         t.expect(!!word, 'the host draws the suggested word whole (nothing drawn inside it)')
         t.expect(count(await markdownOf(host), old) === 1, 'the host’s note keeps the old word until accepted')
+        // The boundary (the question the split drawing raised): every letter
+        // the commenter typed is held as its suggestion, none is the owner's
+        // own text, in the editor or in the file. The host's Markdown and
+        // file are the owner's; a suggestion is drawn in widgets, never in
+        // the document.
+        const ownLine = `Before ${old} after.`
+        const lineIn = (text) => String(text ?? '').split('\n').find((l) => l.startsWith('Before ')) ?? null
+        const hostPath = await host.evaluate(() => window.editor.storage.persistence.options.filepath)
+        await waitFor(host, async () => lineIn(await fileOf(host, hostPath)) !== null, 15_000, 'the host’s file has the line')
+        const fileLine = lineIn(await fileOf(host, hostPath))
+        const mdLine = lineIn(await markdownOf(host))
+        const held = await host.evaluate(() => (window.editor.storage.liveSession?.session?.suggestions() ?? []).map((s) => ({ author: s.author?.slice(0, 8), dropped: s.dropped, deps: s.deps.length })))
+        const peerKey = await peer.evaluate(() => window.editor.storage.share.options.device.id)
+        const suggested = await suggestedWordsOf(host)
+        t.log(`boundary: host md ${JSON.stringify(mdLine)} file(${hostPath}) ${JSON.stringify(fileLine)}; held ${JSON.stringify(held)} (${JSON.stringify((await live(host))?.suggestions)}); suggested ${JSON.stringify(suggested)}; peer key ${peerKey.slice(0, 8)}`)
+        t.eq(mdLine, ownLine, 'the host’s Markdown: the owner’s line, none of the commenter’s letters')
+        t.eq(fileLine, ownLine, 'the host’s file: the owner’s line, none of the commenter’s letters')
+        t.expect(suggested.includes(neu), 'every letter the commenter typed is drawn as its suggestion on the host')
+        t.expect(held.some((s) => !s.dropped && s.author), 'the host holds the commenter’s change as a suggestion')
         await t.shots('suggested')
-    },
+}
+add({ name: 'final-m4-n-a1-commenter-dblclick-at-join', tags: ['neighbour'], run: (t) => commenterDblclickAtJoin(t, false) })
+add({
+    name: 'final-m4-n-a1-commenter-dblclick-at-join-same-last',
+    tags: ['neighbour'],
+    open: 'the host draws a suggestion as a diff that keeps the common suffix as the owner\'s text: a word ending in the old one\'s last letter is drawn split, the caret and ✓/× before that letter (a drawing bug; the owner\'s text untouched, asserted)',
+    run: (t) => commenterDblclickAtJoin(t, true),
 })
 
 // A2n: peer A a commenter, suggesting while the host is on test.md: the

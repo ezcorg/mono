@@ -448,6 +448,17 @@ Incidental findings, deferred (see AGENTS.md).
 - lib.mjs `suggestedTextOf` keeps another person's caret name drawn
   inside a suggestion (`.ezco-mde-presence`), so a suggested word can
   read split (`liony4zwgwFebxr2s`); accept-final-m4 strips it.
+- A suggestion whose new text shares a suffix with what it replaces is
+  drawn split on the host (the final pass's "last letter apart", 2 of
+  17: random words ending in the same letter). `suggestionGroups`
+  (live/workspace.ts) draws `changed(base, fork)`, a plain diff, which
+  keeps the common suffix as the owner's text: `zebra…g` to `lion…g`
+  draws `zebra…` struck, `lion…` inserted, the commenter's caret and
+  the ✓/× there, then the owner's `g`. Drawing only: the host's
+  Markdown, its file and the held change are right (asserted 15/15 per
+  browser). A fix would widen the drawn range to the change's own ops
+  (deleted and inserted elements), not the text diff. Open case:
+  `final-m4-n-a1-commenter-dblclick-at-join-same-last`.
 
 ## codeblock
 
