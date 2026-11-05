@@ -1387,8 +1387,17 @@ found the item itself failing).
 | load | the original reproduction at four workers per engine | passes (above) |
 | ci | the proved runs from a clean checkout | no demo behaviour to try; untested in Actions |
 
-The mission's final pass on e1fdb478 is the last section of
-m4-acceptance.md (summarised at the end of this part).
+The mission's final pass on e1fdb478 (814ff6d4) is the last section
+of m4-acceptance.md: a fresh Opus subagent, the maintainer's items of
+every stream with demo behaviour, both browsers, 94/100 runs. Every
+item passes except A1's twin press (two tasks merged into one, no words
+lost; the open case recorded since mission 3). Its neighbours: a
+commenter's last letter drawn apart from its suggestion on the host (2
+of 17 runs; given one bounded look because it could be a commenter's
+letter applied to the owner's note: see the next paragraph), the
+"Creating <name>…" row left over a new note, a tag's click once
+opening no card in Firefox, and most menu icons still Unicode text
+glyphs (no emoji) with the slash menu's `</>` wrapping in Firefox.
 
 ## Unfinished or known broken
 
