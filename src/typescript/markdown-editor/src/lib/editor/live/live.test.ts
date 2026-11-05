@@ -10,7 +10,7 @@ import { after } from '../../../test/fixtures/live-edits'
 import { settingsOf } from '../settings'
 import { reservingBrowser } from '../keys'
 import { shareOf } from './share'
-import { authorOf, hueOf, keyOf, liveOf, liveSigner, shortKey } from './live'
+import { authorOf, hueOf, keyOf, keyOfAddress, liveOf, liveSigner, shortKey } from './live'
 import { statusText } from './status'
 import { ed25519Signer, initLive } from './sync-plugin'
 
@@ -25,6 +25,22 @@ import { ed25519Signer, initLive } from './sync-plugin'
  */
 
 const { NOTE, person, shared, join, until, quiet, insert, palette, text } = harnessFor()
+
+// A link's peer address names the key a live connection's `remote` is:
+// keyed by the address, a link's host was a holder of its own, connected to
+// again on every heartbeat (m4-load.md).
+describe('A peer address', () => {
+    it('names its key, whatever its transport', () => {
+        const key = 'uMKQSt2s6o7PtTbF7tiL4-0jHn0R15OIpE4jSPwChbI'
+        expect(keyOfAddress(key)).toBe(key)
+        expect(keyOfAddress(`ws:${key}`)).toBe(key)
+        expect(keyOfAddress(`memory:${key}`)).toBe(key)
+        // iroh's address names the endpoint id, the key's bytes in hex.
+        const hex = Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='), (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+        expect(hex).toHaveLength(64)
+        expect(keyOfAddress(`iroh:${hex};relay=https://use1-1.relay.n0.iroh.iroh.link./`)).toBe(key)
+    })
+})
 
 describe('The share dialog', () => {
     it('is driven by the keyboard: what, who may, Enter for the link; the link opens the note elsewhere', async () => {

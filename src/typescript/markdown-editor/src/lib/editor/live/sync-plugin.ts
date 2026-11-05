@@ -374,6 +374,9 @@ export class LiveSession {
 
     /** When each peer was last heard from (any message on its port). */
     private readonly heard = new Map<LivePort, number>()
+    /** How many connections were made to this session, ever (the test
+     *  surface's `live.connects`: one per peer when none is replaced). */
+    connects = 0
     /** When each peer was connected. */
     private readonly connected = new Map<LivePort, number>()
     private beat: ReturnType<typeof setInterval> | undefined
@@ -850,6 +853,7 @@ export class LiveSession {
 
     /** Sync with a peer: heads exchanged, then each side sends what the other lacks. */
     connect(port: LivePort): void {
+        this.connects++
         const listener = (event: MessageEvent) => this.receive(event.data as Envelope, port)
         this.ports.set(port, listener)
         if (!this.connected.has(port)) this.connected.set(port, Date.now())

@@ -199,6 +199,10 @@ export interface FileSystemStorage {
      *  a callout's fold, a code block's bar or code), or null: pressed
      *  again once the hold is over (`replayPress`). */
     heldPress: HeldPress | null
+    /** @internal The note the held keys are for (live mode's hold for a
+     *  joiner's document, `liveByDefault`), or null: another note opened
+     *  meanwhile drops them rather than have them typed into it. */
+    heldFor: string | null
     /** @internal Why `path` may not be opened here, or null (a joined
      *  share's: a note it does not take, `share.ts`). `loadFile` rejects
      *  with it, before anything is held or read. */
@@ -536,6 +540,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             heldKeys: [],
             heldClick: null,
             heldPress: null,
+            heldFor: null,
             refuseOpen: null,
             loads: 0,
             joiningFromField: false,
@@ -1523,6 +1528,11 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     }
                     return
                 }
+                // A note this replica may not edit (a reader's, a commenter's
+                // not live) takes no held keys: replayed by dispatch, they went
+                // past `editable` into a read-only note ("# tyPlan" for a
+                // reader: live.test.ts).
+                if (!editor.isEditable || !editor.view.editable) return
                 if (!editor.view.hasFocus()) editor.view.focus()
                 // Where a click while held put the caret: unless the note holds
                 // a selection now (a word double-clicked, a drag, Shift and an
@@ -1639,6 +1649,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             //    mode's session, which would take the new file for an edit).
             //    Nothing is awaited from here to the swap below.
             leave(path)
+            // Keys held for another note (live mode's hold for a joiner's
+            // document that had not come when the person opened this one):
+            // that note's, dropped, not typed here.
+            if (storage.heldFor !== null && storage.heldFor !== path) {
+                storage.heldKeys.splice(0)
+                storage.heldClick = null
+                storage.heldPress = null
+            }
+            storage.heldFor = null
             storage.version = version
             //    Retarget autosave at the new file *before* swapping content,
             //    and load without scheduling a save.

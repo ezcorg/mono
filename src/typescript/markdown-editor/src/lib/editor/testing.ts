@@ -160,6 +160,13 @@ export interface TestState {
         /** The live peers connected now: their key, when last heard from,
          *  and whether they left the note for another file. */
         people: { key: string; seen: number | null; away: boolean }[]
+        /** The session's live connections now: the other end's key and
+         *  when it was connected (ms since the epoch). A connection
+         *  replaced shows as a later `since` (accept-load-steady-*). */
+        connections: { key: string | null; since: number | null }[]
+        /** How many connections the session has been given since it
+         *  started: one per peer while none is replaced. */
+        connects: number
         /** The others' carets as this editor places them: who, the note
          *  position (null: placed nowhere), their selection's other end, and
          *  inside a fence which one and the line and column (`CaretPlace`). */
@@ -655,6 +662,8 @@ function readState(editor: Editor): TestState {
             lastFlush: session?.lastFlushAt?.() ?? 0,
             beats: session?.beats ?? 0,
             people: live.people(),
+            connects: session?.connects ?? 0,
+            connections: (session?.peers() ?? []).map((port) => ({ key: (port as { remote?: string }).remote ?? null, since: session!.connectedAt(port) })),
             carets: live.carets().map((caret) => ({ key: caret.key, name: caret.name, ...placeOf(editor.state.doc, caret.pos, caret.anchor) })),
             drawnCarets: dom ? drawnCaretsOf(editor.view) : [],
             drawnSelections: dom ? drawnSelectionsOf(editor.view) : [],

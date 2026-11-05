@@ -63,6 +63,9 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     const elsewhere = live?.live ? live.people().filter((person) => person.away).length : 0
     if (elsewhere) parts.push(`${elsewhere === 1 ? '1 peer' : `${elsewhere} peers`} elsewhere in the share`)
     if (!live?.live && live?.suspended()) parts.push('away from the live note')
+    // A joiner's keys held for a document slow to come (`liveByDefault`):
+    // said, not left under "synced … live" in silence.
+    if (live?.live && live.waitingForNote && !live.session?.ready) parts.push(`waiting for the note from ${live.nameOf(live.waitingForNote)}…`)
     if (live?.live && live.session) {
         const session = live.session
         const waiting = session.waiting()

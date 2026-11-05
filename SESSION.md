@@ -41,13 +41,9 @@ Incidental findings, deferred (see AGENTS.md).
   (6 presses for 5 characters, `accept-ps-1-list-item`'s log).
 - Firefox: a drag that starts on a space before plain text and runs into
   bold stops at the bold's edge (the selection was " see").
-- Under `?timing=fast` the host's live connection to a peer closes and is
-  replaced about every 0.5 s (`session.peers()` drops to 0 for a frame,
-  then 1; seen by `ps-critic-tint-steady`'s probe, both browsers). Cause
-  not found in the fix round (not the twin handling in live.ts, which
-  keeps both ends now; candidates: the relay line in `demo/ws.ts`, or a
-  heartbeat reconnect). Presence now outlives it (`PresenceTiming.grace`),
-  but anything else keyed by port (the people list, `heardAt`) churns too.
+- (load: cause found, m4-load.md.) Under `?timing=fast` the live
+  connection was replaced every 0.5 s: `connectPeers` keyed the link's
+  `ws:<key>` apart from the key, so every heartbeat dialled the host again.
 - Firefox, `selection-menu.test.ts` "the arrows move the focused item,
   Enter runs it" fails alone at the base tip `63b07a90` too (4 of 5 runs,
   `expect(editor.isFocused).toBe(true)` after Enter on Italic): the
@@ -427,6 +423,21 @@ Incidental findings, deferred (see AGENTS.md).
 - (m4 comments-2 fix round) A thread opened with ⌥↓ is not reachable by
   Tab from the note (the card is outside its tab order). At about 420 px
   of room the floating thread card is 64 px wide.
+
+### Mission 4, stream load (found on the way)
+
+- vitest `live.test.ts` "a reader's live note takes no typing…" fails
+  alone in Chromium on the base tip `30a552ff` too (2/2; "ty" of "typed"
+  lands in the reader's note: keys typed in the frame between the session
+  ready and the hold's release, replayed into a note not editable?);
+  passes inside the whole `live/` run sometimes. Not traced.
+- `share.open` waits for the note only `joinTimeout` (2 s fast) and then
+  opens the path whether it came or not; with the relay holding every
+  message 1 s (`?relayDelay=1000`) the joiner's note stayed empty for 30 s
+  (the share's sync is many round trips). Not traced.
+- Firefox, vitest `live/` as one run: `boundary` (acc2-a-5b-edit),
+  `components` (hidden-path fences) and `sync-plugin` (4 kitchen sinks
+  under the gate) failed once each; each passes alone.
 
 ## codeblock
 
@@ -999,6 +1010,9 @@ Incidental findings, deferred (see AGENTS.md).
   whole machine loaded: `--workers 4` reproduced it in each of two whole
   runs (tmp/scn-w4/report.json in the fast-suite worktree). The runner's
   default is 2 workers per engine meanwhile.
+  (load: reproduced on two pages and fixed, m4-load.md: the toolbar's 2 s
+  join window gave up on a slow host, and live mode's 6 s hold let keys go
+  onto a note not editable yet. Menus opening late not looked at.)
 - (live-fixes.) `acc3-caret-commenter-p2-item2` failed once in 44 runs
   (Firefox, two workers per engine): the two commenters never connected
   to each other (each "synced with 1 peer", the host only) and drew no

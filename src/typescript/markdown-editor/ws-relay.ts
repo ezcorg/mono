@@ -71,6 +71,8 @@ const MAX_PAYLOAD = 8 * 1024 * 1024
 interface Link {
     a: WebSocket
     b: WebSocket
+    /** The channel it was opened on (a share's sync, its live channel). */
+    channel: string
 }
 
 export interface Relay {
@@ -174,7 +176,7 @@ export function createRelay(options: { log?: (line: string) => void } = {}): Rel
                 return send(socket, { t: 'refused', ref, reason: `Nobody answers at ${message.to}` })
             }
             const id = nextId++
-            links.set(id, { a: socket, b: target })
+            links.set(id, { a: socket, b: target, channel })
             linksOf.get(socket)!.add(id)
             linksOf.get(target)!.add(id)
             // The target hears of it before anything sent on it: one socket,
@@ -199,11 +201,28 @@ export function createRelay(options: { log?: (line: string) => void } = {}): Rel
         if (other && other.readyState === other.OPEN) other.send(bytes, { binary: true })
     }
 
-    wss.on('connection', (socket: WebSocket) => {
+    wss.on('connection', (socket: WebSocket, req?: IncomingMessage) => {
+        // `?delay=<ms>` on the socket's URL (a page on `?relayDelay`, a test's):
+        // everything it sends is taken that long after it arrived, in order
+        // (timers of one delay fire in the order they were set), as a slow
+        // or stalled sender's would be.
+        // With `delayOn=<prefix>`, only the data on links whose channel
+        // starts with it is held (`ezco/live/`: live mode's, not the share's
+        // sync), control messages and other channels taken at once.
+        const query = new URLSearchParams((req?.url ?? '').split('?')[1] ?? '')
+        const delay = Math.min(30_000, Math.max(0, Number(query.get('delay')) || 0))
+        const delayOn = query.get('delayOn')
+        const held = (isBinary: boolean, bytes: Buffer) => {
+            if (delay === 0) return false
+            if (delayOn === null) return true
+            if (!isBinary || bytes.length < 4) return false
+            return links.get(bytes.readUInt32BE(0))?.channel.startsWith(delayOn) ?? false
+        }
         socket.on('message', (raw: RawData, isBinary: boolean) => {
             const bytes = Array.isArray(raw) ? Buffer.concat(raw) : Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
-            if (isBinary) data(socket, bytes)
-            else control(socket, bytes.toString('utf8'))
+            const take = () => (isBinary ? data(socket, bytes) : control(socket, bytes.toString('utf8')))
+            if (held(isBinary, bytes)) setTimeout(take, delay)
+            else take()
         })
         socket.on('close', () => gone(socket))
         socket.on('error', () => socket.close())

@@ -106,8 +106,12 @@ the state that says what it needs, read from the editor's test surface
   live change, nothing being signed or applied, no caret waiting to be
   sent, no join, no preview fetch, no fence file waiting).
 - `settled(pages)` / `t.settled(pages)`: every page idle and the live ones
-  holding the same changes: what one side did has reached the others. The
-  wait before asserting that something did *not* arrive.
+  ready (their document in) and holding the same changes: what one side
+  did has reached the others. The wait before asserting that something did
+  *not* arrive. A side live but never ready (a joiner whose document never
+  came) is a timeout here, naming it "(live, not ready)"; it once passed as
+  in step and the scenario asserted on a side that would never receive
+  (m4-load.md). A page not live at all is not compared.
 - `stateOf(page)`: the whole state (`file`, `blocks`, `save`, `status`,
   `live`: people here or away, carets, pending, heads, `beats`, suggestions;
   `share`, `previews`, `busy`).

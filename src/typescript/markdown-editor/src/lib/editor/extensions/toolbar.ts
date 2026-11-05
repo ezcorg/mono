@@ -396,9 +396,13 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     // "Not opened: …". A join given up on by the timeout is not
                     // cancelled (the share has no way to): should a peer answer
                     // later, its note still opens.
+                    // The latest join: a late answer to an earlier one leaves
+                    // a newer join's field and live start alone.
+                    let joins = 0
                     const joinShare = (link: string) => {
                         const share = shareOf(editor)
                         if (!share) return
+                        const ticket = ++joins
                         core.input.value = link
                         core.showStatus('Joining…')
                         // Until the join and its live start are over, keys typed
@@ -447,52 +451,88 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                             input.removeEventListener('keydown', countKeys)
                             if (persistence) persistence.joiningFromField = false
                         }
+                        // The join's window: past it the field says no peer
+                        // answered. The join goes on (the share has no way to
+                        // cancel it), and an answer after the window opens the
+                        // note as one within it does, live mode started and
+                        // the field's "Not opened" taken down. Given up for
+                        // good, a slow host's answer (a loaded machine: the
+                        // host's page answers in seconds, past the fast
+                        // timing's 2 s) opened the note, not live, and what
+                        // the joiner typed never reached anyone
+                        // (accept-load-relay300-*, m4-load.md).
                         const wait = extension.options.joinTimeout ?? 20_000
+                        let gaveUp = false
                         let timer: ReturnType<typeof setTimeout> | undefined
                         const late = new Promise<never>((_, reject) => {
-                            timer = setTimeout(() => reject(new Error(`no peer answered within ${wait / 1000} s`)), wait)
+                            timer = setTimeout(() => {
+                                gaveUp = true
+                                reject(new Error(`no peer answered within ${wait / 1000} s`))
+                            }, wait)
                         })
-                        Promise.race([share.open(link), late]).finally(() => clearTimeout(timer)).then(
+                        const opening = share.open(link)
+                        // `late`: the answer came after the window, when the
+                        // person may have moved on (a search typed in the
+                        // field after "Not opened"): the field and the focus
+                        // are theirs then, and only the live start and the
+                        // kept keys are this join's
+                        // (accept-load-critic-late-answer-keeps-field).
+                        const opened = (late = false) => {
+                            const fieldOurs = !late || (core.input.value === link && document.activeElement !== core.input)
+                            // Opened: the reader is in the share's note, and
+                            // the field names it (its load arrived while the
+                            // field had the focus, and a load does not take
+                            // the field from the one typing in it).
+                            if (editor.isDestroyed) return joined()
+                            // "Joining…" taken down: the note is open. It
+                            // went before only when the toolbar happened
+                            // to be built again (live mode's start); with
+                            // `live.auto` off it stayed.
+                            if (fieldOurs) core.clearStatus()
+                            document.removeEventListener('keydown', keep, true)
+                            if (fieldOurs && document.activeElement === core.input) editorView.focus()
+                            // The editor's kept keys: typed once the hold
+                            // live mode's start takes now ends, at the caret.
+                            // (A hold of the join's own around the start, so
+                            // they are typed with live mode off too.)
+                            const holding = kept.length > 0 && !!persistence
+                            if (holding) {
+                                persistence!.heldKeys.push(BLIND_PARAGRAPH, ...kept.splice(0))
+                                persistence!.hold(true)
+                            }
+                            const letGo = () => {
+                                if (holding && !editor.isDestroyed) persistence!.hold(false)
+                            }
+                            if (fieldOurs) core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
+                            // A note that took no focus (a commenter's, a
+                            // reader's): keys typed blind are said, not
+                            // dropped without a word.
+                            const blind = rights !== 'edit' && !pressed && document.activeElement !== editorView.dom ? watchBlindKeys(editor, editorView.dom, rights) : null
+                            // As from the dialogs: live at once (`live.auto`);
+                            // when it cannot start, the field says why.
+                            void liveByDefault(editor).finally(letGo).then((error) => {
+                                joined()
+                                if (error && !editor.isDestroyed && fieldOurs) core.showStatus(`Opened, not live: ${error.message}`)
+                                // (After the start, which draws the toolbar
+                                // again: said in the one shown.)
+                                else if (blind && (typedBlind > 0 || blind.typed()) && !editor.isDestroyed) blind.say()
+                            }, joined)
+                            // The person in the field (a late answer): it is
+                            // theirs through live mode's hold and its start's
+                            // redraw of the toolbar, as a field pressed during
+                            // the hold is (`fieldClaimed`, carried over).
+                            if (!fieldOurs && persistence && document.activeElement === core.input) persistence.fieldClaimed = true
+                        }
+                        // Opened after the window: as within it, once, unless
+                        // another link was joined since.
+                        opening.then(
                             () => {
-                                // Opened: the reader is in the share's note, and
-                                // the field names it (its load arrived while the
-                                // field had the focus, and a load does not take
-                                // the field from the one typing in it).
-                                if (editor.isDestroyed) return joined()
-                                // "Joining…" taken down: the note is open. It
-                                // went before only when the toolbar happened
-                                // to be built again (live mode's start); with
-                                // `live.auto` off it stayed.
-                                core.clearStatus()
-                                document.removeEventListener('keydown', keep, true)
-                                if (document.activeElement === core.input) editorView.focus()
-                                // The editor's kept keys: typed once the hold
-                                // live mode's start takes now ends, at the caret.
-                                // (A hold of the join's own around the start, so
-                                // they are typed with live mode off too.)
-                                const holding = kept.length > 0 && !!persistence
-                                if (holding) {
-                                    persistence!.heldKeys.push(BLIND_PARAGRAPH, ...kept.splice(0))
-                                    persistence!.hold(true)
-                                }
-                                const letGo = () => {
-                                    if (holding && !editor.isDestroyed) persistence!.hold(false)
-                                }
-                                core.setFilePath(persistenceOf(editor)?.options.filepath ?? null)
-                                // A note that took no focus (a commenter's, a
-                                // reader's): keys typed blind are said, not
-                                // dropped without a word.
-                                const blind = rights !== 'edit' && !pressed && document.activeElement !== editorView.dom ? watchBlindKeys(editor, editorView.dom, rights) : null
-                                // As from the dialogs: live at once (`live.auto`);
-                                // when it cannot start, the field says why.
-                                void liveByDefault(editor).finally(letGo).then((error) => {
-                                    joined()
-                                    if (error && !editor.isDestroyed) core.showStatus(`Opened, not live: ${error.message}`)
-                                    // (After the start, which draws the toolbar
-                                    // again: said in the one shown.)
-                                    else if (blind && (typedBlind > 0 || blind.typed()) && !editor.isDestroyed) blind.say()
-                                }, joined)
+                                if (gaveUp && ticket === joins) opened(true)
                             },
+                            () => {},
+                        )
+                        Promise.race([opening, late]).finally(() => clearTimeout(timer)).then(
+                            () => opened(),
                             (error: unknown) => {
                                 joined()
                                 console.warn('[Toolbar] The share link could not be opened:', error)

@@ -124,6 +124,10 @@ export interface LiveStorage {
     isRender(head: { id: string; author?: string | null }): boolean
     /** The writer's name: a grant's `name`, else the start of the key. */
     nameOf(author: string): string
+    /** While a joiner's keys are held past live mode's first 6 s for a
+     *  document still on its way (`liveByDefault`): whose it is (a key),
+     *  said in the live status ("waiting for the note from …"). */
+    waitingForNote: string | null
     /** The host allows carets (`live.presence` decides beyond it). */
     presenceAllowed(): boolean
     /** The others' carets drawn now (tests, a host's list of who is here). */
@@ -180,25 +184,52 @@ export async function liveByDefault(editor: Editor): Promise<Error | null> {
     const release = () => {
         if (!held) return
         held = false
-        requestAnimationFrame(() => persistence?.hold(false))
+        requestAnimationFrame(() => {
+            if (persistence && persistence.heldFor === (persistence.options.filepath ?? null)) persistence.heldFor = null
+            persistence?.hold(false)
+        })
+        say(null)
     }
+    // The wait past 6 s said in the live status, whose it is: the keys held
+    // otherwise sat in silence under "synced … live" for up to 30 s.
+    const say = (key: string | null) => {
+        const live = liveOf(editor) as (LiveStorage & { notify?: () => void }) | undefined
+        if (!live || live.waitingForNote === key) return
+        live.waitingForNote = key
+        live.notify?.()
+    }
+    // Another note opened meanwhile (the person moved on): the keys kept for
+    // this one are dropped there (`heldFor`, `loadFileNow`), never typed
+    // into that one.
+    if (persistence) persistence.heldFor = persistence.options.filepath ?? null
     // Let go once the session is ready (its document read in and drawn),
     // whatever else its start still waits for (peers being reached); once
     // the start is over without a session (nothing to go live on); or after
-    // 6 s at most: the hold never outlives a slow start. Not after half a
-    // second without a session, as it was: a start slower than that (Automerge
-    // loaded, the sidecar read, under load) let the keys go, the session then
-    // made the note read-only under them (the focus taken off it, keys lost)
-    // and read the joined document in over what had been typed meanwhile,
-    // and the caret went to the note's end (acc3-first-keys-*).
-    const deadline = Date.now() + 6000
+    // 6 s, unless the document is on its way then (below): the hold never
+    // outlives a slow start. Not after half a second without a session, as
+    // it was: a start slower than that (Automerge loaded, the sidecar read,
+    // under load) let the keys go, the session then made the note read-only
+    // under them (the focus taken off it, keys lost) and read the joined
+    // document in over what had been typed meanwhile, and the caret went to
+    // the note's end (acc3-first-keys-*).
+    // On its way: a session not ready with a live connection standing (a
+    // peer reached, its answer not in). A host answering later than 6 s (a
+    // loaded machine) had the keys let go onto a note not editable until
+    // the document came, and every one was lost (accept-load-livehost6500-*,
+    // m4-load.md). Held then up to 30 s; a session with no connection (no
+    // peer live on the note) lets go at 6 s, as before.
+    const since = Date.now()
     let started = false
     const watch = setInterval(() => {
-        const live = liveOf(editor)
-        if (live?.session?.ready || Date.now() > deadline || (started && !live?.session)) {
+        const session = liveOf(editor)?.session
+        const elapsed = Date.now() - since
+        const coming = !!session && !session.ready && session.peers().length > 0
+        if (session?.ready || (started && !session) || elapsed > 30_000 || (elapsed > 6000 && !coming)) {
             clearInterval(watch)
             release()
+            return
         }
+        if (elapsed > 6000) say(((session!.peers()[0] as { remote?: string }).remote) ?? null)
     }, 30)
     try {
         await liveOf(editor)?.start()
@@ -260,6 +291,20 @@ export { inShare } from './share'
 
 /** The live channel of a share: its connections carry the live sessions. */
 export const liveChannel = (shareId: string) => `ezco/live/${shareId}`
+
+/** The device key an address names, as a connection's `remote` names it
+ *  (unpadded base64url): `memory:<key>`, `ws:<key>`, the bare key, or
+ *  `iroh:<endpoint id>;relay=…`, whose id is the key's 32 bytes in hex
+ *  (iroh-web's `keyOfEndpoint`, which names its connections' remotes; not
+ *  imported: the editor knows no transport). A key has no `:` or `;`. */
+export function keyOfAddress(address: string): string {
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(address)?.[1]?.toLowerCase()
+    const id = (scheme ? address.slice(scheme.length + 1) : address).split(';')[0]
+    if (scheme !== 'iroh' || !/^(?:[0-9a-f]{2})+$/i.test(id)) return id
+    let binary = ''
+    for (let i = 0; i < id.length; i += 2) binary += String.fromCharCode(parseInt(id.slice(i, i + 2), 16))
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
 
 /**
  * One reader per transport and channel (storage's contract): the loop that
@@ -532,6 +577,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             owner: () => true,
             isRender: () => false,
             nameOf: (author: string) => shortKey(author),
+            waitingForNote: null,
             presenceAllowed: () => true,
             carets: () => [],
             people: () => [],
@@ -1008,20 +1054,33 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             if (!s || !t || !session) return
             const channel = liveChannel(s.id)
             acceptOn(t, channel, takeFor(s.id))
-            const known = new Set<string>()
-            for (const sync of shareState()?.replication?.sessions ?? []) if (sync.remote) known.add(sync.remote)
-            for (const record of s.auth.all()) if (record.kind === 'grant') known.add(record.subject)
+            // Every holder known, by key (a connection's `remote`), with the
+            // address to reach it at: its key, or the link's address for it
+            // (`ws:<key>`, `iroh:<key>;relay=…`) when only the link names it.
+            // Keyed by the address, as it was, the link's host was a holder
+            // no connection was ever to (no `remote` is `ws:<key>`): every
+            // heartbeat opened another connection to it, which replaced the
+            // one standing (every 0.5 s under the fast timing, SESSION.md),
+            // and what was on its way on the old one was dropped; a host
+            // answering slower than a heartbeat (a loaded machine) never got
+            // a joiner's session its document (accept-load-livehost6500-*).
+            const known = new Map<string, string>()
+            for (const sync of shareState()?.replication?.sessions ?? []) if (sync.remote) known.set(sync.remote, sync.remote)
+            for (const record of s.auth.all()) if (record.kind === 'grant') known.set(record.subject, record.subject)
             const link = parseShareLink(shareState()?.link ?? '')
-            for (const address of link?.peers ?? []) known.add(address.startsWith('memory:') ? address.slice('memory:'.length) : address)
+            for (const address of link?.peers ?? []) {
+                const key = keyOfAddress(address)
+                if (!known.has(key)) known.set(key, address)
+            }
             known.delete(t.identity)
             // Every holder at once, none waiting on another: a holder that
             // does not answer (gone, or a key the relay has not seen) held
             // up those after it.
-            await Promise.all([...known].map(async (remote) => {
+            await Promise.all([...known].map(async ([remote, address]) => {
                 if (!eager && remote <= t.identity) return
                 if (connections.some((c) => c.remote === remote)) return
                 try {
-                    const connection = await t.connect(remote, channel)
+                    const connection = await t.connect(address, channel)
                     if (storage.session !== session) {
                         connection.close?.()
                         return

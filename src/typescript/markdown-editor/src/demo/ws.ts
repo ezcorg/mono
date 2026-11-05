@@ -40,9 +40,17 @@ import { decodeCbor, encodeCbor, type Connection, type Transport } from '@joinez
 /** Where the relay answers (ws-relay.ts's `RELAY_PATH`). */
 export const RELAY_PATH = '/__ezco_relay'
 
-/** The relay's URL on the server that served `location`. */
-export function relayUrl(location: { protocol: string; host: string }): string {
-    return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${RELAY_PATH}`
+/** The relay's URL on the server that served `location`. A page on
+ *  `?relayDelay=<ms>` asks the relay to hold everything this page sends
+ *  for that long (ws-relay.ts's `delay`; with `&relayDelayOn=<prefix>`,
+ *  only what it sends on channels of that prefix): a slow host's answer,
+ *  made without loading the machine (scenarios/accept-load.scenario.mjs). */
+export function relayUrl(location: { protocol: string; host: string; search?: string }): string {
+    const params = new URLSearchParams(location.search ?? '')
+    const delay = Number(params.get('relayDelay'))
+    const on = params.get('relayDelayOn')
+    const query = delay > 0 ? `?delay=${Math.round(delay)}${on ? `&delayOn=${encodeURIComponent(on)}` : ''}` : ''
+    return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${RELAY_PATH}${query}`
 }
 
 /** `ws:<identity>`, or the bare identity (live mode connects by key). */

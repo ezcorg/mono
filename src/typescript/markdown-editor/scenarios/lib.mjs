@@ -52,8 +52,9 @@ export async function idle(page, ms = 10_000) {
 }
 
 /**
- * Until every page is idle and the live ones hold the same changes (each
- * session's count of changes applied and held as suggestions): whatever
+ * Until every page is idle and the live ones are ready and hold the same
+ * changes (each session's count of changes applied and held as
+ * suggestions): whatever
  * one side typed has reached the others and is drawn there. The condition
  * to wait for before asserting that something did *not* arrive.
  */
@@ -65,13 +66,16 @@ export async function settled(pages, ms = 10_000) {
             const states = await Promise.all(pages.filter((p) => !p.isClosed()).map(stateOf))
             last = states
             if (states.some((s) => !s || s.busy.length)) return false
+            // Every live side ready too: a side whose session has not its
+            // document yet (a joiner's start) is not in step, though its
+            // count of changes (none) may match nobody's or anybody's.
             const live = states.filter((s) => s.live?.on)
-            return live.every((s) => s.live.changes === live[0].live.changes)
+            return live.every((s) => s.live.ready && s.live.changes === live[0].live.changes)
         },
         ms,
         'the pages to settle',
     ).catch((error) => {
-        const busy = (last ?? []).map((s) => (s ? `${s.file.path ?? '-'}: busy [${s.busy.join(', ')}] changes ${s.live?.changes ?? '-'}` : 'no editor')).join('; ')
+        const busy = (last ?? []).map((s) => (s ? `${s.file.path ?? '-'}: busy [${s.busy.join(', ')}] changes ${s.live?.changes ?? '-'}${s.live?.on && !s.live.ready ? ' (live, not ready)' : ''}` : 'no editor')).join('; ')
         throw new Error(`${error.message}: ${busy}`)
     })
 }

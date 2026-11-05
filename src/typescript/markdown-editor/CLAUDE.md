@@ -873,3 +873,20 @@ demo. So, for any change that shows:
 - `?peer=N` (demo): N editors, `window.editors` in order; the lib's
   scenario helpers read `window.editor`, so a step acting in a peer's
   window points it there first (`lookAt` in accept-peer-and-loading).
+- A loaded machine is reproduced on one's own pages, not by loading the
+  machine: `?relayDelay=<ms>` (demo) has the dev server's relay hold what
+  that page sends (`&relayDelayOn=ezco/live/`: only its live channel's
+  data), in both engines (scenarios/accept-load). Timeouts shorter than a
+  slow answer were the losses under `--workers 4`: the toolbar's join
+  window (now: an answer after it still opens the note live) and live
+  mode's 6 s hold (now kept while a connection stands and the document
+  has not come, said in the status as "waiting for the note from …", and
+  dropped if another note opens: `heldFor`). `settled` asks every live
+  side to be `ready`.
+- A share link's peer addresses carry the transport's prefix (`ws:<key>`,
+  `memory:<key>`) or another spelling of the key (`iroh:<hex endpoint
+  id>;relay=…`, the key's bytes in hex), while a connection's `remote` is
+  the bare base64url key: compare by `keyOfAddress` (live.ts, which
+  decodes iroh's hex as iroh-web's `keyOfEndpoint` does). Compared raw, the link's host was
+  dialled again on every heartbeat and the standing connection replaced
+  (`live.connects` counts the connections a session was given).

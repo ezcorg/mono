@@ -657,7 +657,7 @@ as code, version), `blocks` (code blocks, those still reading their
 file, and `self`: those naming the note itself), `save` (the dot's state and words), `status` (the live status's
 words), `live` (on, suspended, ready, readOnly, owner, `pending` edits
 not yet a change, `working`, `waiting`, `changes` held, `heads`,
-`lastFlush`, `beats`, `people` here or away, `carets` (each person's,
+`lastFlush`, `beats`, `people` here or away, `connections` (each live connection's other key and when it was connected: a replaced one shows a later `since`), `connects` (connections given to the session since it started: one per peer while none is replaced), `carets` (each person's,
 as placed here), `drawnCarets` (as drawn), `drawnSelections` (each person's selection as
 drawn: `key`, `from` and `to` read from the drawing, in prose and in
 fences, the `text` under it, a newline between pieces that are not
@@ -717,7 +717,12 @@ heartbeat, forget, sweep }`; `ShareHostOptions.joinTimeout`), the
 editor's defaults unchanged; `FAST_LIVE_TIMING` holds small ones (the
 heartbeat, liveness and presence windows; not the flush pause), which
 the demo takes with `?timing=fast` (the scenarios' default). They are not
-settings: nothing a reader would choose.
+settings: nothing a reader would choose. A join answered after the
+toolbar's window (its "Not opened: no peer answered…") still opens the
+note, live, as one answered within it. The demo's `?relayDelay=<ms>`
+(with `&relayDelayOn=<channel prefix>`) has the dev server's relay hold
+what the page sends, a slow peer made without loading the machine
+(scenarios/accept-load).
 
 ## Keys
 
