@@ -10,7 +10,7 @@
 import { typeKeys, clickOn, idle, openPalette, runCommand, selectionRead, shareNote, stateOf, stillOf, waitFor } from './lib.mjs'
 
 /** The block insertions (`kind: 'insert'`): the `/` menu's, never the Commands'. */
-const INSERTIONS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
+const INSERTIONS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Doodle', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
 
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.cm-search-results .cm-search-result-label')].map((l) => l.textContent))
 const heading = (page) => page.locator('.ezco-mde-body h1').first()
