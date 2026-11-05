@@ -439,6 +439,16 @@ Incidental findings, deferred (see AGENTS.md).
   `components` (hidden-path fences) and `sync-plugin` (4 kitchen sinks
   under the gate) failed once each; each passes alone.
 
+### Mission 4, final pass (found on the way)
+
+- The title bar's "Creating <name>…" row stays open over a new note
+  after Create new file (click or Enter), while the note is typed in;
+  it covers the note's first line (a drag there selects the row's text).
+- Firefox: the slash menu's Code block icon `</>` wraps onto two lines.
+- lib.mjs `suggestedTextOf` keeps another person's caret name drawn
+  inside a suggestion (`.ezco-mde-presence`), so a suggested word can
+  read split (`liony4zwgwFebxr2s`); accept-final-m4 strips it.
+
 ## codeblock
 
 - (m4 peer-and-loading) `src/e2e/editor.spec.ts` fails 7 of its cases at

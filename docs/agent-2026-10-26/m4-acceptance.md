@@ -1233,3 +1233,148 @@ every landing (85ec4182), the machine otherwise quiet: `pnpm scenarios
 
 Verdict: passes. No scenario lost a peer's own words at four workers;
 what failed under that load passes alone, as at two workers.
+
+## The final pass (2026-11-05, on e1fdb478)
+
+The maintainer's items of every stream, taken again on the tip that ends
+the mission (`e1fdb478`; the branch's later `9dac655b` is docs only), by
+a pass that has not read the code. Worktree `wip/final-pass`, its own
+dev server on 5227 (codeblock's demo on 5228 for B7), 2 workers, both
+browsers, real keys, clicks, drags and pastes, two contexts for anything
+shared. Cases: `final-m4-*` in
+`src/typescript/markdown-editor/scenarios/accept-final-m4.scenario.mjs`
+(36 item cases, 14 neighbours: at most one per item, chosen for loss,
+leaks and holes). Whole matrix run: **94/100** (`--acceptance`, 3 min 43
+s wall); the six failures are four findings, below, each rerun. Shots:
+`docs/agent-2026-10-26/shots/m4-final-*.png` (50%).
+
+| Item | What was done | Chromium | Firefox | Case | Shot |
+|---|---|---|---|---|---|
+| A1 keys at a join | Peer pastes the link, Enter, double-clicks a word in the first frame and types over it | pass | pass | `final-m4-a1-dblclick-at-join` | `a1-replaced-light-chromium` |
+| A1 twin press | Host retypes task A into B's text (Shift+Home) while the joiner presses B's box | **fails** 4/4 | **fails** 4/4 | `final-m4-a1-twin-press` | `a1-twin-merged-light-{chromium,firefox}` |
+| A1 neighbour | The same double-click as a commenter: one suggestion, the old word kept until accepted | pass 7/8 (once: the last letter apart, 2) | pass 8/9 (same) | `final-m4-n-a1-commenter-dblclick-at-join` | `n-a1-pill-inside-word-light-firefox` |
+| A2 two shares | Peer A on sharing.md, test.md to peer B; peer A keeps note and session; "elsewhere in the share" each way; host live again on sharing.md; no words cross either way; host reload reopens both, live, the share's copies | pass | pass | `final-m4-a2-two-shares` | `a2-peer-a-host-elsewhere-light-chromium`, `a2-host-reloaded-light-firefox` |
+| A2 neighbour | Peer A a commenter suggesting while the host is on test.md: host gets it back on sharing.md, peer B never | pass | pass | `final-m4-n-a2-commenter-while-away` | |
+| A3 blind keys | Commenter: Enter on the link and typing at once: "Joined as a commenter: click into the note to suggest" in the field, nothing in either note; editor: keys in the note once, both sides | pass | pass | `final-m4-a3-blind-keys-{comment,edit}` | `a3-commenter-word-light-firefox` |
+| A3 neighbour | The commenter then clicks into the note and types: one suggestion each side | pass | pass | `final-m4-n-a3-commenter-then-clicks` | |
+| A4 previews | The fixture target's card; a peer types a URL six keys a time, each piece live on the host: the host asks once, for the final URL | pass | pass | `final-m4-a4-preview-peer-types` | `a4-card-light-chromium` |
+| A4 neighbour | A pasted URL: asked once | pass | pass | `final-m4-n-a4-preview-peer-pastes` | |
+| B1.1 suggested files | Commenter types ```` ```hello.md ````, + and `test.py`: owner sees one tabbed code window (no card), both names, the caret reported where it is and drawn on its character; accepted: both names on both sides, each tab pressed; both files in the vault | pass | pass | `final-m4-b1-1-hello-and-test` | `b1-1-owner-tabs-light-chromium`, `b1-1-accepted-light-firefox` |
+| B1.1 neighbour | A suggested file rejected: nothing in either note, no file | pass | pass | `final-m4-n-b1-1-reject-files` | |
+| B1.2 removal | Commenter removes a fence: ✓ and × in its window; × keeps it | pass | pass | `final-m4-b1-2-remove-fence` | `b1-2-removal-pills-light-chromium` |
+| B1.2 neighbour | The removal accepted: gone from both notes; the file stays in the vault | pass | pass | `final-m4-n-b1-2-accept-removal` | |
+| B1.3 owner's file | Owner, live, types a fence: created, nothing asks | pass | pass | `final-m4-b1-3-owner-new-file` | |
+| B1.4 caret in a fence | Owner's caret drawn in the peer's fence; peer's Shift+End selection drawn on the owner over the line; cleared on collapse | pass | pass | `final-m4-b1-4-caret-selection-in-fence` | `b1-4-selection-light-firefox` |
+| B1.5 suggested edit | Commenter types in a fence: owner sees it marked with ✓/×; accepted, the file has it | pass | pass | `final-m4-b1-5-suggested-edit-in-fence` | `b1-5-suggested-light-chromium` |
+| B1.5 neighbour | A line deleted in the fence, accepted: the file without it | pass | pass | `final-m4-n-b1-5-delete-in-fence` | |
+| B2.1 comment on peer | Host comments (⌘⌥M): the peer marks it, its tag opens the thread; the peer's comment back is unread (blue) on the host | pass | pass | `final-m4-b2-1-live-comment-on-peer` | `b2-1-peer-thread-light-firefox` |
+| B2.1 neighbour | A reader gets no composer and writes nothing; a comment on an unshared note never reaches it | pass | pass | `final-m4-n-b2-1-reader-and-other-share` | |
+| B2.2 study 01 | Tag at the end of the words; the card under the range's last line; Esc closes; ⌥↓/⌥↑ one thread at a time; light and dark | pass (card from the tag, not flush right: below) | pass (same) | `final-m4-b2-2-in-the-line-{light,dark}` | `b2-2-card-dark-chromium`, `b2-2-card-light-firefox` |
+| B2.3 social panel | A decision, no demo behaviour: not tried | — | — | — | |
+| C2.1 foot row | Card: no foot row, React/Reply once per message; a reply, a reaction, a nested reply under mine, drawn nested | pass | pass | `final-m4-c2-1-3-card-and-panel` | `c2-1-nested-light-chromium` |
+| C2.2 no Resolve | No Resolve action on the card | pass | pass | same | |
+| C2.3 no panel head | ⌘⇧M: cards, no head | pass | pass | same | `c2-3-panel-light-firefox` |
+| C2.4 no sliding panel | 800 wide: a tag, a posted comment, the pointer at the edge open nothing; ⌘⇧M puts it beside the note | pass | pass (1 of 4 runs: the tag's click opened no card, below) | `final-m4-c2-4-narrow-no-slide` | `c2-4-asked-800-light-chromium` |
+| C2.4 neighbour | 600 wide: no panel by itself; ⌘⇧M: nothing over the note | pass | pass | `final-m4-n-c2-4-600-wide` | |
+| C2.5 opaque in view | Two comments, the panel, the wheel: the card whose words are in view at 1, the other 0.55, swapped when scrolled | pass | pass | `final-m4-c2-5-in-view-opaque` | `c2-5-scrolled-light-firefox` |
+| B3.1 selections in prose | Shift+arrows in a paragraph, a drag in a list item, a drag across blocks: the same range drawn on the other side, the caret at its head, tinted; gone when collapsed; both directions | pass | pass | `final-m4-b3-1-selection-prose` | `b3-1-range-light-firefox` |
+| B3.1 in fences | Shift+arrows inside a fence (host), a drag through it (peer) | pass | pass | `final-m4-b3-1-selection-fence` | `b3-1-through-fence-light-chromium` |
+| B3.2 Footnote | New note, drag a phrase, the selection menu's Footnote: `[^1]` and the definition holding the text, the same in the Live Markdown output; round-trips through the file | pass, but the case fails on its one extra check: **the title bar's "Creating …" row stays open** over the new note | same | `final-m4-b3-2-footnote` | `b3-2-creating-row-stuck-light-chromium`, `b3-2-footnote-light-firefox` |
+| B3.2 neighbour | A footnote made live in a list item: the peer's note the same | pass | pass | `final-m4-n-b3-2-footnote-live` | |
+| B4 tabs | Ctrl+Alt+N (dropdown open, a name, Enter), the title bar's Ctrl+Enter, a click and Ctrl+Alt+. , to switch, the dirty dot and its going, × and Ctrl+Alt+W | pass | pass | `final-m4-b4-tabs` | `b4-tabs-light-chromium` |
+| B4 splits | Ctrl+\ (halves, dropdown open taking typing), Ctrl+Shift+\ in the left pane, a file in each, the handle dragged to 65 %, closed by × and Ctrl+Alt+W back to one pane; eznote's frontend builds (`vite build`, the editor's dist built first) | pass | pass | `final-m4-b4-splits` | `b4-splits-light-chromium`, `b4-resized-light-firefox` |
+| B4 neighbour | The same note in two panes, typed in each: both show both, the file holds both | pass | pass | `final-m4-n-b4-same-note-two-panes` | |
+| B5.1 typography | On: `--` and `...` replaced, Ctrl+Z, typing on keeps the hyphens/dots; off: nothing replaced | pass | pass | `final-m4-b5-1-typography` | `b5-1-on-light-firefox` |
+| B5.2 icons | Selection, block, slash, callout, palette, link popover: no emoji | pass (text glyphs remain, below) | pass (`</>` wraps in the slash menu) | `final-m4-b5-2-icons` | `b5-2-selection-light-chromium`, `b5-2-slash-code-icon-wraps-light-firefox` |
+| B5.3 nested list kind | The block button beside a nested item: "Nested list to bullets", parent still numbered | pass | pass | `final-m4-b5-3-nested-list-kind` | `b5-3-menu-light-chromium` |
+| B5.4 editor.css | A new vault file, named by `editor.css`: the title takes its colour; the file edited, the note follows | pass | pass | `final-m4-b5-4-editor-css` | `b5-4-css-light-firefox` |
+| B5.5 player bar | A YouTube player loaded and pointed at: no bar | pass | pass | `final-m4-b5-5-6-player` | |
+| B5.6 popover icon | Spotify card removed, caret in the link: an SVG icon titled for the player on the input's line, no words; it gives the player back | pass | pass | same | `b5-6-popover-light-chromium` |
+| B5.7 confirm in dropdown | Delete on a long name: the question and Cancel as rows, focused, the act selected, read whole; Enter deletes | pass | pass | `final-m4-b5-7-delete-asks-in-dropdown` | `b5-7-asked-light-firefox` |
+| B5.7 neighbour | Cancel keeps the file | pass | pass | `final-m4-n-b5-7-cancel-keeps` | |
+| B5.8 no flash | Outline, file tree, comments panel open; typing and Backspace in a heading: nothing removed in any panel, the outline's elements the same, never empty | pass | pass | `final-m4-b5-8-outline-no-flash` | `b5-8-typed-light-chromium` |
+| B6 self-reference | Made by the field's search: read-only window of the note, one level; follows typing; keys in it dropped; saved, reopened twice, the file never grows | pass | pass | `final-m4-b6-search-follow-drop-reopen` | `b6-self-window-light-chromium` |
+| B6 pasted, live | Pasted with a body (dropped, the paragraphs kept); shared: the peer's window, its keys dropped, both follow; one self-fence in the host's file | pass | pass | `final-m4-b6-pasted-body-then-live` | `b6-peer-live-light-firefox` |
+| B6 neighbour | Rename by the title bar: the fence names the new path; no growth | pass | pass | `final-m4-n-b6-rename` | |
+| B7.1 `?peer=3` | 1400: three across; 1000: two and one under, none past the edge; typed in each, once in every editor; carets inside their window on their character | pass | pass | `final-m4-b7-1-peer3` | `b7-1-peer3-1000-light-chromium`, `b7-1-peer3-1400-light-firefox` |
+| B7.2 loading state | Fresh browser: "Preparing the vault… n/335" counting up, gone once open; codeblock's own demo with `?snapshot=`: the same | pass | pass | `final-m4-b7-2-first-open-progress` | `b7-2-demo-preparing-light-chromium`, `b7-2-codeblock-preparing-light-firefox` |
+| B8 doodle | `/draw` offers Doodle; `/doodle`, two strokes, Ctrl+Z, the vault SVG holds one; reload; the file opened from the title bar as a picture | pass | pass | `final-m4-b8-doodle-draw-undo-reload-file` | `b8-file-light-chromium` |
+| B8 two peers | Shared, both draw twice at once (Firefox: back to back, the harness's one pointer): four strokes, same order, two authors, in the file | pass | pass | `final-m4-b8-two-peers-at-once` | `b8-two-peers-light-firefox` |
+| B8 commenter | A commenter draws: "Drawing needs edit rights: you may comment on this note", nothing changes anywhere | pass | pass | `final-m4-b8-commenter-draws` | `b8-commenter-refused-light-chromium` |
+| B8 neighbour | Two doodles in one note: two files, the first keeps its stroke | pass | pass | `final-m4-n-b8-two-doodles` | |
+
+### What failed or looked wrong, ranked
+
+None of these is a confirmed data loss, leak across a share or security
+hole (2 is unconfirmed, below). The neighbours aimed at those (a
+commenter's suggestion while the host is away, a reader writing, a comment on an unshared note, two panes on
+one note, rejected files, Cancel on Delete, a removal accepted) all
+passed in both browsers.
+
+1. **The twin press merges two tasks** (A1, the item itself; both
+   browsers, 4 of 4 each, and the stream's own `accept-fn-twin-press`
+   fails the same on this tip, though the finish pass saw it pass 4/4).
+   Steps: host types `- [ ] Alpha u`, Enter, `Bravo u`; shares (edit);
+   puts the caret at the end of task A; the peer pastes the link and
+   presses Enter; while the peer's note starts the host presses
+   Shift+Home and types `Bravo u`; the peer presses task B's box at its
+   first frame. Both sides end with `* [x] u` holding a second paragraph
+   `Bravo u`, and an unticked task `Bravo` above it: two paragraphs in
+   one task, task A's text torn across two items, the ticked box on the
+   merged one. Every word is still there: no loss; the structure is
+   wrong. (`finish-twin-concurrent-none` passes: the press is needed.)
+   Label: none of the three.
+2. **A commenter's last letter drawn apart from its suggestion, on the
+   host** (A1's neighbour, the commenter's double-click at the join; 2 of
+   17 runs, once in each browser). The host drew `liony4zw`, the
+   commenter's caret and name, the ✓/×, then `s` (Firefox), and
+   `lion5w0j`, the caret, then `f` with no ✓/× after it (Chromium); the
+   new word was then not whole in what the host marks as suggested. The
+   commenter's own note was right. Whether that last letter was held as
+   part of the suggestion or reached the host's note as its own text is
+   not known: those runs did not log the host's Markdown; the eight runs
+   since, which log it, all passed (the host's Markdown untouched, one
+   suggestion held). Label: none confirmed; if the letter is the note's
+   own text it is a commenter writing to the owner's note (a hole), so
+   worth a look. Steps: host writes `Before zebraX after.`, shares
+   (comment); the peer pastes the link, Enter, double-clicks `zebraX` at
+   the first frame and types a word at once.
+3. **"Creating <name>…" stays open over a new note** (seen in B3.2's
+   case, which fails on that one assertion; logged in B5.4's too). The
+   title bar's Create new file (by a click or by Enter) opens the note and focuses it, and the dropdown row
+   "Creating fn-….md…" stays drawn over the note's first line while one
+   types; a drag there selects the row's text, not the note's (the first
+   run of the footnote case failed on exactly that). Both browsers,
+   every run. Label: none.
+4. **A tag's click opened no card, once** (C2.4, Firefox, 1 of 4 runs of
+   the case, and C2.1-3's once in its first runs; the comments-2 pass saw
+   the same 1 in 6). The tag stood at the frame's foot after the note's
+   late code window drew; likely the click landing as the layout moved.
+   Label: none.
+5. Looked at, not failing: B2.2's card opens from the tag (320 px, left
+   edge at the tag), not flush with the text's right edge as the brief
+   reads study 01; the comments stream chose "from the tag, or flush
+   right where it would run past" (m4-comments.md, "The card"). B5.2:
+   no emoji anywhere, but the menus' icons are still Unicode text glyphs
+   (`B I S ⌫ ⇤ ¹`, `• – ☐ ❝ ▸ ✕`, `✎ ▶ ⊞ ∑`, callout `⚠︎ ℹ ✦`), only
+   Link, Comment and the popover's are drawn SVG icons; in Firefox the
+   slash menu's `</>` for Code block wraps onto two lines.
+
+### Verdicts
+
+- A1: fails (the twin press, 1); the join's double-click passes; its
+  commenter neighbour is intermittent (2).
+- A2, A3, A4: pass as asked, neighbours too.
+- B1.1-B1.5: pass as asked, neighbours too.
+- B2.1: passes; B2.2: passes (the card's placement is the stream's
+  documented choice); B2.3: a decision, not tried.
+- comments-2 1, 2, 3, 5: pass. 4: passes (one intermittent tag click,
+  4).
+- B3.1: passes; B3.2: passes, with the stuck "Creating" row (3) seen on
+  the way.
+- B4: passes (tabs, splits, the eznote build), the neighbour too.
+- B5.1-B5.8: pass; B5.2 with text glyphs left (looked at, 5).
+- B6: passes, the neighbour too.
+- B7.1, B7.2: pass.
+- B8: passes (draw, undo, reload, file, two peers, a commenter), the
+  neighbour too.
