@@ -1315,20 +1315,118 @@ failures are rerun alone.
 | tabs-splits (ed706e45, run on 4838f29a, 18:52Z) | 631/638 passed, 6 open as recorded (the four `final-two-shares-*`, `open-ts-rtl-strip` twice), 38 min wall under four streams | 5 of the 7 pass alone first time (`accept-c-suggest-task-d1`, `accept-enter-in-suggestion-end`, `accept-replace-1400`, `acc3-away30-comment`, the live-edit link preview); `accept-c-suggest-link-preview-ogp` fails every run (the ogp.me fetch through this VM's proxy; the finish stream replaces the target); `acc3-caret-commenter-p2-item1` Firefox 5/6 alone (mission 3's known intermittent) | the comments matrix on the branch after its landing: 45/46 plus 8 open runs; the one, `accept-cm-2-reply-markdown-react-keys` Firefox, 5/6 alone ("0 assertions, error"): a new intermittent, recorded in SESSION.md |
 | comments (29626422; the run started on c19c98c7 and, since the gate server serves the branch live, finished on the files-collab tip 63b07a90; 19:46Z, after a first attempt died whole on an unhandled rejection from the idb scenario, SESSION.md) | 672/684 passed, 14 open as recorded (the comments and tabs-splits open cases joined the six), 40 min wall under four streams | 9 of the 12 pass alone first time; `acc3-caret-commenter-p2-item1` 2/2 alone this time; `idb-switch-recipe` fails 0/2 alone in both browsers ("my comment shows after the recipe"): not a regression of the editor but of the scenario, which searched the page for the comment's text as the old always-shown margin card drew it; after the redesign a thread's text shows only while open, so the scenario now presses the tag (one bounded look, 20 min; a vitest case that a posted comment opens once and is closed when its note is opened again) | the files-collab matrix on the branch after its landing: 62/62 |
 | files-collab (b5ac3bf8; the run started on 4ab82f1e and finished on the text-and-chrome tip; 20:33Z, after the second gate's reruns) | 720/746 passed, 14 open as recorded, 49 min wall under five streams (load average 30-60, memory down to 4 GB free) | 26 failures (20 names) rerun alone after the run: 19 pass alone first time (`embed-removed` and `acc3-caret-commenter-p2-item2` 4/4); `storage-switch-recipe` 0/2 alone: the scenario still waited for the field's placeholder after B5 moved the toolbar's questions into the list (fixed in the scenario, 2/2) | the text-and-chrome matrix on the branch after its landing: 45/46, the one (`accept-tc-popover-player-icon` Firefox) 3/3 alone; the finish matrix after its landing: 62/62 with the four two-share cases passing; the boundary group 76/84 under the fourth suite's load (the caret-commenter family, `acc3-second-peer-comment` both browsers, one two-shares run: rerun alone, the next row); the presence-selection matrix after its landing: 36/36 |
+| text-and-chrome (a0a718aa; the run started on 1317b025 and finished after the finish and presence-selection landings; 21:20Z) | 762/792 passed, 11 of 14 open as recorded (three open cases passing now), 46 min wall | 30 failures (24 names) rerun alone on the tip after the run: the `final4-blind-keys-*`, `final4-title-bar-keys-before-first-frame` and `storage-switch-recipe` cases had been rewritten by the finish landing and the recipe fix while the run held the old files; the rest the known load intermittents (the next row) | the self-reference matrix after its landing: 36/36 |
+| every landing (85ec4182), at four workers per engine (load's acceptance, the original reproduction; 01:22Z) | 1058/1076 passed, 4 of 16 open passing, 27 min wall | 21 of 24 pass alone; `acc3-caret-commenter-p2-item1` (known), `commands-actions` (the scenario's insertions predated `/doodle`: fixed, d69c9dc2) | mission 3 broke 16 scenarios at four workers; none loses a peer's words now |
 
 ## Critiques and what changed because of them
 
-(one subsection per stream)
+Every stream had one critique by a second Opus subagent before its one
+acceptance pass (from operator message m24 on; tabs-splits' early pass
+was voided by its critique's blocker and run again after the fix). What
+each critique changed:
+
+- **malleable**: the share model was wrong (a share's paths are a fixed
+  list, not a folder), the sandbox's "no network" overstated, the CSP
+  missing `worker-src blob:`; all taken, pinning reversed for
+  declarative mods.
+- **licensing**: an adapted upstream crate relabelled without
+  attribution; the header commit split from hand edits; per-package
+  exceptions in the script; `deny.toml`'s clarifies.
+- **deps**: code accepted; a false claim about `oci-client` corrected, a
+  Cargo-only route out of AWS-LC added to the plan, ring installed once
+  in eznote.
+- **tabs-splits**: a blocker (Ctrl+Enter in any single editor's fence
+  renamed it), the workspace eating CodeMirror's fold keys, web keys the
+  desktop takes, interfaces leaking the defaults' internals.
+- **comments**: a leak across a share (the comment folder's prefix
+  matched a sibling note's comments; fixed in the vault), Escape after
+  posting, orphaned comments unreachable.
+- **files-collab**: the analysis and the boundary accepted; two flashes
+  on the owner's side (a window rebuilt per keystroke).
+- **text-and-chrome**: an escaped `url(` through the reader's style
+  sheet (a fetch from the user's page); typography made off by default.
+- **finish**: a leak: a joiner's own note could go live on a share it
+  had left open and send its private words to the host; the blind-key
+  watch.
+- **presence-selection**: a caret vanishing for a frame on a replaced
+  connection.
+- **eznote**: memory numbers verified (359 vs 732 MiB PSS); a duplicate
+  tab, a symlink out of the vault, zod's eval probe, the release id.
+- **self-reference**: a stale self-window after Save as or Rename.
+- **peer-and-loading**: typing during the restore lost.
+- **doodle**: a security hole across a share, older than the stream:
+  codeblock's SVG preview ran a peer's markup on the host's page; every
+  `.svg` preview is an image now.
+- **comments-2**: focus lost unfolding replies; a resize losing the
+  reading place.
+- **ci**: the rerun policy, stray rejections hidden, two jobs unmarked.
+- **load**: causes confirmed; a late join answer taking the field, the
+  iroh key format.
 
 ## Acceptance
 
-(the table, from m4-acceptance.md)
+The record is [m4-acceptance.md](m4-acceptance.md): a section per pass,
+each by a fresh Opus subagent who had not read the stream's code, the
+maintainer's items verbatim, at most three neighbours each, real input in
+both browsers, then one bounded fix round per stream (two where the pass
+found the item itself failing).
+
+| Stream | Pass | What it found (fixed in the round unless said) |
+|---|---|---|
+| tabs-splits | items pass after the critique's fixes | an empty tab showing the last note's comments; a resting pointer picking a dropdown row (codeblock, older); focus after opening a code file |
+| comments | item 1 passes; item 2 close to study 01 | Escape not page-wide; a peer's reply closing its card; a tag replaced mid-press; open: attachments added after sharing, reactions across a share |
+| files-collab | 1, 3, 4 pass | the owner's caret in pending fence code (the report's "several characters left"); a suggested line drawn inline; a kept tab struck |
+| text-and-chrome | all eight pass | a list in a quote; a level's children retyped; `-->` with the setting on |
+| finish | 1, 2, 4 pass | an editor's keys right after Enter on a link lost; a joiner's second link; a keyed selection during the join |
+| presence-selection | 2 passes | Chromium's Shift+arrows stopping at a fence; hues; the footnote reference |
+| eznote | 1, 2 pass for what is provable here | the CLI's note opening in every window; the TypeScript worker never stopping (open) |
+| self-reference | passes as asked | two departures from the rule (a prefix line in quotes, a stale body shown) |
+| peer-and-loading | both pass | a bad snapshot URL in codeblock |
+| doodle | all three parts pass | a click below a last doodle focusing its field (Chromium) |
+| comments-2 | 2, 3 pass | the reply composer below the frame; the panel not coming back; a keyboard scroll |
+| load | the original reproduction at four workers per engine | passes (above) |
+| ci | the proved runs from a clean checkout | no demo behaviour to try; untested in Actions |
+
+The mission's final pass on e1fdb478 is the last section of
+m4-acceptance.md (summarised at the end of this part).
 
 ## Unfinished or known broken
 
-(filled as streams end)
+- **Open with cause, a committed `open` scenario each:** an attachment
+  added after a note is shared never reaches the peer, and reactions
+  (so a resolution) never cross a share, both because a share's signed
+  `paths` are fixed when it is made and reactions live under a hidden
+  path (comments); a commenter's empty fence is suggested as an empty
+  block whose ✓ adds nothing (older; self-reference); the tab strip's
+  CSS is physical, so an RTL strip misplaces the field (tabs-splits);
+  the twin-task first click, reproduced in Firefox again (mission 3's
+  round 6, finish).
+- **Not reproduced:** files-collab's item 1.3 (two accepted files named
+  `text`), at two typing speeds in both browsers.
+- **Partial:** eznote's TypeScript worker never stops once started (a
+  SharedWorker); a note covered by two shares is live with one; a
+  second share's peer not going live under load was fixed for two
+  causes the load stream found but not proved as that scenario; menus
+  opening late under load were not looked at.
+- **Untested here:** the GitHub workflows (CI parity, the eznote
+  release: macOS and Windows signing, the AppImage), the macOS memory
+  plan, Tauri's ⌘W on macOS.
+- **Intermittents (pass alone):** the caret-commenter family,
+  `final2-join-and-rejoin-real-timing` under real timing, a Firefox
+  comments case; SESSION.md lists them.
+- **Not done:** tabs keep no caret, scroll or undo per tab; no key moves
+  focus between panes; the broader social panel (decided, costed);
+  a doodle drawn on two replicas while not live gives a conflict copy.
 
 ## What I would do next
+
+1. Extend a share after it is made (re-sign its paths, or a live rule
+   over what the note embeds), which closes attachments and reactions.
+2. Malleable's first slice (declarative mods with an allowlist and
+   stable command ids), per m4-malleable.md.
+3. Deps' plan item 1: AWS-LC out of the workspace by a Cargo-only route.
+4. Per-tab editor state (caret, scroll, undo) and a pane-focus key.
+5. Run the new CI workflows once in Actions and settle what they find.
 
 ## Questions for the maintainer
 
@@ -1339,5 +1437,25 @@ failures are rerun alone.
 - (closed) The rebase onto `origin/main` would rewrite every hash the
   review document cites: asked as q2, answered: one merge commit
   (68307277), hashes kept.
-| text-and-chrome (a0a718aa; the run started on 1317b025 and finished after the finish and presence-selection landings; 21:20Z) | 762/792 passed, 11 of 14 open as recorded (three open cases passing now), 46 min wall | 30 failures (24 names) rerun alone on the tip after the run: the `final4-blind-keys-*`, `final4-title-bar-keys-before-first-frame` and `storage-switch-recipe` cases had been rewritten by the finish landing and the recipe fix while the run held the old files; the rest the known load intermittents (the next row) | the self-reference matrix after its landing: 36/36 |
-| every landing (85ec4182), at four workers per engine (load's acceptance, the original reproduction; 01:22Z) | 1058/1076 passed, 4 of 16 open passing, 27 min wall | 21 of 24 pass alone; `acc3-caret-commenter-p2-item1` (known), `commands-actions` (the scenario's insertions predated `/doodle`: fixed, d69c9dc2) | mission 3 broke 16 scenarios at four workers; none loses a peer's words now |
+- Shares: should a share grow after it is made (attachments added
+  later, reactions and resolutions crossing), and how: re-signed paths
+  or a live rule?
+- Typing replacements (em dash, ellipsis) are off by default because
+  the browsers never did them and the rule fires on `-->` and
+  `--verbose`; turn them on?
+- Doodles are written as a fenced SVG so concurrent strokes merge
+  through the live note; another viewer shows SVG source there (the file
+  itself renders). Acceptable, or an image embed later?
+- A commenter who draws is refused with a word rather than suggesting a
+  drawing. Right?
+- A self-fence follows the note through Save as and Rename. Right?
+- eznote: the `com.eznote.app` identifier before the first signed
+  release; a `--read-only` capability of its own; the in-app updater
+  (it checks a URL on every start).
+- Libraries under AGPL or LGPL/MPL so apps can embed them (m4-licensing.md);
+  `aws-lc-sys`'s OpenSSL part and `Amanojaku.otf`'s missing licence.
+- The scenario CI job counts a failure only if it fails twice alone;
+  keep, or stricter?
+- Commits from 22:30Z on carry `Co-Authored-By: Claude Opus 5.5`: the
+  operator moved the lead to that model (m28), and the trailer names the
+  model that wrote them.
