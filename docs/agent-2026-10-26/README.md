@@ -1399,6 +1399,28 @@ letter applied to the owner's note: see the next paragraph), the
 opening no card in Firefox, and most menu icons still Unicode text
 glyphs (no emoji) with the slash menu's `</>` wrapping in Firefox.
 
+The bounded look at the commenter's letter (one hour, the mission's rule
+for a possible hole): never a hole. In 15 runs per browser the host's
+Markdown and file stayed the owner's and the change stayed a held
+suggestion; the split is how a suggestion is drawn from a text diff
+when the new word ends in the old word's last letter (an `open` case
+reproduces it; SESSION.md has the likely fix). Nothing found by the
+final pass is data loss, a leak across a share or a security hole, so
+by the brief's rule its findings are recorded, not fixed.
+
+## Where the mission ends
+
+Every item of the brief has landed with its acceptance record or a
+written finding: Part A's eight (the merge of origin/main as the
+operator chose), B1-B9, C1-C2, D, and the maintainer's follow-up
+(comments-2), seventeen streams in about ten hours of the 36 planned,
+each with one critique, one acceptance pass and at most two bounded
+fix rounds. The last whole suite, at four workers per engine on every
+landing, passed 1058/1076 with the rest passing alone or known; the
+final pass passes every item but the twin press. What is open is
+listed above, each with its cause and, where it shows in the demo, a
+committed `open` scenario.
+
 ## Unfinished or known broken
 
 - **Open with cause, a committed `open` scenario each:** an attachment
