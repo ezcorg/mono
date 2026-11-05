@@ -1260,6 +1260,8 @@ and screenshots are under `shots/m4-*`.
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| d372f990 | the editor under load: reproduced on the stream's own pages by a held relay (`?relayDelay`), three causes fixed (a join answered after its window opened the note not live; the 6 s key hold let go before the document arrived; holders compared raw so each heartbeat replaced the live connection), `settled` asks every live side to be ready; and a regression of this mission's key holds fixed on landing (held keys replayed into a reader's note) | A5 | `pnpm scenarios --grep accept-load`; a whole suite at `--workers 4` | landed; gates: typecheck, build, `live`, `join`, `toolbar` (50) |
+| e3a2538f | cleanup: one `open` marker dropped, seven kept with causes, the twin markers rewritten, seven SESSION.md entries marked fixed, four stale doc sentences | A8 | m4-cleanup.md | landed |
 | 5a0baf71 | comments, the maintainer's follow-up (m27): the thread's foot redesigned (one React, one Reply, the reply composer framed and headed), Resolve in the menu only, no panel head, no sliding panel (narrowing steps instead), panel cards full strength in view | m27 | open a comment's thread; ⌘⇧M | landed; gates: typecheck, build, the comment and layout suites (84) green on the branch |
 | 4bcc313c | CI parity: the editor's Firefox vitest job (`continue-on-error`), a scenario workflow gating on failures that fail twice alone, Playwright's browsers under nix-ld from the flake, the runner's `--rerun` and stray-rejection accounting; untested in GitHub Actions | A7 | `src/scripts/check-editor-scenarios.sh`; m4-ci.md lists each command with its time | landed; gates: shellcheck, `nix flake check`, the dev shell's tools unchanged, `accept-idb` through the changed runner (10/10) |
 | c7b165ac | `/doodle`: one SVG per drawing, a path per stroke, merged through the live note, two peers at once, a commenter refused; every `.svg` preview now an image (a peer's SVG markup ran on the host's page before) | B8 | `/doodle` in a note; two browsers on a share | landed; gates: typecheck, the builds, codeblock (99), vault (128), doodle/self-fence/codeblock/visible/slash (54) green on the branch |
@@ -1294,10 +1296,11 @@ and screenshots are under `shots/m4-*`.
 | peer-and-loading | B7 | 4 h | Opus | landed (431af0dd) after one critique (typing during the restore lost), the single acceptance pass (a bad snapshot URL) and two bounded fix rounds; 1.9 h wall |
 | doodle | B8 | 5 h | Opus | landed (c7b165ac) after one critique (a security hole across a share, pre-existing: SVG previews ran a peer's markup; closed for every .svg), the single acceptance pass and two bounded fix rounds; 1.8 h wall |
 | deps | C2 | 3 h | Opus | landed (b2397380..b76e6351, 11 commits) after one critique (code accepted; note and plan corrected, ring installed once in eznote) and a 20-minute fix round; 1.1 h + 0.3 h |
-| load | A5 (the editor under load) | 3 h | | queued (needs a quiet machine or its own throttling) |
+| load | A5 (the editor under load) | 3 h | Opus | landed (d372f990) after one critique (causes confirmed; a late answer taking the field, iroh's key format) and one fix round; its acceptance pass is the original reproduction, a whole suite at four workers per engine (below); 1.6 h |
 | comments-2 | the maintainer's follow-up (m27): the thread's foot, Resolve, the panel head, the sliding panel, in-view cards | 4 h | Opus | landed (5a0baf71) after one critique, the single acceptance pass and two bounded fix rounds; 2.0 h wall |
 | ci | A7 (CI parity) | 2 h | Opus | landed (4bcc313c) after one critique (the rerun policy, stray rejections, two jobs unmarked) and one fix round; the proof runs from a clean checkout stand in for an acceptance pass (no demo behaviour to try); untested in GitHub Actions; 1.5 h |
-| lead | A6 (the rebase, at the wrap-up), A8 (cleanup) | | Fable | |
+| cleanup | A8 | 1 h | Opus | landed (e3a2538f) |
+| lead | A6 (origin/main merged, 68307277, as the operator chose) | | Fable, then Opus from 22:30Z (m28) | |
 
 ## Gates on the branch
 
