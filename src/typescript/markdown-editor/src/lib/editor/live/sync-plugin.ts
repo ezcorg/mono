@@ -838,6 +838,7 @@ export class LiveSession {
         const bytes = A.getLastLocalChange(after)!
         const { hash, time } = A.decodeChange(bytes)
         this.changesByHash.set(hash, { author: this.options.signer.id, time })
+        if (this.recreating) this.rebases[this.rebases.length - 1]?.recreated.add(hash)
         this.attribute(A.diff(after, headsBefore, headsAfter), hash)
         void this.enqueue(async () => {
             const signature = await this.options.signer.sign(unhex(hash))
@@ -1017,7 +1018,32 @@ export class LiveSession {
                     continue
                 }
                 if (!this.actors.has(decoded.actor)) this.actors.set(decoded.actor, author)
+                // A suggester's own changes are in her own document, always:
+                // made here they went in as she typed, and read back from her
+                // sidecar (a return to the note, a reload) they go in again.
+                // Held instead, they came back as a suggestion drawn beside
+                // the note (words she could no longer edit or delete: Backspace
+                // took the note's own text), and her next words were made on
+                // a document without them, a second suggestion of the same
+                // stretch (m5 suggest item 1). Her pending ones are marked as
+                // such where she sees them (workspace.ts, `pendingOwn`).
+                // Not one she withdrew or someone rejected: those left her
+                // document, and the others, who still hold them (dropped),
+                // send them back with every heads exchange. Kept beside it,
+                // dropped, as before.
+                const gone = this.withdrawn(hash, this.options.signer.id) || this.rejectedBy.has(hash)
+                if (verdict === 'suggestion' && author === this.options.signer.id && !gone) verdict = true
                 if (verdict === 'suggestion') {
+                    // A withdrawal naming a change someone else wrote: forged
+                    // (a commenter withdraws no one else's), refused, never
+                    // forwarded.
+                    if (this.forgedWithdrawal(decoded, author)) {
+                        this.refuse(hash, author, 'a withdrawal of changes its author did not write')
+                        continue
+                    }
+                    // A suggester taking back her own: her earlier changes
+                    // named, dropped here as a rejection drops them.
+                    this.heardWithdrawal(decoded, author)
                     // Beside the document, not in it; forwarded, so whoever
                     // may accept it sees it.
                     this.inbox.delete(hash)
@@ -1026,8 +1052,9 @@ export class LiveSession {
                     // rejection was made): it cannot be taken without it, so
                     // it is dropped too, or it would stand alone as a new
                     // suggestion showing the rejected text with it.
-                    const onDropped = decoded.deps.some((dep) => this.held.get(dep)?.dropped)
-                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: this.rejectedBy.has(hash) || onDropped, deps: decoded.deps, decoded })
+                    const onDropped = decoded.deps.some((dep) => this.held.get(dep)?.dropped && !this.withdrawn(dep, this.held.get(dep)!.author))
+                    const withdrawn = this.withdrawn(hash, author)
+                    this.held.set(hash, { hash, author, time: decoded.time, change: entry.change, dropped: this.rejectedBy.has(hash) || onDropped || withdrawn, deps: decoded.deps, decoded })
                     this.broadcast({ t: 'changes', changes: [entry.change] }, entry.from)
                     this.options.onChange?.(entry.change, 'suggestion')
                     this.changed()
@@ -1042,6 +1069,23 @@ export class LiveSession {
                 // A change applied that depends on a held suggestion accepts
                 // it: the suggestion (and what it builds on) goes in first.
                 const missing = A.getMissingDeps(this.doc, entry.decoded.deps)
+                // One's own, judged before its withdrawal (or rejection) was
+                // heard, or made on one that was: kept beside the document,
+                // dropped, as if it had come after (a fresh replica takes
+                // a suggester's history from the others in any order; it
+                // stood waiting for a withdrawn change, which `applyHeld`
+                // below would have brought back).
+                const me = this.options.signer.id
+                if (this.actors.get(entry.decoded.actor) === me) {
+                    const madeOnGone = missing.some((dep) => this.withdrawn(dep, me) || this.rejectedBy.has(dep))
+                    if (madeOnGone || this.withdrawn(hash, me) || this.rejectedBy.has(hash)) {
+                        if (madeOnGone && !this.rejectedBy.has(hash)) this.claimWithdrawn(hash, me)
+                        this.inbox.delete(hash)
+                        this.held.set(hash, { hash, author: me, time: entry.decoded.time, change: entry.change, dropped: true, deps: entry.decoded.deps, decoded: entry.decoded })
+                        moved = true
+                        continue
+                    }
+                }
                 if (missing.length > 0 && missing.every((dep) => this.held.has(dep))) for (const dep of missing) this.applyHeld(dep)
                 if (A.getMissingDeps(this.doc, entry.decoded.deps).length > 0) continue
                 this.inbox.delete(hash)
@@ -1050,6 +1094,7 @@ export class LiveSession {
             }
         }
         this.showIfLoaded()
+        this.undoVoidedRebases()
         if (this.rejectionDue) this.dropRejected()
         // An acceptance that won the race with a rejection brings the text
         // back (a contributor's change depends on it): no notice says it was
@@ -1063,6 +1108,9 @@ export class LiveSession {
     private applyHeld(hash: string): void {
         const suggestion = this.held.get(hash)
         if (!suggestion) return
+        if (suggestion.author === this.options.signer.id && this.withdrawn(hash, suggestion.author)) {
+            for (const rebase of this.rebases) if (rebase.withdrawn.has(hash)) this.voided.add(rebase)
+        }
         for (const dep of A.getMissingDeps(this.doc, suggestion.decoded.deps)) if (this.held.has(dep)) this.applyHeld(dep)
         this.held.delete(hash)
         this.apply(suggestion.change, suggestion.decoded)
@@ -1259,8 +1307,11 @@ export class LiveSession {
         const all = A.getAllChanges(this.doc).map((bytes) => ({ bytes, decoded: A.decodeChange(bytes) }))
         const others = all.filter(({ decoded }) => this.changesByHash.get(decoded.hash)?.author !== me).map(({ decoded }) => decoded.hash)
         const accepted = this.ancestorsOf(others)
-        const out = new Set(all.filter(({ decoded }) => this.rejectedBy.has(decoded.hash) && this.changesByHash.get(decoded.hash)?.author === me && !accepted.has(decoded.hash)).map(({ decoded }) => decoded.hash))
+        const out = new Set(all.filter(({ decoded }) => (this.rejectedBy.has(decoded.hash) || this.withdrawn(decoded.hash, me)) && this.changesByHash.get(decoded.hash)?.author === me && !accepted.has(decoded.hash)).map(({ decoded }) => decoded.hash))
         if (out.size === 0) return
+        // A notice only for what someone else rejected: what she withdrew
+        // herself leaves without one.
+        const rejectedOut = [...out].some((hash) => this.rejectedBy.has(hash))
         // And hers made on them.
         for (let grew = true; grew; ) {
             grew = false
@@ -1273,6 +1324,9 @@ export class LiveSession {
             }
         }
         if (this.ops.length > 0) this.flush()
+        // Hers made on them leave with them, for good: one resent by the
+        // others is kept out as they are (`integrate`).
+        for (const hash of out) if (!this.rejectedBy.has(hash)) this.claimWithdrawn(hash, me)
         // What leaves the note, for the notice: her runs of those changes.
         const removed = this.view && this.ready ? this.authorsBetween(0, this.view.state.doc.content.size).filter((run) => out.has(run.hash)) : []
         const by = [...out].map((hash) => this.rejectedBy.get(hash)).find((who) => who !== undefined) ?? null
@@ -1286,7 +1340,7 @@ export class LiveSession {
             const text = removed.map((run) => this.view!.state.doc.textBetween(run.from, run.to, '\n')).join('')
             const from = removed.length ? removed[0].from : 0
             this.reload()
-            if (text && noticed) {
+            if (text && noticed && rejectedOut) {
                 this.notices.push({ hashes: [...out], from: Math.min(from, this.view.state.doc.content.size), text, by, time: Date.now() })
             }
         }
@@ -1303,6 +1357,211 @@ export class LiveSession {
         this.options.onDropped?.(hash)
         this.changed()
         return true
+    }
+
+    // --------------------------------------------------------------------------
+    // Withdrawal: a suggester takes back her own
+    // --------------------------------------------------------------------------
+    //
+    // A suggester's pending changes are hers to take back. They form one
+    // chain in the Automerge graph (each made on her previous), so one of
+    // them cannot leave alone: her later ones are built on it. Withdrawing
+    // is therefore made of two steps: every pending change of hers leaves
+    // her document (made again from the rest, as `dropRejected` does), an
+    // empty change of hers names them (`withdraw:<hash>,…`), and whatever
+    // she keeps of them is written again on top, as fresh changes, one per
+    // stretch (the host's grouping draws each as one suggestion). Every
+    // other replica drops the named ones (they are the author's own: a
+    // commenter withdraws no one else's), the fresh ones arrive as new
+    // suggestions. Weighed: an edit putting the old text back (a revert),
+    // which needs no protocol, but the host's grouping (each change must
+    // touch the stretch of the one before) split such a revert of an
+    // earlier stretch into a suggestion of its own, drawn as a deletion of
+    // words the note does not have.
+
+    /**
+     * Withdrawals heard, by the hash they name: who withdrew it (hex). A
+     * withdrawal counts only for a change its withdrawer wrote: checked
+     * when it is heard for a change known here (`forgedWithdrawal`), and,
+     * for one not here yet, when that change comes (`withdrawn(hash,
+     * itsAuthor)`). Until m5's fix round any hash went in under its sender,
+     * and a commenter's forged `withdraw:` naming the owner's changes took
+     * them out of the owner's note on a reload.
+     */
+    private readonly withdrawnBy = new Map<string, Set<string>>()
+
+    private claimWithdrawn(hash: string, author: string): void {
+        const set = this.withdrawnBy.get(hash) ?? new Set<string>()
+        set.add(author)
+        this.withdrawnBy.set(hash, set)
+    }
+
+    /** Whether `hash`, written by `author`, was withdrawn by `author`. */
+    private withdrawn(hash: string, author: string | null): boolean {
+        return !!author && !!this.withdrawnBy.get(hash)?.has(author)
+    }
+
+    /** The author of a change known here (applied, held or waiting), or
+     *  undefined. */
+    private authorOfKnown(hash: string): string | null | undefined {
+        const held = this.held.get(hash)
+        if (held) return held.author
+        const applied = this.changesByHash.get(hash)
+        if (applied) return applied.author
+        const waiting = this.inbox.get(hash)
+        if (waiting) return this.actors.get(waiting.decoded.actor) ?? waiting.decoded.author ?? undefined
+        return undefined
+    }
+
+    /** A withdrawal naming a change known here that someone else wrote. */
+    private forgedWithdrawal(decoded: A.DecodedChange, author: string): boolean {
+        const named = /\bwithdraw:(\S+)/.exec(decoded.message ?? '')?.[1]
+        if (!named) return false
+        return named.split(',').some((hash) => {
+            const known = this.authorOfKnown(hash)
+            return known !== undefined && known !== author
+        })
+    }
+
+    private heardWithdrawal(decoded: A.DecodedChange, author: string): void {
+        const named = /\bwithdraw:(\S+)/.exec(decoded.message ?? '')?.[1]
+        if (!named) return
+        for (const hash of named.split(',')) {
+            if (!/^[0-9a-f]{64}$/.test(hash)) continue
+            // Only the author's own: a known change of someone else's is
+            // never taken back; one not here yet counts only if it turns out
+            // to be the withdrawer's (`withdrawn` on its arrival).
+            const known = this.authorOfKnown(hash)
+            if (known !== undefined && known !== author) continue
+            this.claimWithdrawn(hash, author)
+            const held = this.held.get(hash)
+            if (held && !held.dropped) {
+                held.dropped = true
+                this.options.onDropped?.(hash)
+            }
+        }
+        if (author === this.options.signer.id) this.rejectionDue = true
+    }
+
+    /**
+     * The document without this replica's pending changes (`pendingOwn`):
+     * the note as the others have it, what her suggestions are drawn
+     * against. Kept per heads. Null before the document is in.
+     */
+    pendingBase(): PMNode | null {
+        if (!this.adapter || !this.schema || !this.doc.text) return null
+        const heads = A.getHeads(this.doc).join(',')
+        if (this.baseKept?.heads === heads) return this.baseKept.doc
+        const pending = this.pendingOwn()
+        let doc: PMNode | null
+        if (pending.size === 0) doc = this.read()
+        else {
+            const rest = A.getAllChanges(this.doc).filter((bytes) => !pending.has(A.decodeChange(bytes).hash))
+            try {
+                const [fork] = A.applyChanges(A.init<any>(), rest)
+                doc = fork.text ? fromSpans(this.adapter, A.spans(fork, PATH), this.schema) : null
+            } catch {
+                doc = null
+            }
+        }
+        this.baseKept = { heads, doc, pending: pending.size }
+        return doc
+    }
+    private baseKept: { heads: string; doc: PMNode | null; pending: number } | null = null
+
+    /** Whether this replica has changes pending (`pendingOwn`, kept per
+     *  heads with `pendingBase`) or edits not yet a change. */
+    hasPendingOwn(): boolean {
+        if (this.ops.length > 0) return true
+        this.pendingBase()
+        return (this.baseKept?.pending ?? 0) > 0
+    }
+
+    /**
+     * Take back every pending change of this replica's (above): out of the
+     * document, an empty change naming them sent to everyone, the note read
+     * again without them. What is kept is the caller's to type again (an
+     * edit of the note, made into changes as any is). False when there is
+     * nothing pending.
+     */
+    withdrawOwn(only?: Set<string>): boolean {
+        if (this.ops.length > 0) this.flush()
+        // Her earlier withdrawals stay: empty, and the record of what they
+        // took back. Named again they were themselves dropped on a replica
+        // that heard the later one first (a reload), and what they had
+        // taken back came back with them.
+        const all = A.getAllChanges(this.doc).map((bytes) => ({ bytes, decoded: A.decodeChange(bytes) }))
+        const withdrawals = new Set(all.filter(({ decoded }) => /\bwithdraw:/.test(decoded.message ?? '')).map(({ decoded }) => decoded.hash))
+        let pending = new Set([...this.pendingOwn()].filter((hash) => !withdrawals.has(hash)))
+        // Only some (a voided rebase's, below): those and hers made on them.
+        if (only) {
+            const out = new Set([...only].filter((hash) => pending.has(hash)))
+            for (let grew = true; grew; ) {
+                grew = false
+                for (const { decoded } of all) {
+                    if (out.has(decoded.hash) || !pending.has(decoded.hash)) continue
+                    if (decoded.deps.some((dep) => out.has(dep))) {
+                        out.add(decoded.hash)
+                        grew = true
+                    }
+                }
+            }
+            pending = out
+        }
+        if (pending.size === 0 || !this.view) return false
+        const me = this.options.signer.id
+        const rest = all.filter(({ decoded }) => !pending.has(decoded.hash)).map(({ bytes }) => bytes)
+        let doc = A.init<any>({ author: me } as any)
+        ;[doc] = A.applyChanges(doc, rest)
+        this.actors.set(A.getActorId(doc), me)
+        for (const hash of pending) {
+            this.changesByHash.delete(hash)
+            this.claimWithdrawn(hash, me)
+        }
+        const message = [this.options.message?.(), `withdraw:${[...pending].join(',')}`].filter(Boolean).join(' ')
+        doc = A.emptyChange(doc, { message, time: Math.floor(Date.now() / 1000) })
+        this.doc = doc
+        const bytes = A.getLastLocalChange(doc)!
+        const decoded = A.decodeChange(bytes)
+        this.changesByHash.set(decoded.hash, { author: me, time: decoded.time })
+        this.replayAuthorship()
+        void this.enqueue(async () => {
+            const signature = await this.options.signer.sign(unhex(decoded.hash))
+            this.signatures.set(decoded.hash, signature)
+            this.broadcast({ t: 'changes', changes: [{ bytes, signature }] }, null)
+            this.options.onChange?.({ bytes, signature }, 'local')
+        })
+        this.reload()
+        // What the caller types again on top is this withdrawal's: made
+        // again, to be taken out if what it withdrew comes back accepted.
+        if (!only) this.rebases.push({ withdrawn: pending, recreated: new Set() })
+        this.changed()
+        return true
+    }
+
+    // A withdrawal and its stretches made again ("rebase") race an
+    // acceptance on its way: a contributor accepted a stretch of hers whose
+    // changes this replica has just taken out and typed again as new ones.
+    // The acceptance brings the old ones back (`applyHeld`: a change that
+    // depends on them), and her words stood twice, proposed again on the
+    // host (suggest-critic-withdraw-while-accepted). The acceptance wins:
+    // what was made again in that rebase is withdrawn in turn.
+
+    /** Each withdrawal of hers this session: what it took out, and the
+     *  changes typed again after it (`recreating`). */
+    private readonly rebases: { withdrawn: Set<string>; recreated: Set<string> }[] = []
+    /** Committing the stretches a withdrawal keeps (own-suggestions.ts). */
+    recreating = false
+    private voided = new Set<{ withdrawn: Set<string>; recreated: Set<string> }>()
+
+    /** Her rebases undone by an acceptance that came back: their own
+     *  stretches made again taken out. */
+    private undoVoidedRebases(): void {
+        if (this.voided.size === 0) return
+        const out = new Set<string>()
+        for (const rebase of this.voided) for (const hash of rebase.recreated) out.add(hash)
+        this.voided.clear()
+        if (out.size > 0) this.withdrawOwn(out)
     }
 
     /** The dependencies held changes wait for, asked of whoever sent them. */
@@ -1348,6 +1607,9 @@ export class LiveSession {
         this.options.onChange?.(change, 'remote')
         this.changesByHash.set(hash, { author: this.actors.get(decoded.actor) ?? decoded.author ?? null, time: decoded.time })
         if (admitted) this.heardRejection(decoded, this.changesByHash.get(hash)!.author)
+        // One's own withdrawal read back (the sidecar, on a return): what it
+        // took back leaves the document again (`dropRejected`).
+        if (this.changesByHash.get(hash)!.author === this.options.signer.id) this.heardWithdrawal(decoded, this.options.signer.id)
         const patches = A.diff(after, A.getHeads(before), A.getHeads(after))
         this.attribute(patches, hash)
         const applied = performance.now()

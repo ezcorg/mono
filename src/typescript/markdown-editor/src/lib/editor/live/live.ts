@@ -14,6 +14,7 @@ import { popover, type Popover } from '../ui/popover'
 import { initLive, liveSession, liveSessionKey, unknownContent, type LiveSession, type SignedChange, type Verdict, type Verify } from './sync-plugin'
 import { inShare, shareOf, viewOf } from './share'
 import { presence, type PresenceTiming, redrawSuggestions, suggestionsPlugin, type Presence } from './workspace'
+import { ownStretchesOf, ownSuggestionsPlugin } from './own-suggestions'
 import { fenceFilesPlugin } from './fence-files'
 
 // ==============================================================================
@@ -609,6 +610,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
         let card: Popover | null = null
         return [
             suggestionsPlugin(editor, storage),
+            ownSuggestionsPlugin(editor, storage),
             fenceFilesPlugin(editor, storage),
             carets.plugin,
             // A key typed with the browser's caret beside one of live mode's
@@ -1548,6 +1550,13 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             }
             await session.flush()
             await session.settled()
+            // A suggester's pending suggestions are the live history's, not
+            // her note's (she may not write it): off live they stood in her
+            // note as plain, unmarked, unsaved text. Her note goes back to
+            // the others' (the history keeps them; Edit live shows them
+            // again, marked), and a line says so.
+            const pendingStretches = ownStretchesOf(editor).length
+            const othersNote = pendingStretches > 0 ? session.pendingBase() : null
             unsubscribeShare?.()
             unsubscribeSettings?.()
             clearInterval(peerTimer)
@@ -1569,6 +1578,12 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             rebuildFences()
             storage.notify()
             redraw()
+            const view = viewOf(editor)
+            if (othersNote && view) {
+                view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, othersNote.content).setMeta('addToHistory', false))
+                const said = `${pendingStretches === 1 ? 'Your pending suggestion is' : `Your ${pendingStretches} pending suggestions are`} kept with the live history: Edit live shows ${pendingStretches === 1 ? 'it' : 'them'} again`
+                void import('../extensions/toolbar').then((toolbar) => toolbar.showToolbarStatus(editor, said)).catch(() => {})
+            }
             // What the session left unsaved is written now, by this replica,
             // and the file's version kept with the history, so re-entry
             // knows whether the file was edited meanwhile.

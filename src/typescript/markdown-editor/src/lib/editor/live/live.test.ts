@@ -203,7 +203,9 @@ describe('Live mode', () => {
         expect(Math.abs((barRect.top + barRect.bottom) / 2 - (wordRect.top + wordRect.bottom) / 2)).toBeLessThan(wordRect.height / 2)
         await waitFor(() => !!carol.editor.view.dom.querySelector('.ezco-mde-suggestion-pending'), 2000)
         expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-pending')!.textContent).toContain('Carol suggests.')
+        // Hers to withdraw (own-suggestions.ts), nothing to accept.
         expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-controls button')).toBeNull()
+        expect(carol.editor.view.dom.querySelector('.ezco-mde-suggestion-withdraw .is-withdraw')).not.toBeNull()
         // Alice accepts by the keyboard: ↓ from the paragraph's end to the
         // bar, Enter on Accept; in her document, then in Bob's by her change.
         alice.editor.commands.focus()

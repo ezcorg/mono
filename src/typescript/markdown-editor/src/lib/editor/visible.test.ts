@@ -447,6 +447,9 @@ describe('What the editor draws can be seen', () => {
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls .is-accept'), 'a suggestion’s ✓'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-controls .is-reject'), 'a suggestion’s ×'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-suggestion-ins'), 'a suggestion’s insertion'),
+            // The suggester's own: her words marked pending, the × that withdraws them.
+            blank(bob.editor.view.dom.querySelector('.ezco-mde-suggestion-pending'), 'one’s own pending suggestion'),
+            blank(bob.editor.view.dom.querySelector('.ezco-mde-suggestion-withdraw .is-withdraw'), 'one’s own suggestion’s ×'),
             unseen(alice.editor.view.dom.querySelector('.ezco-mde-presence-bar'), 'a peer’s caret'),
             blank(alice.editor.view.dom.querySelector('.ezco-mde-presence-name'), 'a peer’s name tag'),
         )

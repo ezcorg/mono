@@ -38,6 +38,9 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-chrome-shadow': '0 6px 20px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)',
     '--ezco-mde-bubble-shadow': '0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.25)',
     '--ezco-mde-danger': '#f07171',
+    // A suggested insertion's tint (live/workspace.ts, own-suggestions.ts):
+    // a green, apart from the comments' amber and the deletions' red.
+    '--ezco-mde-suggestion-color': '#4cc38a',
     '--ezco-mde-comment-highlight': '#3c3522',
     '--ezco-mde-comment-highlight-hover': '#4f4323',
     '--ezco-mde-comment-highlight-strong': '#655223',
@@ -603,6 +606,7 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-danger': '#d33',
         '--ezco-mde-warning': '#ff9100',
         '--ezco-mde-comment-color': '#f5b400',
+        '--ezco-mde-suggestion-color': '#1f9d55',
         // Comments in the line (the study "In the line"): amber is for the
         // commented text alone (its tint; deeper hovered; deepest for the
         // thread open; faint for the others while one is), grey for a
@@ -1450,6 +1454,15 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-cb-gcol': 'max(var(--cm-gutter-width, 2em), var(--cm-icon-col-width, 2em))',
         '--ezco-mde-cb-glineno': 'max(var(--cm-gutter-lineno-width, 2em), var(--cm-icon-col-width, 2em))',
         background: 'transparent',
+        // A stacking context of its own (its panels' z-indexes stay inside),
+        // at the note's level: what the note draws over it (a peer's caret
+        // tag) is drawn over it whatever the number of windows.
+        isolation: 'isolate',
+    },
+    // The window being used is over the others (its dropdown hangs over the
+    // windows below), still under the note's cards and menus.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence]:focus-within': {
+        'z-index': 1,
     },
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-tab-hidden="true"]': {
         display: 'none !important',
@@ -5370,7 +5383,8 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // A suggestion shown as a workspace (live/workspace.ts): what it would
     // delete struck in the danger colour, what it would insert tinted in the
-    // comments' colour, its bar of buttons in the chrome's face.
+    // suggestions' colour (not the comments' amber: m5 suggest item 4), its
+    // bar of buttons in the chrome's face.
     '.ezco-mde-suggestion-del': {
         'text-decoration': 'line-through',
         'text-decoration-color': 'var(--ezco-mde-danger)',
@@ -5380,8 +5394,8 @@ export const styleModule: StyleModule = new StyleModule({
         // Shown, not the note's text: no caret or selection stands in it.
         'user-select': 'none',
         '-webkit-user-select': 'none',
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 24%, transparent)',
-        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 24%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-suggestion-color)',
     },
     // The text a suggestion's bar is about, while the bar is pointed at or
     // holds the focus (two suggestions over one stretch).
@@ -5396,8 +5410,8 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-suggestion-pending': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 18%, transparent)',
-        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 18%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-suggestion-color)',
     },
     // A suggestion that adds or takes out whole blocks (list items, a
     // fence, a table): the blocks it takes out struck (the line through
@@ -5408,9 +5422,9 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '2px',
     },
     '.ezco-mde-suggestion-ins.is-block': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 14%, transparent)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 14%, transparent)',
         'border-bottom': 'none',
-        'box-shadow': 'inset 2px 0 0 var(--ezco-mde-comment-color)',
+        'box-shadow': 'inset 2px 0 0 var(--ezco-mde-suggestion-color)',
         'border-radius': '2px',
     },
     // A fence suggested, drawn as a small card: its file's name (or its
@@ -5466,7 +5480,7 @@ export const styleModule: StyleModule = new StyleModule({
     // A suggested property (live/workspace.ts): the front matter as it
     // would read, the lines it adds or changes tinted.
     '.ezco-mde-suggestion-properties .is-changed': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 28%, transparent)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 28%, transparent)',
     },
     // A line's last word and the controls after it: one unit, never wrapped
     // apart (a pill alone on a line was about nothing next to it).
@@ -5480,7 +5494,7 @@ export const styleModule: StyleModule = new StyleModule({
     // glyph buttons on the context menu's surface, ringed in the
     // suggester's hue (two suggesters side by side are told apart). Who
     // suggested it, and what a press brings with it, are in the titles.
-    '.ezco-mde-suggestion-controls, .ezco-mde-file-proposal-controls': {
+    '.ezco-mde-suggestion-controls, .ezco-mde-file-proposal-controls, .ezco-mde-suggestion-withdraw': {
         display: 'inline-flex',
         'align-items': 'center',
         gap: '1px',
@@ -5493,7 +5507,7 @@ export const styleModule: StyleModule = new StyleModule({
         'text-decoration': 'none',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         background: 'var(--ezco-mde-context-menu-bg)',
-        border: '1px solid color-mix(in srgb, var(--ezco-mde-suggester, var(--ezco-mde-comment-color)) 70%, var(--ezco-mde-context-menu-border))',
+        border: '1px solid color-mix(in srgb, var(--ezco-mde-suggester, var(--ezco-mde-suggestion-color)) 70%, var(--ezco-mde-context-menu-border))',
         'border-radius': '6px',
         'box-shadow': 'var(--ezco-mde-bubble-shadow)',
         'user-select': 'none',
@@ -5503,7 +5517,7 @@ export const styleModule: StyleModule = new StyleModule({
         `.ezco-mde-suggestion-controls[data-author-hue="${k}"]`,
         { '--ezco-mde-suggester': `var(--ezco-mde-author-${k})` },
     ])),
-    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button': {
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button, .ezco-mde-suggestion-withdraw .ezco-mde-suggestion-button': {
         display: 'inline-flex',
         'align-items': 'center',
         'justify-content': 'center',
@@ -5512,7 +5526,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: 0,
         color: 'inherit',
     },
-    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button svg, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button svg': {
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button svg, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button svg, .ezco-mde-suggestion-withdraw .ezco-mde-suggestion-button svg': {
         width: '12px',
         height: '12px',
     },
@@ -5520,11 +5534,11 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         color: 'var(--ezco-mde-accent)',
     },
-    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:focus, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:focus': {
+    '.ezco-mde-suggestion-withdraw .ezco-mde-suggestion-button:hover, .ezco-mde-suggestion-withdraw .ezco-mde-suggestion-button:focus, .ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-suggestion-controls .ezco-mde-suggestion-button.is-reject:focus, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:hover, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button.is-reject:focus': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         color: 'var(--ezco-mde-danger)',
     },
-    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button:focus-visible, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button:focus-visible': {
+    '.ezco-mde-suggestion-controls .ezco-mde-suggestion-button:focus-visible, .ezco-mde-file-proposal-controls .ezco-mde-suggestion-button:focus-visible, .ezco-mde-suggestion-withdraw .ezco-mde-suggestion-button:focus-visible': {
         'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-accent)',
     },
     // A rejection's notice (the suggester's side): who rejected it and a ×.
@@ -5599,6 +5613,12 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-accent-fg)',
         background: 'var(--ezco-mde-presence-color, var(--ezco-mde-accent))',
         'border-radius': '3px 3px 3px 0',
+        // Over a code window just above the caret's line (a fence in a
+        // list item, the next item's first line close under it): the
+        // windows are stacking contexts at the note's level (`isolation`
+        // above, no number), so the least lift puts the tag over them, and
+        // under the active comment card (2) and the menus.
+        'z-index': 1,
     },
     ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
         `.ezco-mde-presence[data-author-hue="${k}"]`,
@@ -5648,11 +5668,11 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'color-mix(in srgb, var(--ezco-mde-danger) 12%, transparent)',
     },
     '.cm-suggestion-ins': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 24%, transparent)',
-        'border-bottom': '1px dashed var(--ezco-mde-comment-color)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 24%, transparent)',
+        'border-bottom': '1px dashed var(--ezco-mde-suggestion-color)',
     },
     '.cm-suggestion-line-ins': {
-        background: 'color-mix(in srgb, var(--ezco-mde-comment-color) 14%, transparent)',
+        background: 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 14%, transparent)',
     },
     // A suggested fence's proposed-file tag beside its ✓/× (suggested-code.ts).
     '.ezco-mde-suggestion-code-controls': {

@@ -6,6 +6,7 @@ import { liveOf } from './live'
 import { openShareDialog, openShareLinkDialog } from './share-dialog'
 import { leaveShare } from './leave'
 import { shareOf } from './share'
+import { ownStretchesOf, withdrawAll, withdrawSelected } from './own-suggestions'
 
 /**
  * The palette's sharing and live-mode commands (the toolbar's editor
@@ -47,6 +48,31 @@ export function liveCommands(given: { share: boolean; live: boolean }): SlashCom
                 kind: 'action',
                 when: (editor) => !!liveOf(editor as Editor)?.live,
                 command: ({ editor }) => void liveOf(editor as Editor)?.stop(),
+            },
+            // A suggester's own pending suggestions taken back: those the
+            // selection touches, or all (each stretch also has its ×).
+            {
+                title: 'Withdraw selected suggestions',
+                description: 'Take back your pending suggestions the selection touches',
+                kind: 'action',
+                when: (editor) => {
+                    const { from, to, empty } = (editor as Editor).state.selection
+                    return !empty && ownStretchesOf(editor as Editor).some((stretch) => stretch.from <= to && stretch.to >= from)
+                },
+                command: ({ editor }) => {
+                    const live = liveOf(editor as Editor)
+                    if (live) withdrawSelected(editor as Editor, live)
+                },
+            },
+            {
+                title: 'Withdraw all my suggestions',
+                description: 'Take back every suggestion of yours still pending in this note',
+                kind: 'action',
+                when: (editor) => ownStretchesOf(editor as Editor).length > 0,
+                command: ({ editor }) => {
+                    const live = liveOf(editor as Editor)
+                    if (live) withdrawAll(editor as Editor, live)
+                },
             },
             {
                 title: 'Show who wrote what',

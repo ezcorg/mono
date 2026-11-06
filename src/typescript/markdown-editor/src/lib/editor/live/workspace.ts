@@ -40,7 +40,7 @@ import { showHeldCaret, suggestedWindow, updateSuggestedWindow, type WindowArgs 
 // tag, sent on the live channel as a small message when the selection moves
 // (at most every 100 ms), dropped when the peer goes or falls silent.
 
-const suggestionsKey = new PluginKey<DecorationSet>('liveSuggestions')
+export const suggestionsKey = new PluginKey<DecorationSet>('liveSuggestions')
 const presenceKey = new PluginKey<DecorationSet>('livePresence')
 
 // ------------------------------------------------------------------------------
@@ -364,11 +364,17 @@ const quote = (text: string) => {
  * same suggester built on it (they cannot be taken without it).
  */
 export function rejectGroup(session: LiveSession, group: SuggestionGroup): void {
-    const out = new Set(group.members)
+    rejectGroups(session, [group])
+}
+
+/** Reject several (a run's): one rejection naming them all. */
+export function rejectGroups(session: LiveSession, groups: SuggestionGroup[]): void {
+    const author = groups[0]?.author
+    const out = new Set(groups.flatMap((group) => group.members))
     for (let grew = true; grew; ) {
         grew = false
         for (const s of session.suggestions()) {
-            if (s.dropped || out.has(s.hash) || s.author !== group.author) continue
+            if (s.dropped || out.has(s.hash) || s.author !== author) continue
             if (s.deps.some((dep) => out.has(dep))) {
                 out.add(s.hash)
                 grew = true
@@ -388,7 +394,11 @@ export function rejectGroup(session: LiveSession, group: SuggestionGroup): void 
  * ↓ from the end of the block the suggestion stands in (or before) reaches
  * ✓, ←/→ go between the two, Enter presses, ↑ or Escape go back.
  */
-function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup, named: boolean, files: FileProposal[], host: HostFiles | null, all: SuggestionGroup[] = []): HTMLElement {
+function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup, named: boolean, files: FileProposal[], host: HostFiles | null, all: SuggestionGroup[] = [], run: SuggestionGroup[] = [group]): HTMLElement {
+    // The run's other suggestions (before this one, which ends it): taken
+    // or dropped with it.
+    const others = run.filter((g) => g !== group)
+    const runTips = run.map((g) => g.tip)
     const dom = document.createElement('span')
     dom.className = 'ezco-mde-suggestion-controls'
     dom.dataset.suggestion = group.tip
@@ -399,8 +409,15 @@ function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup
     const about = named ? `: ${what}` : ''
     // Outlined: the text a button would take or drop (its own, and the
     // suggestions it brings or drops with it), or, pointed at, its own.
-    const outline = (on: boolean, tips: string[] = [group.tip]) => pointAt(view, on ? tips : [])
-    dom.addEventListener('mouseenter', () => outline(true))
+    // The run's tips as they are now: these controls are kept while the
+    // suggester types on (their key is the run's first changes), and a tip
+    // moves with every word, so the drawing carries the newer one.
+    const tipsNow = () => run.map((g) => nowOf(g).tip)
+    const outline = (on: boolean, tips: string[] = tipsNow()) => pointAt(view, on ? tips : [])
+    // Pointed at as a whole: every suggestion either button commits (the
+    // run, and what its ✓ brings or its × drops with it: one chain), not
+    // only the run's own (m5 acceptance, suggest #2).
+    dom.addEventListener('mouseenter', () => outline(true, everything()))
     dom.addEventListener('mouseleave', () => outline(false))
     // What else a press takes or drops, quoted as two suggesters' overlapping
     // stretches are: "with Carol’s “One.” it was made on".
@@ -414,28 +431,40 @@ function controls(view: EditorView, storage: LiveStorage, group: SuggestionGroup
     // controls were drawn: the suggester's later words may have arrived
     // since (the group grew, its tip moved). Accepting the old tip took
     // the first words and left the rest a new suggestion.
-    const now = () => {
+    const nowOf = (which: SuggestionGroup) => {
         const session = storage.session
-        if (!session) return group
-        return suggestionGroups(session, view.state.doc).find((g) => g.members.includes(group.tip)) ?? group
+        if (!session) return which
+        return suggestionGroups(session, view.state.doc).find((g) => g.members.includes(which.tip)) ?? which
     }
-    const accept = glyphButton(CHECK_ICON, 'is-accept', `Accept suggestion by ${name}${about}${more(group.earlier, 'it was made on')}${conflict ? ` (a file named ${conflict.path} exists here: choose which to keep)` : ''}`, async () => {
+    const now = () => nowOf(group)
+    // The run's others in first: those this one was not made on (the
+    // others it was made on come with it).
+    const acceptOthers = (current: SuggestionGroup) => {
+        for (const other of others) if (!current.earlier.includes(other.tip)) storage.session?.acceptSuggestion(nowOf(other).tip)
+    }
+    const many = others.length > 0 ? `${run.length} suggestions` : 'suggestion'
+    const accept = glyphButton(CHECK_ICON, 'is-accept', `Accept ${many} by ${name}${about}${more(group.earlier.filter((tip) => !runTips.includes(tip)), 'it was made on')}${conflict ? ` (a file named ${conflict.path} exists here: choose which to keep)` : ''}`, async () => {
         const current = now()
         const proposed = current === group ? files : proposedFiles(current, view.state.doc, new Map(), host ? persistenceOf(host.editor)?.options.filepath : undefined)
         // Looked up again at the press: the vault may have changed since.
         if (host) for (const file of proposed) if (!file.hidden) file.exists = await host.fs.exists(file.path).catch(() => false)
+        acceptOthers(current)
         if (proposed.some((file) => file.exists && !file.hidden)) chooseForFile(view, storage, current, proposed, host, accept)
         else void acceptGroup(view, storage, current, proposed, null, host)
     })
-    const reject = glyphButton(CLOSE_ICON, 'is-reject', `Reject${named ? ` suggestion by ${name}${about}` : ''}${more(group.later, 'made on it')}`, () => {
-        if (storage.session) rejectGroup(storage.session, now())
+    const reject = glyphButton(CLOSE_ICON, 'is-reject', `Reject${others.length ? ` ${many}` : ''}${named ? ` ${others.length ? '' : 'suggestion '}by ${name}${about}` : ''}${more(run.flatMap((g) => g.later).filter((tip) => !runTips.includes(tip)), 'made on it')}`, () => {
+        if (storage.session) rejectGroups(storage.session, run.map(nowOf))
         view.focus()
     })
     dom.append(accept, reject)
-    const affects = (b: HTMLButtonElement) => (b === accept ? [group.tip, ...group.earlier] : [group.tip, ...group.later])
+    const everything = () => [...new Set([...affects(accept), ...affects(reject)])]
+    const affects = (b: HTMLButtonElement) => {
+        const current = run.map(nowOf)
+        return [...new Set([...current.map((g) => g.tip), ...current.flatMap((g) => (b === accept ? g.earlier : g.later))])]
+    }
     for (const b of [accept, reject]) {
         b.addEventListener('mouseenter', () => outline(true, affects(b)))
-        b.addEventListener('mouseleave', () => outline(true))
+        b.addEventListener('mouseleave', () => outline(true, everything()))
         b.addEventListener('focus', () => outline(true, affects(b)))
     }
     dom.addEventListener('focusout', (event) => {
@@ -472,7 +501,10 @@ function pointAt(view: EditorView, tips: string[]): void {
         pointedSheets.set(view, sheet)
     }
     const quoted = (tip: string) => JSON.stringify(tip)
-    sheet.textContent = tips.length === 0 ? '' : `${tips.map((tip) => `.ezco-mde-suggestion-del[data-suggestion=${quoted(tip)}], .ezco-mde-suggestion-ins[data-suggestion=${quoted(tip)}]`).join(', ')} { outline: 1px solid var(--ezco-mde-comment-color); outline-offset: 1px; border-radius: 2px; }`
+    // Everything drawn for them: the note's struck text, the inserted words,
+    // a suggested window or card, the struck and inserted code (codeblock's
+    // marks carry the same attribute), never their controls.
+    sheet.textContent = tips.length === 0 ? '' : `${tips.map((tip) => `[data-suggestion=${quoted(tip)}]:not(.ezco-mde-suggestion-controls)`).join(', ')} { outline: 1px solid var(--ezco-mde-suggestion-color); outline-offset: 1px; border-radius: 2px; }`
 }
 const pointedSheets = new WeakMap<EditorView, HTMLStyleElement>()
 
@@ -679,7 +711,7 @@ function rejected(view: EditorView, storage: LiveStorage, notice: RejectionNotic
 }
 
 /** A string's hash, for a widget's key (the same content, the same key). */
-const hashOf = (text: string) => {
+export const hashOf = (text: string) => {
     let h = 0
     for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0
     return (h >>> 0).toString(36)
@@ -913,6 +945,20 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
         // Two suggestions over one stretch (two suggesters): each one's
         // controls say which text they are about.
         const overlaps = (g: SuggestionGroup) => groups.some((other) => other !== g && other.from <= g.to && other.to >= g.from)
+        // Runs: one suggester's suggestions with none of the note's own
+        // words between them (adjacent blocks, a word and the fence after
+        // it), in the note's order. One control per run, at its end, which
+        // takes or drops the whole run (m5 suggest item 3: each suggestion
+        // had its own, and a run ending in a fence showed one in the prose
+        // and one in the code).
+        const runOf = new Map<SuggestionGroup, SuggestionGroup[]>()
+        let run: SuggestionGroup[] = []
+        for (const g of [...groups].sort((a, b) => a.from - b.from || a.to - b.to)) {
+            const last = run[run.length - 1]
+            if (last && last.author === g.author && g.from >= last.to && state.doc.textBetween(last.to, g.from, '\n', ' ').trim() === '') run.push(g)
+            else run = [g]
+            runOf.set(g, run)
+        }
         for (const group of groups) {
             const files = canAccept ? proposedFiles(group, state.doc, known, persistenceOf(editor)?.options.filepath) : []
             lookUp(files.filter((file) => file.exists === null))
@@ -922,9 +968,12 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             const named = overlaps(group)
             const tip = group.tip
             const serializer = suggestionSerializer(state.schema, files, editor)
-            const makeControls = () => (canAccept ? controls(viewOf(editor)!, storage, group, named, files, host, groups) : null)
+            const groupRun = runOf.get(group) ?? [group]
+            // This suggestion's controls, if it ends its run (the run's).
+            const ownsControls = canAccept && groupRun[groupRun.length - 1] === group
+            const makeControls = () => (ownsControls ? controls(viewOf(editor)!, storage, group, named, files, host, groups, groupRun) : null)
             const others = hashOf([...group.earlier, ...group.later].map((tip) => groups.find((g) => g.tip === tip)?.inserted ?? tip).join('|'))
-            const stateKey = `${canAccept}-${named}-${group.earlier.length}-${group.later.length}-${others}-${files.map((f) => `${f.path}:${f.exists}`).join(',')}`
+            const stateKey = `${ownsControls}-${hashOf(groupRun.map((g) => g.members[0]).join(','))}-${named}-${group.earlier.length}-${group.later.length}-${others}-${files.map((f) => `${f.path}:${f.exists}`).join(',')}`
             // In the front matter: its text is hidden at rest (a resting
             // line stands in), so a suggestion drawn inside it was 0 px tall
             // and its controls out of reach. Drawn instead as a card right
@@ -980,7 +1029,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                 parts.forEach((part, i) => {
                     const last = i === parts.length - 1
                     const signature = `${tip}-${i}-${hashOf(part.insert)}-${part.to - part.from}-${last ? stateKey : ''}`
-                    const spec: CodeSuggestionSpec = { id: tip, length: part.to - part.from, insert: part.insert, attributes, controls: canAccept && last ? () => makeControls()! : undefined, controlsKey: `${group.members[0]}-${stateKey}`, signature }
+                    const spec: CodeSuggestionSpec = { id: tip, length: part.to - part.from, insert: part.insert, attributes, controls: ownsControls && last ? () => makeControls()! : undefined, controlsKey: `${group.members[0]}-${stateKey}`, signature }
                     decorations.push(Decoration.widget(group.from + part.to, () => document.createElement('span'), { side: 1, key: `code-${signature}`, ignoreSelection: true, [CODE_SUGGESTION]: spec }))
                 })
                 continue
@@ -1001,7 +1050,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                         if (ctl) attachControls(ins, ctl)
                         return ins
                     }, { side: 1, key: `ins-${tip}-${hashOf(JSON.stringify(group.content.toJSON()))}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
-                } else if (canAccept) {
+                } else if (ownsControls) {
                     decorations.push(Decoration.widget(group.to, () => makeControls()!, { side: 2, key: `controls-${tip}-${group.from}-${group.to}-${stateKey}`, stopEvent: () => true, ignoreSelection: true }))
                 }
                 continue
@@ -1025,7 +1074,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             // below would put them, nothing is drawn).
             struck.forEach(({ pos, node }, i) => {
                 if (node.type.name !== FENCE) return
-                const withControls = blocks.length === 0 && canAccept && i === struck.length - 1
+                const withControls = blocks.length === 0 && ownsControls && i === struck.length - 1
                 const signature = `${tip}-del-${node.content.size}-${withControls ? stateKey : ''}`
                 const spec: CodeSuggestionSpec = { id: tip, length: node.content.size, lines: 'deleted', attributes: { 'data-suggestion': tip, title }, controls: withControls ? () => makeControls()! : undefined, signature }
                 decorations.push(Decoration.widget(pos + 1 + node.content.size, () => document.createElement('span'), { side: 1, key: `code-${signature}`, ignoreSelection: true, [CODE_SUGGESTION]: spec }))
@@ -1146,7 +1195,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
             })
             // Only struck (blocks taken out): the controls at the end of the
             // last struck block's text, or after it when it has none.
-            if (blocks.length === 0 && canAccept && struck.length > 0 && !controlsInFence) {
+            if (blocks.length === 0 && ownsControls && struck.length > 0 && !controlsInFence) {
                 let at = group.to
                 const { pos, node } = struck[struck.length - 1]
                 node.descendants((child, offset) => {
@@ -1162,15 +1211,8 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
         for (const notice of session.rejections()) {
             decorations.push(Decoration.widget(Math.min(notice.from, state.doc.content.size), (view, getPos) => rejected(view, storage, notice, getPos), { side: 1, key: `rejected-${notice.time}-${notice.from}`, stopEvent: () => true, ignoreSelection: true }))
         }
-        // A commenter's own suggestions, in their own note: pending.
-        if (share && !canAccept) {
-            const pending = session.pendingOwn()
-            if (pending.size > 0) {
-                for (const run of session.authorsBetween(0, state.doc.content.size)) {
-                    if (pending.has(run.hash)) decorations.push(Decoration.inline(run.from, run.to, { class: 'ezco-mde-suggestion-pending' }))
-                }
-            }
-        }
+        // A commenter's own suggestions, in their own note: drawn by
+        // own-suggestions.ts, at every edit.
         return DecorationSet.create(state.doc, decorations)
     }
     return new Plugin<DecorationSet>({
@@ -1197,7 +1239,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                     if (!empty || !$head.parent.isTextblock) return false
                     const end = $head.end()
                     if ($head.pos === end) return false
-                    const atEnd = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls, .ezco-mde-suggestion-ins, .ezco-mde-suggestion-rejected')].some((dom) => {
+                    const atEnd = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls, .ezco-mde-suggestion-withdraw, .ezco-mde-suggestion-ins, .ezco-mde-suggestion-rejected')].some((dom) => {
                         try {
                             return view.posAtDOM(dom, 0) === end
                         } catch {
@@ -1225,7 +1267,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                     if ($head.parentOffset !== 0 && !view.endOfTextblock('up')) return false
                     const previous = Selection.findFrom(view.state.doc.resolve($head.before()), -1, true)
                     const since = previous ? previous.$from.end() : 0
-                    const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls')].find((dom) => {
+                    const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls, .ezco-mde-suggestion-withdraw')].find((dom) => {
                         const pos = view.posAtDOM(dom, 0)
                         return pos >= since && pos <= $head.start()
                     })
@@ -1252,7 +1294,7 @@ export function suggestionsPlugin(editor: Editor, storage: LiveStorage): Plugin 
                 if (!view.endOfTextblock('down') && !($head.parent.isTextblock && $head.parentOffset === $head.parent.content.size) && !onLastOwnLine()) return false
                 const next = Selection.findFrom(view.state.doc.resolve($head.after()), 1, true)
                 const until = next ? next.$from.start() - 1 : view.state.doc.content.size
-                const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls')].find((dom) => {
+                const here = [...view.dom.querySelectorAll<HTMLElement>('.ezco-mde-suggestion-controls, .ezco-mde-suggestion-withdraw')].find((dom) => {
                     const pos = view.posAtDOM(dom, 0)
                     return pos >= $head.start() && pos <= until
                 })
