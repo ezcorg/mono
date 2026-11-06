@@ -124,6 +124,13 @@ demo. So, for any change that shows:
 
 ## Gotchas that cost a round each
 
+- The TypeScript server (codeblock's, a dedicated `Worker`) stops a stop
+  delay after the last code view using it goes, and the next fence starts
+  a new one (seconds of start). A test that needs it running waits on
+  `state().languageServers`, never on a diagnostic appearing by the clock;
+  a vitest suite that mounts and destroys TypeScript blocks pays a restart
+  each time unless it keeps one view alive.
+
 - Block spacing lives under `.ezco-mde-body` as `&.ezco-mde-body > * + *`
   (the class doubled for specificity); written `& > * + *` it loses.
 - CodeMirror sets `display: flex !important` on `.cm-editor`: hiding one

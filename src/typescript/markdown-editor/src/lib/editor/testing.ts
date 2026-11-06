@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { EditorView as CodeView } from '@codemirror/view'
-import { charEdgeX, currentFileField, peerCaretsOf } from '@joinezco/codeblock'
+import { charEdgeX, currentFileField, languageServers, peerCaretsOf, type LanguageServerState } from '@joinezco/codeblock'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView as PMView } from '@tiptap/pm/view'
 import { persistenceOf } from './extensions/filesystem'
@@ -120,6 +120,11 @@ export interface TestState {
     /** The note's code blocks, those still reading their file, and those
      *  naming the note itself (self-fences: windows on its Markdown). */
     blocks: { total: number; loading: number; self: number }
+    /** The language servers the page holds (codeblock's, one per
+     *  language, for every editor on the page): how many code views use
+     *  each, and whether it is still starting. A built-in one is stopped,
+     *  and leaves this list, a stop delay after its last view goes. */
+    languageServers: LanguageServerState[]
     /** The save dot as drawn: its state (`saved`, `dirty`, `saving`) and
      *  title, or null when it is hidden. */
     save: { state: string | null; title: string | null } | null
@@ -767,6 +772,7 @@ function readState(editor: Editor): TestState {
             version: persistence?.version ?? null,
         },
         blocks: { total: fences.length, loading: blocksLoading, self: fences.filter((el) => el.hasAttribute('data-self-fence')).length },
+        languageServers: languageServers(),
         save: dot && !dot.hidden ? { state: dot.dataset.state ?? null, title: dot.getAttribute('title') } : null,
         status: status && !status.hidden ? status.getAttribute('title') : null,
         live: liveState,

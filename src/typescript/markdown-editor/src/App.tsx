@@ -7,6 +7,7 @@ import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress
 import { settingsOf } from './lib/editor/settings';
 import { clearToolbarStatus, showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
+import { setLanguageServerStopDelay } from '@joinezco/codeblock';
 import { liveOf } from './lib/editor/live/live';
 import { testingOf } from './lib/editor/testing';
 import { shareOf } from './lib/editor/live/share';
@@ -36,6 +37,10 @@ if (demoComments(window.location.search)) enableComments();
 const SHARING = sharingMode(window.location.search);
 // The live timing windows (`?timing=fast`: small, for the scenarios).
 const TIMING = timingOf(window.location.search);
+// The TypeScript server outlives its last fence by codeblock's stop delay
+// (5 s); the scenarios' pages wait half a second (still a delay: a fence
+// re-drawn keeps its server there too).
+if (TIMING === 'fast') setLanguageServerStopDelay(500);
 // ==============================================================================
 // Tabs and splits (`?tabs`): the window holds a workspace (src/lib/workspace),
 // panes of editors with tabs, in place of the one editor. The plain demo
