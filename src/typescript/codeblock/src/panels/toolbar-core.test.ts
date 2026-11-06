@@ -136,6 +136,19 @@ describe('Create new file, for a language', () => {
         core.dom.remove();
     });
 
+    it('takes "Creating …" down once the file is made and open (it once stayed over the new note)', async () => {
+        const { core, opened } = make(() => {});
+        startNaming(core, 'yml');
+        core.input.value = 'made';
+        press(core, 'Enter');
+        await new Promise((r) => setTimeout(r, 30));
+        expect(opened).toEqual(['made.yml']);
+        expect(core.dom.querySelector('.cm-search-status')).toBeNull();
+        expect(core.input.readOnly).toBe(false);
+        core.destroy();
+        core.dom.remove();
+    });
+
     it('requires a name where the host keeps no unnamed blocks', () => {
         const { core, opened } = make();
         startNaming(core, 'yml');
@@ -211,9 +224,14 @@ describe('Deleting a file from the field', () => {
         expect(labels).toContain('Delete "notes/a.md"');
         const row = [...core.dom.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.includes('Delete "notes/a.md"'))!;
         row.click();
-        // The question in the list, the field one word: the act selected
-        // first, "Cancel" after it.
-        expect(core.input.placeholder).toBe('Delete?');
+        // The question in the list, the field keeping the file's name
+        // (read-only while asked): the act selected first, "Cancel" after it.
+        expect(core.input.value).toBe('notes/a.md');
+        expect(core.input.readOnly).toBe(true);
+        expect(core.input.placeholder).not.toBe('Delete?');
+        // The question in accessible text: the field's label says it.
+        expect(core.input.getAttribute('aria-label')).toBe('Delete "notes/a.md"? Enter to confirm, Escape to cancel');
+        expect(core.dom.dataset.asking).toBe('Delete?');
         const asked = () => [...core.dom.querySelectorAll('.cm-search-result-label')].map((l) => l.textContent);
         const selected = () => core.dom.querySelector('.cm-search-result.selected .cm-search-result-label')?.textContent;
         expect(asked()).toEqual(['Delete "notes/a.md"', 'Cancel']);
@@ -224,7 +242,9 @@ describe('Deleting a file from the field', () => {
         press(core, 'Enter');
         await new Promise((r) => setTimeout(r, 20));
         expect(await fs.exists('notes/a.md')).toBe(true);
-        expect(core.input.placeholder).not.toBe('Delete?');
+        expect(core.dom.dataset.asking).toBeUndefined();
+        expect(core.input.readOnly).toBe(false);
+        expect(core.input.getAttribute('aria-label') ?? '').not.toContain('Delete');
         // Asked again; Escape is a "no" too.
         core.input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         await new Promise((r) => setTimeout(r, 20));

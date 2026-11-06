@@ -2084,14 +2084,22 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     private enterDeleteMode(filePath: string) {
         this.deleteMode = { active: true, filePath };
+        // The field keeps the file's name (m5: the field turned into
+        // "Delete?" said again what the row under it asks): read-only
+        // while the question stands, so a key typed cannot change which
+        // file it names; Enter, the arrows and Escape still answer.
         this.askInList('Delete?', TRASH_ICON, [
             { label: `Delete "${filePath}"`, icon: TRASH_ICON, run: () => this.confirmDelete() },
             { label: 'Cancel', icon: CANCEL_ICON, run: () => this.cancelConfirmation() },
-        ]);
+        ], undefined, filePath);
     }
 
     private exitDeleteMode() {
         this.deleteMode = { active: false, filePath: '' };
+        // Read-only again only if nothing else holds the field (a file being
+        // made and opened, `holdSwitch`, holds it too).
+        if (this.holding === 0) this.input.readOnly = false;
+        this.restoreAskLabel();
         delete this.dom.dataset.asking;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
@@ -2154,11 +2162,17 @@ export class ToolbarCore {
     // "notes/a long na…"). Enter takes the selected row, the arrows move,
     // a click takes any, Escape (or a click elsewhere) is the last, the "no".
 
-    /** The field says `word`; `answers` are the rows, the first selected. */
-    private askInList(word: string, glyph: string, answers: Array<{ label: string; icon: string; run: () => void | Promise<void> }>, detail?: string) {
+    /** The field says `word` (or keeps `keep`, read-only: the file a
+     *  delete names); `answers` are the rows, the first selected. */
+    private askInList(word: string, glyph: string, answers: Array<{ label: string; icon: string; run: () => void | Promise<void> }>, detail?: string, keep?: string) {
         this.setGlyph(glyph);
-        this.input.value = '';
-        this.input.placeholder = word;
+        this.input.value = keep ?? '';
+        this.input.readOnly = keep !== undefined || this.holding > 0;
+        this.input.placeholder = keep !== undefined ? '' : word;
+        // The question in accessible text too: the field's value is the
+        // file's name now, and its placeholder no longer says it.
+        if (this.askLabel === null) this.askLabel = this.input.getAttribute('aria-label') ?? '';
+        this.input.setAttribute('aria-label', keep !== undefined ? `${answers[0]?.label ?? word}? Enter to confirm, Escape to cancel` : word);
         this.input.focus();
         this.selectedIndex = 0;
         this.setResults(answers.map((answer) => ({
@@ -2171,6 +2185,15 @@ export class ToolbarCore {
         this.dom.dataset.asking = word;
         if (detail) this.showStatus(detail, { below: true });
         document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    /** The field's own aria-label while a question stands (null: none asked). */
+    private askLabel: string | null = null;
+    private restoreAskLabel() {
+        if (this.askLabel === null) return;
+        if (this.askLabel) this.input.setAttribute('aria-label', this.askLabel);
+        else this.input.removeAttribute('aria-label');
+        this.askLabel = null;
     }
 
     /** Whether a question stands in the list. */
@@ -2189,6 +2212,7 @@ export class ToolbarCore {
 
     private exitClearFilesystemConfirm() {
         this.clearFilesystemPending = false;
+        this.restoreAskLabel();
         delete this.dom.dataset.asking;
         this.pendingConfirm = null;
         this.updateStateIcon();
@@ -2245,6 +2269,7 @@ export class ToolbarCore {
 
     private exitOverwriteMode() {
         this.overwriteMode = { active: false, filePath: '', action: 'create-file' };
+        this.restoreAskLabel();
         delete this.dom.dataset.asking;
         this.updateStateIcon();
         this.input.placeholder = this.restingPlaceholder();
@@ -2351,12 +2376,24 @@ export class ToolbarCore {
         this.input.value = this.getCurrentFilePath() ?? '';
         this.input.readOnly = true;
         this.showStatus(`Creating ${pathToOpen}…`);
+        this.creatingLine = this.resultsList.querySelector<HTMLElement>(":scope > .cm-search-status");
         this.host.holdInput?.(true);
     }
+    /** The "Creating …" line while a file is made and opened. */
+    private creatingLine: HTMLElement | null = null;
     private releaseSwitch() {
         if (this.holding === 0 || --this.holding > 0) return;
-        this.input.readOnly = false;
+        // A delete's question holds the field read-only too.
+        this.input.readOnly = this.deleteMode.active;
         this.host.holdInput?.(false);
+        // The file exists (or was refused, which says so in a line of its
+        // own): "Creating …" goes. It once stayed over the new note or the
+        // fence's code until something else drew the list (m4's final
+        // pass, m5 acceptance): the inner step's release found the outer
+        // flow still holding and left the line, and the outer one never
+        // took it down.
+        if (this.creatingLine?.isConnected) this.clearStatus();
+        this.creatingLine = null;
     }
 
     private async performRename(oldPath: string, newPath: string) {
@@ -2644,6 +2681,10 @@ export class ToolbarCore {
                 if (this.input.value === '') { event.preventDefault(); this.cancelSettingsEdit(); }
             } else if (this.isAnyModeActive() && (
                 this.input.value === '' ||
+                // A delete's question keeps the file's name in the field
+                // (read-only): Backspace there is the "no", as on the
+                // empty field the other questions leave.
+                (this.deleteMode.active && this.input.readOnly) ||
                 // The mode's mark alone, the caret at its end (a selection
                 // is text being deleted, and a caret inside the mark
                 // deletes a character, not the mode).
