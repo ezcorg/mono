@@ -29,7 +29,11 @@ export interface ComposerOptions {
     /** Text to start with (a kept draft, a message being edited). */
     initial?: string
     onSubmit: (markdown: string) => void
+    /** Escape, or Cancel. */
     onCancel: () => void
+    /** Whether the actions hold Cancel (default true). A reply's do not:
+     *  Escape puts it away, its draft kept (m5 comments-3). */
+    cancel?: boolean
     /** What is typed, as it changes. */
     onChange?: (markdown: string) => void
 }
@@ -102,7 +106,8 @@ export class Composer {
         cancel.addEventListener('click', () => options.onCancel())
         this.actions = document.createElement('div')
         this.actions.className = 'ezco-mde-comment-composer-actions'
-        this.actions.append(cancel, post)
+        if (options.cancel === false) this.actions.append(post)
+        else this.actions.append(cancel, post)
         // The composer's keys and clicks are its own: not the card's (which
         // would close on Escape or change what is looked at), nor the note's.
         for (const piece of [this.field, this.actions]) {

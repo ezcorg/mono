@@ -227,8 +227,9 @@ export interface TestState {
     workspace: WorkspaceTestState | null
     /** The open note's comments: how many threads, for which note they
      *  were last read, the threads open and the one looked at, the tags
-     *  drawn and those unread. */
-    comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number } | null
+     *  drawn and those unread, and the comments whose ranges the pointer
+     *  lights (`hovered`: on their words, tag or card). */
+    comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number; hovered: string[] } | null
     /** The reader's style sheet (`editor.css`, user-css.ts): the path named,
      *  whether it is applied, what was refused or missing, how many times
      *  its text was put in. Null without the extension. */
@@ -742,10 +743,10 @@ function readState(editor: Editor): TestState {
     const workspace = workspaces.get(editor)?.() ?? null
     if (workspace && workspace.switching > 0) busy.push('workspace')
     // Comments (comments.ts) and their tags (comment-gutter.ts).
-    const c = (editor.storage as unknown as { comments?: { comments?: () => unknown[]; readFor?: () => string | null; revealing?: () => string | null; open?: () => string[]; active?: () => string | null } }).comments
+    const c = (editor.storage as unknown as { comments?: { comments?: () => unknown[]; readFor?: () => string | null; revealing?: () => string | null; open?: () => string[]; active?: () => string | null; hovered?: () => string[] } }).comments
     const tags = dom ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-comment-tag')] : []
     const comments = c?.comments
-        ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length }
+        ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length, hovered: c.hovered?.() ?? [] }
         : null
 
     // The reader's style sheet being read (a change of the setting or the

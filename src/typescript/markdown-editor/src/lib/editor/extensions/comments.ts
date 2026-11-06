@@ -23,6 +23,7 @@ import { Extension, type Editor } from '@tiptap/core'
 import { settingsOf } from '../settings'
 import { keyFor, keysPlugin, matchesKey } from '../keys'
 import { clearDraft, draftKey, readDraft, writeDraft } from './comment-render'
+import { HOVER_SCOPE, commentsUnder, hoverOf, rangeClass } from './comment-hover'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
 import type { Mapping } from '@tiptap/pm/transform'
@@ -202,23 +203,75 @@ function place(doc: PMNode, comments: CommentInfo[], approximate: boolean, previ
     })
 }
 
+/** Those of `ids` whose ranges lie wholly inside another comment's. */
+function innerOf(comments: CommentInfo[], ids: string[]): string[] {
+    const ranges = comments.filter((c) => c.target.range && !c.target.whole)
+    return ids.filter((id) => {
+        const r = ranges.find((c) => c.id === id)?.target.range
+        return !!r && ranges.some((o) => o.id !== id && o.target.range!.from <= r.from && o.target.range!.to >= r.to)
+    })
+}
+
+/**
+ * A selection's range trimmed to the characters it holds: a drag ending at
+ * the last character before a code window put the selection's end inside
+ * the window (no character of it chosen), and the comment's range ran
+ * into it (m5 acceptance). The ends move in past what holds no character
+ * (a block's opening, an empty block, a code block's start); null when
+ * nothing is left.
+ */
+export function trimmedToText(doc: PMNode, from: number, to: number): Range | null {
+    let first = -1
+    let last = -1
+    doc.nodesBetween(from, to, (node, pos) => {
+        if (!node.isInline) return true
+        const a = Math.max(pos, from)
+        const b = Math.min(pos + node.nodeSize, to)
+        if (b > a) {
+            if (first < 0) first = a
+            last = b
+        }
+        return false
+    })
+    return first >= 0 && last > first ? { from: first, to: last } : null
+}
+
 function decorate(doc: PMNode, comments: CommentInfo[], active: string | null, draft: CommentsState['draft']): DecorationSet {
     const decorations: Decoration[] = []
     const ranges: Range[] = []
     for (const c of comments) {
         const r = c.target.range
         if (!r || r.to <= r.from || c.target.whole) continue
-        const classes = ['ezco-mde-comment']
+        ranges.push(r)
+    }
+    for (const c of comments) {
+        const r = c.target.range
+        if (!r || r.to <= r.from || c.target.whole) continue
+        // Every piece ProseMirror draws of the range (one per text node, and
+        // more where another decoration splits it) carries the comment's
+        // class, so a hover lights them all (comment-hover.ts).
+        const classes = ['ezco-mde-comment', rangeClass(c.id)]
         if (c.id === active) classes.push('is-active')
         if (c.resolved) classes.push('is-resolved')
         decorations.push(Decoration.inline(r.from, r.to, { class: classes.join(' ') }))
-        ranges.push(r)
+        // Only the range's own first and last characters reach past their
+        // glyphs (the tint's rounded ends), each by a one-character
+        // decoration of its own, so no split (an overlapping comment, a
+        // peer's selection) hands the reach to a piece in the middle: a
+        // piece reaching over its neighbour painted over that neighbour's
+        // last glyph (m5 comments-3). An end inside or against another
+        // comment's range reaches nowhere: it would cover that one's glyph.
+        const covered = (at: number, side: -1 | 1) => ranges.some((o) => o !== r && (side < 0 ? o.from < at && o.to >= at : o.from <= at && o.to > at))
+        if (!covered(r.from, -1)) decorations.push(Decoration.inline(r.from, r.from + 1, { class: 'is-start' }))
+        if (!covered(r.to, 1)) decorations.push(Decoration.inline(r.to - 1, r.to, { class: 'is-end' }))
     }
     // Where two comments' text overlaps, the overlap is marked deeper, so
     // it can be told from one comment's; clicking it looks at each in turn.
     for (const [from, to] of overlaps(ranges)) decorations.push(Decoration.inline(from, to, { class: 'ezco-mde-comment-stack' }))
     for (const r of draft?.ranges ?? []) {
-        if (r.to > r.from) decorations.push(Decoration.inline(r.from, r.to, { class: 'ezco-mde-comment is-draft' }))
+        if (r.to <= r.from) continue
+        decorations.push(Decoration.inline(r.from, r.to, { class: 'ezco-mde-comment is-draft' }))
+        decorations.push(Decoration.inline(r.from, r.from + 1, { class: 'is-start' }), Decoration.inline(r.to - 1, r.to, { class: 'is-end' }))
     }
     return DecorationSet.create(doc, decorations)
 }
@@ -552,6 +605,10 @@ export interface CommentsStorage {
     author: () => string | null
     /** Whether reactions can be made. */
     canReact: () => boolean
+    /** The comments whose ranges are lit by the pointer (on a piece of
+     *  their words, their tag or their card), or set them (none: at rest). */
+    hovered: () => string[]
+    hover: (ids: string[]) => void
 }
 
 declare module '@tiptap/core' {
@@ -611,6 +668,8 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
             refresh: async () => {},
             author: () => null,
             canReact: () => false,
+            hovered: () => [],
+            hover: () => {},
         }
     },
 
@@ -629,6 +688,8 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
         this.storage.exportAnnotations = () => annotationsOf(editor, state()?.comments ?? [])
         this.storage.author = () => writer(editor, this.options)
         this.storage.canReact = () => !!sourceOf(editor, this.options).reactions?.identity
+        this.storage.hovered = () => hoverOf(editor).hovered()
+        this.storage.hover = (ids) => hoverOf(editor).set(ids, innerOf(state()?.comments ?? [], ids))
     },
 
     addCommands() {
@@ -744,8 +805,9 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                 () =>
                 ({ state, tr, dispatch }) => {
                     if (!author() || state.selection.empty) return false
-                    const { from, to } = state.selection
-                    dispatch?.(tr.setMeta(commentsKey, { draft: { ranges: [{ from, to }] }, active: null } satisfies CommentsMeta))
+                    const range = trimmedToText(state.doc, state.selection.from, state.selection.to)
+                    if (!range) return false
+                    dispatch?.(tr.setMeta(commentsKey, { draft: { ranges: [range] }, active: null } satisfies CommentsMeta))
                     return true
                 },
             cancelComment:
@@ -759,7 +821,7 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                 ({ state, tr, dispatch }) => {
                     const note = openNotePath(editor)
                     if (!author() || !note || (!body.trim() && !open)) return false
-                    const chosen = (ranges ?? (state.selection.empty ? [] : [{ from: state.selection.from, to: state.selection.to }])).filter((r) => r.to > r.from)
+                    const chosen = (ranges ?? (state.selection.empty ? [] : [trimmedToText(state.doc, state.selection.from, state.selection.to)].filter((r): r is Range => !!r))).filter((r) => r.to > r.from)
                     if (!dispatch) return true
                     const flat = docText(tr.doc)
                     const link = chosen.length ? anchorFor(tr, chosen[0], linkTarget(note), flat, pinIds(tr.doc)) : { target: linkTarget(note), fragment: null, alias: null }
@@ -916,7 +978,24 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     // spotlight; styles.ts, `is-spotlit`).
                     attributes: (state): Record<string, string> => {
                         const s = commentsKey.getState(state)
-                        return s && (s.active || s.open.length) ? { class: 'is-spotlit' } : {}
+                        // The scope of this view's hover rules (comment-hover.ts).
+                        const scope = { [HOVER_SCOPE]: hoverOf(editor).scope }
+                        return s && (s.active || s.open.length) ? { ...scope, class: 'is-spotlit' } : scope
+                    },
+                    // Pointing at any piece of a comment's words, or at its
+                    // tag, lights the whole range (comment-hover.ts).
+                    handleDOMEvents: {
+                        mouseover(view, event) {
+                            const comments = commentsKey.getState(view.state)?.comments ?? []
+                            const byClass = new Map(comments.map((c) => [rangeClass(c.id), c.id]))
+                            const ids = commentsUnder(view, event.target, (cls) => byClass.get(cls))
+                            hoverOf(editor).set(ids, innerOf(comments, ids))
+                            return false
+                        },
+                        mouseleave() {
+                            hoverOf(editor).set([])
+                            return false
+                        },
                     },
                     // A click on commented text looks at its comment (the caret
                     // still goes where it was clicked), when the host asks for
@@ -1049,6 +1128,7 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                     return {
                         destroy() {
                             view.dom.ownerDocument.removeEventListener('keydown', readOnlyKeys)
+                            hoverOf(editor).set([])
                             destroyed = true
                             offFile?.()
                             offIndex?.()

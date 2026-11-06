@@ -99,6 +99,52 @@ export function when(time: string): string {
     return date.toLocaleString(undefined, { year: thisYear ? undefined : 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
+/**
+ * How long ago `time` was, as a byline says it (m5 comments-3, after study
+ * 01): `now` under a minute, then `5m`, `1h`, `1d`, `1w` up to four weeks,
+ * then the date (`Sep 23`; with the year when it is not this one). The
+ * full time is the byline's title (`when`).
+ */
+export function ago(time: string, now = Date.now()): string {
+    const date = new Date(time)
+    if (Number.isNaN(date.getTime())) return time
+    const minutes = Math.floor((now - date.getTime()) / 60_000)
+    // A clock a little ahead of this one's (another device) is "now" too.
+    if (minutes < 1) return 'now'
+    if (minutes < 60) return `${minutes}m`
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) return `${hours}h`
+    const days = Math.floor(hours / 24)
+    if (days < 7) return `${days}d`
+    if (days < 28) return `${Math.floor(days / 7)}w`
+    const thisYear = date.getFullYear() === new Date(now).getFullYear()
+    return date.toLocaleDateString(undefined, { year: thisYear ? undefined : 'numeric', month: 'short', day: 'numeric' })
+}
+
+/** A byline's time: `ago` shown, `when` in its title, the instant in `datetime`. */
+export function timeElement(time: string, now = Date.now()): HTMLTimeElement {
+    const at = el('time', 'ezco-mde-comment-time', ago(time, now))
+    at.dateTime = time
+    at.title = when(time)
+    return at
+}
+
+/** The times under `root` brought up to `now`, each in place: a text that
+ *  changes has its characters changed, nothing added or taken out (nothing
+ *  flashes, and a card is never drawn again for its clock). */
+export function refreshTimes(root: ParentNode, now = Date.now()): number {
+    let changed = 0
+    for (const at of root.querySelectorAll<HTMLTimeElement>('time.ezco-mde-comment-time')) {
+        const text = ago(at.dateTime, now)
+        const node = at.firstChild
+        if (node?.nodeType === Node.TEXT_NODE && node.nodeValue !== text) {
+            node.nodeValue = text
+            changed++
+        }
+    }
+    return changed
+}
+
 /** Who wrote it, as a byline says it: `@alice` when the document's name
  *  signs it with a time, the bare name (a document named by hand) when not. */
 export function byline(by: { author: string; time: string }): string {
