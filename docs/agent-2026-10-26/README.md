@@ -1513,16 +1513,18 @@ each stream has an `m5-<stream>.md` note, the acceptance passes are in
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 79d5104c, f25457e9, efca5222 | comments-3: one hover and one box per comment range across marks (the ends as their own decorations, so no clipped glyph), the spotlight greying code windows and other threads, Edit/Resolve/Delete grouped, no "Open as file", no "Reply to @…", the reply field that keeps its shape, short relative times, React back in the reactions row, the quoted range in a panel card's first bubble, replies behind a count | the maintainer's comments-3 list, study 01 | select text, the comment key; ⌘⇧M for the panel; `pnpm scenarios --grep accept-comments-3 --browser both` | landed; gates: typecheck; on the rebased branch the matrix and `--grep accept-comments` 160/160 both browsers (8 open as recorded); comment-margin, comments, visible in both engines |
+| f6f7e35d, d7b6902c, 05443fa6, c91c2e7b | eznote-2: the TypeScript server stops after its last fence goes (a view count, a stop delay, a per-page Worker in place of the SharedWorker, the filesystem served from the page and closed at the stop); a fence typed in a new empty list item joins the item before it; six icon candidates on a contact sheet (`shots/m5-icon/index.html`), the app's icon unchanged | answer 2; the icon item | a ```ts fence, then delete it: `state().languageServers`; open the contact sheet | landed; gates: typecheck, codeblock's build, its browser suite (42), the matrix 12/12 both browsers; the whole suite after the landing (below) |
 
 ## The streams
 
 | Stream | Brief items | Budget | Builder | State |
 |---|---|---|---|---|
 | suggest | suggestions, live files, presence; the twin click | 8 h | Opus | building |
-| comments-3 | the comment marks, cards and panel after study 01 | 8 h | Opus | building |
+| comments-3 | the comment marks, cards and panel after study 01 | 8 h | Opus | landed (efca5222) after one critique (three: overlap seams bringing the clipped glyph back, Show more dropping focus, a resolved range lit on hover), the acceptance pass (10 of 12 as asked; two neighbours: the panel's Reply button below the window, an inner comment's hover invisible) and two fix rounds; 2.0 h |
 | tabs-2 | one tab strip shared with codeblock, per-tab state, the pane key, RTL | 8 h | Opus | building |
 | chrome-2 | the settings file, layout and layout-shift check, front matter, typing replacements, undo-sticks | 8 h | Opus | building |
-| eznote-2 | the TypeScript worker stops; icon candidates | 4 h | Opus | building |
+| eznote-2 | the TypeScript worker stops; icon candidates | 4 h | Opus | landed (c91c2e7b) after one critique (a port leaked per stop in the demo; a wrong 16 px line on the sheet), the acceptance pass (both items pass; two neighbours fixed: an empty bullet above a fence typed in a list, Firefox's selection over a restored fence's chrome) and two fix rounds; 1.8 h |
 | share-coverage | coverage evaluated when asked; two shares of one note | 6 h | Opus | queued |
 | history | the document history panel | 8 h | Opus | queued |
 | doodle-2 | brush colour, custom tips, pressure; the conflict copy | 4 h | Opus | queued |

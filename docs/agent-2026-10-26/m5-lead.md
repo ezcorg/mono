@@ -60,3 +60,21 @@ that come `share-coverage` and `history`, then `doodle-2`.
   start; nothing to explain.
 - m30 (from the previous run): its body is not on disk; mission 4's
   STATUS says m18-m30 were acted on.
+- Memory (18:57Z): an OOM kill hit a Chromium while five builders, the
+  baseline suite and three whole vitest runs ran at once. Since then,
+  whole `pnpm test:run` runs take turns machine-wide
+  (`flock /work/wt/vitest.lock`), idle dev servers are stopped, and the
+  baseline suite was stopped at 784 passed / 33 failed under that load
+  (not a measurement). Mission 4's last whole suite stands as the
+  baseline.
+- m35 (20:16Z): no commit in two hours. eznote-2 landed at 20:22Z;
+  STATUS.md was updated.
+- m36 (20:47Z): no more than three browser-driving jobs at once. Every
+  scenario and vitest browser run now goes through
+  `/work/wt/browser-slot.sh` (three flock slots, waiting for a free
+  one); the gate suite holds one. doodle-2 waits until slots are free.
+- m37 (21:18Z): the weekly window rose 29% → 38% in three hours, and
+  the hard stop is at 70%. Chosen: the wrap-up moves to hour 12
+  (06:12Z), and at most four subagents run at once (a new launch waits
+  for one to finish). Six were running at m37, three of them short fix
+  rounds, so the count settles without cutting anyone's work.
