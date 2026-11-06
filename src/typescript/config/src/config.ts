@@ -220,6 +220,17 @@ export class Config<T extends Values = Values> {
         await this.write(target, text)
     }
 
+    /** What `set(path, value, scope)` would write to the scope's file now,
+     *  without writing it (null where there is no such scope): for a caller
+     *  that must know the result first (the editor's open settings file,
+     *  checking the text its view would show). */
+    textFor(scope: Scope, path: string, value: unknown): string | null {
+        const current = this.files.get(scope)
+        const target = current?.path ?? this.fileFor(scope)
+        if (!target) return null
+        return this.serialize(target, current?.text, path, value)
+    }
+
     /** `text` to `path`, its folder made, the schema beside the files. */
     private async write(path: string, text: string) {
         const dir = path.slice(0, path.lastIndexOf('/'))
