@@ -22,7 +22,16 @@ import { MarkdownNodeSpec } from 'tiptap-markdown';
 
 // Function to reassign z-index values to all codeblocks in DOM order
 function reassignZIndexes() {
-    const editors = document.querySelectorAll('.cm-editor');
+    // The note's code windows are left out: each is its own stacking context
+    // (styles.ts, `isolation`), raised only while it holds the focus (its
+    // dropdown over the windows below). Numbered here, a window followed by
+    // many stood over everything the note draws above it at a lower number:
+    // a peer's caret tag (suggest-critic-caret-tag-over-a-window-with-more-below).
+    const editors = [...document.querySelectorAll<HTMLElement>('.cm-editor')].filter((editor) => {
+        if (!editor.closest('.ezco-mde-body')) return true;
+        editor.style.zIndex = '';
+        return false;
+    });
     editors.forEach((editor, index) => {
         // Assign z-index from highest (n) to lowest (0) based on DOM order
         // This ensures later codeblocks (lower in document) have higher z-index
@@ -890,6 +899,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 .node(-1)
                 .canReplaceWith($start.index(-1), $start.indexAfter(-1), type);
 
+            // A file named as the fence is typed (```example.ts): named
+            // here, as one named in its field is (live, fence-files.ts reads
+            // a covered file's text into it).
+            if (typeof attrs.file === 'string' && attrs.file) tr.setMeta(NAMED_HERE, attrs.file);
             if (canReplaceInPlace) {
                 tr.delete(range.from, range.to).setBlockType(range.from, range.from, type, attrs);
                 // Apart from a code block above it: the block's own "+"
@@ -946,15 +959,17 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
         };
 
         return [
-            // ```language + space — more specific, checked first
+            // ```language + space — more specific, checked first. Tildes
+            // open a fence as backticks do (CommonMark's other fence; the
+            // maintainer types ~~~, m5 suggest item 2).
             new InputRule({
-                find: /^```([^\s`]+)\s$/,
+                find: /^(?:```|~~~)([^\s`~]+)\s$/,
                 handler: ({ state, range, match }) =>
                     applyCodeblock(state, range, parseLanguageAttributes(match[1]?.trim())),
             }),
             // ``` alone — triggers immediately on the third backtick
             new InputRule({
-                find: /^```$/,
+                find: /^(?:```|~~~)$/,
                 handler: ({ state, range }) =>
                     applyCodeblock(state, range, { language: '' }),
             }),

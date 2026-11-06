@@ -335,6 +335,33 @@ export function fenceFilesPlugin(editor: Editor, storage: LiveStorage): Plugin {
                         if (view) schedule(view.state.doc)
                     })
                 }
+                // A name given here (the field, or ```name typed) to a file
+                // the share covers and this replica holds: its text read
+                // into the fence, once, as this person's edit, so the note
+                // (and everyone in it) has the file's text. Live, the block
+                // reads no file (codeblock's `detached`), and such a fence
+                // stayed empty for everyone while the file was full (m5
+                // suggest item 2). Not a file the share does not cover:
+                // that one is shown from disk and kept out of the note (5b).
+                if (named && files && storage.live && !storage.readOnly() && writablePath(named) && covered(named) && !namesNote(named, persistenceOf(editor)?.options.filepath)) {
+                    void files.exists(named).catch(() => false).then(async (exists) => {
+                        if (!exists) return
+                        const text = await files.readFile(named).catch(() => '')
+                        const view = viewOf(editor)
+                        if (!text || !view || !storage.live) return
+                        let at: number | null = null
+                        view.state.doc.descendants((node, pos) => {
+                            if (at === null && node.type.name === 'ezcodeBlock' && node.attrs.file === named && !node.attrs.lines && node.content.size === 0) at = pos
+                            return at === null && !node.isTextblock
+                        })
+                        if (at === null) return
+                        // What this replica read, and the fence now its text:
+                        // agreed (rule 2), so the fence's later edits are
+                        // written through.
+                        baselines.set(named, { file: text, agreed: true, fence: text })
+                        view.dispatch(view.state.tr.insertText(text, at + 1))
+                    })
+                }
                 return tr.getMeta(fenceFilesKey) || (tr.docChanged && storage.live && !writer()) ? decorate(state) : tr.docChanged ? set.map(tr.mapping, tr.doc) : set
             },
         },
