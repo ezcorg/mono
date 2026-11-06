@@ -28,12 +28,22 @@ export const codeblockTheme = EditorView.theme({
         padding: '0 2px 0 6px',
         width: '100%',
         flex: 1,
+        // The field's own text stays selectable inside the chrome below.
+        userSelect: 'text',
     },
     '.cm-toolbar-input-container': {
         position: 'relative',
         display: 'flex',
         alignItems: 'center',
         flex: 1,
+    },
+    // The window's chrome (the toolbar: icons, tabs, ×, +; the line
+    // numbers) is not text: a note's selection that runs across the block
+    // (Ctrl+Shift+End, an Undo restoring one) does not take it. Firefox
+    // drew such a selection blue over the chrome and copied "×", "+" and
+    // the line numbers with the code; Chromium skips them already.
+    '.cm-toolbar-panel, .cm-gutters': {
+        userSelect: 'none',
     },
     '.cm-toolbar-panel': {
         padding: 0,

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * TypeScript/JavaScript LSP SharedWorker.
+ * TypeScript/JavaScript language server, in a dedicated Worker.
  *
- * Each language server is given a port to its editor's filesystem
- * (`vfsPort`), reached with `remoteVfs`.
+ * One worker is one server: the page starts it for the first TypeScript
+ * file and terminates it when the last is gone (`utils/lsp.ts`, "The
+ * built-in server's lifetime"). The server is given a port to its
+ * editor's filesystem (`vfsPort`), reached with `remoteVfs`.
  */
 
 import * as Comlink from 'comlink';
@@ -12,9 +14,7 @@ import { createLanguageServer } from '../lsps/typescript';
 import { createConnection } from 'vscode-languageserver/browser';
 import { BrowserMessageReader, BrowserMessageWriter } from '@volar/language-server/browser';
 
-onconnect = async (event) => {
-    const [port] = event.ports;
-
+const factory = async (config: { fsPort: MessagePort; libFiles?: Record<string, string> }) => {
     const { port1: lspPort, port2: clientLspPort } = new MessageChannel();
     lspPort.start();
 
@@ -23,12 +23,10 @@ onconnect = async (event) => {
     const connection = createConnection(reader, writer);
     connection.listen();
 
-    const factory = async (config: { fsPort: MessagePort; libFiles?: Record<string, string> }) => {
-        const { fsPort, libFiles } = config;
-        const fs = remoteVfs(fsPort);
-        await createLanguageServer({ fs, connection, libFiles });
-        return Comlink.transfer(clientLspPort, [clientLspPort]);
-    };
+    const { fsPort, libFiles } = config;
+    const fs = remoteVfs(fsPort);
+    await createLanguageServer({ fs, connection, libFiles });
+    return Comlink.transfer(clientLspPort, [clientLspPort]);
+};
 
-    Comlink.expose({ createLanguageServer: factory }, port);
-}
+Comlink.expose({ createLanguageServer: factory });

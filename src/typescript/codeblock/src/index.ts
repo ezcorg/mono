@@ -3,7 +3,7 @@ export { createCodeblock, codeblock, basicSetup, type CodeblockConfig, Codeblock
 export { settingsField, updateSettingsEffect, InitialSettingsFacet, type EditorSettings } from "./panels/settings";
 export { registerFileAction, showToolbarProgress, toolbarProgressEffect, type FileActionEntry, type ToolbarProgress } from "./panels/toolbar";
 export { ToolbarCore, type ToolbarHost, type ToolbarTab, type ToolbarIntent, type CommandResult, type BrowseEntry, type SettingsEntry, type SearchResult, type FileResult, type HostCommand, type VaultCommand, type FileActionEntry as ToolbarFileAction, getFileIcon, setiIconForPath, SEARCH_ICON, COG_ICON, FOLDER_ICON, FOLDER_OPEN_ICON, DEFAULT_FILE_ICON, COMMAND_ICON, isCommandResult, isBrowseEntry, isSettingsEntry, isFileResult } from "./panels/toolbar-core";
-export { LspLog, type LspLogEntry, setRemoteLspProvider, type RemoteLspProvider, type LspConnection, type ClientOptions } from "./utils/lsp";
+export { LspLog, type LspLogEntry, setRemoteLspProvider, type RemoteLspProvider, setLanguageServerStopDelay, languageServers, onLanguageServersChange, type LanguageServerState, type LspConnection, type ClientOptions } from "./utils/lsp";
 export * from './lsps';
 export { prefillTypescriptDefaults, getCachedLibFiles, getRequiredLibs, getLibFieldForTarget, type TypescriptDefaultsConfig } from './utils/typescript-defaults';
 export { createAiExtension, reconfigureAi, aiCompartment } from './ai/extension';

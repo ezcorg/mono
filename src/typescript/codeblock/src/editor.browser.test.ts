@@ -5,7 +5,7 @@ import type { EditorView } from '@codemirror/view';
 import { deferredVfs, memoryVfs, type VfsInterface } from '@joinezco/storage';
 import { Vault } from '@joinezco/vault';
 import { opfsBucket, opfsVfs, removeOpfsBucket } from '@joinezco/storage/browser';
-import { LSP } from './utils/lsp';
+import { LSP, languageServers, setLanguageServerStopDelay } from './utils/lsp';
 import { closeFile, createCodeblock, currentFileField, onFileEvent, openFileEffect, persistFile, whenFileLoaded, type FileEvent } from './editor';
 // After the editor: toolbar.ts and editor.ts import each other.
 import { showToolbarProgress } from './panels/toolbar';
@@ -572,6 +572,79 @@ describe('A file’s language server', () => {
         await expect.poll(() => client.mock.calls.length).toBe(2);
         expect(client.mock.calls[1][0]).toMatchObject({ path: 'b.ts' });
     });
+});
+
+describe('The TypeScript language server’s lifetime', () => {
+    // The real server, in its worker: started by the first TypeScript
+    // file, stopped (the worker terminated) when the last view showing one
+    // lets go, started again by the next. Waits are on
+    // `languageServers()`, the state the page holds.
+    afterEach(() => {
+        setLanguageServerStopDelay(5000);
+        vi.restoreAllMocks();
+    });
+
+    const javascript = () => languageServers().find((s) => s.language === 'javascript') ?? null;
+    const running = (views: number) => expect.poll(javascript, { timeout: 20000 }).toMatchObject({ state: 'running', views, builtIn: true });
+    const stopped = () => expect.poll(javascript, { timeout: 5000 }).toBeNull();
+
+    it('stops with its last file, and a new file starts it again', async () => {
+        setLanguageServerStopDelay(0);
+        const terminate = vi.spyOn(Worker.prototype, 'terminate');
+        const fs = memoryVfs({ 'a.ts': 'const a: number = 1', 'b.ts': 'const b = 2', 'notes.md': '# notes' });
+        const first = mount(fs, 'a.ts');
+        const second = mount(fs, 'b.ts');
+        await running(2);
+        // Another language in one view: the other still holds the server.
+        open(first, 'notes.md');
+        await loaded(first, 'notes.md');
+        await running(1);
+        expect(terminate).not.toHaveBeenCalled();
+        // The last view destroyed: the worker goes.
+        second.destroy();
+        await stopped();
+        expect(terminate).toHaveBeenCalledTimes(1);
+        // A TypeScript file again: a new server, in a new worker.
+        open(first, 'a.ts');
+        await running(1);
+        first.destroy();
+        await stopped();
+        expect(terminate).toHaveBeenCalledTimes(2);
+    }, 60000);
+
+    it('serves a worker-served store from this thread, never by a direct port the stop could not hang up', async () => {
+        // The demo's vault (OPFS, in the storage worker) has `connect`: a
+        // port straight to it, whose far end would never hear the server's
+        // worker go. The server must read through this thread instead.
+        setLanguageServerStopDelay(0);
+        const store = memoryVfs({ 'a.ts': 'const a = 1' });
+        const connect = vi.fn(async () => new MessageChannel().port1);
+        const fs: VfsInterface = { ...store, readFile: (p) => store.readFile(p), readBytes: (p) => store.readBytes(p), writeFile: (p, d) => store.writeFile(p, d), readDir: (p) => store.readDir(p), exists: (p) => store.exists(p), stat: (p) => store.stat(p), watch: (p, o) => store.watch(p, o), connect };
+        const view = mount(fs, 'a.ts');
+        await running(1);
+        view.destroy();
+        await stopped();
+        expect(connect).not.toHaveBeenCalled();
+    }, 60000);
+
+    it('outlives its last file by the stop delay, kept by a file that comes back within it', async () => {
+        setLanguageServerStopDelay(60000);
+        const terminate = vi.spyOn(Worker.prototype, 'terminate');
+        const fs = memoryVfs({ 'a.ts': 'const a = 1' });
+        const first = mount(fs, 'a.ts');
+        await running(1);
+        // As a note's fence re-drawn: the view destroyed, a new one made.
+        first.destroy();
+        await running(0);
+        mount(fs, 'a.ts');
+        await running(1);
+        expect(terminate).not.toHaveBeenCalled();
+        // The delay shortened and the last view gone: stopped.
+        setLanguageServerStopDelay(0);
+        for (const view of views) view.destroy();
+        await stopped();
+        expect(terminate).toHaveBeenCalledTimes(1);
+    }, 60000);
 });
 
 describe('A code block on its own, while its vault is prepared', () => {
