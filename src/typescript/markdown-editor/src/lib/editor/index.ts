@@ -47,6 +47,7 @@ import { FileTree, FileTreeOptions } from './extensions/file-tree';
 import { Comments } from './extensions/comments';
 import { CommentMarks } from './extensions/comment-gutter';
 import { CommentMargin, type CommentLayout } from './extensions/comment-margin';
+import { HistoryPanel } from './extensions/history-panel';
 import { CommentInline } from './extensions/comment-inline';
 import { commentsEnabled } from './extensions/comments-feature';
 import { RailToggle } from './extensions/rail';
@@ -207,6 +208,12 @@ export type MarkdownSetupOptions = {
      *  none), in the identity's vault state when there is one. Without it
      *  nothing is fetched and no card is drawn. */
     linkPreview?: LinkPreviewHost;
+    /** The note's history beside it, on request (⌥⌘Y, the palette's "Show
+     *  history"): its saved versions (the editor's `versions`, else
+     *  `history.versions`, a log read for the history alone) and, live, its
+     *  changes; an entry shown in place of the note, restored or undone.
+     *  `false` for none. */
+    history?: { versions?: unknown; gap?: number } | false;
     /** Every file's version log (a vault's `versions`): loads and saves go
      *  through it, a save naming the version it was made on; one made on a
      *  stale version is kept as a conflict copy. Without it, files are read
@@ -472,6 +479,29 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             fileTree: undefined,
             sidebar: undefined,
             settings: false,
+            history: false,
+        });
+    // The read-only copy of the note an entry of its history is drawn on
+    // (history-panel.ts): the note's syntax (its properties, footnotes and
+    // callouts too), no chrome, no file of its own.
+    const previewSetup = (): AnyExtension[] =>
+        markdownSetup({
+            search: services.search,
+            files: services.files,
+            links: { resolver: services.resolver, open: openInHost },
+            codeblock: { ...options.codeblock, standIns: false },
+            embeds: options.embeds,
+            frontMatter: options.frontMatter,
+            toolbar: false,
+            blockActions: false,
+            selectionMenu: false,
+            linkMenu: false,
+            comments: false,
+            conflictNotice: false,
+            fileTree: undefined,
+            sidebar: undefined,
+            settings: false,
+            history: false,
         });
     return [
         ...(given.owned ? [ownedVault(given.owned)] : []),
@@ -660,6 +690,10 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                     ]
                     : []),
             ]
+            : []),
+        // The note's history beside it, on request (history-panel.ts).
+        ...(options.history !== false && (options.fs || options.versions)
+            ? [HistoryPanel.configure({ preview: previewSetup, versions: options.history ? options.history.versions : undefined, gap: options.history ? options.history.gap : undefined })]
             : []),
         // The rail's fold, when there is a rail to fold (an outline, a file tree).
         ...(sidebar || options.fileTree ? [RailToggle] : []),
@@ -852,6 +886,8 @@ export { Span, parseSpanAttributes, formatSpanAttributes, type SpanAttributes } 
 export { Comments, commentsKey, commentAt, authorOf, commentFileName, commentsFolderFor, RESOLVED, DELETED_BODY } from './extensions/comments';
 export type { CommentsOptions, CommentsStorage, CommentTarget, CommentInfo, WebAnnotation } from './extensions/comments';
 export { CommentMargin, type CommentMarginOptions } from './extensions/comment-margin';
+export { HistoryPanel, type HistoryPanelOptions, type HistoryState } from './extensions/history-panel';
+export { loadHistory, undoParts, type HistoryEntry } from './extensions/history';
 export { CommentMarks } from './extensions/comment-gutter';
 export { CommentInline } from './extensions/comment-inline';
 export { Callout, CalloutTitle, CalloutKindMenu, CALLOUT_KINDS, calloutIcon, calloutType, type CalloutKind } from './extensions/callout';

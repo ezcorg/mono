@@ -730,6 +730,11 @@ function App() {
         // Beside the peer (`?peer`), the two panes are alike and the note
         // has their width: no rail.
         ...(SHARING?.peer ? {} : { fileTree: {}, sidebar: { title: 'Document' } }),
+        // The note's history beside it (⌥⌘Y): the vault's version log, read
+        // for it (the loads and saves go through the log only with sharing).
+        // With `?timing=fast` (the scenarios) every save or change is an
+        // entry of its own: they wait for state, not out a five-minute gap.
+        history: { versions: vault.versions, ...(TIMING === 'fast' ? { gap: 0 } : {}) },
         // Unnamed fences get a stand-in file in the demo's own vault.
         codeblock: { standIns: true },
         // Threads in the note, and in other notes of the vault, in the margin.

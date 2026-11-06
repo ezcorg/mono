@@ -4588,6 +4588,189 @@ export const styleModule: StyleModule = new StyleModule({
         'max-height': 'none',
     },
     // ─────────────────────────────────────────────────────────────
+    // The history panel (extensions/history-panel.ts): the note's
+    // timeline beside it, in the comments panel's place and idiom (quiet
+    // bubbles in the chrome's type, no head), one of the two at a time.
+    // Its rules are its own (not the comment bubble's), so the comments'
+    // restyle does not move it.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-history': {
+        flex: 'none',
+        'min-width': 0,
+        position: 'relative',
+    },
+    '.ezco-mde-history[hidden]': {
+        display: 'none !important',
+    },
+    '.ezco-mde-history-panel': {
+        position: 'sticky',
+        top: 0,
+        display: 'flex',
+        'flex-direction': 'column',
+        'box-sizing': 'border-box',
+        padding: '0 12px 0 8px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.5,
+        color: 'var(--ezco-mde-fg)',
+    },
+    '.ezco-mde-history-list': {
+        flex: '1 1 auto',
+        'min-height': 0,
+        'overflow-y': 'auto',
+        'overflow-x': 'hidden',
+        'scrollbar-width': 'thin',
+        padding: '4px 8px 12px',
+        outline: 'none',
+    },
+    '.ezco-mde-history-entry': {
+        'margin-bottom': '4px',
+        outline: 'none',
+        cursor: 'pointer',
+    },
+    '.ezco-mde-history-bubble': {
+        'box-sizing': 'border-box',
+        width: '100%',
+        padding: '7px 10px 6px',
+        'border-radius': '8px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'overflow-wrap': 'anywhere',
+        transition: 'border-color 120ms ease-out',
+    },
+    // The entry moved to (the focus, or the last one) takes the accent's
+    // hairline; the one shown in place of the note a stronger one.
+    '.ezco-mde-history-entry.is-selected > .ezco-mde-history-bubble': {
+        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+    },
+    '.ezco-mde-history-entry.is-shown > .ezco-mde-history-bubble': {
+        'border-color': 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-history-entry:focus-visible > .ezco-mde-history-bubble': {
+        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
+    },
+    '.ezco-mde-history-byline': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '6px',
+        'min-width': 0,
+    },
+    '.ezco-mde-history-avatar': {
+        display: 'inline-grid',
+        'place-items': 'center',
+        width: '20px',
+        height: '20px',
+        'border-radius': '50%',
+        flex: 'none',
+        'font-size': '9px',
+        'font-weight': 600,
+        'letter-spacing': '0.02em',
+        color: 'var(--ezco-mde-bg)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 45%, var(--ezco-mde-bg))',
+    },
+    ...Object.fromEntries(Array.from({ length: 6 }, (_, k) => [
+        `.ezco-mde-history-avatar[data-author-hue="${k}"]`,
+        { background: `var(--ezco-mde-author-${k})` },
+    ])),
+    '.ezco-mde-history-name': {
+        'font-weight': 600,
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-history-time': {
+        'margin-left': 'auto',
+        flex: 'none',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-history-what': {
+        'margin-top': '2px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-history-quote': {
+        'margin-top': '2px',
+        'font-family': 'var(--ezco-mde-font)',
+        'font-size': '14px',
+        'line-height': 1.4,
+        display: '-webkit-box',
+        '-webkit-line-clamp': '2',
+        '-webkit-box-orient': 'vertical',
+        overflow: 'hidden',
+    },
+    '.ezco-mde-history-quote:empty': {
+        display: 'none',
+    },
+    '.ezco-mde-history-entry.is-selected .ezco-mde-history-what, .ezco-mde-history-entry.is-shown .ezco-mde-history-what': {
+        color: 'var(--ezco-mde-fg)',
+    },
+    '.ezco-mde-history-acts': {
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        gap: '6px',
+        'margin-top': '8px',
+        cursor: 'default',
+    },
+    '.ezco-mde-history-button': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        font: 'inherit',
+        'font-size': '12.5px',
+        'font-weight': 500,
+        'line-height': 1.2,
+        padding: '5px 10px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'inherit',
+        'white-space': 'nowrap',
+        cursor: 'pointer',
+        transition: 'background-color 120ms ease-out',
+    },
+    '.ezco-mde-history-button:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde-history-button:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
+    },
+    '.ezco-mde-history-note': {
+        'flex-basis': '100%',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-history-said, .ezco-mde-history-empty': {
+        padding: '2px 2px 8px',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // An entry shown: the note put aside (never re-made: its view is only
+    // hidden) and a read-only copy of it as it was in its place, the
+    // entry's change drawn as suggestions are (`.ezco-mde-suggestion-*`).
+    '.ezco-mde-body-host.is-history-shown > .ezco-mde-body': {
+        display: 'none !important',
+    },
+    '.ezco-mde-body-host.is-history-shown > .ezco-mde-code-host': {
+        display: 'none !important',
+    },
+    // A file shown as code: its entry as text, in the code's face.
+    '.ezco-mde-history-code': {
+        margin: '8px 4px',
+        'font-family': 'var(--cm-font-family)',
+        'font-size': '14px',
+        'line-height': 1.5,
+        'white-space': 'pre-wrap',
+        'overflow-wrap': 'anywhere',
+        color: 'var(--ezco-mde-fg)',
+    },
+    '.ezco-mde-history-preview-head': {
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        padding: '6px 4px 0',
+    },
+    // ─────────────────────────────────────────────────────────────
     // File tree (extensions/file-tree.ts): the vault's folders and files,
     // in the outline's type and palette.
     // ─────────────────────────────────────────────────────────────

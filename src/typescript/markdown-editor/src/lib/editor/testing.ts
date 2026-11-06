@@ -48,7 +48,7 @@ import { vaultProgressOf } from './extensions/vault-progress'
 // method that changes anything.
 
 /** Why the editor is not idle: one word per thing under way. */
-export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css' | 'restore'
+export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css' | 'restore' | 'history'
 /** A caret's box on screen. */
 export interface CaretRect {
     x: number
@@ -234,6 +234,13 @@ export interface TestState {
      *  whether it is applied, what was refused or missing, how many times
      *  its text was put in. Null without the extension. */
     userCss: { path: string | null; applied: boolean; problems: string[]; writes: number } | null
+    /** The history panel (history-panel.ts): open, its entries (who, when,
+     *  words added and taken out, a restore of which), the one selected and
+     *  the one shown in place of the note with what is drawn of it, why
+     *  this editor may not restore (null: it may), the last words said, the
+     *  restores and undos written. Busy as `history` while it reads or
+     *  writes. Null without the extension. */
+    history: import('./extensions/history-panel').HistoryState | null
     /** The URLs whose preview this editor asked of the host, in order
      *  (the last 200): a peer typing a URL live is asked for once. */
     previewsAsked: string[]
@@ -305,6 +312,7 @@ export const CHROME_PANELS = {
     files: '.ezco-mde-files',
     comments: '.ezco-mde-comment-margin',
     links: '.ezco-mde-links-panel',
+    history: '.ezco-mde-history-panel',
     toolbar: '.cm-toolbar-panel',
     status: '.ezco-mde-chrome-end',
 } as const
@@ -754,6 +762,10 @@ function readState(editor: Editor): TestState {
     const css = (editor.storage as unknown as { userCss?: { state?: () => { path: string | null; applied: boolean; problems: string[]; writes: number; busy: boolean } } }).userCss?.state?.() ?? null
     if (css?.busy) busy.push('user-css')
 
+    // The history panel reading the history, or writing a restore.
+    const history = (editor.storage as unknown as { historyPanel?: { state?: () => import('./extensions/history-panel').HistoryState } }).historyPanel?.state?.() ?? null
+    if (history?.busy) busy.push('history')
+
     // The vault being prepared by the host (a snapshot restored).
     const preparing = vaultProgressOf(editor)
     if (preparing.active) busy.push('restore')
@@ -786,6 +798,7 @@ function readState(editor: Editor): TestState {
         workspace,
         comments,
         userCss: css ? { path: css.path, applied: css.applied, problems: css.problems, writes: css.writes } : null,
+        history,
         previewsAsked: [...(cache?.asked ?? [])],
         restore,
         busy,

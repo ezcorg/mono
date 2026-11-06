@@ -34,7 +34,7 @@ import type { SettingsStorage } from './settings'
 
 /** The keys a reader may choose. */
 export type KeyPath =
-    | 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save'
+    | 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save' | 'keys.history'
     // A workspace's (src/lib/workspace): its tabs and splits.
     | 'keys.newTab' | 'keys.closeTab' | 'keys.nextTab' | 'keys.previousTab' | 'keys.splitRight' | 'keys.splitDown'
 
@@ -45,6 +45,9 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.blockMenu': 'Mod-/',
     'keys.comment': 'Mod-Alt-m',
     'keys.save': 'Mod-s',
+    // ⌘Y is the browsers' own History on a Mac; with ⌥ no browser or
+    // desktop binds it (⌥⌘H, the obvious one, is macOS's "hide others").
+    'keys.history': 'Mod-Alt-y',
     // A web page never sees Ctrl/⌘ with T, W, N or Tab (nor ⇧ with them) in
     // Chromium or Firefox: a web host's tab keys take ⌥ as well, as ⌥⌘P
     // does. Not Ctrl+Alt+T (GNOME's, Ubuntu's and KDE's "open a terminal",

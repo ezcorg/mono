@@ -78,5 +78,6 @@ export function paletteCommands(): SlashCommand[] {
         panel('Toggle side panels', 'Fold or unfold the panels beside the note (⌥⌘B)', 'toggleRail'),
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),
         panel('Toggle comments panel', 'Show or hide the comments beside the note (⇧⌘M)', 'toggleCommentsPanel'),
+        panel('Toggle history panel', 'Show or hide the note’s history beside it: who changed what and when; show, restore or undo a change (⌥⌘Y)', 'toggleHistoryPanel'),
     ]
 }

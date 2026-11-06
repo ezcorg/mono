@@ -90,6 +90,12 @@ export const EditorSettingsSchema = z.object({
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
         })
         .meta({ title: 'Live editing' }),
+    // Read by the history panel (extensions/history.ts).
+    history: z
+        .object({
+            gap: z.number().min(0).default(5).describe('In the history, one person’s saves or live changes less than this many minutes apart are one entry.'),
+        })
+        .meta({ title: 'History' }),
     // Offered only where the host keeps its vault in the browser and reads
     // this before opening it (`settings: { browserStorage: true }`): the
     // store is chosen before the vault, and so these files, can be read,
@@ -112,6 +118,7 @@ export const EditorSettingsSchema = z.object({
             commands: key('keys.commands', 'Opens the palette at the commands alone. In Firefox and Safari, which keep ⇧⌘P for a private window, Mod-Alt-p unless one is chosen here.'),
             blockMenu: key('keys.blockMenu', 'Opens the menu of the block the caret is in.'),
             comment: key('keys.comment', 'Writes a comment on the selection (while comments are on).'),
+            history: key('keys.history', 'Shows the note’s history beside it, or puts it away.'),
             save: key('keys.save', 'Writes the note to its file now (with autosave off, the way to save), wherever the caret is, in a code block too.'),
             newTab: key('keys.newTab', 'In a workspace (tabs and splits): a new empty tab, its field open to choose a file. Mod-t in eznote, whose keys a browser does not keep.'),
             closeTab: key('keys.closeTab', 'In a workspace: closes the tab shown (the last tab of a pane closes the pane). Mod-w in eznote.'),
@@ -192,6 +199,7 @@ export type SettingPath =
     | 'live.auto'
     | 'live.showAuthors'
     | 'live.presence'
+    | 'history.gap'
     | 'storage.backend'
     | KeyPath
 

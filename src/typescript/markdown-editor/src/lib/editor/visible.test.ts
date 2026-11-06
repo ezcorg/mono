@@ -356,6 +356,35 @@ describe('What the editor draws can be seen', () => {
         expect(testingOf(editor)!.state().busy).not.toContain('restore')
     })
 
+    it('the history panel: an entry’s disc, name, time, words and quote, its acts, and the entry drawn in place of the note', async () => {
+        const { editor, container, vault } = await openVault({ 'Seen.md': '# Seen\n\nA first line.\n' }, { path: 'Seen.md', identity: 'theo', services: ['versions'] })
+        await vault.versions.head('Seen.md')
+        editor.commands.focus('end')
+        editor.commands.insertContent(' And a second.')
+        await (editor.storage as any).persistence.save()
+        const panel = (editor.storage as any).historyPanel
+        // Every save its own entry.
+        panel.gap = 0
+        panel.open()
+        await waitFor(() => panel.state().entries.length === 2 && !panel.state().busy, 5000)
+        const row = container.querySelector('.ezco-mde-history-entry') as HTMLElement
+        for (const [selector, what] of [
+            ['.ezco-mde-history-avatar', 'the writer’s disc'],
+            ['.ezco-mde-history-name', 'the writer’s name'],
+            ['.ezco-mde-history-time', 'the time'],
+            ['.ezco-mde-history-what', 'what it did'],
+            ['.ezco-mde-history-quote', 'its words'],
+        ] as const) expect(blank(row.querySelector(selector), what)).toBeNull()
+        await userEvent.click(row)
+        await waitFor(() => panel.state().shown !== null, 3000)
+        await frames(2)
+        const preview = container.querySelector('.ezco-mde-history-preview')
+        expect(blank(preview?.querySelector('.ezco-mde-history-preview-head') ?? null, 'the line over the entry shown')).toBeNull()
+        expect(blank(preview?.querySelector('.ezco-mde-suggestion-ins') ?? null, 'the words it put in')).toBeNull()
+        for (const button of row.querySelectorAll('.ezco-mde-history-button')) expect(blank(button, button.textContent ?? 'an act')).toBeNull()
+        expect(row.querySelectorAll('.ezco-mde-history-button').length).toBe(2)
+    })
+
     it('the /embed prompt: its input, Apply, and the line saying why a snippet is refused', async () => {
         const { editor } = make('Intro.')
         await frames(2)
