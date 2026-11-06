@@ -1371,6 +1371,17 @@ Incidental findings, deferred (see AGENTS.md).
   `runOne` should fail that scenario only; the runner needs an
   `unhandledRejection` handler that charges the scenario of the moment.
 
+## Comments (m5 comments-3, found on the way)
+
+- Anyone who may write comments is offered Edit and Delete on anyone's
+  comment or reply (the menu's condition is `author`, and `change` in
+  comments.ts checks no authorship); only the vault/share policy limits it.
+- `selectWord` (accept-comments.scenario.mjs) now and then double-clicks
+  and selects nothing under load ("the double click selected \"\""); the
+  comments-3 matrix drags instead.
+- After posting a comment from a drag selection the selection stays drawn
+  over the commented words (blue over amber) until the next click.
+
 ## Text and chrome (m4, found on the way)
 
 - macOS's own smart dashes in a WebKit view (eznote, Safari) are not

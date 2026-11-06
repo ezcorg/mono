@@ -89,11 +89,16 @@ demo. So, for any change that shows:
   words are in the frame is at full strength and the others quiet
   (`is-in-view`, turned by `spy` only when it changes), anchored cards are
   still (no scroll translation), a list's cards step out by the note's
-  scroll alone (never because one was clicked), a thread has one
-  affordance per act (React, Reply for a reply and the menu at the
-  byline's end, shown on the message pointed at; the comment's reply is
-  the field at the thread's foot; no Resolve button: the menu or a ✅;
-  the menu holds neither Reply nor reactions), and (mission 4, after
+  scroll alone (never because one was clicked), a thread's
+  tools show on the message pointed at (Reply for a reply and the menu at
+  the byline's end, React at the end of the reactions' row; the
+  comment's menu: Reply, React | Edit, Resolve, Delete | panel, Close; no
+  menu where there is nothing to offer, no Open as file anywhere; the
+  comment's reply is the field at the thread's foot, written in where it
+  stands, never transformed into another box nor saying "Reply to @…";
+  no Resolve button: the menu or a ✅), a panel card quotes its words in
+  its first bubble and keeps its replies behind their count until looked
+  at (m5 comments-3), times are short and relative, and (mission 4, after
   study 01 "In the line") a comment's
   way in is its tag, in the line at the end of its range
   (`comment-gutter.ts`, a widget): a press opens its thread in a card
@@ -739,6 +744,13 @@ demo. So, for any change that shows:
   test waits for the tab's path, not the editor's file alone. Keys taken
   outside ProseMirror for several bindings go through `runKeys` (all at
   once): `matchesKey` one by one let `Mod-\` take Ctrl+Shift+\.
+- A comment's range is drawn in pieces (one inline decoration per inline
+  node, `decorate` in comments.ts), each with the comment's class
+  (`rangeClass`), `is-start`/`is-end` on the ends: only the ends reach past
+  their glyphs (a negative margin on every piece painted over the last 3px
+  of the piece before). Its hover is one sheet of the view's own
+  (comment-hover.ts, scoped by `data-comments-view`), never a class on a
+  piece (ProseMirror would draw the block again) and never `:hover`.
 - A comment's tag is a widget keyed by what it shows, so a press that
   changes its state draws it again: it acts on `mousedown` (a `click`
   would land on another element, or none), and a click right after a

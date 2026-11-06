@@ -100,13 +100,17 @@ comment on the whole of a document (a reply quotes the whole of the comment
 it answers) highlights nothing and sits at the top.
 
 Commented text is tinted amber (the amber is for commented text alone;
-a resolved comment's in grey), and each comment ends with its **tag**, in
+a resolved comment's in grey); pointing at any of it (or at its tag, or
+its card in the panel) lights the whole range, however many marks it runs
+through. Each comment ends with its **tag**, in
 the line, right after its last word: the speech bubble, and the number
 of messages in its thread past one (comments whose words end on the same
 character share one tag, a stack). The tag is the way to a comment: a
 press opens its thread in a card under the words' last line, from the
 tag, or flush with the text's right edge where it would run past it,
-and the rest of the note recedes while it is open; the tag again, a
+and the rest of the note recedes while it is open (its text, links, code
+windows, images and embeds, the other threads' words, tags and cards); the
+tag again, a
 click elsewhere, or Escape (in the card or in the note, the caret left
 where it was) closes it, and one thread is open at a time. ⌥↓ and ⌥↑
 step through the threads in the note's order, opening each. A tag is ink
@@ -125,30 +129,46 @@ moves down. A click on the
 highlighted text only places the caret, unless the host asks for more
 (`comments: { openOnClick: true }` looks at the comment clicked, or at each
 in turn where comments overlap). A message in a card shows who (a disc
-of their initials in their writer's tint, and the handle) and when, and
+of their initials in their writer's tint, and the handle) and when (short
+and quiet: `now`, `5m`, `1h`, `1d`, `1w`, then the date; the full time in
+its title, kept current in place), and
 its text shown exactly as the note shows text (a read-only editor of the
 note's make, so a fence named by a file holds the file's lines, fences
-inside it included), and under the text the reactions given. One
-affordance per act (m4 comments-2): at the byline's end, shown on the
-message pointed at (or holding the focus), are React (the common and recent
-reactions by the control, the whole grid behind them), Reply for a reply,
-and the chevron with the rest, in groups: Edit, Resolve (or Reopen), Open
-as file, Delete, Show (or Hide) comments panel and Close. Resolving is
+inside it included), and under the text the reactions given, with React at
+the row's end (the common and recent reactions by the control, the whole
+grid behind them), shown on the message pointed at or holding the focus.
+At the byline's end, shown the same way, are Reply for a reply and the
+chevron with the rest, in groups: for the comment Reply and React, then
+Edit, Resolve (or Reopen) and Delete together, then Show (or Hide)
+comments panel and Close; a reply's menu holds Edit and Delete, and a
+message with nothing to offer has no chevron. (No "Open as file" any
+more: whether opening a comment's document belongs here is undecided;
+`openCommentAsNote` stays a command.) Resolving is
 there, or a ✅ reaction (the same mark). Long text folds after a few lines,
 with "Show more" under it. The comment's replies stand flat under it, as a
 conversation; a reply's own replies are indented on a rule, behind "N
 replies" until opened. [−] after any byline collapses that message and
 everything under it to the byline; [+] brings it back. A card never runs
 past the note's frame: what is more scrolls inside it. Under the thread,
-"Reply…" opens the composer of a reply to the comment there (the editor's
-own syntax); Reply by a reply's byline opens one in that reply's thread;
-either says whom it answers ("Reply to @bob") and is framed in the
-accent. The panel beside the note shows every comment, on request only
+the reply field (the reader's disc and "Reply…"): pressed, it stays where
+and as it is and takes the caret, a reply to the comment is written in it
+(the editor's own syntax), growing with the text, and Reply stands under
+it; Escape puts it away, the draft kept. Reply by a reply's byline opens
+the same field in that reply's thread: whom a reply answers is where it
+stands. The panel beside the note shows every comment, on request only
 (⌘⇧M, the palette, "Show in comments panel"; the choice is kept,
 `comments.panel`), never by itself, and has no head: each card level with
 its text (`comments.anchored`, on), or, off, a list of its own; resolved
 ones kept with `comments.showResolved` (the settings, in the toolbar's
-settings mode or the file). There the tag looks at its comment (at each in
+settings mode or the file). A panel card's first bubble quotes the
+comment's words, italic, on one line until the thread is looked at, then
+wrapped and folded after four lines behind "Show more"; a range that is
+not plain prose reads as one line (blocks joined by a space, a code block
+by its first line in monospace, a table by its cells joined with " · ", an
+image or an embed by its name; `comment-quote.ts`). Until the thread is
+looked at (pressed, focused, stepped to), the card shows the comment alone
+and its replies by their count ("2 replies"); looked at, the whole thread
+and its reply field. There the tag looks at its comment (at each in
 turn on a stack). A card whose words are in the frame is at full strength
 (ink, opaque), the others quiet (grey, faded), as the note scrolls; pointed
 at or looked at, full too. A bubble in the panel is the way to its text: a
@@ -186,11 +206,11 @@ focus is back in the note (Escape puts the thread away). Posting makes the comme
 `comments/<note's path without .md>/<author> <date> <time>.md`, whose name is read back as
 who and when.
 
-A comment written at length is a document like any other: Open as file
-(in a bubble's menu, or a composer's) loads it in the editor itself, where
-the reference at its top is an embed of the passage and the text goes
-under it; a document left with nothing written under its reference is
-removed again.
+A comment written at length is a document like any other:
+`openCommentAsNote` (and `addComment`/`replyToComment` with `open`) loads
+it in the editor itself, where the reference at its top is an embed of the
+passage and the text goes under it; a document left with nothing written
+under its reference is removed again. (No menu offers it for now.)
 
 A quoted passage, wherever it is shown (a comment document opened as a
 note, a reply's reference), is a portal into the other
@@ -690,7 +710,7 @@ the focused pane, the splits' directions and fractions, a handle held, tab
 switches under way: busy as `workspace`; null for an editor alone),
 `comments` (threads, the note they were read for, those open and the one
 looked at, a posted one about to open (`revealing`), tags drawn and
-unread), `userCss` (the style sheet named by `editor.css`: its path,
+unread, and `hovered`: the comments whose ranges the pointer lights), `userCss` (the style sheet named by `editor.css`: its path,
 applied, the problems said, how many times its text was put in; a read is
 busy as `user-css`), `restore` (the host's preparation of the vault,
 `showVaultProgress`: the last `done`/`total` said, kept after the end,
