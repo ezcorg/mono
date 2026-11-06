@@ -493,5 +493,30 @@ describe('The window at every depth, with stand-ins', () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         expect(notWindow(fences(container)[0])).toBeNull()
     })
+
+    it('puts a fence typed in a new empty item under the item before it, leaving no empty bullet', async () => {
+        const { editor, container } = await openVault({ 'notes/typed.md': '# Typed\n\n* first\n* second\n\nAfter.' }, {
+            path: 'notes/typed.md',
+            codeblock: { standIns: true },
+            size: { width: 900, height: 700, scroll: true },
+            until: (e) => e.getText().includes('After'),
+        })
+        await new Promise((r) => requestAnimationFrame(r))
+        editor.commands.setTextSelection(posOf(editor, 'second') + 'second'.length)
+        editor.view.focus()
+        await userEvent.keyboard('{Enter}```')
+        await waitFor(() => fences(container).length === 1 && document.activeElement === fences(container)[0].querySelector('.cm-toolbar-input'), 2000)
+        const list = editor.state.doc.content.content.find((node) => node.type.name === 'bulletList')!
+        // Two items still: the empty third one gave its place to the fence.
+        expect(list.childCount).toBe(2)
+        expect(list.child(1).content.content.map((node) => node.type.name)).toEqual(['paragraph', 'ezcodeBlock'])
+        expect(fences(container)[0].closest('li')?.textContent).toContain('second')
+        fences(container)[0].querySelector<HTMLElement>('.cm-content')!.focus()
+        await userEvent.keyboard('const typed = 1')
+        await waitFor(() => getMarkdownContent(editor).includes('const typed = 1'), 2000)
+        const md = getMarkdownContent(editor)
+        expect(md).not.toMatch(/^\s*[*-]\s*$/m)
+        expect(md).toMatch(/\* second\n\n {2}```[^\n]*\n {2}const typed = 1\n {2}```/)
+    })
 })
 

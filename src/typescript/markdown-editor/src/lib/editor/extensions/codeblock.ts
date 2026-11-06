@@ -905,13 +905,40 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 return null;
             }
 
+            const node = type.createAndFill(attrs);
+            if (!node) return null;
+
+            // ``` typed in a new, empty item after another (Enter at the end
+            // of "- an item", then ```): the reader is writing code under
+            // that item, not a bullet with nothing on it. The item cannot
+            // start with the fence (its schema wants a paragraph first), so
+            // the empty item goes and the fence becomes the last block of
+            // the item before it: `- an item\n\n  ```ts`, still in the list,
+            // at its indent. The first item of a list keeps the rule below
+            // (an empty paragraph, then the fence): there is no item before
+            // it to take the code.
+            // TODO: a list item whose schema allowed a leading code block
+            // would let the fence replace the empty paragraph in place.
+            const item = $start.node(-1);
+            const list = $start.node(-2);
+            const itemIndex = $start.index(-2);
+            const onlyTrigger = $start.parent.content.size === range.to - range.from && item.childCount === 1;
+            if (onlyTrigger && list && itemIndex > 0 && list.child(itemIndex - 1).type === item.type) {
+                const itemPos = $start.before(-1);
+                tr.delete(itemPos, $start.after(-1));
+                // The previous item ends where the deleted one began: its
+                // last block slot is just inside its closing token.
+                const insertAt = itemPos - 1;
+                tr.insert(insertAt, node);
+                tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 1)));
+                return;
+            }
+
             // Drop the trigger text, then insert the codeblock as the
             // sibling block right after the (now possibly empty) paragraph.
             tr.delete(range.from, range.to);
             const $pos = tr.doc.resolve(tr.mapping.map(range.from));
             const insertAt = $pos.after($pos.depth);
-            const node = type.createAndFill(attrs);
-            if (!node) return null;
             tr.insert(insertAt, node);
             // Park the selection inside the new codeblock so its NodeView
             // takes focus (empty codeblocks open their language toolbar).
