@@ -171,12 +171,12 @@ describe('Settings', () => {
         await waitFor(() => labels(container).some((l) => l.startsWith('Change settings for')), 3000)
         expect(input(container).value).toBe('settings/')
         // The scope first (the device, where a choice from the chrome goes),
-        // then every setting of the schema, grouped, then the file.
+        // then the file (second since m5), then every setting, grouped.
         expect(labels(container)[0]).toBe('Change settings for: this device')
+        expect(labels(container)[1]).toBe(`Open the settings file (${settings.file('device')})`)
         expect(labels(container)).toContain('Comments › Open on click: off')
         expect(labels(container)).toContain('The note › Measure: 38')
         expect(labels(container)).toContain('Properties › Collapsed: on')
-        expect(labels(container).at(-1)).toBe(`Open the settings file (${settings.file('device')})`)
         // A switch flipped: the device's file has it, and the entry says so.
         entry(container, 'Open on click: off')!.click()
         await waitFor(() => settings.get('comments.openOnClick') === true, 2000)

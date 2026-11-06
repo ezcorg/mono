@@ -21,7 +21,7 @@ import type { SlashCommand } from './slash-commands'
 import { setToolbarPanel } from '../ui/chrome-end'
 import { revealFragment } from './fragment'
 import { BLIND_PARAGRAPH, persistenceOf } from './filesystem'
-import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY } from '../settings'
+import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY, REPAIR_KEY } from '../settings'
 import type { Scope } from '@joinezco/config'
 import { parseShareLink } from '@joinezco/vault'
 import { shareOf } from '../live/share'
@@ -377,6 +377,14 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                         core.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
                                         await persistenceOf(editor)?.loadFile(path)
                                     })
+                                    return
+                                }
+                                // A settings file that does not parse, made whole
+                                // (its text kept in a `.bak`); the list drawn
+                                // again without the row, the field saying
+                                // where the old text is (`notice`).
+                                if (entry.settingKey === REPAIR_KEY) {
+                                    void settings.repair(entry.currentValue as Scope).then(() => core.refreshSettingsEntries())
                                     return
                                 }
                                 void applySettingsEntry(settings, scope, entry).then((next) => {
@@ -765,9 +773,17 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         if (problem && problem !== toldProblem) core.showStatus(problem)
                         toldProblem = problem
                     }
+                    let wasUnread = false
                     const unsubscribeKeys = settings?.subscribe(() => {
                         describeKeys()
                         tellProblem()
+                        // The settings mode's rows follow a file that stops or
+                        // starts parsing (its Repair row comes or goes); only
+                        // then: drawn again on every change, a row being
+                        // pressed was replaced under the press.
+                        const unread = !!settings?.config?.problems().some((p) => p.message.includes('could not be read'))
+                        if (unread !== wasUnread && core.isSettingsModeActive()) core.refreshSettingsEntries()
+                        wasUnread = unread
                     }) ?? (() => {})
                     if (className) {
                         for (const cls of className.split(/\s+/).filter(Boolean)) {

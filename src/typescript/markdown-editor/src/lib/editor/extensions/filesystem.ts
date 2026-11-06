@@ -183,6 +183,12 @@ export interface FileSystemStorage {
     /** @internal Whether the code view's autosave has a save scheduled
      *  (its pause running): read by the test surface. */
     codeSaveScheduled: () => boolean
+    /** @internal The code view's autosave held back: a settings file whose
+     *  text does not parse is not written at the pause (⌘S writes it). */
+    codeSaveWithheld: boolean
+    /** @internal The code view's text were its file to become `text` (the
+     *  merge under unsaved edits, not applied), or null. */
+    codeMerged: (text: string) => string | null
     /** @internal Loads under way: while any is, the note takes no input
      *  (keys typed meanwhile are kept, and typed into the file opened). */
     switching: number
@@ -537,6 +543,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             switching: 0,
             codeEditedAt: 0,
             codeSaveScheduled: () => false,
+            codeSaveWithheld: false,
+            codeMerged: () => null,
             hold: () => {},
             heldKeys: [],
             heldClick: null,
@@ -784,7 +792,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         }
         // The settings (settings.ts), reached through the storage: settings.ts
         // imports this file.
-        const settingsOfEditor = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean; config?: { reload(): Promise<void> } | null } }).settings
+        const settingsOfEditor = () => (editor.storage as unknown as { settings?: { isSettingsFile?: (path: string) => boolean; parses?: (path: string, text: string) => boolean; config?: { reload(): Promise<void> } | null } }).settings
         // The code view's pending write, saving as you type.
         let codeSave: ReturnType<typeof setTimeout> | null = null
         storage.codeSaveScheduled = () => codeSave !== null
@@ -1049,6 +1057,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             codeBase = null
             codeEdits = null
             storage.codeDirty = false
+            storage.codeSaveWithheld = false
 
             const host = document.createElement('div')
             host.className = 'ezco-mde-code-host'
@@ -1115,7 +1124,20 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                             codeSave = !settingsRead || storage.autoSave() ? setTimeout(() => {
                                 codeSave = null
                                 void decided().then((auto) => {
-                                    if (auto && storage.codeView === update.view) void writeCode(update.view)
+                                    if (!auto || storage.codeView !== update.view) return
+                                    // A settings file is written as you type only
+                                    // while it parses: a key half typed (`s`
+                                    // before its `:`) once went to the file at
+                                    // the pause, the settings said "not read"
+                                    // while one typed, and a choice from the
+                                    // chrome then met a broken file. ⌘S, and
+                                    // leaving the file, still write what is
+                                    // there (a person's text is never dropped),
+                                    // and a file so saved says so (settings.ts).
+                                    const path = storage.options.filepath
+                                    const settings = settingsOfEditor()
+                                    storage.codeSaveWithheld = !!(path && settings?.isSettingsFile?.(path) && settings.parses && !settings.parses(path, update.view.state.doc.toString()))
+                                    if (!storage.codeSaveWithheld) void writeCode(update.view)
                                 })
                             }, CODE_AUTOSAVE_MS) : null
                         }),
@@ -1269,9 +1291,53 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 }
                 if (storage.codeView !== view) return
                 storage.codeDirty = codeEdits !== null || view.state.doc.toString() !== written
+                if (!storage.codeDirty) storage.codeSaveWithheld = false
                 notifyUnsaved()
                 if (path && settingsOfEditor()?.isSettingsFile?.(path)) await settingsOfEditor()?.config?.reload()
             })
+
+        /** The hunks of a file's change the view takes under its unsaved
+         *  edits `ours` (see `refreshCode`). */
+        const takenHunks = (hunks: ReturnType<typeof lineHunks>, ours: ChangeSet | null) => {
+            // Never a line the unsaved edits touch: each hunk of the file's
+            // change (whole lines that differ) is taken only where no
+            // unsaved edit meets it, an end included. A hunk that meets
+            // one is left: the person's text stands there, and their next
+            // save writes it (the settings follow the file). So the view
+            // after is the view before with only the settings' own lines
+            // changed (a writer's redoing of lines elsewhere, a comment
+            // re-indented, is left where it meets the typing).
+            const touched = (hunk: { from: number; to: number }) => {
+                let meets = false
+                ours?.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+                    if (toA < hunk.from || fromA > hunk.to) return
+                    // A new line begun right after the hunk's last line (Enter
+                    // at its end, then typing), or ended right before its
+                    // first, leaves the hunk's lines as they were.
+                    const text = inserted.toString()
+                    if (fromA === toA && fromA === hunk.to && text.startsWith('\n')) return
+                    if (fromA === toA && fromA === hunk.from && text.endsWith('\n')) return
+                    meets = true
+                })
+                return meets
+            }
+            return hunks.filter((hunk) => !touched(hunk))
+        }
+
+        /** The view's text were the file to become `text` and be taken in
+         *  under the unsaved edits (`refreshCode`'s merge, not applied), or
+         *  null with no view or no base known: for a writer that must check
+         *  the result before writing (the settings: a choice whose group the
+         *  unsaved lines already hold would stand in the view twice). */
+        storage.codeMerged = (text) => {
+            const code = storage.codeView
+            const base = codeBase
+            if (!code || base === null) return null
+            const taken = takenHunks(lineHunks(base, text), codeEdits)
+            if (!taken.length) return code.state.doc.toString()
+            const theirs = ChangeSet.of(taken, base.length)
+            return (codeEdits ? theirs.map(codeEdits, true) : theirs).apply(code.state.doc).toString()
+        }
 
         /** The file's change taken into the code view under its unsaved
          *  edits (see `refresh`). Runs on the chain, or inside a task on it. */
@@ -1300,29 +1366,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             if (storage.codeView !== code) return
             ;(code as unknown as { observer?: { flush?: () => unknown } }).observer?.flush?.()
             const ours = codeEdits
-            // Never a line the unsaved edits touch: each hunk of the file's
-            // change (whole lines that differ) is taken only where no
-            // unsaved edit meets it, an end included. A hunk that meets
-            // one is left: the person's text stands there, and their next
-            // save writes it (the settings follow the file). So the view
-            // after is the view before with only the settings' own lines
-            // changed (a writer's redoing of lines elsewhere, a comment
-            // re-indented, is left where it meets the typing).
-            const touched = (hunk: { from: number; to: number }) => {
-                let meets = false
-                ours?.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-                    if (toA < hunk.from || fromA > hunk.to) return
-                    // A new line begun right after the hunk's last line (Enter
-                    // at its end, then typing), or ended right before its
-                    // first, leaves the hunk's lines as they were.
-                    const text = inserted.toString()
-                    if (fromA === toA && fromA === hunk.to && text.startsWith('\n')) return
-                    if (fromA === toA && fromA === hunk.from && text.endsWith('\n')) return
-                    meets = true
-                })
-                return meets
-            }
-            const taken = hunks.filter((hunk) => !touched(hunk))
+            const taken = takenHunks(hunks, ours)
             if (!taken.length) return
             const theirs = ChangeSet.of(taken, base.length)
             code.dispatch({ changes: ours ? theirs.map(ours, true) : theirs, annotations: [syncFromHost.of(true), Transaction.addToHistory.of(false)] })

@@ -127,3 +127,38 @@ describe('MarkdownEditor list alignment', () => {
         expect(Math.abs(child[0].decorationX - parent[0].textX)).toBeLessThanOrEqual(1)
     })
 })
+
+/**
+ * A code block in a list item is one card (m5): the list's rule that puts
+ * an item's second block a little under its first (`li > div > * + *`)
+ * once reached inside the fence's window (a `div`), and opened a gap
+ * between its bar and its code. Measured against a top-level fence.
+ */
+describe('A code block nested in a list', () => {
+    let container: HTMLElement
+    let editor: MarkdownEditor
+
+    beforeEach(async () => {
+        container = createTestContainer()
+        editor = await createTestEditor(container, {
+            content: ['```js', 'const top = 1', '```', '', '- an item', '', '  ```js', '  const inItem = 2', '  ```', '', '- [ ] a task', '', '  ```js', '  const inTask = 3', '  ```', ''].join('\n'),
+        })
+        await waitFor(() => container.querySelectorAll('.cm-editor[data-fence] .cm-scroller').length === 3)
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+    })
+
+    afterEach(() => {
+        cleanupEditor(editor, container)
+    })
+
+    it('keeps the bar on the code, as at the top level', () => {
+        const gaps = [...container.querySelectorAll<HTMLElement>('.cm-editor[data-fence]')].map((window) => {
+            const bar = window.querySelector('.cm-panels-top')!.getBoundingClientRect()
+            const code = window.querySelector<HTMLElement>('.cm-scroller')!
+            return { gap: Math.round((code.getBoundingClientRect().top - bar.bottom) * 10) / 10, margin: getComputedStyle(code).marginTop }
+        })
+        expect(gaps.length).toBe(3)
+        for (const g of gaps) expect(g).toEqual(gaps[0])
+        expect(gaps[0].margin).toBe('0px')
+    })
+})

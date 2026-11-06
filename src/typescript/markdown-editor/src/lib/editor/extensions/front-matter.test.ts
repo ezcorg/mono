@@ -61,14 +61,44 @@ describe('Front matter view', () => {
         return walk(view(container))
     }
     /** The editor mounted, the caret at the start of the body (where loading puts it). */
-    const settled = async (editor: MarkdownEditor) => {
+    const settled = async (editor: MarkdownEditor, summary: 'properties' | null = 'properties') => {
         await frames()
         await waitFor(() => !!editor.state.doc.firstChild && !inYaml(editor), 3000)
         await settingsOf(editor)?.ready
+        // These cases are about the resting line's words: the default since
+        // m5 is `hidden` (a blank line), its own case below.
+        if (summary) await settingsOf(editor)?.set('frontMatter.summary', summary)
+        else await settingsOf(editor)?.unset('frontMatter.summary')
+        await frames()
     }
     const bodyFirstLine = (editor: MarkdownEditor) => editor.state.doc.firstChild!.nodeSize + 1
 
     const SIX = '---\nid: 01JB7Q2M\ntitle: Field notes\ntags:\n  - design\n  - editor\ndate: 2026-10-26\ndraft: true\nrelated: "[[Other note]]"\n---\n\n# Field notes\n\nBody.'
+
+    it('rests hidden by default: a blank line, nothing in it, opened by a press, Enter, or the caret moved up', async () => {
+        const { editor, container } = make({ content: SIX })
+        await settled(editor, null)
+        expect(isOpen(container)).toBe(false)
+        const line = rest(container)!
+        expect(line.classList.contains('is-hidden')).toBe(true)
+        expect(line.textContent).toBe('')
+        // A line's height, so the caret has somewhere to go and the title
+        // does not stand at the very top.
+        expect(line.getBoundingClientRect().height).toBeGreaterThan(15)
+        expect(shown(container)).toBe('')
+        // The caret moved up from the title opens it.
+        editor.commands.focus(bodyFirstLine(editor))
+        await frames()
+        await userEvent.keyboard('{Home}{ArrowUp}')
+        await waitFor(() => isOpen(container), 2000)
+        expect(inYaml(editor)).toBe(true)
+        // Escape: hidden again.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !isOpen(container), 2000)
+        // A press on the blank line opens it.
+        await userEvent.click(rest(container)!)
+        await waitFor(() => isOpen(container), 2000)
+    })
 
     it('rests as one muted line of the values in the chrome face, `id` and a repeated `title` left out', async () => {
         const { editor, container } = make({ content: SIX })
@@ -271,7 +301,9 @@ describe('Front matter view', () => {
         expect(isOpen(container)).toBe(true)
         fold().run({ editor, pos: 0, node: editor.state.doc.firstChild! })
         await waitFor(() => !isOpen(container), 2000)
-        expect(rest(container)?.textContent).toBe('statusdone')
+        // Hidden at rest, the default without settings too (m5).
+        expect(rest(container)?.classList.contains('is-hidden')).toBe(true)
+        expect(rest(container)?.textContent).toBe('')
         // Nothing kept of its own: a new editor folds by the default.
         expect(Object.keys(localStorage).filter((k) => k.includes('front-matter'))).toEqual([])
     })
@@ -384,6 +416,9 @@ describe('Links in front matter', () => {
         expect(getMarkdownContent(editor)).toBe('# Other note\n\nThere.')
 
         const again = await editors.openVault(files, { path: 'index.md', services: ['resolver'], until: (e) => e.getText().includes('Index') })
+        // The resting line's words (hidden by default since m5).
+        await settingsOf(again.editor)?.set('frontMatter.summary', 'properties')
+        await waitFor(() => !!again.container.querySelector('.ezco-mde-fm-rest .ezco-mde-wikilink'), 2000)
         await frames()
         const link = again.container.querySelector<HTMLElement>('.ezco-mde-fm-rest .ezco-mde-wikilink')!
         expect(link.textContent).toBe('Other note')

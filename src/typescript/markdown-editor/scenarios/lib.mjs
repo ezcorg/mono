@@ -744,3 +744,54 @@ export async function warmPreview(page, url, tries = 3) {
 
 /** A sentence no earlier run typed. */
 export const sentence = (who) => ` ${who} wrote this ${Math.random().toString(36).slice(2, 7)}.`
+
+// ------------------------------------------------------------------------------
+// Layout shift: the note's column across transitions
+// ------------------------------------------------------------------------------
+
+/**
+ * The note's column as drawn: the left edge and width of the shown
+ * editor's `.ezco-mde-body-host` (the measure's box; in `?tabs`, the pane
+ * that holds the focus, else the first shown), and whether it stands at
+ * its max width (the measure), the case in which it must not move.
+ */
+export const columnOf = (page) =>
+    page.evaluate(() => {
+        const shown = [...document.querySelectorAll('.ezco-mde-body-host')].filter((h) => h.getBoundingClientRect().width > 0)
+        const host = shown.find((h) => h.contains(document.activeElement)) ?? shown[0]
+        if (!host) return null
+        const r = host.getBoundingClientRect()
+        const style = getComputedStyle(host)
+        const inner = r.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        const max = parseFloat(style.maxWidth)
+        return { left: Math.round(r.left * 10) / 10, width: Math.round(r.width * 10) / 10, atMax: Number.isFinite(max) && Math.abs(inner - max) < 1.5 }
+    })
+
+/**
+ * The layout-shift check: for each transition of `table` (`{ name, act,
+ * moves }`), the column is read before and after `act(page)` (which waits
+ * for its own end on exposed state), and a move of its left edge or width
+ * over `threshold` px fails, named, unless the row says it `moves` (and
+ * why). Only where the column is at its max width before and after (a
+ * narrower column follows the room it has): a transition where it is not
+ * fails too, since the check would say nothing. Returns the rows measured.
+ */
+export async function layoutShifts(t, page, table, { threshold = 2 } = {}) {
+    const rows = []
+    for (const row of table) {
+        t.step(`layout: ${row.name}`)
+        await frames(page)
+        const before = await columnOf(page)
+        await row.act(page)
+        await frames(page)
+        const after = await columnOf(page)
+        const dx = after && before ? Math.round((after.left - before.left) * 10) / 10 : NaN
+        const dw = after && before ? Math.round((after.width - before.width) * 10) / 10 : NaN
+        rows.push({ name: row.name, dx, dw, before, after })
+        t.log(`  ${row.name}: left ${before?.left} → ${after?.left} (${dx}), width ${before?.width} → ${after?.width} (${dw})`)
+        if (row.moves) continue
+        t.expect(before?.atMax && after?.atMax, `${row.name}: the column at its max width before and after (${JSON.stringify([before, after])})`)
+        t.expect(Math.abs(dx) <= threshold && Math.abs(dw) <= threshold, `${row.name}: the column moved ${dx} px, its width ${dw} px (over ${threshold})`)
+    }
+    return rows
+}

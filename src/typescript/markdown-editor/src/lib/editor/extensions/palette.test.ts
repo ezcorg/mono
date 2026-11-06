@@ -309,8 +309,10 @@ describe('Backspace or Delete on an empty field', () => {
         await userEvent.keyboard('animals')
         await waitFor(() => labels(container)[0] === 'notes/animals.md', 3000)
         await userEvent.keyboard('{Delete}')
-        // Asked in the list (mission 4): the field one word, the act and "Cancel" as rows.
-        await waitFor(() => input(container).placeholder === 'Delete?', 2000)
+        // Asked in the list (mission 4): the act and "Cancel" as rows; the
+        // field keeps the file's name, read-only (mission 5).
+        await waitFor(() => input(container).readOnly && input(container).value === 'notes/animals.md', 2000)
+        expect(input(container).placeholder).not.toBe('Delete?')
         expect(labels(container)).toEqual(['Delete "notes/animals.md"', 'Cancel'])
         await userEvent.keyboard('{Backspace}')
         await isPlainPalette(container)

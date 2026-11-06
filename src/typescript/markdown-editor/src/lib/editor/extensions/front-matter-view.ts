@@ -12,7 +12,9 @@
  *   the keys in `frontMatter.quiet` (`id`) left out, and `title` too when
  *   the note's first heading says the same. With nothing left to show
  *   there is no line at all. `frontMatter.summary` makes it a count
- *   (`6 properties`) or nothing. The line is focusable: a press, or Enter
+ *   (`6 properties`) or nothing; `hidden` (the default) a blank line of
+ *   the same height with nothing in it, the block's gutter glyph the sign
+ *   that something is there. The line is focusable: a press, or Enter
  *   on it, opens the YAML; a press on a link in it follows the link.
  * - **Open** (the caret inside): the YAML itself, in the code face (YAML's
  *   meaning is in its indentation, which a proportional face hides), with
@@ -166,7 +168,7 @@ function shape(editor: Editor) {
     const storage = (editor.storage as unknown as Record<string, { autoCollapse?: boolean } | undefined>).frontMatter
     return {
         collapsed: storage?.autoCollapse ?? true,
-        summary: settings?.get('frontMatter.summary') ?? 'properties',
+        summary: settings?.get('frontMatter.summary') ?? 'hidden',
         quiet: new Set(Array.isArray(quiet) ? quiet.filter((k): k is string => typeof k === 'string') : ['id']),
     }
 }
@@ -206,13 +208,19 @@ function draw(state: EditorState, type: NodeType, editor: Editor, previous: Draw
     const nodeClass = (extra: string) => Decoration.node(0, first.nodeSize, { class: `ezco-mde-front-matter ${extra}`, spellcheck: 'false' })
 
     if (!open) {
-        const props = summary === 'none' ? [] : restingProps(yaml, state.doc, quiet)
-        const blank = !props.length
-        decos.push(nodeClass(`is-resting${blank ? ' is-blank' : ''}`))
+        // `hidden` (the default since m5: the maintainer's "it typically
+        // doesn't serve a visual purpose"): a blank line where the
+        // properties are, nothing in it; the block's glyph in the gutter
+        // (block-actions.ts), a press on the blank line, or the caret
+        // moved up into it opens the YAML.
+        const hidden = summary === 'hidden'
+        const props = summary === 'none' || hidden ? [] : restingProps(yaml, state.doc, quiet)
+        const blank = !props.length && !hidden
+        decos.push(nodeClass(`is-resting${blank ? ' is-blank' : ''}${hidden ? ' is-hidden' : ''}`))
         if (yaml) decos.push(Decoration.inline(1, 1 + yaml.length, { class: 'ezco-mde-fm-hidden' }))
         if (!blank) {
             const count = summary === 'count' ? propertiesOf(yaml).filter((p) => !quiet.has(p.key)).length : null
-            decos.push(Decoration.widget(1, () => restingLine(props, count, editor), { side: -1, key: `rest:${key}`, ignoreSelection: true, stopEvent: () => true }))
+            decos.push(Decoration.widget(1, () => restingLine(props, count, editor, hidden), { side: -1, key: `rest:${key}`, ignoreSelection: true, stopEvent: () => true }))
         }
         return { key, set: DecorationSet.create(state.doc, decos) }
     }
@@ -282,9 +290,9 @@ function placeholder(): HTMLElement {
 }
 
 /** The resting line: `key value · key value` (or a count), muted. */
-function restingLine(props: RestingProperty[], count: number | null, editor: Editor): HTMLElement {
+function restingLine(props: RestingProperty[], count: number | null, editor: Editor, hidden = false): HTMLElement {
     const line = document.createElement('span')
-    line.className = 'ezco-mde-fm-rest'
+    line.className = hidden ? 'ezco-mde-fm-rest is-hidden' : 'ezco-mde-fm-rest'
     line.contentEditable = 'false'
     line.tabIndex = 0
     line.setAttribute('role', 'button')
@@ -325,8 +333,8 @@ function restingLine(props: RestingProperty[], count: number | null, editor: Edi
         return link ? linkName(link) : item
     }
     const full = count !== null ? line.textContent! : props.map((p) => `${p.key}: ${p.items.map(shownItem).join(', ')}`).join(' · ')
-    line.setAttribute('aria-label', `Properties: ${full}. Press Enter to edit.`)
-    line.title = full
+    line.setAttribute('aria-label', hidden ? 'Properties, hidden. Press Enter to show and edit them.' : `Properties: ${full}. Press Enter to edit.`)
+    if (!hidden) line.title = full
     // A press (anywhere but on a link) or Enter opens the YAML, the caret
     // at its end; Escape gives the focus back to the note.
     line.addEventListener('mousedown', (e) => {

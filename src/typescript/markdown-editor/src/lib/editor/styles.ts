@@ -320,6 +320,53 @@ export const styleModule: StyleModule = new StyleModule({
         position: 'relative',
         'z-index': 0,
     },
+    // The note's column keeps its place in a wide row whatever stands
+    // beside it (m5: "the horizontal position ... should be the same when
+    // opening different Markdown files", with an outline or without). The
+    // row is centred as one, so the rail (220px, the outline or the file
+    // tree) once pushed the note 110px when it came, and a comments panel
+    // half its width the other way. The lead's rule (m5 fix round): while
+    // the note is at its max width its place is fixed as if the rail's room
+    // were reserved on the start side, whether this note has an outline or
+    // not; only a window too narrow for the rail's room and the whole note
+    // gives the reservation up (the note narrows then, as before). So:
+    //
+    // - `::before`, start side: the rail's room while the rail is not
+    //   drawn (`--ezco-mde-rail-reserve` less `--ezco-mde-rail-shown`, by
+    //   `:has`; no reserve in an editor that has no rail), and what the
+    //   comments panel (`--ezco-mde-comments-balance`, set on the row by
+    //   comment-margin.ts as it sizes the panel) is wider than the rail.
+    // - `::after`, end side: the centring's balance, the rail's room less
+    //   the panel's.
+    //
+    // The balance gives way first (`flex-shrink` 1e8), then the reserve
+    // (1e5), then the note (its basis the measure); the panel's room
+    // (comment-margin.ts `room()`) counts children only, never these.
+    '.ezco-mde-content::before, .ezco-mde-content::after': {
+        content: '""',
+        'flex-grow': 0,
+        'min-width': 0,
+    },
+    '.ezco-mde-content::before': {
+        order: -1,
+        'flex-shrink': 100000,
+        'flex-basis': 'calc(var(--ezco-mde-rail-reserve, 0px) - var(--ezco-mde-rail-shown, 0px) + max(0px, calc(var(--ezco-mde-comments-balance, 0px) - var(--ezco-mde-rail-reserve, 0px))))',
+    },
+    '.ezco-mde-content::after': {
+        order: 99,
+        'flex-shrink': 100000000,
+        'flex-basis': 'max(0px, calc(var(--ezco-mde-rail-reserve, 0px) - var(--ezco-mde-comments-balance, 0px)))',
+    },
+    '.ezco-mde-content:has(> .ezco-mde-rail)': {
+        '--ezco-mde-rail-reserve': 'var(--ezco-mde-rail-width)',
+    },
+    '.ezco-mde-content:has(> .ezco-mde-rail:not(.is-collapsed) > :not([hidden], .ezco-mde-rail-toggle, .ezco-mde-sidebar--empty))': {
+        '--ezco-mde-rail-shown': 'var(--ezco-mde-rail-width)',
+    },
+    // A file shown as code takes the whole row: nothing to balance.
+    '.ezco-mde--code-file .ezco-mde-content::before, .ezco-mde--code-file .ezco-mde-content::after': {
+        display: 'none',
+    },
     // Sits above the content's stacking context so a pinned toolbar (and its
     // results dropdown) is never occluded by body content scrolling beneath it.
     '.ezco-mde-toolbar-slot': {
@@ -487,7 +534,12 @@ export const styleModule: StyleModule = new StyleModule({
     // (the gutter beside it, the comments past it; comment-margin.ts reads
     // this `max-width` as what the note keeps for itself).
     '.ezco-mde-body-host': {
-        flex: '1 1 auto',
+        // From the measure, not from its content: a flex item shrinks in
+        // proportion to its base size, and a note's content (a paragraph
+        // laid on one line) is thousands of pixels wide, so the row's
+        // balancing spacers (above) once gave way only in part and the
+        // note narrowed beside a panel with room for both (m5).
+        flex: '1 1 var(--ezco-mde-measure)',
         'min-width': 0,
         'max-width': 'var(--ezco-mde-measure)',
         // What floats over the note (a comment card, a model's answer) is
@@ -620,6 +672,9 @@ export const styleModule: StyleModule = new StyleModule({
         // The note's text column: some seventy-five characters of the base
         // type. A host that wants another measure sets this (`80ch`, `100%`).
         '--ezco-mde-measure': 'calc(var(--ezco-mde-text-base) * 38)',
+        // The rail's panels (the outline, the file tree), and the room kept
+        // right of the row to balance them (the note's column stays put).
+        '--ezco-mde-rail-width': '220px',
         '--ezco-mde-text-lg': 'calc(var(--ezco-mde-text-base) * var(--ezco-mde-type-ratio))',
         '--ezco-mde-text-xl': 'calc(var(--ezco-mde-text-lg) * var(--ezco-mde-type-ratio))',
         '--ezco-mde-text-2xl': 'calc(var(--ezco-mde-text-xl) * var(--ezco-mde-type-ratio))',
@@ -912,7 +967,10 @@ export const styleModule: StyleModule = new StyleModule({
         // not as a block of lines. (A task item's label is placed, not in
         // the flow: it parts nothing.)
         '& li + li': { 'margin-top': '0.35em' },
-        '& li > :not(label) + *, & li > div > * + *': { 'margin-top': '0.35em' },
+        // Not inside a code block's window (a `div` too, the fence's
+        // `.cm-editor`): its bar and its code are one card, and the rule
+        // once opened a gap between them (m5).
+        '& li > :not(label) + *, & li > div:not(.cm-editor) > * + *': { 'margin-top': '0.35em' },
         // Decoration pinned to the item's left edge → identical start-x.
         '& ul > li::before, & ol > li::before': {
             position: 'absolute',
@@ -2669,7 +2727,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-sidebar': {
         'box-sizing': 'border-box',
         flex: 'none',
-        width: '220px',
+        width: 'var(--ezco-mde-rail-width)',
         'align-self': 'flex-start',
         position: 'sticky',
         top: 0,
@@ -2824,6 +2882,12 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'text',
         'border-radius': '3px',
         transition: 'opacity 120ms ease-out',
+    },
+    // Hidden at rest (`frontMatter.summary: hidden`): a blank line of the
+    // same height, nothing drawn in it until it has the focus.
+    '.ezco-mde-body pre.ezco-mde-front-matter .ezco-mde-fm-rest.is-hidden': {
+        height: 'calc(13px * 1.6)',
+        cursor: 'pointer',
     },
     '.ezco-mde-fm-rest:hover, .ezco-mde-fm-rest:focus-visible': {
         opacity: 1,
@@ -4776,7 +4840,7 @@ export const styleModule: StyleModule = new StyleModule({
     // ─────────────────────────────────────────────────────────────
     '.ezco-mde-files': {
         'box-sizing': 'border-box',
-        width: '220px',
+        width: 'var(--ezco-mde-rail-width)',
         // Stays in view as the note scrolls (harmless where the parent is not
         // a scroller), like the outline.
         position: 'sticky',
@@ -5024,8 +5088,41 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'flex',
         flex: 1,
     },
+    // As wide as the host whatever its text (a short file's editor was as
+    // wide as its longest line: `max-width` only bounded it, m5).
+    // `min-width: 0` lets a long line scroll inside rather than widen it.
     '.ezco-mde-code-host .cm-editor': {
-        'max-width': '100%',
+        width: '100%',
+        'min-width': '0',
+    },
+    // A settings file that does not parse, said in its own window, with
+    // its repair (settings-file.ts): a line over the code, in the chrome's
+    // face, the danger colour for the words.
+    '.ezco-mde-settings-trouble': {
+        display: 'flex',
+        'align-items': 'baseline',
+        gap: '8px',
+        padding: '4px 8px',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-danger)',
+        background: 'var(--ezco-mde-bg)',
+        'border-bottom': '1px solid var(--ezco-mde-divider)',
+    },
+    '.ezco-mde-settings-trouble[hidden]': {
+        display: 'none',
+    },
+    '.ezco-mde-settings-trouble-text': {
+        flex: 1,
+        'min-width': '0',
+    },
+    '.ezco-mde-settings-trouble button': {
+        font: 'inherit',
+        color: 'var(--ezco-mde-accent)',
+        background: 'none',
+        border: 'none',
+        padding: '0',
+        cursor: 'pointer',
     },
 
     // ── Sharing and live mode (live/) ────────────────────────────────────

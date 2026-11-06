@@ -1593,6 +1593,17 @@ class Margin {
         else this.view.dom.after(this.dom)
     }
 
+    /** The room kept left of the row as wide as the panel beside the note
+     *  (styles.ts, `--ezco-mde-comments-balance`), so the note's column
+     *  stays where it was when the panel opens; '' takes it away. Set on
+     *  the row, outside ProseMirror's DOM, only when it changes. */
+    private balance(width: string) {
+        const row = this.view.dom.closest('.ezco-mde-content') as HTMLElement | null
+        if (!row || row.style.getPropertyValue('--ezco-mde-comments-balance') === width) return
+        if (width) row.style.setProperty('--ezco-mde-comments-balance', width)
+        else row.style.removeProperty('--ezco-mde-comments-balance')
+    }
+
     /** How comments are shown when shown beside the note: anchored to
      *  their text, or a list of their own. */
     private shownKind(): CommentLayout {
@@ -1620,6 +1631,7 @@ class Margin {
         const { floating, width } = this.decide()
         this.floating = floating
         this.dom.style.width = width
+        this.balance(floating ? '' : width)
         this.scrolledTo = null
         this.place()
         this.update()
@@ -2061,6 +2073,7 @@ class Margin {
         if (this.layout !== 'float') {
             const { floating, width } = this.decide()
             this.dom.style.width = width
+            this.balance(floating ? '' : width)
             if (floating !== this.floating) {
                 this.floating = floating
                 this.place()

@@ -227,6 +227,20 @@ it is not):
   the others' carets are drawn), `suggestionBarsOf`, `suggestedTextOf`,
   `titleBarOf` (the field's text, the dropdown's rows), `waitFor`.
 
+The layout-shift check:
+
+- `columnOf(page)`: the shown note's column (`.ezco-mde-body-host`): its
+  left edge, width, and whether it is at its max width (the measure).
+- `layoutShifts(t, page, table, { threshold = 2 })`: for each row
+  `{ name, act, moves }` of the table, the column before and after
+  `act(page)` (which waits for its own end); a move of the left edge or
+  the width over the threshold fails, named, unless the row says it
+  `moves`; so does a row where the column is not at its max width (the
+  check would say nothing there). `accept-chrome-2` keeps the table: a
+  note with and without an outline, the file tree, the rail's fold, the
+  comments panel, tabs switched under `?tabs`. Add a row for any new
+  transition that could move the note.
+
 ## What a scenario must and must not do
 
 - Real input: `page.keyboard`, `page.mouse`, `locator.click`, a paste.

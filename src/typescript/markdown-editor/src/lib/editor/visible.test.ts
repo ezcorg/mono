@@ -110,10 +110,15 @@ describe('What the editor draws can be seen', () => {
         note(unseen(code.querySelector('.cm-toolbar-input'), 'the code block’s field'))
         note(unseen(code.querySelector('.cm-line'), 'the code'))
 
-        // The callout's icon and title; the front matter's resting line, its
-        // key and its value.
+        // The callout's icon and title; the front matter's resting line (hidden
+        // by default since m5: a blank line with a box, its glyph in the
+        // gutter checked above), then shown, its key and its value.
         note(blank(container.querySelector('.ezco-mde-callout-icon'), 'the callout’s icon'))
         note(blank(container.querySelector('.ezco-mde-callout-title'), 'the callout’s title'))
+        note(unseen(container.querySelector('.ezco-mde-fm-rest.is-hidden'), 'the front matter’s hidden line'))
+        await settingsOf(editor)!.set('frontMatter.summary', 'properties')
+        await waitFor(() => !!container.querySelector('.ezco-mde-fm-rest-key'), 3000)
+        await frames(2)
         note(blank(container.querySelector('.ezco-mde-fm-rest'), 'the front matter’s resting line'))
         note(blank(container.querySelector('.ezco-mde-fm-rest-key'), 'the front matter’s key'))
         note(blank(container.querySelector('.ezco-mde-fm-rest-value'), 'the front matter’s value'))
