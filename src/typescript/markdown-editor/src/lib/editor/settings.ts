@@ -17,6 +17,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { Config, defaultsOf, deviceId, fromZod, z, type ConfigFiles, type Format, type Scope } from '@joinezco/config'
 import { localFiles } from './settings-memory'
+import { parseDocument } from 'yaml'
 import { normalizePath } from '@joinezco/storage'
 import { persistenceOf } from './extensions/filesystem'
 import { commentsEnabled } from './extensions/comments-feature'
@@ -37,8 +38,10 @@ export const EditorSettingsSchema = z.object({
     // Read at each key by the input rules (extensions/typography.ts).
     typography: z
         .object({
-            emDash: z.boolean().default(false).describe('Turn two hyphens typed between words (`--`) into an em dash (—) as you type on; ⌘Z or Backspace right after gives the hyphens back, and they stay. Never in code.'),
-            ellipsis: z.boolean().default(false).describe('Turn three dots typed (`...`) into an ellipsis (…); ⌘Z or Backspace right after gives the dots back, and they stay. Never in code.'),
+            emDash: z.boolean().default(true).describe('Turn two hyphens typed between words (`one--two`, `one -- two`) into an em dash (—) as you type on; never `---`, an arrow (`-->`) or a flag (`--verbose`). ⌘Z right after gives the hyphens back. Never in code.'),
+            ellipsis: z.boolean().default(true).describe('Turn three dots typed (`...`) into an ellipsis (…); ⌘Z right after gives the dots back. Never in code.'),
+            doubleQuotes: z.boolean().default(true).describe('Turn straight double quotes into curly ones as you type (an opening “ after a space or a bracket, a closing ” after a word), and wrap a selection in them when you type `"` over it. ⌘Z right after gives the straight quote back. Never in code.'),
+            singleQuotes: z.boolean().default(true).describe('Turn straight single quotes and apostrophes into curly ones as you type (‘quoted’, it’s). ⌘Z right after gives the straight quote back. Never in code.'),
         })
         .meta({ title: 'Typing' }),
     // Offered only while the comments work is on (extensions/comments-feature.ts).
@@ -62,7 +65,7 @@ export const EditorSettingsSchema = z.object({
     frontMatter: z
         .object({
             collapsed: z.boolean().default(true).describe('Fold a note’s properties (its front matter) to one line until the caret goes in.'),
-            summary: z.enum(['properties', 'count', 'none']).default('properties').describe('What the folded line shows: the properties’ values, how many there are, or nothing.'),
+            summary: z.enum(['hidden', 'properties', 'count', 'none']).default('hidden').describe('What the folded line shows: nothing but a blank line (the block’s glyph in the margin, a press or the caret moved up into it opens them), the properties’ values, how many there are, or no line at all.'),
             quiet: z.array(z.string()).default(['id']).describe('Keys the folded line leaves out, drawn faint when open.'),
         })
         .meta({ title: 'Properties' }),
@@ -180,6 +183,8 @@ export type SettingPath =
     | 'editor.css'
     | 'typography.emDash'
     | 'typography.ellipsis'
+    | 'typography.doubleQuotes'
+    | 'typography.singleQuotes'
     | 'comments.panel'
     | 'comments.anchored'
     | 'comments.showResolved'
@@ -238,6 +243,9 @@ export interface SettingsStorage {
     write(path: string, value: unknown, scope?: Scope): Promise<void>
     /** @internal The write itself, on the file (or the view's chain). */
     put(path: string, value: unknown, scope?: Scope): Promise<void>
+    /** Writes of a choice under way (`set`/`unset` until they land or are
+     *  refused): the test surface's `settings.writing`. */
+    writing: number
     /** @internal What was pressed, by path, while its write is under way. */
     pressed: Record<string, { value: unknown }>
     /** Why the last choice could not be written (the settings file does not
@@ -266,6 +274,9 @@ export interface SettingsStorage {
     chromeScope: Scope
     /** The schema as JSON Schema. */
     schema: typeof editorSettingsJsonSchema
+    /** Whether `text` parses as the settings file `path` (YAML or JSON):
+     *  the code view writes a settings file as you type only while it does. */
+    parses(path: string, text: string): boolean
     /** Whether `path` is one of the settings files (the editor opens it
      *  as code with the schema's help). */
     isSettingsFile(path: string): boolean
@@ -310,6 +321,7 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
             schema: editorSettingsJsonSchema,
             hostDefaults: {},
             pressed: {},
+            writing: 0,
             problem: null,
             problemScope: null,
             notice: null,
@@ -350,6 +362,7 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                 // press is what stays. A write that fails puts the setting
                 // back and says why (`problem`).
                 const press = { value }
+                this.writing++
                 if (value !== undefined) {
                     this.pressed[path] = press
                     // Told a moment later, not inside `set`: a caller setting
@@ -373,7 +386,7 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                             // you type before its `:`): a file left broken
                             // refuses the choice at once, and says why.
                             const typing = !!persistence?.codeView && !!persistence.options.filepath && this.isSettingsFile(persistence.options.filepath) && Date.now() - (persistence.codeEditedAt ?? 0) < 3000
-                            const unparsed = /Document with errors|would not read back/.test(error instanceof Error ? error.message : String(error))
+                            const unparsed = /Document with errors|would not read back|does not parse/.test(error instanceof Error ? error.message : String(error))
                             if (!typing || !unparsed || tries >= 10 || this.pressed[path] !== press) throw error
                             await new Promise((resolve) => setTimeout(resolve, 700))
                         }
@@ -381,10 +394,19 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                     if (this.problem) this.problem = null
                 } catch (error) {
                     console.warn('[Settings] Not saved:', error)
-                    this.problem = `Settings not saved: ${error instanceof Error ? error.message.replace(/^\[config\] /, '') : String(error)}`
+                    // A file that does not parse (broken by hand, saved so):
+                    // said as that, with the same repair the settings mode
+                    // and the save dot offer, not the YAML library's
+                    // "Document with errors cannot be stringified".
+                    const wantedScope = scope ?? this.chromeScope
+                    const unread = this.config?.problems().find((p) => p.message.includes('could not be read') && p.scope === (this.config?.scopes().includes(wantedScope) ? wantedScope : 'global'))
+                    this.problem = unread
+                        ? `Settings not saved: ${this.config?.file(unread.scope) ?? 'the settings file'} does not parse (${brokenLine(unread.message).replace(/^.*? could not be read: /, '')}); Repair it from the settings or the save dot`
+                        : `Settings not saved: ${error instanceof Error ? error.message.replace(/^\[config\] /, '') : String(error)}`
                     const wanted = scope ?? this.chromeScope
                     this.problemScope = this.config?.scopes().includes(wanted) ? wanted : 'global'
                 } finally {
+                    this.writing--
                     if (this.pressed[path] === press) delete this.pressed[path]
                     this.notify()
                 }
@@ -395,7 +417,10 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                 if (!unread) return null
                 // Said at once, on every save of the file (⌘S and as you
                 // type): a file saved broken is never shown as "Saved".
-                return { message: `Settings file not read: ${unread.message}`, scope: unread.scope }
+                // Its first line: the YAML library's message carries an
+                // excerpt of the file under it, which read as noise in the
+                // save dot's title and the field's status.
+                return { message: `Settings file not read: ${brokenLine(unread.message)}`, scope: unread.scope }
             },
             async repair(scope) {
                 if (!this.config) await this.ready
@@ -409,6 +434,12 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                 const task = async () => {
                     bak = await config.repair(which)
                 }
+                // The text being edited is what is repaired: saved first,
+                // so the repair's rewrite is taken into a view with no
+                // edits of its own (taken in under them, the broken lines
+                // the person typed would stay in the view, and its next
+                // save would break the file again).
+                if (open && persistence!.codeDirty) await persistence!.save()
                 if (open) await persistence!.writeCodeFile(task)
                 else await task()
                 if (bak) {
@@ -433,14 +464,50 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                 const file = config.file(to)
                 const open = !!(persistence?.codeView && file && persistence.options.filepath && normalizePath(persistence.options.filepath) === normalizePath(file))
                 if (!open) return config.set(path, value, to)
+                // With edits not yet saved whose text does not parse (a key
+                // half typed, `s` before its `:`), the choice waits (the
+                // write's retries, while the person types) and is refused
+                // after, saying why: laid in under the half-typed line, it
+                // once stood beside it and the view's next save wrote both
+                // (the stray `s`, m5 chrome-2). Text that parses takes it
+                // under its edits, which stay unsaved (below).
+                const view = persistence!.codeView
+                if (view && persistence!.codeDirty && !this.parses(file!, view.state.doc.toString())) {
+                    throw new Error(`[config] Not written: ${file} as edited does not parse (finish the line, or save it and repair it)`)
+                }
                 await persistence!.writeCodeFile(async () => {
                     await config.reload()
+                    // The view as it would be with the choice taken in under
+                    // the unsaved lines, checked before anything is written:
+                    // lines that already hold the choice's group (`typography:`
+                    // typed, not saved) once got a second such block laid
+                    // beside them, and the view's next save wrote a file that
+                    // does not parse (the critic, m5). Refused then, as text
+                    // half typed is; nothing written.
+                    if (persistence!.codeDirty) {
+                        const next = config.textFor(to, path, value)
+                        const merged = next === null ? null : persistence!.codeMerged(next)
+                        if (merged !== null && !this.parses(file!, merged)) {
+                            throw new Error(`[config] Not written: ${file} as edited would not read back with ${path} set beside its unsaved lines (it would not parse; save the file first)`)
+                        }
+                    }
                     await config.set(path, value, to)
                 })
             },
             subscribe(listener) {
                 listeners.add(listener)
                 return () => listeners.delete(listener)
+            },
+            parses(path, text) {
+                if (/\.json$/i.test(path)) {
+                    try {
+                        JSON.parse(text || '{}')
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+                return parseDocument(text).errors.length === 0
             },
             isSettingsFile(path) {
                 const root = this.config?.root ?? '.settings'
@@ -535,6 +602,14 @@ const SCOPE_LABELS: Record<Scope, string> = { global: 'everywhere', device: 'thi
 /** The scope entry's key, and the file's. */
 export const SCOPE_KEY = '$scope'
 export const FILE_KEY = '$file'
+/** The repair entry's key (a settings file that does not parse). */
+export const REPAIR_KEY = '$repair'
+
+/** A settings file's parse error in one line: its path and what the
+ *  parser said, without the snippet YAML's message carries under it. */
+export function brokenLine(message: string): string {
+    return (message.split('\n')[0] ?? message).replace(/:\s*$/, '')
+}
 
 /** The toolbar's settings entries: the scope a change goes to, every field
  *  (a switch, a choice to cycle, a value to type), and the file to open. */
@@ -543,6 +618,16 @@ export function settingsEntries(settings: SettingsStorage, scope: Scope, filter:
     const entries: SettingsEntry[] = []
     const scopes = settings.scopes()
     if (scopes.length > 1) entries.push({ id: `Change settings for: ${SCOPE_LABELS[scope]}`, settingKey: SCOPE_KEY, type: 'settings-cycle', icon: '\u2B6E', currentValue: scope })
+    // The file second (after the scope it is the file of: the maintainer's
+    // order, m5), then, when a settings file does not parse, what is wrong
+    // with it and its repair: said where a person looks for their
+    // settings, not only once in the field's status line.
+    const file = settings.file(scope)
+    if (file && (!q || 'open settings file'.includes(q))) entries.push({ id: `Open the settings file (${file})`, settingKey: FILE_KEY, type: 'settings-action', icon: '\u2261', currentValue: file })
+    const unread = settings.config?.problems().find((p) => p.message.includes('could not be read'))
+    if (unread && (!q || 'repair settings file'.includes(q))) {
+        entries.push({ id: `Repair the settings file (${brokenLine(unread.message).replace(/^.*? could not be read: /, '')})`, settingKey: REPAIR_KEY, type: 'settings-action', icon: '\u26A0\uFE0E', currentValue: unread.scope })
+    }
     for (const field of settings.config?.fields() ?? []) {
         // A key shows the one in effect (this browser's default where it has one).
         const value = (field.path.startsWith('keys.') ? effectiveKey(settings, field.path as KeyPath) : settings.get(field.path as SettingPath)) as unknown
@@ -552,8 +637,6 @@ export function settingsEntries(settings: SettingsStorage, scope: Scope, filter:
         else if (field.kind === 'enum') entries.push({ id: `${name}: ${field.options?.find((o) => o.value === value)?.label ?? String(value)}`, settingKey: field.path, type: 'settings-cycle', icon: '\u21BB', currentValue: String(value), ...(settings.hostNotes?.[field.path] ? { detail: settings.hostNotes[field.path] } : {}) })
         else entries.push({ id: `${name}: ${value === '' ? (field.path.startsWith('keys.') ? 'none' : 'default') : String(value)}`, settingKey: field.path, type: 'settings-input', icon: field.kind === 'number' ? '#' : 'Aa', currentValue: String(value ?? '') })
     }
-    const file = settings.file(scope)
-    if (file && (!q || 'open settings file'.includes(q))) entries.push({ id: `Open the settings file (${file})`, settingKey: FILE_KEY, type: 'settings-action', icon: '\u2261', currentValue: file })
     return entries
 }
 

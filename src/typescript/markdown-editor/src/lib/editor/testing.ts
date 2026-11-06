@@ -9,6 +9,7 @@ import { fenceFilesPending } from './live/fence-files'
 import { liveOf } from './live/live'
 import { shareOf } from './live/share'
 import { settingsOf } from './settings'
+import { automaticState } from './extensions/automatic'
 import { loadedFrames } from './extensions/rich-embeds'
 import { toolbarFieldFor } from './extensions/toolbar'
 import { vaultProgressOf } from './extensions/vault-progress'
@@ -203,6 +204,14 @@ export interface TestState {
      *  `searching`), and the status line it shows ("Joining…", a vault
      *  command's words), or null. */
     toolbar: { query: string; answered: string | null; searching: boolean; status: string | null } | null
+    /** The settings: choices being written (`writing`, also busy as
+     *  `settings`), and what is wrong (`trouble`: a choice refused, a file
+     *  that does not parse; its first line), or null without settings. */
+    settings: { writing: number; trouble: string | null } | null
+    /** The automatic transactions (extensions/automatic.ts): the rule of the
+     *  last one while nothing else has happened (`last`), and the rule an
+     *  undo armed, whose key typed next goes in plain (`armed`). */
+    automatic: { last: string | null; armed: string | null }
     /** The link popover's preview: the URL it shows and whether one is
      *  coming (its rest, or a fetch), or null without a popover open. */
     popover: { input: string; previewFor: string | null; previewPending: boolean } | null
@@ -621,7 +630,8 @@ function readState(editor: Editor): TestState {
     // bar, the chrome's end): looked for in the editor's own document.
     const root = dom?.ownerDocument ?? document
 
-    if (settingsOf(editor) && !settingsRead.has(editor)) busy.push('settings')
+    const settingsNow = settingsOf(editor)
+    if (settingsNow && (!settingsRead.has(editor) || settingsNow.writing > 0)) busy.push('settings')
     for (const [name, n] of hostWork.get(editor) ?? []) if (n > 0) busy.push(`host:${name}`)
 
     // The file.
@@ -634,7 +644,7 @@ function readState(editor: Editor): TestState {
     // commented on writes nothing, nor does a live replica that is not the
     // file's writer; their unsaved edits are nobody's to wait for.
     const writes = !!persistence?.options.filepath && share?.mayWrite?.() !== false && (live?.live ? live.canSave() : true)
-    const saving = !!persistence && (persistence.saving > 0 || persistence.saveTimeout !== null || persistence.codeSaveScheduled() || (writes && unsaved && persistence.autoSave()))
+    const saving = !!persistence && (persistence.saving > 0 || persistence.saveTimeout !== null || persistence.codeSaveScheduled() || (writes && unsaved && persistence.autoSave() && !persistence.codeSaveWithheld))
     if (saving) busy.push('save')
 
     // The code blocks: a block reading its file has not shown it yet (and
@@ -790,6 +800,8 @@ function readState(editor: Editor): TestState {
         status: status && !status.hidden ? status.getAttribute('title') : null,
         live: liveState,
         toolbar,
+        automatic: dom ? automaticState(editor.state) : { last: null, armed: null },
+        settings: settingsNow ? { writing: settingsNow.writing, trouble: settingsNow.trouble()?.message.split('\n')[0] ?? null } : null,
         popover,
         media,
         doodles,

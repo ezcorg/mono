@@ -26,6 +26,7 @@ import { EmojiPicker } from './extensions/emoji-picker';
 import { Toolbar, ToolbarOptions } from './extensions/toolbar';
 import { InlineCodeExit } from './extensions/inline-code';
 import { Typography } from './extensions/typography';
+import { Automatic } from './extensions/automatic';
 import { WrapSelection } from './extensions/wrap-selection';
 import { MarkdownBlockPaste } from './extensions/markdown-paste';
 import { BlockActions, BlockActionsOptions } from './extensions/block-actions';
@@ -516,7 +517,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             // A settings file opened as code is read with its schema.
             extensionsFor: (path, editor) => {
                 const settings = settingsOf(editor);
-                return settings && settings.isSettingsFile(path) && !path.endsWith('/schema.json') ? settingsFileExtensions(path, settings.schema) : null;
+                return settings && settings.isSettingsFile(path) && !path.endsWith('/schema.json') ? settingsFileExtensions(path, settings.schema, settings) : null;
             },
         }),
         // Saved, unsaved, saving: a dot at the chrome's end, quiet until
@@ -574,14 +575,18 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
         // decorations — never serialized), so an outline can link to `#id`.
         HeadingAnchors,
         InlineCodeExit,
-        // `--` and `...` as typed (settings `typography.*`; never in code).
+        // Every automatic transaction's undo, and the key it armed
+        // (automatic.ts): first of all the extensions, by its priority.
+        Automatic,
+        // Dashes, ellipses and quotes as typed (settings `typography.*`;
+        // never in code).
         Typography,
         // A path typed after a backtick, or as a link's destination, is
         // completed from the vault's files.
         ...(options.pathComplete !== false ? [PathComplete] : []),
         // Adjacent fences as one window with tabs (extensions/code-tabs.ts).
         CodeTabs,
-        // Wrap a non-empty selection on ` (inline code) / [ (brackets).
+        // Wrap a non-empty selection on ` (inline code), [ (brackets), " (quotes).
         WrapSelection,
         // Must come before `Markdown` so our higher-priority clipboardTextParser
         // handles block-level paste content tiptap-markdown's inline parser drops.
@@ -918,6 +923,7 @@ export type { ListTarget } from './extensions/lists';
 export { HeadingAnchors } from './extensions/heading-anchors';
 export { InlineCodeExit } from './extensions/inline-code';
 export { Typography } from './extensions/typography';
+export { Automatic, markAutomatic, undoAutomatic, automaticState } from './extensions/automatic';
 export { WrapSelection } from './extensions/wrap-selection';
 export { MarkdownBlockPaste } from './extensions/markdown-paste';
 export { SlashCommands } from './extensions/slash-commands';

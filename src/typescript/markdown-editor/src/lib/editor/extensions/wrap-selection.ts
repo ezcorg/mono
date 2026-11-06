@@ -2,6 +2,12 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { toggleMark } from '@tiptap/pm/commands'
+import type { Editor } from '@tiptap/core'
+import { markAutomatic } from './automatic'
+import { settingsOf } from '../settings'
+
+/** Whether the typing replacements make curly double quotes here. */
+const doubleQuotes = (editor: Editor) => settingsOf(editor)?.get('typography.doubleQuotes') ?? true
 
 /**
  * Smart "wrap the selection" on punctuation.
@@ -13,6 +19,10 @@ import { toggleMark } from '@tiptap/pm/commands'
  *    removes the mark.
  *  - `[` → encloses the selection in literal brackets, `[text]`, and re-selects
  *    the inner text so it can be wrapped/edited further.
+ *  - `"` → encloses it in quotes, curly (“text”) while `typography.doubleQuotes`
+ *    is on, straight otherwise, the text re-selected (m5).
+ *  Each is an automatic transaction (automatic.ts): undone by ⌘Z right after,
+ *  the same key then replaces the selection as typing does.
  *
  * With the caret alone, a backtick typed *before* text that a lone backtick
  * already follows closes the pair the other way round: the text between
@@ -30,6 +40,7 @@ export const WrapSelection = Extension.create({
     name: 'wrapSelection',
 
     addProseMirrorPlugins() {
+        const editor = this.editor
         return [
             new Plugin({
                 key: new PluginKey('wrapSelection'),
@@ -37,24 +48,40 @@ export const WrapSelection = Extension.create({
                     handleTextInput(view, from, to, text) {
                         if (from === to) return text === '`' && closeCodeBackwards(view, from)
 
+                        // Every wrap is an automatic transaction (automatic.ts):
+                        // ⌘Z right after gives the selection back, and the same
+                        // key typed again then replaces it, as typing does.
+                        const input = { from, to, text }
                         if (text === '`') {
                             const code = view.state.schema.marks.code
                             if (!code) return false
                             // toggleMark acts on the current selection, which
                             // (at text-input time) is exactly [from, to].
-                            return toggleMark(code)(view.state, view.dispatch)
+                            return toggleMark(code)(view.state, (tr) => view.dispatch(markAutomatic(tr, 'wrap-code', input)))
                         }
 
-                        if (text === '[') {
+                        // Brackets, and quotes (m5: "selecting a range of text
+                        // and then pressing `"` should insert quotes around the
+                        // selected range"): curly ones while the typing
+                        // replacements make them (`typography.doubleQuotes`),
+                        // straight ones otherwise. Within one textblock only: a
+                        // selection across blocks is replaced, as before.
+                        const pair = text === '[' ? ['[', ']'] : text === '"' ? (doubleQuotes(editor) ? ['\u201C', '\u201D'] : ['"', '"']) : null
+                        if (pair) {
+                            const { $from, $to } = view.state.selection
+                            if (text === '"' && ($from.parent !== $to.parent || $from.parent.type.spec.code || !$from.parent.isTextblock)) return false
                             const tr = view.state.tr
-                            // Insert the closing bracket first so `from` stays a
+                            // Insert the closing mark first so `from` stays a
                             // valid, unshifted position for the opening one.
-                            tr.insertText(']', to)
-                            tr.insertText('[', from)
-                            // Keep the original text selected, now between the
-                            // brackets.
-                            tr.setSelection(TextSelection.create(tr.doc, from + 1, to + 1))
-                            view.dispatch(tr.scrollIntoView())
+                            // Without marks: `insertText` takes the marks at the
+                            // position, and a closing quote at the end of inline
+                            // code or bold landed inside it (`“x \`code”\``).
+                            const plain = (text: string) => view.state.schema.text(text)
+                            tr.replaceWith(to, to, plain(pair[1]))
+                            tr.replaceWith(from, from, plain(pair[0]))
+                            // Keep the original text selected, now between them.
+                            tr.setSelection(TextSelection.create(tr.doc, from + pair[0].length, to + pair[0].length))
+                            view.dispatch(markAutomatic(tr, text === '[' ? 'wrap-brackets' : 'wrap-quotes', input).scrollIntoView())
                             return true
                         }
 
