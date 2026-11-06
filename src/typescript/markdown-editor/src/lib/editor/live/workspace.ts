@@ -118,7 +118,7 @@ function diffRange(a: PMNode, b: PMNode, offset: number): { from: number; toA: n
  * subsequence of their characters; one run for the whole when the two are
  * too long to compare that way (a dynamic programme of |a|·|b|).
  */
-function codeDiff(a: string, b: string): { from: number; to: number; insert: string }[] {
+export function codeDiff(a: string, b: string): { from: number; to: number; insert: string }[] {
     if (a.length * b.length > 250_000) return [{ from: 0, to: a.length, insert: b }]
     const n = a.length
     const m = b.length
@@ -691,7 +691,7 @@ const hashOf = (text: string) => {
  * over its code): a fence's view is CodeMirror, which a widget does not run.
  * A proposed file's card says so, and says when a file of its name exists.
  */
-function suggestionSerializer(schema: Schema, files: FileProposal[], editor?: Editor): DOMSerializer {
+export function suggestionSerializer(schema: Schema, files: FileProposal[], editor?: Editor): DOMSerializer {
     const base = DOMSerializer.fromSchema(schema)
     if (!schema.nodes[FENCE]) return base
     // Math as the note draws it (KaTeX, or the host's renderer), not its TeX.

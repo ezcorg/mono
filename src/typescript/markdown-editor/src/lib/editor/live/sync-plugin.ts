@@ -1539,6 +1539,41 @@ export class LiveSession {
         ]
     }
 
+    // --------------------------------------------------------------------------
+    // The change graph, as the history panel reads it (extensions/history.ts)
+    // --------------------------------------------------------------------------
+
+    /**
+     * Every change in the document, in the order Automerge holds them (each
+     * after the changes it depends on): its hash, author (hex, from the
+     * actor's first change), time (seconds, as the change says) and deps.
+     * Held suggestions are not in it: they are not the document's.
+     */
+    changeLog(): { hash: string; author: string | null; time: number; deps: string[]; message: string | null }[] {
+        return A.getAllChanges(this.doc).map((bytes) => {
+            const decoded = A.decodeChange(bytes)
+            const known = this.changesByHash.get(decoded.hash)
+            return { hash: decoded.hash, author: known?.author ?? this.actors.get(decoded.actor) ?? null, time: decoded.time, deps: decoded.deps, message: decoded.message ?? null }
+        })
+    }
+
+    /**
+     * The note as it stood at `heads` (the heads of a set of changes closed
+     * under deps: a prefix of `changeLog()`), read from a view of the
+     * document there. Null when it held no text yet. The caller works the
+     * heads out from the log it read once (history.ts walks the prefixes in
+     * order): decoding the whole log per prefix took seconds.
+     */
+    docAt(heads: string[]): PMNode | null {
+        if (!this.adapter || !this.schema || heads.length === 0) return null
+        try {
+            const view = A.view(this.doc, heads)
+            return view.text ? fromSpans(this.adapter, A.spans(view, PATH), this.schema) : null
+        } catch {
+            return null
+        }
+    }
+
     /** The document as Automerge holds it, read afresh (the whole text: not for every keystroke). */
     read(): PMNode | null {
         if (!this.doc.text || !this.adapter) return null
