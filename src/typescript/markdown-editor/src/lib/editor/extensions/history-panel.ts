@@ -673,16 +673,35 @@ class HistoryView {
      */
     private followChange(dom: HTMLElement) {
         this.unfollow?.()
-        const scroll = () => (dom.querySelector('[data-history]') as HTMLElement | null)?.scrollIntoView({ block: 'center' })
+        // Where this following last left each scroller: a scroll to
+        // anywhere else is someone else's (the reader's, a script's bringing
+        // a row of the panel into view) and ends the following. Firefox
+        // fills a named fence's file in late: re-scrolled then, the page
+        // moved under a press already aimed at a row of the panel.
+        const left = new Map<EventTarget, number>()
+        const topOf = (target: EventTarget) => (target instanceof Element ? target.scrollTop : window.scrollY)
+        const scroll = () => {
+            ;(dom.querySelector('[data-history]') as HTMLElement | null)?.scrollIntoView({ block: 'center' })
+            left.clear()
+            for (let node: Element | null = dom.parentElement; node; node = node.parentElement) if (node.scrollHeight > node.clientHeight) left.set(node, node.scrollTop)
+            left.set(window, window.scrollY)
+        }
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => scroll()) : null
         observer?.observe(dom)
         const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+        const onScroll = (event: Event) => {
+            const target = event.target === document ? window : event.target
+            if (!target || !left.has(target)) return
+            if (Math.abs(topOf(target) - left.get(target)!) > 1) stop()
+        }
         const stop = () => {
             observer?.disconnect()
             for (const name of events) window.removeEventListener(name, stop, true)
+            window.removeEventListener('scroll', onScroll, true)
             if (this.unfollow === stop) this.unfollow = null
         }
         for (const name of events) window.addEventListener(name, stop, true)
+        window.addEventListener('scroll', onScroll, true)
         this.unfollow = stop
         requestAnimationFrame(scroll)
     }
