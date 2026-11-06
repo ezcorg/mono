@@ -494,6 +494,25 @@ Incidental findings, deferred (see AGENTS.md).
   and verify persistence": `expected '' to contain 'const x = 42;'`, the
   TypeScript and JavaScript highlighting/diagnostics cases). Untriaged:
   the test or the Chrome version. CI keeps the image's google-chrome.
+- (m5 eznote-2) Firefox, markdown-editor `codeblock.test.ts`: three fail,
+  on the base `a4b90929` too: the two m4 named and "writes a fence typed
+  with ``` and no language as a plain one" (3 s, a timeout).
+- (m5 eznote-2, fix round 2) Firefox, markdown-editor `code-tabs.test.ts`:
+  the two "keeps the caret out of hidden blocks" cases (ArrowDown/Up
+  through a group) fail with the base's `codeblock.ts` too; the same
+  family as `codeblock.test.ts`'s ArrowDown case.
+- (m5 eznote-2, fix round 2) After Undo of a deletion that spanned a
+  fence, ProseMirror restores the deletion's selection (end of the
+  paragraph to the end of the note): Firefox keeps it (the selection
+  menu's ··· shows at its end), Chromium collapses it to its anchor. Why
+  Chromium collapses it was not looked into.
+- (m5 eznote-2) `@types/sharedworker` in codeblock's devDependencies is no
+  longer used there (the TypeScript server is a dedicated Worker now).
+- (m5 eznote-2) eznote: a note opened at launch whose only block is a
+  ```` ```ts ```` fence starts the TypeScript worker with no click
+  (`languageServer: 'focus'`), and the screenshot shows the caret in the
+  fence's code: something gives the fence the focus at load. Not looked
+  into; the m4 measurement (272 MiB, no worker) did not see it.
 
 ## terminal (stream C)
 

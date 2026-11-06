@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>eznote: icon candidates</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; font: 15px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; color: #1d1d1f; background: #fafafa; }
+  header, section { max-width: 1500px; margin: 0 auto; padding: 24px 32px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 4px 0; max-width: 80ch; }
+  .small { color: #555; }
+  section { border-top: 1px solid #e3e3e3; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+  .mode { border-radius: 10px; padding: 14px 16px; }
+  .mode.light { background: #ececec; }
+  .mode.dark { background: #1b1b1b; color: #ddd; }
+  .mode h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; opacity: .7; }
+  .row { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; flex-wrap: nowrap; }
+  figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  figcaption { font-size: 11px; opacity: .65; }
+  img { display: block; }
+  img.x4 { image-rendering: pixelated; }
+  .label { width: 46px; font-size: 12px; opacity: .7; align-self: center; }
+</style>
+<script src="candidates.js"></script>
+</head>
+<body>
+<header>
+  <h1>eznote: six icon candidates</h1>
+  <p>“A few (3?) horizontal lines, placed and shaped deliberately, bold and elegant in its simplicity.” Candidates, not a decision: the app’s icon is unchanged.</p>
+  <p class="small">Each candidate as the app icon (a dock-sized rounded square, light and dark) and bare (the lines alone, for a menu bar or a favicon), at 512 (shown at 160 px), 128, 32 and 16 px; 32 and 16 also four times enlarged, pixel for pixel, to show the snapping. Every size is drawn on its own pixel grid (bars, gaps and ends on whole pixels; round ends and brush shapes only from 128 px). At 16 px every candidate is drawn by hand (the bars’ spans in whole pixels) so that each keeps a silhouette of its own: A flush left with a short last line, C flush left with a short middle line, D centred and long at the bottom, F centred and long in the middle, B a block over hairlines; E is A’s shape and differs from it only by its blue line. Every picture links to its full-size PNG. On a Retina (2×) screen a 16 px icon is drawn from the 32 px picture, (macOS’s <code>icon_16x16@2x</code>; a 32 px icon there is drawn from a 64 px picture, not made here): the 16 px pictures here are what a 1× screen, a Windows taskbar or a favicon shows. Source: <code>make.py</code> (writes <code>svg/</code> and <code>png/</code>), rendered by librsvg.</p>
+</header>
+<main id="sheet"></main>
+<script>
+  const sheet = document.getElementById('sheet')
+  const img = (src, size, cls = '', shown = size) => `<figure><a href="${src}" title="${src} (${size} px, full size)"><img src="${src}" width="${shown}" height="${shown}" class="${cls}" alt=""></a><figcaption>${size}${shown !== size ? ` (shown ${shown})` : ''}${cls === 'x4' ? ' ×4' : ''}</figcaption></figure>`
+  for (const c of window.CANDIDATES) {
+    const section = document.createElement('section')
+    const modes = ['light', 'dark'].map((mode) => {
+      const rows = ['app', 'bare'].map((form) => {
+        const f = (size) => `png/${c.id}-${form}-${mode}-${size}.png`
+        return `<div class="row"><div class="label">${form === 'app' ? 'app icon' : 'bare'}</div>${img(f(512), 512, '', 160)}${img(f(128), 128)}${img(f(32), 32)}${img(f(16), 16)}${img(f(32), 32, 'x4', 128)}${img(f(16), 16, 'x4', 64)}</div>`
+      }).join('')
+      return `<div class="mode ${mode}"><h3>${mode}</h3>${rows}</div>`
+    }).join('')
+    section.innerHTML = `<h2>${c.name}</h2><p>${c.means}</p><p class="small">At 16 px: ${c.small16}</p><div class="modes">${modes}</div>`
+    sheet.append(section)
+  }
+</script>
+</body>
+</html>
