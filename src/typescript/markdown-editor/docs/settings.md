@@ -65,8 +65,9 @@ Every setting is reachable three ways, all of them the same files:
 1. **The toolbar's `settings` mode** (type `settings`, or choose Settings):
    the schema's fields as entries, a switch flipped on Enter, a choice
    cycled, a value typed; first the scope a change goes to (the device by
-   default, so a choice made on a laptop stays the laptop's), last the
-   file to open.
+   default, so a choice made on a laptop stays the laptop's), second the
+   file to open (m5), then the fields; while a settings file does not
+   parse, third "Repair the settings file (what the parser said)".
 2. **The file as code**: `Open the settings file` loads the scope's file
    in the editor's code view, where `@joinezco/codemirror-json-schema`
    (the fork, a workspace submodule) gives completion, checking and hover
@@ -90,6 +91,21 @@ Every setting is reachable three ways, all of them the same files:
    What is lost: personal settings have no versions and no conflict
    copies. They are never replicated anyway, and `@joinezco/config`'s own
    `watch` carries a change from another editor.
+   **A file that does not parse** keeps the values last read (the
+   settings go on as they were) and says so where a person looks: the
+   field's status line once, the save dot (red, with "Repair the settings
+   file" in its menu), the settings mode (the Repair row above), and the
+   file's own window (a line over the code, "Not read: …", with Repair).
+   Repair keeps the file as it was in `<file>.bak` and writes it afresh
+   from what parses and the values last read (`Config.repair`); with the
+   file open and edited, the view is saved first, so the repair is of the
+   text the person sees. While typed in, a settings file is written as you
+   type only while it parses (a key half typed waits for ⌘S or for its
+   value), and a choice from the chrome made while its unsaved text does
+   not parse waits a few seconds for the line to be finished, then is
+   refused, saying why: laid in under a half-typed key, a choice once
+   stood beside it and the view's next save broke the file (the stray `s`
+   of m5).
 3. **The chrome itself**: ⌘⇧M and a card's "Show/Hide comments panel"
    (`comments.panel`), the front matter's "Collapse when not editing".
    These write the device scope. (The comments panel's head, with its
@@ -162,22 +178,33 @@ conflicts are the reader's to avoid.
 
 ## Typing (`typography`)
 
-- `typography.emDash` (off): two hyphens typed between words become an
-  em dash on the key after them (`a -- b` as `a — b`; `---` is never
-  touched, so a divider and the front matter still come from it).
-- `typography.ellipsis` (off): three dots become an ellipsis on the third.
+Each on by default (the maintainer, m5: "Yes, turn them on by default.
+Include quote replacements as well"), each its own switch:
 
-Off by default (the lead's decision): the editor replaced nothing before
-in Chromium and Firefox, and `--` means itself in much that is typed
-(`a --> b`, `<!-- x`, `use --verbose`, a table's `|:--|`). Both are the
-editor's own input rules (`extensions/typography.ts`), read at each key.
-Never in code: not in inline code (made or still being typed after an
-unclosed backtick), a fence or the front matter. Ctrl/⌘+Z, an Edit menu's
-Undo, or Backspace right after a replacement gives back what was typed,
-and those characters stay as typed while one types on (the rule does not
-fire on them again). A platform's substitution of the same characters
-(macOS's smart dashes in a WebKit view) is refused whatever the settings
-say, and inline code carries `spellcheck="false" autocorrect="off"`.
+- `typography.emDash`: two hyphens become an em dash on the key after
+  them, between words (`one--two`) or between spaces (`a -- b` as
+  `a — b`). Never `---` (a divider, the front matter), an arrow or an HTML
+  comment (`-->`, `<!--`, `<--`), nor a flag (`use --verbose`: after a
+  space, before a letter).
+- `typography.ellipsis`: three dots become an ellipsis on the third.
+- `typography.doubleQuotes`: `"` becomes “ after the start of the text, a
+  space, an opening bracket, a dash or another opening quote, and ”
+  otherwise. With a selection, `"` wraps it (“selection”, the text kept
+  selected; straight quotes while this is off).
+- `typography.singleQuotes`: `'` the same, ‘ or ’; an apostrophe inside a
+  word is the closing one (it’s).
+
+All are the editor's own input rules (`extensions/typography.ts`), read at
+each key. Never in code: not in inline code (made, or still being typed
+after an unclosed backtick), a fence, the front matter, the title bar's
+field, a code window or the settings file. Every one is an automatic
+transaction (`extensions/automatic.ts`): Ctrl/⌘+Z (or an Edit menu's Undo)
+right after gives the note back as it was before the key, and that same
+key typed right after goes in as typed; anything in between and the rule
+fires again. Backspace right after gives back the characters typed. A
+platform's substitution of the same characters (macOS's smart dashes and
+quotes in a WebKit view) is refused whatever the settings say, and inline
+code carries `spellcheck="false" autocorrect="off"`.
 
 ## A style sheet (`editor.css`)
 

@@ -501,6 +501,28 @@ Incidental findings, deferred (see AGENTS.md).
   (deleted and inserted elements), not the text diff. Open case:
   `final-m4-n-a1-commenter-dblclick-at-join-same-last`.
 
+### Mission 5, stream chrome-2 (found on the way)
+
+- The code view's autosave pause reads `autoSave()` when it fires: a
+  choice being written (`pressed`) of `files.autosave: false` that is then
+  refused leaves edits typed meanwhile unsaved, with nothing scheduled,
+  while the dot says autosave on (filesystem.ts, the `decided().then`).
+- (Fixed in the fix round: a choice whose merge into the unsaved view
+  would not parse is refused before anything is written.)
+- The critic's two-tab lost update: with the settings file open in tab A
+  and a choice made in tab B (another editor), A's view does not take B's
+  choice in, and A's next save writes it away. By reading, the base has it
+  too: A learns of the file's change only through the vault's notice
+  (`refresh`), whose merge this stream refactored without changing
+  (`takenHunks`); not run on the base.
+- A new note made by the title bar's field starts with front matter (an
+  `id`), so a paste into it at the start lands after a hidden block: a
+  scenario empties it first (Ctrl+A, Backspace).
+- automatic.ts routes neither Tiptap's paste rules nor the link's
+  autolink (an `appendTransaction`); redo after its undo has nothing to
+  redo (the undo is outside the history); a peer's change between the
+  undo and the key disarms it.
+
 ## codeblock
 
 - (m4 peer-and-loading) `src/e2e/editor.spec.ts` fails 7 of its cases at

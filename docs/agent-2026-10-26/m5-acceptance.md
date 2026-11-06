@@ -365,3 +365,137 @@ its own fix round's per-block parts; the README was not brought along.
   failing**: isolated undos (a sentence, a deletion, a list, an undo)
   work and keep the Markdown and other files; with a later change in the
   same paragraph the undo is refused whole and names nothing.
+
+## chrome-2 (2026-11-06)
+
+Branch `wip/chrome-2` at `b1e72e9c` (after the stream's fix round),
+dev server on 5218, both browsers, 2 workers, light and `--dark`. My
+cases: `chrome-2-accept-*` in `scenarios/accept-chrome-2.scenario.mjs`
+(appended to the builder's matrix). The builder's 32 cases also ran
+first: 32/32 green. Mine: 18/20 light (`tmp/acc-final2`), the same
+in dark; the two red ones are one finding. Shots in
+`docs/agent-2026-10-26/shots/m5-accept-chrome-2-*.png`.
+
+### Item 1: the stray `s` in the settings file; a broken file said, with the repair
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Device file opened from the dropdown by typing `setting` in the field; a comment typed into the open file; three switches (em dash, ellipsis, double quotes) chosen one after another from the dropdown, by typing in the field, the file still open | ok: parses, no field keys in the file, comment kept, one `typography:` group with the three choices | ok | `chrome-2-accept-settings-open-while-choosing` | `settings-chosen-light-chromium` |
+| Neighbour: a stray line (`oops`) typed and saved with ⌘S | ok: red line over the window ("Not read: … line 4, column 1. The settings keep the values last read." + Repair) | ok | `chrome-2-accept-settings-broken-by-hand` | — |
+| Neighbour: a switch chosen while the file is broken | refused, file untouched; but the words are the YAML library's ("Settings not saved: Document with errors cannot be stringified") | same | same | `settings-chosen-while-broken-light-chromium` |
+| Neighbour: page reloaded with the file broken | ok: dot red, its title says it; settings mode offers "Repair the settings file (…)" third; Repair keeps the broken text in `.bak` | ok | same | `settings-reloaded-dark-firefox` |
+
+### Item 2: "Open the settings file" second
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Settings mode rows read after choosing, and after a reload with a broken file | ok: device scope, then the file, then (broken) Repair | ok | `chrome-2-accept-settings-open-while-choosing`, `-broken-by-hand` | `settings-reloaded-dark-firefox` |
+
+### Item 3: the delete question keeps the name (codeblock)
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| A fence made by typing ```` ``` ```` and a file name; its own field: the file's row, Delete; field keeps `c2-acc-gone.py`, no "Delete?" in it; rows `Delete "c2-acc-gone.py"`, `Cancel`; Escape keeps the file, field editable; again, Enter deletes | ok | ok | `chrome-2-accept-delete-in-codeblock` | `delete-codeblock-light-chromium`, `delete-codeblock-dark-firefox` |
+
+(The title bar's field is the builder's `chrome-2-delete-keeps-the-name`, green.)
+
+### Item 4: the column's place across Markdown files in tabs
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `?tabs`, 1600 wide: test.md (an outline) then README.md, scratch.md, example.ts, docs/settings.md each in a new tab (⌘⌥N, the field, Enter); back and forward through the tabs (⌘⌥, / ⌘⌥.), the column read on each | ok: every Markdown tab at left 429, width 760, at max | ok | `chrome-2-accept-layout-tabs-1600` | `layout-tabs-light-chromium` |
+| Neighbour: the same at 1300 wide | ok: 289 / 760 everywhere | ok | `chrome-2-accept-layout-tabs-1300` | — |
+| Neighbour: a code file's tab between Markdown tabs | ok: the Markdown column comes back to the same place | ok | both above | — |
+
+### Item 5: no gap between a list's code block and its tab bar
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `- an item with code`, Enter, ```` ``` ```` typed in the item, a file named, code typed | gap 0, fence inside the `li`. **But** "Creating c2-acc-list.js…" stays open over the code's first line once it is made and typed in (failure 1) | same | `chrome-2-accept-list-fence-typed` | `list-fence-creating-light-firefox` |
+| Control: the same at the note's top level | the same "Creating …" left open | same | same | `fence-creating-top-dark-chromium` |
+| Neighbours (pasted): a nested list's fence, an ordered list's, a quote's | gaps 0, 0, 0 | ok | same | `list-fences-dark-chromium` |
+
+### Item 6: front matter hidden; the block action opens it
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `---` typed on an empty note's first line, "Front matter" chosen; `title: "It's -- here..."` and `tags: [a, b]` typed; Escape | hidden: a blank line, nothing of the YAML drawn, `---` glyph in the gutter | ok | `chrome-2-accept-front-matter-block-action` | `fm-rest-dark-firefox` |
+| The gutter's `---` glyph pressed: menu "Edit properties, Add property, Collapse when not editing, Delete"; Edit properties | ok: YAML open, caret in it, note focused | ok | same | `fm-block-menu-light-chromium` |
+| Neighbours: no replacements in the YAML as typed; Escape hides it again; the text byte for byte after open and close | ok | ok | same | — |
+
+### Item 7: the code host's editor 100% wide
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| A new short `.ts` file (`let a = 1`), 1600 wide | editor 1552 = host 1552, `max-width: none` | same | `chrome-2-accept-code-host-width` | `code-host-light-chromium` |
+| Neighbours: 1000 wide; example.ts in a `?tabs` pane | 952 = 952; 1552 = 1552 | same | same | `code-host-tabs-dark-firefox` |
+
+### Answer 3: replacements on by default, with quotes
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Fresh page: settings mode shows "Typing › Double quotes: on", "Single quotes: on" | ok | ok | `chrome-2-accept-replacements-blocks` | `replacements-light-firefox` |
+| Neighbours typed: `## "Quoted" heading's`, `> "she said 'hi'" yes -- ok...`, `- it's "a" list -- item` | `“Quoted” heading’s`, `“she said ‘hi’” yes — ok…`, `it’s “a” list — item` | same | same | same |
+| Front matter (in item 6's case) | not replaced | not replaced | `chrome-2-accept-front-matter-block-action` | — |
+
+### Item 9: `"` over a selection; ⌘Z then the same key; something in between
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `right` double-clicked, `"` | `Pick the “right” word here`, `right` still selected | ok | `chrome-2-accept-wrap-by-mouse` | `wrap-dark-chromium` |
+| ⌘Z, then `"` | back to `Pick the right word here` with `right` selected; then a plain `Pick the " word here` | ok | same | — |
+| Something in between (Backspace, `right` typed back, ⌘⇧←), `"` | wrapped again | ok | same | — |
+| Neighbours: a selection across bold (`Make **this bold** part`); the whole line (Shift+Home); the last word by ⌘⇧←, each with End, Enter and a new line | `Make “**this bold** part”`, bold kept; `“A whole line quoted”`; End goes to the line's end after a wrap | ok | same | same |
+
+Not findings (the harness): a second double-click soon after the first is
+a triple click to ProseMirror and takes the paragraph; End then Enter
+with no wait in between in Chromium splits at the old selection (the
+caret is read a task later). The cases wait (`selectionRead`) or select
+by the keyboard.
+
+### What failed or looked wrong, ranked
+
+1. **A fence made by its field leaves "Creating <file>…" open over its
+   code** (neighbour of item 5; not list-specific). Both browsers, light
+   and dark. Steps: a new note; ```` ``` ````; type `c2-acc-top.js` in
+   the fence's field; Enter on the create row; type `const top = 1`;
+   wait for idle. The code is in the view, but the field's dropdown
+   still shows "Creating c2-acc-top.js…" over the code's first line, so
+   the line just typed cannot be seen. Case:
+   `chrome-2-accept-list-fence-typed` (the "in the list" step and the
+   top-level control). Shots: `list-fence-creating-light-firefox`,
+   `fence-creating-top-dark-chromium`. I did not check whether `main`
+   does the same; the stream changed codeblock's field (the delete
+   question), so it may be a regression from that work.
+2. **A switch chosen while the settings file is broken shows the YAML
+   library's words** (neighbour of item 1): "Settings not saved:
+   Document with errors cannot be stringified", in the title bar's
+   popup. The refusal is right (the file is left alone), but it does not
+   say the file is broken or offer the Repair that the window's line and
+   the settings mode offer. Steps: open the device file, add a line
+   `oops`, ⌘S, then choose Typing › Ellipsis from the settings mode.
+   Case: `chrome-2-accept-settings-broken-by-hand` (logged, not
+   asserted). Shot: `settings-chosen-while-broken-light-chromium`.
+3. Minor: the dot's title after a reload with a broken file holds the
+   raw parser excerpt (`{}\noops\n^^^^`). The settings mode's Repair
+   row says it cleanly. Same case, logged.
+
+### Builder's note against what I saw
+
+I skimmed the note after my runs. What it says it built matches what I
+saw for every item I tried. It does not mention the "Creating…"
+leftover.
+
+### Verdicts
+
+| Item | Verdict |
+|---|---|
+| 1. Stray `s`; broken file said with repair | passes, with a neighbour looking wrong (2: raw message when choosing while broken) |
+| 2. "Open the settings file" second | passes as asked |
+| 3. Delete keeps the filename (title bar, codeblock) | passes as asked |
+| 4. Same column across Markdown files; the shift check | passes as asked |
+| 5. No gap above a list's code block | passes, with a neighbour failing (1: "Creating…" left over the code) |
+| 6. Front matter hidden; block action or caret opens it | passes as asked |
+| 7. Code host's `cm-editor` 100% wide | passes as asked |
+| Answer 3. Replacements on by default, with quotes | passes as asked |
+| 9. `"` wraps a selection; ⌘Z then same key goes plain | passes as asked |

@@ -162,6 +162,18 @@ demo. So, for any change that shows:
   so the toolbar tells its core at creation what the field says for it
   (`setFilePath(filepath, shownAs)`); without it Escape in the field wrote
   `.note.1.js` there.
+- The note's column keeps its place beside the rail and the comments
+  panel (m5): a start-biased place. `.ezco-mde-content::before` reserves
+  the rail's room on the start side while the rail is not drawn
+  (`--ezco-mde-rail-reserve`, by `:has(> .ezco-mde-rail)`, less
+  `--ezco-mde-rail-shown`) plus what the panel
+  (`--ezco-mde-comments-balance`, set on the row by comment-margin.ts) is
+  wider than the rail; `::after` is the centring's balance. They give way
+  in order (`flex-shrink` 1e8, then 1e5), the note last: its basis is the
+  measure (a basis of `auto` is its content's one-line width, thousands of
+  px, and took the shrink from the spacers). `scenarios/lib.mjs`'s
+  `layoutShifts` checks a table of transitions at five widths
+  (accept-chrome-2).
 - The note's column is `--ezco-mde-measure` on `.ezco-mde-body-host`;
   `comment-margin.ts` reads that `max-width` to decide whether a panel fits.
   A host must let the editor's row shrink (`min-width: 0` up the chain) or
@@ -793,11 +805,19 @@ demo. So, for any change that shows:
   every save); the comments panel moves a card only when the order
   changed (`append` of a node already in place is a remove and an add).
 - The editor's own typing replacements are input rules
-  (`extensions/typography.ts`, `typography.*`): a Ctrl+Z or Backspace right
-  after one gives the typed characters back and keeps them (a mapped kept
-  range), which history's undo did not (it took the key that fired the
-  rule too). Tiptap's input rules skip the `code` mark and code nodes;
-  an unclosed backtick before the match counts as code too.
+  (`extensions/typography.ts`, `typography.*`, all on since m5, quotes
+  too). Every automatic transaction (those, the wraps in
+  `wrap-selection.ts`, every Tiptap input rule, recognised by its plugin's
+  `isInputRules` meta) goes through `extensions/automatic.ts`: ⌘Z right
+  after inverts its steps (and what other plugins appended to it, by
+  `appendedTransaction`) with `addToHistory: false`, and arms the key; the
+  next input, if it is that key at that place, is inserted plain by the
+  plugin's `handleTextInput` (priority 10000, ahead of every input-rule
+  plugin: Tiptap makes one per extension, in priority order). A new
+  automatic change of ours calls `markAutomatic(tr, rule, input)`. Tiptap's
+  input rules skip the `code` mark and code nodes; an unclosed backtick
+  before the match counts as code too. A test that types `"`, `'`, `--` or
+  `...` in prose gets the curly forms now.
 - The reader's style sheet (`editor.css`, `extensions/user-css.ts`) is
   parsed by a constructed `CSSStyleSheet` and written out again, never
   set back through the CSSOM (Firefox refuses to set a `@font-face`
