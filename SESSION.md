@@ -439,6 +439,47 @@ Incidental findings, deferred (see AGENTS.md).
   `components` (hidden-path fences) and `sync-plugin` (4 kitchen sinks
   under the gate) failed once each; each passes alone.
 
+### Mission 5, stream history (found on the way)
+
+- The demo's first save of `test.md` writes every named fence's file
+  into its body (```` ```src/App.tsx ```` is seeded empty, and the
+  save serializes the file's 5,600 words into the note): the note file
+  grows by the files it names, and the history panel shows a person's
+  first sentence as "Added 5613 words". Intended (a named fence's body
+  is its file's text), but the seed should then carry the bodies, or the
+  save should leave a body the file still matches alone.
+- The plain demo (no sharing) does not give the editor `versions`: its
+  saves go straight to the store, and the vault's log records a change
+  only when it next looks (`head`). The history panel is given the log
+  to read and records each save itself (`history: { versions }`,
+  `recordSaves`); a host whose saves went through the log would not
+  need that.
+- `cm2-critic-nested-by-keyboard` (Chromium) fails now and then on
+  `clickOn` of the card's author ("not attached to the DOM": the card
+  drawn again under the click), with the history's save recording turned
+  off too (1 of 2); passes alone 3 of 3.
+
+- (history acceptance) A reload of the plain demo re-seeds test.md (the
+  demo writes its seeds again when their stamp changed or the note is
+  gone; the scenario harness clears the stamp on every load), and the
+  history lists that write as "Restored the text after … Created the
+  note": a true account of the file, the demo's re-seed, not the
+  history's recording (which records the file as loaded, once).
+- (history acceptance) On a reader's page, `openPalette` (lib.mjs) times
+  out waiting for the note to take the focus after a click: a note this
+  replica may not edit is not focusable. The palette's key would need to
+  be taken from the document there, as the comment and history keys are.
+
+- (history, after rebasing onto a1b62318) `history-accept-a-plain-bursts`
+  fails in Firefox, 3 of 3, before the history is opened: the sentence
+  `typeAtEnd` types into the last paragraph ("Try editing the content!")
+  lands in the Comments paragraph above it ("A Plum … spring.comment is
+  …") and the Backspaces then take "the content" out of the last one. The
+  click at the last line's start, then End, puts the caret a line up in
+  test.md since comments-3 (the commented passage and its tag on that
+  paragraph); Chromium passes. Not the history's; the harness's
+  `lastLineStartOf` or comments-3's line boxes.
+
 ### Mission 4, final pass (found on the way)
 
 - The title bar's "Creating <name>…" row stays open over a new note

@@ -113,7 +113,9 @@ words, over what follows; on, within the note, its text moving aside,
 
 The palette's keys and two others are settings (`keys.*`): `keys.palette`
 (`Mod-p`), `keys.commands` (`Mod-Shift-p`, the palette's command mode),
-`keys.blockMenu` (`Mod-/`), `keys.comment` (`Mod-Alt-m`) and `keys.save`
+`keys.blockMenu` (`Mod-/`), `keys.comment` (`Mod-Alt-m`), `keys.history`
+(`Mod-Alt-y`: the history panel shown or put away; ⌘Y is a Mac browser's
+own History, and ⌥⌘H macOS's "hide others") and `keys.save`
 (`Mod-s`: the note written now; taken on the editor's root, so in a code
 block too, where the browser's Save Page would otherwise run). A value is a
 ProseMirror key name: modifiers `Mod` (⌘ on a Mac, Ctrl elsewhere),
@@ -230,6 +232,17 @@ Offered only where the host gave `share` or `live`:
   itself decides for itself (`liveOf(editor).start()`).
 - `live.showAuthors` (off): tint each writer's text.
 - `live.presence` (on): the others' carets, with their names.
+
+## History (`history`)
+
+Read by the history panel (`extensions/history.ts`):
+
+- `history.gap` (5): one person's saves, or live changes, less than this
+  many minutes apart are one entry of the history. Live, an entry also
+  goes on while its writer keeps to the stretch of text it changed (a
+  sentence typed with pauses is one entry). A host may give its own
+  default (`history: { gap }`; the demo's `?timing=fast` gives 0, every
+  save an entry, for the scenarios); the reader's choice wins over it.
 
 ## Storage (`storage`)
 

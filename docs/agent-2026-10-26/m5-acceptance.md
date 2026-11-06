@@ -251,3 +251,117 @@ under the 62-scenario run (green alone, `tmp/acc-l4`).
 | 7d. Short relative times, quieter | passes as asked |
 | 7e. React in the reactions row, on hover/focus | passes as asked |
 | 7f. Reply and React in the menu | passes as asked |
+## history (2026-11-06)
+
+Acceptance pass on `wip/history` at fa812778, as the maintainer: the
+plain demo (`test.md`) and two browsers on one share (`sharing.md`,
+`t.host()`/`t.peer()` over the relay), the panel by the palette's
+*Toggle history panel* or ⌥⌘Y, entries and acts by the mouse, real
+typing in bursts (a sentence, a double-click and a word typed over it,
+Backspaces). Cases: `history-accept-*` in
+`scenarios/accept-history.scenario.mjs`. Last run (`--grep
+history-accept --browser both --workers 2 --acceptance`): 12/12 passing
+cases pass in both engines; 3 cases are `open` (6 runs), failing the
+same way in both. Screenshots: `shots/m5-accept-history-*.png` (light,
+50%).
+
+"No other file changed" is checked over the whole vault (every file but
+the note, before and after, byte for byte), not only `src/App.tsx`.
+
+### (a) A panel like the comments panel: the history and who made it
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Three bursts in test.md; the palette's *Toggle history panel*: one bubble per burst, newest first, "You", time, "Added 6 words" / "Added 1 word, took out 1 word" / "Took out 2 words", the words quoted, "Created the note" last | pass | pass | `history-accept-a-plain-bursts` | `a-panel-light-{chromium,firefox}` |
+| Live: host, peer, host type in turn; both panels list three live entries and name both writers ("You" for oneself, the other by key) | pass | pass | `history-accept-c-live-revert-and-take-back` | `c-peer-restored-light-chromium` |
+| Neighbour: reload, panel again: the typed entry still listed (the demo's re-seed listed as a restore) | pass | pass | `history-accept-a-after-reload` | |
+
+### (b) Selecting an entry shows what was added and removed, like suggestions
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Click the replacement's bubble: the copy in the note's place, "garden" drawn as put in, "orchard" struck | pass | pass | `history-accept-a-plain-bursts` | |
+| ... and the change is in view | **fails** | **fails** | `history-accept-a-plain-bursts` (open) | `b-replacement-offscreen-light-chromium` |
+| Click the deletion's bubble: "for spring" struck, nothing put in | **fails** (drawn as a replacement) | **fails** | `history-accept-a-plain-bursts` (open) | `b-deletion-light-firefox` |
+| Live: the host's entry clicked on the peer's side, its words drawn as put in | pass | pass | `history-accept-c-live-revert-and-take-back` | |
+| Neighbour: a list typed ("- " and two items): both items drawn as put in; in view | items pass, **not in view** | same | `history-accept-b-list-shown-and-undone` (open) | |
+
+### (c) Reverting to a point; a revert is itself an entry
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Live: the peer clicks the host's first entry, *Restore this version*: both notes read as after it; the restore is the newest entry on both sides (the host's by the peer), every older entry still listed; the peer's ⌘Z in the note brings the later words back on both | pass | pass | `history-accept-c-live-revert-and-take-back` | `c-peer-restored-light-chromium`, `c-host-restored-light-firefox` |
+| Neighbour: restore the first point, then the entry before the restore: the note byte for byte as at the end of the typing; two restores listed; no other file changed | pass | pass | `history-accept-c-restore-then-restore-back` | |
+| Neighbour, the share's bounds: the host types a secret word, saves, deletes it, saves, then shares to read; the reader's entries and every entry's drawn copy hold no secret; no acts ("Read only: this link may not change the note"); the reader's Ctrl+Z writes nothing | pass | pass | `history-accept-c-reader-bounds` | `c-reader-light-firefox` |
+
+### (d) Undoing one leaf change, and later changes over the same text
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Live: the peer types a sentence; the host double-clicks one of its words and types another; the host undoes the peer's change: refused whole ("Not undone: its text was changed since"), nothing named | **fails** | **fails** | `history-accept-d-live-undo-touched` (open) | `d-touched-refused-light-firefox` |
+| Neighbour: the list's entry undone by the mouse: the Markdown exactly as before the list, no stray marker; no other file changed | pass | pass | `history-accept-b-list-shown-and-undone` | |
+| Neighbour: "by the wall" deleted, a word typed elsewhere later; undo the deletion: the words back where they were, the later word kept, the Markdown otherwise as before; no other file changed | pass | pass | `history-accept-d-undo-a-deletion` | |
+| Neighbour: a line typed into the named fence of `src/App.tsx` (written to the file) and a sentence in the prose; the prose's entry undone, then the undo's own entry undone: words gone then back; the vault (App.tsx with its new line) unchanged by either | pass | pass | `history-accept-d-undo-the-undo-and-fence-file` | |
+
+### What failed or looked wrong, ranked
+
+No data loss, no leak and no security hole found: restores and undos left
+every other vault file byte for byte (a named fence's file included, with
+an edit of its own in it), never broke the note's Markdown, and the
+reader saw nothing outside the share and could write nothing.
+
+1. **(d), the item: a later edit anywhere in the paragraph refuses the
+   whole undo, and says nothing of where.** The peer types "Quince …
+   ripens late in autumn."; the host replaces "late" by "early"; the host's
+   *Undo this change* on the peer's entry answers "Not undone: its text
+   was changed since" and writes nothing (both engines). Since the fix
+   round, parts are undone all or nothing per block (m5-history.md, fix
+   round 2), so one word fixed in another's paragraph makes that
+   paragraph's change undoable no more; the README still says "by runs of
+   words" with a word named ("Undone in part: … (“Tuesday”)"), which a
+   change inside one paragraph never reaches. Expected: the untouched
+   words undone and the touched word kept and named, or at least the
+   refusal naming what changed. `history-accept-d-live-undo-touched`.
+2. **(b), the item: in test.md the entry shown is not scrolled to its
+   change.** Clicking the replacement's bubble (or the list's) shows the
+   copy with a named fence's code (line ~570 of App.tsx's fence) in view
+   and the change off screen; a later click (the deletion) did land on
+   it. Likely the copy is scrolled before its named fences' files fill
+   in and grow. Not seen in sharing.md (no named fences). Steps: the
+   plain demo, type at the end, open the history, click the newest-but-one
+   entry. `history-accept-a-plain-bursts`, `history-accept-b-list-shown-and-undone`;
+   `b-replacement-offscreen-light-chromium`.
+3. **(b), the item: a deletion at a sentence's end is drawn as a
+   replacement**: Backspacing " for spring" before the period draws
+   "notes for spring." struck and "notes." put in, though the bubble
+   rightly says "Took out 2 words" (the word diff takes the punctuation
+   with the word). `history-accept-a-plain-bursts`; `b-deletion-light-firefox`.
+4. (a), minor: another writer is named by a key fragment ("G-9UBZe5",
+   "wMFgzSnd"); the demo gives people no names, the carets show the same.
+   Not the history's to fix.
+5. Neighbour, minor: a reload of the plain demo re-seeds test.md and the
+   panel lists it as "You … Restored the text after … Created the note"
+   (correct for what happened; the demo's re-seed, not the history).
+6. Incidental (harness): on a reader's page `openPalette` timed out
+   waiting for the note to take the focus after a click; the panel's own
+   key opened it. Not this item.
+
+The builder's note checked against this: the restore as a new entry, the
+log only growing, ⌘Z taking a restore back, the reader's and the
+commenter's refusals and the named-fence files left alone all hold as
+claimed. The note's "parts are runs of words" (item 5) is superseded by
+its own fix round's per-block parts; the README was not brought along.
+
+### Verdicts
+
+- **(a) the panel and who made each change: passes as asked** (a
+  neighbour noted, minor).
+- **(b) an entry shows what was added and removed: fails** in test.md
+  (the change not scrolled into view; a deletion drawn as a
+  replacement); passes in sharing.md and live.
+- **(c) revert to a point, a revert is a new entry: passes as asked**,
+  both neighbours passing (the share's bounds included).
+- **(d) undo one leaf change: passes with the item's own hard case
+  failing**: isolated undos (a sentence, a deletion, a list, an undo)
+  work and keep the Markdown and other files; with a later change in the
+  same paragraph the undo is refused whole and names nothing.

@@ -69,6 +69,60 @@ Edits are LSP-shaped (offsets, or lines and characters) on a document
 version that moves with every change; a stale one is refused. They are
 applied as one transaction that keeps the caret, then saved.
 
+## History
+
+⌥⌘Y (`keys.history`; Ctrl+Alt+Y off the Mac) or the palette's *Toggle
+history panel* shows the note's history beside it, in the comments
+panel's place and idiom (one of the two at a time: opening one puts the
+other away, and closing the history gives the comments their side back):
+quiet bubbles, newest first, each one person's stretch of work, with
+their disc and name ("You" for this device), when, what it did in words
+("Added 12 words, took out 3") and the words themselves, quoted. Nothing
+shows until asked; the panel has no head.
+
+An entry is consecutive saved versions (the note's version log) or, while
+the note is live, consecutive live changes (its Automerge document) by
+one author, each less than `history.gap` minutes (5) after the one before;
+live, an entry also goes on while its writer keeps to the stretch of text
+it changed. Live, the versions older than the session's first change come
+first and the changes after them (the versions written while live are the
+changes' renders, left out). A version whose text an earlier one had is a
+restore, an entry of its own, said so ("Restored the text after Ada's
+change of 12:04").
+
+Keyboard first: opening puts the focus on the newest entry, ↑/↓ (Home,
+End) move, Enter shows one: the note is put aside and a read-only copy of
+it as it was before the entry stands in its place, what the entry took
+out struck and what it put in drawn as live mode draws a suggestion
+(inline in a paragraph, whole blocks as blocks, code in a fence by the
+code block, properties as a card after them; a file shown as code as its
+text). Enter again (or Tab) reaches the entry's acts: **Restore this
+version** (the note's text made what it was after the entry, as an edit
+of the note: a new version, or live a new change by this key; nothing is
+rewritten, and ⌘Z takes it back) and **Undo this change** (that entry
+alone taken out of the note as it is now: its inverse rebased over the
+later changes, word by word; a word a later change rewrote, or wrote
+right against, is left as it is and named with who changed it, "Undone
+in part. Left as it is: “late”, changed since by Ann"; a change of
+Markdown's syntax (a fence's backticks, a link's brackets, emphasis, a
+list's marker) is undone with the rest of its block's syntax or not at
+all, and a block an undo of words alone would give another structure is
+left and said so; with nothing left to undo, "Not undone. Left as it is:
+…", nothing written). Named fences' bodies are their files' history, not
+the note's: left out of the entries, and a restore or an undo keeps the
+bodies they have now (it writes no other file). Escape puts the entry away (the note back);
+Escape again closes the panel, the focus back in the note. A click on an
+entry shows it too.
+
+Given `versions` (or `history: { versions }`, a log read for the history
+alone, where the loads and saves do not go through one: the panel then
+records each save as a version), the history is the file's versions; with
+`share`/`live`, the live changes too. A joiner's history is the share's
+log (only what the share covers) and the live session's; a reader (or a
+commenter) sees it and has no acts ("Read only: this link may not change
+the note"). `history: { gap }` is the host's default for `history.gap`;
+`false` builds no panel.
+
 ## Comments
 
 **Off for now.** The comments work is not finished (how a comment is shown
@@ -710,7 +764,12 @@ the focused pane, the splits' directions and fractions, a handle held, tab
 switches under way: busy as `workspace`; null for an editor alone),
 `comments` (threads, the note they were read for, those open and the one
 looked at, a posted one about to open (`revealing`), tags drawn and
-unread, and `hovered`: the comments whose ranges the pointer lights), `userCss` (the style sheet named by `editor.css`: its path,
+unread, and `hovered`: the comments whose ranges the pointer lights), `history` (the history panel: open, its entries
+with who, when, the words added and taken out and the quote, a restore
+of which entry, the one selected and the one shown in place of the note
+with what is drawn of it, why this editor may not restore, the last words
+said, the restores and undos written; busy as `history` while it reads,
+writes or records a save), `userCss` (the style sheet named by `editor.css`: its path,
 applied, the problems said, how many times its text was put in; a read is
 busy as `user-css`), `restore` (the host's preparation of the vault,
 `showVaultProgress`: the last `done`/`total` said, kept after the end,
@@ -718,13 +777,14 @@ busy as `user-css`), `restore` (the host's preparation of the vault,
 while active; null when none was said) and `busy`: the reasons it is not
 idle (`settings`, `loading`, `blocks`, `comments`, `held`, `save`,
 `live-typing`, `live-work`, `presence`, `joining`, `preview`,
-`fence-files`, `workspace`, `user-css`, `restore`, and
+`fence-files`, `workspace`, `user-css`, `restore`, `history`, and
 `host:<name>` for a host's work). Two pages are in step when both are
 idle and their `live.changes` agree.
 
 `watchChrome()` starts counting what the page's chrome panels do to their
 DOM (the outline, the file tree, the comments panel, the links panel, the
-title bar's toolbar, the indicators' slot; `CHROME_PANELS`), and
+title bar's toolbar, the indicators' slot, the history panel;
+`CHROME_PANELS`), and
 `chromeMutations(reset)` reads it per panel: elements added and removed,
 text changed, whether a panel's root was taken out, and a few samples of
 what went. Watching only (a `MutationObserver` on the document): the way a
@@ -759,7 +819,8 @@ what the page sends, a slow peer made without loading the machine
   palette; unmarked, a host's command is an action). Firefox (and Zen) open a private window on
   ⇧⌘P without telling the page, so there, and in Safari, the commands'
   key is ⌥⌘P / Ctrl+Alt+P. Every key here is a setting (`keys.palette`,
-  `keys.commands`, `keys.blockMenu` for ⌘/, `keys.comment` for ⌥⌘M), a
+  `keys.commands`, `keys.blockMenu` for ⌘/, `keys.comment` for ⌥⌘M,
+  `keys.history` for ⌥⌘Y, the history panel), a
   ProseMirror key name (`Mod-Shift-p`) read at each press; a key the
   reader chose is used in every browser. The field's tooltip names the
   keys in effect.

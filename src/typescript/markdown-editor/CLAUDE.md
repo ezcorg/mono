@@ -909,3 +909,24 @@ demo. So, for any change that shows:
   decodes iroh's hex as iroh-web's `keyOfEndpoint` does). Compared raw, the link's host was
   dialled again on every heartbeat and the standing connection replaced
   (`live.connects` counts the connections a session was given).
+- The history panel (`history-panel.ts`, `history.ts`, `history-diff.ts`)
+  shows an entry on a second, read-only editor of the note's make (the
+  host's `previewSetup` plus `LiveMode`, so a fence shows the text it
+  holds and reads no file), put after the note's view while the view is
+  hidden by `.is-history-shown` on the body host: never swap the note's
+  own state for a past one (live mode would send it as an edit). Its
+  rows are kept by the entry's *first* member (a run grows at its end):
+  keyed by the last, every word typed live made a new row. A restore is
+  told by its text (a version's `content` hash, a live text's own hash)
+  equal to an earlier one's, never by a marker: nothing is written into
+  a version or a change to say so.
+- The history and comments panels share the side one at a time. The
+  history wraps `commentMargin.togglePanel` (once per margin, marked
+  `historyYields`) to go before the comments come: measured with the
+  history's column still there, the comments found no room and stayed
+  floating, so the history never knew to go.
+- A host whose saves do not go through the version log (the plain demo)
+  gives the history its log as `history: { versions }`; the panel then
+  records each load and save as a version (`recordSaves`, `head`): the log
+  takes a change only when it next looks, and the saves between two looks
+  were one version.
