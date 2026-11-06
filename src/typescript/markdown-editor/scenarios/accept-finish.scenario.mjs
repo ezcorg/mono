@@ -75,12 +75,11 @@ const twinHostAlone = {
  * starts (`press`: the joiner presses B's box at the first frame, as
  * critic5-first-click-other-made-twin; `none`: it presses nothing).
  */
-/** Why the twin case is `open` (here and critic5-first-click-other-made-twin). */
-export const TWIN_OPEN = 'reproduced once (Firefox, a gate run), then failing 3 of 3 in Firefox in the m4 cleanup (Chromium 3 of 3 passing): the joiner’s replayed press on task B while the host retypes task A into B’s text ends with one ticked item holding both paragraphs, on both sides; the press is needed (finish-twin-concurrent-none passes), the host’s half alone is fine; not traced (m4 finish, item 1’s bounded hour)'
 
 const twinConcurrent = (press) => ({
     name: `finish-twin-concurrent-${press}`,
-    ...(press === 'press' ? { open: TWIN_OPEN } : {}),
+    // (Open until m5: fixed by writing a marker's attributes in place,
+    // index-map.ts `updateMarker`.)
     tags: ['accept', 'finish', 'item-1'],
     async run(t) {
         const host = await t.host()

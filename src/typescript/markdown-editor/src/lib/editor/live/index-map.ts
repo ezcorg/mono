@@ -131,6 +131,66 @@ function makeBlock(type: string, parents: string[], attrs: Record<string, any>, 
     return { kind: 'b', type, parents, attrs, isEmbed, key: JSON.stringify([type, parents, sorted, isEmbed]) }
 }
 
+// ------------------------------------------------------------------------------
+// A marker's attributes changed in place
+// ------------------------------------------------------------------------------
+//
+// Automerge's `updateBlock` puts a new marker where the old one stood (it
+// deletes the old element and inserts another). Text another replica typed
+// at the same place meanwhile (the end of the block before: the host
+// retyping task A while a joiner ticked task B) is ordered against the new
+// marker by op id, and came after it when the ticker's id won: the host's
+// words were drawn as a paragraph of task B, the two tasks one ticked item
+// on both sides (critic5-first-click-other-made-twin, the twin cases of m4;
+// block-merge.test.ts). A change of attributes alone (the same type,
+// parents and kind) is written into the marker's own `attrs` map instead,
+// so the marker, and whatever was typed beside it, stay where they are.
+// A value that is not a scalar (an object, a list) goes through
+// `updateBlock` as before.
+
+const AM_STATE = Symbol.for('_am_meta')
+const AM_CLEAR_CACHE = Symbol.for('_am_clearCache')
+
+type Scalar = string | number | boolean | null
+
+/** A marker attribute's Automerge value as a scalar, or undefined when it
+ *  is not one. */
+function scalarOf(value: unknown): Scalar | undefined {
+    if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value
+    if (value instanceof am.ImmutableString) return value.val
+    return undefined
+}
+
+/** Update the marker at `index` from `was` to `now`: in place when only
+ *  scalar attributes changed (above), else by `updateBlock`. */
+export function updateMarker(doc: any, index: number, was: BlockUnit, now: BlockUnit): void {
+    const block = amBlock(now)
+    const sameBlock = was.type === now.type && was.isEmbed === now.isEmbed && JSON.stringify(was.parents) === JSON.stringify(now.parents)
+    if (sameBlock) {
+        try {
+            const handle = Reflect.get(doc, AM_STATE)?.handle
+            const text = am.getObjectId(doc, PATH[0])
+            const element = handle && text ? handle.getWithType(text, index) : null
+            const attrs = element?.[0] === 'map' ? handle.getWithType(element[1], 'attrs') : null
+            const next = block.attrs as Record<string, unknown>
+            const values = Object.entries(next).map(([key, value]) => [key, scalarOf(value)] as const)
+            if (attrs?.[0] === 'map' && values.every(([, value]) => value !== undefined)) {
+                Reflect.set(doc, AM_CLEAR_CACHE, true)
+                for (const key of handle.keys(attrs[1]) as string[]) if (!(key in next)) handle.delete(attrs[1], key)
+                for (const [key, value] of values) {
+                    const before = handle.getWithType(attrs[1], key)
+                    if (before && before[0] !== 'map' && before[0] !== 'list' && before[0] !== 'text' && before[1] === value) continue
+                    handle.put(attrs[1], key, value as Scalar)
+                }
+                return
+            }
+        } catch {
+            // (the document's internals not as expected: the public way)
+        }
+    }
+    am.updateBlock(doc, PATH, index, block)
+}
+
 /** A block as `splitBlock`/`updateBlock` take it: strings immutable (see
  *  `markerAttrs` in automerge-adapter.ts for why). */
 export function amBlock(unit: BlockUnit): Record<string, am.MaterializeValue> {
@@ -411,7 +471,10 @@ function segmentOps(o: Unit[], n: Unit[], at: number, before: Unit | null, after
         if (k < now.markers.length) {
             const marker = now.markers[k]
             const here = index
-            if (was.markers[k].key !== marker.key) ops.push((doc) => am.updateBlock(doc as any, PATH, here, amBlock(marker)))
+            if (was.markers[k].key !== marker.key) {
+                const before = was.markers[k]
+                ops.push((doc) => updateMarker(doc, here, before, marker))
+            }
             index++
             previous = marker
         }
@@ -438,7 +501,7 @@ function alignedOps(o: Unit[], n: Unit[], at: number, us: UnitSchema): Op[] {
             const now = blocksNew[k]
             const here = index
             if (was && now) {
-                if (was.key !== now.key) ops.push((doc) => am.updateBlock(doc as any, PATH, here, amBlock(now)))
+                if (was.key !== now.key) ops.push((doc) => updateMarker(doc, here, was, now))
                 index++
             } else if (was) {
                 ops.push((doc) => am.splice(doc as any, PATH, here, 1))
