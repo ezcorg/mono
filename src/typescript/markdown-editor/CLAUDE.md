@@ -70,7 +70,8 @@ demo. So, for any change that shows:
 - New UI reuses the chrome language in `src/lib/editor/styles.ts`:
   `--ezco-mde-chrome-font` at 13px, the `--ezco-mde-context-menu-*`
   surface, `--ezco-mde-accent`, `--ezco-mde-chrome-shadow`, meaning colours
-  (`--ezco-mde-danger`, `--ezco-mde-warning`, `--ezco-mde-comment-color`).
+  (`--ezco-mde-danger`, `--ezco-mde-warning`, `--ezco-mde-comment-color`,
+  `--ezco-mde-suggestion-color` for suggested text, never the comments' amber).
   No colour literal or font stack in a component rule. The note's face is
   `--ezco-mde-font`; the chrome's is not.
 - Comments (the work is off for every editor until it ships: the switch is
@@ -950,3 +951,48 @@ demo. So, for any change that shows:
   records each load and save as a version (`recordSaves`, `head`): the log
   takes a change only when it next looks, and the saves between two looks
   were one version.
+- A suggester's own changes are applied on her own replica, always,
+  read back from her sidecar too (sync-plugin's `integrate`: an own
+  change judged `'suggestion'` goes in), and drawn against
+  `LiveSession.pendingBase()` (the note without her pending changes) by
+  `live/own-suggestions.ts` at every edit. Held on her side (as before
+  m5), they came back after a file switch as someone else's suggestion,
+  drawn as widgets she could not edit, and her next words were a second
+  suggestion of the same stretch. One she withdrew or that was rejected is
+  not taken back in when the others resend it (they hold it, dropped):
+  `withdrawnBy`/`rejectedBy`. Her × is `.ezco-mde-suggestion-withdraw`
+  (a contributor's controls' look, not their class: scenarios count a
+  commenter's `.ezco-mde-suggestion-controls` as none); in a fence it is
+  codeblock's (`CodeSuggestion.own`: her text tinted in the code, what she
+  took out struck before it).
+- A withdrawal takes every pending change of hers out (they are one
+  Automerge chain) and makes the kept stretches again, one change each
+  (`withdrawSuggestions`), with a `withdraw:<hashes>` change the others
+  honour for the author's own. The host's grouping needs each change to
+  touch the stretch of the one before: an edit of an earlier stretch of
+  hers rebases her stretches (the edited one made last). A withdrawal
+  change is never itself withdrawn (a replica hearing the later first
+  dropped the earlier, and what it took back came back), and an own change
+  judged before its withdrawal was heard is kept out when it comes to be
+  applied (`integrate`). A withdrawal counts only for its withdrawer's own
+  changes (`withdrawn(hash, author)`); one naming another's is refused.
+  An acceptance bringing back what a rebase withdrew undoes the rebase's
+  re-created stretches (`rebases`, `undoVoidedRebases`).
+- Automerge's `updateBlock` replaces the marker (a new element), so text
+  typed concurrently at the end of the block before can land after it
+  (the twin-task race: one ticked item holding both paragraphs).
+  `updateMarker` (index-map.ts) writes an attribute change into the
+  marker's own `attrs` map through the document's handle
+  (`Symbol.for('_am_meta')`), keeping `updateBlock` for anything else
+  (block-merge.test.ts holds Automerge's behaviour).
+- The note's code windows are stacking contexts (`isolation: isolate`),
+  out of codeblock's `reassignZIndexes` (which numbered every `.cm-editor`
+  by how many follow it), lifted to 1 while focused; a peer's caret tag
+  (`.ezco-mde-presence-name`) is at 1, over them and under the active
+  comment card (2). A number on the tag lost to a window with many below. It takes no pointer, so a scenario
+  hit-tests it with `pointer-events` set for the reading only.
+- One suggestion control per *run* (one suggester's groups with none of
+  the note's own words between them): `runOf` in `suggestionsPlugin`; the
+  run's other groups draw none. `pointAt` outlines anything carrying
+  `data-suggestion` (a suggested window, codeblock's marks), not only
+  `.ezco-mde-suggestion-ins/del`.

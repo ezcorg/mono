@@ -499,3 +499,117 @@ leftover.
 | 7. Code host's `cm-editor` 100% wide | passes as asked |
 | Answer 3. Replacements on by default, with quotes | passes as asked |
 | 9. `"` wraps a selection; ⌘Z then same key goes plain | passes as asked |
+
+
+## suggest (2026-11-06)
+
+Acceptance pass on `wip/suggest` at `ef6918e7`, dev server on 5215,
+`--browser both --workers 2 --acceptance`, through the browser slot. The
+cases are `accept-suggest-*` in `scenarios/accept-suggest.scenario.mjs`
+(after the builder's). Runs: `tmp/acc1` (first, harness fixes after it),
+`tmp/acc2` (all 22: 16 pass, 6 fail), `tmp/acc3` (item 1 with the host's
+✓ step: 4 fail, as before). The two failing cases are marked `open`.
+The builder's note was read only after the runs.
+
+Shots: `docs/agent-2026-10-26/shots/m5-accept-suggest-*.png` (50%, under
+120 KB each).
+
+### Item 1: leave and return, duplication, own marks, withdrawal
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Whole-vault share (comment and suggest), owner has `sharing.md` open. Peer types one key: marked pending at once. She adds a word in item 1, deletes "already" in item 3, opens `test.md`, comes back. Both sides compared before and after. | pass | pass | `accept-suggest-1-vault-return-two-browsers`, `-peer-page` | `1-back-peer-light-chromium` |
+| Same, then the peer selects her added word and deletes it with Backspace (an earlier stretch, after a return) | **fail**: the peer shows `" "` pending; the host still shows the whole word with a ✓ | **fail**, the same | same cases (open) | `1-by-hand-host-light-chromium`, `1-by-hand-peer-light-chromium`, `1-by-hand-host-light-firefox` |
+| Leave and return once more | the stale word survives the return (it is stable, but wrong) | same | same | |
+| The host presses that ✓ | the word does not land. The ✓ is titled `Accept 2 suggestions by …: deleting “”, with …’s deleting “already” it was made on`, and it commits the deletion of "already" in item 3 plus a double space | same | same | `1-accepted-host-light-chromium` |
+| Neighbour: the same deletion by hand without leaving first, then the host's ✓ | pass | pass | `accept-suggest-1n-by-hand-without-leaving` | |
+| Neighbour: the owner leaves and comes back while the peer suggests, and the peer types more while the owner is away | pass | pass | `accept-suggest-1n-owner-leaves-and-returns` | |
+| Withdrawal in the vault share, after a return: three additions and a struck word. The first withdrawn by its ×, the struck word by its × (the word comes back on both sides), then *Withdraw all my suggestions*. Both notes as before, still so after another return. | pass | pass | `accept-suggest-1-withdraw-in-the-vault` | `1-withdraw-four-peer-light-chromium`, `1-withdraw-all-host-light-chromium` |
+
+No duplication in any run: each word appeared once on each side, before
+and after every return.
+
+### Item 2: the author embeds files while live
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Vault share, peer connected, host live. Under the list the host types ```` ``` ````, names `example.ts` in the field and presses Enter, then ``` ~~~ ``` and `README.md`. Each fence holds its file and draws it on both sides. | pass | pass | `accept-suggest-2-embed-backticks-tildes-two-browsers`, `-peer-page` | `2-embedded-peer-light-chromium`, `2-embedded-peer-page-light-firefox` |
+| Neighbour: the peer leaves and comes back | pass | pass | same | |
+| Neighbour: *Stop editing live*, then *Edit live* | pass | pass | same | |
+
+Dropped neighbour: typing ```` ```test.md ```` with a space in one go is
+not the fence rule's own name here. ``` opens the field at once, the rest
+goes into the field, and the field offers `test.md` and `Create new file
+"test.md "` (the trailing space is kept). Not counted as a failure.
+
+### Item 3: the controls' placement and what they commit
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Peer adds a word to item 1 and replaces a word in item 3 (double-click, type). Host: one control per run, at the end of the run's last piece, in its own item. Pointing at the first ✓ outlines only the first run. ✓ the first, × the second: both notes hold the word and keep the replaced word. | pass | pass | `accept-suggest-3-two-runs-two-controls` | `3-pointed-host-light-chromium` |
+| Neighbour: two runs with the note's own words between them commit apart | **fail**: the item-1 × is titled `Reject, with …’s “rowan…” made on it`, and the item-3 ✓ is titled `Accept suggestion by …, with …’s “quince…” it was made on` | **fail**, the same | same case (open) | |
+
+### Item 4: suggested additions against comments, light and dark
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Host comments on "command", peer adds a word and strikes one. Computed styles on both sides: the addition's background and underline differ from the comment's and from the deletion's. Same after ☾ on both pages. | pass | pass | `accept-suggest-4-colours-light-dark` | `4-colours-host-light-firefox`, `4-colours-host-dark-firefox`, `4-colours-peer-dark-chromium` |
+
+The green addition, amber comment and red strike read apart in both
+themes. The peer's own addition is the same green at alpha 0.18, the
+host's view of it 0.24. That looks deliberate; the case checks the hue
+only.
+
+### Item 5: a peer's presence tag over a code window
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Vault share (suggest). Host puts a fence in item 2, the commenter's caret goes at the start of item 3, right under the window. On the host, its tag is hit-tested whole over the window. Then the reverse: the host's caret, seen by the commenter. | pass | pass | `accept-suggest-5-tag-over-window-two-browsers`, `-peer-page` | `5-tag-host-light-firefox`, `5-tag-peer-light-chromium` |
+
+### What failed or looked wrong, ranked
+
+1. **Item 1: after a return, an addition the suggester deletes by hand
+   stays offered on the host** (`accept-suggest-1-vault-return-*`, open,
+   4/4 runs). Steps:
+   1. Make a whole-vault share with comment rights.
+   2. The peer adds a word at the end of item 1 and deletes "already" in item 3.
+   3. The peer opens `test.md`, then `sharing.md` again.
+   4. The peer double-clicks her added word and presses Backspace.
+
+   The peer's note shows only a space pending. The host still draws the
+   word with ✓/×, and keeps doing so across later returns. The host's ✓
+   on it is titled `deleting “”` and in fact commits the item-3 deletion
+   (and a double space): the owner accepts a change in another item than
+   the one he points at.
+   - Not data loss: the taken-back word never lands.
+   - Not a leak.
+   - It is a misleading commit. The builder's rebase rule for an edit to
+     an earlier stretch holds without a return
+     (`accept-suggest-1n-by-hand-without-leaving` passes) but not after
+     one.
+2. **Item 3, neighbour: runs apart are chained**
+   (`accept-suggest-3-two-runs-two-controls`, open). Two separate runs
+   (item 1, item 3) are one dependency chain. × on the first drops the
+   second, and ✓ on the second takes the first. The titles say so, and
+   pointing at the first ✓ outlines only the first run, but a reviewer
+   cannot take the later run alone or drop the earlier alone. The
+   builder's note calls this by design ("one Automerge chain"). The lead
+   decides whether that is acceptable for item 3's "what will be
+   committed". Not a security hole.
+3. Minor, seen in a Firefox shot (`4-colours-host-light-firefox`): a
+   small "⋯" box is drawn over "settings)," in item 1 next to a
+   commented word, covering text. Not in a case.
+
+### Verdicts
+
+- Item 1 (leave/return, duplication, own marks, withdraw): **fails**. No
+  duplication, marks from the first key and stable across returns, and
+  withdrawal of one, several and all all work. But deleting an earlier
+  addition by hand after a return leaves the host offering it, with a ✓
+  that commits something else.
+- Item 2 (embedding files while live): **passes as asked** (```, ~~~,
+  return, live off and on).
+- Item 3 (controls' placement and what they commit): **passes with a
+  neighbour failing** (runs apart are chained).
+- Item 4 (colours): **passes as asked**, light and dark.
+- Item 5 (presence tag over a code window): **passes as asked**.

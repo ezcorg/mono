@@ -4,6 +4,31 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- (m5 suggest, post-acceptance) Firefox, the acceptance shot
+  `m5-accept-suggest-4-colours-host-light-firefox.png`: with a word
+  selected to comment on ("command"), a small "⋯" box stands over
+  "settings)," on the line under it. It is the comments' chrome (the
+  selection's menu button by the selected word), not the suggestions'
+  (looked at ten minutes; nothing of live/ draws a "⋯"). For the comments
+  stream.
+
+- (m5 suggest) After joining by the title bar, the field keeps the link
+  and its dropdown stays open over the note while the person types in the
+  note; it takes the clicks meant for what is under it (a suggestion's ×
+  was a row's press). Escape in the field closes it (the scenarios do
+  that, `closeTitleBarList`).
+- (m5 suggest) A whole-vault share of the demo (its snapshot, hundreds of
+  files) takes 15-50 s to make on this VM and the joiner's note up to 60 s
+  to arrive (Firefox, under load); the joiner's file search answers late
+  while it replicates.
+- (m5 suggest) The fence input rule `^```name\s$` never fires when typed
+  key by key: the bare ```` ``` ```` rule takes the third backtick first and
+  opens the field. Only a pasted or IME-inserted `` ```name `` reaches it.
+- (m5 suggest) `acc3-away30-edit` and `accept-settings-sides-*` fail now
+  and then at the base (a4b90929) too (1 of 2 runs, three runs, both
+  browsers at 2 workers): the second `settings` typed in the peer's title
+  bar enters the settings mode without its "Open the settings file" row,
+  and `openSettingsFile` waits for it.
 - (doodle, m4) codeblock.test.ts "writes a fence typed with ``` and no
   language as a plain one" fails now and then in its file at this tip's
   parent too (1 of 3 runs): nothing typed after the stub before it was
@@ -330,7 +355,11 @@ Incidental findings, deferred (see AGENTS.md).
   further; timing-dependent (it failed at 8 s a run, passes at 13 s under
   load). The gate run then reproduced it with `finish-twin-concurrent-press`
   (Firefox) while `-none` passed: the replayed press is needed. Both
-  cases `open`.
+  cases `open`. (m5 suggest: traced and fixed. The press was carried to
+  task B rightly; Automerge's `updateBlock` puts a new marker for B, and
+  the host's words typed at the end of A, concurrently, were ordered
+  after it by op id: index-map.ts `updateMarker` writes the attribute
+  into the marker's own map. The markers are lifted.)
 - A peer's own-line URL now waits live mode's `maxWait` (2 s) before its
   preview is asked for (the receiving side's debounce): its card comes
   that much later. The typing side still asks for its own half-typed
@@ -1319,7 +1348,7 @@ Incidental findings, deferred (see AGENTS.md).
   by `keepCaret`; the press point (`heldClick`) is used only for a
   collapsed caret. Only Home, End, ← and → (with or without Shift) are
   kept as caret keys while held; ↑ ↓ and word moves are not.
-- (round 6, open.) `critic5-first-click-other-made-twin` passed in the
+- (round 6, open; m5 suggest: fixed, see the item 1 entry above.) `critic5-first-click-other-made-twin` passed in the
   first two `--grep critic` runs of the round and then failed every run
   in both browsers, alone too, and the same on the round's base
   (2279ead7): both sides end with ONE task, ticked, holding two

@@ -614,8 +614,15 @@ every line tinted as proposed, and fences suggested side by side are one
 window with a tab each). A suggestion inside a fence's code is drawn in
 the code (struck, and the proposed text after it), a fence removed has
 its code struck, each with ✓ and × after its code (codeblock's
-`setCodeSuggestions`). Beside it, for a contributor, ✓
-and × (titled "Accept suggestion by Carol" and "Reject", the suggester's
+`setCodeSuggestions`). An insertion is tinted in the suggestions' own
+green (`--ezco-mde-suggestion-color`), apart from the comments' amber and
+the deletions' red. For a contributor, ✓ and × stand at the end of each
+*run*: one suggester's suggestions with none of the note's own words
+between them (a word and the fence after it, adjacent items), in prose or
+in code; they take or drop the whole run, and pointing at them (or
+focusing one) outlines exactly what a press commits, the suggestions it
+brings or drops with it included (titled "Accept suggestion by Carol",
+"Accept 2 suggestions by Carol" and "Reject", the suggester's
 hue around them; ↓ from the end of the block reaches ✓, ←/→ between them,
 Enter presses, ↑ or Escape go back). A suggested fence named by a file no
 fence of the note names is a proposed file ("new file"): ✓ puts the fence
@@ -624,10 +631,23 @@ said on the card ("a file of this name exists") and ✓ asks which to keep
 (your file, left as it is and kept out of the note: the fence keeps the
 name with an empty body; or theirs written beside it as a conflict copy
 the fence then names): never written over. A hidden path is never
-created. Pending to
-its author (a suggester's successive edits to one stretch are one
-suggestion, what she took back shown nowhere; a rejection reaches her, her
-text leaves her note, and a notice says who rejected it); a change by a key with no grant is refused and never
+created. A suggester's own changes are in her own note, always (as she
+types, and read back from her history on a return to the note or a
+reload), drawn as the others see them from the first key: what she adds
+tinted, what she takes out struck where it stood, against the note as the
+others have it (`LiveSession.pendingBase`, `live/own-suggestions.ts`;
+in a fence by its code block, codeblock's `CodeSuggestion.own`).
+Her successive edits to one stretch are one suggestion (what she took back
+shown nowhere; editing an earlier stretch of hers makes her stretches
+again, each one suggestion). She withdraws a stretch with the × at its
+end, several with *Withdraw selected suggestions* over a selection, all
+with *Withdraw all my suggestions* or the double-× beside a stretch's ×:
+her changes leave her note and a `withdraw:` change of hers tells the
+others, who drop them (only ever her own: a withdrawal naming anyone
+else's is refused). *Stop editing live* puts her note back to the
+others' (her pending suggestions stay with the live history, shown again
+by *Edit live*). A rejection reaches her, her
+text leaves her note, and a notice says who rejected it; a change by a key with no grant is refused and never
 forwarded, and the live status says "provenance broken". Each peer's caret
 shows with its name (`live.presence`), inside a fence too, and their
 selection under it in their hue, translucent, as it changes (sent with
@@ -652,7 +672,12 @@ after it changes, only for a file the share covers (or one its person
 consented to) and never a hidden path or the note itself: a fence a peer
 names after any other file is shown to that person as a proposed file
 (✓ writes it). A file the writer's own person names in a fence's field is
-theirs: created and written as when not live, nothing asked. A file is written only while it still holds what this
+theirs: created and written as when not live, nothing asked. A file the
+share covers that this replica holds, named in an empty fence's field
+here (or by the fence rule's own name, ```` ```name ```` and a space),
+has its text read into the fence
+once, as this person's edit, so everyone's note has it (`~~~` opens a
+fence as backticks do). A file is written only while it still holds what this
 replica last read or wrote there; a file changed elsewhere is never
 written over (an edited fence's text goes to a conflict copy beside it).
 An inline node's marks (a bold wikilink) are carried with it.
