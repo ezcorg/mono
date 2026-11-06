@@ -42,6 +42,8 @@ export interface CodeSuggestionSpec {
     length: number
     insert?: string
     lines?: 'inserted' | 'deleted'
+    /** The suggester's own view (codeblock's `CodeSuggestion.own`). */
+    own?: boolean
     attributes?: Record<string, string>
     controls?: () => HTMLElement
     /** Kept controls while this stays the same (codeblock's `controlsKey`). */
@@ -78,7 +80,7 @@ export function innerDrawings(inner: DecorationSource | null | undefined): { car
             const suggestion = spec[CODE_SUGGESTION] as CodeSuggestionSpec | undefined
             if (suggestion) {
                 const to = decoration.from
-                suggestions.push({ id: suggestion.id, from: to - suggestion.length, to, insert: suggestion.insert, lines: suggestion.lines, attributes: suggestion.attributes, controls: suggestion.controls, controlsKey: suggestion.controlsKey })
+                suggestions.push({ id: suggestion.id, from: to - suggestion.length, to, insert: suggestion.insert, lines: suggestion.lines, ...(suggestion.own ? { own: true } : {}), attributes: suggestion.attributes, controls: suggestion.controls, controlsKey: suggestion.controlsKey })
                 parts.push(`s:${suggestion.signature}:${to}:${suggestion.length}`)
             }
         }

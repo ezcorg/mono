@@ -82,6 +82,24 @@ describe('Code suggestions', () => {
         expect(codeSuggestionsOf(view).map((s) => s.id)).toEqual(['s1'])
     })
 
+    it('draws the suggester’s own view: her text tinted in the code, what she took out struck before it, her control after', () => {
+        const view = mount('let first = 1 // mine')
+        const controls = () => {
+            const button = document.createElement('button')
+            button.className = 'own-x'
+            return button
+        }
+        // " // mine" (13–21) is hers; she took out "one" where it stood.
+        view.dispatch({ effects: setCodeSuggestions.of([{ id: 'own-1', from: 13, to: 21, insert: 'one', own: true, controls }]) })
+        expect(view.dom.querySelector('.cm-suggestion-ins')!.textContent).toBe(' // mine')
+        const struck = view.dom.querySelector('.cm-suggestion-del')!
+        expect(struck.textContent).toBe('one')
+        expect(struck.compareDocumentPosition(view.dom.querySelector('.cm-suggestion-ins')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(view.dom.querySelector('.cm-suggestion-controls .own-x')).not.toBeNull()
+        // The code itself is unchanged: her text is the code's.
+        expect(view.state.doc.toString()).toBe('let first = 1 // mine')
+    })
+
     it('marks every line of a block proposed or removed', () => {
         const view = mount('one\ntwo')
         view.dispatch({ effects: setCodeSuggestions.of([{ id: 'n', from: 0, to: 0, lines: 'inserted' }]) })

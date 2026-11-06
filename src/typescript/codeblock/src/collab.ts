@@ -223,6 +223,10 @@ export interface CodeSuggestion {
     insert?: string
     /** Every line of the code is proposed (a new block), or removed. */
     lines?: 'inserted' | 'deleted'
+    /** The suggester's own view of her pending change: `from`–`to` is
+     *  the text she proposes, already in the code (tinted, not struck),
+     *  and `insert` what she took out (struck, before it). */
+    own?: boolean
     /** Set on its marks and widgets (a host's `data-suggestion`, `title`). */
     attributes?: Record<string, string>
     /** The host's controls (✓/×), drawn after the suggestion's end. */
@@ -268,6 +272,27 @@ function insertedEdgeX(caret: HTMLElement): number | null {
         return rect ? rect[side] : null
     }
     return edge(caret.previousSibling, 'right') ?? edge(caret.nextSibling, 'left')
+}
+
+/** What a suggester took out of the code, struck where it stood (her own
+ *  view: `CodeSuggestion.own`). Newlines drawn as `⏎`: it stands inline. */
+class StruckWidget extends WidgetType {
+    constructor(readonly id: string, readonly text: string, readonly attributes: Record<string, string>) {
+        super()
+    }
+    eq(other: StruckWidget) {
+        return other.id === this.id && other.text === this.text && JSON.stringify(other.attributes) === JSON.stringify(this.attributes)
+    }
+    toDOM() {
+        const dom = document.createElement('span')
+        dom.className = 'cm-suggestion-del'
+        for (const [name, value] of Object.entries(this.attributes)) dom.setAttribute(name, value)
+        dom.textContent = this.text.replace(/\n/g, '⏎')
+        return dom
+    }
+    ignoreEvent() {
+        return false
+    }
 }
 
 /** One line's worth of a suggestion's proposed text (the text up to a
@@ -356,7 +381,7 @@ class ControlsWidget extends WidgetType {
     }
 }
 
-const controlsSignature = (s: CodeSuggestion) => s.controlsKey ?? `${s.id}:${s.from}:${s.to}:${s.insert ?? ''}:${s.lines ?? ''}`
+const controlsSignature = (s: CodeSuggestion) => s.controlsKey ?? `${s.id}:${s.from}:${s.to}:${s.insert ?? ''}:${s.lines ?? ''}:${s.own ? 'own' : ''}`
 
 function suggestionDecorations(state: EditorState, suggestions: CodeSuggestion[]): DecorationSet {
     const ranges: Range<Decoration>[] = []
@@ -378,6 +403,14 @@ function suggestionDecorations(state: EditorState, suggestions: CodeSuggestion[]
         }
         const from = clamp(state, s.from)
         const to = clamp(state, Math.max(s.from, s.to))
+        if (s.own) {
+            // Hers: what she typed is the code's own text, tinted; what she
+            // took out stands struck before it.
+            if (to > from) ranges.push(Decoration.mark({ class: 'cm-suggestion-ins', attributes }).range(from, to))
+            if (s.insert) ranges.push(Decoration.widget({ widget: new StruckWidget(s.id, s.insert, attributes), side: -1 }).range(from))
+            if (s.controls) ranges.push(Decoration.widget({ widget: new ControlsWidget(s, controlsSignature(s)), side: 2 }).range(s.lines ? state.doc.length : to))
+            continue
+        }
         if (to > from) ranges.push(Decoration.mark({ class: 'cm-suggestion-del', attributes }).range(from, to))
         if (s.insert) {
             // Each line of it as a line: the first where it goes, the
