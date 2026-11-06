@@ -56,7 +56,14 @@ describe('Comments about a note', () => {
         expect(a.resolved).toBe(false)
         expect(textAt(editor, b.target.range)).toBe('lazy dog')
         // Highlighted in the note.
-        expect([...editor.view.dom.querySelectorAll('.ezco-mde-comment')].map((e) => e.textContent)).toEqual(['brown fox', 'lazy dog'])
+        // A range is drawn in pieces (its first and last characters apart):
+        // read each comment's words across its pieces.
+        const ranges = new Map<string, string>()
+        for (const e of editor.view.dom.querySelectorAll('.ezco-mde-comment')) {
+            const key = [...e.classList].find((c) => c.startsWith('ezco-mde-cr-'))!
+            ranges.set(key, (ranges.get(key) ?? '') + e.textContent)
+        }
+        expect([...ranges.values()]).toEqual(['brown fox', 'lazy dog'])
     })
 
     it('find a quoted passage in the prose, not in a fence that holds the same words, and in the fence when only it has them', async () => {
@@ -82,7 +89,7 @@ describe('Comments about a note', () => {
         editor.commands.resolveComment(byAuthor(comments, 'alice').id)
         await waitFor(() => byAuthor(comments, 'alice').resolved, 3000)
         expect(byAuthor(comments, 'alice').reactions.map((r) => r.emoji)).toEqual([RESOLVED])
-        expect(editor.view.dom.querySelector('.ezco-mde-comment.is-resolved')?.textContent).toBe('brown fox')
+        expect([...editor.view.dom.querySelectorAll('.ezco-mde-comment.is-resolved')].map((e) => e.textContent).join('')).toBe('brown fox')
         editor.commands.reopenComment(byAuthor(comments, 'alice').id)
         await waitFor(() => !byAuthor(comments, 'alice').resolved, 3000)
     })

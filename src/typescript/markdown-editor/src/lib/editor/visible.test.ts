@@ -150,7 +150,7 @@ describe('What the editor draws can be seen', () => {
         expect(problems).toEqual([])
     })
 
-    it('a comment’s thread: its tag, the byline, the text, the tools pointed at, a reaction, a reply’s composer and whom it answers, the reply field, a panel card', async () => {
+    it('a comment’s thread: its tag, the byline, the text, the tools pointed at, a reaction and React, a reply’s field, the reply field, a panel card and its quote', async () => {
         const files = {
             'Seen.md': '# Seen\n\nA paragraph worth a comment.\n',
             'comments/Seen/alice 2026-09-13 12.01.md': '![[Seen#:~:text=worth%20a%20comment]]\n\nA first word.\n',
@@ -187,19 +187,26 @@ describe('What the editor draws can be seen', () => {
         // The tools by a byline, shown once its message is pointed at.
         await userEvent.hover(message(bob).querySelector('.ezco-mde-comment-author') as HTMLElement)
         await waitFor(() => getComputedStyle(message(bob).querySelector('.ezco-mde-comment-tools')!).opacity === '1', 2000)
-        note(blank(message(bob).querySelector('.ezco-mde-comment-tool-button.is-react'), 'a reply’s React'))
+        // React at the end of the reactions' row (m5 comments-3), shown too.
+        await waitFor(() => getComputedStyle(message(bob).querySelector('.ezco-mde-comment-reactions > .is-react')!).opacity === '1', 2000)
+        note(blank(message(bob).querySelector('.ezco-mde-comment-reactions > .is-react'), 'a reply’s React'))
         note(blank(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply'), 'a reply’s Reply'))
         note(blank(message(bob).querySelector('.ezco-mde-comment-menu-button'), 'a reply’s menu'))
         ;(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply') as HTMLButtonElement).click()
-        await waitFor(() => !!card.querySelector('.ezco-mde-comment-reply-to'), 2000)
-        note(blank(card.querySelector('.ezco-mde-comment-reply-to'), 'whom a reply answers'))
-        note(unseen(card.querySelector('.is-reply-composer .ezco-mde-comment-text'), 'the reply’s field'))
-        // The panel's card, beside the note.
+        await waitFor(() => !!card.querySelector('.ezco-mde-comment-reply.is-nested .ezco-mde-comment-text'), 2000)
+        note(unseen(card.querySelector('.ezco-mde-comment-reply.is-nested .ezco-mde-comment-reply-field'), 'the reply’s field'))
+        // The panel's card, beside the note, not looked at (its quote and
+        // its replies' count): Escape puts the composer away, then the card.
         await userEvent.keyboard('{Escape}')
+        await waitFor(() => !card.querySelector('.ezco-mde-comment-reply.is-nested'), 2000)
+        editor.commands.focusComment(null)
+        await waitFor(() => !comments.active(), 2000)
         editor.commands.toggleCommentsPanel()
         await waitFor(() => !container.querySelector('.ezco-mde-comment-margin')!.classList.contains('is-floating'), 3000)
         await frames(3)
         note(blank(container.querySelector('.ezco-mde-comments .ezco-mde-comment-card'), 'a panel card'))
+        note(blank(container.querySelector('.ezco-mde-comments .ezco-mde-comment-quoted-text'), 'a panel card’s quote'))
+        note(blank(container.querySelector('.ezco-mde-comments .ezco-mde-comment-replies-summary'), 'a panel card’s reply count'))
         editor.commands.toggleCommentsPanel()
         expect(problems).toEqual([])
     })

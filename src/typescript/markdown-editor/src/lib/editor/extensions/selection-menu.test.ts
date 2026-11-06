@@ -242,7 +242,7 @@ describe('Selection menu', () => {
         expect(composer.getBoundingClientRect().top - end.bottom).toBeLessThan(16)
         // The selection is the draft's range, drawn as such.
         expect([editor.state.selection.from, editor.state.selection.to]).toEqual([8, 19])
-        expect(editor.view.dom.querySelector('.ezco-mde-comment.is-draft')?.textContent).toBe('Hello world')
+        expect([...editor.view.dom.querySelectorAll('.ezco-mde-comment.is-draft')].map((e) => e.textContent).join('')).toBe('Hello world')
         // The composer gone, the button is back for the same selection.
         editor.commands.cancelComment()
         editor.commands.focus()

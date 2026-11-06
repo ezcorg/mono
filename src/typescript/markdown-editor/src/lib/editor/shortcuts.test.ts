@@ -221,7 +221,7 @@ describe('Comments', () => {
         const over = draft.closest('.ezco-mde-comment-over') as HTMLElement | null
         expect(over).not.toBeNull()
         expect(over!.hidden).toBe(false)
-        expect(container.querySelector('.ezco-mde-comment.is-draft')?.textContent).toBe('paragraph to comment')
+        expect([...container.querySelectorAll('.ezco-mde-comment.is-draft')].map((e) => e.textContent).join('')).toBe('paragraph to comment')
         const field = draft.querySelector('.ezco-mde-comment-text') as HTMLElement
         await waitFor(() => document.activeElement === field, 2000)
         await userEvent.keyboard('{Escape}')

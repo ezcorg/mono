@@ -42,7 +42,7 @@ const commentsOf = (page) =>
     page.evaluate(() => (window.editor?.storage.comments?.comments?.() ?? []).map((c) => ({ id: c.id, author: c.author, body: c.body, found: !!c.target.range, replies: c.replies.length })))
 
 /** The commented text drawn in the note (the decorations' text). */
-const markedTextOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-comment')].map((el) => el.textContent).join('|'))
+const markedTextOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-comment')].map((el) => el.textContent).join(''))  // (a range is drawn in pieces: read together)
 
 /** A comment on `page` whose body holds `words`. */
 const hasComment = async (page, words) => (await commentsOf(page)).some((c) => c.body.includes(words))
@@ -59,17 +59,29 @@ async function selectWord(page, word) {
     await idle(page)
     const at = await page.evaluate((w) => {
         const body = document.querySelector('.ezco-mde-body')
+        // The note's own text nodes, run together: a word may span several
+        // (a commented range's first and last characters are pieces of
+        // their own, m5 comments-3).
         const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+        const nodes = []
+        let text = ''
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             // Not a widget's text (a caret's name); the note itself is not
             // editable for a reader, so only a widget inside it counts.
             const widget = node.parentElement.closest('[contenteditable="false"]')
             if (widget && widget !== body && body.contains(widget)) continue
-            const i = node.textContent.indexOf(w)
-            if (i < 0) continue
+            nodes.push({ node, at: text.length })
+            text += node.textContent
+        }
+        const i = text.indexOf(w)
+        if (i >= 0) {
+            const find = (offset, end) => {
+                const hit = nodes.findLast((n) => (end ? n.at < offset : n.at <= offset))
+                return [hit.node, offset - hit.at]
+            }
             const range = document.createRange()
-            range.setStart(node, i)
-            range.setEnd(node, i + w.length)
+            range.setStart(...find(i, false))
+            range.setEnd(...find(i + w.length, true))
             range.startContainer.parentElement.scrollIntoView({ block: 'center' })
             const r = range.getBoundingClientRect()
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 }

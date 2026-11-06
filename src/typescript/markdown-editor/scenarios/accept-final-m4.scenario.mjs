@@ -556,7 +556,7 @@ add({
 // B2 (stream `comments`) and its follow-up (`comments-2`)
 // ==============================================================================
 
-const markedTextOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-comment')].map((el) => el.textContent).join('|'))
+const markedTextOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body .ezco-mde-comment')].map((el) => el.textContent).join(''))  // (a range is drawn in pieces: read together)
 const panelOf = (page) =>
     page.evaluate(() => {
         const margin = document.querySelector('.ezco-mde-comment-margin')
@@ -682,7 +682,7 @@ add({
         t.eq(look.resolve, 0, 'c2-2: no Resolve action button on the card')
         t.step('reply to the thread')
         await clickOn(page, page.locator('.ezco-mde-comment-card:not([hidden]) .ezco-mde-comment-reply-field').first())
-        await t.within(page, () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-comment-message.is-composer')), 3000, 'the composer takes the focus')
+        await t.within(page, () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-comment-message.is-composer, .ezco-mde-comment-reply')), 3000, 'the composer takes the focus')
         const words = trimmedWord(` Maintainer replies ${rnd()}`)
         await typeKeys(page, words)
         await page.keyboard.press('Control+Enter')
@@ -690,7 +690,8 @@ add({
         t.step('react on the comment')
         const msg = page.locator(`.ezco-mde-comment-message[data-comment="${id}"]`).first()
         await msg.hover()
-        await clickOn(page, msg.locator(':scope > .ezco-mde-comment-bubble > .ezco-mde-comment-head .is-react').first())
+        // (React stands at the end of the reactions' row since m5 comments-3.)
+        await clickOn(page, msg.locator(':scope > .ezco-mde-comment-bubble .is-react').first())
         const cell = page.locator('.ezco-mde-emoji-cell').first()
         await waitFor(page, async () => (await cell.count()) > 0, 3000, 'the reactions grid')
         await clickOn(page, cell)
@@ -700,7 +701,7 @@ add({
         const mineMsg = page.locator(`.ezco-mde-comment-message[data-comment="${mine}"]`).first()
         await mineMsg.hover()
         await clickOn(page, mineMsg.locator(':scope > .ezco-mde-comment-bubble > .ezco-mde-comment-head .is-reply').first())
-        await t.within(page, () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-comment-message.is-composer')), 3000, 'the nested composer takes the focus')
+        await t.within(page, () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-comment-message.is-composer, .ezco-mde-comment-reply')), 3000, 'the nested composer takes the focus')
         const deep = trimmedWord(` Nested reply ${rnd()}`)
         await typeKeys(page, deep)
         await page.keyboard.press('Control+Enter')

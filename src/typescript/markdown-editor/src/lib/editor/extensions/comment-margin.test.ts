@@ -5,7 +5,10 @@ import { memoryVfs, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { createEditor, MarkdownEditor, settingsOf as settingsOfEditor } from '../index'
 import { frames as raf, getMarkdownContent, rangeOf, tool, trackEditors, viaMenu as choose, waitFor } from '../../../test/utils'
-import { authorOf, type CommentsStorage } from './comments'
+import { authorOf, trimmedToText, type CommentsStorage } from './comments'
+import { rangeClass } from './comment-hover'
+import { quotedParts, quoteText } from './comment-quote'
+import { ago, refreshTimes, when } from './comment-render'
 
 /**
  * Comments in a real browser: measured boxes, so a card that drifts from
@@ -71,19 +74,24 @@ const card = (c: HTMLElement, id: string) =>
     (within(c).querySelector(`.ezco-mde-comment-card[data-comment="${id}"]`) ?? inlineCards(c).find((e) => e.dataset.comment === id) ?? null) as HTMLElement
 const visibleCards = (c: HTMLElement) => [...[...within(c).querySelectorAll<HTMLElement>('.ezco-mde-comment-card')].filter((e) => !e.hidden && !margin(c).hidden), ...inlineCards(c)]
 const anchorTop = (editor: MarkdownEditor, comments: CommentsStorage, id: string) => editor.view.coordsAtPos(comments.comments().find((c) => c.id === id)!.anchor!).top
+/** The words of the pieces matching `selector`, together (a range is drawn
+ *  in pieces: its first and last characters apart). */
+const wordsOf = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((e) => e.textContent).join('')
 const overlap = (a: DOMRect, b: DOMRect) => a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
 const messageOf = (el: HTMLElement, id: string) => el.querySelector(`.ezco-mde-comment-message[data-comment="${id}"]`) as HTMLElement
 /** The field of a reply being written to `message` (in its thread, or,
  *  for a comment, at its thread's foot), or of the edit in its bubble. */
 const composerIn = (message: HTMLElement) =>
     message.querySelector(
-        ':scope > .ezco-mde-comment-thread > .ezco-mde-comment-message.is-composer > .ezco-mde-comment-bubble > .ezco-mde-comment-content .ezco-mde-comment-text, :scope > .ezco-mde-comment-reply > .ezco-mde-comment-message.is-composer > .ezco-mde-comment-bubble > .ezco-mde-comment-content .ezco-mde-comment-text, :scope > .ezco-mde-comment-bubble > .ezco-mde-comment-content .ezco-mde-comment-text',
+        ':scope > .ezco-mde-comment-thread > .ezco-mde-comment-reply > .ezco-mde-comment-reply-field .ezco-mde-comment-text, :scope > .ezco-mde-comment-reply > .ezco-mde-comment-reply-field .ezco-mde-comment-text, :scope > .ezco-mde-comment-bubble > .ezco-mde-comment-content .ezco-mde-comment-text',
     ) as HTMLElement | null
 /** The replies under `message`, when shown. */
 const threadOf = (message: HTMLElement) => message.querySelector(':scope > .ezco-mde-comment-thread') as HTMLElement | null
-/** `message`'s own tools, by its byline (React, Reply, the menu). */
+/** `message`'s own tools, by its byline (Reply for a reply, the menu). */
 const toolsOf = (message: HTMLElement) => message.querySelector(':scope > .ezco-mde-comment-bubble > .ezco-mde-comment-head > .ezco-mde-comment-tools') as HTMLElement | null
-const composerBlockIn = (el: HTMLElement) => el.querySelector('.ezco-mde-comment-message.is-composer') as HTMLElement | null
+const composerBlockIn = (el: HTMLElement) => el.querySelector('.ezco-mde-comment-message.is-composer, .ezco-mde-comment-reply-field.is-composing') as HTMLElement | null
+/** `message`'s React, at the end of its reactions' row (m5 comments-3). */
+const reactOf = (message: HTMLElement) => message.querySelector(':scope > .ezco-mde-comment-bubble > .ezco-mde-comment-reactions > .is-react') as HTMLButtonElement | null
 /** Choose `label` from a message's chevron menu. */
 const viaMenu = (message: HTMLElement, label: string) => choose(tool(message, 'Comment menu'), label, '.ezco-mde-comment-menu')
 /** How far a card beside the note has stepped out towards the text (negative: left). */
@@ -174,21 +182,24 @@ describe('Comments float over the note', () => {
         expect(getComputedStyle(bubble).boxShadow).toBe('none')
         expect(getComputedStyle(bubble).borderTopWidth).toBe('0px')
         expect(getComputedStyle(bubble).getPropertyValue('--ezco-mde-text-base').trim()).toBe('16px')
-        // One affordance per act (m4 comments-2): no row under the text;
-        // React and the menu by the byline (no Reply there for the
-        // comment: its reply is the field under the thread, alone).
+        // The menu by the byline (no Reply there for the comment: its reply
+        // is the field under the thread); React at the end of the
+        // reactions' row, shown on the message pointed at (m5 comments-3).
         const top = bubble.parentElement as HTMLElement
         expect(bubble.querySelector('.ezco-mde-comment-foot-row, .ezco-mde-comment-foot')).toBeNull()
-        expect([...toolsOf(top)!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['React', 'Comment menu'])
+        expect([...toolsOf(top)!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Comment menu'])
+        expect(reactOf(top)?.getAttribute('aria-label')).toBe('React')
+        expect(getComputedStyle(reactOf(top)!).opacity).toBe('0')
         const quick = top.querySelector(':scope > .ezco-mde-comment-reply') as HTMLElement
         expect([...quick.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Reply…'])
         // The tools rest unseen until the message is pointed at.
         expect(getComputedStyle(toolsOf(top)!).opacity).toBe('0')
         // There is no close button: the chevron's menu has Close, in the
-        // last of its groups; neither Reply nor the reactions are in it.
+        // last of its groups; Reply and React first, then what changes or
+        // settles the comment as one group (m5 comments-3), no Open as file.
         expect(tool(visibleCards(container)[0], 'Close')).toBeUndefined()
-        expect(await menuLabels(visibleCards(container)[0])).toEqual(['Edit', 'Resolve', 'Open as file', 'Delete', 'Show in comments panel', 'Close'])
-        expect(menuGroups).toBe(5)
+        expect(await menuLabels(visibleCards(container)[0])).toEqual(['Reply', 'React', 'Edit', 'Resolve', 'Delete', 'Show in comments panel', 'Close'])
+        expect(menuGroups).toBe(3)
         expect(document.querySelector('.ezco-mde-comment-menu .ezco-mde-reaction-grid')).toBeNull()
         // The byline: a disc of initials, who, when, then the fold; the tools at the right.
         const head = visibleCards(container)[0].querySelector('.ezco-mde-comment-head') as HTMLElement
@@ -199,8 +210,10 @@ describe('Comments float over the note', () => {
         expect(visibleCards(container)[0].querySelectorAll('.ezco-mde-comment-message').length).toBe(2)
         expect(visibleCards(container)[0].querySelector('.ezco-mde-comment-author')?.textContent).toBe('@alice')
         const bob = comments.comments().find((c) => c.id === second)!.replies[0].id
-        // Bob's reply has React, Reply (to bob: nested) and the menu.
-        expect([...toolsOf(messageOf(visibleCards(container)[0], bob))!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['React', 'Reply to @bob', 'Comment menu'])
+        // Bob's reply has Reply (to bob: nested) and the menu by its
+        // byline, React in its reactions' row.
+        expect([...toolsOf(messageOf(visibleCards(container)[0], bob))!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Reply to @bob', 'Comment menu'])
+        expect(reactOf(messageOf(visibleCards(container)[0], bob))).not.toBeNull()
         expect(tool(messageOf(visibleCards(container)[0], bob), 'Show 1 reply').textContent).toBe('1 reply')
         tool(messageOf(visibleCards(container)[0], bob), 'Show 1 reply').click()
         await waitFor(() => visibleCards(container)[0].querySelectorAll('.ezco-mde-comment-message').length === 3, 2000)
@@ -269,7 +282,7 @@ describe('Comments float over the note', () => {
     it('keeps a resolved comment findable in the note, and reopens it', async () => {
         const { editor, container, comments } = await open(900, 'float')
         const done = idOf(comments, 'Done already.')
-        expect(editor.view.dom.querySelector('.ezco-mde-comment.is-resolved')?.textContent).toBe('Paragraph 10 says')
+        expect(wordsOf(editor.view.dom, '.ezco-mde-comment.is-resolved')).toBe('Paragraph 10 says')
         editor.commands.focusComment(done)
         await waitFor(() => !!card(container, done), 2000)
         expect(card(container, done).textContent).toContain('Resolved')
@@ -288,7 +301,7 @@ describe('Comments float over the note', () => {
         const { editor, container, comments } = await open(900, 'float', files, 'theo', true)
         await waitFor(() => comments.comments().length === 5, 3000)
         const overlap = editor.view.dom.querySelector('.ezco-mde-comment-stack') as HTMLElement
-        expect(overlap?.textContent).toBe('Paragraph 2 says')
+        expect(wordsOf(editor.view.dom, '.ezco-mde-comment-stack')).toBe('Paragraph 2 says')
         const narrow = idOf(comments, 'First.')
         const wide = idOf(comments, 'Overlapping.')
         // The narrowest first, then the next, then round again.
@@ -433,10 +446,11 @@ describe('A column of comments', () => {
         await waitFor(() => comments.active() === third, 2000)
         await waitFor(() => Math.abs(card(container, third).getBoundingClientRect().top - anchorTop(editor, comments, third)) < 2, 2000)
         expect(card(container, third).classList.contains('is-active')).toBe(true)
-        expect(container.querySelector('.ezco-mde-comment.is-active')?.textContent).toBe('Paragraph 3 says')
+        expect(wordsOf(container, '.ezco-mde-comment.is-active')).toBe('Paragraph 3 says')
         // A card whose words are in the frame is at full strength (m4
-        // comments-2): the one looked at, and here every one, the note's
-        // ink, opaque.
+        // comments-2), in the note's ink, opaque; while one is looked at,
+        // the others recede with the note (the spotlight, m5 comments-3),
+        // and come back once none is.
         const ink = (id: string) => getComputedStyle(card(container, id).querySelector('.ezco-mde-comment-body') as HTMLElement).color
         const fg = getComputedStyle(editor.view.dom).getPropertyValue('--ezco-mde-fg').trim()
         const probe = document.createElement('span')
@@ -445,9 +459,12 @@ describe('A column of comments', () => {
         const fgColour = getComputedStyle(probe).color
         probe.remove()
         await waitFor(() => ink(third) === fgColour, 2000)
-        await waitFor(() => ink(idOf(comments, 'First.')) === fgColour, 2000)
         expect(card(container, idOf(comments, 'First.')).classList.contains('is-in-view')).toBe(true)
-        expect(getComputedStyle(card(container, idOf(comments, 'First.'))).opacity).toBe('1')
+        await waitFor(() => Number(getComputedStyle(card(container, idOf(comments, 'First.'))).opacity) < 0.5, 2000)
+        expect(ink(idOf(comments, 'First.'))).not.toBe(fgColour)
+        editor.commands.focusComment(null)
+        await waitFor(() => ink(idOf(comments, 'First.')) === fgColour, 2000)
+        await waitFor(() => getComputedStyle(card(container, idOf(comments, 'First.'))).opacity === '1', 2000)
         const boxes = visibleCards(container).map((c) => c.getBoundingClientRect())
         for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(overlap(boxes[i], boxes[j])).toBe(false)
     })
@@ -497,7 +514,7 @@ describe('Writing', () => {
         await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
         const field = container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text') as HTMLElement
         expect(field.classList.contains('ezco-mde-body')).toBe(true)
-        expect(container.querySelector('.ezco-mde-comment.is-draft')?.textContent).toBe('number 5')
+        expect(wordsOf(container, '.ezco-mde-comment.is-draft')).toBe('number 5')
         await waitFor(() => document.activeElement === field, 2000)
         await userEvent.keyboard('Which *five*? ')
         await waitFor(() => !!field.querySelector('em'), 2000)
@@ -553,7 +570,7 @@ describe('Writing', () => {
         expect(comments.comments().length).toBe(5)
     })
 
-    it('writes a reply under its comment, keeps the draft, and closes on Cancel', async () => {
+    it('writes a reply in the field under its comment, keeps the draft, and puts it away on Escape', async () => {
         const { editor, container, comments } = await open(900, 'float')
         const first = idOf(comments, 'First.')
         editor.commands.focusComment(first)
@@ -562,17 +579,26 @@ describe('Writing', () => {
         // The comment's reply is the field under its thread (study 01's).
         tool(messageOf(card(container, first), first), 'Reply…').click()
         await waitFor(() => !!composerIn(messageOf(card(container, first), first)), 2000)
-        // In its place, a bubble of its own framed in the accent, saying
-        // whom it answers.
-        const block = messageOf(card(container, first), first).querySelector(':scope > .ezco-mde-comment-reply > .ezco-mde-comment-message.is-composer.is-reply-composer') as HTMLElement
-        expect(block).not.toBeNull()
-        expect(block.querySelector('.ezco-mde-comment-reply-to')?.textContent).toBe('Reply to @alice')
-        expect(getComputedStyle(block.querySelector('.ezco-mde-comment-bubble')!).borderTopWidth).toBe('1px')
+        // Written in the field itself, which stays (the disc beside it, no
+        // "Reply to @…": a reply is not always to the thread's author), its
+        // one button under it, no Cancel (m5 comments-3).
+        const foot = messageOf(card(container, first), first).querySelector(':scope > .ezco-mde-comment-reply') as HTMLElement
+        expect(foot.querySelector(':scope > .ezco-mde-comment-avatar')).not.toBeNull()
+        expect(foot.querySelector(':scope > .ezco-mde-comment-reply-field.is-composing')).not.toBeNull()
+        expect(card(container, first).querySelector('.ezco-mde-comment-reply-to, .is-reply-composer')).toBeNull()
+        expect([...foot.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Reply'])
+        expect(foot.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('Reply…')
         const field = composerIn(messageOf(card(container, first), first))!
         await waitFor(() => document.activeElement === field, 2000)
         await userEvent.keyboard('Half a thought')
         await waitFor(() => localStorage.getItem(`ezco-mde-comment-draft:Review.md:${first}:reply`) === 'Half a thought', 2000)
-        tool(card(container, first), 'Cancel').click()
+        // Escape puts it away, the field back and holding the focus; Escape
+        // again closes the card.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !composerIn(messageOf(card(container, first), first)), 2000)
+        expect(comments.active()).toBe(first)
+        await waitFor(() => document.activeElement === tool(messageOf(card(container, first), first), 'Reply…'), 2000)
+        await userEvent.keyboard('{Escape}')
         await waitFor(() => comments.active() === null, 2000)
         expect(margin(container).hidden).toBe(true)
         await waitFor(() => editor.isFocused, 2000)
@@ -603,9 +629,11 @@ describe('Writing', () => {
         tool(messageOf(card(container, first), first), 'Reply…').click()
         await waitFor(() => document.activeElement === composerIn(messageOf(card(container, first), first)), 2000)
         await userEvent.keyboard('Started here')
-        // The composer's menu offers the one long way: the document as the note.
-        expect(await menuLabels(composerBlockIn(card(container, first))!)).toEqual(['Open as file'])
-        await viaMenu(composerBlockIn(card(container, first))!, 'Open as file')
+        // No menu offers the long way any more (m5 comments-3: the
+        // maintainer is weighing where it belongs); the command still
+        // makes the document and opens it as the note.
+        expect(composerBlockIn(card(container, first))!.querySelector('.ezco-mde-comment-menu-button')).toBeNull()
+        editor.commands.replyToComment(first, 'Started here', { open: true })
         // The reply's document, loaded as the note (the comments shown are
         // then the reply's own): its reference quotes the comment it answers,
         // and what was typed is under it.
@@ -619,15 +647,17 @@ describe('Writing', () => {
         expect(editor.getText()).toContain('Started here')
     })
 
-    it('reacts by the byline’s React and the full grid (not from the menu), resolves and closes, and shows the four most given reactions', async () => {
+    it('reacts by the reactions’ React (and the menu’s) and the full grid, resolves and closes, and shows the four most given reactions', async () => {
         const { editor, container, comments, vault } = await open(1100, 'column')
         const third = idOf(comments, 'Third, same line.')
         editor.commands.focusComment(third)
         await waitFor(() => card(container, third)?.classList.contains('is-active'), 2000)
-        // React, by the byline, opens on the reactions to give: the common
-        // ones, two rows. The menu holds none (one affordance per act).
-        const react = () => tool(toolsOf(messageOf(card(container, third), third))!, 'React')
-        expect(await menuLabels(messageOf(card(container, third), third))).not.toContain('Reply')
+        // React, at the reactions' row's end, opens on the reactions to
+        // give: the common ones, two rows. The menu has React and Reply
+        // too (m5 comments-3).
+        const react = () => reactOf(messageOf(card(container, third), third))!
+        const labels = await menuLabels(messageOf(card(container, third), third))
+        expect(labels.slice(0, 2)).toEqual(['Reply', 'React'])
         react().click()
         await waitFor(() => !!document.querySelector('.ezco-mde-reactions .ezco-mde-reaction-grid'), 2000)
         const block = document.querySelector('.ezco-mde-reaction-grid') as HTMLElement
@@ -762,7 +792,7 @@ describe('Writing', () => {
         await waitFor(() => messageOf(card(container, second), bob) !== null, 2000)
     })
 
-    it('writes a reply to a reply in its thread, which opens for it, after its own replies, saying whom it answers', async () => {
+    it('writes a reply to a reply in its thread, which opens for it, after its own replies', async () => {
         const { editor, container, comments } = await open(1100, 'column')
         const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
         const bob = comments.comments().find((c) => c.id === second)!.replies[0].id
@@ -774,17 +804,17 @@ describe('Writing', () => {
         expect(threadOf(message())?.classList.contains('is-nested')).toBe(false)
         expect(threadOf(message())?.querySelector(`[data-comment="${bob}"]`)).not.toBeNull()
         expect(card(container, second).querySelector('.ezco-mde-comment-thread-frame, .ezco-mde-comment-foot-row, .is-replies')).toBeNull()
-        // ↩ by bob's byline: bob's thread opens, the composer last in it,
-        // after carol's answer, saying it answers bob.
+        // ↩ by bob's byline: bob's thread opens, the reply field last in
+        // it, after carol's answer (whom it answers is where it stands).
         tool(toolsOf(messageOf(card(container, second), bob))!, 'Reply to @bob').click()
         await waitFor(() => !!composerIn(messageOf(card(container, second), bob)), 2000)
         const thread = threadOf(messageOf(card(container, second), bob))!
         expect(thread.classList.contains('is-nested')).toBe(true)
-        expect([...thread.children].map((c) => c.getAttribute('data-comment') ?? c.className)).toEqual([carol, 'ezco-mde-comment-message is-composer is-reply-composer'])
-        expect(thread.querySelector('.ezco-mde-comment-reply-to')?.textContent).toBe('Reply to @bob')
+        expect([...thread.children].map((c) => c.getAttribute('data-comment') ?? c.className)).toEqual([carol, 'ezco-mde-comment-reply is-nested'])
+        expect(thread.querySelector('.ezco-mde-comment-reply-to')).toBeNull()
         await waitFor(() => document.activeElement === composerIn(messageOf(card(container, second), bob)), 2000)
-        // Cancel puts that composer away; the thread is still read.
-        tool(thread, 'Cancel').click()
+        // Escape puts that composer away; the thread is still read.
+        await userEvent.keyboard('{Escape}')
         await waitFor(() => !composerIn(messageOf(card(container, second), bob)), 2000)
         expect(comments.active()).toBe(second)
         expect(card(container, second)).not.toBeNull()
@@ -825,7 +855,8 @@ describe('Writing', () => {
         const first = idOf(comments, 'First.')
         expect([...toolsOf(messageOf(card(container, first), first))!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Comment menu'])
         expect(card(container, first).querySelector('.ezco-mde-comment-reply')).toBeNull()
-        expect(await menuLabels(messageOf(card(container, first), first))).toEqual(['Open as file', 'Hide comments panel'])
+        expect(await menuLabels(messageOf(card(container, first), first))).toEqual(['Hide comments panel'])
+        expect(reactOf(messageOf(card(container, first), first))).toBeNull()
         expect(card(container, first).querySelector('.ezco-mde-reaction-grid')).toBeNull()
     })
 
@@ -834,10 +865,10 @@ describe('Writing', () => {
         editor.commands.setTextSelection(rangeOf(editor, 'number 7'))
         editor.commands.startComment()
         await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
-        // Nothing typed yet: the composer's menu offers the long way; the
-        // document is made and loaded as the note.
-        expect(await menuLabels(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement)).toEqual(['Open as file'])
-        await viaMenu(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement, 'Open as file')
+        // Nothing typed yet: no menu offers the long way any more (m5
+        // comments-3); the command makes the document and loads it as the note.
+        expect(container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-menu-button')).toBeNull()
+        editor.commands.addComment({ body: '', ranges: [rangeOf(editor, 'number 7')], open: true })
         await waitFor(() => /^comments\/Review\/theo /.test((editor.storage as any).persistence.options.filepath ?? ''), 4000)
         const path = (editor.storage as any).persistence.options.filepath as string
         // The document exists, holding only its reference: not a comment until
@@ -858,7 +889,7 @@ describe('Writing', () => {
         await waitFor(() => !!card(container, first), 2000)
         tool(messageOf(card(container, first), first), 'Reply…').click()
         await waitFor(() => document.activeElement === composerIn(messageOf(card(container, first), first)), 2000)
-        await viaMenu(composerBlockIn(card(container, first))!, 'Open as file')
+        editor.commands.replyToComment(first, '', { open: true })
         await waitFor(() => /^comments\/Review\/theo /.test((editor.storage as any).persistence.options.filepath ?? ''), 4000)
         const path = (editor.storage as any).persistence.options.filepath as string
         expect(await vault.fs.exists(path)).toBe(true)
@@ -904,7 +935,7 @@ describe('Writing', () => {
         // The mark brings the composer back, on its words, with what was typed.
         draftMark()!.click()
         await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
-        expect(container.querySelector('.ezco-mde-comment.is-draft')?.textContent).toBe('number 7')
+        expect(wordsOf(container, '.ezco-mde-comment.is-draft')).toBe('number 7')
         await waitFor(() => (container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text') as HTMLElement).textContent === 'Half a comment', 2000)
         await waitFor(() => draftMark()?.classList.contains('is-open') === true, 2000)
         // Pressed again while open, the composer takes the focus back.
@@ -1627,5 +1658,171 @@ describe('What a comment shows', () => {
         await frames()
         expect((window as any).__ranImg).toBeUndefined()
         expect((window as any).__ranScript).toBeUndefined()
+    })
+})
+
+describe('After study 01 (m5 comments-3)', () => {
+    const RICH = [
+        '# Rich',
+        '',
+        'Plain *Italic* and **Bold** text ends here.',
+        '',
+        '## A heading',
+        '',
+        'Then a paragraph with a [[Review|wikilink]] in it.',
+        '',
+        '| Name | Kind |',
+        '| --- | --- |',
+        '| alpha | first |',
+        '| beta | second |',
+        '',
+        '```ts',
+        'const answer = 42',
+        'console.log(answer)',
+        '```',
+        '',
+        'An image ![a small cat](cat.png) and an embed ![[Review]] close.',
+        '',
+    ].join('\n')
+    const RICH_FILES: Record<string, string> = {
+        ...FILES,
+        'Rich.md': RICH,
+        'comments/Rich/alice 2026-09-13 12.10.md': '![[Rich#:~:text=Italic%20and%20Bold%20text]]\n\nOn marks.\n',
+        'comments/Rich/bob 2026-09-13 12.11.md': '![[comments/Rich/alice 2026-09-13 12.10#:~:text=On%20marks.]]\n\nAgreed.\n',
+    }
+    async function openRich(layout: Layout) {
+        const vault = await Vault.open(memoryVfs(RICH_FILES), { watch: false, identity: 'theo' })
+        const made = await openVault(RICH_FILES, {
+            vault,
+            path: 'Rich.md',
+            autoSave: true,
+            size: { width: 1100, height: 700, scroll: true },
+            services: ['resolver', 'index', 'search', 'files', 'comments'],
+            comments: { author: 'theo', margin: { layout } },
+        })
+        await waitFor(() => made.comments.comments().length === 1, 3000)
+        await frames()
+        return made
+    }
+
+    it('draws a range over marks in pieces that light together, the ends alone reaching past their glyphs', async () => {
+        const { editor, container, comments } = await openRich('float')
+        const id = comments.comments()[0].id
+        const pieces = () => [...container.querySelectorAll<HTMLElement>(`.ezco-mde-body .${rangeClass(id)}`)]
+        // One piece per text node, and the first and last characters apart
+        // (their own decorations: the only ones reaching past their glyphs).
+        await waitFor(() => pieces().length === 6, 2000)
+        expect(pieces().map((p) => p.textContent)).toEqual(['I', 'talic', ' and ', 'Bold', ' tex', 't'])
+        expect(pieces().map((p) => [p.classList.contains('is-start'), p.classList.contains('is-end')])).toEqual([[true, false], [false, false], [false, false], [false, false], [false, false], [false, true]])
+        // No piece reaches over the one before: the italic's last glyph whole.
+        const style = (p: HTMLElement) => getComputedStyle(p)
+        expect(pieces().slice(1).every((p) => style(p).marginLeft === '0px')).toBe(true)
+        expect(pieces().slice(0, -1).every((p) => style(p).marginRight === '0px')).toBe(true)
+        expect(style(pieces()[0]).marginLeft).toBe('-3px')
+        expect(style(pieces()[5]).marginRight).toBe('-3px')
+        const rest = style(pieces()[0]).backgroundColor
+        // Pointed at, any piece lights them all (a sheet, not a class on the
+        // pieces: ProseMirror would draw the block again).
+        await userEvent.hover(pieces()[2])
+        await waitFor(() => comments.hovered().includes(id), 2000)
+        await waitFor(() => pieces().every((p) => style(p).backgroundColor !== rest && style(p).backgroundColor === style(pieces()[0]).backgroundColor), 2000)
+        expect(pieces().every((p) => p.getAttribute('class')!.split(' ').every((c) => !/hover/.test(c)))).toBe(true)
+        await userEvent.unhover(pieces()[2])
+        await waitFor(() => comments.hovered().length === 0, 2000)
+        await waitFor(() => pieces().every((p) => style(p).backgroundColor === rest), 2000)
+        // The tag lights the range too.
+        await userEvent.hover(markOfIn(container, id))
+        await waitFor(() => comments.hovered().includes(id), 2000)
+        await userEvent.unhover(markOfIn(container, id))
+        void editor
+    })
+
+    it('trims a selection ending at a code window’s start to the words chosen', async () => {
+        const { editor } = await openRich('float')
+        const beta = rangeOf(editor, 'second')
+        // The fence's first character's position: its content's start.
+        const code = rangeOf(editor, 'const answer').from
+        expect(trimmedToText(editor.state.doc, beta.from, code)).toEqual({ from: beta.from, to: beta.to })
+        expect(trimmedToText(editor.state.doc, beta.from, code + 5)).toEqual({ from: beta.from, to: code + 5 })
+        expect(trimmedToText(editor.state.doc, beta.to, code)).toBeNull()
+    })
+
+    it('quotes each kind of range in one line', async () => {
+        const { editor } = await openRich('float')
+        const span = (a: string, b: string) => [rangeOf(editor, a).from, rangeOf(editor, b).to] as const
+        const quote = (a: string, b: string) => quotedParts(editor.state.doc, ...span(a, b))
+        // Prose with marks: the words alone.
+        const end = rangeOf(editor, ' text ends').from + ' text'.length
+        expect(quotedParts(editor.state.doc, rangeOf(editor, 'Italic').from, end)).toEqual([{ kind: 'text', text: 'Italic and Bold text' }])
+        // A heading and the paragraph after it, a wikilink by its text.
+        expect(quoteText(quote('A heading', 'in it.'))).toBe('A heading Then a paragraph with a wikilink in it.')
+        // A table: its cells joined.
+        expect(quoteText(quote('alpha', 'second'))).toBe('alpha · first · beta · second')
+        // A code block: its first line, in code, "…" after it.
+        expect(quote('const answer', 'log(answer)')).toEqual([{ kind: 'code', text: 'const answer = 42 …' }])
+        // An image by its alt text, an embed by its name, set apart.
+        const media = quote('An image', 'close.')
+        expect(media.filter((p) => p.kind === 'embed').map((p) => p.text)).toEqual(['a small cat', 'Review'])
+        expect(quoteText(media)).toBe('An image a small cat and an embed Review close.')
+        // Across a paragraph into a code block.
+        expect(quote('beta', 'const answer').map((p) => p.kind)).toEqual(['text', 'code'])
+    })
+
+    it('shows the panel’s card quoting its words on one line, its replies behind their count until looked at', async () => {
+        const { editor, container, comments } = await openRich('column')
+        const id = comments.comments()[0].id
+        await waitFor(() => !!card(container, id), 2000)
+        const quoted = () => card(container, id).querySelector('.ezco-mde-comment-bubble.is-anchor > .ezco-mde-comment-quoted') as HTMLElement | null
+        const words = () => quoted()?.querySelector('.ezco-mde-comment-quoted-text')?.textContent
+        expect(words()).toBe('Italic and Bold text')
+        const text = quoted()!.querySelector('.ezco-mde-comment-quoted-text') as HTMLElement
+        expect(getComputedStyle(text).fontStyle).toBe('italic')
+        expect(getComputedStyle(text).whiteSpace).toBe('nowrap')
+        // Not looked at: the comment alone, "1 reply" for the rest.
+        expect(card(container, id).querySelectorAll('.ezco-mde-comment-message.is-reply').length).toBe(0)
+        expect(card(container, id).querySelector('.ezco-mde-comment-reply')).toBeNull()
+        const summary = card(container, id).querySelector('.ezco-mde-comment-replies-summary') as HTMLButtonElement
+        expect(summary.textContent).toBe('1 reply')
+        summary.click()
+        await waitFor(() => comments.active() === id, 2000)
+        await waitFor(() => card(container, id).querySelectorAll('.ezco-mde-comment-message.is-reply').length === 1, 2000)
+        expect(card(container, id).querySelector('.ezco-mde-comment-replies-summary')).toBeNull()
+        expect(card(container, id).querySelector('.ezco-mde-comment-reply')).not.toBeNull()
+        await waitFor(() => getComputedStyle(quoted()!.querySelector('.ezco-mde-comment-quoted-text')!).whiteSpace === 'normal', 2000)
+        // The words edited in the note: the quote follows, in place.
+        const box = quoted()
+        editor.commands.insertContentAt(rangeOf(editor, 'Bold').to, 'er')
+        await waitFor(() => words() === 'Italic and Bolder text', 2000)
+        expect(quoted()).toBe(box)
+        // The card's looked-at state has no background of its own.
+        expect(getComputedStyle(card(container, id)).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    })
+
+    it('says when in short, the whole time in its title, and keeps the clock in place', async () => {
+        const now = Date.parse('2026-09-20T12:00:00Z')
+        expect(ago('2026-09-20T11:59:40Z', now)).toBe('now')
+        expect(ago('2026-09-20T11:55:00Z', now)).toBe('5m')
+        expect(ago('2026-09-20T10:30:00Z', now)).toBe('1h')
+        expect(ago('2026-09-19T11:00:00Z', now)).toBe('1d')
+        expect(ago('2026-09-12T12:00:00Z', now)).toBe('1w')
+        expect(ago('2026-08-01T12:00:00Z', now)).toMatch(/^[A-Z][a-z]{2} \d{1,2}$|^\d{1,2} [A-Z][a-z]{2}$/)
+        expect(ago('2025-08-01T12:00:00Z', now)).toMatch(/2025/)
+        const { container, comments } = await openRich('float')
+        const id = comments.comments()[0].id
+        comments.focus(id)
+        await waitFor(() => !!card(container, id), 2000)
+        const time = card(container, id).querySelector('time.ezco-mde-comment-time') as HTMLTimeElement
+        expect(time.title).toBe(when(time.dateTime))
+        // Brought up to another moment: the text changes in place, nothing
+        // put in or taken out (nothing flashes).
+        const seen: MutationRecord[] = []
+        const watch = new MutationObserver((records) => seen.push(...records))
+        watch.observe(card(container, id), { subtree: true, childList: true, characterData: true })
+        expect(refreshTimes(card(container, id), Date.parse(time.dateTime) + 3 * 60_000)).toBeGreaterThan(0)
+        await raf(1)
+        watch.disconnect()
+        expect(time.textContent).toBe('3m')
+        expect(seen.filter((r) => r.type === 'childList').length).toBe(0)
+        expect(seen.some((r) => r.type === 'characterData')).toBe(true)
     })
 })

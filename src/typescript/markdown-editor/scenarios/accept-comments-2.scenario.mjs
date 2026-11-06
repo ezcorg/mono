@@ -84,16 +84,18 @@ const menuOf = (page) =>
 
 /** The message `id`'s own control `selector` (in its byline), a locator. */
 const ownControl = (page, id, selector) =>
-    page.locator(`.ezco-mde-comment-message[data-comment="${id.replace(/"/g, '\\"')}"]`).first().locator(`:scope > .ezco-mde-comment-bubble > .ezco-mde-comment-head ${selector}`).first()
+    page.locator(`.ezco-mde-comment-message[data-comment="${id.replace(/"/g, '\\"')}"]`).first().locator(`:scope > .ezco-mde-comment-bubble ${selector}`).first()
 
 /** The composer standing now: where it stands (the message whose thread
- *  holds it, or the card's foot), and what its head says. */
+ *  holds it, or the card's foot), and what says whom it answers (since m5
+ *  comments-3 nothing does: the reply field is written in where it
+ *  stands, `.ezco-mde-comment-reply`, nested in a reply's thread). */
 const composerOf = (page) =>
     page.evaluate(() => {
-        const box = document.activeElement?.closest('.ezco-mde-comment-message.is-composer')
+        const box = document.activeElement?.closest('.ezco-mde-comment-reply')
         if (!box) return null
         const holder = box.parentElement?.closest('.ezco-mde-comment-message')
-        return { under: holder?.dataset.comment ?? null, atFoot: !!box.closest('.ezco-mde-comment-reply'), to: box.querySelector('.ezco-mde-comment-reply-to')?.textContent ?? '' }
+        return { under: holder?.dataset.comment ?? null, atFoot: !box.classList.contains('is-nested'), to: box.closest('.ezco-mde-comment-card')?.querySelector('.ezco-mde-comment-reply-to')?.textContent ?? '' }
     })
 
 const comment = (page, id) => page.evaluate((cid) => {
@@ -146,7 +148,8 @@ for (const width of [1400, 1000]) {
             await clickOn(page, ownControl(page, id, '.ezco-mde-comment-menu-button'))
             const menu = await t.within(page, () => menuOf(page), 3000, 'the comment’s menu')
             t.expect(menu && !menu.grid, `no reactions in the menu (${JSON.stringify(menu)})`)
-            t.expect(menu && !menu.items.includes('Reply'), `no Reply in the menu (${JSON.stringify(menu?.items)})`)
+            // (m5 comments-3: Reply and React are in the comment's menu again.)
+            t.expect(menu && menu.items.includes('Reply') && menu.items.includes('React'), `Reply and React in the menu (${JSON.stringify(menu?.items)})`)
             await t.shot(page, 'menu')
             await page.keyboard.press('Escape')
             await t.within(page, async () => !(await menuOf(page)), 3000, 'the menu closed')
@@ -161,7 +164,7 @@ for (const width of [1400, 1000]) {
             await clickOn(page, ownControl(page, reply.id, '.is-reply'))
             const nested = await t.within(page, () => composerOf(page), 3000, 'the nested composer focused')
             t.eq(nested?.under, reply.id, 'the composer in the reply’s own thread')
-            t.expect(/Reply to @theo/.test(nested?.to ?? ''), `it says whom it answers (${JSON.stringify(nested?.to)})`)
+            t.eq(nested?.to, '', 'no “Reply to @…” (m5 comments-3: where it stands says it)')
             const deep = `Nested ${Math.random().toString(36).slice(2, 7)}`
             await typeKeys(page, deep)
             await t.shot(page, 'nested-composing')
@@ -173,7 +176,7 @@ for (const width of [1400, 1000]) {
             await clickOn(page, page.locator('.ezco-mde-comment-reply-field').first())
             const foot = await t.within(page, () => composerOf(page), 3000, 'the thread’s composer focused')
             t.expect(foot?.atFoot, `the composer at the thread’s foot (${JSON.stringify(foot)})`)
-            t.expect(/Reply to @alice/.test(foot?.to ?? ''), `it says whom it answers (${JSON.stringify(foot?.to)})`)
+            t.eq(foot?.to, '', 'no “Reply to @…” (m5 comments-3)')
             const top = `Thread ${Math.random().toString(36).slice(2, 7)}`
             await typeKeys(page, top)
             await t.shot(page, 'thread-composing')
@@ -571,7 +574,7 @@ scenarios.push({
         t.step('reply to the thread from Reply…')
         await clickOn(page, page.locator('.ezco-mde-comment-card:not([hidden]) .ezco-mde-comment-reply-field').first())
         const foot = await t.within(page, () => composerOf(page), 3000, 'the composer focused')
-        t.expect(!!foot?.to, `the composer says whom it answers (${JSON.stringify(foot)})`)
+        t.expect(foot && !foot.to, `no “Reply to @…”: the field stands under the thread it answers (m5 comments-3) (${JSON.stringify(foot)})`)
         const words = trimmedWord(sentence('Maintainer'))
         await typeKeys(page, words)
         await t.shot(page, 'composing')
@@ -579,7 +582,7 @@ scenarios.push({
         // never runs past the note's frame; what is more scrolls inside it).
         const fit = await page.evaluate(() => {
             const frame = document.querySelector('.mac-body').getBoundingClientRect()
-            const box = document.activeElement.closest('.ezco-mde-comment-message.is-composer')
+            const box = document.activeElement.closest('.ezco-mde-comment-message.is-composer, .ezco-mde-comment-reply')
             const buttons = [...box.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().width > 0).map((b) => Math.round(b.getBoundingClientRect().bottom))
             return { frameBottom: Math.round(frame.bottom), buttons }
         })
@@ -1065,7 +1068,9 @@ scenarios.push({
             return { x: Math.round(at.left), y: Math.round(at.top), el: el?.className?.toString().slice(0, 50), text: el?.textContent?.slice(0, 30) }
         }, demo)
         t.log('at the words', JSON.stringify(there))
-        t.expect(/travels/.test(there.text ?? ''), `the commented words drawn where the editor places them (${JSON.stringify(there)})`)
+        // (The element under that point is one piece of the range: the
+        // first character is a piece of its own since m5 comments-3.)
+        t.expect(/ravels/.test(there.text ?? ''), `the commented words drawn where the editor places them (${JSON.stringify(there)})`)
         await page.keyboard.press('Control+Home')
         await t.settled([page])
         await frames(page)
