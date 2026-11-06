@@ -1490,3 +1490,51 @@ committed `open` scenario.
 - Commits from 22:30Z on carry `Co-Authored-By: Claude Opus 5.5`: the
   operator moved the lead to that model (m28), and the trailer names the
   model that wrote them.
+
+# Mission 5, 2026-11-06
+
+The fifth brief (`/work/handoff/brief-5.md`) is the maintainer's list
+after trying the branch at a4b90929, plus three answers to mission 4's
+open questions:
+
+1. A share's coverage is evaluated when a peer asks, not frozen when
+   the share is made.
+2. Mission 4's leftovers are simply fixed.
+3. The typing replacements are on by default, quotes included.
+
+The process is mission 4's: one critique, then one acceptance pass on
+the critiqued code, one bounded fix round after each, land. The plan is
+20 hours. The lead's setup and decisions are in [m5-lead.md](m5-lead.md),
+each stream has an `m5-<stream>.md` note, the acceptance passes are in
+[m5-acceptance.md](m5-acceptance.md), and screenshots are under
+`shots/m5-*`.
+
+## What the fifth part of the branch contains
+
+| Commit | What | Why | How to try it | Status |
+|---|---|---|---|---|
+
+## The streams
+
+| Stream | Brief items | Budget | Builder | State |
+|---|---|---|---|---|
+| suggest | suggestions, live files, presence; the twin click | 8 h | Opus | building |
+| comments-3 | the comment marks, cards and panel after study 01 | 8 h | Opus | building |
+| tabs-2 | one tab strip shared with codeblock, per-tab state, the pane key, RTL | 8 h | Opus | building |
+| chrome-2 | the settings file, layout and layout-shift check, front matter, typing replacements, undo-sticks | 8 h | Opus | building |
+| eznote-2 | the TypeScript worker stops; icon candidates | 4 h | Opus | building |
+| share-coverage | coverage evaluated when asked; two shares of one note | 6 h | Opus | queued |
+| history | the document history panel | 8 h | Opus | queued |
+| doodle-2 | brush colour, custom tips, pressure; the conflict copy | 4 h | Opus | queued |
+
+## Gates on the branch
+
+## Critiques and what changed because of them
+
+## Acceptance
+
+## Unfinished or known broken
+
+## What I would do next
+
+## Questions for the maintainer
