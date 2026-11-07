@@ -267,6 +267,48 @@ Gates: `--grep accept-doodle` both browsers, 2 workers: 50/50, the open
 made-live case failing as recorded (2/2); storage (node) 170/170; vitest
 `doodle` 18/18; typecheck green. About 0.3 h.
 
+## Final-pass fix (01:49Z to 02:05Z)
+
+- **The finding** (data loss, `final-m5-doodle-2-n-made-live-peer-first`,
+  4 of 4): a doodle made while live, both stop, the peer draws (it reaches
+  the host), and the host's next stroke was kept nowhere, not even on the
+  host.
+- **Seen** (logged in the run): the host's pointerdown reached the sheet,
+  then the doodle's node view was destroyed and made again before the
+  pointerup, which the new sheet ignored (it never saw the pen go down).
+  Not `followDoodleFile`, nor codeblock's whole-document notify: both had
+  already given the host the peer's stroke. The rebuild came from the note
+  being read again (`refresh` → `takeExternal` → `setContent`): host and
+  peer both wrote the peer's stroke into the note (the peer drew it, the
+  host's fence forwarded it), the log merged the two (`mergeNoteDoodles`),
+  and the merge wrote the fence's body at column 0. The doodle sits in a
+  list item, so its body left the list's indentation: the list was read
+  with other markup and ProseMirror built it, and the doodle, anew.
+- **Fixed, the cause** (storage `merge.ts`): a doodle fence's body is
+  merged without its fence's indentation and given it back after, every
+  line (an empty one too, as the editor writes it), and the empty lines
+  before the closing fence kept as the winning side had them (the doodle
+  merge ends on `</svg>`). A body line short of the indentation is not a
+  body the merge is sure of: the copy. So a merged note is the note both
+  sides wrote, and taking it changes the fence's body alone.
+- **Fixed, the fragility** (`filesystem.ts`, `refresh`): while a stroke is
+  being drawn in the note (`.ezco-mde-doodle[data-drawing]`), the note's
+  new version is taken once the pen is up (pointerup or pointercancel, then
+  a task): by then the stroke is an edit, the note is unsaved and saves
+  first (merged by the log). Live mode's start and stop rebuild fences
+  too (SESSION.md).
+- **Tests**: storage `merge.test.ts` "keeps a fence in a list item
+  indented as the item" (fails before the fix: the body at column 0);
+  `doodle.test.ts` "keeps a stroke being drawn when the note is read again
+  meanwhile" (a list's start changed under a stroke; fails before: the
+  sheet was made again).
+- **Gates**: the case passes in both browsers; `--grep final-m5-doodle`
+  both browsers, 2 workers: 11/11; `--grep accept-doodle` both browsers:
+  50/50, and the open `doodle-2-off-line-made-live` now passes (2/2: share
+  coverage landed; its `open` mark is the lead's to lift); storage (node)
+  172/172; vitest Chromium `doodle`, `codeblock-refresh`, `autosave`,
+  `codeblock` 55/55, Firefox `doodle` 19/19; typecheck green. About 0.3 h.
+
 ## Dependencies
 
 None added.

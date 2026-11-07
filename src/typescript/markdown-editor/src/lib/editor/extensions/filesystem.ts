@@ -1493,6 +1493,24 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 // Moved on, or edited, meanwhile: the newer state stands.
                 if (!note || ticket !== latestLoad || storage.dirty || storage.options.filepath !== filepath) return
                 if (note.version !== null ? note.version === storage.version : note.content === known) return
+                // A stroke being drawn in one of the note's doodles: the note
+                // is taken once the pen is up. Taking it now may build the
+                // doodle's block anew (a list around it read with other
+                // attributes), and the new sheet never saw the pen go down:
+                // the stroke was dropped. Once up, the stroke is an edit, so
+                // the note is unsaved and its save (merged by the log) comes
+                // first; the refresh after that takes what is new.
+                if (editor.view.dom.querySelector('.ezco-mde-doodle[data-drawing]')) {
+                    const again = () => {
+                        window.removeEventListener('pointerup', again, true)
+                        window.removeEventListener('pointercancel', again, true)
+                        // After the sheet's own handler has made the stroke an edit.
+                        setTimeout(() => void storage.refresh())
+                    }
+                    window.addEventListener('pointerup', again, true)
+                    window.addEventListener('pointercancel', again, true)
+                    return
+                }
                 takeExternal(filepath, note)
             }))
 

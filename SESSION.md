@@ -604,6 +604,16 @@ Incidental findings, deferred (see AGENTS.md).
   autolink (an `appendTransaction`); redo after its undo has nothing to
   redo (the undo is outside the history); a peer's change between the
   undo and the key disarms it.
+### Mission 5, final-pass fix doodle-follow (found on the way)
+
+- A doodle's block built anew while a stroke is being drawn drops the
+  stroke (the new sheet never saw the pen go down). The note's `refresh`
+  now waits for the pen; live mode's start and stop (`rebuildFences`,
+  live.ts) and any other whole-document set do not.
+- storage's note merge (`mergeNoteDoodles`) knows a doodle fence at most
+  three spaces in: one in a nested list item (deeper) is not recognised,
+  so the note keeps its conflict copy there.
+
 ### Mission 5, stream tabs-2 (found on the way)
 
 - A workspace keeps an editor per tab, each with its own rail, comment

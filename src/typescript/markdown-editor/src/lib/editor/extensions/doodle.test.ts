@@ -5,6 +5,7 @@ import { addStroke, cleanDoodle, customTip, customTipOf, emptyDoodle, hull, outl
 import { mergeDoodle } from '@joinezco/storage'
 import { getMarkdownContent, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf } from '../settings'
+import { persistenceOf } from './filesystem'
 
 declare module 'vitest/browser' {
     interface BrowserCommands {
@@ -298,6 +299,35 @@ describe('A doodle in the note', () => {
         }
         expect(height(polygons.at(-1)!)).toBeGreaterThan(height(polygons[0]) * 2)
         await settingsOf(editor)!.unset('doodle.colours')
+    })
+
+    it('keeps a stroke being drawn when the note is read again meanwhile, the list around it built anew', async () => {
+        // The final pass's `final-m5-doodle-2-n-made-live-peer-first`: a
+        // peer's note came in during a stroke, the list holding the doodle
+        // was read with other attributes and built anew, and the new sheet
+        // never saw the pen go down: the stroke was dropped. The note is
+        // taken once the pen is up (filesystem.ts, `refresh`).
+        const svg = emptyDoodle()
+        const listed = (first: number) => `${first}. Plan.\n${first + 1}. Sketch:\n\n   \`\`\`doodle ${SKETCH}\n${svg.replace(/^(?=[^\n])/gm, '   ')}   \`\`\`\n`
+        const { editor, container, fs } = await openVault({ 'plan.md': listed(1), [SKETCH]: svg }, { autoSave: true, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        const sheet = sheetOf(container)!
+        const r = sheet.getBoundingClientRect()
+        const pointer = (type: string, f: number) =>
+            sheetOf(container)!.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, pointerType: 'mouse', button: 0, buttons: 1, clientX: r.left + r.width * (0.1 + f * 0.6), clientY: r.top + r.height * 0.4 }))
+        pointer('pointerdown', 0)
+        for (let i = 1; i <= 5; i++) pointer('pointermove', i / 10)
+        // Another replica's note: the list starting at 3, its markup changed.
+        await fs.writeFile('plan.md', listed(3))
+        await persistenceOf(editor)!.refresh()
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect(sheetOf(container)).toBe(sheet)
+        for (let i = 6; i <= 10; i++) pointer('pointermove', i / 10)
+        pointer('pointerup', 1)
+        await waitFor(() => strokesOf(container).length === 1, 3000)
+        await waitFor(async () => parseDoodle(String(await fs.readFile(SKETCH))).length === 1, 5000)
+        // (What becomes of the note's own change is the note's save's
+        // business, merged by a version log or not: not asserted here.)
     })
 
     it('writes a foreign file’s first stroke as the clean file: its script and on* attributes go', async () => {

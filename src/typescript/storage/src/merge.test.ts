@@ -145,6 +145,22 @@ describe('mergeNoteDoodles', () => {
         expect(sides('````\n')).not.toBeNull()
     })
 
+    it('keeps a fence in a list item indented as the item: its body stays in the list', () => {
+        // The final pass's `final-m5-doodle-2-n-made-live-peer-first`: the
+        // merged body came out at column 0, the editor read the note again
+        // with the fence's body out of the list, rebuilt the list, and the
+        // stroke being drawn in its doodle was dropped.
+        // As the editor writes it: every body line indented (an empty one
+        // too), the doodle's own last newline an empty line before the fence.
+        const indent = (body: string) => body.replace(/^(?=[^\n])/gm, '   ')
+        const listed = (body: string) => `# Plan\n\n1. First.\n2.  \n\n   \`\`\`doodle ${PATH}\n${indent(body)}   \n   \`\`\`\n\nAfter.\n`
+        const merged = out(listed(doodle(stroke('ann', 1))), listed(doodle(stroke('ann', 1), stroke('ann', 4))), listed(doodle(stroke('ann', 1), stroke('bob', 2))))
+        expect(merged).toBe(listed(doodle(stroke('ann', 1), stroke('bob', 2), stroke('ann', 4))))
+        // A body line short of the fence's indentation: not sure, the copy.
+        const short = (body: string) => listed(body).replace('   <svg', '<svg')
+        expect(out(short(doodle(stroke('ann', 1))), short(doodle(stroke('ann', 1), stroke('ann', 4))), short(doodle(stroke('ann', 1), stroke('bob', 2))))).toBeNull()
+    })
+
     it('keeps the copy when both changed the rest, or the doodles do not match up', () => {
         expect(out(base, note(doodle(stroke('ann', 1)), 'One.'), note(doodle(stroke('ann', 1)), 'Two.'))).toBeNull()
         expect(out(base, note(doodle()), '# Plan\n\nNo doodle.\n')).toBeNull()

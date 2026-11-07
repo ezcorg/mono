@@ -196,7 +196,9 @@ const DOODLE_OPEN = /^ {0,3}(`{3,}|~{3,})doodle[ \t]+(\S+\.svg)(?:[ \t][^\n]*)?$
 interface NoteParts {
     /** The note with each doodle body taken out (a NUL where it stood). */
     rest: string
-    fences: { file: string; body: string }[]
+    /** Each doodle's body with its fence's indentation taken off (`body`),
+     *  and that indentation (`indent`: a list item's, say). */
+    fences: { file: string; body: string; indent: string }[]
 }
 
 /** The note's doodle fences and the rest of it, or null when a doodle's
@@ -218,10 +220,20 @@ function noteParts(text: string): NoteParts | null {
         let end = i + 1
         while (end < lines.length && !closer.test(lines[end])) end++
         if (end >= lines.length) return null
+        // A fence in a list item is indented as the item's text is, and so
+        // is every line of its body (the editor writes it so). The body is
+        // merged without that indentation (the doodle merge writes its lines
+        // from column 0) and given it back after: a merged note once lost
+        // it, the fence's body left the list, and the editor, reading the
+        // note again, built the list anew (the doodle's view with it,
+        // dropping the stroke being drawn). A body line short of it is not
+        // a body this merge is sure of.
+        const indent = /^ */.exec(line)![0]
         const bodyLines = lines.slice(i + 1, end)
+        if (bodyLines.some((l) => l.trim() !== '' && !l.startsWith(indent))) return null
         const last = [...bodyLines].reverse().find((l) => l.trim() !== '')
         if (last?.trim() !== '</svg>') return null
-        fences.push({ file: open[2], body: bodyLines.map((l) => l + '\n').join('') })
+        fences.push({ file: open[2], indent, body: bodyLines.map((l) => (l.trim() === '' ? '' : l.slice(indent.length)) + '\n').join('') })
         out.push(line, '\0', lines[end])
         i = end
     }
@@ -234,23 +246,30 @@ export function mergeNoteDoodles(path: string, { base, ours, theirs }: MergeSide
     if (!/\.(md|markdown)$/i.test(path)) return null
     const a = noteParts(decoder.decode(ours))
     const b = noteParts(decoder.decode(theirs))
-    if (!a || !b || !a.fences.length || a.fences.length !== b.fences.length || a.fences.some((f, i) => f.file !== b.fences[i].file)) return null
+    if (!a || !b || !a.fences.length || a.fences.length !== b.fences.length || a.fences.some((f, i) => f.file !== b.fences[i].file || f.indent !== b.fences[i].indent)) return null
     const fork = base ? noteParts(decoder.decode(base)) : null
     const forkFences = fork && fork.fences.length === a.fences.length && fork.fences.every((f, i) => f.file === a.fences[i].file) ? fork.fences : null
     const rest = a.rest === b.rest ? a.rest : fork && a.rest === fork.rest ? b.rest : fork && b.rest === fork.rest ? a.rest : null
     if (rest === null) return null
     const bodies: string[] = []
     for (let i = 0; i < a.fences.length; i++) {
-        const ourBody = a.fences[i].body
+        const { body: ourBody, indent } = a.fences[i]
         const theirBody = b.fences[i].body
+        // Each line given its fence's indentation back, as the editor writes
+        // a fence in a list item (an empty line too).
+        const indented = (body: string) => body.split('\n').map((l, at, all) => (at === all.length - 1 ? l : indent + l)).join('\n')
         if (ourBody === theirBody) {
-            bodies.push(ourBody)
+            bodies.push(indented(ourBody))
             continue
         }
         const baseBody = forkFences?.[i].body
         const merged = mergeDoodle(a.fences[i].file, { base: baseBody === undefined ? null : encoder.encode(baseBody), ours: encoder.encode(ourBody), theirs: encoder.encode(theirBody) })
         if (!merged) return null
-        bodies.push(decoder.decode(merged))
+        // The body's empty lines before its closing fence kept as the
+        // winning side wrote them (a doodle's text ending in a newline is
+        // one such line in the note): the doodle merge ends on `</svg>`.
+        const tail = /\n*$/.exec(ourBody)![0]
+        bodies.push(indented(decoder.decode(merged).replace(/\n*$/, tail)))
     }
     // Each body ends in its newline; the NUL stands on a line of its own.
     let at = 0
