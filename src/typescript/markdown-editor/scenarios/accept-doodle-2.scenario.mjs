@@ -477,7 +477,6 @@ scenarios.push({
 scenarios.push({
     name: 'doodle-2-off-line-made-live',
     tags: ['accept', 'doodle', 'accept-doodle-2', 'item-3', 'share'],
-    open: 'a doodle made while live names a file outside the share: read-only to the joiner once live stops (m5-doodle-2.md, Open)',
     async run(t) {
         const host = await t.host()
         const peerContext = await t.newContext()
