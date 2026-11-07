@@ -1603,6 +1603,31 @@ browsers.
 | share-coverage | 1a, 1c, 1d pass; 1b with a neighbour; 2 failed; a leak | the owner's copy and paste of a contributor's embed widened the share (fixed); Reopen (fixed); the bridge losing a holder's words under concurrent typing (below) |
 | doodle-2 | all three pass | a foreign file's script kept on save (every write is now the cleaned SVG) |
 
+The mission's final pass on 416f970f (50666aea) is the last section of
+m5-acceptance.md: a fresh Opus subagent took every stream's items in
+both browsers, mostly rerunning each stream's own acceptance case with
+its `open` marker lifted, plus its own cases where the tip had changed.
+Every item passes except these:
+- tabs-2 item 4 (a note's code window drawn again, also before leaving
+  the tab; no label);
+- two shares with the bridge off, the default: the holder left out
+  typed into nothing, its keys held for a document that never came
+  (**data loss**);
+- the bridge on, three typing at once: words spliced into another's
+  line in Chromium (**data loss**, behind the opt-in setting, already
+  open);
+- a doodle: the host's first stroke after a peer's arrives was dropped
+  (**data loss**);
+- chrome-2's broken-file wording, which points to the removed save dot
+  (no label).
+
+It also checked what had waited on share-coverage: a doodle made while
+live can now be drawn on by the joiner once live stops. Every attempt
+to widen a share held, and no leak or security hole was found. By the
+brief's rule, the two data losses on the default path were fixed (the
+next rows). The opt-in bridge's stays recorded, and the rest are
+recorded only.
+
 ## Unfinished or known broken
 
 - **The two-shares bridge is off by default** (`live.bridge`). It works
