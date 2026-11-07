@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
 import { commands, userEvent } from '@vitest/browser/context'
-import { addStroke, cleanDoodle, emptyDoodle, parseDoodle, removeLastStroke, strokeKey, type Stroke } from './doodle'
+import { addStroke, cleanDoodle, customTip, customTipOf, emptyDoodle, hull, outlineData, parseDoodle, parseTips, pressureScale, removeLastStroke, strokeKey, strokeMarkup, TIPS, type Stroke } from './doodle'
+import { mergeDoodle } from '@joinezco/storage'
 import { getMarkdownContent, trackEditors, waitFor } from '../../../test/utils'
+import { settingsOf } from '../settings'
 
 declare module 'vitest/browser' {
     interface BrowserCommands {
@@ -70,6 +72,101 @@ describe('The doodle’s file', () => {
         // The first is drawn from its attributes alone (no handler reaches
         // the page); the curve and the author-less one are not drawn.
         expect(parseDoodle(text).map(strokeKey)).toEqual(['eve/1'])
+    })
+})
+
+describe('The brush in the file', () => {
+    const line = (points: [number, number, number][]) => points
+    const square = TIPS.find((t) => t.name === 'square')!
+    const nib = TIPS.find((t) => t.name === 'nib')!
+
+    it('writes a picked colour, an opacity and each tip as data, and reads every one back as written', () => {
+        const strokes: Stroke[] = [
+            { ...stroke('ann', 1), ink: '', colour: '#1a9e5c', opacity: 0.5 },
+            { ...stroke('ann', 2), tip: 'square', width: 12, d: outlineData(line([[10, 10, 1], [100, 40, 1]]), square, 12) },
+            { ...stroke('bob', 3), ink: 'blue', colour: '#2490e9', tip: 'nib', width: 20, opacity: 0.75, d: outlineData(line([[50, 50, 1], [60, 90, 1], [90, 95, 1]]), nib, 20) },
+        ]
+        const custom = customTip([[0, 0], [10, 0], [5, 8]])!
+        strokes.push({ ...stroke('bob', 4), tip: custom.name, width: 16, d: outlineData(line([[200, 200, 1], [260, 210, 1]]), custom, 16) })
+        let text = emptyDoodle()
+        text = apply(text, addStroke(text, strokes[0]))
+        text = apply(text, addStroke(text, strokes[1], square))
+        text = apply(text, addStroke(text, strokes[2], nib))
+        text = apply(text, addStroke(text, strokes[3], custom))
+        // A second square stroke declares nothing again.
+        const again = addStroke(text, { ...strokes[1], t: 5 }, square)
+        expect(again.insert.includes('<defs>')).toBe(false)
+        // Each stroke read back is what was written, and written again is its line.
+        const read = parseDoodle(text)
+        expect(read).toEqual(strokes)
+        for (const each of read) expect(text).toContain(strokeMarkup(each))
+        expect(parseTips(text).map((t) => t.name)).toEqual(['square', 'nib', custom.name])
+        expect(parseTips(text)[2].d).toBe(custom.d)
+        // The file is its own clean form (live mode's writer keeps it whole).
+        expect(cleanDoodle(text)).toBe(text)
+        expect(text).toContain('stroke="#1a9e5c" ')
+        expect(text).toContain('opacity="0.5"')
+        expect(text).toContain(`<defs><path id="tip-${custom.name}" data-tip="${custom.name}" d="${custom.d}"/></defs>`)
+    })
+
+    it('stamps a square tip square (MS Paint’s brush): a diagonal is as wide as the square’s corners', () => {
+        const d = outlineData([[100, 100, 1], [200, 200, 1]], square, 20)
+        // One polygon per step, closed: the hull of the square at both ends.
+        expect(d.match(/Z/g)!.length).toBe(1)
+        const numbers = d.match(/-?\d+(\.\d+)?/g)!.map(Number)
+        const xs = numbers.filter((_, i) => i % 2 === 0)
+        const ys = numbers.filter((_, i) => i % 2 === 1)
+        expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([90, 210, 90, 210])
+        // Six corners: the squares' outer ones, the edges along the diagonal.
+        expect(xs.length).toBe(6)
+    })
+
+    it('keeps one turning sense for every hull, so the polygons of one outline fill as a union', () => {
+        const turn = (pts: [number, number][]) => pts.reduce((sum, [x, y], i) => sum + (x * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * y), 0)
+        const a = hull([[0, 0], [5, 0], [5, 5], [0, 5], [2, 2]])
+        const b = hull([[10, 10], [0, 3], [7, -4], [3, 3]])
+        expect(a.length).toBe(4)
+        expect(Math.sign(turn(a))).toBe(Math.sign(turn(b)))
+    })
+
+    it('makes a custom tip of what was drawn: its hull in the box from -1 to 1, the same name for the same shape', () => {
+        const tip = customTip([[10, 10], [30, 10], [30, 20], [10, 20], [20, 15]])!
+        expect(tip.name).toMatch(/^c[a-z0-9]{1,6}$/)
+        expect(tip.d).toBe('M-1 -0.5L1 -0.5 1 0.5 -1 0.5Z')
+        expect(customTip([[110, 110], [130, 110], [130, 120], [110, 120]])!.name).toBe(tip.name)
+        expect(customTip([[0, 0], [1, 1]])).toBeNull()
+        // A flat bar, its rounded shape on one line: kept, and the same tip
+        // read back from the setting (the acceptance pass's chisel).
+        const bar = customTip([[0, 0], [100, 0], [100, 0.3], [0, 0.3]])!
+        expect(bar).not.toBeNull()
+        expect(customTipOf(bar.d)).toEqual(bar)
+    })
+
+    it('scales the tip by a pen’s pressure: a mouse’s 0.5 is the size chosen', () => {
+        expect(pressureScale(0.5)).toBe(1)
+        expect(pressureScale(0)).toBeCloseTo(1 / 3)
+        expect(pressureScale(1)).toBe(1.5)
+        const light = outlineData([[100, 100, pressureScale(0.1)]], TIPS[0], 20)
+        const heavy = outlineData([[100, 100, pressureScale(0.9)]], TIPS[0], 20)
+        const span = (d: string) => {
+            const xs = d.match(/-?\d+(\.\d+)?/g)!.map(Number).filter((_, i) => i % 2 === 0)
+            return Math.max(...xs) - Math.min(...xs)
+        }
+        expect(span(heavy)).toBeGreaterThan(span(light) * 2)
+    })
+
+    it('merges two replicas’ doodles drawn apart as storage does: both sides’ strokes and tips, in time order', () => {
+        const enc = (text: string) => new TextEncoder().encode(text)
+        let base = emptyDoodle()
+        base = apply(base, addStroke(base, stroke('ann', 1)))
+        let ours = apply(base, addStroke(base, { ...stroke('ann', 5), tip: 'square', d: outlineData([[1, 1, 1]], square, 6) }, square))
+        ours = apply(ours, removeLastStroke(ours, 'ann')!)
+        ours = apply(ours, addStroke(ours, stroke('ann', 6)))
+        const theirs = apply(base, addStroke(base, stroke('bob', 3)))
+        const merged = new TextDecoder().decode(mergeDoodle('a.svg', { base: enc(base), ours: enc(ours), theirs: enc(theirs) })!)
+        expect(parseDoodle(merged).map(strokeKey)).toEqual(['ann/1', 'bob/3', 'ann/6'])
+        expect(parseTips(merged).map((t) => t.name)).toEqual(['square'])
+        expect(cleanDoodle(merged)).toBe(merged)
     })
 })
 
@@ -145,6 +242,77 @@ describe('A doodle in the note', () => {
         await waitFor(() => strokesOf(container).length === 1, 3000)
         expect(strokesOf(container)[0].dataset.ink).toBe('ink')
         await waitFor(async () => parseDoodle(String(await fs.readFile(SKETCH))).length === 1, 5000)
+    })
+
+    it('draws in a picked colour, kept as a recent one, with a square tip from the brush’s panel, and a pen’s pressure as the width', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const { editor, container } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        const box = container.querySelector<HTMLElement>('.ezco-mde-doodle')!
+        // The colour picker is the last swatch of the colours.
+        const swatches = [...box.querySelectorAll('.ezco-mde-doodle-tools [role="radiogroup"]')[0].children]
+        expect(swatches.at(-1)!.classList.contains('ezco-mde-doodle-picker')).toBe(true)
+        const input = box.querySelector<HTMLInputElement>('.ezco-mde-doodle-picker input[type="color"]')!
+        input.value = '#1a9e5c'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+        await waitFor(() => JSON.stringify(settingsOf(editor)!.get('doodle.colours')) === '["#1a9e5c"]', 3000)
+        const recent = box.querySelector<HTMLElement>('.ezco-mde-doodle-recent:not([hidden])')!
+        expect(recent.dataset.colour).toBe('#1a9e5c')
+        expect(recent.getAttribute('aria-checked')).toBe('true')
+
+        // The brush's panel: hidden until asked, then the square tip.
+        const panel = box.querySelector<HTMLElement>('.ezco-mde-doodle-brush')!
+        expect(panel.hidden).toBe(true)
+        await userEvent.click(box.querySelector<HTMLElement>('.ezco-mde-doodle-brush-button')!)
+        expect(panel.hidden).toBe(false)
+        await userEvent.click(panel.querySelector<HTMLElement>('.ezco-mde-doodle-tip[data-tip="square"]')!)
+        await commands.pointerStroke(across(sheetOf(container)!, [0.1, 0.2], [0.6, 0.8]))
+        await waitFor(() => strokesOf(container).length === 1, 3000)
+        const [square] = parseDoodle(editor.state.doc.child(1).textContent)
+        expect(square).toMatchObject({ ink: '', colour: '#1a9e5c', tip: 'square' })
+        expect(parseTips(editor.state.doc.child(1).textContent).map((t) => t.name)).toEqual(['square'])
+        const drawn = strokesOf(container)[0]
+        expect(drawn.dataset.tip).toBe('square')
+        expect(getComputedStyle(drawn).fill).toBe('rgb(26, 158, 92)')
+        expect(getComputedStyle(drawn).stroke).toBe('none')
+
+        // A pen, its pressure rising: a round tip drawn as an outline, wider
+        // where it was pressed harder.
+        await userEvent.click(panel.querySelector<HTMLElement>('.ezco-mde-doodle-tip[data-tip="round"]')!)
+        const sheet = sheetOf(container)!
+        const r = sheet.getBoundingClientRect()
+        const pen = (type: string, f: number, pressure: number) =>
+            sheet.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'pen', button: 0, buttons: 1, pressure, clientX: r.left + r.width * (0.1 + f * 0.8), clientY: r.top + r.height * 0.5 }))
+        pen('pointerdown', 0, 0.1)
+        for (let i = 1; i <= 10; i++) pen('pointermove', i / 10, 0.1 + i * 0.08)
+        pen('pointerup', 1, 0.9)
+        await waitFor(() => strokesOf(container).length === 2, 3000)
+        const pressed = parseDoodle(editor.state.doc.child(1).textContent)[1]
+        expect(pressed.tip).toBe('round')
+        const polygons = pressed.d.split('Z').filter(Boolean)
+        const height = (d: string) => {
+            const ys = d.match(/-?\d+(\.\d+)?/g)!.map(Number).filter((_, i) => i % 2 === 1)
+            return Math.max(...ys) - Math.min(...ys)
+        }
+        expect(height(polygons.at(-1)!)).toBeGreaterThan(height(polygons[0]) * 2)
+        await settingsOf(editor)!.unset('doodle.colours')
+    })
+
+    it('writes a foreign file’s first stroke as the clean file: its script and on* attributes go', async () => {
+        const svg = emptyDoodle().replace('</svg>', '<script>window.__pwned = 1</script>\n<path data-author="eve" data-t="2" d="M1 1L50 50" onload="window.__pwned = 2"/>\n<image href="x" onerror="window.__pwned = 3"/>\n</svg>')
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const { editor, container, fs } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { autoSave: true, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        await commands.pointerStroke(across(sheetOf(container)!, [0.1, 0.2], [0.6, 0.8]))
+        await waitFor(() => strokesOf(container).length === 2, 3000)
+        await waitFor(async () => parseDoodle(String(await fs.readFile(SKETCH))).length === 2, 5000)
+        const written = String(await fs.readFile(SKETCH))
+        expect(written).not.toMatch(/script|onload|onerror|<image/)
+        expect(written).toBe(cleanDoodle(written))
+        expect(editor.state.doc.child(1).textContent).not.toMatch(/script|onload|onerror/)
+        expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined()
     })
 
     it('writes a missing file from the fence’s sheet, rather than opening it empty', async () => {

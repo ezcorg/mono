@@ -264,6 +264,18 @@ Offered only where the host gave `share` or `live`:
 - `live.showAuthors` (off): tint each writer's text.
 - `live.presence` (on): the others' carets, with their names.
 
+## Drawing (`doodle`)
+
+Read by a doodle's tools (`extensions/doodle.ts`) as they are drawn:
+
+- `doodle.colours` ([]): the colours last chosen with the colour picker (the
+  inks' last swatch), newest first, at most eight; the first three are
+  offered as swatches after the inks.
+- `doodle.customTip` (''): the tip last drawn in the brush's tip pad, as
+  path data in a box from -1 to 1. A stroke drawn with it carries it in
+  the drawing's file (a `<defs>` entry), so the tip travels with the
+  drawing; this setting only keeps it for the next drawing here.
+
 ## History (`history`)
 
 Read by the history panel (`extensions/history.ts`):

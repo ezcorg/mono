@@ -93,6 +93,13 @@ export const EditorSettingsSchema = z.object({
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
         })
         .meta({ title: 'Live editing' }),
+    // Read by the doodle's tools (extensions/doodle.ts) when they open.
+    doodle: z
+        .object({
+            colours: z.array(z.string().regex(/^#[0-9a-f]{6}$/i)).max(8).default([]).describe('The colours last chosen with a drawing’s colour picker (its last swatch), newest first, offered as swatches beside the inks.'),
+            customTip: z.string().default('').describe('The brush tip last drawn in a drawing’s tip pad, as SVG path data in a box from -1 to 1 (empty: none yet). A stroke drawn with it carries the tip in its file.'),
+        })
+        .meta({ title: 'Drawing' }),
     // Read by the history panel (extensions/history.ts).
     history: z
         .object({
@@ -206,6 +213,8 @@ export type SettingPath =
     | 'live.auto'
     | 'live.showAuthors'
     | 'live.presence'
+    | 'doodle.colours'
+    | 'doodle.customTip'
     | 'history.gap'
     | 'storage.backend'
     | KeyPath

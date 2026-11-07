@@ -7,10 +7,11 @@ import { fileReadMeta, persistenceOf } from './filesystem';
 import { MARKDOWN_PASTE } from './markdown-paste';
 import { namesNote } from './self-fence';
 export { namesNote } from './self-fence';
-import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
+import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, fileChangeBus, persistFile, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
+import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
 import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
@@ -385,6 +386,52 @@ export function fenceFor(code: string): string {
 function doodleAuthor(editor: any): string {
     const id = (editor.storage as any).share?.options?.device?.id;
     return typeof id === 'string' && id ? id.replace(/[^\w-]/g, '').slice(0, 12) || 'local' : 'local';
+}
+
+/**
+ * A doodle follows its file while the note is not live: a replica's strokes
+ * taken in by the version log (a share's sync after drawing apart; storage
+ * merges the two drawings, merge.ts) reach the sheet. Codeblock's views
+ * hear only one another's saves (`fileChangeBus`), not a log's, so on a
+ * change of the file's log this view's strokes not yet written are written
+ * first (a write on the version before is merged with the head by the log,
+ * not kept as a copy), then the head's text is given to the view as a
+ * file's change (`fileChangeBus.notify`: no edit, the view's next save made
+ * on that version). Live, the note's document carries the strokes and its
+ * writer writes the file: nothing to take.
+ *
+ * TODO: the same for every named fence (a file edited on a replica while
+ * not live is shown only once the note is read again); a text fence's
+ * unsaved typing would need the change mapped under it, as the settings
+ * view's `refreshCode` does.
+ */
+function followDoodleFile(editor: Editor, cm: EditorView): (() => void) | null {
+    const persistence = persistenceOf(editor);
+    const log = persistence?.options.versions as (FileVersions & { subscribe?(listener: (path: string) => void): () => void }) | undefined;
+    const fs = persistence?.options.fs;
+    if (!log?.subscribe || !fs) return null;
+    let taking: Promise<void> = Promise.resolve();
+    const live = () => !!(editor.storage as unknown as Record<string, { live?: boolean } | undefined>).liveSession?.live;
+    return log.subscribe((changed) => {
+        const path = cm.state.field(currentFileField, false)?.path;
+        if (!path || changed.replace(/^\/+/, '') !== path.replace(/^\/+/, '') || live()) return;
+        taking = taking.then(async () => {
+            // A stroke or an Undo made during the awaits must not be written
+            // over: the head is given to the view only while the view still
+            // holds what was persisted; otherwise that edit is persisted too
+            // (merged by the log) and the head read again.
+            for (let tries = 0; tries < 8; tries++) {
+                const before = cm.state.doc.toString();
+                await persistFile(cm);
+                const head = await log.head(path);
+                if (!head || live()) return;
+                const text = new TextDecoder().decode(await log.read(head));
+                if (cm.state.doc.toString() !== before) continue;
+                if (text !== before) fileChangeBus.notify(fs, path, text, null, head.id);
+                return;
+            }
+        }).catch(() => {});
+    });
 }
 
 /** Why this reader may not draw in a doodle, in a word, or null: a
@@ -1444,6 +1491,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const doodleBlock = isDoodle(node.attrs);
             let doodle: MountedDoodle | null = null;
             const doodleAccess = () => doodle?.access();
+            let offDoodleFile: (() => void) | null = null;
             let doodleBox: HTMLElement | null = null;
             if (doodleBlock) {
                 dom.setAttribute('data-doodle', '');
@@ -1757,16 +1805,41 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         // A change of the code, forwarded to the note as any
                         // edit of the block (`forwardUpdate`), saved to the
                         // file by codeblock (off line) or by live mode's writer.
-                        change: (change) => cm.dispatch({ changes: change, userEvent: 'input.doodle' }),
+                        // Every write is the file's clean form (`cleanDoodle`):
+                        // a foreign file's `<script>`, `on*` attributes and
+                        // any other markup go with the first stroke or
+                        // Undo, so a doodle file this editor wrote never
+                        // carries them. A file already clean (every one this
+                        // editor made) gets the change alone, as two
+                        // insertions at one place for the live merge.
+                        change: (change) => {
+                            const text = cm.state.doc.toString();
+                            const next = text.slice(0, change.from) + change.insert + text.slice(change.to);
+                            const clean = cleanDoodle(next);
+                            cm.dispatch({ changes: clean === next ? change : { from: 0, to: text.length, insert: clean }, userEvent: 'input.doodle' });
+                        },
                         author: () => doodleAuthor(editor),
                         refusal: () => doodleRefusal(editor, cm),
                         reading: () => !!cm.state.field(currentFileField, false)?.loading,
+                        // The reader's picked colours and drawn tip: settings
+                        // (`doodle.*`), written to the chrome's scope.
+                        prefs: {
+                            colours: () => settingsOf(editor)?.get('doodle.colours') ?? [],
+                            customTip: () => settingsOf(editor)?.get('doodle.customTip') ?? '',
+                            remember: (choice) => {
+                                const settings = settingsOf(editor);
+                                if (!settings) return;
+                                const write = 'colours' in choice ? settings.set('doodle.colours', choice.colours) : settings.set('doodle.customTip', choice.customTip);
+                                write.catch(() => {});
+                            },
+                        },
                     });
                     // Whether this reader may draw changes with the editor
                     // (its input held while live mode starts, a role learnt):
                     // asked again after every transaction, a cheap check.
                     editor.on('transaction', doodleAccess);
                     editor.on('update', doodleAccess);
+                    offDoodleFile = followDoodleFile(editor, cm);
                 }
                 if (terminalBlock && terminalBox) {
                     // The note's folder, as a path in the editor's filesystem.
@@ -1888,6 +1961,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         editor.off('transaction', doodleAccess);
                         editor.off('update', doodleAccess);
                     }
+                    offDoodleFile?.();
                     // Unregister before destroying
                     codeblockRegistry.unregister(cm);
                     cm.destroy();

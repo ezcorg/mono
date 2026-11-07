@@ -1410,6 +1410,14 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="blue"]': { stroke: 'var(--ezco-mde-doodle-blue)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="red"]': { stroke: 'var(--ezco-mde-doodle-red)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="amber"]': { stroke: 'var(--ezco-mde-doodle-amber)' },
+    // An outline (a tip other than the round line, or a pen's pressure) is
+    // filled with its ink, not stroked.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet [data-tip]': { stroke: 'none' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet [data-ink="ink"][data-tip]': { fill: 'var(--ezco-mde-doodle-ink)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet [data-ink="blue"][data-tip]': { fill: 'var(--ezco-mde-doodle-blue)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet [data-ink="red"][data-tip]': { fill: 'var(--ezco-mde-doodle-red)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet [data-ink="amber"][data-tip]': { fill: 'var(--ezco-mde-doodle-amber)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pending:not([data-tip])': { fill: 'none' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools': {
         display: 'flex',
         'align-items': 'center',
@@ -1442,6 +1450,8 @@ export const styleModule: StyleModule = new StyleModule({
         font: 'inherit',
         cursor: 'pointer',
     },
+    // A recent colour's swatch with no colour yet stays out of the row.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button[hidden]': { display: 'none' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:hover': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
     },
@@ -1460,6 +1470,134 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="blue"]': { color: 'var(--ezco-mde-doodle-blue)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="red"]': { color: 'var(--ezco-mde-doodle-red)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="amber"]': { color: 'var(--ezco-mde-doodle-amber)' },
+    // The colour picker, the last swatch: the colour last picked in a ring
+    // (a swatch that opens something), the native input laid over it
+    // unseen, so a press opens the platform's own picker.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker': {
+        position: 'relative',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '22px',
+        height: '22px',
+        'border-radius': '5px',
+        cursor: 'pointer',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker::before': {
+        width: '8px',
+        height: '8px',
+        'box-shadow': '0 0 0 2px var(--ezco-mde-bg), 0 0 0 3.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // The input is unseen, so its focus is the swatch's: the ring the
+    // chrome's focused controls have.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:focus-within': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker[data-checked]': {
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker input': {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        margin: '0',
+        padding: '0',
+        border: '0',
+        opacity: '0',
+        cursor: 'pointer',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-brush-button': {
+        width: 'auto',
+        padding: '0 6px',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-brush-button[aria-expanded="true"]': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-fg)',
+    },
+    // The brush's panel: under the tools, on request, in the same type.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush': {
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        'align-items': 'center',
+        gap: '8px 16px',
+        padding: '6px 8px 8px',
+        'border-top': '1px solid var(--ezco-mde-cb-tab-border)',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': '20px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'user-select': 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush[hidden]': { display: 'none' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '26px',
+        height: '26px',
+        padding: '0',
+        border: '0',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-fg)',
+        cursor: 'pointer',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button[aria-checked="true"]': {
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tip svg': {
+        width: '14px',
+        height: '14px',
+        fill: 'currentColor',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '6px',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range input': {
+        width: '96px',
+        margin: '0',
+        'accent-color': 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range output': {
+        'min-width': '4ch',
+        'font-variant-numeric': 'tabular-nums',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-wrap': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '6px',
+    },
+    // The tip pad: a small sheet of its own; the tip drawn last shown in it.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad': {
+        display: 'block',
+        width: '44px',
+        height: '44px',
+        background: 'var(--ezco-mde-bg)',
+        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-radius': '5px',
+        cursor: 'crosshair',
+        'touch-action': 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-tip': {
+        fill: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-line': {
+        fill: 'none',
+        stroke: 'var(--ezco-mde-fg)',
+        'stroke-width': '0.08',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+    },
     // A width's sample: a bar as thick as the line (3, 6, 12 units drawn
     // at 2, 3 and 5 px).
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width::before': {

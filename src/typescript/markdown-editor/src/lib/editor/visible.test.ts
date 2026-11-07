@@ -252,13 +252,21 @@ describe('What the editor draws can be seen', () => {
         note(unseen(path, 'a stroke'))
         if (getComputedStyle(path).stroke === 'none') problems.push('a stroke: no colour')
         // A swatch and a width are drawn by their `::before` (a dot, a bar).
-        for (const el of container.querySelectorAll('.ezco-mde-doodle-ink, .ezco-mde-doodle-width')) {
+        // (A recent colour's swatch is hidden until a colour is picked.)
+        for (const el of container.querySelectorAll('.ezco-mde-doodle-ink:not([hidden]), .ezco-mde-doodle-width')) {
             const what = el.getAttribute('aria-label') ?? 'a tool'
             note(unseen(el, what))
             const mark = getComputedStyle(el, '::before')
             if (parseFloat(mark.width) < 1 || parseFloat(mark.height) < 1 || mark.backgroundColor === 'rgba(0, 0, 0, 0)') problems.push(`${what}: its mark is not drawn`)
         }
         note(blank(container.querySelector('.ezco-mde-doodle-undo'), 'Undo'))
+        note(blank(container.querySelector('.ezco-mde-doodle-brush-button'), 'Brush'))
+        // The brush's panel, once asked for: its tips, the sliders, the tip pad.
+        container.querySelector<HTMLButtonElement>('.ezco-mde-doodle-brush-button')!.click()
+        await waitFor(() => !!container.querySelector('.ezco-mde-doodle-brush:not([hidden]) .ezco-mde-doodle-tip'), 3000)
+        for (const el of container.querySelectorAll('.ezco-mde-doodle-tip')) note(blank(el, el.getAttribute('aria-label') ?? 'a tip'))
+        for (const el of container.querySelectorAll('.ezco-mde-doodle-range input')) note(unseen(el, el.getAttribute('aria-label') ?? 'a slider'))
+        note(unseen(container.querySelector('.ezco-mde-doodle-pad'), 'the tip pad'))
         expect(problems).toEqual([])
     })
 

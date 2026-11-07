@@ -51,6 +51,16 @@ import { vaultProgressOf } from './extensions/vault-progress'
 /** Why the editor is not idle: one word per thing under way. */
 export type Busy = `host:${string}` | 'settings' | 'loading' | 'blocks' | 'comments' | 'held' | 'save' | 'live-typing' | 'live-work' | 'presence' | 'joining' | 'preview' | 'fence-files' | 'workspace' | 'user-css' | 'restore' | 'history'
 /** A caret's box on screen. */
+/** A doodle's brush (extensions/doodle.ts): an ink of the palette or ''
+ *  with a picked colour, the size, the tip's name, the opacity (0-1). */
+export interface DoodleBrushState {
+    ink: string
+    colour: string
+    size: number
+    tip: string
+    opacity: number
+}
+
 export interface CaretRect {
     x: number
     y: number
@@ -228,7 +238,18 @@ export interface TestState {
      *  file, its strokes (`author/t` keys, in the drawing's order), whether
      *  a stroke is being drawn, and the refusal said (a commenter's press),
      *  or null. */
-    doodles: { file: string | null; strokes: string[]; drawing: boolean; refused: string | null }[]
+    doodles: {
+        file: string | null
+        strokes: string[]
+        drawing: boolean
+        refused: string | null
+        /** What the next stroke is drawn with. */
+        brush: DoodleBrushState | null
+        /** The tips offered in the brush's panel (drawn while it is open). */
+        tips: string[]
+        /** Whether the brush's panel is open. */
+        panel: boolean
+    }[]
     /** The current share (the note shown is in it), or null; `all`: every
      *  share open here, in the order opened. */
     share: { id: string; role: string | null; peers: number; joining: boolean; all: { id: string; entry: string; role: string | null; peers: number }[] } | null
@@ -758,6 +779,9 @@ function readState(editor: Editor): TestState {
               strokes: [...box.querySelectorAll<SVGPathElement>('.ezco-mde-doodle-sheet g > path')].map((p) => `${p.dataset.author}/${p.dataset.t}`),
               drawing: box.dataset.drawing === 'true',
               refused: box.dataset.refused || null,
+              brush: box.dataset.brush ? (JSON.parse(box.dataset.brush) as DoodleBrushState) : null,
+              tips: [...box.querySelectorAll<HTMLElement>('.ezco-mde-doodle-tip')].map((b) => b.dataset.tip ?? ''),
+              panel: !!box.querySelector('.ezco-mde-doodle-brush:not([hidden])'),
           }))
         : []
 
