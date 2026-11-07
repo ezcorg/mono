@@ -1513,6 +1513,7 @@ each stream has an `m5-<stream>.md` note, the acceptance passes are in
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 854ccb87, 35d0ab2b | nine scenarios left stale by later landings (the save dot removed, per-tab toolbars, the hidden front matter's Tab stop and handle) drive the current UI again, with the same assertions; `typeAt` and `openPalette` in lib.mjs wait for a box to settle; the broken-settings message names the palette's Repair; the RFC's v11 (coverage when asked) | the whole suite on the tip | `pnpm scenarios --grep 'accept-chrome-2|accept-tabs-2|final-m4-b4'` | landed; 52/52, 46/46, 4/4 both browsers; the last whole suite below |
 | e212c2d7, 4eeef885, 4c221740 | the final pass's two data losses on the default path, fixed. A doodle: storage's note merge wrote a list fence's body at column 0, so the read-back rebuilt the sheet between pointerdown and pointerup and the host's stroke was never recorded (the indentation is now kept, and a read-back waits for the pen to lift). Two shares, bridge off: the left-out holder's keys were held for a live note nobody sent; the owner now answers "not live: the sharer is live on this note by another link", only an admin's answer is taken, and a hold with no answer ends not live with every held key typed. `doodle-2-off-line-made-live` is no longer open | the final pass (data loss) | `--grep final-m5-doodle`, `--grep final-m5-share-coverage` | landed; gates: typecheck, storage (172), the cases 2/2 and their groups both browsers |
 | 50666aea | the mission's final pass: its record and `accept-final-m5` cases | the brief | `pnpm scenarios --grep final-m5 --browser both` | landed |
 | 69af72b4..416f970f | share-coverage: a share's coverage evaluated by the side that serves, when a peer asks: the signed paths plus admin-signed coverage records, grown only by the owner's explicit acts in the editor (typed or pasted from outside, or a ✓), never by undo, restore, rename or another's text; taint per link text, persisted; holders serve holders only what records cover; reactions and resolutions in the comment's folder, bound to their writer's key, so they cross; Reopen as the reopener's own mark; a note in two shares bridged by its owner, behind `live.bridge`, OFF by default (concurrent typing across the bridge can misplace words) | the maintainer's answer 1; answer 2's two shares | share a note, then add an image or embed; react and resolve on both sides; `pnpm scenarios --grep accept-share-coverage --browser both` | landed; gates: typecheck, storage, vault (131 node) and codeblock builds; on the rebased branch the matrix 50/50 and `--grep boundary` 104/104 both browsers; two cases open (a newcomer while the owner is offline: by design; three typing at once across the bridge) |
@@ -1631,6 +1632,24 @@ brief's rule, the two data losses on the default path were fixed (the
 next rows). The opt-in bridge's stays recorded, and the rest are
 recorded only.
 
+## Where the mission ends
+
+Every item of the fifth brief has landed with its acceptance record or
+a written finding:
+- the eight streams (suggest, comments-3, tabs-2, chrome-2,
+  share-coverage, history, doodle-2, eznote-2) and the maintainer's
+  three answers;
+- each stream with one critique, then one acceptance pass on the
+  critiqued code, and a bounded fix round after each (share-coverage
+  had a third, bounded hour for the bridge, which ended with it off by
+  default);
+- the final pass once, on the tip, with its two data losses on the
+  default path fixed.
+
+That is 25 stream-hours, from 18:12Z to about 03:00Z on a 20-hour
+plan whose wrap-up moved to hour 12 (m37). Nothing found is a leak
+across a share or a security hole open on the tip.
+
 ## Unfinished or known broken
 
 - **The two-shares bridge is off by default** (`live.bridge`). It works
@@ -1658,6 +1677,11 @@ recorded only.
   doodle's block and would still drop a stroke drawn at that moment. A
   doodle fence in a nested list item (indented more than three
   spaces) gets a conflict copy, not a merge.
+- **The hidden front matter's handle**: a press on the blank line's
+  handle sends the next keys to the title bar's field (found by the
+  scenario fix, SESSION.md). In Firefox a paragraph near the top of
+  test.md grows from 30 to 133 px a frame after a scroll to the end
+  (cause not looked into).
 - **Keyboard order**: in Firefox, Tab from a fresh join now passes the
   hidden front matter's stop and ends on a button before the field
   (`finish-critic-blind-keys-tab-to-field`).
