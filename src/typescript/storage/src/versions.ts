@@ -48,6 +48,7 @@ import { bytesToHex } from '@noble/hashes/utils'
 import { applyBatch, walk, type VfsInterface, type VfsWrite } from './vfs.js'
 import { basename, dirname, isHidden, joinPath, normalizePath } from './path.js'
 import { Locks } from './lock.js'
+import { defaultMerge, type Merge } from './merge.js'
 
 export interface FileVersion {
     /** blake3 over the content hash, the parents and the path (and, for the
@@ -120,6 +121,10 @@ export interface VersionLogOptions {
     /** Refuse versions a replica sends unsigned. Needs a `verifier`. */
     requireSignatures?: boolean
     admit?: Admit
+    /** The merge made in place of a conflict copy where it applies
+     *  (`merge.ts`): by default `defaultMerge` (doodles, a union of
+     *  strokes); null for none, a copy for every conflict. */
+    merge?: Merge | null
     /** The clock (tests). */
     now?: () => number
 }
@@ -222,7 +227,9 @@ function shortWho(author: string | undefined): string | undefined {
  *  each losing branch, by its first version and the leaf it ends in. */
 export interface Settled {
     leaf: FileVersion | null
-    losers: { branch: FileVersion; tip: FileVersion }[]
+    /** Each losing branch: its first version, the leaf it ends in, and the
+     *  version it forked from (null: a root, the file made apart). */
+    losers: { branch: FileVersion; tip: FileVersion; fork: FileVersion | null }[]
 }
 
 /**
@@ -270,12 +277,13 @@ export function settleVersions(versions: readonly FileVersion[]): Settled {
         }
         return v
     }
+    const byId = new Map(authored.map((v) => [v.id, v]))
     const losers: Settled['losers'] = []
     for (const [key, list] of children) {
         if (list.length < 2) continue
         const won = choose(list)
-        for (const branch of list) if (branch !== won) losers.push({ branch, tip: tip(branch) })
-        void key
+        const fork = byId.get(key) ?? null
+        for (const branch of list) if (branch !== won) losers.push({ branch, tip: tip(branch), fork })
     }
     const roots = children.get(ROOT) ?? []
     return { leaf: roots.length ? tip(choose(roots)) : null, losers }
@@ -288,6 +296,7 @@ export class VersionLog {
     readonly fs: VfsInterface
     private readonly dir: string
     private readonly now: () => number
+    private readonly merge: Merge | null
     private readonly locks = new Locks()
     private readonly listeners = new Set<(path: string) => void>()
     /** Paths a crash left between storing versions and settling. */
@@ -301,6 +310,7 @@ export class VersionLog {
         this.fs = fs
         this.dir = normalizePath(options.dir ?? '.vault')
         this.now = options.now ?? Date.now
+        this.merge = options.merge === undefined ? defaultMerge : options.merge
         this.recovered = this.recover().catch(() => {})
     }
 
@@ -419,11 +429,22 @@ export class VersionLog {
      */
     async put(path: string, base: string | null | ((head: FileVersion | null) => string | null), bytes: Uint8Array | string): Promise<PutResult> {
         const clean = loggable(path)
-        const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
+        let data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
         await this.recovered
         return this.locks.run(clean, async () => {
             const head = await this.observe(clean)
             if (typeof base === 'function') base = base(head)
+            // A stale write the log's merge takes (a doodle drawn on while
+            // a replica's strokes came in) is merged with the head and
+            // written on it, rather than kept as a copy.
+            if (head && !head.deleted && !(await this.isCurrent(clean, head, base))) {
+                const baseVersion = base ? await this.entry(clean, base) : null
+                const merged = await this.mergeBytes(clean, baseVersion, head, data)
+                if (merged) {
+                    data = merged
+                    base = head.id
+                }
+            }
             const content = hash(data)
             if (!(await this.isCurrent(clean, head, base))) {
                 const parents = base ? [base] : []
@@ -846,6 +867,7 @@ export class VersionLog {
      * written over.
      */
     private async settle(path: string, before: FileVersion | null, result: ApplyResult): Promise<FileVersion | null> {
+        await this.mergeForks(path)
         const { leaf, losers } = settleVersions(await this.versions(path))
         const head = leaf && !leaf.deleted ? leaf : null
         // The copies the versions call for, and only those: one a branch
@@ -886,6 +908,60 @@ export class VersionLog {
         if (move && onDisk === before?.content && (await this.adopt(path, move))) return head
         await this.fs.unlink(path)
         return head
+    }
+
+    /**
+     * Merge the forks the log's `merge` takes (merge.ts), before any copy
+     * is made: for each losing branch ending in other live bytes than the
+     * leaf, a version on both (its parents the leaf and the branch's tip,
+     * sorted, so the version's id is the same on every replica that makes
+     * it) holding the merge of the two over the version they forked from;
+     * settled again until no fork is left that the merge takes. The merge
+     * is then the leaf, and the losing branch ends in it: no copy. A merge
+     * `admit` refuses (a replica that may not write the path) is not made,
+     * and the copy stands. The merge is a version like any write, signed
+     * and exchanged; a replica making the same one finds it recorded.
+     */
+    private async mergeForks(path: string): Promise<void> {
+        if (this.merge === null) return
+        const tried = new Set<string>()
+        // Bounded: each round merges one fork, and a log has few.
+        for (let round = 0; round < 32; round++) {
+            const { leaf, losers } = settleVersions(await this.versions(path))
+            if (!leaf || leaf.deleted) return
+            let made = false
+            for (const { tip, fork } of losers) {
+                if (tip.deleted || tip.content === leaf.content) continue
+                const parents = [leaf.id, tip.id].sort()
+                if (tried.has(parents.join())) continue
+                tried.add(parents.join())
+                const bytes = await this.mergeBytes(path, fork, leaf, null, tip)
+                if (!bytes) continue
+                const version = await this.make({ path, content: hash(bytes), size: bytes.length, parents })
+                if (await this.refusal(version, path)) continue
+                if (!(await this.has(path, version.id))) await this.store(version, bytes, { at: path })
+                made = true
+                break
+            }
+            if (!made) return
+        }
+    }
+
+    /** The log's merge of `theirs` (a version, or bytes) into `ours` over
+     *  `base` (a deleted or missing base: none), or null. */
+    private async mergeBytes(path: string, base: FileVersion | null, ours: FileVersion, theirsBytes: Uint8Array | null, theirs?: FileVersion): Promise<Uint8Array | null> {
+        if (!this.merge) return null
+        const read = (v: FileVersion) => this.read(v).catch(() => null)
+        const mine = await read(ours)
+        const other = theirsBytes ?? (theirs ? await read(theirs) : null)
+        if (!mine || !other) return null
+        const fork = base && !base.deleted ? await read(base) : null
+        try {
+            return (await this.merge(path, { base: fork, ours: mine, theirs: other })) ?? null
+        } catch {
+            // A merge that fails is no merge: the copy stands.
+            return null
+        }
     }
 
     /**

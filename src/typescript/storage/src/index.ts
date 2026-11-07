@@ -25,6 +25,7 @@ export {
     type Verifier,
     type VersionLogOptions,
 } from './versions.js'
+export { mergeDoodle, mergeNoteDoodles, defaultMerge, type Merge, type MergeSides } from './merge.js'
 export { serveVfs, remoteVfs, vfsPort, DISCONNECTED, type RemoteVfs, type PortLike } from './remote.js'
 export { takeSnapshot, restoreSnapshot, type RestoreOptions, type RestoreProgress, type SnapshotNode, type TakeSnapshotOptions } from './snapshot.js'
 export { deferredVfs } from './deferred.js'
