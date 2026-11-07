@@ -1605,12 +1605,83 @@ browsers.
 
 ## Unfinished or known broken
 
-(Written at the wrap-up.)
+- **The two-shares bridge is off by default** (`live.bridge`). It works
+  when people type in turn, but when three type at once across it, a
+  holder's just-typed word can vanish or land in another line (the
+  same on every side). Two re-issue strategies were tried and neither
+  fixed it. With the setting off, a note in two shares is live with one
+  and the status says so. `sc-accept-5-…` and a vitest stay open, with
+  the next things to try in m5-share-coverage.md.
+- **A newcomer cannot join while the owner is offline.** A link names
+  only the owner's address, and holders serve the holders they have
+  met. This is stated as the design; discovery is not built.
+- **A comment file's author is read from its file name**, which any
+  commenter of the share can choose. Reactions are now bound to a key;
+  comments are not, because binding them changes how every comment is
+  named. SESSION.md has it.
+- **tabs-2**: a kept tab's code window is rebuilt after a slow round
+  trip, but only with screenshots on (`tabs-2-accept-a-tab-is-kept`,
+  open, cause not found). Closing a dirty tab with autosave off writes
+  it without asking. Hidden tabs are never unloaded (about 7 MB each).
+- **Keyboard order**: in Firefox, Tab from a fresh join now passes the
+  hidden front matter's stop and ends on a button before the field
+  (`finish-critic-blind-keys-tab-to-field`).
+- **suggest**: a suggester's pending changes are one chain, so two
+  runs' controls take each other (each control's outline and title say
+  so). A tick concurrent with a block-type change is lost.
+- **chrome-2**: redo is lost after an automatic undo; paste rules and
+  autolink are not routed through the undo mechanism; a settings view
+  open in two tabs does not see the other's choice (older).
+- **doodle-2**: a note whose text and drawing both changed apart still
+  gets a conflict copy of the note (the drawing's file merges). Custom
+  tips are convex.
+- **Not run in the whole suite**: the six scenarios that need
+  codeblock's own demo server (`accept-pl-codeblock-*`,
+  `final-m4-b7-2-first-open-progress`), since the gate starts only the
+  editor's. Run them with `CODEBLOCK_URL` pointing at
+  `pnpm --dir src/typescript/codeblock exec vite --port 5224`.
 
 ## What I would do next
 
-(Written at the wrap-up.)
+1. Fix the bridge's concurrent typing (replay the owner document's
+   patches per session, after making sure both sessions share one
+   root), then turn `live.bridge` on.
+2. Bind a comment's authorship to its writer's key, as reactions now
+   are.
+3. Make a suggester's runs independent, so ✓ on one never takes
+   another.
+4. Unload long-hidden workspace tabs; ask before closing a dirty tab
+   with autosave off.
+5. An `extend` grant, so someone other than an admin can widen a
+   share on purpose.
 
 ## Questions for the maintainer
 
-(Written at the wrap-up.)
+- **Icons**: six candidates are on shots/m5-icon/index.html. Which
+  direction, if any?
+- **eznote's TypeScript worker** is a plain per-page Worker now, which
+  stops for certain. WebKit keeps 20-100 MiB after a stop. Try a
+  SharedWorker that closes itself (about an hour)? Is a 5 s stop delay
+  right?
+- **Comments panel**: resting cards stay full ink while in view (your
+  mission-4 item), where study 01 greys them until hover. Which? And
+  where should "Open as file" live, now that it is out of the menus?
+  Edit and Delete are offered on anyone's comment to anyone who can
+  comment; restrict them to the author?
+- **The save dot is gone.** With autosave off, a single editor shows
+  no unsaved state. Put the tabs' dirty dot on its title field?
+- **Automatic transactions**: ⌘Z after one now means "back to before
+  the key", and the same key next goes in plain, skipping every rule
+  for that key. Right?
+- **The column** is start-biased (the rail's room kept) at every width
+  where the note is at its max. Below 1600 px the comments panel
+  narrows the note rather than moving it. Right?
+- **Shares**: only an admin extends a share, and only by an explicit
+  act. A file a contributor embedded can be covered only by the owner
+  typing its link, not by pasting it. Is that strict enough, or too
+  strict?
+- **The twin-task fix** reaches into Automerge's internal handle, with
+  a fallback. Raise it upstream?
+- **doodle merges** are on by default in every version log (doodle
+  files only, and notes differing only inside doodle fences). Keep that
+  default?
