@@ -698,7 +698,7 @@ puts it) is drawn where the note's text begins.
 ## Tabs and splits
 
 `createWorkspace` (`src/lib/workspace/`) lays out panes of editors: each
-pane a group of tabs and one editor, the panes split side by side or
+pane a group of tabs, each with an editor of its own, the panes split side by side or
 stacked. A host that wants none of it calls `createEditor` as before.
 
 ```ts
@@ -714,13 +714,22 @@ const workspace = createWorkspace({
 })
 ```
 
-- A pane's tabs are drawn in its editor's toolbar by codeblock's own tab
-  strip, a code window's (`toolbar.tabs`, `EditorTabs`, which a single
-  editor may use too): the shown tab is the field, the others beside it
-  with their ×, "+" after the last, a dot in place of the × while the
-  shown file has unsaved edits. A press on a tab shows its file (the
-  editor loads it, writing the one left first: a tab not shown is never
-  dirty; its caret, scroll and undo are not kept, TODO).
+- A pane's tabs are drawn by codeblock's tab strip (`TabStrip`,
+  `tabStripStyles` in its `panels/tab-strip.ts`), the one a code window
+  draws its tabs with, in the toolbar of the pane's editor
+  (`toolbar.tabs`, `EditorTabs`, which a single editor may use too): the
+  shown tab is the field, the others beside it with their ×, "+" after
+  the last, a dot in place of the × while a tab's file has unsaved edits.
+  A tab's icon and name stand at the same place in it whether it is shown
+  or not (a code window's first tab alone keeps the gutter's column).
+- Each tab keeps an editor of its own (made when the tab is first shown):
+  a press on a tab shows that editor and hides the one before, loading
+  nothing, so its caret, selection, scroll, undo history and unsaved edits
+  are as they were left (a switch writes nothing; autosave writes as it
+  would). A closed tab's edits are written, then its editor goes.
+  `pane.editor` is the shown tab's, `pane.editors()` every tab's;
+  `workspace.subscribe` says `editor` when one is made and `show` when a
+  pane shows another. New tabs open at the end.
 - The field opens a file in the shown tab (so do a link and the file
   tree); ⌘/Ctrl+Enter or ⌘/Ctrl+click on a file's row opens it in a new
   tab, or shows the tab that already has it (only where the host opens new
@@ -737,10 +746,19 @@ const workspace = createWorkspace({
 - Closing a pane's last tab closes the pane (its neighbour takes the
   room); the last pane keeps an empty tab instead. Tabs are not reordered
   by drag (TODO; `TabGroup.move` is there).
+- `keys.nextPane` (⌥⌘O / Ctrl+Alt+O) and `keys.previousPane` (⌥⇧⌘O)
+  move the focus to the next pane and the one before, round the end, into
+  its shown file where its caret was (an empty tab: its field).
 - The keys (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`,
-  `splitRight`, `splitDown`: Keys below) work from anywhere in a pane.
+  `splitRight`, `splitDown`, `nextPane`, `previousPane`: Keys below) work
+  from anywhere in a pane.
+- A pane says which edges of the workspace it stands on (`data-edges`:
+  `top`, `bottom`, `start`, `end`), for a host whose chrome meets the
+  panes there (the demo's title bar: the traffic lights before the tabs
+  of the top-start pane, the theme switch after the top-end pane's).
 - The demo shows a workspace under `?tabs` (the header's "tabs and
-  splits" link); eznote's window is one.
+  splits" link), its title bar the top panes' heads; eznote's window is
+  one.
 
 ## The test surface
 
@@ -756,7 +774,7 @@ as code, version), `blocks` (code blocks, those still reading their
 file, and `self`: those naming the note itself), `languageServers`
 (codeblock's servers on the page: `language`, `views` using it, `state`
 `starting` or `running`, `builtIn`; a built-in one leaves the list a
-stop delay after its last view goes), `save` (the dot's state and words), `status` (the live status's
+stop delay after its last view goes), `save` (the open file's `state`, saved, dirty or saving, and `autosave`), `status` (the live status's
 words), `live` (on, suspended, ready, readOnly, owner, `pending` edits
 not yet a change, `working`, `waiting`, `changes` held, `heads`,
 `lastFlush`, `beats`, `people` here or away, `connections` (each live connection's other key and when it was connected: a replaced one shows a later `since`), `connects` (connections given to the session since it started: one per peer while none is replaced), `carets` (each person's,
@@ -786,7 +804,9 @@ share's id, role, peers, joining, and `all`: every share open here),
 `previews` in flight, `previewsAsked` (the URLs whose preview was asked of
 the host, in order), `workspace` (the panes' tabs, files and boxes,
 the focused pane, the splits' directions and fractions, a handle held, tab
-switches under way: busy as `workspace`; null for an editor alone),
+loads and closed tabs' writes under way (`switching`) and hidden tabs'
+editors with a write pending (`behind`): busy as `workspace`; null for an
+editor alone),
 `comments` (threads, the note they were read for, those open and the one
 looked at, a posted one about to open (`revealing`), tags drawn and
 unread, and `hovered`: the comments whose ranges the pointer lights), `history` (the history panel: open, its entries
@@ -913,7 +933,7 @@ what the page sends, a slow peer made without loading the machine
 - In a workspace (Tabs and splits): ⌥⌘N / Ctrl+Alt+N a new tab, ⌥⌘W /
   Ctrl+Alt+W close it, ⌥⌘. and ⌥⌘, (Ctrl+Alt+. and ,) the next tab and
   the one before, ⌘\ / Ctrl+\ a split right, ⇧⌘\ / Ctrl+Shift+\ a split
-  down. A browser keeps Ctrl/⌘ with T, W and Tab for itself; Ctrl+Alt+T is
+  down, ⌥⌘O / Ctrl+Alt+O the next pane and ⌥⇧⌘O the one before. A browser keeps Ctrl/⌘ with T, W and Tab for itself; Ctrl+Alt+T is
   the desktop's terminal (GNOME, Ubuntu, KDE, ChromeOS); Ctrl/⌘+Alt+[ ]
   and Ctrl+Shift+[ ] are CodeMirror's fold keys. eznote (`keys: 'native'`)
   gets ⌘T, ⌘W, and ⌘⇧] ⌘⇧[ on a Mac, Ctrl+Tab and Ctrl+Shift+Tab
@@ -1008,8 +1028,8 @@ changes and gone with the editor. It fetches nothing from elsewhere:
 `@import` is not followed, a `url()` naming a file of the vault is read
 from the vault (an object URL, as images are), any other `url()` (and
 `image-set()`, `src()`) takes its declaration out; what was refused, or a
-file not there, turns the save dot red with the words in its title and
-menu. The menus, which float on the page, are outside its reach (TODO).
+file not there, is said in the toolbar's field (its status line, once
+per problem). The menus, which float on the page, are outside its reach (TODO).
 The settings file is a hidden path, never shared: a peer's sheet never
 reaches you. [docs/settings.md](docs/settings.md) has the rule.
 

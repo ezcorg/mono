@@ -556,12 +556,14 @@ demo. So, for any change that shows:
   the slash menu). The editor's own actions are `commands/palette.ts`.
 - A file shown as code (`storage.codeView`) is not saved by codeblock's
   autosave (fixed when the view is made): `filesystem.ts` writes it after
-  a pause as `files.autosave` says at each edit, keeps `codeDirty` (the
-  save dot reads `unsaved()`), and `refresh` takes the file's change in
+  a pause as `files.autosave` says at each edit, keeps `codeDirty` (a
+  workspace tab's dot reads `unsaved()`), and `refresh` takes the file's change in
   under unsaved edits (a `ChangeSet` mapped through them), after the
   view's own load. `settings.set`/`unset` refresh it when the scope's file
   is the one open: otherwise its next save wrote the choice away.
-- Small indicators (the live status, the save dot) stand at the chrome's
+- Small indicators (the live status; the save dot is gone, mission 5:
+  saving is the palette's and ⌘S, a settings file's or style sheet's
+  trouble the toolbar field's status line) stand at the chrome's
   end (`ui/chrome-end.ts`): a slot beside the toolbar, never inside it:
   in the host's `toolbar.indicators.mount()` (the demo's title bar,
   before its theme switch), else right after the toolbar's panel (the
@@ -747,10 +749,21 @@ demo. So, for any change that shows:
   with it: a toolbar command's line is said through `showToolbarStatus`
   when its core was replaced (Clear vault with a share open said nothing).
 - A workspace (`src/lib/workspace`) is panes of editors, one editor per
-  pane; its tabs are the editor's toolbar's (`toolbar.tabs`, codeblock's
-  strip), styled by the same rules as a code window's (`windowTabStrip`
-  in styles.ts, called for `.cm-editor[data-fence]` and for the pane
-  head): change a tab's look there, once. Panes are placed by
+  *tab* (mission 5): a switch shows the tab's editor and its toolbar's bar
+  (`.ezco-mde-pane-bar`, `display: contents`) and body
+  (`.ezco-mde-pane-body`) and sets the others `hidden`, the body's scroll
+  kept by hand (a hidden box has none). So a pane head holds a toolbar
+  per tab: query the shown one (`.ezco-mde-pane-bar:not([hidden])`), never
+  the head's first. Each toolbar draws its own tab as the field, so a
+  switch redraws no strip. The strip is codeblock's `TabStrip`
+  (panels/tab-strip.ts) and its look codeblock's `tabStripStyles`, which
+  the editor calls under its own scopes (`windowTabStrip` in styles.ts,
+  for `.cm-editor[data-fence]` with the gutter and the pane head without):
+  change a tab's look there, once. A rule after the spread with the same
+  selector as one of the strip's replaces it whole (a duplicate key in
+  the style object): the pane's sticky "+" rule did, and the "+" took a
+  tab's border. Give an override a selector of its own. `idle` waits on hidden tabs' pending writes too
+  (`state().workspace.behind`). Panes are placed by
   `inset-inline-start`/`top`/sizes in one container and never re-parented
   (an iframe in a moved pane reloads). A code file's `load` event comes
   when its code view has read it, after `options.filepath` changed: a
@@ -823,8 +836,8 @@ demo. So, for any change that shows:
   parsed by a constructed `CSSStyleSheet` and written out again, never
   set back through the CSSOM (Firefox refuses to set a `@font-face`
   descriptor), nested under `[data-ezco-mde-css]` on the `.ezco-mde`
-  wrapper. Its storage methods exist before its `onCreate` (the save dot's
-  `onCreate` runs first and subscribes).
+  wrapper. Its storage methods exist before its `onCreate` (another extension's
+  `onCreate` may run first and subscribe; the save dot's did).
 - A fence naming the note it is in (a self-fence, `namesNote` in
   codeblock.ts) is fixed as one when its view is made: a detached,
   read-only codeblock given the note's Markdown (`showSelf`, a frame after

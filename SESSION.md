@@ -551,6 +551,22 @@ Incidental findings, deferred (see AGENTS.md).
   autolink (an `appendTransaction`); redo after its undo has nothing to
   redo (the undo is outside the history); a peer's change between the
   undo and the key disarms it.
+### Mission 5, stream tabs-2 (found on the way)
+
+- A workspace keeps an editor per tab, each with its own rail, comment
+  margin and settings subscription: memory grows with tabs (not measured
+  past seven). A host restoring many tabs makes them lazily (on first
+  show) already; nothing unloads a long-hidden tab's editor (TODO if it
+  matters).
+- The demo's `?tabs` title bar pads the top panes' heads by fixed widths
+  (80px for the lights, the theme switch's 80px + 26px): a wider switch
+  needs `--mac-toggle-width` set.
+- `stripOf`-style scenario helpers that query a pane head's first
+  `.cm-toolbar-panel` read a hidden tab's toolbar now: query
+  `.ezco-mde-pane-bar:not([hidden])` (accept-tabs-splits updated).
+- In Firefox, `tabs-2-no-flash-of-the-previous-title` once drew a frame
+  between a tab's pointerdown and its click (the tab before, rightly):
+  the case samples from the click.
 
 ## codeblock
 

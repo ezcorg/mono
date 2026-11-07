@@ -154,7 +154,10 @@ is often media keys, and Safari has no binding to dodge with it),
 A workspace's (tabs and splits, `createWorkspace`) keys are settings too:
 `keys.newTab` (`Mod-Alt-n`), `keys.closeTab` (`Mod-Alt-w`), `keys.nextTab`
 (`Mod-Alt-.`), `keys.previousTab` (`Mod-Alt-,`), `keys.splitRight`
-(`Mod-\`) and `keys.splitDown` (`Mod-Shift-\`). The ⌥ is the web's:
+(`Mod-\`), `keys.splitDown` (`Mod-Shift-\`), `keys.nextPane` (`Mod-Alt-o`)
+and `keys.previousPane` (`Mod-Alt-Shift-o`), the focus to the next pane
+and the one before (O for "other", Emacs's `C-x o`; no arrows: ⌥⌘← → are
+Chromium's tabs on a Mac, Ctrl+Alt+← → GNOME's workspaces). The ⌥ is the web's:
 Chromium and Firefox never let a page see Ctrl/⌘ with T, W, N or Tab;
 Ctrl+Alt+T is the desktop's terminal, and `[`/`]` with Ctrl/⌘+Alt or
 Ctrl+Shift are CodeMirror's fold keys. A native host (`keys: 'native'`,
@@ -245,8 +248,9 @@ settings, and its own sheet if it names one.
 
 - `files.autosave` (on): write the note as you type. Read as the reader's
   choice over the host's `fs.autoSave` (`chosen('files.autosave') ??
-  autoSave`): the host's option is the default. Off, ⌘S or the save
-  indicator's *Save now* writes it. The save indicator's menu flips it.
+  autoSave`): the host's option is the default. Off, ⌘S or the
+  palette's *Save* writes it; the palette's *Save as you type* and *Stop
+  saving as you type* flip it.
 
 ## Live editing (`live`)
 

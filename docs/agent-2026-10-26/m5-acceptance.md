@@ -613,3 +613,161 @@ only.
   neighbour failing** (runs apart are chained).
 - Item 4 (colours): **passes as asked**, light and dark.
 - Item 5 (presence tag over a code window): **passes as asked**.
+
+## tabs-2 (2026-11-06)
+
+The maintainer's items for `tabs-2`, taken verbatim and done as a person
+does them on `?tabs` (the single editor for the save dot), against
+`wip/tabs-2` at 66e41791, Chromium and Firefox, light and dark where the
+item is visual. Real clicks, keys and the theme toggle; the pane's strip
+compared part by part with a `codeblock` window's strip in the same note.
+Cases: `scenarios/accept-tabs-2.scenario.mjs`, the ones named
+`tabs-2-accept-*` (tag `tabs-2-accept`), appended after the stream's own.
+Run: `--grep tabs-2-accept --browser both --workers 2 --acceptance`.
+Shots: `docs/agent-2026-10-26/shots/m5-accept-tabs-2-*.png` (50%).
+
+Results are the same in both browsers for every case. The five failing
+cases carry `open` markers naming their entry below; the last run
+without `--acceptance`: 10/10 pass, 4/10 open fail (`a-tab-is-kept` and
+`code-window-dot` pass there, see 2 and 3).
+
+### 1. "Remove the `ezco-mde-save-dot`."
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Single editor: typed with autosave on, then autosave off (palette) and typed: no `.ezco-mde-save-dot`, no gap in the title bar | pass | pass | `tabs-2-accept-no-save-dot` | `no-save-dot-{light,dark}-{chromium,firefox}` |
+| Neighbour: autosave off in the single editor: what still says "unsaved"? | nothing (logged, see ranked list, 6) | same | same case | same |
+
+### 2. "Doesn't seem like this copied/reused `cm-toolbar-tabbed` quite right"
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| "+" in the pane against "+" in a note's code window (a second tab added there by its "+"), light and dark, at rest and hovered: border 0/none in both, same padding, radius, height | pass | pass | `tabs-2-accept-strip-as-a-code-window` | `strips-{light,dark}-{chromium,firefox}` |
+| The rest of the strip, part by part (a tab, its name, its ×, the shown tab, the bar): same shape and sizes; inks differ (editor chrome vs code theme, logged, not asserted) | fail on one part: "+" glyph is 14.95 px in the pane, 18.4 px in the code window | same | same case | same |
+| A tab's icon and name do not move as it is shown, every tab (test.md, example.ts, embeds.md), measured from the window edge in all three states | **fail**: the first tab (test.md, a note) is 7 px wider when shown (100-231 shown, 101-225 not), so every tab after it and "+" jump 7-8 px whenever the first tab is shown or left | same numbers | `tabs-2-accept-tabs-hold-still-as-shown` | `first-shown-light-*`, `second-shown-light-*` |
+| New tabs at the end: "+" with the first tab shown | pass | pass | `tabs-2-accept-new-tabs-at-the-end` | — |
+| Neighbour: Ctrl+Enter on a row of the first tab's dropdown | pass (fifth tab, last) | pass | same case | — |
+| Neighbour: Ctrl+Alt+N in a split's right pane from its first tab | pass | pass | same case | — |
+
+### 3. "[bug] … the clicked tab briefly shows the previously activated tab's title/input text."
+
+| What was done | Chromium | Firefox | Case |
+|---|---|---|---|
+| Every painted frame from the click on, three clicks: every visible field in the pane head and the number of visible bodies: only the clicked tab's name, one body | pass | pass | `tabs-2-accept-no-flash-of-the-last-title` |
+| Neighbour: the next tab by Ctrl+Alt+. | pass | pass | same |
+| Neighbour: the shown tab closed by Ctrl+Alt+W: the next one never names the closed one | pass | pass | same |
+| Neighbour: a tab opened by Ctrl+Enter, then shown | pass | pass | same |
+
+### 4. "[bug] Activating a tab seems to reload and re-render the entire tab each time"
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| test.md: a code window given a second tab (its "+", example.ts chosen), scrolled there; away to embeds.md and example.ts, back. Its shown tab and the scroll kept, the paragraph the same element | pass | pass | `tabs-2-accept-a-tab-is-kept` | `kept-back-light-*` |
+| The same, the code window's element | **fail with `--acceptance`, pass without**: that window is drawn again: 3 `.cm-editor` nodes taken out of test.md's body during the round trip, while at rest (control: idle and two frames) it stays the same element | same | same case | — |
+| Neighbour: embeds.md's video, then away and back: same element, no `load` again | pass | pass | same case | — |
+| Neighbour: the example.ts tab's caret (its code view's selection) kept | pass (186, 186) | pass | same case | — |
+
+### 5. "[bug] The dirty state of a tab seems to be lost when another tab is activated."
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Autosave off; typed in test.md and in example.ts; embeds.md shown: both dots kept, light and dark | pass | pass | `tabs-2-accept-dirty-kept` | `dirty-behind-{light,dark}-*` |
+| Neighbour: Ctrl+S on test.md saves it alone | pass | pass | same | — |
+| Neighbour: the dirty example.ts closed by its ×: reopened, the edit is there (written, not asked) | pass | pass | same | — |
+| Neighbour: split; typing in the right pane; the left pane's dot stays | pass | pass | same | — |
+
+### 6. "[enhancement] The dirty state indicator looks nice. Copy this into the `codeblock` tabs."
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Autosave off; typed in the note's `example.ts#L9-L11` window: its tab shows the dot, 16×16, radius 4 px, as the pane's (ink differs: code theme's black vs chrome ink) | pass | pass | `tabs-2-accept-code-window-dot` | `code-dot-{light,dark}-*` |
+| Neighbour: what became of that edit with autosave off: the example.ts tab | **fail with `--acceptance` (twice), pass without**: the edit is already in example.ts (shown in its own tab, which has no dot) while the note's window still says unsaved; Ctrl+S was never pressed | same | same case | `code-file-written-light-*` |
+| Neighbour: the dot on a hidden tab of the window | not reached ("+" then Escape left no second tab); logged only | — | same case | — |
+| Neighbour: Ctrl+S clears the window's dot | pass | pass | same case | — |
+
+### 7. "[enhancement] … combine the `mac-titlebar` with the new tabs …"
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Lights left of every tab; bar white (rgb 255) in light, rgb 30 in dark; theme toggle at the single editor's place (15 px from the right, 7 px from the top) | pass | pass | `tabs-2-accept-title-bar` | `titlebar-{light,dark}-*` |
+| Neighbour: eight tabs (the strip overflows) | **fail**: "+" is drawn under the theme toggle (half covered); the tabs themselves clip cleanly before the lights | same | same case | `titlebar-many-light-*` |
+| Neighbour: split down: the lights and toggle clear, toggle in place | pass | pass | same case | — |
+| Neighbour: a window 760 px wide | **fail**: the top pane's "+" under the toggle, as above | same | same case | `titlebar-narrow-light-*` |
+
+### 8. From answer 2: caret, scroll and undo per tab; a key between panes; the RTL strip
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Typed in example.ts (a code tab), then test.md, back: Ctrl+Z undoes example.ts's typing only; test.md keeps its own | pass | pass | `tabs-2-accept-answer-2` | — |
+| Ctrl+Alt+O into a split's empty tab focuses its field; again, back into the left note, typing lands there | pass | pass | same | — |
+| `dir=rtl`: "+" adds the tab at the inline end (leftmost), light and dark | pass | pass | same | `rtl-{light,dark}-*` |
+
+(Scroll and caret per note tab are also in item 4's case.)
+
+### What failed or looked wrong, ranked
+
+1. **The first tab widens when shown (item 2 itself).** `?tabs`, three
+   tabs (test.md, example.ts, embeds.md); click example.ts, then test.md.
+   test.md's tab grows from 124 to 131 px, and everything after it,
+   "+" included, moves right by 7-8 px; leaving it moves them back. The
+   other tabs keep their width shown or not. This is the codeblock
+   first-tab gutter shift the maintainer named, still applied to a
+   pane's first tab though test.md is a note. The stream note says "a
+   pane's tabs never shift": the within-tab icon/name offsets do hold,
+   the strip does not. Case `tabs-2-accept-tabs-hold-still-as-shown`.
+2. **A code window in a note is drawn again across a tab round trip
+   (item 4 itself, partly).** test.md, the first code window's "+",
+   choose example.ts; then show embeds.md, then example.ts, then test.md.
+   The code window showing example.ts is a new element (3 `.cm-editor`
+   nodes taken out of the note during the round trip); its shown tab and
+   the note's scroll survive, the paragraph is the same. At rest it holds
+   still. Seen only in `--acceptance` runs (a screenshot per step, so
+   the round trip takes longer); the fast run passes. So it is likely a
+   late redraw (a write or file read landing while the tab is hidden,
+   perhaps the example.ts tab on the same file), not the switch itself:
+   unconfirmed, ranked here because it would be the item if it is the
+   switch. Case `tabs-2-accept-a-tab-is-kept` (open).
+3. **With autosave off, a code window's edit is written to its file at
+   once (item 6, neighbour).** Palette "stop saving as you type", type in
+   the note's `example.ts#L9-L11` window, open the example.ts tab: the
+   edit is there and that tab has no dot, while the note's window and
+   test.md still show the dot. Either the window should not write while
+   saving is off, or its dot is wrong; today the two say different
+   things about one file. It shows once a person's pace passes (the
+   `--acceptance` run, a screenshot before looking: reproduced twice in
+   both browsers); the fast run looks before the write and passes, which
+   says `idle` does not wait for the code window's own pending write (a
+   test-surface gap as well). Case `tabs-2-accept-code-window-dot` (open).
+4. **"+" under the theme toggle when the strip overflows (item 7,
+   neighbour).** `?tabs`, eight tabs (or a 760 px wide window): the
+   strip scrolls under the toggle and "+" is drawn half under it. Case
+   `tabs-2-accept-title-bar`.
+5. **"+" glyph smaller in the pane than in a code window (item 2,
+   minor).** 14.95 px against 18.4 px (the pane's bar is 13 px type, the
+   window's 16 px); same box, same no-border. Case
+   `tabs-2-accept-strip-as-a-code-window`.
+6. **Single editor, autosave off: nothing says unsaved (item 1,
+   neighbour, a question for the lead rather than a failure).** With the
+   save dot gone, the single editor shows no unsaved state at all (the
+   stream note says so too). Case `tabs-2-accept-no-save-dot`.
+
+Seen in passing, not counted: a press on the shown tab's field puts the
+caret inside the name rather than selecting it, so typing a file name
+edits the name (the cases select it with Ctrl+A first).
+
+### Verdicts
+
+| Item | Verdict |
+|---|---|
+| 1. Remove the save dot | passes as asked (neighbour 6 is a question) |
+| 2. `cm-toolbar-tabbed` copied right ("+" border, positions, new tabs at the end) | fails (the first tab widens when shown; "+" glyph size minor). "+" border and new tabs at the end pass |
+| 3. No flash of the previous title | passes as asked |
+| 4. No reload or re-render on activation | passes as asked in the fast run; with screenshots a note's code window is drawn again over a round trip (failure 2, unconfirmed as the switch's) |
+| 5. Dirty state kept across switches | passes as asked |
+| 6. The dirty dot in codeblock tabs | passes with a neighbour failing (autosave off: the window's file written anyway) |
+| 7. The title bar with the tabs | passes with a neighbour failing ("+" under the toggle when the strip overflows) |
+| 8. Answer 2 (per-tab caret, scroll, undo; pane key; RTL) | passes as asked |
+
+The builder's note, checked against this: its claims hold except
+"a pane's tabs never shift" (failure 1) and that switching "loads
+nothing" for a note's code windows (failure 2).
