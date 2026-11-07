@@ -45,7 +45,7 @@
 //   (a reload; a list; restoring back; a reader's bounds; undoing a
 //   deletion; undoing an undo beside a named fence's edit).
 
-import { waitFor, idle, settled, stateOf, sentence, sharedPair, typeAt, markdownOf, drawn, typeKeys, selectionRead, clickOn, openFile, fileOpen, pasteIntoNote, runCommand } from './lib.mjs'
+import { waitFor, idle, settled, stateOf, sentence, sharedPair, typeAt, markdownOf, drawn, frames, typeKeys, selectionRead, clickOn, openFile, fileOpen, pasteIntoNote, runCommand } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Helpers
@@ -159,8 +159,17 @@ const wordBox = (page, word) =>
 
 /** Double-click `word` in the note (a word selected as a hand selects it). */
 async function selectWord(page, word) {
-    const box = await wordBox(page, word)
+    let box = await wordBox(page, word)
     if (!box) throw new Error(`“${word}” is not drawn in the note`)
+    // Until it stands still: a block above can still grow a moment after
+    // the scroll (lib.mjs's typeAt says which), and the double-click then
+    // lands lines above the word.
+    for (let tries = 0; tries < 10; tries++) {
+        await frames(page)
+        const again = await wordBox(page, word)
+        if (again && again.x === box.x && again.y === box.y) break
+        box = again ?? box
+    }
     await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
     await selectionRead(page)
     await waitFor(page, () => page.evaluate((w) => {

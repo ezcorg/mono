@@ -218,7 +218,12 @@ const noteFocused = (page) => page.evaluate(() => !!window.editor && document.ac
  */
 export async function openPalette(page) {
     if (!(await noteFocused(page))) {
-        await page.locator('.ezco-mde-body').first().click({ position: { x: 40, y: 20 } })
+        // In the note's first block of text, not the body's top corner: that
+        // is the hidden front matter's handle since chrome-2 (a Tab stop of
+        // its own, which the palette's key does not reach from).
+        const text = page.locator('.ezco-mde-body:visible > :is(p, h1, h2, h3, h4, h5, h6)').filter({ hasText: /\S/ }).first()
+        if (await text.count()) await text.click({ position: { x: 2, y: 4 } })
+        else await page.locator('.ezco-mde-body:visible').first().click({ position: { x: 40, y: 20 } })
         await waitFor(page, noteFocused, 3000, 'the note to take the focus')
     }
     await page.keyboard.press(engineOf(page) === 'firefox' ? 'Control+Alt+KeyP' : 'Control+Shift+KeyP')
@@ -465,6 +470,17 @@ export async function typeAt(page, locator, text) {
             if (tries >= 4 || !/not attached|detached/i.test(String(error?.message))) throw error
             await frames(page)
         }
+    }
+    // Until the line stands still: a block above it can still grow a moment
+    // after the scroll (in Firefox, a paragraph near test.md's top grows
+    // from one line to about 130 px after a scroll to the end; SESSION.md),
+    // and a click measured before that lands lines above the block.
+    for (let tries = 0; tries < 10; tries++) {
+        await frames(page)
+        await locator.scrollIntoViewIfNeeded()
+        const again = await lastLineStartOf(locator)
+        if (again.x === at.x && again.y === at.y) break
+        at = again
     }
     const { x, y } = at
     // Held as a hand holds it: a press released in the same instant with

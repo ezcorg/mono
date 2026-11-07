@@ -409,12 +409,12 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
                     console.warn('[Settings] Not saved:', error)
                     // A file that does not parse (broken by hand, saved so):
                     // said as that, with the same repair the settings mode
-                    // and the save dot offer, not the YAML library's
+                    // and the palette offer, not the YAML library's
                     // "Document with errors cannot be stringified".
                     const wantedScope = scope ?? this.chromeScope
                     const unread = this.config?.problems().find((p) => p.message.includes('could not be read') && p.scope === (this.config?.scopes().includes(wantedScope) ? wantedScope : 'global'))
                     this.problem = unread
-                        ? `Settings not saved: ${this.config?.file(unread.scope) ?? 'the settings file'} does not parse (${brokenLine(unread.message).replace(/^.*? could not be read: /, '')}); Repair it from the settings or the save dot`
+                        ? `Settings not saved: ${this.config?.file(unread.scope) ?? 'the settings file'} does not parse (${brokenLine(unread.message).replace(/^.*? could not be read: /, '')}); Repair it with the palette's "Repair the settings file"`
                         : `Settings not saved: ${error instanceof Error ? error.message.replace(/^\[config\] /, '') : String(error)}`
                     const wanted = scope ?? this.chromeScope
                     this.problemScope = this.config?.scopes().includes(wanted) ? wanted : 'global'

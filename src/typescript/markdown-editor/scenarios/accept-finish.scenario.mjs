@@ -596,7 +596,10 @@ const criticBlindKeysTabToField = {
         t.log(`focus after the join: ${await focusOf(peer)}`)
         t.step('Tab (or Shift+Tab) to the field, keyboard only')
         const path = []
-        for (let i = 0; i < 24 && (await focusOf(peer)) !== 'field'; i++) {
+        // Twelve Tabs, then up to twenty Shift+Tabs: Firefox does not wrap
+        // from the page's end, and the way back up passes the hidden front
+        // matter (a Tab stop since chrome-2) and the rail's stops first.
+        for (let i = 0; i < 32 && (await focusOf(peer)) !== 'field'; i++) {
             await peer.keyboard.press(i < 12 ? 'Tab' : 'Shift+Tab')
             path.push(await peer.evaluate(() => document.activeElement?.className || document.activeElement?.tagName))
         }

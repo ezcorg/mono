@@ -213,12 +213,19 @@ async function saveCode(page) {
     await waitFor(page, async () => !(await settingsState(page)).dirty, 5000, 'the file saved')
 }
 
-/** The save dot's "Save as you type", pressed (the focus stays in the code). */
+/** The autosave switch flipped, as the save dot's "Save as you type" did:
+ *  now the palette's pair of commands from the title bar's field (tabs-2
+ *  removed the dot), until the test surface says the new state. */
 async function flipAutosaveByDot(page) {
-    await page.locator('.ezco-mde-save-dot').click()
-    await page.locator('.ezco-mde-save-menu').waitFor()
-    await page.locator('.ezco-mde-save-menu .ezco-mde-context-menu-item', { hasText: 'Save as you type' }).click()
-    await page.locator('.ezco-mde-save-menu').waitFor({ state: 'detached' })
+    const on = (await stateOf(page))?.save?.autosave
+    const label = on ? 'Stop saving as you type' : 'Save as you type'
+    await page.locator(FIELD).click()
+    await page.keyboard.press('Control+KeyA')
+    await typeKeys(page, '>')
+    await typeKeys(page, label)
+    await pick(page, label)
+    await page.keyboard.press('Enter')
+    await waitFor(page, async () => (await stateOf(page))?.save?.autosave === !on, 5000, `autosave ${on ? 'off' : 'on'}`)
 }
 
 /** A switch flipped from the settings mode: `filter` typed, ↓ to the row
@@ -404,7 +411,7 @@ export const scenarios = [
             await waitFor(page, () => page.evaluate((n) => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.textContent?.trim() === n), PLAIN), 5000, 'the plain note’s row')
             await page.keyboard.press('Enter')
             await fileOpen(page, PLAIN)
-            await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+            await page.locator('.ezco-mde-pane .ezco-mde-body:visible').first().click()
             await t.shots('two-tabs')
             const tab = (key, name) => ({ name: `switch tabs to ${name} (${key})`, act: async (p) => { await p.keyboard.press(key); await fileOpen(p, name); await frames(p) } })
             await layoutShifts(t, page, [tab('Control+Alt+Comma', OUTLINED), tab('Control+Alt+Period', PLAIN), tab('Control+Alt+Comma', OUTLINED)])
@@ -812,9 +819,12 @@ const ACCEPTANCE = [
             const rows = await rowsOf(page)
             t.log('rows after reload:', JSON.stringify(rows.slice(0, 5)))
             t.expect(rows.some((r) => r.startsWith('Repair')), 'the repair row after a reload')
-            const dot = await page.evaluate(() => { const d = document.querySelector('.ezco-mde-save-dot'); return d ? { title: d.getAttribute('title'), cls: d.className } : null })
-            t.log('the dot:', JSON.stringify(dot))
-            t.expect(!!dot && /does not parse|not read/.test(dot.title ?? '') && !/\n|\^/.test(dot.title ?? ''), `the dot's words clean, no parser excerpt (${dot?.title})`)
+            // The words the toolbar's field says (toolbar.ts's tellProblem:
+            // the settings' trouble), where the save dot's title said them
+            // before tabs-2 removed the dot.
+            const said = await page.evaluate(() => window.editor.storage.settings?.trouble()?.message ?? null)
+            t.log('the field says:', JSON.stringify(said))
+            t.expect(!!said && /does not parse|not read/.test(said) && !/\n|\^/.test(said) && !/save dot/.test(said), `the field's words clean, no parser excerpt, nothing gone named (${said})`)
             await t.shots('reloaded')
             for (let i = 0; i < 8 && !(await selectedOf(page)).startsWith('Repair'); i++) await page.keyboard.press('ArrowDown')
             await page.keyboard.press('Enter')

@@ -124,7 +124,10 @@ async function newNote(page, name) {
 }
 
 async function typeLineAtEnd(page, text) {
-    await page.locator('.ezco-mde-body').first().click({ position: { x: 40, y: 10 } })
+    // Into the note's last paragraph, not the body's top corner: that is
+    // the hidden front matter's handle since chrome-2 (a click there opens
+    // the front matter, and the keys went elsewhere).
+    await page.locator('.ezco-mde-body > p').last().click()
     await selectionRead(page)
     await page.keyboard.press('Control+End')
     await selectionRead(page)

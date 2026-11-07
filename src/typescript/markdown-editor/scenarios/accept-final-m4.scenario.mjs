@@ -1001,15 +1001,20 @@ const TS_KEYS = { newTab: 'Control+Alt+KeyN', closeTab: 'Control+Alt+KeyW', next
 const wsOf = async (page) => (await stateOf(page))?.workspace ?? null
 const wsWhen = (page, fn, what, ms = 10_000) => waitFor(page, async () => { const ws = await wsOf(page); return ws && ws.switching === 0 && fn(ws) ? ws : null }, ms, what)
 const paneAt = (page, i) => page.locator('.ezco-mde-workspace > .ezco-mde-pane').nth(i)
-const paneField = (page, i) => paneAt(page, i).locator('.ezco-mde-pane-head .cm-toolbar-input')
-const paneFieldOpen = (page, i) => page.evaluate((i) => {
-    const p = document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]
-    const input = p?.querySelector('.ezco-mde-pane-head .cm-toolbar-input')
-    const rows = p?.querySelectorAll('.ezco-mde-pane-head .cm-search-results .cm-search-result') ?? []
+// Each tab keeps its own editor and toolbar (tabs-2, `ToolbarCore.tabStrip`):
+// a pane's head holds one panel per tab, only the shown tab's drawn. So the
+// field, its rows and its dot are read from the shown panel.
+const SHOWN = '.ezco-mde-pane-head .cm-toolbar-panel:visible'
+const shownPanelOf = (p) => [...(p?.querySelectorAll('.ezco-mde-pane-head .cm-toolbar-panel') ?? [])].find((x) => x.getBoundingClientRect().height > 0) ?? null
+const paneField = (page, i) => paneAt(page, i).locator(`${SHOWN} .cm-toolbar-input`)
+const paneFieldOpen = (page, i) => page.evaluate(([i, shown]) => {
+    const panel = eval(shown)(document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i])
+    const input = panel?.querySelector('.cm-toolbar-input')
+    const rows = panel?.querySelectorAll('.cm-search-results .cm-search-result') ?? []
     return !!input && document.activeElement === input && [...rows].some((r) => r.getBoundingClientRect().height > 0)
-}, i)
-const paneRows = (page, i) => page.evaluate((i) => [...(document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]?.querySelectorAll('.ezco-mde-pane-head .cm-search-results .cm-search-result-label') ?? [])].map((r) => r.textContent.trim()), i)
-const paneDirty = (page, i) => paneAt(page, i).evaluate((p) => !!p.querySelector('.ezco-mde-pane-head .cm-toolbar-tab-dirty'))
+}, [i, shownPanelOf.toString()])
+const paneRows = (page, i) => page.evaluate(([i, shown]) => [...(eval(shown)(document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i])?.querySelectorAll('.cm-search-results .cm-search-result-label') ?? [])].map((r) => r.textContent.trim()), [i, shownPanelOf.toString()])
+const paneDirty = (page, i) => paneAt(page, i).evaluate((p, shown) => !!eval(shown)(p)?.querySelector('.cm-toolbar-tab-dirty'), shownPanelOf.toString())
 async function intoPane(page, i) {
     const box = await paneAt(page, i).boundingBox()
     await page.mouse.click(box.x + box.width * 0.6, box.y + Math.min(box.height * 0.5, 200))
@@ -1024,7 +1029,7 @@ async function openTabsPage(t) {
     const page = await t.side('tabs', '?tabs')
     await fileOpen(page, 'test.md')
     await wsWhen(page, (ws) => ws.groups.length === 1 && ws.groups[0].tabs.length === 1, 'one pane, one tab')
-    await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+    await page.locator('.ezco-mde-pane .ezco-mde-body:visible').first().click()
     await drawn(page)
     return page
 }
@@ -1041,7 +1046,11 @@ add({
         await t.within(page, () => paneFieldOpen(page, 0), 5000, 'the new tab’s dropdown open')
         await t.shots('new-tab')
         await chooseInPane(page, 0, 'example.ts')
-        await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts', 'example.ts in the new tab')
+        // Until the tab holds the file too (its path is null for a moment
+        // after the group names it): the open then moves the focus to the
+        // file's code, which took the keys typed in the field before it.
+        await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts' && ws.groups[0].tabs[1]?.path === 'example.ts', 'example.ts in the new tab')
+        await idle(page)
         t.step('the title bar: a name, Ctrl+Enter, a third tab')
         await paneField(page, 0).click()
         await page.keyboard.press('Control+KeyA')
@@ -1051,7 +1060,7 @@ add({
         await idle(page)
         await t.shots('three-tabs')
         t.step('switch by a click, and by Ctrl+Alt+. and ,')
-        await paneAt(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-tab', { hasText: 'test.md' }).click()
+        await paneAt(page, 0).locator(`${SHOWN} .cm-toolbar-tab`, { hasText: 'test.md' }).click()
         await wsWhen(page, (ws) => ws.groups[0].file === 'test.md', 'test.md by a click')
         await idle(page)
         t.eq(await markdownOf(page), before, 'test.md untouched by the keys')
@@ -1069,7 +1078,7 @@ add({
         await idle(page)
         await t.within(page, async () => !(await paneDirty(page, 0)), 5000, 'no dot once saved')
         t.step('close: example.ts by its ×, the shown one by Ctrl+Alt+W')
-        const tab = paneAt(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-tab', { hasText: 'example.ts' })
+        const tab = paneAt(page, 0).locator(`${SHOWN} .cm-toolbar-tab`, { hasText: 'example.ts' })
         await tab.hover()
         await tab.locator('.cm-toolbar-tab-close').click()
         ws = await wsWhen(page, (ws) => ws.groups[0].tabs.length === 2, 'example.ts closed')
@@ -1125,7 +1134,7 @@ add({
         t.expect(row && Math.abs(row.fraction - 0.65) < 0.03, `the split near 65 % (${row?.fraction})`)
         await t.shots('resized')
         t.step('close the lower pane by its ×, then the right by Ctrl+Alt+W')
-        await paneAt(page, fresh).locator('.ezco-mde-pane-head .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
+        await paneAt(page, fresh).locator(`${SHOWN} .cm-toolbar-input-container > .cm-toolbar-tab-close`).click()
         ws = await wsWhen(page, (ws) => ws.groups.length === 2, 'two panes')
         await intoPane(page, 1)
         await page.keyboard.press(TS_KEYS.closeTab)

@@ -639,6 +639,23 @@ Incidental findings, deferred (see AGENTS.md).
   between a tab's pointerdown and its click (the tab before, rightly):
   the case samples from the click.
 
+### Mission 5, fix-scenarios (found on the way)
+
+- A click on the hidden front matter's handle (the body's top-left corner,
+  a Tab stop since chrome-2) opens it, and the keys typed right after went
+  to the title bar's field (`accept-chrome-autosave-rounds` saw
+  `accept-x.mdR` in the field), not into the front matter or the note.
+- Firefox, the demo's test.md: a paragraph near the top (the body's ninth
+  child) grows from one line to about 130 px a frame or two after a scroll
+  to the note's end, so a box measured just after the scroll is stale
+  (`history-accept-a-plain-bursts` typed into the Comments paragraph).
+  lib.mjs's `typeAt` now waits for the line to stand still; the growth
+  itself (a late-drawn block above the viewport, no scroll anchoring) is
+  not looked into.
+- `?tabs`: right after a file opens in a new tab, the workspace's group
+  names the file while the tab's `path` is still null for a frame; the
+  open's focus move to the file's code follows the path, not the group.
+
 ## codeblock
 
 - (m4 peer-and-loading) `src/e2e/editor.spec.ts` fails 7 of its cases at
