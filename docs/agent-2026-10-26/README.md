@@ -1513,6 +1513,7 @@ each stream has an `m5-<stream>.md` note, the acceptance passes are in
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| 0e8e0850 | the Firefox "no Reopen after Resolve" seen in the last suite: not the vault, but the scenario clicking a card's menu button while the note still slid to the card (about 600 ms in Firefox). The comment margin's smooth scrolls now report themselves (`state().comments.scrolling`), and the two cases wait for the card to stand | the last whole suite | `--grep resol --browser both` | landed; 20/20 both browsers, three runs; vault 144/144 |
 | 854ccb87, 35d0ab2b | nine scenarios left stale by later landings (the save dot removed, per-tab toolbars, the hidden front matter's Tab stop and handle) drive the current UI again, with the same assertions; `typeAt` and `openPalette` in lib.mjs wait for a box to settle; the broken-settings message names the palette's Repair; the RFC's v11 (coverage when asked) | the whole suite on the tip | `pnpm scenarios --grep 'accept-chrome-2|accept-tabs-2|final-m4-b4'` | landed; 52/52, 46/46, 4/4 both browsers; the last whole suite below |
 | e212c2d7, 4eeef885, 4c221740 | the final pass's two data losses on the default path, fixed. A doodle: storage's note merge wrote a list fence's body at column 0, so the read-back rebuilt the sheet between pointerdown and pointerup and the host's stroke was never recorded (the indentation is now kept, and a read-back waits for the pen to lift). Two shares, bridge off: the left-out holder's keys were held for a live note nobody sent; the owner now answers "not live: the sharer is live on this note by another link", only an admin's answer is taken, and a hold with no answer ends not live with every held key typed. `doodle-2-off-line-made-live` is no longer open | the final pass (data loss) | `--grep final-m5-doodle`, `--grep final-m5-share-coverage` | landed; gates: typecheck, storage (172), the cases 2/2 and their groups both browsers |
 | 50666aea | the mission's final pass: its record and `accept-final-m5` cases | the brief | `pnpm scenarios --grep final-m5 --browser both` | landed |
@@ -1683,6 +1684,12 @@ across a share or a security hole open on the tip.
   scenario fix, SESSION.md). In Firefox a paragraph near the top of
   test.md grows from 30 to 133 px a frame after a scroll to the end
   (cause not looked into).
+- **Firefox intermittents seen at the wrap-up**: five comments-3
+  cases (`comments-3-6-spotlight`, `-acc-1n-links`, `-acc-4-menus`,
+  `-acc-7a-quote`, `-acc-7an-table`) failed alone in one Firefox run
+  under load, though they passed in the last whole suite. After
+  Resolve, the note jumps back to the top (intended or not:
+  SESSION.md).
 - **Keyboard order**: in Firefox, Tab from a fresh join now passes the
   hidden front matter's stop and ends on a button before the field
   (`finish-critic-blind-keys-tab-to-field`).
