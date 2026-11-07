@@ -5,7 +5,7 @@ import { keptPosition } from '../extensions/doc-diff'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Connection, Signer, Transport, VfsInterface } from '@joinezco/storage'
-import { covers, decodeKey, ed25519Verifier, encodeKey, parseShareLink, type DeviceKey, type Role, type Share } from '@joinezco/vault'
+import { covers, decodeKey, ed25519Verifier, encodeKey, parseShareLink, type DeviceKey, type GrantRecord, type Role, type Share } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
 import { emptyUncoveredFences } from '../extensions/codeblock'
 import { ensureId } from '../extensions/front-matter'
@@ -102,6 +102,14 @@ export const FAST_LIVE_TIMING: Pick<LiveHostOptions, 'heartbeat' | 'liveFor' | '
 export interface LiveStorage {
     /** A session runs: fences read no file, the file is written by one replica. */
     live: boolean
+    /** The bridges this replica runs beside its session: a session per
+     *  other share of the note it administers (m5-share-coverage.md). */
+    bridges?: () => { share: string; peers: number; ready: boolean; changes: number }[]
+    /** @internal */
+    stopBridges?: () => void
+    /** The sharer said, on this session, that it bridges the note to
+     *  another share (the status's "sharer away" says so only then). */
+    bridgedHeard?: boolean
     /** Whether this replica may write the note's file now. */
     canSave: () => boolean
     /** Why not: `role` (a reader's or a commenter's share), `owner`
@@ -374,7 +382,7 @@ export function shareVerify(share: Share, refused: (author: string, hash: string
         const grant = /\bgrant:(\S+)/.exec(change.message ?? '')?.[1]
         if (!share.auth.has(head) || (grant && !share.auth.has(grant))) return 'wait'
         // The grant named must be the author's own.
-        if (grant && share.auth.all().find((record) => record.id === grant)?.subject !== key) {
+        if (grant && (share.auth.all().find((record) => record.id === grant) as { subject?: string } | undefined)?.subject !== key) {
             refused(key, hexOf(hash), 'grant')
             return false
         }
@@ -401,7 +409,7 @@ export function shareVerify(share: Share, refused: (author: string, hash: string
  * judges it only once it has both.
  */
 export function authMessage(share: Share): string {
-    const mine = share.auth.all().filter((record) => record.kind === 'grant' && record.subject === share.device.id)
+    const mine = share.auth.all().filter((record): record is GrantRecord => record.kind === 'grant' && record.subject === share.device.id)
     const best = mine.reduce<(typeof mine)[number] | null>((top, record) => (!top || covers(record.role, top.role) ? record : top), null)
     return `auth:${share.auth.head()}${best ? ` grant:${best.id}` : ''}`
 }
@@ -920,7 +928,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
 
         storage.nameOf = (key: string) => {
             const s = share()
-            const named = s?.auth.all().find((record) => record.kind === 'grant' && record.subject === key && record.name)
+            const named = s?.auth.all().find((record): record is GrantRecord => record.kind === 'grant' && record.subject === key && !!record.name)
             return named?.name ?? (s?.device.id === key ? 'You' : shortKey(key))
         }
 
@@ -958,6 +966,8 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const current = storage.session
             const s = share()
             if (current && s && s.id === shareId) return take(connection)
+            const bridge = bridges.get(shareId)
+            if (current && bridge) return bridge.take(connection)
             const slot = awaySlots.get(shareId)
             const kept = slot?.bound.share
             // Kept only from a holder this slot has no connection to (one
@@ -1026,6 +1036,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // not on its next heartbeat (the first peer saw a second peer's
             // caret only after 8–10 s).
             current.sendEphemeral({ t: 'holder', key: connection.remote })
+            if (bridges.size) current.sendEphemeral({ t: 'bridged' })
         }
         /** The connections taken (the other side opened them). */
         const taken = new WeakSet<Connection>()
@@ -1123,6 +1134,168 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     // Not reachable now: the next heartbeat tries again.
                 }
             }))
+        }
+
+        // ----------------------------------------------------------------------
+        // A note in two shares: the owner's replica bridges them (m5)
+        // ----------------------------------------------------------------------
+        //
+        // A live change is judged against the session's share (the author's
+        // grant in its auth log), so share A's holders cannot take a change
+        // by share B's holder, and must not be given B's records (or a grant
+        // in A, which would give them A's whole scope). The owner's replica
+        // is in both: beside its session on A (the editor's), a **bridge**
+        // session on every other share it administers that covers the note,
+        // on that share's live channel, verified and signed under that share.
+        // Each session's plugin has its own key: a change one session shows
+        // in the editor is, to the other, an edit of this replica's, which it
+        // makes into a change of its own, signed by this device, for its own
+        // peers. So A's holders see B's holders' words as the owner's (the
+        // owner's tint; no claim about who typed them crosses), and learn
+        // nothing of B. A commenter's suggestion on B is held by the bridge,
+        // as any suggestion is, and never shown in the editor: nothing of it
+        // reaches A. While the owner is not on the note, the two do not meet
+        // (each share's holders say so: the sharer away).
+        //
+        // TODO: a B commenter's suggestions are held on the owner's replica
+        // but not drawn there (the workspace reads the editor's session):
+        // the owner cannot accept them; B's contributors can.
+        // TODO: carets do not cross shares (a caret is a cursor into one
+        // session's document).
+        type Bridge = { share: Share; session: LiveSession; key: PluginKey; connections: Connection[]; timer: ReturnType<typeof setInterval>; take: (connection: Connection) => void }
+        const bridges = new Map<string, Bridge>()
+        ;(storage as { stopBridges?: () => void }).stopBridges = () => stopBridges('bye')
+        storage.bridges = () => [...bridges.values()].map((bridge) => ({ share: bridge.share.id, peers: new Set(bridge.connections.map((c) => c.remote)).size, ready: bridge.session.ready, changes: bridge.session.changeCount() }))
+        let bridging: Promise<void> = Promise.resolve()
+
+        /** A bridge for every other share this replica administers that
+         *  covers the note the session is on (none for a joiner). */
+        const startBridges = () =>
+            (bridging = bridging.then(async () => {
+                const main = storage.session
+                const s = share()
+                const t = transport()
+                const device = shareOf(editor)?.options?.device
+                const path = persistenceOf(editor)?.options.filepath
+                const docId = storage.docId
+                if (!main || !s || !t || !device || !path || !docId) return
+                // Behind the reader's setting (off by default).
+                if (settingsOf(editor)?.get('live.bridge') !== true) return
+                for (const state of shareOf(editor)?.shares?.() ?? []) {
+                    const other = state.share
+                    if (other.id === s.id || bridges.has(other.id) || !other.secretFor('admin') || !inShare(other, path)) continue
+                    const saved = await readSidecar(other.store, docId)
+                    if (storage.session !== main || storage.docId !== docId) return
+                    const key = new PluginKey(`liveBridge:${other.id}`)
+                    const session = liveSession({
+                        signer: host.signer ?? liveSigner(device),
+                        id: docId,
+                        pause: host.pause,
+                        maxWait: host.maxWait,
+                        maxOps: host.maxOps,
+                        heartbeat: host.heartbeat,
+                        liveFor: host.liveFor,
+                        bridge: key,
+                        ...(saved.length ? { changes: saved } : {}),
+                        verify: shareVerify(other, () => {}),
+                        message: () => authMessage(other),
+                        onChange: (change) => void writeSidecar(other.store, docId, change, decodeChange(change.bytes).hash).catch(() => {}),
+                        onUpdate: () => storage.notify(),
+                        onEphemeral: (body, from) => {
+                            if (body.t !== 'bye') return
+                            session.disconnect(from)
+                            const bridge = bridges.get(other.id)
+                            if (bridge) bridge.connections = bridge.connections.filter((c) => c !== from)
+                        },
+                    })
+                    const bridge: Bridge = {
+                        share: other,
+                        session,
+                        key,
+                        connections: [],
+                        timer: setInterval(() => void dial(bridge), host.heartbeat ?? 10_000),
+                        take: (connection) => {
+                            // A holder of this share, verified here; a second
+                            // connection from one already connected: the one
+                            // the lower key opened stands, as in `take`.
+                            if (!covers(other.auth.roleOf(connection.remote), 'read')) {
+                                connection.postMessage({ v: 1, doc: docId, t: 'bye' })
+                                connection.close?.()
+                                void shareOf(editor)?.shares?.().find((x) => x.share.id === other.id)?.replication?.syncAll()
+                                return
+                            }
+                            const twin = bridge.connections.find((c) => c.remote === connection.remote)
+                            if (twin) {
+                                twin.close?.()
+                                session.disconnect(twin)
+                                bridge.connections = bridge.connections.filter((c) => c !== twin)
+                            }
+                            adopt(bridge, connection)
+                        },
+                    }
+                    bridges.set(other.id, bridge)
+                    editor.registerPlugin(session.plugin)
+                    acceptOn(t, liveChannel(other.id), takeFor(other.id))
+                    void dial(bridge)
+                }
+                storage.notify()
+            }).catch((error) => console.warn('live: a bridge could not start', error)))
+
+        const adopt = (bridge: Bridge, connection: Connection) => {
+            watch(connection, bridge.share.id)
+            bridge.connections.push(connection)
+            bridge.session.connect(connection)
+            // Told at once that the note is bridged (and the editor's own
+            // session's holders too), not a heartbeat later.
+            bridge.session.sendEphemeral({ t: 'bridged' })
+            storage.session?.sendEphemeral({ t: 'bridged' })
+            connection.addEventListener('close', () => {
+                bridge.connections = bridge.connections.filter((c) => c !== connection)
+                bridge.session.disconnect(connection)
+                storage.notify()
+            })
+            storage.notify()
+        }
+
+        /** Every holder of the bridged share not connected yet. */
+        const dial = async (bridge: Bridge) => {
+            const t = transport()
+            if (!t || bridges.get(bridge.share.id) !== bridge) return
+            const holders = new Set<string>()
+            for (const record of bridge.share.auth.all()) if (record.kind === 'grant' && record.subject !== t.identity) holders.add(record.subject)
+            await Promise.all([...holders].map(async (remote) => {
+                if (bridge.connections.some((c) => c.remote === remote)) return
+                try {
+                    const connection = await t.connect(remote, liveChannel(bridge.share.id))
+                    if (bridges.get(bridge.share.id) !== bridge || bridge.connections.some((c) => c.remote === remote)) {
+                        connection.close?.()
+                        return
+                    }
+                    adopt(bridge, connection)
+                } catch {
+                    // Not reachable now: the next beat tries again.
+                }
+            }))
+        }
+
+        /** End every bridge: the owner leaves the note (`away`) or live mode. */
+        const stopBridges = (said: 'away' | 'bye') => {
+            bridging = bridging.then(() => {})
+            for (const [id, bridge] of [...bridges]) {
+                bridges.delete(id)
+                clearInterval(bridge.timer)
+                const session = bridge.session
+                void session.flush()
+                editor.unregisterPlugin(bridge.key)
+                void session.settled().then(() => {
+                    session.sendEphemeral({ t: said })
+                    session.destroy()
+                    for (const connection of bridge.connections) connection.close?.()
+                })
+                const t = transport()
+                if (t) acceptOn(t, liveChannel(id), takeFor(id))
+            }
+            storage.notify()
         }
 
         // ----------------------------------------------------------------------
@@ -1238,6 +1411,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const version = persistenceOf(editor)?.version ?? null
             // What was typed becomes the last change (made now; signed and
             // sent after), then the session sees no later state.
+            stopBridges('away')
             const sent = session.flush()
             unsubscribeShare?.()
             unsubscribeSettings?.()
@@ -1464,6 +1638,9 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     if (body.t === 'holder' && typeof body.key === 'string' && body.key !== shareOf(editor)?.options?.device.id && !connections.some((c) => c.remote === body.key)) {
                         void shareState()?.replication?.syncAll().then(() => connectPeers(true), () => connectPeers(true))
                     }
+                    // The sharer bridges this note to another share of it
+                    // (m5): only then does its absence keep anyone apart.
+                    if (body.t === 'bridged') storage.bridgedHeard = true
                     if (body.t === 'bye') {
                         storage.session?.disconnect(from)
                         connections = connections.filter((c) => c !== from)
@@ -1472,6 +1649,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 },
             })
             sessionShare = s
+            storage.bridgedHeard = false
             storage.session = session
             storage.docId = docId
             storage.live = true
@@ -1517,6 +1695,13 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // for on the live channel.
             peerTimer = setInterval(() => {
                 void shareState()?.replication?.syncAll().then(() => connectPeers(), () => connectPeers())
+                // A share made of the note meanwhile is bridged too; the
+                // holders on each side told that it is bridged.
+                void startBridges()
+                if (bridges.size) {
+                    storage.session?.sendEphemeral({ t: 'bridged' })
+                    for (const bridge of bridges.values()) bridge.session.sendEphemeral({ t: 'bridged' })
+                }
             }, host.heartbeat ?? 10_000)
             unsubscribeSettings = settingsOf(editor)?.subscribe(redrawSoon) ?? null
             // Each write of the note made while live is the CRDT's render:
@@ -1537,6 +1722,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 offSaves?.()
             }
             await connectPeers(true)
+            void startBridges()
             storage.notify()
             redrawSoon()
         }
@@ -1548,6 +1734,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 dropAway()
                 return
             }
+            stopBridges('bye')
             await session.flush()
             await session.settled()
             // A suggester's pending suggestions are the live history's, not
@@ -1596,6 +1783,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
 
     onDestroy() {
         const storage = this.storage as LiveStorage & { teardown?: () => void }
+        storage.stopBridges?.()
         storage.session?.destroy()
         storage.teardown?.()
     },

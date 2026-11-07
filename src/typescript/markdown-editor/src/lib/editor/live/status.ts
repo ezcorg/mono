@@ -6,6 +6,7 @@ import { ContextMenu, isItem, type ContextMenuEntry } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
 import { placeAtChromeEnd } from '../ui/chrome-end'
 import { shareOf, viewOf } from './share'
+import { persistenceOf } from '../extensions/filesystem'
 import { hueOf, liveOf, shortKey } from './live'
 import { suggestionGroups } from './workspace'
 
@@ -64,6 +65,14 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     const elsewhere = live?.live ? live.people().filter((person) => person.away).length : 0
     if (elsewhere) parts.push(`${elsewhere === 1 ? '1 peer' : `${elsewhere} peers`} elsewhere in the share`)
     if (!live?.live && live?.suspended()) parts.push('away from the live note')
+    // A joiner while the sharer is not on the note: the sharer's replica is
+    // what carries the note between its shares (a bridge, m5), so anyone
+    // holding it by another of the sharer's links sees these edits only
+    // when the sharer is back.
+    if (state && live?.live && live.session?.ready && live.bridgedHeard && state.share.metadata.creator !== state.share.device.id) {
+        const creator = state.share.metadata.creator
+        if (!live.people().some((person) => person.key === creator && !person.away)) parts.push('sharer away: others with this note by another link see your edits when the sharer is back')
+    }
     // A joiner's keys held for a document slow to come (`liveByDefault`):
     // said, not left under "synced … live" in silence.
     if (live?.live && live.waitingForNote && !live.session?.ready) parts.push(`waiting for the note from ${live.nameOf(live.waitingForNote)}…`)
@@ -93,6 +102,14 @@ export function otherSharesText(editor: Editor): string[] {
             const peers = new Set([...(state.replication?.sessions ?? [])].map((session) => session.remote).filter(Boolean)).size
             const parts = [`Also shared: ${state.share.metadata.entry}`, peers ? `${peers} peer${peers === 1 ? '' : 's'}` : 'waiting for a peer']
             if (away.has(state.share.id)) parts.push('live, away')
+            const bridge = liveOf(editor)?.bridges?.().find((each) => each.share === state.share.id)
+            if (bridge) parts.push(`live, bridged${bridge.peers ? '' : ' (nobody there yet)'}`)
+            // The note shown is in this share too, live on the other one
+            // only (\`live.bridge\` off).
+            else {
+                const note = persistenceOf(editor)?.options.filepath
+                if (liveOf(editor)?.live && note && state.share.covers(note) && state.share.secretFor('admin')) parts.push('live with this link only: the other link’s people are not live with you (setting live.bridge)')
+            }
             return parts.join(' · ')
         })
 }

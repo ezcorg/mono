@@ -91,6 +91,7 @@ export const EditorSettingsSchema = z.object({
             auto: z.boolean().default(true).describe('Edit live as soon as you make a share link or open one (“Share this note…”, “Open share link…”); off, “Edit live” starts it.'),
             showAuthors: z.boolean().default(false).describe('In a note edited live, tint each writer’s text in a colour of their own (and name them on hover).'),
             presence: z.boolean().default(true).describe('In a note edited live, show where the others’ carets are, each with their name.'),
+            bridge: z.boolean().default(false).describe('A note you shared by two links: edit live with the people of both at once (your copy carries each side’s typing to the other). Off, live with one share: the other link’s people are not live with you.'),
         })
         .meta({ title: 'Live editing' }),
     // Read by the doodle's tools (extensions/doodle.ts) when they open.
@@ -215,6 +216,7 @@ export type SettingPath =
     | 'live.presence'
     | 'doodle.colours'
     | 'doodle.customTip'
+    | 'live.bridge'
     | 'history.gap'
     | 'storage.backend'
     | KeyPath

@@ -8,6 +8,7 @@ import { persistenceOf } from '../extensions/filesystem'
 import { liveChannel, liveOf } from './live'
 import { shareOf } from './share'
 import { initLive } from './sync-plugin'
+import { settingsOf } from '../settings'
 
 /**
  * Several shares open in one editor (m4): a host shares plan.md with Bob
@@ -196,4 +197,88 @@ describe('Several shares in one editor', () => {
         expect(liveOf(alice.editor)!.awayFrom()[0]?.connections).toBe(1)
         await frames(2)
     }, 30_000)
+
+    it('bridges a note in two shares: the owner carries each share’s typing to the other as its own, and nothing of B’s grants or suggestions reaches A', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const share = shareOf(alice.editor)!
+        const linkA = await share.make({ scope: 'note', rights: 'edit' })
+        const linkB = await share.make({ scope: 'linked', rights: 'edit' })
+        await settingsOf(alice.editor)!.set('live.bridge', true)
+        const [a, b] = share.shares().map((state) => state.share)
+        await liveOf(alice.editor)!.start()
+        const bob = await join('bob', linkA)
+        await liveOf(bob.editor)!.start()
+        const carol = await join('carol', linkB)
+        await liveOf(carol.editor)!.start()
+        await until([alice, bob, carol], () => (liveOf(alice.editor)!.bridges?.() ?? []).some((x) => x.peers === 1 && x.ready))
+        insert(bob, ' Bob in A.', 'First paragraph.')
+        await until([alice, bob, carol], () => text(carol).includes('Bob in A.'))
+        insert(carol, ' Carol in B.', 'Second paragraph.')
+        await until([alice, bob, carol], () => text(bob).includes('Carol in B.'))
+        insert(alice, ' Alice in both.', 'Bob in A.')
+        await until([alice, bob, carol], () => text(bob).includes('Alice in both.') && text(carol).includes('Alice in both.'))
+        await quiet([alice, bob])
+        await quiet([alice, carol])
+        expect(text(bob)).toBe(text(alice))
+        expect(text(carol)).toBe(text(alice))
+        // Bob knows nothing of B: no record of B's tiers or holders, no
+        // envelope on B's channel, Carol's words authored by Alice.
+        const bobShare = shareOf(bob.editor)!.state!.share
+        expect(bobShare.auth.all().some((record) => Object.values(b.metadata.tiers).includes(record.issuer))).toBe(false)
+        expect(bobShare.auth.all().some((record) => record.kind === 'grant' && record.subject === carol.device.id)).toBe(false)
+        expect(liveOf(bob.editor)!.received().every((env) => env.share === a.id)).toBe(true)
+        const at = bob.editor.state.doc.textContent.indexOf('Carol in B.')
+        let pos = -1
+        bob.editor.state.doc.descendants((node, p) => {
+            if (pos < 0 && node.isText && node.text!.includes('Carol in B.')) pos = p + node.text!.indexOf('Carol in B.') + 1
+        })
+        expect(at).toBeGreaterThan(-1)
+        expect(liveOf(bob.editor)!.session!.authorAt(pos)?.author).toBe(liveOf(alice.editor)!.session!.options.signer.id)
+        // Leaving the note ends the bridge.
+        await liveOf(alice.editor)!.stop()
+        expect(liveOf(alice.editor)!.bridges?.() ?? []).toEqual([])
+    }, 60_000)
+
+    // Open (m5 acceptance #2). Seen: Carol's own word, just typed, gone
+    // from her note a frame later (a peer's change took it out). Probable
+    // cause: a session's peer change is shown in the
+    // editor by \`patchEditor\`, which falls back to replacing the whole
+    // top-level block (the list) when concurrent edits meet in it; the
+    // other session takes that step for an edit of the owner's and sends a
+    // delete and re-insert of the whole list, signed by the owner, against
+    // which the other side's concurrent keys land in the wrong item. The
+    // fix is to replay the first session's Automerge patches into the
+    // other's document (their texts agree once both have flushed), not the
+    // editor's step. Kept here as an expected failure until then.
+    it.fails('bridges typing at once: each one’s words stay where they were typed, on all three', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const share = shareOf(alice.editor)!
+        const linkA = await share.make({ scope: 'note', rights: 'edit' })
+        const linkB = await share.make({ scope: 'linked', rights: 'edit' })
+        await settingsOf(alice.editor)!.set('live.bridge', true)
+        await liveOf(alice.editor)!.start()
+        const bob = await join('bob', linkA)
+        await liveOf(bob.editor)!.start()
+        const carol = await join('carol', linkB)
+        await liveOf(carol.editor)!.start()
+        await until([alice, bob, carol], () => (liveOf(alice.editor)!.bridges?.() ?? []).some((x) => x.peers === 1 && x.ready))
+        // Word by word, interleaved, as three people typing at once.
+        const words = { bob: ['B1', 'B2', 'B3', 'B4'], carol: ['C1', 'C2', 'C3', 'C4'], alice: ['A1', 'A2', 'A3', 'A4'] }
+        for (let i = 0; i < 4; i++) {
+            insert(bob, ` ${words.bob[i]}`, i ? words.bob[i - 1] : 'First paragraph.')
+            insert(carol, ` ${words.carol[i]}`, i ? words.carol[i - 1] : 'Second paragraph.')
+            insert(alice, ` ${words.alice[i]}`, i ? words.alice[i - 1] : 'Plan')
+            await frames()
+        }
+        await until([alice, bob, carol], () => [alice, bob, carol].every((p) => text(p).includes('B4') && text(p).includes('C4') && text(p).includes('A4')), 20_000)
+        await quiet([alice, bob])
+        await quiet([alice, carol])
+        for (const p of [alice, bob, carol]) {
+            expect(text(p)).toContain('First paragraph. B1 B2 B3 B4')
+            expect(text(p)).toContain('Second paragraph. C1 C2 C3 C4')
+            expect(text(p)).toContain('A1 A2 A3 A4')
+        }
+    }, 60_000)
 })

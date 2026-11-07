@@ -263,6 +263,13 @@ Offered only where the host gave `share` or `live`:
   itself decides for itself (`liveOf(editor).start()`).
 - `live.showAuthors` (off): tint each writer's text.
 - `live.presence` (on): the others' carets, with their names.
+- `live.bridge` (off): a note shared by two of your links is live with the
+  people of both at once: your replica runs a second live session on the
+  other share and carries each side's typing to the other as yours
+  (m5-share-coverage.md). Off, the note is live with one share (the one
+  the session is on), and the other link's people are not live with you
+  (as before m5); the detail says so. Off by default while typing at the same
+  moment on both sides can misplace words.
 
 ## Drawing (`doodle`)
 

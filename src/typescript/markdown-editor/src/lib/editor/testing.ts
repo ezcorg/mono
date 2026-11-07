@@ -154,6 +154,10 @@ export interface TestState {
         /** The notes left live, one per share, with the live connections
          *  kept for each (`LiveStorage.awayFrom`). */
         away: { share: string | null; docId: string; connections: number }[]
+        /** The bridges this replica runs beside its session, one per other
+         *  share of the note it administers: the share, its peers
+         *  connected, whether its document is in, its change count. */
+        bridges: { share: string; peers: number; ready: boolean; changes: number }[]
         /** The live envelopes received lately, by the share whose channel
          *  brought them (`LiveStorage.received`): `doc` is the note's id. */
         received: { share: string; doc: string; t: string }[]
@@ -707,6 +711,7 @@ function readState(editor: Editor): TestState {
             on: !!session,
             suspended: live.suspended(),
             away: live.awayFrom?.() ?? [],
+            bridges: live.bridges?.() ?? [],
             received: live.received?.() ?? [],
             docId: live.docId,
             ready: !!session?.ready,
