@@ -514,3 +514,70 @@ newcomer step (by design); `sc-accept-5-two-shares-three-type-at-once`
 passed in both this run but failed earlier in the hour (with the bridge
 on): not reliable, so the default stays off and the case `open`.
 `--grep boundary` both: 104/104. Hours: about 3.4 h of 6.
+
+## Final-pass fix (data loss, `final-m5-share-coverage-a2-bridge-off-live-with-one`), 01:50Z to 03:00Z
+
+**Seen**: with `live.bridge` off, a note in two shares; the owner live
+with A. B's holder goes live: its keys are held "waiting for the note
+from …" under "live · verified", and what it types is never shown or
+saved.
+
+**Cause**, two parts, both on the owner's replica:
+
+1. Nobody listened on B's live channel. The owner listens on a share's
+   channel only once it has run a session (or a bridge) on it; with the
+   bridge off and the session on A, B's holder's connection stood (the
+   relay keeps it) with nothing behind it. The joiner counted it as a
+   note "on its way" and held its keys for the full 30 s, then let them
+   go onto a note taking no typing (`editable` is false until the
+   document comes): lost.
+2. Had it been heard, `takeFor` answered `bye` on the doc id `''` (or a
+   slot's), which a joiner's session drops unheard (`receive` checks the
+   id).
+
+**Fix** (`live.ts`, `status.ts`):
+
+- Off, `startBridges` still listens on the channel of every other share
+  of the note this replica administers (`acceptOn(…, takeFor(other))`).
+- `takeFor` answers a holder of such a share (bridge off, no slot left on
+  another note of that share) with `bye` and `why: 'other-link'` on the
+  note's own id, and closes.
+- The joiner, hearing it from an admin of its share (no one else may put
+  it off live), leaves live mode (`giveUp`, then `stop`): the note is
+  editable as when not live, autosave writes it through the share's
+  sync. `LiveStorage.notLive` says why; the status reads "not live: the
+  sharer is live on this note by another link; your edits are saved"
+  (the edits part only where the holder may write). Cleared on the next
+  start or another note.
+- No answer at all (the existing hold's waits: 6 s with no connection,
+  30 s with one): the hold no longer lets the keys go onto the note not
+  editable; `liveByDefault` gives up live first (`no-answer`: "not live:
+  no answer from the sharer"), then lets them go, typed into the note.
+- Test surface: `state().live.notLive` (testing.ts, README).
+
+Weighed: answering with the note itself (a read-only session from the
+owner's CRDT on B's channel): that is the bridge, which is off for its
+open concurrency bug. Going not live is what the sharer-away case does.
+
+**Left, SESSION.md**: the owner's live save of the note reaching B's
+store just before B's save makes B's a conflict: B's words go to a
+conflict copy with the notice (kept, not merged). The scenario accepts
+the note or its copy and logs which (1 of 2 runs each).
+
+**Verified**: the case (its ending changed: not live, said so, and the
+words saved in B's store, the note or its copy; the old last check,
+"not on the host", logged only, since the host may take them by sync);
+`shares.test.ts`: "bridge off: a holder of the other link is answered
+not live…" and "a joiner whose live start gets no note in the hold's
+wait ends not live, its held keys typed into the note" (Chromium and
+Firefox, 7 passed, 1 expected fail).
+
+Gates: editor typecheck 0. The case, both browsers: 2/2 (before: 0/2,
+"the left-out holder keeps its own words"). `--grep accept-share-coverage`,
+both: 50/50, open 4 runs as before (`sc-accept-4-owner-offline-two-holders`
+by design, `sc-accept-5-two-shares-three-type-at-once` the bridge's open
+concurrency). `--grep boundary`: Chromium 56/56, Firefox 55/56
+(`grant-boundary`, the `/embed` menu not shown in 5 s, passes alone 1/1).
+vitest Chromium: shares, status, boundary, join, share-open, live,
+presence, peer-files 92 passed, 1 expected fail; Firefox shares 7 passed,
+1 expected fail. About 0.6 h.

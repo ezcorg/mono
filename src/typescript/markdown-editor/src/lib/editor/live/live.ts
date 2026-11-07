@@ -138,6 +138,16 @@ export interface LiveStorage {
      *  document still on its way (`liveByDefault`): whose it is (a key),
      *  said in the live status ("waiting for the note from …"). */
     waitingForNote: string | null
+    /** Why the last start of live mode ended not live without the note
+     *  having come (a joiner's): `other-link`, the sharer is live on the
+     *  note by another of its links and does not bridge them (`live.bridge`
+     *  off); `no-answer`, the sharer did not give the note within the
+     *  hold's wait. The note is then edited and saved as when not live
+     *  (through the share's sync); the status says so. Null otherwise. */
+    notLive: { why: 'other-link' | 'no-answer'; key: string | null } | null
+    /** @internal Live mode left at once, for `why` (the hold's end, the
+     *  sharer's answer): the note editable as when not live. */
+    giveUp?: (why: 'other-link' | 'no-answer', key: string | null) => Promise<void>
     /** The host allows carets (`live.presence` decides beyond it). */
     presenceAllowed(): boolean
     /** The others' carets drawn now (tests, a host's list of who is here). */
@@ -236,6 +246,19 @@ export async function liveByDefault(editor: Editor): Promise<Error | null> {
         const coming = !!session && !session.ready && session.peers().length > 0
         if (session?.ready || (started && !session) || elapsed > 30_000 || (elapsed > 6000 && !coming)) {
             clearInterval(watch)
+            // The wait over and the note still not come (a joiner's session
+            // the sharer never answered, or answered nothing heard): the
+            // keys were let go onto a note taking no typing (`editable`
+            // false until the document comes), and lost, under "live". Live
+            // mode is left first (`giveUp`, said in the status), so the
+            // keys held are typed into the note as when not live, and saved
+            // through the share's sync (m5-share-coverage.md, the final
+            // pass's fix).
+            const giveUp = liveOf(editor)?.giveUp
+            if (session && !session.ready && giveUp) {
+                void giveUp('no-answer', ((session.peers()[0] as { remote?: string } | undefined)?.remote) ?? null).finally(release)
+                return
+            }
             release()
             return
         }
@@ -588,6 +611,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             isRender: () => false,
             nameOf: (author: string) => shortKey(author),
             waitingForNote: null,
+            notLive: null,
             presenceAllowed: () => true,
             carets: () => [],
             people: () => [],
@@ -969,6 +993,23 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             const bridge = bridges.get(shareId)
             if (current && bridge) return bridge.take(connection)
             const slot = awaySlots.get(shareId)
+            // A holder of another share of this note, which this replica
+            // administers and does not bridge (`live.bridge` off): told why,
+            // on the note's own id (which its session takes: a goodbye on
+            // another id is dropped unheard, and a slot kept for this same
+            // note seemed "elsewhere in the share", so the joiner held its
+            // keys for a note that never came, under "live", and lost them).
+            // It leaves live mode and edits the note as when the sharer is
+            // away: saved, through its share's sync. A slot left on another
+            // note of that share keeps its holders as before.
+            const path = persistenceOf(editor)?.options.filepath
+            const other = shareOf(editor)?.shares?.().find((state) => state.share.id === shareId)?.share
+            const sameNote = !slot || slot.bound.docId === storage.docId
+            if (current && s && sameNote && other && path && settingsOf(editor)?.get('live.bridge') !== true && other.secretFor('admin') && inShare(other, path)) {
+                connection.postMessage({ v: 1, doc: storage.docId ?? '', t: 'bye', why: 'other-link' })
+                connection.close?.()
+                return
+            }
             const kept = slot?.bound.share
             // Kept only from a holder this slot has no connection to (one
             // that joined, or came back, while the note was left): a second
@@ -1179,8 +1220,18 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                 const path = persistenceOf(editor)?.options.filepath
                 const docId = storage.docId
                 if (!main || !s || !t || !device || !path || !docId) return
-                // Behind the reader's setting (off by default).
-                if (settingsOf(editor)?.get('live.bridge') !== true) return
+                // Behind the reader's setting (off by default). Off, the
+                // other shares' live channels are still listened on, so their
+                // holders on this note are answered (`takeFor`: not live here,
+                // and why). Unheard, a joiner's connection stood with nobody
+                // behind it, and it held its keys for a note never coming.
+                if (settingsOf(editor)?.get('live.bridge') !== true) {
+                    for (const state of shareOf(editor)?.shares?.() ?? []) {
+                        const other = state.share
+                        if (other.id !== s.id && other.secretFor('admin') && inShare(other, path)) acceptOn(t, liveChannel(other.id), takeFor(other.id))
+                    }
+                    return
+                }
                 for (const state of shareOf(editor)?.shares?.() ?? []) {
                     const other = state.share
                     if (other.id === s.id || bridges.has(other.id) || !other.secretFor('admin') || !inShare(other, path)) continue
@@ -1492,6 +1543,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
 
         const begin = async () => {
             if (storage.session) return
+            storage.notLive = null
             // Only a note the share covers: its text would travel on the
             // share's live channel to every holder.
             if (!storage.mayGoLive()) throw new Error('This note is not in the share')
@@ -1641,6 +1693,14 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
                     // The sharer bridges this note to another share of it
                     // (m5): only then does its absence keep anyone apart.
                     if (body.t === 'bridged') storage.bridgedHeard = true
+                    // The sharer live on this note by another link, not
+                    // bridging it (above, `takeFor`): not live here, said so.
+                    // Only from an admin of the share: anyone else's word
+                    // would let a holder put the others off live mode.
+                    if (body.t === 'bye' && body.why === 'other-link' && remote && s && storage.session === session && covers(s.auth.roleOf(remote), 'admin')) {
+                        void storage.giveUp?.('other-link', remote)
+                        return
+                    }
                     if (body.t === 'bye') {
                         storage.session?.disconnect(from)
                         connections = connections.filter((c) => c !== from)
@@ -1726,6 +1786,25 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             storage.notify()
             redrawSoon()
         }
+
+        /** Live mode left at once, the note not come (`notLive`). Not
+         *  after the start under way: its connecting may never end (a
+         *  sharer that does not answer); it checks the session is still
+         *  its own. */
+        storage.giveUp = async (why, key) => {
+            if (!storage.session) return
+            storage.notLive = { why, key }
+            notLivePath = persistenceOf(editor)?.options.filepath ?? null
+            await storage.stop()
+            storage.notify()
+        }
+        // Said for the note it was about only.
+        let notLivePath: string | null = null
+        persistenceOf(editor)?.subscribe((event) => {
+            if (event.type !== 'load' || !storage.notLive || persistenceOf(editor)?.options.filepath === notLivePath) return
+            storage.notLive = null
+            storage.notify()
+        })
 
         storage.stop = async () => {
             const session = storage.session

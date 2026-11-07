@@ -573,7 +573,14 @@ and never reaches the other. While the sharer is away from the note the
 two sides do not meet, and a joiner's status says so ("sharer away:
 others with this note by another link see your edits when the sharer is
 back"; shown only on a note its sharer bridges); the sharer's own detail
-reads "Also shared: … · live, bridged". Open: three typing at the same
+reads "Also shared: … · live, bridged". With `live.bridge` off, a holder
+of the other link who goes live on the note is answered that it is not
+live (the sharer is live by another link) and edits the note as when not
+live, saved through its share's sync; its status says "not live: the
+sharer is live on this note by another link; your edits are saved". A
+joiner whose live start gets no note within the hold's wait ends not live
+the same way ("not live: no answer from the sharer"), its held keys typed
+in. Open: three typing at the same
 moment across the bridge can misplace one side's words
 (m5-share-coverage.md).
 
@@ -829,7 +836,8 @@ the caret's) and `charX`, the x of the edge of the character it follows
 a test asserts the drawing against the report (`fc-cursor-api`), `presencePending`, `suggestions` held and
 drawn, `refused`, `away`: the notes left live, one per share, with the
 connections kept for each, `bridges`: one per other share of the note this
-replica bridges (its id, peers connected, `ready`, change count), `received`: the live envelopes received
+replica bridges (its id, peers connected, `ready`, change count), `notLive`: why the last live start ended
+not live without its note (`other-link`, `no-answer`), `received`: the live envelopes received
 lately, by the share whose channel brought them, `doc` the note's id), `toolbar` (the field's text, the text its list last
 answered, whether a search runs, its status line: "Joining…", "Not
 opened…"), `popover` (the link popover's input, the URL its preview shows,

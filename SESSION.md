@@ -4,6 +4,14 @@ Incidental findings, deferred (see AGENTS.md).
 
 ## markdown-editor
 
+- (m5 final-pass fix, bridge off) A holder answered not live (the sharer
+  live on the note by another link) edits the note as an ordinary write;
+  the sharer's live save of the same note reaching its store meanwhile
+  makes its save a conflict: its words go to a conflict copy beside the
+  note (with the notice), not merged into it (1 in 2 runs of
+  `final-m5-share-coverage-a2-bridge-off-live-with-one`). Nothing lost,
+  but a three-way merge of two not-live writers' versions would keep them
+  in the note.
 - (m5 suggest, post-acceptance) Firefox, the acceptance shot
   `m5-accept-suggest-4-colours-host-light-firefox.png`: with a word
   selected to comment on ("command"), a small "⋯" box stands over

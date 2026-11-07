@@ -290,6 +290,11 @@ scenarios.push({
         const leftStatus = await statusOf(left)
         t.log(`left-out holder's status: ${leftStatus}`)
         t.expect(!/^\s*live\b(?!.*(away|not|only|waiting))/i.test(leftStatus ?? '') || !(await stateOf(left))?.live?.on, `the left-out holder does not say plain "live" (${leftStatus})`)
+        // The fix (m5-share-coverage.md, "Final-pass fix"): the sharer's
+        // replica answers the join (`live.bridge` off), and the holder goes
+        // not live, saying why, in plain words.
+        await t.within(left, async () => (await stateOf(left))?.live?.notLive === 'other-link' && !(await stateOf(left))?.live?.on, 20_000, 'the left-out holder is not live, the sharer live by another link')
+        t.expect(/not live: the sharer is live on this note by another link/.test((await statusOf(left)) ?? ''), `the left-out holder's status says so (${await statusOf(left)})`)
         t.step('the left-out holder types: its words are not lost')
         const mine = sentence('Left')
         await typeAt(left, lastParagraph(left), mine)
@@ -299,7 +304,28 @@ scenarios.push({
         t.log(`left-out detail: ${await left.evaluate(() => document.querySelector('.ezco-mde-live-pane')?.textContent ?? '(none)')}`)
         await t.shot(left, 'left-out-detail')
         t.log(`left-out after typing: ${JSON.stringify((await stateOf(left))?.busy)} save ${JSON.stringify((await stateOf(left))?.save)}`)
-        t.expect(!(await textOf(host)).includes(mine.trim()), 'not live: the left-out holder’s words are not on the host (as the status says)')
+        t.step('the left-out holder’s words are saved, as when the sharer is away')
+        await t.within(left, async () => (await stateOf(left))?.save?.state === 'saved', 20_000, 'the left-out holder’s note saved')
+        // An ordinary write: when the host's live save of the note reached
+        // this holder's store first (Firefox, mostly), its save is refused
+        // and its words go to a conflict copy beside the note (with the
+        // conflict notice), as for any two not-live writers; else into the
+        // note. Saved either way.
+        const kept = await left.evaluate(async (words) => {
+            const p = window.editor.storage.persistence
+            const fs = p.options.fs
+            const path = p.options.filepath
+            const dir = path.split('/').slice(0, -1).join('/')
+            const stem = path.split('/').pop().replace(/\.md$/, '')
+            const names = (await fs.readDir(dir || '.')).map(([name]) => name).filter((name) => name === `${stem}.md` || name.startsWith(`${stem} (`))
+            for (const name of names) if ((await fs.readFile(dir ? `${dir}/${name}` : name)).includes(words)) return name
+            return null
+        }, mine.trim())
+        t.log(`the left-out holder's words saved in: ${kept}`)
+        t.expect(kept !== null, 'its words saved in its share’s store (the note, or its conflict copy)')
+        // Not live: the host's live note takes them by the share's sync, if
+        // at all, not at once; logged, not asserted.
+        t.log(`the left-out holder's words on the host now: ${(await textOf(host)).includes(mine.trim())}`)
         await t.shot(left, 'left-out')
     },
 })

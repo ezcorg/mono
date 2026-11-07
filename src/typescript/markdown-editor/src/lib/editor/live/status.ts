@@ -65,6 +65,13 @@ export function syncText(editor: Editor, now = Date.now()): string | null {
     const elsewhere = live?.live ? live.people().filter((person) => person.away).length : 0
     if (elsewhere) parts.push(`${elsewhere === 1 ? '1 peer' : `${elsewhere} peers`} elsewhere in the share`)
     if (!live?.live && live?.suspended()) parts.push('away from the live note')
+    // A joiner's live start that ended without the note (live.ts,
+    // `giveUp`): not live, and why, in plain words; what is typed is the
+    // note's as when not live (saved, if this holder may edit).
+    if (state && !live?.live && live?.notLive) {
+        const saved = share!.mayWrite() === false ? '' : '; your edits are saved'
+        parts.push(live.notLive.why === 'other-link' ? `not live: the sharer is live on this note by another link${saved}` : `not live: no answer from the sharer${saved}`)
+    }
     // A joiner while the sharer is not on the note: the sharer's replica is
     // what carries the note between its shares (a bridge, m5), so anyone
     // holding it by another of the sharer's links sees these edits only

@@ -240,6 +240,66 @@ describe('Several shares in one editor', () => {
         expect(liveOf(alice.editor)!.bridges?.() ?? []).toEqual([])
     }, 60_000)
 
+    // The final pass's data loss (m5-share-coverage.md, "Final-pass fix"):
+    // with `live.bridge` off, B's holder going live waited for a note the
+    // owner (live on A) never gave, and lost what it typed.
+    it('bridge off: a holder of the other link is answered not live, and its typing is the note’s, saved through its share', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const share = shareOf(alice.editor)!
+        const linkA = await share.make({ scope: 'note', rights: 'edit' })
+        const linkB = await share.make({ scope: 'linked', rights: 'edit' })
+        expect(settingsOf(alice.editor)!.get('live.bridge')).not.toBe(true)
+        // Alice live on the share current (the last made, B): Bob with her
+        // on B; Carol, by A, left out.
+        const b = share.shares()[1].share
+        expect(share.state!.share.id).toBe(b.id)
+        await liveOf(alice.editor)!.start()
+        const bob = await join('bob', linkB)
+        await liveOf(bob.editor)!.start()
+        await until([alice, bob], () => people(alice).length === 1 && !!liveOf(bob.editor)!.session?.ready)
+        const carol = await join('carol', linkA)
+        await liveOf(carol.editor)!.start()
+        await waitFor(() => liveOf(carol.editor)!.notLive?.why === 'other-link' && !liveOf(carol.editor)!.live, 5000)
+        expect(liveOf(carol.editor)!.notLive?.key).toBe(b.device.id)
+        const { syncText } = await import('./status')
+        expect(syncText(carol.editor)).toContain('not live: the sharer is live on this note by another link; your edits are saved')
+        // Typed as when not live: in the note, and saved to B's store.
+        insert(carol, ' Carol not live.', 'Second paragraph.')
+        expect(text(carol)).toContain('Second paragraph. Carol not live.')
+        await persistenceOf(carol.editor)!.save()
+        const store = shareOf(carol.editor)!.state!.share.store
+        expect(await store.readFile('notes/plan.md')).toContain('Carol not live.')
+        // Alice is still live with Bob on B.
+        expect(liveOf(alice.editor)!.live).toBe(true)
+        expect(people(alice).map((p) => p.key)).toEqual([bob.device.id])
+    }, 30_000)
+
+    it('a joiner whose live start gets no note in the hold’s wait ends not live, its held keys typed into the note', async () => {
+        await initLive()
+        const alice = await person('alice', { 'notes/plan.md': NOTE })
+        const link = await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
+        const carol = await join('carol', link)
+        // Nobody to reach on the live channel (the sharer's answer cannot
+        // come): every live connection fails.
+        carol.transport.connect = async () => { throw new Error('unreachable') }
+        const { liveByDefault } = await import('./live')
+        const going = liveByDefault(carol.editor)
+        await waitFor(() => !!liveOf(carol.editor)!.session, 5000)
+        expect(liveOf(carol.editor)!.session!.ready).toBe(false)
+        // Keys while held: kept.
+        carol.editor.commands.focus('end')
+        await frames(2)
+        const { userEvent } = await import('vitest/browser')
+        await userEvent.keyboard('Held')
+        expect(text(carol)).not.toContain('Held')
+        await going
+        await waitFor(() => liveOf(carol.editor)!.notLive?.why === 'no-answer' && !liveOf(carol.editor)!.live, 10_000)
+        await waitFor(() => text(carol).includes('Held'), 3000)
+        const { syncText } = await import('./status')
+        expect(syncText(carol.editor)).toContain('not live: no answer from the sharer')
+    }, 30_000)
+
     // Open (m5 acceptance #2). Seen: Carol's own word, just typed, gone
     // from her note a frame later (a peer's change took it out). Probable
     // cause: a session's peer change is shown in the

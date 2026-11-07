@@ -158,6 +158,9 @@ export interface TestState {
          *  share of the note it administers: the share, its peers
          *  connected, whether its document is in, its change count. */
         bridges: { share: string; peers: number; ready: boolean; changes: number }[]
+        /** Why the last live start ended not live without its note
+         *  (`LiveStorage.notLive`: `other-link`, `no-answer`), or null. */
+        notLive: 'other-link' | 'no-answer' | null
         /** The live envelopes received lately, by the share whose channel
          *  brought them (`LiveStorage.received`): `doc` is the note's id. */
         received: { share: string; doc: string; t: string }[]
@@ -712,6 +715,7 @@ function readState(editor: Editor): TestState {
             suspended: live.suspended(),
             away: live.awayFrom?.() ?? [],
             bridges: live.bridges?.() ?? [],
+            notLive: live.notLive?.why ?? null,
             received: live.received?.() ?? [],
             docId: live.docId,
             ready: !!session?.ready,
