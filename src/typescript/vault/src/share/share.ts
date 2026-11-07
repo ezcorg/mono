@@ -61,8 +61,9 @@ import {
 import type { Vault } from '../vault.js'
 import { parseNote } from '../parse.js'
 import { isNote } from '../note.js'
+import { REACTIONS_FILE } from '../reactions.js'
 import { syntaxOf } from '../links/graph.js'
-import { AuthLog, makeGrant, type AuthRecord } from './auth.js'
+import { AuthLog, coverablePath, makeGrant, type AuthRecord } from './auth.js'
 import {
     canonical,
     covers,
@@ -165,6 +166,34 @@ export function inFolderEntry(folder: string, path: string): boolean {
     return path.startsWith(folder) && !path.slice(folder.length).includes('/')
 }
 
+// ── What a share covers ──────────────────────────────────────────────────────
+
+/**
+ * Whether `share` covers `path` (m5-share-coverage.md): a vault path, no
+ * segment hidden, that the share took (`metadata.files`, `metadata.paths`)
+ * or its owner extended it by (the coverage records in its auth log), or
+ * a document directly in a folder entry of either (the comment folder's
+ * documents and reactions, never a sub-folder: another note's comments).
+ *
+ * Every replica evaluates it from what it holds, never from the note's
+ * text: it is what each side serves and takes (the sync's `scope`), what
+ * the share's log admits below `contribute`, and what the editor counts as
+ * the share's. A holder serving another while the owner is offline serves
+ * what the owner's newest records it holds cover, and nothing else.
+ */
+export function covered(share: Share, path: string): boolean {
+    const clean = normalizePath(path)
+    if (!coverablePath(clean)) return false
+    const { metadata } = share
+    if (metadata.files[clean]) return true
+    const extended = share.auth.covered()
+    if (extended.has(clean)) return true
+    for (const entry of [...metadata.paths, ...extended.keys()]) {
+        if (entry.endsWith('/') ? inFolderEntry(entry, clean) : entry === clean) return true
+    }
+    return false
+}
+
 // ── The share ────────────────────────────────────────────────────────────────
 
 export class Share {
@@ -213,6 +242,11 @@ export class Share {
         return seed ? encodeKey(seed) : null
     }
 
+    /** Whether the share covers `path` now (`covered`). */
+    covers(path: string): boolean {
+        return covered(this, path)
+    }
+
     /** Stop following the vault. */
     close(): void {
         this.following?.close()
@@ -224,6 +258,9 @@ export class Share {
         if (this.expired) return 'the share has expired'
         const listed = this.metadata.files[at]
         if (listed && (listed.version === version.id || listed.versions?.includes(version.id))) return null
+        // The version a coverage record took a file at, as the files the
+        // share was made of are (the owner's vault may not sign).
+        if (this.auth.covered().get(normalizePath(at)) === version.id) return null
         // Under a folder entry, only its own documents: a sub-folder is
         // another note's comments (`inFolderEntry`). The sync's scope takes
         // a folder entry as a prefix; this is where the share draws the line.
@@ -241,6 +278,14 @@ export class Share {
             if (!path || isHidden(path)) return 'a share keeps no hidden path'
             const needed: Role = path.startsWith(COMMENTS) ? 'comment' : 'contribute'
             if (!covers(role, needed)) return `a ${role} grant may not write ${path}`
+            // Below contribute, only what the share covers: a commenter's
+            // comment in another note's folder (`comments/secret/…`) is no
+            // comment of this share's, on any replica.
+            if (!covers(role, 'contribute') && !covered(this, path)) return `${path} is not covered by the share`
+            // A comment folder's reactions file is its writer's alone: named
+            // by the key that signs it, so no one resolves or reacts in
+            // another's name (\`ReactionStore\`'s \`key\`).
+            if (path.startsWith(COMMENTS) && /\.reactions\.jsonl$/.test(path) && REACTIONS_FILE.exec(path.slice(path.lastIndexOf('/') + 1))?.[2] !== version.author) return `${path} is another key's reactions`
         }
         return null
     }
@@ -465,9 +510,11 @@ export const shareChannel = (id: string) => `ezco/share/${id}`
  * the one request answered before. `trusted` (an in-page port to the
  * sharer's own vault) skips the gate.
  */
-function shareSession(share: Share, options: { trusted?: boolean } = {}): Pick<SyncOptions, 'paths' | 'handlers' | 'beforeSync' | 'authorize' | 'open'> {
+function shareSession(share: Share, options: { trusted?: boolean } = {}): Pick<SyncOptions, 'scope' | 'handlers' | 'beforeSync' | 'authorize' | 'open'> {
     return {
-        paths: share.metadata.paths,
+        // Asked each time, so it follows the coverage records as they
+        // arrive (a list fixed at the session's start would not).
+        scope: (path) => covered(share, path),
         open: ['share.hello'],
         ...(options.trusted ? {} : { authorize: (remote: string | undefined) => !!remote && covers(share.auth.roleOf(remote), 'read') }),
         handlers: {
@@ -498,7 +545,19 @@ function shareSession(share: Share, options: { trusted?: boolean } = {}): Pick<S
 export function replicateShare(share: Share, transport: Transport, options: ReplicateOptions = {}): Replication {
     if (share.expired) throw new Error('The share has expired')
     if (transport.identity !== share.device.id) throw new Error(`The transport's identity is not this share's device key`)
-    return replicate(share.log, transport, { ...options, ...shareSession(share), channel: shareChannel(share.id) })
+    const replication = replicate(share.log, transport, { ...options, ...shareSession(share), channel: shareChannel(share.id) })
+    // Coverage that grows (the owner's record, made here or arriving from
+    // a holder) is exchanged at once: the holders take the record first
+    // (`share.hello`), then the files it covers.
+    const off = share.auth.subscribe((record) => {
+        if (record.kind === 'coverage') void replication.syncAll()
+    })
+    const close = replication.close.bind(replication)
+    replication.close = () => {
+        off()
+        close()
+    }
+    return replication
 }
 
 export interface JoinShareOptions extends Omit<OpenShareOptions, 'secret' | 'role'> {
@@ -548,10 +607,21 @@ export async function joinShare(link: string | ShareLink, options: JoinShareOpti
 
 // ── The vault's side ─────────────────────────────────────────────────────────
 
-/** The vault's copies kept in step with a share. */
+/** The vault's copies kept in step with a share, and the owner's side of
+ *  its coverage (m5-share-coverage.md). */
 export interface Follow {
     idle(): Promise<void>
     close(): void
+    /** The links in `markdown` (embeds, images, doodle fences) were put in
+     *  `note` by this device's person by an explicit act (typed or pasted
+     *  by them, or a suggestion they accepted here): the files they name
+     *  are covered, a taint on them lifted. The only way a share grows.
+     *  \`strict\` (a paste): a part tainted stays tainted and uncovered. */
+    name(note: string, markdown: string, options?: { strict?: boolean }): Promise<void>
+    /** The links in `markdown` came into `note` by anyone else (a peer's
+     *  change, an undo, a paste of others' text): kept, across reloads, as
+     *  named by a non-owner, until this person names them. */
+    taint(note: string, markdown: string): Promise<void>
 }
 
 /** Every version of `path` in `log` before `id` (its ancestors). */
@@ -568,13 +638,35 @@ async function ancestorsOf(log: VersionLog, path: string, id: string): Promise<S
     return out
 }
 
+/** The files a note's text names as its own parts: embeds and images, as
+ *  `kind\u0000target`, and doodle files, as `doodle\u0000file`. */
+function partsOf(text: string): Set<string> {
+    const out = new Set<string>()
+    const parsed = parseNote(text)
+    for (const link of parsed.links) if ((link.kind === 'embed' || link.kind === 'image') && link.target.trim()) out.add(`${link.kind}\u0000${link.target}`)
+    for (const file of parsed.doodles) out.add(`doodle\u0000${file}`)
+    return out
+}
+
 /**
  * Mirror the vault's copies of the shared files through the share, by the
  * same replication over an in-page port: an edit in the share reaches the
  * vault's copy, and the vault's own edits (signed by a key the share grants)
  * reach the share. A collaborator's write that crosses one of the vault's
  * lands as a conflict copy. The vault offers nothing of a file from before
- * it was shared, so a share without history never receives it.
+ * it was shared (or covered), so a share without history never receives it.
+ *
+ * ## The owner's coverage
+ *
+ * This is the owner's replica (it holds the vault), and where the share
+ * grows, **only by the owner's explicit acts**: the editor's `name`, for
+ * the parts of a covered note its person typed or pasted, or a suggestion
+ * they accepted with ✓ (m5-share-coverage.md). Nothing is read from the
+ * note's versions: an owner key's version says who saved, not who wrote
+ * (a live render, a rename rewriting a contributor's link, a restore, an
+ * undo are all the owner's saves of someone else's text). Each file named
+ * that exists, with what it embeds, is covered by a record this device
+ * signs; one not there yet waits for its file.
  */
 export function followShare(vault: Vault, share: Share): Follow {
     const network = memoryNetwork()
@@ -582,21 +674,110 @@ export function followShare(vault: Vault, share: Share): Follow {
     const vaultSide = network.transport('vault')
     const before = new Map<string, Promise<Set<string>>>()
     for (const [path, { version }] of Object.entries(share.metadata.files)) before.set(path, ancestorsOf(vault.versions, path, version))
+    for (const [path, version] of share.auth.covered()) if (!before.has(path)) before.set(path, ancestorsOf(vault.versions, path, version))
     const offer = async (version: FileVersion, path: string) => !(await before.get(path))?.has(version.id)
-    const paths = share.metadata.paths
+    const scope = (path: string) => covered(share, path)
     const shareReplication = replicate(share.log, shareSide, { ...shareSession(share, { trusted: true }), watch: false })
-    const vaultReplication = replicate(vault.versions, vaultSide, { paths, offer, peers: [shareSide.address] })
+    const vaultReplication = replicate(vault.versions, vaultSide, { scope, offer, peers: [shareSide.address] })
+
+    // ── Coverage, by the owner's explicit acts ─────────────────────────────
+    /** Parts the owner named whose file is not there yet: part → note. */
+    const waiting = new Map<string, string>()
+    // Taints, by note: link text a non-owner put in. Kept in the vault
+    // beside the share's metadata, so a reload keeps them.
+    const taintFile = `.vault/shares/${share.id}.taint.json`
+    let taints: Record<string, string[]> = {}
+    const loaded = vault.fs.readFile(taintFile).then((text) => void (taints = JSON.parse(text) as Record<string, string[]>), () => {})
+    const saveTaints = () => vault.fs.writeFile(taintFile, JSON.stringify(taints)).catch(() => {})
+    const resolvePart = async (part: string, note: string): Promise<string | null> => {
+        const [kind, target] = part.split('\u0000')
+        if (kind === 'doodle') return /\.svg$/i.test(target) && coverablePath(normalizePath(target)) && (await vault.fs.exists(target).catch(() => false)) ? normalizePath(target) : null
+        const found = await vault.links.resolve(target, note, kind === 'embed' ? 'wikilink' : 'markdown').catch(() => null)
+        return found?.exists ? normalizePath(found.path) : null
+    }
+    /** Cover `paths` (and what each embeds), by a record of this device's. */
+    const cover = async (paths: string[]) => {
+        if (!covers(share.role, 'admin')) return
+        const files: Record<string, string> = {}
+        const take = new Set<string>()
+        for (const path of paths) {
+            if (!coverablePath(path) || covered(share, path)) continue
+            for (const part of isNote(path) ? await shareClosure(vault, path, 'note', false) : [path]) take.add(normalizePath(part))
+        }
+        for (const path of take) {
+            if (!coverablePath(path) || covered(share, path)) continue
+            const head = await vault.versions.head(path).catch(() => null)
+            if (!head || head.deleted) continue
+            files[path] = head.id
+        }
+        if (!Object.keys(files).length) return
+        for (const [path, version] of Object.entries(files)) before.set(path, ancestorsOf(vault.versions, path, version))
+        await share.auth.cover(share.device.seed, files)
+        void vaultReplication.syncAll()
+    }
+    const coverParts = async (note: string, parts: Iterable<string>) => {
+        const paths: string[] = []
+        for (const part of parts) {
+            const path = await resolvePart(part, note)
+            if (!path) {
+                waiting.set(part, note)
+                continue
+            }
+            waiting.delete(part)
+            paths.push(path)
+        }
+        await cover(paths)
+    }
+    let queue: Promise<unknown> = loaded
+    const run = (work: () => Promise<unknown>) => (queue = queue.then(work).catch(() => {}))
+    // A file arriving may be what a part the owner named waits for.
+    const off = vault.versions.subscribe((changed) => {
+        const path = normalizePath(changed)
+        if (!waiting.size) return
+        run(async () => {
+            for (const [part, note] of [...waiting]) if ((await resolvePart(part, note)) === path) await coverParts(note, [part])
+        })
+    })
+
     return {
         async idle() {
+            await queue
             await vaultReplication.idle()
             await shareReplication.idle()
             await vaultReplication.idle()
         },
         close() {
+            off()
             vaultReplication.close()
             shareReplication.close()
             vaultSide.close()
             shareSide.close()
+        },
+        name(note, markdown, options = {}) {
+            const clean = normalizePath(note)
+            let parts = partsOf(markdown)
+            return run(async () => {
+                if (!covered(share, clean)) return
+                const kept = new Set(taints[clean] ?? [])
+                if (options.strict) parts = new Set([...parts].filter((part) => !kept.has(part)))
+                if ([...parts].some((part) => kept.delete(part))) {
+                    taints[clean] = [...kept]
+                    await saveTaints()
+                }
+                await coverParts(clean, parts)
+            }).then(() => {})
+        },
+        taint(note, markdown) {
+            const clean = normalizePath(note)
+            const parts = partsOf(markdown)
+            return run(async () => {
+                const kept = new Set(taints[clean] ?? [])
+                const size = kept.size
+                for (const part of parts) kept.add(part)
+                if (kept.size === size) return
+                taints[clean] = [...kept]
+                await saveTaints()
+            }).then(() => {})
         },
     }
 }
@@ -612,7 +793,7 @@ export function followShare(vault: Vault, share: Share): Follow {
 export async function importShare(vault: Vault, share: Share): Promise<PullReport> {
     const { port1, port2 } = new MessageChannel()
     const served = serveSync(share.log, port2, shareSession(share, { trusted: true }))
-    const session = serveSync(vault.versions, port1, { paths: share.metadata.paths, offer: () => false })
+    const session = serveSync(vault.versions, port1, { scope: (path) => covered(share, path), offer: () => false })
     try {
         return (await session.sync()).pulled
     } finally {

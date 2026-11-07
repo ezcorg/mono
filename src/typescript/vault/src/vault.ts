@@ -59,7 +59,13 @@ export interface VaultOptions {
     dir?: string
     /** The identity reactions are made as (`[A-Za-z0-9_.-]+`); without one
      *  `reactions` is read-only. */
-    identity?: string
+    identity?: string | null
+    /** How a comment folder's reactions file is written (default through
+     *  the vault's version log): a share's replica passes its share's log. */
+    reactionWriter?: (path: string, text: string) => Promise<void>
+    /** The key a comment folder's reactions file is named by (default the
+     *  version log's signer's id). */
+    reactionKey?: string | null
     /** The version log's options (a signer, say; its `dir` defaults to the
      *  vault's). */
     versions?: VersionLogOptions
@@ -117,7 +123,21 @@ export class Vault {
         const dir = options.dir ?? '.vault'
         // Over the observed filesystem, so what it writes is indexed.
         this.versions = new VersionLog(this.fs, { dir, ...options.versions })
-        this.reactionStore = new ReactionStore(this.fs, { dir, identity: options.identity ?? null })
+        // A comment's reactions are a file in its folder, written through
+        // the log so a share that covers the folder carries them.
+        this.reactionStore = new ReactionStore(this.fs, {
+            dir,
+            identity: options.identity ?? null,
+            key: options.reactionKey ?? options.versions?.signer?.id ?? null,
+            cacheFolders: options.watch !== false,
+            write: options.reactionWriter ?? (async (path, text) => {
+                const folder = path.slice(0, path.lastIndexOf('/'))
+                if (folder && !(await this.fs.exists(folder))) await this.fs.mkdir(folder, { recursive: true })
+                if (!this.versions.keeps(path)) return this.fs.writeFile(path, text)
+                const result = await this.versions.put(path, (await this.versions.head(path))?.id ?? null, text)
+                if (!result.ok) throw new Error(`${path} changed meanwhile`)
+            }),
+        })
         this.reactions = this.reactionStore
         const ready = () => this.ready
         this.links = {
@@ -176,6 +196,7 @@ export class Vault {
 
     /** Re-read every file. */
     async rebuild(): Promise<void> {
+        this.reactionStore?.forgetFolders()
         this.graph = new LinkGraph()
         this.text.clear()
         this.refs.clear()

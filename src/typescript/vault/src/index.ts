@@ -17,7 +17,7 @@ export { newNotePath } from './links/resolve.js'
 export { NOTE_EXTENSIONS, isNote, newNoteId, frontMatterOf, noteIdOf } from './note.js'
 export { titleOf } from './search.js'
 export { referencesIn, referencesOf, formatReference, spliceReference, type Reference, type CommentIndex, type CommentRef } from './comments.js'
-export { referenceKey, type Reaction, type ReactionTarget, type Reactions } from './reactions.js'
+export { referenceKey, reactionFolderOf, reactionFileOf, type Reaction, type ReactionTarget, type Reactions } from './reactions.js'
 export { findTextFragment, formatTextFragment, parseTextFragment, textFragmentFor, type TextFragment, type TextMatch } from './quote.js'
 export {
     Share,
@@ -33,6 +33,7 @@ export {
     verifyMetadata,
     shareCommentFolder,
     inFolderEntry,
+    covered,
     shareChannel,
     type ShareMetadata,
     type ShareScope,
@@ -43,5 +44,5 @@ export {
     type Follow,
 } from './share/share.js'
 export { parseShareLink, formatShareLink, RIGHTS, SHARE_ORIGIN, type ShareLink, type Rights } from './share/link.js'
-export { AuthLog, authRecordId, makeGrant, type AuthRecord, type GrantRecord } from './share/auth.js'
+export { AuthLog, authRecordId, coverablePath, makeCoverage, makeGrant, type AuthRecord, type CoverageRecord, type GrantRecord } from './share/auth.js'
 export { deviceKey, fileKeyStore, type KeyStore, deriveSecrets, publicIdOf, ed25519Verifier, encodeKey, decodeKey, covers, ROLES, type DeviceKey, type Role } from './share/keys.js'

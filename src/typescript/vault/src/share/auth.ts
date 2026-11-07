@@ -53,8 +53,34 @@ export interface GrantRecord extends RecordBase {
     expiry?: number
 }
 
+/**
+ * A **coverage** record: the share's owner (its admin) extending what the
+ * share covers by files of the owner's vault, each at the version it was
+ * covered at (m5-share-coverage.md). Records are a union: coverage only
+ * grows. A holder serves and takes what the metadata and the coverage
+ * records it holds cover, and nothing else, so what it serves another
+ * holder while the owner is offline is what the owner signed.
+ */
+export interface CoverageRecord extends RecordBase {
+    kind: 'coverage'
+    /** The share it extends (its id): signed, so a record of one share is
+     *  never taken by another the same owner device administers. */
+    share: string
+    /** Each path covered, and the vault version it was covered at (its
+     *  history before that is not offered; that version is admitted as the
+     *  files the share was made of are). */
+    files: Record<string, string>
+}
+
 /** A record of the auth log. Revocations join this union (see above). */
-export type AuthRecord = GrantRecord
+export type AuthRecord = GrantRecord | CoverageRecord
+
+/** A path a coverage record may name: a vault path (no `.`/`..` or empty
+ *  segment, not absolute, no backslash), no segment hidden. */
+export function coverablePath(path: unknown): path is string {
+    if (typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\\')) return false
+    return path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..' && !segment.startsWith('.'))
+}
 
 /** What identifies a share's tiers: the metadata's list of public keys. */
 export interface Tiers {
@@ -68,6 +94,14 @@ export function authRecordId(record: Omit<AuthRecord, 'id' | 'signature'>): stri
     void _id
     void _signature
     return bytesToHex(blake3(encoder.encode(canonical(body))))
+}
+
+/** A coverage record signed by `seed` (an admin device's, or the admin
+ *  tier's). */
+export function makeCoverage(seed: Uint8Array, coverage: { share: string; files: Record<string, string>; prev: string | null; time: number }): CoverageRecord {
+    const body = { kind: 'coverage' as const, share: coverage.share, prev: coverage.prev, issuer: publicIdOf(seed), files: coverage.files, time: coverage.time }
+    const id = authRecordId(body as Omit<CoverageRecord, 'id' | 'signature'>)
+    return { ...body, id, signature: encodeKey(sign(seed, encoder.encode(id))) }
 }
 
 /** A grant signed by `seed`, made without a log (a joiner presents one
@@ -92,6 +126,7 @@ export function makeGrant(
 
 export class AuthLog {
     private readonly records = new Map<string, AuthRecord>()
+    private readonly listeners = new Set<(record: AuthRecord) => void>()
     private readonly dir: string
     private readonly now: () => number
 
@@ -125,11 +160,15 @@ export class AuthLog {
         return this.records.has(id)
     }
 
-    /** The head a new record names: the records no other follows, the
-     *  lowest id of them. */
+    /** The head a new record names: the grants no other record follows,
+     *  the lowest id of them. Coverage records are left out of the chain
+     *  (they name the grants' head, and nothing names them): a replica
+     *  from before coverage refuses them, and a grant made after one would
+     *  otherwise follow a record it never takes, and never verify there. */
     head(): string | null {
-        const followed = new Set([...this.records.values()].map((r) => r.prev))
-        const heads = this.all().filter((r) => !followed.has(r.id))
+        const grants = this.all().filter((r) => r.kind === 'grant')
+        const followed = new Set(grants.map((r) => r.prev))
+        const heads = grants.filter((r) => !followed.has(r.id))
         return heads[0]?.id ?? null
     }
 
@@ -145,18 +184,61 @@ export class AuthLog {
         return best
     }
 
+    /** Every path the coverage records name, with the version each was
+     *  covered at (the earliest record's, if two name one path). */
+    covered(): Map<string, string> {
+        const out = new Map<string, string>()
+        for (const record of this.all()) {
+            if (record.kind !== 'coverage') continue
+            for (const [path, version] of Object.entries(record.files)) if (!out.has(path)) out.set(path, version)
+        }
+        return out
+    }
+
+    /** Be told when a record is kept (a grant, or coverage that widens
+     *  what the share replicates). */
+    subscribe(listener: (record: AuthRecord) => void): () => void {
+        this.listeners.add(listener)
+        return () => this.listeners.delete(listener)
+    }
+
+    /** Extend the share by `files` (path → the vault version), signed by
+     *  `seed` (this device's, holding an admin grant). */
+    async cover(seed: Uint8Array, files: Record<string, string>): Promise<CoverageRecord> {
+        const record = makeCoverage(seed, { share: this.share.tiers.admin, files, prev: this.head(), time: this.now() })
+        const refused = await this.add(record)
+        if (refused) throw new Error(`The coverage record does not verify: ${refused}`)
+        return record
+    }
+
     /** Why `record` does not verify, or null. */
     verify(record: AuthRecord): string | null {
-        if (record.kind !== 'grant') return `unknown record kind ${String((record as { kind?: unknown }).kind)}`
-        if (!ROLES.includes(record.role)) return `unknown role ${String(record.role)}`
-        if (record.scope !== undefined) return 'a scoped grant is not supported yet'
+        if (record.kind === 'coverage') {
+            // Only the owner extends a share, and only by vault paths that
+            // are not hidden: a record naming `../x` or `.vault/…` is no
+            // record, whoever signed it.
+            if (record.share !== this.share.tiers.admin) return 'a coverage record of another share'
+            const files = record.files
+            if (!files || typeof files !== 'object' || Array.isArray(files)) return 'a coverage record names no files'
+            for (const [path, version] of Object.entries(files)) {
+                if (!coverablePath(path)) return `a share never covers ${JSON.stringify(path)}`
+                if (typeof version !== 'string') return `no version for ${path}`
+            }
+        } else if (record.kind !== 'grant') {
+            return `unknown record kind ${String((record as { kind?: unknown }).kind)}`
+        } else {
+            if (!ROLES.includes(record.role)) return `unknown role ${String(record.role)}`
+            if (record.scope !== undefined) return 'a scoped grant is not supported yet'
+        }
         if (authRecordId(record) !== record.id) return 'its id does not match what it says'
         // The chain: a record names a head someone saw, which must be here
         // (it may arrive later; the record waits for it).
         if (record.prev !== null && !this.records.has(record.prev)) return 'it follows a record not here'
         const authority = this.authorityOf(record.issuer)
         if (!authority) return 'its issuer is neither a tier key nor an admin'
-        if (!covers(authority, record.role)) return `a ${authority} key cannot grant ${record.role}`
+        if (record.kind === 'coverage') {
+            if (authority !== 'admin') return `a ${authority} key cannot extend the share`
+        } else if (!covers(authority, record.role)) return `a ${authority} key cannot grant ${record.role}`
         let signature: Uint8Array
         try {
             signature = decodeKey(record.signature)
@@ -187,6 +269,7 @@ export class AuthLog {
                 }
                 this.records.set(record.id, record)
                 await this.write(record)
+                for (const listener of this.listeners) listener(record)
                 progress = true
             }
             pending = left

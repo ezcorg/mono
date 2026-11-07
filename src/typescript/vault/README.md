@@ -91,7 +91,10 @@ references like any other.
 
 A **reaction** is an identity's emoji on a document or one of its
 references, kept as per-identity state rather than as a document:
-`.vault/state/<identity>/reactions.jsonl`, one JSON line each
+`.vault/state/<identity>/reactions.jsonl`, or, for a comment (a document
+under `comments/`, a ✅ resolving it included), in the comment's folder,
+`comments/<note>/<identity>.<key>.reactions.jsonl` (the writer's device key, the only key a share admits it from), so it travels with the
+comments (written through the vault's log, or `reactionWriter`); one JSON line each
 (`{"at","doc","ref","emoji"}`; `ref` is the reference's link as
 `referenceKey` writes it, without brackets or alias, null for the
 document). `vault.reactions.on(doc)` reads every identity's; `toggle(to,
@@ -147,6 +150,14 @@ await importShare(myVault, theirs) // copy out; again later to merge
   `fileKeyStore`, `.vault/keys/`, never in a snapshot).
 - `followShare` (on by default for the sharer) mirrors the vault's copies
   through the same replication over an in-page port.
+- What a share covers (`covered(share, path)`) is its metadata's paths
+  plus the **coverage records** in its auth log (each bound to its share
+  id), signed by an admin: the sharer's follow covers what the editor
+  says its person named by an explicit act (`Follow.name`; `taint` for
+  what came in otherwise), never anything read from the note's versions. Every replica serves
+  and takes only what it covers (storage's `scope`), and below
+  `contribute` the log refuses anything else. Details:
+  `docs/agent-2026-10-26/m5-share-coverage.md`.
 
 Details: `docs/agent-2026-10-26/a-sync.md`.
 

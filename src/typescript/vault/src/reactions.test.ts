@@ -28,7 +28,7 @@ describe('A vault’s reactions', () => {
         // Kept per identity, one line each, under the state directory.
         const lines = (await store.readFile('.vault/state/theo/reactions.jsonl')).trimEnd().split('\n').map((l) => JSON.parse(l))
         expect(lines).toEqual([
-            { at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/), doc: 'Review.md', ref, emoji: '👍' },
+            { at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/), doc: 'Review.md', ref, emoji: '👍' },
             { at: expect.any(String), doc: 'Plan.md', ref: null, emoji: '🎉' },
         ])
         expect(theo.paths()).toEqual(['Plan.md', 'Review.md'])

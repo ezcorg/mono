@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { VersionLog, isHidden, toBase64, versionId, memoryNetwork, memoryVfs, normalizePath, peer, restoreSnapshot, serveSync, takeSnapshot, walk, RefusedError, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '../vault.js'
-import { createShare, inFolderEntry, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareCommentFolder, shareLink, verifyMetadata, type Share } from './share.js'
-import { makeGrant } from './auth.js'
+import { covered, createShare, inFolderEntry, followShare, importShare, joinShare, openShare, replicateShare, shareChannel, shareCommentFolder, shareLink, verifyMetadata, type Share } from './share.js'
+import { AuthLog, makeCoverage, makeGrant } from './auth.js'
 import { parseShareLink } from './link.js'
 import { deriveSecrets, deviceKey, publicIdOf, decodeKey } from './keys.js'
 
@@ -461,7 +461,7 @@ describe('Who a share answers', () => {
         await expect(remote.call('sync.ids', null, ['notes/plan.md'])).rejects.toThrow(/Not authorized/)
         // Someone else's grant, replayed, is not this key's.
         const reader = await joiner(await shareLink(share, { rights: 'read', peers: [address] }), network, 'reader')
-        const theirs = reader.share.auth.all().filter((r) => r.subject === reader.share.device.id)
+        const theirs = reader.share.auth.all().filter((r) => r.kind === 'grant' && r.subject === reader.share.device.id)
         await remote.call('share.hello', theirs)
         await expect(remote.call('share.meta')).rejects.toThrow(/Not authorized/)
         // A grant of its own, from the read secret, opens it.
@@ -504,5 +504,252 @@ describe('Who a share answers', () => {
         const unknown = makeGrant(share.secrets.read!, { subject: deviceKey().id, role: 'read', prev: 'f'.repeat(64), time: 3 })
         expect(await share.auth.addAll([second, unknown, first])).toEqual([`${unknown.id.slice(0, 8)}: it follows a record not here`])
         expect(share.auth.has(second.id)).toBe(true)
+    })
+})
+
+
+// ── Coverage, evaluated by the side that serves (m5-share-coverage.md) ──────
+
+describe('A share’s coverage', () => {
+    const PLAN = 'notes/plan.md'
+    /** A sharer following its vault, served, and a joiner with `rights`. */
+    async function shared(rights: 'read' | 'comment' | 'edit' = 'edit') {
+        const { vault, share, device } = await sharer({ follow: true })
+        const { network, address } = serve(share)
+        const peer = await joiner(await shareLink(share, { rights, peers: [address] }), network, 'peer')
+        await waitFor(async () => peer.share.store.exists(PLAN))
+        return { vault, share, device, network, address, peer }
+    }
+    const textOf = async (vault: Vault, path: string) => new TextDecoder().decode(await vault.versions.read((await vault.versions.head(path))!))
+    const edit = async (vault: Vault, path: string, change: (text: string) => string) => {
+        const head = (await vault.versions.head(path))!
+        await vault.versions.put(path, head.id, change(await textOf(vault, path)))
+    }
+    const settle = async (...shares: Share[]) => {
+        for (let i = 0; i < 3; i++) for (const s of shares) await s.following?.idle()
+    }
+    const records = (share: Share) => share.auth.all().filter((r) => r.kind === 'coverage')
+    /** A contributor's edit of the plan, arrived in the owner's vault. */
+    const contributorWrites = async (peer: { share: Share }, vault: Vault, change: (text: string) => string) => {
+        const head = (await peer.share.log.head(PLAN))!
+        const theirs = change(new TextDecoder().decode(await peer.share.log.read(head)))
+        await peer.share.log.put(PLAN, head.id, theirs)
+        await waitFor(async () => (await vault.fs.readFile(PLAN)) === theirs)
+        return theirs
+    }
+
+    it('takes a picture the owner names after sharing, and the record reaches the holder first', async () => {
+        const { vault, share, peer } = await shared()
+        await vault.versions.put('pictures/new.png', null, PNG)
+        await edit(vault, PLAN, (t) => `${t}\n![](../pictures/new.png)\n`)
+        await settle(share)
+        // The owner's save names nothing by itself.
+        expect(covered(share, 'pictures/new.png')).toBe(false)
+        // The owner's editor says its person put it in.
+        await share.following!.name(PLAN, '![](../pictures/new.png)')
+        await waitFor(async () => peer.share.store.exists('pictures/new.png'))
+        expect(covered(peer.share, 'pictures/new.png')).toBe(true)
+        expect(records(peer.share).length).toBe(1)
+        // Its history from before it was covered stays home.
+        expect(await peer.share.log.history('pictures/new.png')).toHaveLength(1)
+    })
+
+    it('takes an embedded note, with what it embeds, and a picture whose file comes after its embed', async () => {
+        const { vault, share, peer } = await shared()
+        await share.following!.name(PLAN, '![[Other]]\n\n![[later.png]]')
+        await waitFor(async () => peer.share.store.exists('notes/Other.md'))
+        await waitFor(async () => peer.share.store.exists('other.png'))
+        await vault.versions.put('later.png', null, PNG)
+        await waitFor(async () => peer.share.store.exists('later.png'))
+    })
+
+    it('never takes a file a contributor names, nor on the owner’s later saves of the note', async () => {
+        const { vault, share, peer } = await shared('edit')
+        await contributorWrites(peer, vault, (t) => `${t}\n![[private]]\n\n\`\`\`md private.md\n\`\`\`\n`)
+        await edit(vault, PLAN, (t) => t.replace('Ship it.', 'Ship it!'))
+        await waitFor(async () => (await peer.share.store.readFile(PLAN)).includes('Ship it!'))
+        await settle(share)
+        expect(covered(share, 'private.md')).toBe(false)
+        expect(await peer.share.store.exists('private.md')).toBe(false)
+        expect(records(share)).toEqual([])
+    })
+
+    it('treats a suggestion accepted by a non-owner key as theirs', async () => {
+        const { vault, share, peer } = await shared('edit')
+        await contributorWrites(peer, vault, () => '# Plan\n\nAccepted: ![[private]]\n')
+        await settle(share)
+        expect(covered(share, 'private.md')).toBe(false)
+    })
+
+    // The owner's saves that carry a contributor's link: none is an act of
+    // naming, whatever its diff (the m5 critique's cases).
+    it('covers nothing when the owner renames a file a contributor embedded (the rename rewrites the link as the owner’s write)', async () => {
+        const { vault, share, peer } = await shared('edit')
+        await contributorWrites(peer, vault, (t) => `${t}\n![[private]]\n`)
+        await vault.files.rename('private.md', 'private-old.md')
+        expect(await vault.fs.readFile(PLAN)).toContain('private-old')
+        await settle(share)
+        expect(covered(share, 'private-old.md')).toBe(false)
+        expect(await peer.share.store.exists('private-old.md')).toBe(false)
+    })
+
+    it('covers nothing when the owner restores a version a contributor wrote', async () => {
+        const { vault, share, peer } = await shared('edit')
+        const theirs = await contributorWrites(peer, vault, (t) => `${t}\n![[private]]\n`)
+        await contributorWrites(peer, vault, (t) => t.replace('\n![[private]]\n', ''))
+        await edit(vault, PLAN, () => theirs)
+        await settle(share)
+        expect(covered(share, 'private.md')).toBe(false)
+    })
+
+    it('covers nothing when the owner moves the note, or a contributor’s embed within it', async () => {
+        const { vault, share, peer } = await shared('edit')
+        await contributorWrites(peer, vault, (t) => `![[private]]\n\n${t}`)
+        // The owner moves the embed to the end (a cut and a paste of the
+        // contributor's text: the editor taints it, never names it).
+        await edit(vault, PLAN, (t) => `${t.replace('![[private]]\n\n', '')}\n![[private]]\n`)
+        await share.following!.taint(PLAN, '![[private]]')
+        await settle(share)
+        expect(covered(share, 'private.md')).toBe(false)
+    })
+
+    it('keeps a taint across a reload, and lifts it only when the owner names the link', async () => {
+        const { vault, share, peer } = await shared('edit')
+        await share.following!.taint(PLAN, '![[other.png]]')
+        await settle(share)
+        expect(await vault.fs.readFile(`.vault/shares/${share.id}.taint.json`)).toContain('other.png')
+        // Followed again (a reload): the taint is still there.
+        share.close()
+        share.following = followShare(vault, share)
+        await settle(share)
+        expect(await vault.fs.readFile(`.vault/shares/${share.id}.taint.json`)).toContain('other.png')
+        await share.following.name(PLAN, '![[other.png]]')
+        await waitFor(async () => peer.share.store.exists('other.png'))
+        expect(await vault.fs.readFile(`.vault/shares/${share.id}.taint.json`)).not.toContain('other.png')
+    })
+
+    it('never covers a hidden path or one out of the vault, whoever names it', async () => {
+        const { vault, share } = await shared()
+        await vault.fs.mkdir('.settings', { recursive: true })
+        await vault.fs.writeFile('.settings/global.yaml', 'secret: 1\n')
+        await share.following!.name(PLAN, '![[.settings/global.yaml]]\n\n![](../../escape.png)\n\n```doodle .x/d.svg\n```')
+        await settle(share)
+        for (const path of ['.settings/global.yaml', '../escape.png', 'escape.png', '.x/d.svg', 'notes/../private.md', '/private.md', '']) expect(covered(share, path)).toBe(false)
+        // A record naming one does not verify, even the admin's.
+        for (const files of [{ '.settings/global.yaml': 'x' }, { '../private.md': 'x' }, { 'notes/./private.md': 'x' }] as Record<string, string>[]) {
+            expect(await share.auth.add(makeCoverage(share.device.seed, { share: share.id, files, prev: share.auth.head(), time: Date.now() }))).toMatch(/never covers/)
+        }
+    })
+
+    it('keeps prefix siblings out: note.md is not note.md-secret, nor its comment folder another’s', async () => {
+        const { share } = await shared()
+        for (const path of ['notes/plan.md-secret/x.md', 'notes/plan.mdx', 'comments/notes/plan-secret/a.md', 'comments/notes/plan/secret/a.md', 'comments/notes/planned/a.md']) expect(covered(share, path)).toBe(false)
+        expect(covered(share, 'comments/notes/plan/ana 2026-11-06 10.00.md')).toBe(true)
+        expect(covered(share, 'comments/notes/plan/ana.reactions.jsonl')).toBe(true)
+    })
+
+    it('refuses a record by any key but an admin’s, and one of another share', async () => {
+        const { vault, share, peer, device } = await shared('edit')
+        const contributor = deriveSecrets('admin', decodeKey(share.secretFor('admin')!)).contribute!
+        const forged = [
+            makeCoverage(contributor, { share: share.id, files: { 'private.md': 'x' }, prev: null, time: Date.now() }),
+            makeCoverage(peer.share.device.seed, { share: share.id, files: { 'private.md': 'x' }, prev: null, time: Date.now() }),
+        ]
+        for (const record of forged) expect(await share.auth.add(record)).toMatch(/cannot extend|neither a tier key nor an admin/)
+        expect(await peer.share.auth.add(forged[1])).toMatch(/cannot extend|neither a tier key nor an admin/)
+        // The same owner device's record of another share it administers.
+        const other = await createShare(vault, { entry: 'journal.md', store: memoryVfs(), device })
+        closers.push(() => other.close())
+        await other.following!.name('journal.md', '![[private]]')
+        await waitFor(async () => covered(other, 'private.md'))
+        for (const record of records(other)) expect(await share.auth.add(record)).toMatch(/another share/)
+        expect(covered(share, 'private.md')).toBe(false)
+    })
+
+    it('leaves coverage records out of the grant chain: a replica from before coverage takes grants made after one', async () => {
+        const { share, network, address } = await shared('edit')
+        await share.following!.name(PLAN, '![[other.png]]')
+        await waitFor(async () => records(share).length === 1)
+        const reader = await joiner(await shareLink(share, { rights: 'read', peers: [address] }), network, 'reader')
+        const late = reader.share.auth.all().find((r) => r.kind === 'grant' && r.subject === reader.share.device.id)!
+        expect(records(share).some((r) => r.id === late.prev)).toBe(false)
+        // A log that refuses coverage records (an old replica) verifies it.
+        const old = new AuthLog(memoryVfs(), share.metadata)
+        const grants = share.auth.all().filter((r) => r.kind === 'grant')
+        expect(await old.addAll(grants)).toEqual([])
+    })
+
+    it('refuses a commenter’s comment in another note’s folder, at home and everywhere', async () => {
+        const { vault, share, peer } = await shared('comment')
+        await expect(peer.share.log.put('comments/private/ana 2026-11-06 10.00.md', null, '![[private]]\n\nHi.\n')).rejects.toThrow(/not covered/)
+        const mine = 'comments/notes/plan/ana 2026-11-06 10.01.md'
+        await peer.share.log.put(mine, null, '![[plan#:~:text=Ship%20it]]\n\nSee ![[private]].\n')
+        await waitFor(async () => vault.fs.exists(mine))
+        await settle(share)
+        expect(covered(share, 'private.md')).toBe(false)
+    })
+
+    it('a holder serves another holder only what the owner covered, and the records with it, while the owner is offline', async () => {
+        const { vault, share, network, peer } = await shared('edit')
+        await vault.versions.put('late.png', null, PNG)
+        await share.following!.name(PLAN, '![[late.png]]')
+        await waitFor(async () => peer.share.store.exists('late.png'))
+        await peer.share.log.put('draft.md', null, 'Mine.\n')
+        share.close()
+        const link = await shareLink(peer.share, { rights: 'read', peers: [peer.transport.address] })
+        const second = await joiner(link, network, 'second')
+        await waitFor(async () => second.share.store.exists('late.png'))
+        expect(covered(second.share, 'late.png')).toBe(true)
+        await second.replication.idle()
+        await peer.replication.idle()
+        expect(await second.share.store.exists('draft.md')).toBe(false)
+        expect(await second.share.store.exists('private.md')).toBe(false)
+    })
+
+    it('keeps a reaction on a comment in its folder, by its key, so it crosses both ways; one in another’s name is refused', async () => {
+        const device = deviceKey()
+        const vault = await Vault.open(memoryVfs(NOTES), { identity: 'theo', versions: { signer: device.signer } })
+        const share = await createShare(vault, { entry: PLAN, store: memoryVfs(), device })
+        closers.push(() => (share.close(), vault.close()))
+        const { network, address } = serve(share)
+        const peer = await joiner(await shareLink(share, { rights: 'comment', peers: [address] }), network, 'peer')
+        const comment = 'comments/notes/plan/theo 2026-10-01 10.00.md'
+        await waitFor(async () => peer.share.store.exists(comment))
+        const to = { doc: comment, ref: 'plan#:~:text=Ship%20it' }
+        const theoFile = `comments/notes/plan/theo.${device.id}.reactions.jsonl`
+        await vault.reactions.toggle(to, '✅')
+        await waitFor(async () => peer.share.store.exists(theoFile))
+        const theirs = new Vault(peer.share.store, {
+            identity: 'ana',
+            watch: false,
+            dir: '.vault/joined',
+            reactionKey: peer.share.device.id,
+            reactionWriter: async (path, text) => void (await peer.share.log.put(path, (await peer.share.log.head(path))?.id ?? null, text)),
+        })
+        closers.push(() => theirs.close())
+        await theirs.reactions.toggle(to, '🎉')
+        await waitFor(async () => vault.fs.exists(`comments/notes/plan/ana.${peer.share.device.id}.reactions.jsonl`))
+        expect((await vault.reactions.on(comment)).map((r) => `${r.by} ${r.emoji}`).sort()).toEqual(['ana 🎉', 'theo ✅'])
+        expect((await theirs.reactions.on(comment)).map((r) => `${r.by} ${r.emoji}`).sort()).toEqual(['ana 🎉', 'theo ✅'])
+        // The commenter writing the owner's file (a ✅ in theo's name), or
+        // one unkeyed in theo's name: refused at home.
+        const line = JSON.stringify({ at: '2026-11-06T10:00Z', doc: comment, ref: to.ref, emoji: '✅' }) + '\n'
+        await expect(peer.share.log.put(theoFile, (await peer.share.log.head(theoFile))?.id ?? null, line)).rejects.toThrow(/another key/)
+        await expect(peer.share.log.put('comments/notes/plan/theo.reactions.jsonl', null, line)).rejects.toThrow(/another key/)
+        // Taken back, on both sides.
+        await vault.reactions.toggle(to, '✅')
+        await waitFor(async () => !(await theirs.reactions.on(comment)).some((r) => r.emoji === '✅'))
+        const reader = await joiner(await shareLink(share, { rights: 'read', peers: [address] }), network, 'reader')
+        await expect(reader.share.log.put(`comments/notes/plan/rex.${reader.share.device.id}.reactions.jsonl`, null, '{}\n')).rejects.toThrow()
+        await vault.reactions.toggle({ doc: 'private.md', ref: null }, '👍')
+        expect(await vault.fs.exists('.vault/state/theo/reactions.jsonl')).toBe(true)
+        await share.following!.idle()
+        expect(await peer.share.store.exists('.vault/state/theo/reactions.jsonl')).toBe(false)
+    })
+
+    it('reads a share made before records as its paths alone, and keeps working', async () => {
+        const { share, peer } = await shared('edit')
+        expect(share.auth.covered().size).toBe(0)
+        for (const path of share.metadata.paths.filter((p) => !p.endsWith('/'))) expect(covered(peer.share, path)).toBe(true)
     })
 })
