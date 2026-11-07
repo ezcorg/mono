@@ -32,13 +32,13 @@ const wsWhen = (page, fn, what, ms = 10_000) =>
 
 const pane = (page, i) => page.locator('.ezco-mde-workspace > .ezco-mde-pane').nth(i)
 /** Pane `i`'s own field (its head's: the code blocks in it have fields too). */
-const fieldOf = (page, i) => pane(page, i).locator('.ezco-mde-pane-head .cm-toolbar-input')
+const fieldOf = (page, i) => pane(page, i).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')
 
 /** What pane `i`'s strip shows: its tabs' labels in order (the field's text
  *  for the shown one), which is shown, and which have the dot. */
 const stripOf = (page, i) =>
     page.evaluate((i) => {
-        const panel = document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]?.querySelector('.ezco-mde-pane-head .cm-toolbar-panel')
+        const panel = document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]?.querySelector('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-panel')
         if (!panel) return null
         const strip = panel.querySelector('.cm-toolbar-strip')
         const out = []
@@ -60,14 +60,14 @@ const stripOf = (page, i) =>
 const fieldOpen = (page, i) =>
     page.evaluate((i) => {
         const p = document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]
-        const input = p?.querySelector('.ezco-mde-pane-head .cm-toolbar-input')
-        const rows = p?.querySelectorAll('.ezco-mde-pane-head .cm-search-results .cm-search-result') ?? []
+        const input = p?.querySelector('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')
+        const rows = p?.querySelectorAll('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result') ?? []
         return !!input && document.activeElement === input && rows.length > 0 && [...rows].some((r) => r.getBoundingClientRect().height > 0)
     }, i)
 
 /** The rows of pane `i`'s dropdown, by label. */
 const rowsOf = (page, i) =>
-    page.evaluate((i) => [...(document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]?.querySelectorAll('.ezco-mde-pane-head .cm-search-results .cm-search-result-label') ?? [])].map((r) => r.textContent.trim()), i)
+    page.evaluate((i) => [...(document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[i]?.querySelectorAll('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result-label') ?? [])].map((r) => r.textContent.trim()), i)
 
 const boxOf = (page, i) => pane(page, i).boundingBox()
 
@@ -90,7 +90,7 @@ async function openTabs(t) {
     await fileOpen(page, 'test.md')
     await wsWhen(page, (ws) => ws.groups.length === 1 && ws.groups[0].tabs.length === 1, 'one pane, one tab')
     // Into the note, as a person starts.
-    await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+    await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').first().click()
     await drawn(page)
     return page
 }
@@ -160,7 +160,7 @@ const builderCases = [
             await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts', 'example.ts open')
 
             t.step('a press on the other tab shows it')
-            await pane(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-tab', { hasText: 'test.md' }).click()
+            await pane(page, 0).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab', { hasText: 'test.md' }).click()
             let ws = await wsWhen(page, (ws) => ws.groups[0].file === 'test.md', 'test.md shown')
             t.eq(ws.groups[0].tabs.map((tab) => tab.active), [true, false], 'the first tab shown')
             await fileOpen(page, 'test.md')
@@ -168,7 +168,7 @@ const builderCases = [
             await t.shots('switched')
 
             t.step('the keys: next, and the one before, round the ends')
-            await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').first().click()
             await page.keyboard.press(KEYS.nextTab)
             ws = await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts', 'the next tab: example.ts')
             await page.keyboard.press(KEYS.nextTab)
@@ -177,12 +177,12 @@ const builderCases = [
             ws = await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts', 'the one before, round the start: example.ts')
 
             t.step('the shown tab’s × closes it; the other is shown')
-            await pane(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
+            await pane(page, 0).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
             ws = await wsWhen(page, (ws) => ws.groups[0].tabs.length === 1 && ws.groups[0].file === 'test.md', 'one tab left: test.md')
             await t.shots('closed-by-x')
 
             t.step('closing the last tab by key leaves an empty one, its field open')
-            await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').first().click()
             await page.keyboard.press(KEYS.closeTab)
             ws = await wsWhen(page, (ws) => ws.groups.length === 1 && ws.groups[0].tabs.length === 1 && ws.groups[0].tabs[0].path === null && ws.groups[0].file === null, 'an empty tab in the last pane')
             await t.within(page, () => fieldOpen(page, 0), 5000, 'its field focused with the dropdown open')
@@ -333,10 +333,10 @@ const builderCases = [
 // ==============================================================================
 
 /** Pane `i`'s note text, as drawn (the shown tab's editor). */
-const paneText = (page, i) => pane(page, i).locator('.ezco-mde-body').first().innerText()
+const paneText = (page, i) => pane(page, i).locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').first().innerText()
 
 /** The tab in pane `i`'s strip labelled `label` (not the shown one, which is the field). */
-const tabIn = (page, i, label) => pane(page, i).locator('.ezco-mde-pane-head .cm-toolbar-tab', { hasText: label })
+const tabIn = (page, i, label) => pane(page, i).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab', { hasText: label })
 
 /** The split handles, with their boxes and whether each is a column (side by side) one. */
 const handlesOf = (page) =>
@@ -386,7 +386,7 @@ const acceptCases = [
             await t.shots('by-key')
 
             t.step('by the title bar: the "+" clicked, a name typed, Enter')
-            await pane(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-tab-add').click()
+            await pane(page, 0).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab-add').click()
             await wsWhen(page, (ws) => ws.groups[0].tabs.length === 3, 'a third tab')
             await t.within(page, () => fieldOpen(page, 0), 5000, 'the "+" tab’s dropdown open')
             await chooseInField(page, 0, 'embeds.md')
@@ -413,7 +413,7 @@ const acceptCases = [
             await tabIn(page, 0, 'example.ts').click()
             await wsWhen(page, (ws) => ws.groups[0].file === 'example.ts', 'example.ts shown')
             await idle(page)
-            t.expect(!(await stripOf(page, 0)).some((x) => x.dirty), 'no dot anywhere once switched (written)')
+            t.expect(!(await stripOf(page, 0)).some((x) => x.dirty), 'no dot anywhere once its autosave wrote it (the switch writes nothing)')
             await tabIn(page, 0, 'test.md').click()
             await wsWhen(page, (ws) => ws.groups[0].file === 'test.md', 'test.md again')
             await idle(page)
@@ -463,7 +463,7 @@ const acceptCases = [
             await fieldOf(page, 0).click()
             await page.keyboard.press('Control+KeyA')
             await typeKeys(page, 'embeds.md')
-            const row = pane(page, 0).locator('.ezco-mde-pane-head .cm-search-result', { hasText: 'embeds.md' }).first()
+            const row = pane(page, 0).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-search-result', { hasText: 'embeds.md' }).first()
             await row.waitFor({ state: 'visible', timeout: 5000 })
             await row.click({ modifiers: ['Control'] })
             const ws = await wsWhen(page, (ws) => ws.groups[0].file === 'embeds.md', 'embeds.md shown')
@@ -636,7 +636,7 @@ const acceptCases = [
             }
             if ((await wsOf(page)).groups.length === 2) {
                 t.step('the same by the empty tab’s × in the lower pane')
-                await pane(page, 1).locator('.ezco-mde-pane-head .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
+                await pane(page, 1).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
                 await t.within(page, async () => (await wsOf(page)).groups.length === 1, 3000, 'one pane left after the empty tab’s ×')
             }
             await t.shots('lower-closed')
@@ -764,21 +764,18 @@ scenarios.push(
             await page.mouse.up()
             await wsWhen(page, (ws) => !ws.resizing && Math.abs(ws.splits[0].fraction - 0.3) < 0.01, 'the split at 30 %')
             await frames(page)
-            const note = await pane(page, 0).locator('.ezco-mde-body').boundingBox()
+            const note = await pane(page, 0).locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').boundingBox()
             t.expect(note.width >= 280, `the note keeps a readable column in the narrow pane (${Math.round(note.width)} px)`)
         },
     },
     {
         name: 'open-ts-rtl-strip',
         tags: ['tabs-splits'],
-        // The strip's rules (windowTabStrip, shared with code windows) are
-        // physical: the shown tab's negative `margin-left` and
-        // `padding-left`, and the dropdown placed by `left:
-        // --cm-toolbar-tab-left` from `offsetLeft`. Under `dir="rtl"` the
-        // field stands apart from its icon and the dropdown hangs from the
-        // wrong edge. (The page is set right-to-left by the scenario: no
+        // Was open (the strip's rules were physical); closed by tabs-2: the
+        // strip is codeblock's TabStrip, its rules logical and the dropdown
+        // placed from the inline-start edge (m5-tabs-2.md). The name kept,
+        // as the record. (The page is set right-to-left by the scenario: no
         // control in the demo does it.)
-        open: 'in a right-to-left page the shown tab’s icon stands outside the tab, and the dropdown does not hang from the tab',
         async run(t) {
             const page = await openTabs(t)
             await page.evaluate(() => { document.documentElement.dir = 'rtl' })
@@ -786,7 +783,8 @@ scenarios.push(
             await fieldOf(page, 0).click()
             await waitFor(page, () => fieldOpen(page, 0), 5000, 'the dropdown')
             const geometry = await page.evaluate(() => {
-                const head = document.querySelector('.ezco-mde-pane-head')
+                // The shown tab's bar (a pane keeps a toolbar per tab).
+                const head = document.querySelector('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden])')
                 const tab = head.querySelector('.cm-toolbar-input-container').getBoundingClientRect()
                 const icon = head.querySelector('.cm-toolbar-state-icon-container').getBoundingClientRect()
                 const list = head.querySelector('.cm-search-results').getBoundingClientRect()
@@ -1013,7 +1011,7 @@ const accept2Cases = [
                     }
                 }
                 return {
-                    pane: measure(document.querySelector('.ezco-mde-pane-head .cm-toolbar-panel')),
+                    pane: measure(document.querySelector('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-panel')),
                     fence: measure(document.querySelector('.ezco-mde-body .cm-editor[data-fence] .cm-toolbar-panel')),
                 }
             })
@@ -1051,9 +1049,11 @@ const accept2Cases = [
             await frames(page)
             const g = await page.evaluate(() => {
                 const head = document.querySelector('.ezco-mde-pane-head')
-                const strip = head.querySelector('.cm-toolbar-strip')
+                // The shown tab's bar (a pane keeps a toolbar per tab).
+                const bar = head.querySelector('.ezco-mde-pane-bar:not([hidden])')
+                const strip = bar.querySelector('.cm-toolbar-strip')
                 const s = strip.getBoundingClientRect()
-                const shown = head.querySelector('.cm-toolbar-input-container').getBoundingClientRect()
+                const shown = bar.querySelector('.cm-toolbar-input-container').getBoundingClientRect()
                 const panel = head.getBoundingClientRect()
                 return { scroll: strip.scrollWidth - strip.clientWidth, shownIn: shown.left >= s.left - 1 && shown.right <= s.right + 1 && shown.right <= panel.right + 1, s: [s.left, s.right], shown: [shown.left, shown.right], panel: [panel.left, panel.right] }
             })
@@ -1062,7 +1062,7 @@ const accept2Cases = [
             t.expect(g.shownIn, 'the shown (last opened) tab in view')
             await t.shots('overflow')
             t.step('the wheel over the strip scrolls it; a click on the first tab shows it')
-            const strip = pane(page, 0).locator('.ezco-mde-pane-head .cm-toolbar-strip')
+            const strip = pane(page, 0).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-strip')
             const sb = await strip.boundingBox()
             const left0 = await strip.evaluate((s) => s.scrollLeft)
             await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2)
@@ -1194,7 +1194,7 @@ const accept2Cases = [
             await t.shots('resized')
 
             t.step('close the lower pane by its tab’s ×: the upper takes the room')
-            await pane(page, fresh).locator('.ezco-mde-pane-head .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
+            await pane(page, fresh).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container > .cm-toolbar-tab-close').click()
             ws = await wsWhen(page, (ws) => ws.groups.length === 2, 'two panes')
             t.eq(ws.groups.map((g) => g.file), ['test.md', 'embeds.md'], 'test.md and embeds.md left')
             const up = await boxOf(page, 0)
@@ -1291,7 +1291,7 @@ const accept2Cases = [
             await chooseInField(page, 1, 'embeds.md')
             await wsWhen(page, (ws) => ws.groups[1].file === 'embeds.md', 'embeds.md on the right')
             t.step('"+" in the right pane: a tab there')
-            await pane(page, 1).locator('.ezco-mde-pane-head .cm-toolbar-tab-add').click()
+            await pane(page, 1).locator('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab-add').click()
             await wsWhen(page, (ws) => ws.groups[1].tabs.length === 2, 'two tabs on the right')
             await t.within(page, () => fieldOpen(page, 1), 5000, 'its dropdown')
             await chooseInField(page, 1, 'test.md')
@@ -1321,7 +1321,7 @@ const accept2Cases = [
             await link.click()
             await page.waitForURL(/[?&]tabs/, { timeout: 10_000 })
             await wsWhen(page, (ws) => ws.groups.length === 1, 'the workspace', 30_000)
-            await page.locator('.ezco-mde-pane .ezco-mde-body').first().click()
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body').first().click()
             await drawn(page)
             await page.keyboard.press(KEYS.splitRight)
             await t.within(page, () => fieldOpen(page, 1), 5000, 'a split from the linked page')

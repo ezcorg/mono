@@ -298,8 +298,10 @@ export const scenarios = [
             const state = await page.evaluate(() => window.editor.storage.testing.state().userCss)
             t.log('userCss:', JSON.stringify(state))
             t.expect(state?.applied && state.problems.some((p) => p.includes('example.org')), 'the sheet applied, its remote url() refused and said')
-            const dot = await page.evaluate(() => document.querySelector('.mac-titlebar .ezco-mde-save-dot')?.getAttribute('title') ?? '')
-            t.expect(dot.includes('not fetched'), `the save dot says what was refused (${dot})`)
+            // What the toolbar's field says of the sheet (the save dot that
+            // also said it is gone, mission 5).
+            const dot = await page.evaluate(() => window.editor.storage.userCss?.trouble() ?? '')
+            t.expect(dot.includes('not fetched'), `the field is told what was refused (${dot})`)
             await t.shot(page, 'coloured')
             t.step('the file changed: the note follows')
             await openFile(page, 'tc-theme.css')
@@ -583,7 +585,9 @@ export const scenarios = [
                 const m = await mutations(page)
                 if (Object.values(m).every((p) => !p.added && !p.removed && !p.text)) break
             }
-            const open = await page.evaluate(() => ({ outline: !!document.querySelector('.ezco-mde-sidebar'), files: !!document.querySelector('.ezco-mde-files'), comments: !!document.querySelector('.ezco-mde-comment-margin'), toolbar: !!document.querySelector('.ezco-mde-pane .cm-toolbar-panel'), status: !!document.querySelector('.ezco-mde-chrome-end') }))
+            const open = await page.evaluate(() => ({ outline: !!document.querySelector('.ezco-mde-sidebar'), files: !!document.querySelector('.ezco-mde-files'), comments: !!document.querySelector('.ezco-mde-comment-margin'), toolbar: !!document.querySelector('.ezco-mde-pane .cm-toolbar-panel') }))
+            // (No status: the save dot, the only indicator a workspace showed
+            // without a share, is gone, mission 5. Its slot is still watched.)
             t.log('open:', JSON.stringify(open))
             t.expect(Object.values(open).every(Boolean), 'every panel is open')
             t.step('typing in a paragraph, in a heading')
@@ -1005,7 +1009,7 @@ export const acceptance = [
             await settingsAre(page, ['editor:', '  css: styles/nothing-here.css'])
             await t.within(page, async () => (await h1()) === was, 5000, 'the title back to its colour')
             const state = await page.evaluate(() => window.editor.storage.testing.state().userCss ?? null)
-            const dot = await page.evaluate(() => document.querySelector('.mac-titlebar .ezco-mde-save-dot')?.getAttribute('title') ?? '')
+            const dot = await page.evaluate(() => window.editor.storage.userCss?.trouble() ?? '')
             t.log('userCss:', JSON.stringify(state), 'dot:', JSON.stringify(dot))
             t.expect(/nothing-here|not found|missing|no such/i.test(JSON.stringify(state) + dot), 'the missing file is said somewhere')
             await t.shot(page, 'missing')

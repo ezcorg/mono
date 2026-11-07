@@ -108,7 +108,8 @@ const saveState = (page) =>
         const settings = e.storage.settings
         const path = settings.file('device')
         const disk = await e.storage.persistence.options.fs.readFile(path).then((t) => (typeof t === 'string' ? t : '')).catch(() => '')
-        const dot = document.querySelector('.ezco-mde-save-dot')
+        // The save as the test surface reads it (the save dot is gone).
+        const save = e.storage.testing.state().save
         const code = e.storage.persistence.codeView
         return {
             path,
@@ -116,8 +117,8 @@ const saveState = (page) =>
             file: (disk.match(/autosave: (true|false)/) ?? [])[1] ?? 'none',
             disk,
             view: code?.state.doc.toString() ?? null,
-            dot: dot && !dot.hidden && dot.getBoundingClientRect().width > 0 ? dot.dataset.state : 'hidden',
-            title: dot?.title ?? '',
+            dot: save ? save.state : 'hidden',
+            title: save ? `autosave ${save.autosave ? 'on' : 'off'}` : '',
         }
     })
 
@@ -176,15 +177,13 @@ export const scenarios = [
             await host.locator('.ezco-mde-share-dialog').waitFor({ timeout: 5000 })
             await checkMenu(t, host, '.ezco-mde-share-dialog', 'share-dialog')
 
-            t.step('shared: the presence detail and the save dot’s menu')
+            t.step('shared: the presence detail')
             await shareNote(host, 'edit')
             await host.keyboard.press('Escape')
             const status = host.locator('.ezco-mde-live-status:visible').first()
             await status.waitFor({ timeout: 10_000 })
             await status.click()
             await checkMenu(t, host, '.ezco-mde-live-pane', 'presence-detail')
-            await host.locator('.ezco-mde-save-dot:visible').first().click()
-            await checkMenu(t, host, '.ezco-mde-save-menu', 'save-menu')
         },
     },
     {
@@ -234,7 +233,7 @@ export const scenarios = [
             // Fresh words per run: a persistent profile keeps the file.
             const run = Math.random().toString(36).slice(2, 7)
             const OFF = `# typed with autosave off ${run}`
-            const DOT = `# typed, then on from the dot ${run}`
+            const DOT = `# typed, then on from the palette ${run}`
             const ON = `# typed with autosave on ${run}`
             // A persistent profile may keep an earlier run's choice: on, by
             // the Commands, as a person would put it back.
@@ -260,7 +259,7 @@ export const scenarios = [
 
             t.step('typed in the file: unsaved, the switch stays off')
             await typeInCode(host, OFF)
-            await t.within(host, async () => (await saveState(host)).dot === 'dirty', 3000, 'the dot to say unsaved')
+            await t.within(host, async () => (await saveState(host)).dot === 'dirty', 3000, 'unsaved')
             // Idle: no save scheduled or under way (autosave's pause would
             // have scheduled one), so none is coming.
             await idle(host)
@@ -268,27 +267,30 @@ export const scenarios = [
             t.eq(s.autosave, false, 'autosave still off after typing')
             t.eq(s.file, 'false', 'the file still says autosave: false')
             t.expect(!s.disk.includes(OFF), 'nothing written while autosave is off')
-            t.eq(s.title, 'Unsaved changes · autosave off', 'the dot’s words')
+            t.eq(s.title, 'autosave off', 'unsaved, autosave off')
             await t.shot(host, 'typed-unsaved')
 
             t.step('⌘S writes the file, with the choice')
             await host.keyboard.press('Control+KeyS')
             await t.within(host, async () => (await saveState(host)).disk.includes(OFF), 20_000, 'the edits written')
-            await t.within(host, async () => (await saveState(host)).dot === 'saved', 5000, 'the dot to say saved')
+            await t.within(host, async () => (await saveState(host)).dot === 'saved', 5000, 'saved')
             s = await saveState(host)
             t.eq(s.file, 'false', 'the saved file keeps autosave: false')
             t.eq(s.autosave, false, 'autosave still off after the save')
             await t.shot(host, 'saved')
 
-            t.step('typed again, then “Save as you type” on from the dot')
+            t.step('typed again, then “Save as you type” on from the palette (the save dot that had it is gone)')
             await typeInCode(host, DOT)
-            await t.within(host, async () => (await saveState(host)).dot === 'dirty', 3000, 'the dot to say unsaved')
-            await host.locator('.ezco-mde-save-dot:visible').click()
-            await host.locator('.ezco-mde-save-menu').waitFor({ timeout: 3000 })
-            await t.shot(host, 'dot-menu')
-            await host.locator('.ezco-mde-save-menu .ezco-mde-context-menu-item', { hasText: 'Save as you type' }).click()
+            await t.within(host, async () => (await saveState(host)).dot === 'dirty', 3000, 'unsaved')
+            // From the title bar's field (`>`): the editor's keys do not
+            // reach from a file shown as code.
+            await host.locator('.mac-titlebar .cm-toolbar-input').click()
+            await host.keyboard.press('Control+KeyA')
+            await typeKeys(host, '>Save as you type')
+            await waitFor(host, () => host.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim() === 'Save as you type'), 5000, 'the switch selected')
+            await host.keyboard.press('Enter')
             await idle(host)
-            { const st = await saveState(host); t.log(`after the dot's switch: ${JSON.stringify({ autosave: st.autosave, file: st.file, title: st.title, disk: st.disk.slice(0, 400) })}`) }
+            { const st = await saveState(host); t.log(`after the switch: ${JSON.stringify({ autosave: st.autosave, file: st.file, title: st.title, disk: st.disk.slice(0, 400) })}`) }
             await t.within(host, async () => (await saveState(host)).file === 'true' && (await saveState(host)).disk.includes(DOT), 20_000, 'the file to have the edits and autosave: true')
             await t.within(host, async () => /autosave: true/.test((await saveState(host)).view ?? ''), 10_000, 'the view to show autosave: true')
             t.eq((await saveState(host)).autosave, true, 'autosave on')
@@ -375,7 +377,7 @@ export const scenarios = [
                         slot: r(slot),
                         shown: !!slot && getComputedStyle(slot).display !== 'none',
                         presence: !!document.querySelector('.mac-titlebar .ezco-mde-live-status:not([hidden])'),
-                        dot: (() => { const d = document.querySelector('.mac-titlebar .ezco-mde-save-dot'); if (!d || d.hidden) return null; const b = getComputedStyle(d, '::before'); return { state: d.dataset.state, width: b.width, ring: b.boxShadow !== 'none', filled: b.backgroundColor !== 'rgba(0, 0, 0, 0)' } })(),
+                        dot: !!document.querySelector('.ezco-mde-save-dot'),
                         ring: (() => { const d = document.querySelector('.mac-titlebar .ezco-mde-live-status:not([hidden]) .ezco-mde-live-dot'); if (!d) return null; const c = getComputedStyle(d); return { width: c.width, ring: c.boxShadow !== 'none', filled: c.backgroundColor !== 'rgba(0, 0, 0, 0)' } })(),
                         inPill: !!document.querySelector('.cm-toolbar-panel .ezco-mde-chrome-end, .cm-toolbar-panel .ezco-mde-live-status'),
                         pill: r(document.querySelector('.mac-titlebar .cm-toolbar-panel')),
@@ -384,11 +386,11 @@ export const scenarios = [
                     }
                 })
 
-            t.step('at rest: the save dot alone, small and muted')
+            t.step('at rest: nothing (the save dot is gone, mission 5)')
             let p = await place()
             t.log(JSON.stringify(p))
             t.expect(!p.presence, 'no presence before a share')
-            t.expect(p.dot?.state === 'saved' && p.dot.width === '6px' && p.dot.filled && !p.dot.ring, 'the save dot at rest: a small filled dot')
+            t.expect(!p.dot && !p.shown, 'no save dot, and the slot hidden')
             await t.shot(host, 'quiet')
 
             t.step('shared: the indicators beside the field, before the theme switch')
@@ -398,9 +400,7 @@ export const scenarios = [
             p = await place()
             t.log(JSON.stringify(p))
             t.expect(!p.inPill, 'nothing inside the toolbar’s field')
-            // Waiting for a peer and saved: two forms, not two like rings.
             t.expect(p.ring?.ring && !p.ring.filled, 'the presence waiting: a hollow ring')
-            t.expect(p.dot && p.dot.filled && !p.dot.ring && parseFloat(p.dot.width) < parseFloat(p.ring?.width ?? '0'), 'the save dot beside it: smaller and filled')
             t.expect(p.slot && p.pill && p.slot.left >= p.pill.right, 'right of the field')
             t.expect(p.slot && p.toggle && p.slot.right <= p.toggle.left, 'left of the theme switch')
             t.expect(p.slot && p.bar && p.slot.top >= p.bar.top && p.slot.bottom <= p.bar.bottom, 'within the title bar’s height')

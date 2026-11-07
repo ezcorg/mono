@@ -37,10 +37,19 @@ const BLOCKS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered 
 // Reading
 // ------------------------------------------------------------------------------
 
-const DOT = '.mac-titlebar .ezco-mde-save-dot'
 const rowsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.mac-titlebar .cm-search-results .cm-search-result-label')].map((r) => r.textContent.trim()))
 const selectedOf = (page) => page.evaluate(() => document.querySelector('.mac-titlebar .cm-search-results .selected .cm-search-result-label')?.textContent.trim() ?? '')
-const dotOf = (page) => page.evaluate((s) => { const d = [...document.querySelectorAll(s)].find((e) => !e.hidden && e.getBoundingClientRect().width > 0); return d ? { shown: true, state: d.dataset.state, title: d.title } : null }, DOT)
+/** The save as the save dot said it (the dot is gone, mission 5): read from
+ *  the test surface, its title the dot's words (a settings file's trouble,
+ *  else saved or not, then autosave on or off). */
+const dotOf = (page) => page.evaluate(() => {
+    const e = window.editor
+    const save = e?.storage.testing?.state().save
+    if (!save) return null
+    const trouble = e.storage.settings?.trouble?.()?.message
+    const words = trouble ?? (save.state === 'saved' ? 'Saved' : save.state === 'saving' ? 'Saving…' : 'Unsaved changes')
+    return { shown: true, state: save.state, title: `${words} · autosave ${save.autosave ? 'on' : 'off'}` }
+})
 const autosaveOf = async (page) => (await dotOf(page))?.title.match(/autosave (on|off)/)?.[1]
 /** The text of the file shown as code (the settings file). */
 const codeText = (page) => page.evaluate(() => { const c = [...document.querySelectorAll('.mac-window .cm-content')].find((x) => x.getBoundingClientRect().height > 0); const v = c?.cmView?.view ?? c?.closest('.cm-editor')?.cmView?.view; return v ? v.state.doc.toString() : (c?.innerText ?? '') })
@@ -85,13 +94,11 @@ async function viaCommands(page, label) {
     await page.keyboard.press('Enter')
 }
 
-/** The save dot's switch ("Save as you type"), by its menu. */
+/** The autosave switch, as the save dot's menu flipped it: now the
+ *  palette's pair of commands (the dot is gone, mission 5). */
 async function viaDot(page) {
-    await page.locator(DOT).first().click()
-    const item = page.locator('.ezco-mde-save-menu [role=menuitemcheckbox]')
-    await item.waitFor({ timeout: 3000 })
-    await item.click()
-    if (await page.locator('.ezco-mde-save-menu').isVisible().catch(() => false)) await page.keyboard.press('Escape')
+    const on = (await autosaveOf(page)) === 'on'
+    await viaCommands(page, on ? 'Stop saving as you type' : 'Save as you type')
 }
 
 /** The autosave switch flipped (by the dot or the commands), and until the
@@ -212,11 +219,9 @@ export const scenarios = [
         tags: ['chrome', 'accept', 'live'],
         async run(t) {
             const host = await t.host()
-            t.step('before sharing: the save dot alone')
-            // (The save dot shows whenever a file is open: the lead's F6
-            // decision; no presence before a share.)
+            t.step('before sharing: nothing (no presence before a share; the save dot is gone)')
             const before = await indicatorsOf(host)
-            t.eq(before.map((x) => (x.cls.includes('save-dot') ? 'save-dot' : x.cls)), ['save-dot'], 'only the save dot before a share')
+            t.eq(before, [], 'no indicator before a share')
             const { peer } = await sharedPair(t, 'edit')
             t.step('joined: the indicators, outside the field, both sides')
             for (const [side, page] of [['host', host], ['peer', peer]]) {
@@ -237,7 +242,7 @@ export const scenarios = [
                 await page.locator('.mac-titlebar .cm-toolbar-input').click()
                 await page.keyboard.press('Tab')
                 const at = await page.evaluate(() => document.activeElement?.className)
-                t.expect(/live-status|save-dot/.test(at ?? ''), `${side}: Tab from the field goes to an indicator (got ${at})`)
+                t.expect(/live-status/.test(at ?? ''), `${side}: Tab from the field goes to an indicator (got ${at})`)
                 await page.keyboard.press('Escape')
             }
             t.step('the peer types; the host sees it')
@@ -460,13 +465,8 @@ export const scenarios = [
             await t.shot(host, 'broken-saved')
             const d = await t.within(host, async () => { const dot = await dotOf(host); return dot && !/^Saved/.test(dot.title) && dot }, 5000, 'the dot to say the file is broken once saved')
             t.log('the dot:', JSON.stringify(d ?? (await dotOf(host))))
-            t.step('the dot\'s menu: Repair the settings file')
-            await host.locator(DOT).first().click()
-            await host.locator('.ezco-mde-save-menu').waitFor({ timeout: 3000 })
-            await t.shot(host, 'menu')
-            const repair = host.locator('.ezco-mde-save-menu [role^=menuitem]', { hasText: /repair/i })
-            t.eq(await repair.count(), 1, 'a Repair entry')
-            if (await repair.count()) await repair.first().click()
+            t.step('the palette: Repair the settings file (the save dot that had it is gone)')
+            await viaCommands(host, 'Repair the settings file')
             await t.within(host, async () => !/foo: \[$/m.test(await codeText(host)), 5000, 'the broken line gone')
             await idle(host)
             const text = await codeText(host)
