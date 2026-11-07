@@ -78,6 +78,14 @@ export function createSplits(container: HTMLElement): Splits {
         element.style.top = pct(box.y)
         element.style.inlineSize = pct(box.w)
         element.style.blockSize = pct(box.h)
+        // Which of the container's edges the pane stands on (`top`, `bottom`,
+        // `start`, `end`, logical): a host styles by it what meets its own
+        // chrome there (the demo's title bar: its lights before the tabs of
+        // the pane at the top's start, its theme switch after those of the
+        // pane at the top's end). Written only when it changes.
+        const near = (n: number) => Math.abs(n) < 1e-6
+        const edges = [near(box.y) && 'top', near(box.y + box.h - 1) && 'bottom', near(box.x) && 'start', near(box.x + box.w - 1) && 'end'].filter(Boolean).join(' ')
+        if (element.dataset.edges !== edges) element.dataset.edges = edges
     }
     /** Where each split's box is, for the handle's drag. */
     const boxes = new Map<string, Box>()

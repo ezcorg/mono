@@ -5,15 +5,18 @@
  *
  * The editor is one document and stays one: a workspace is a layout around
  * several, made by the host's own `editor(pane)` factory so they share its
- * vault and services. A pane's tabs are files its one editor switches
- * between (`loadFile`, which writes the file left first), drawn in that
- * editor's toolbar by codeblock's tab strip, the code window's own
- * (`toolbar.tabs`, `EditorTabs`). The tab model (`TabGroup`) and the layout
- * (`Splits`) are injected; `createTabGroup` and `createSplits` are the
- * defaults.
+ * vault and services. A pane's tabs are files, each kept in an editor of
+ * its own (made when the tab is first shown), so a switch loads nothing and
+ * keeps everything a tab had: its caret and selection, its scroll, its undo
+ * history, its unsaved edits (m5-tabs-2.md). The shown tab's editor and
+ * toolbar are drawn, the others' are `hidden`; each toolbar draws the
+ * pane's tabs by codeblock's tab strip, the code window's own
+ * (`toolbar.tabs`, `EditorTabs`, panels/tab-strip.ts), its own tab as the
+ * field. The tab model (`TabGroup`) and the layout (`Splits`) are injected;
+ * `createTabGroup` and `createSplits` are the defaults.
  *
  * Keys (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`, `splitRight`,
- * `splitDown`) are settings read at each press from the pane's editor, and
+ * `splitDown`, `nextPane`, `previousPane`) are settings read at each press from the pane's editor, and
  * taken on the workspace's element in the capture phase, so they work from
  * the note, a code block, a file shown as code and the toolbar's field
  * alike. `keys: 'native'` (a host whose keys a browser does not keep:
@@ -26,15 +29,19 @@ import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
 import { KEY_PATTERN, keyFor, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
 import { settingsOf, type SettingPath } from '../editor/settings'
 import { bindWorkspace, type WorkspaceTestState } from '../editor/testing'
+import { dismissPopoversWithin } from '../editor/ui/popover'
 import { createTabGroup, type TabGroup, type TabGroupInit } from './tabs'
 import { createSplits, type LayoutNode, type SplitDirection, type Splits } from './splits'
 
-/** A pane: its tabs, its editor and its element (the head the tab strip
- *  stands in, the body the editor scrolls in). */
+/** A pane: its tabs, their editors and its element (the head the tab strip
+ *  stands in, a body per tab its editor scrolls in). */
 export interface WorkspacePane {
     readonly id: string
     readonly tabs: TabGroup
+    /** The shown tab's editor (`editors()` has every tab's made so far). */
     readonly editor: MarkdownEditor
+    /** Every tab's editor made so far (a tab's is made when first shown). */
+    editors(): readonly MarkdownEditor[]
     readonly element: HTMLElement
 }
 
@@ -62,6 +69,10 @@ export type WorkspaceEvent =
     | { type: 'pane'; pane: WorkspacePane }
     | { type: 'close-pane'; pane: WorkspacePane }
     | { type: 'focus'; pane: WorkspacePane }
+    /** A tab's editor was made (a host themes it, tracks its work...). */
+    | { type: 'editor'; pane: WorkspacePane; editor: MarkdownEditor }
+    /** A pane shows another tab's editor (`pane.editor` changed). */
+    | { type: 'show'; pane: WorkspacePane; editor: MarkdownEditor }
 
 export interface Workspace {
     readonly element: HTMLElement
@@ -77,6 +88,11 @@ export interface Workspace {
     closeTab(id?: string, pane?: WorkspacePane): void
     /** Show the next tab (`1`) or the one before (`-1`), round the end. */
     cycleTab(step: 1 | -1, pane?: WorkspacePane): void
+    /** The focus to the next pane (`1`) or the one before (`-1`), in the
+     *  order they were made, round the end: into its shown tab's file (the
+     *  caret where it was), or its field for an empty tab. False with one
+     *  pane. */
+    focusPane(step: 1 | -1): boolean
     /** Halve the pane: the new one after it (inline-end for `row`, below for
      *  `column`), an empty tab in it, its field focused with the dropdown open. */
     split(direction: SplitDirection, pane?: WorkspacePane): WorkspacePane
@@ -86,7 +102,7 @@ export interface Workspace {
     destroy(): void
 }
 
-const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown']
+const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane']
 
 let workspaces = 0
 
@@ -112,36 +128,165 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     }
 
     // ==========================================================================
-    // A pane: its tabs, its editor, and the two kept in step
+    // A pane: its tabs, an editor per tab, and the two kept in step
     // ==========================================================================
+
+    /** A tab's editor and its parts: the bar its toolbar stands in (in the
+     *  pane's head) and the body it scrolls in, shown only while the tab is. */
+    interface TabView {
+        readonly tab: string
+        readonly editor: MarkdownEditor
+        readonly bar: HTMLElement
+        readonly body: HTMLElement
+        /** The body's scroll when the tab was last hidden (kept by the
+         *  browser too, a hidden body staying laid out; put back by hand,
+         *  for a host's `Splits` that hides otherwise). */
+        scroll: number
+        /** Loads of ours under way in it (the model moved its tab's file). */
+        switching: number
+    }
 
     function makePane(path: string | null, beside?: { pane: WorkspacePane; direction: SplitDirection }): WorkspacePane {
         const id = `${prefix}-pane-${++made}`
         const tabs = makeTabs({ id })
         const element = div('ezco-mde-pane')
         const head = div('ezco-mde-pane-head')
+        element.append(head)
+        element.dataset.pane = id
+        splits.add(id, element, beside ? { group: beside.pane.id, direction: beside.direction } : undefined)
+        // The first tab before its editor: it opens with the file, no switch.
+        // A group that comes with tabs of its own (a host's model, restored)
+        // keeps them, and the pane starts on its shown tab (the others'
+        // editors are made when they are first shown).
+        if (!tabs.active()) tabs.open(path)
+        const views = new Map<string, TabView>()
+        let shownView: TabView | null = null
+        /** The tab closed held the focus: the one shown next takes it. */
+        let refocus = false
+        const index = panes.length
+
+        /** The view of `tab`, made the first time it is asked for. */
+        const viewOf = (tabId: string): TabView | null => {
+            const kept = views.get(tabId)
+            if (kept) return kept
+            const tab = tabs.tabs().find((t) => t.id === tabId)
+            if (!tab || destroyed) return null
+            const view = makeView(pane, tab.id, tab.path, head, element, index, !!beside || views.size > 0)
+            views.set(tabId, view)
+            return view
+        }
+
+        const pane: WorkspacePane = {
+            id,
+            tabs,
+            element,
+            get editor() {
+                return (shownView ?? viewOf(tabs.active()!.id)!).editor
+            },
+            editors: () => [...views.values()].map((view) => view.editor),
+        }
+        panes.push(pane)
+
+        /** The shown tab's view drawn and the one before hidden (its scroll
+         *  kept): nothing put in or taken out of the page but a new tab's
+         *  parts, nothing loaded. The focus follows into the shown tab when
+         *  the pane had it (a press on a tab, a key). */
+        const showActive = () => {
+            const tab = tabs.active()
+            if (!tab || destroyed) return
+            const next = viewOf(tab.id)
+            if (!next || next === shownView) return
+            const before = shownView
+            const active = document.activeElement
+            const hadFocus = refocus || (!!before && (before.bar.contains(active) || before.body.contains(active) || head.contains(active) || active === document.body || active === null))
+            refocus = false
+            // Where the tab now shown stood in the strip left (a press on it
+            // was there): the strip shown is put so it stands there still.
+            const stood = before?.bar.querySelector(`.cm-toolbar-tab[data-tab="${CSS.escape(tab.id)}"]`)?.getBoundingClientRect() ?? null
+            if (before) {
+                before.scroll = before.body.scrollTop
+                // What the tab had open on <body> (the slash menu, a link
+                // popover, the emoji picker, the selection and block menus)
+                // closed as a press elsewhere closes it, and its focus
+                // dropped: left drawn, a press on it edited the hidden note.
+                // After hiding: the blur's own transaction asked the link
+                // popover to show again while the note was still drawn.
+                before.bar.hidden = true
+                before.body.hidden = true
+                before.body.inert = true
+                dismissFloating(before)
+            }
+            next.bar.hidden = false
+            next.body.hidden = false
+            next.body.inert = false
+            next.body.scrollTop = next.scroll
+            // Each tab's toolbar has its own strip, so its own sideways
+            // scroll: carried over as the shown tab's place, not as a
+            // number (the field and a tab need not be as wide), so the strip
+            // holds still under the pointer whatever it was scrolled to.
+            const strip = next.bar.querySelector<HTMLElement>('.cm-toolbar-strip')
+            const field = next.bar.querySelector('.cm-toolbar-input-container')
+            if (stood && strip && field) strip.scrollLeft += field.getBoundingClientRect().left - stood.left
+            shownView = next
+            say({ type: 'show', pane, editor: next.editor })
+            if (hadFocus) focusInto(pane)
+        }
+
+        tabs.subscribe((event) => {
+            if (destroyed) return
+            if (event.type === 'activate') showActive()
+            // A tab's file changed in the model (the host's `open`): its
+            // editor loads it.
+            if (event.type === 'change') {
+                const view = views.get(event.tab.id)
+                if (view) follow(view, event.tab.path)
+            }
+            // A tab closed: its parts go at once, its editor once its unsaved
+            // edits are written (counted as a switch, so a test, and the
+            // same file opened again, see them written). The focus, if it
+            // was in the tab, goes to the tab shown next.
+            if (event.type === 'close') {
+                const view = views.get(event.tab.id)
+                if (!view) return
+                views.delete(event.tab.id)
+                const active = document.activeElement
+                if (view.bar.contains(active) || view.body.contains(active)) refocus = true
+                if (shownView === view) shownView = null
+                dismissFloating(view)
+                view.bar.remove()
+                view.body.remove()
+                retire(view.editor)
+            }
+        })
+        showActive()
+        element.addEventListener('focusin', () => focus(pane))
+        element.addEventListener('pointerdown', () => focus(pane), true)
+        say({ type: 'pane', pane })
+        return pane
+    }
+
+    /** The editor of the tab `tabId` (on `path`) in `pane`: its bar in the
+     *  head, its body after the others, both hidden until it is shown. */
+    function makeView(pane: WorkspacePane, tabId: string, path: string | null, head: HTMLElement, element: HTMLElement, index: number, quiet: boolean): TabView {
+        const tabs = pane.tabs
+        const bar = div('ezco-mde-pane-bar')
         const body = div('ezco-mde-pane-body')
         const host = div('ezco-mde-pane-editor')
         body.appendChild(host)
-        element.append(head, body)
-        element.dataset.pane = id
-        splits.add(id, element, beside ? { group: beside.pane.id, direction: beside.direction } : undefined)
-        // The first tab before the editor: it opens with the file, no switch.
-        // A group that comes with tabs of its own (a host's model, restored)
-        // keeps them, and the editor starts on its shown tab.
-        if (!tabs.active()) tabs.open(path)
-        else path = tabs.active()!.path
+        bar.hidden = true
+        body.hidden = true
+        body.inert = true
+        head.appendChild(bar)
+        element.appendChild(body)
 
-        // The strip in the editor's toolbar: codeblock's tabs, fed from the
-        // model. The shown tab is the toolbar's field; its label is the path.
+        // The strip in this tab's toolbar: codeblock's tabs, fed from the
+        // model, this tab the field whichever is shown (only the shown tab's
+        // toolbar is drawn, so a switch redraws no strip).
         const strip: EditorTabs = {
-            tabs: () => {
-                const shown = tabs.active()
-                return tabs.tabs().map((tab): ToolbarTab => {
-                    const icon = tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
-                    return { id: tab.id, label: tab.title, icon: icon.glyph, iconColor: icon.color || undefined, active: tab.id === shown?.id, dirty: tab.dirty }
-                })
-            },
+            tabs: () => tabs.tabs().map((tab): ToolbarTab => {
+                const icon = tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
+                return { id: tab.id, label: tab.title, icon: icon.glyph, iconColor: icon.color || undefined, active: tab.id === tabId, dirty: tab.dirty }
+            }),
             activate: (tab) => tabs.activate(tab),
             close: (tab) => closeTab(tab, pane),
             add: () => newTab(pane),
@@ -154,26 +299,27 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             subscribe: (changed) => tabs.subscribe(() => changed()),
         }
 
-        const base = options.editor({ id, index: panes.length })
+        const base = options.editor({ id: pane.id, index })
         const editor = createEditor({
             ...base,
             element: host,
-            // A pane made by a split opens its field, not the note.
-            ...(beside ? { autofocus: false } : {}),
+            // Only a workspace's first editor takes the focus as it mounts: a
+            // pane made by a split opens its field, and a tab shown later is
+            // focused by the switch.
+            ...(quiet ? { autofocus: false } : {}),
             ...(base.fs ? { fs: { ...base.fs, filepath: path ?? undefined } } : {}),
             toolbar: base.toolbar === false
                 ? false
                 : {
                     ...base.toolbar,
                     filepath: path ?? undefined,
-                    mount: base.toolbar?.mount ?? (() => head),
+                    mount: base.toolbar?.mount ?? (() => bar),
                     autoHide: false,
                     tabs: strip,
                     className: [base.toolbar?.className, 'ezco-mde-tabbar'].filter(Boolean).join(' '),
                 },
         })
-        const pane: WorkspacePane = { id, tabs, editor, element }
-        panes.push(pane)
+        const view: TabView = { tab: tabId, editor, bar, body, scroll: 0, switching: 0 }
 
         // A native host's tab keys: the browser's own, as host defaults (a
         // reader's choice still wins).
@@ -183,29 +329,23 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         }
         bindWorkspace(editor, state)
 
-        // The model to the editor: the shown tab's file loaded (or, for an
-        // empty tab, the editor's file put down and its field opened).
-        tabs.subscribe((event) => {
-            if (event.type === 'activate' || (event.type === 'change' && event.tab.id === tabs.active()?.id)) show(pane)
-        })
         // The editor to the model: a file opened however it was (the field,
-        // a link, the file tree) is the shown tab's; one closed (deleted,
-        // the vault cleared) leaves the tab empty. Not while a switch of
-        // ours is under way: its loads are the tabs'.
+        // a link, the file tree) is its tab's; one closed (deleted, the
+        // vault cleared) leaves the tab empty. Not while a load of ours is
+        // under way: its path is the model's already.
         const persistence = persistenceOf(editor)
         persistence?.subscribe((event) => {
-            if (switching > 0 || destroyed) return
-            const tab = tabs.active()
+            if (view.switching > 0 || destroyed) return
+            const tab = tabs.tabs().find((t) => t.id === tabId)
             if (!tab) return
             const now = persistence.options.filepath ?? null
             if ((event.type === 'load' || event.type === 'save') && now !== tab.path) tabs.update(tab.id, { path: now })
-            // A file chosen in this pane's field: the focus goes into it, as
+            // A file chosen in this tab's field: the focus goes into it, as
             // the single editor's does. The editor moves it itself only on a
-            // load after its first, and a pane made by a split or a new tab
-            // has had none (the code file stayed with the focus in the field).
-            if (event.type === 'load' && head.contains(document.activeElement)) {
+            // load after its first, and an empty tab has had none.
+            if (event.type === 'load' && bar.contains(document.activeElement)) {
                 requestAnimationFrame(() => {
-                    if (editor.isDestroyed || !head.contains(document.activeElement)) return
+                    if (editor.isDestroyed || !bar.contains(document.activeElement)) return
                     const code = persistence.codeView
                     if (code) code.focus()
                     else editor.view.focus()
@@ -213,45 +353,79 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             }
             if (event.type === 'close' && event.path === tab.path) tabs.update(tab.id, { path: null })
         })
-        // The dot: the shown tab's unsaved edits (a tab not shown has none).
-        // Told by the code view's edits and the writes (`watchUnsaved`), and
-        // by the note's own edits (a transaction), as the save dot is.
+        // The dot: this tab's unsaved edits, told by the code view's edits
+        // and the writes (`watchUnsaved`) and by the note's own edits (a
+        // transaction). Kept while another tab is shown: a switch writes
+        // nothing.
         const dirty = () => {
-            const tab = tabs.active()
-            if (tab && persistence && !editor.isDestroyed) tabs.update(tab.id, { dirty: persistence.unsaved() })
+            if (persistence && !editor.isDestroyed) tabs.update(tabId, { dirty: persistence.unsaved() })
         }
         persistence?.watchUnsaved(dirty)
         persistence?.subscribe(dirty)
         editor.on('transaction', dirty)
-
-        element.addEventListener('focusin', () => focus(pane))
-        element.addEventListener('pointerdown', () => focus(pane), true)
-        say({ type: 'pane', pane })
-        return pane
+        say({ type: 'editor', pane, editor })
+        // An empty tab asks what to open, once its toolbar is there.
+        if (path === null) void whenMounted(editor).then(() => {
+            if (!editor.isDestroyed && !body.hidden && tabs.tabs().find((t) => t.id === tabId)?.path === null) openToolbarField(editor)
+        })
+        return view
     }
 
-    /** The shown tab's file into the pane's editor. */
-    function show(pane: WorkspacePane) {
-        const tab = pane.tabs.active()
-        const persistence = persistenceOf(pane.editor)
-        if (!tab || !persistence || destroyed) return
-        // The tabs not shown have nothing unsaved: leaving them wrote them.
-        for (const other of pane.tabs.tabs()) if (other.id !== tab.id && other.dirty) pane.tabs.update(other.id, { dirty: false })
-        const open = persistence.options.filepath ?? null
-        if (tab.path === open) {
-            if (tab.path === null) void whenMounted(pane.editor).then(() => openToolbarField(pane.editor))
+    /** An editor whose tab (or pane) closed: destroyed once its unsaved
+     *  edits are written (destroying writes them too, but without waiting:
+     *  the same file opened again at once read it as it was). */
+    function retire(editor: MarkdownEditor) {
+        const persistence = persistenceOf(editor)
+        if (!persistence?.unsaved()) {
+            editor.destroy()
             return
         }
         switching++
-        const path = tab.path
+        persistence.save().catch((error: unknown) => console.warn('[workspace] a closed tab not written:', error)).finally(() => {
+            switching--
+            if (!editor.isDestroyed) editor.destroy()
+        })
+    }
+
+    /** What a tab's editor has floating outside its box closed, and its
+     *  focus dropped (the tab is being hidden or closed). */
+    function dismissFloating(view: { bar: HTMLElement; body: HTMLElement }) {
+        dismissPopoversWithin(view.body)
+        dismissPopoversWithin(view.bar)
+        const active = document.activeElement
+        if (active instanceof HTMLElement && (view.body.contains(active) || view.bar.contains(active))) active.blur()
+    }
+
+    /** `path` into `view`'s editor (the model moved its tab's file). */
+    function follow(view: TabView, path: string | null) {
+        const persistence = persistenceOf(view.editor)
+        if (!persistence || destroyed || view.editor.isDestroyed) return
+        if ((persistence.options.filepath ?? null) === path) return
+        view.switching++
+        switching++
         const work = path ? persistence.loadFile(path) : persistence.close()
         work.catch((error: unknown) => console.warn(`[workspace] ${path ? `${path} not opened` : 'not closed'}:`, error)).finally(() => {
+            view.switching--
             switching--
-            if (destroyed || pane.editor.isDestroyed) return
-            // Tabs pressed faster than files load: the last one pressed wins.
-            const now = pane.tabs.active()
-            if (switching === 0 && now && now.path !== (persistence.options.filepath ?? null)) return show(pane)
-            if (path === null && now?.path === null) openToolbarField(pane.editor)
+            if (destroyed || view.editor.isDestroyed) return
+            if (path === null && !view.body.hidden) openToolbarField(view.editor)
+        })
+    }
+
+    /** The focus into `pane`'s shown tab: its file (the caret where it was
+     *  left), or the field of an empty tab. */
+    function focusInto(pane: WorkspacePane) {
+        const editor = pane.editor
+        void whenMounted(editor).then(() => {
+            if (editor.isDestroyed || destroyed) return
+            const persistence = persistenceOf(editor)
+            if (!persistence?.options.filepath) {
+                openToolbarField(editor)
+                return
+            }
+            const code = persistence.codeView
+            if (code) code.focus()
+            else editor.view.focus()
         })
     }
 
@@ -305,16 +479,27 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         const index = panes.indexOf(pane)
         if (index < 0) return
         panes.splice(index, 1)
+        dismissPopoversWithin(pane.element)
         splits.remove(pane.id)
-        // Destroying the editor writes its unsaved edits (filesystem.ts).
-        pane.editor.destroy()
+        // Each editor written, then destroyed.
+        for (const editor of pane.editors()) retire(editor)
         say({ type: 'close-pane', pane })
         const next = panes[Math.max(0, index - 1)]
         if (focusedPane === pane) focusedPane = null
         if (next) {
             focus(next)
-            next.editor.commands.focus()
+            focusInto(next)
         }
+    }
+
+    /** False with one pane: the key is left to whatever else binds it. */
+    function focusPane(step: 1 | -1): boolean {
+        if (panes.length < 2) return false
+        const at = Math.max(0, panes.indexOf(current()))
+        const next = panes[(at + step + panes.length) % panes.length]
+        focus(next)
+        focusInto(next)
+        return true
     }
 
     /** False with one tab: the key is left to whatever else binds it. */
@@ -328,11 +513,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     }
 
     function split(direction: SplitDirection, from = current()): WorkspacePane {
+        // Its empty tab opens its own field once mounted (`makeView`).
         const pane = makePane(null, { pane: from, direction })
         focus(pane)
-        void whenMounted(pane.editor).then(() => {
-            if (!pane.editor.isDestroyed && pane.tabs.active()?.path === null) openToolbarField(pane.editor)
-        })
         return pane
     }
 
@@ -345,6 +528,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         'keys.previousTab': (pane) => cycleTab(-1, pane),
         'keys.splitRight': (pane) => (split('row', pane), true),
         'keys.splitDown': (pane) => (split('column', pane), true),
+        'keys.nextPane': () => focusPane(1),
+        'keys.previousPane': () => focusPane(-1),
     }
 
     /** The pane a key was pressed in, else the focused one. */
@@ -400,6 +585,11 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             splits: splitsOf(splits.layout()),
             resizing: splits.resizing?.() ?? false,
             switching,
+            behind: panes.reduce((n, pane) => n + pane.editors().filter((editor) => {
+                if (editor === pane.editor || editor.isDestroyed) return false
+                const p = persistenceOf(editor)
+                return !!p && (p.saving > 0 || p.saveTimeout !== null || p.codeSaveScheduled())
+            }).length, 0),
         }
     }
 
@@ -413,6 +603,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         newTab,
         closeTab,
         cycleTab,
+        focusPane,
         split,
         subscribe(listener) {
             listeners.add(listener)
@@ -423,7 +614,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             destroyed = true
             document.removeEventListener('keydown', onKey, true)
             for (const pane of panes.splice(0)) {
-                pane.editor.destroy()
+                for (const editor of pane.editors()) editor.destroy()
                 pane.element.remove()
             }
             splits.destroy()

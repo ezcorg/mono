@@ -23,7 +23,8 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Editor
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
-import { getFileIcon, type ToolbarTab } from '@joinezco/codeblock'
+import { getFileIcon, refreshTabsEffect, unsavedIn, type ToolbarTab } from '@joinezco/codeblock'
+import type { EditorView } from '@tiptap/pm/view'
 import { CODE_BLOCK, codeRunAt, codeRuns, type CodeRun } from './code-runs'
 import { foldAt, foldingKey } from './folding'
 
@@ -80,16 +81,33 @@ function struckAt(state: EditorState, pos: number): boolean {
     return false
 }
 
-/** The tabs of the group the block at `pos` stands in, for its toolbar. */
-export function codeTabsAt(state: EditorState, pos: number): ToolbarTab[] {
+/** The code view of the block at `pos`, once drawn. */
+function codeViewAt(view: EditorView, pos: number): CodeMirrorView | null {
+    const dom = view.nodeDOM(pos)
+    return dom instanceof HTMLElement ? CodeMirrorView.findFromDOM(dom) : null
+}
+
+/** The tabs of the group the block at `pos` stands in, for its toolbar:
+ *  each with its file's unsaved edits (`dirty`, the strip's dot) when the
+ *  note's `view` is given. */
+export function codeTabsAt(state: EditorState, pos: number, view?: EditorView): ToolbarTab[] {
     const run = codeRunAt(state.doc, pos)
     if (!run) return []
     const active = activeBlockOf(state, run)
     return run.blocks.map((block, i) => {
         const { file, language } = block.node.attrs as { file?: string | null; language?: string }
         const icon = getFileIcon(file || (language ? `file.${language}` : 'file'))
-        return { id: String(i), label: labelOf(block.node), icon: icon.glyph, iconColor: icon.color, active: block.pos === active, struck: struckAt(state, block.pos) }
+        const code = view ? codeViewAt(view, block.pos) : null
+        return { id: String(i), label: labelOf(block.node), icon: icon.glyph, iconColor: icon.color, active: block.pos === active, struck: struckAt(state, block.pos), dirty: !!code && unsavedIn(code) }
     })
+}
+
+/** Every toolbar of the group the block at `pos` stands in drawn again (a
+ *  block's unsaved edits came or went: its tab's dot, in every strip). */
+export function refreshCodeTabs(view: EditorView, pos: number): void {
+    const run = codeRunAt(view.state.doc, pos)
+    if (!run || run.blocks.length < 2) return
+    for (const block of run.blocks) codeViewAt(view, block.pos)?.dispatch({ effects: refreshTabsEffect.of(null) })
 }
 
 /** What `tr`'s block at the selection must not join: a code block right

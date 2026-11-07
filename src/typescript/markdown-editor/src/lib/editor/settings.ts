@@ -82,7 +82,7 @@ export const EditorSettingsSchema = z.object({
     // host's `fs.autoSave` is the default until the reader chooses.
     files: z
         .object({
-            autosave: z.boolean().default(true).describe('Write the note to its file as you type (a moment after you stop); off, ⌘S or the save indicator’s “Save now” writes it.'),
+            autosave: z.boolean().default(true).describe('Write the note to its file as you type (a moment after you stop); off, ⌘S or the palette’s “Save” writes it.'),
         })
         .meta({ title: 'Files' }),
     // Read only where the host gave `live` or `share` (live/live.ts).
@@ -129,6 +129,8 @@ export const EditorSettingsSchema = z.object({
             previousTab: key('keys.previousTab', 'In a workspace: the tab before, in the pane. In eznote Mod-Shift-[ on a Mac, Ctrl-Shift-Tab elsewhere.'),
             splitRight: key('keys.splitRight', 'In a workspace: halves the pane side by side, a new empty tab after it (right, or left in a right-to-left page).'),
             splitDown: key('keys.splitDown', 'In a workspace: halves the pane, a new empty tab below it.'),
+            nextPane: key('keys.nextPane', 'In a workspace: the focus to the next pane (round the end), into its file where its caret was.'),
+            previousPane: key('keys.previousPane', 'In a workspace: the focus to the pane before.'),
         })
         .meta({ title: 'Keys' }),
 })
@@ -249,7 +251,7 @@ export interface SettingsStorage {
     /** @internal What was pressed, by path, while its write is under way. */
     pressed: Record<string, { value: unknown }>
     /** Why the last choice could not be written (the settings file does not
-     *  parse, say), until one is: shown by the save dot and the toolbar. */
+     *  parse, say), until one is: said in the toolbar's field. */
     problem: string | null
     /** @internal The scope whose file the problem is in. */
     problemScope: Scope | null

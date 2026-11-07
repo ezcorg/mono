@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Extension, type Editor } from '@tiptap/core'
 import { EditorView as CodeView } from '@codemirror/view'
-import { charEdgeX, currentFileField, languageServers, peerCaretsOf, type LanguageServerState } from '@joinezco/codeblock'
+import { charEdgeX, currentFileField, languageServers, peerCaretsOf, writePending, type LanguageServerState } from '@joinezco/codeblock'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView as PMView } from '@tiptap/pm/view'
 import { persistenceOf } from './extensions/filesystem'
@@ -29,7 +29,7 @@ import { vaultProgressOf } from './extensions/vault-progress'
 //     await editor.storage.testing.whenIdle()
 //
 // `state()` is built from what the editor keeps already (the persistence,
-// the save dot, the live session and its presence, the share, the link
+// the save, the live session and its presence, the share, the link
 // preview cache, the live writer of fence files): nothing is recorded for
 // it, and nothing in it changes the editor. `busy` names whatever is still
 // under way; `whenIdle()` resolves when nothing is: no file loading or held
@@ -119,16 +119,20 @@ export interface TestState {
         version: string | null
     }
     /** The note's code blocks, those still reading their file, and those
-     *  naming the note itself (self-fences: windows on its Markdown). */
-    blocks: { total: number; loading: number; self: number }
+     *  naming the note itself (self-fences: windows on its Markdown), and
+     *  those with a write of their file coming or under way (busy as
+     *  `save`). */
+    blocks: { total: number; loading: number; writing: number; self: number }
     /** The language servers the page holds (codeblock's, one per
      *  language, for every editor on the page): how many code views use
      *  each, and whether it is still starting. A built-in one is stopped,
      *  and leaves this list, a stop delay after its last view goes. */
     languageServers: LanguageServerState[]
-    /** The save dot as drawn: its state (`saved`, `dirty`, `saving`) and
-     *  title, or null when it is hidden. */
-    save: { state: string | null; title: string | null } | null
+    /** The open file's save: written (`saved`), edits waiting (`dirty`) or
+     *  a write under way (`saving`), and whether autosave is on; null with
+     *  no file open. (Read from the persistence: the save dot that drew it
+     *  is gone.) */
+    save: { state: 'saved' | 'dirty' | 'saving'; autosave: boolean } | null
     /** The live status's words (its `title`), or null when hidden. */
     status: string | null
     /** The live session, or null without live mode. */
@@ -279,8 +283,12 @@ export interface WorkspaceTestState {
     splits: { id: string; direction: 'row' | 'column'; fraction: number }[]
     /** A split's handle is being dragged. */
     resizing: boolean
-    /** Tab switches (a file loading into a pane) not yet done. */
+    /** Tab switches (a file loading into a pane) not yet done, and closed
+     *  tabs' edits being written. */
     switching: number
+    /** Editors of tabs not shown with a write pending or under way (a tab
+     *  keeps its editor, and its autosave, while another is shown). */
+    behind: number
 }
 
 const workspaces = new WeakMap<Editor, () => WorkspaceTestState>()
@@ -652,11 +660,15 @@ function readState(editor: Editor): TestState {
     const fences = dom ? [...dom.querySelectorAll<HTMLElement>('.cm-editor[data-fence]')] : []
     const blocksLoading = fences.filter((el) => !!CodeView.findFromDOM(el)?.state.field(currentFileField, false)?.loading).length
     if (blocksLoading > 0) busy.push('blocks')
+    // A named fence's own write of its file, waiting out its pause or under
+    // way (codeblock writes it, not the note's save): the file is not as
+    // the fence says until it lands.
+    const blocksWriting = fences.filter((el) => { const v = CodeView.findFromDOM(el); return !!v && writePending(v) }).length
+    if (blocksWriting > 0 && !busy.includes('save')) busy.push('save')
 
     // The note's comments being read (they land beside the note and move it).
     if (((editor.storage as unknown as { comments?: { reading?: number } }).comments?.reading ?? 0) > 0) busy.push('comments')
 
-    const dot = root.querySelector<HTMLElement>('.ezco-mde-save-dot')
     const status = root.querySelector<HTMLElement>('.ezco-mde-live-status')
 
     // The live session.
@@ -759,7 +771,7 @@ function readState(editor: Editor): TestState {
     // The workspace this editor is a pane of: a tab switch under way (in any
     // pane) is busy, as a load is.
     const workspace = workspaces.get(editor)?.() ?? null
-    if (workspace && workspace.switching > 0) busy.push('workspace')
+    if (workspace && (workspace.switching > 0 || workspace.behind > 0)) busy.push('workspace')
     // Comments (comments.ts) and their tags (comment-gutter.ts).
     const c = (editor.storage as unknown as { comments?: { comments?: () => unknown[]; readFor?: () => string | null; revealing?: () => string | null; open?: () => string[]; active?: () => string | null; hovered?: () => string[] } }).comments
     const tags = dom ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-comment-tag')] : []
@@ -794,9 +806,9 @@ function readState(editor: Editor): TestState {
             code: !!persistence?.codeView,
             version: persistence?.version ?? null,
         },
-        blocks: { total: fences.length, loading: blocksLoading, self: fences.filter((el) => el.hasAttribute('data-self-fence')).length },
+        blocks: { total: fences.length, loading: blocksLoading, writing: blocksWriting, self: fences.filter((el) => el.hasAttribute('data-self-fence')).length },
         languageServers: languageServers(),
-        save: dot && !dot.hidden ? { state: dot.dataset.state ?? null, title: dot.getAttribute('title') } : null,
+        save: persistence?.options.filepath ? { state: persistence.saving > 0 ? 'saving' : persistence.unsaved() ? 'dirty' : 'saved', autosave: persistence.autoSave() } : null,
         status: status && !status.hidden ? status.getAttribute('title') : null,
         live: liveState,
         toolbar,

@@ -36,7 +36,8 @@ export interface TabGroup {
      *  leaves one so: it closes the group instead). */
     active(): WorkspaceTab | null
     /** `path` in the shown tab (it becomes that file), or with `newTab` in
-     *  a new tab after it, shown. With no tab yet, a new one either way. */
+     *  a new tab at the end, shown (as a browser's and an editor's "+" put
+     *  it). With no tab yet, a new one either way. */
     open(path: string | null, options?: { newTab?: boolean }): WorkspaceTab
     activate(id: string): void
     /** Take the tab out; the shown one closed, the tab after it is shown,
@@ -76,8 +77,10 @@ export function createTabGroup(init: TabGroupInit): TabGroup {
                 return shown
             }
             const tab: WorkspaceTab = { id: `tab-${++tabs}`, path, title: tabTitle(path), dirty: false }
-            const index = shown ? list.indexOf(shown) + 1 : list.length
-            list = [...list.slice(0, index), tab, ...list.slice(index)]
+            // At the end, whichever tab is shown (the maintainer: "created new
+            // tabs are inserted ... at the end of the tab list").
+            const index = list.length
+            list = [...list, tab]
             say({ type: 'open', tab, index })
             group.activate(tab.id)
             return tab

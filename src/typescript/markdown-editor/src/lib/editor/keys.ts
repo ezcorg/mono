@@ -37,6 +37,7 @@ export type KeyPath =
     | 'keys.palette' | 'keys.commands' | 'keys.blockMenu' | 'keys.comment' | 'keys.save' | 'keys.history'
     // A workspace's (src/lib/workspace): its tabs and splits.
     | 'keys.newTab' | 'keys.closeTab' | 'keys.nextTab' | 'keys.previousTab' | 'keys.splitRight' | 'keys.splitDown'
+    | 'keys.nextPane' | 'keys.previousPane'
 
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
@@ -64,6 +65,14 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.previousTab': 'Mod-Alt-,',
     'keys.splitRight': 'Mod-\\',
     'keys.splitDown': 'Mod-Shift-\\',
+    // The focus to the next pane, and the one before: O for "other", as
+    // Emacs's `C-x o` (other-window), with the tab keys' ⌥. No browser,
+    // desktop or CodeMirror keymap binds Ctrl/⌘+Alt+O (Ctrl+Shift+O is
+    // Firefox's bookmarks; ⌥⌘← → are Chromium's tabs on a Mac and
+    // Ctrl+Alt+← → GNOME's workspaces, so no arrows). The same for a
+    // native host: no browser key to give back there.
+    'keys.nextPane': 'Mod-Alt-o',
+    'keys.previousPane': 'Mod-Alt-Shift-o',
 }
 
 /** A native host's tab keys (the keys reach the page there): the ones a

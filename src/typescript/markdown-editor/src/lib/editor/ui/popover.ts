@@ -89,6 +89,29 @@ export interface Popover {
     destroy(): void
 }
 
+/** Every popover made and not destroyed, with what it hangs from and how
+ *  it closes on a press elsewhere (`dismissPopoversWithin`). */
+const livePopovers = new Set<{ instance: Instance; reference: Element; close: () => void }>()
+
+/**
+ * Close every popover shown that hangs from something inside `root`, as a
+ * press elsewhere closes it (its `onPressOutside`, else hidden): a
+ * workspace hides a tab's editor, and the menus it had open (on <body>, not
+ * in the editor) must not stay drawn over the next one, where a press on
+ * them would edit the note hidden.
+ */
+export function dismissPopoversWithin(root: Node): void {
+    for (const live of [...livePopovers]) {
+        if (live.instance.state.isDestroyed || !live.instance.state.isShown) continue
+        if (root.contains(live.reference)) live.close()
+    }
+}
+
+/** Whether `el` is drawn: laid out and not hidden (`visibility` too: a
+ *  workspace's hidden tab is laid out, unseen). */
+const drawn = (el: Element) =>
+    typeof el.checkVisibility === 'function' ? el.checkVisibility({ visibilityProperty: true } as CheckVisibilityOptions) : el.getClientRects().length > 0
+
 /** A popover of `content` by `reference`, not shown until `show()`. */
 export function popover(reference: Element, content: HTMLElement, opts: PopoverOptions = {}): Popover {
     // The press-outside listener, armed on show (after the turn) and
@@ -152,12 +175,17 @@ export function popover(reference: Element, content: HTMLElement, opts: PopoverO
     // One element in, one instance out; tippy's types say so, its older
     // selves did not.
     const instance: Instance = Array.isArray(made) ? made[0] : made
+    const live = { instance, reference, close: () => (opts.onPressOutside ? opts.onPressOutside() : instance.hide()) }
+    livePopovers.add(live)
 
     return {
         instance,
         dom: instance.popper,
         show: () => {
-            if (!instance.state.isDestroyed) instance.show()
+            // Nothing hangs from what is not drawn: an editor kept hidden
+            // (a workspace's tab not shown) whose caret sits in a link
+            // asked for its popover on every update, over the tab shown.
+            if (!instance.state.isDestroyed && drawn(reference)) instance.show()
         },
         hide: () => {
             if (!instance.state.isDestroyed) instance.hide()
@@ -165,6 +193,7 @@ export function popover(reference: Element, content: HTMLElement, opts: PopoverO
         update: () => void instance.popperInstance?.update(),
         destroy: () => {
             disarm()
+            livePopovers.delete(live)
             instance.destroy()
         },
     }

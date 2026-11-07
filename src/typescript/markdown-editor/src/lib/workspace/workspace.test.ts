@@ -17,6 +17,7 @@ const FILES = {
     'a.md': '# A\n\nBefore.\n\n```ts\nconst a = 1\n```\n\n```css\n.b { color: red; }\n```\n\nAfter.\n',
     'b.md': '# B\n\nThe second note.\n',
     'c.md': '# C\n\nThe third.\n',
+    'd.md': '# D\n\nA [link](https://example.org/d) in it.\n',
 }
 
 let made: { workspace: Workspace; element: HTMLElement; vault: Vault }[] = []
@@ -42,13 +43,15 @@ async function open(options: { dir?: 'rtl'; keys?: 'native'; path?: string | nul
     })
     made.push({ workspace, element, vault })
     const first = workspace.panes()[0]
-    if (options.path !== null) await waitFor(() => first.editor.getText().includes('Before.'), 5000)
+    if (options.path === undefined) await waitFor(() => first.editor.getText().includes('Before.'), 5000)
+    else if (options.path !== null) await waitFor(() => first.editor.getText().length > 0, 5000)
     await waitFor(() => !!head(element, 0)?.querySelector('.cm-toolbar-input'), 3000)
     return { workspace, element, vault }
 }
 
 const panes = (element: HTMLElement) => [...element.querySelectorAll<HTMLElement>(':scope > .ezco-mde-pane')]
-const head = (element: HTMLElement, i: number) => panes(element)[i]?.querySelector<HTMLElement>('.ezco-mde-pane-head')
+/** Pane `i`'s shown tab's bar in its head (a pane keeps a toolbar per tab). */
+const head = (element: HTMLElement, i: number) => panes(element)[i]?.querySelector<HTMLElement>('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden])')
 const field = (element: HTMLElement, i: number) => head(element, i)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!
 const strip = (element: HTMLElement, i: number) =>
     [...head(element, i)!.querySelectorAll<HTMLElement>('.cm-toolbar-tab, .cm-toolbar-input')].map((e) =>
@@ -202,8 +205,49 @@ describe('A workspace’s splits', () => {
     })
 })
 
+describe('A hidden tab', () => {
+    /** The popovers drawn on the page (tippy's roots, on <body>). */
+    const floating = () => [...document.querySelectorAll<HTMLElement>('[data-tippy-root]')].filter((el) => el.isConnected && getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().height > 0)
+
+    // Each of the note's floating chrome opened in d.md's tab, then the
+    // other tab shown: nothing of d.md's stays on the page, and its note is
+    // as it was (a press on a menu left there edited the hidden note).
+    const cases: [string, (editor: import('../editor/index').MarkdownEditor) => Promise<void>][] = [
+        ['the slash menu', async () => { await userEvent.keyboard('{Enter}/') }],
+        ['the emoji picker', async () => { await userEvent.keyboard(' :smi') }],
+        // (Its button stands in the editor's box; its menu floats.)
+        ['the selection menu', async (editor) => {
+            await userEvent.keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}')
+            const button = () => (editor.options.element as HTMLElement).querySelector<HTMLElement>('.ezco-mde-selection-menu-btn')
+            await waitFor(() => !!button() && button()!.getBoundingClientRect().width > 0, 3000)
+            // (Pressed by the DOM: the button slides in, never "stable" for a
+            // pointer press while the selection is read.)
+            button()!.click()
+        }],
+        ['the block menu', async () => { await userEvent.keyboard(mod('/')) }],
+        ['the link popover', async (editor) => { await userEvent.click(editor.view.dom.querySelector('a')!) }],
+    ]
+    for (const [what, act] of cases) {
+        it(`takes ${what} with it`, async () => {
+            const { workspace } = await open({ path: 'd.md' })
+            const pane = workspace.panes()[0]
+            const editor = pane.editor
+            editor.commands.focus('end')
+            await waitFor(() => editor.view.hasFocus(), 2000)
+            const before = floating().length
+            await act(editor)
+            await waitFor(() => floating().length > before, 3000).catch(() => { throw new Error(`none opened; roots: ${document.querySelectorAll("[data-tippy-root]").length}, menus: ${document.querySelectorAll(".ezco-mde-selection-menu").length}`) })
+            const text = editor.storage.markdown.getMarkdown()
+            workspace.open('b.md', { newTab: true })
+            await waitFor(() => pane.editor !== editor && pane.editor.getText().includes('second'), 5000)
+            await waitFor(() => floating().length === 0, 2000).catch(() => { throw new Error(`left: ${floating().map((e) => (e.querySelector(".tippy-content")?.firstElementChild?.className ?? "") + " " + e.textContent.slice(0, 80)).join(" | ")}`) })
+            expect(editor.storage.markdown.getMarkdown()).toBe(text)
+        })
+    }
+})
+
 describe('The default tab model', () => {
-    it('opens after the shown tab, shows the next one when the shown closes, and moves', () => {
+    it('opens at the end, shows the next one when the shown closes, and moves', () => {
         const group = createTabGroup({ id: 'g' })
         const events: string[] = []
         group.subscribe((e) => events.push(`${e.type}:${e.tab.path}`))
@@ -211,9 +255,10 @@ describe('The default tab model', () => {
         const b = group.open('b.md', { newTab: true })
         group.activate(a.id)
         const c = group.open('c.md', { newTab: true })
-        expect(group.tabs().map((t) => t.path)).toEqual(['a.md', 'c.md', 'b.md'])
+        // At the end, though a.md is shown (m5-tabs-2.md).
+        expect(group.tabs().map((t) => t.path)).toEqual(['a.md', 'b.md', 'c.md'])
         group.open('d.md')
-        expect(group.tabs().map((t) => t.path)).toEqual(['a.md', 'd.md', 'b.md'])
+        expect(group.tabs().map((t) => t.path)).toEqual(['a.md', 'b.md', 'd.md'])
         expect(c.title).toBe('d.md')
         group.close(c.id)
         expect(group.active()).toBe(b)

@@ -7,8 +7,8 @@ import { fileReadMeta, persistenceOf } from './filesystem';
 import { MARKDOWN_PASTE } from './markdown-paste';
 import { namesNote } from './self-fence';
 export { namesNote } from './self-fence';
-import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, type FileVersions } from '@joinezco/codeblock'
-import { codeTabsAt, keepApartFromCodeAbove } from './code-tabs';
+import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
+import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
@@ -1362,6 +1362,12 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             });
 
             cm = new EditorView({ state: initialState });
+            // Its file's unsaved edits came or went: the group's strips say
+            // it on its tab (the dot), each drawn again (code-tabs.ts).
+            const offUnsaved = onUnsavedChange(cm, () => {
+                const pos = getPos();
+                if (pos !== undefined && !destroyed) refreshCodeTabs(editor.view, pos);
+            });
 
             // What the note's decorations inside this fence ask CodeMirror
             // to draw (code-inner.ts: the others' carets and selections,
@@ -1681,7 +1687,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // the block's position now, so none goes stale.
                             tabs: () => {
                                 const pos = getPos();
-                                return pos === undefined ? [] : codeTabsAt(editor.state, pos);
+                                return pos === undefined ? [] : codeTabsAt(editor.state, pos, editor.view);
                             },
                             activateTab: (id: string) => {
                                 const pos = getPos();
@@ -1732,6 +1738,10 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // Soft-wrap by default + match the editor font
                             // size (configurable via the `settings` option).
                             settings: resolvedSettings,
+                            // The note's "Save as you type" (`files.autosave`),
+                            // asked at each edit: off, a named fence's file
+                            // waits for a save (⌘S) as the note does.
+                            autosave: () => persistenceOf(editor)?.autoSave() ?? true,
                         }),
                     ]
                 }));
@@ -1870,6 +1880,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 },
                 destroy() {
                     destroyed = true;
+                    offUnsaved();
                     if (self) editor.off('transaction', onNoteChange);
                     terminal?.destroy();
                     doodle?.destroy();

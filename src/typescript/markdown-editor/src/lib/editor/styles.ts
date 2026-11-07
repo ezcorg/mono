@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { StyleModule } from 'style-mod';
+import { tabStripStyles } from '@joinezco/codeblock';
 
 const darkModeStyles: Record<string, string> = {
     '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-dark)',
@@ -57,208 +58,37 @@ const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
 const PANE_HEAD = '.ezco-mde-workspace .ezco-mde-pane > .ezco-mde-pane-head'
 
 /**
- * A window's tab strip, as a code window in the note draws it: the tabs
- * and the field as the shown tab in codeblock's toolbar (`ToolbarCore`'s
- * strip, `ToolbarHost.tabs`), each tab on a tint, the shown one joined to
- * the surface under it, the dropdown hanging from it. `S` is the window
- * (a fence's `.cm-editor`, a workspace pane's head) and `panel` its
- * toolbar's panel; the window sets the variables the rules read
- * (`--ezco-mde-cb-*`, `--cm-background`, `--cm-foreground`). One set of
- * rules for both, so an editor's tabs are a code window's (B4).
+ * A window's tab strip: codeblock's (`tabStripStyles`, panels/tab-strip.ts),
+ * the one look every strip shares, under the editor's own scopes so it wins
+ * over the title bar's pill rules. `S` is the window (a fence's `.cm-editor`,
+ * a workspace pane's head) and `panel` its toolbar's panel; the window maps
+ * the strip's variables (`--cm-tab-*`) onto the chrome's. What differs here
+ * is only the editor's: the bar on the note's surface, the plain fence's
+ * muted placeholder. `gutter`: a code window's first tab keeps the code's
+ * gutter column; a pane's tabs have none and never move.
  */
-function windowTabStrip(S: string, panel: string): Record<string, Record<string, string | number>> {
+function windowTabStrip(S: string, panel: string, gutter: boolean): Record<string, Record<string, string | number>> {
+    const rules = tabStripStyles(S, panel, { gutter })
     return {
-        // The bar: bare but for the tabs (0,5,0: over the rule that blends the
-        // toolbar into the block, above), the tabs standing on its bottom edge.
-        [panel]: {
-            '--cm-toolbar-background': 'var(--ezco-mde-bg)',
-            position: 'relative',
-            'box-sizing': 'border-box',
-            'min-height': '30px',
-            padding: '0 8px 0 0',
-        },
-        // The strip the tabs stand in, on its bottom edge; the active tab
-        // reaches a pixel below it onto the code area's border, so the strip
-        // (which clips, scrolling sideways) keeps that pixel inside itself.
-        [`${S} .cm-toolbar-strip`]: {
-            'align-items': 'flex-end',
-            'padding-bottom': '1px',
-            'margin-bottom': '-1px',
-        },
-        // The icon column over the active tab's left end: the fixed column, not
-        // the gutter's width the base rules give it.
-        [`${S} .cm-toolbar-state-icon-container`]: {
-            position: 'relative',
-            'z-index': 3,
-            'align-self': 'center',
-            width: 'var(--ezco-mde-cb-col)',
-            'min-width': 0,
-        },
-        [`${S} .cm-toolbar-state-icon`]: {
-            width: 'var(--ezco-mde-cb-lineno)',
-            'min-width': 0,
-        },
-        // The active tab: the field, on the code's surface, a hairline round
-        // its top and sides, standing a pixel over the code area's top edge so
-        // the two are one.
-        [`${S} .cm-toolbar-input-container`]: {
-            position: 'relative',
-            'z-index': 2,
-            // Never squeezed by the other tabs: the strip scrolls instead.
-            flex: 'none',
-            'min-width': 0,
-            'box-sizing': 'border-box',
-            height: '31px',
-            'margin-bottom': '-1px',
-            'margin-left': 'calc(0px - var(--ezco-mde-cb-col))',
-            'padding-left': 'var(--ezco-mde-cb-col)',
-            'padding-right': '6px',
-            border: '1px solid var(--ezco-mde-cb-tab-border)',
-            'border-bottom': 'none',
-            'border-radius': '7px 7px 0 0',
-            background: 'var(--cm-background)',
-        },
-        [`${S} .cm-toolbar-input`]: {
-            'field-sizing': 'content',
-            width: 'auto',
-            'min-width': '8ch',
-            'max-width': 'min(40ch, 50vw)',
-            // The gap after the glyph (16px with the glyph's own 3px): the
-            // first tab's is the code's 6px, set below.
-            padding: '0 4px 0 13px',
-            'line-height': '30px',
-        },
+        ...rules,
+        [panel]: { ...rules[panel], '--cm-toolbar-background': 'var(--ezco-mde-bg)' },
         // A plain fence's field at rest says `text` (`blankLabel`), muted: a
         // label, not a name the fence is written with.
         [`${S} .cm-toolbar-input::placeholder`]: {
             color: 'var(--ezco-mde-toolbar-muted, var(--ezco-mde-context-menu-item-color-muted))',
         },
-        // The other tabs: on a tint, a little shorter, muted until pointed at.
-        [`${S} .cm-toolbar-tabs`]: {
-            gap: '3px',
-            'align-items': 'flex-end',
-        },
-        [`${S} .cm-toolbar-tabs-before`]: {
-            'margin-right': '3px',
-        },
-        [`${S} .cm-toolbar-tabs-after`]: {
-            'margin-left': '3px',
-        },
-        // Each tab's icon stands in a column the active tab's wide, its name
-        // the same gap after it, so a tab's icon and name do not move as the
-        // tab becomes the active one.
-        [`${S} .cm-toolbar-tab`]: {
-            gap: 0,
-            height: '28px',
-            padding: '0 6px 0 0',
-            border: '1px solid var(--ezco-mde-cb-tab-border)',
-            'border-bottom': 'none',
-            'border-radius': '7px 7px 0 0',
-            background: 'var(--ezco-mde-cb-tab-tint)',
-            color: 'var(--cm-foreground)',
-            opacity: 0.72,
-            transition: 'opacity 120ms ease-out, background-color 120ms ease-out',
-        },
-        [`${S} .cm-toolbar-tab:hover, ${S} .cm-toolbar-tab:focus-visible`]: {
-            opacity: 1,
-            background: 'color-mix(in srgb, var(--cm-foreground) 10%, var(--cm-background))',
-            outline: 'none',
-        },
-        // As the active tab lays its glyph out: right-aligned in the line
-        // numbers' column, the fold gutter's width and the field's 6px between
-        // it and the name.
-        [`${S} .cm-toolbar-tab > .cm-toolbar-tab-icon`]: {
-            'box-sizing': 'border-box',
-            width: 'var(--ezco-mde-cb-lineno)',
-            'padding-right': '3px',
-            'text-align': 'right',
-        },
-        [`${S} .cm-toolbar-tab > .cm-toolbar-tab-label`]: {
-            padding: '0 4px 0 calc(var(--ezco-mde-cb-col) - var(--ezco-mde-cb-lineno) + 13px)',
-        },
-        [`${S} .cm-toolbar-tab.cm-toolbar-tab-add`]: {
-            padding: '0 8px',
-            border: 'none',
-            background: 'transparent',
-            'border-radius': '6px',
-            'margin-bottom': '1px',
-        },
-        [`${S} .cm-toolbar-tab.cm-toolbar-tab-add:hover`]: {
-            background: 'var(--ezco-mde-cb-tab-tint)',
-        },
-        // The dropdown: the active tab opened. It hangs from the tab's own
-        // edges with no gap, square at the corner the tab stands on, in the
-        // tab's own hairline, so tab and list read as one piece over the code.
-        [`${S} .cm-toolbar-panel .cm-search-results`]: {
-            left: 'var(--cm-toolbar-tab-left, 0px)',
-            right: 'auto',
-            width: 'max-content',
-            'min-width': '260px',
-            'max-width': 'min(560px, calc(100% - var(--cm-toolbar-tab-left, 0px)))',
-            'margin-top': 0,
-            padding: '4px',
-            'box-sizing': 'border-box',
-            background: 'var(--cm-background)',
-            border: '1px solid var(--ezco-mde-cb-tab-border)',
-            'border-radius': '0 8px 8px 8px',
-            'box-shadow': 'var(--ezco-mde-chrome-shadow)',
-            'max-height': `calc(1.4em * 12)`,
-        },
-        [`${S} .cm-toolbar-panel .cm-search-result`]: {
-            'border-radius': '4px',
-            padding: '2px 6px 2px 0',
-        },
-        // The rows' icon columns: the tab's less the list's own hairline and
-        // padding (5px), so the icons end on the line numbers' column and the
-        // labels start where the code does.
-        [`${S} .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container`]: {
-            width: 'calc(var(--ezco-mde-cb-col) - 5px)',
-            'min-width': 0,
-        },
-        [`${S} .cm-toolbar-panel .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon`]: {
-            width: 'calc(var(--ezco-mde-cb-lineno) - 5px)',
-            'min-width': 0,
-        },
-        [`${S} .cm-toolbar-panel .cm-search-result > .cm-search-result-label`]: {
-            padding: '0 2px 0 13px',
-        },
-        [`${S} .cm-toolbar-panel .cm-search-separator`]: {
-            margin: '3px 6px',
-        },
-        // The first tab, on the gutter's column. The active tab is first when
-        // no tab stands before it (the toolbar marks its panel
-        // `cm-toolbar-first-active`); the dropdown then follows the gutter
-        // too, since it hangs from that tab.
-        [`${S} .cm-toolbar-first-active .cm-toolbar-state-icon-container`]: {
-            width: 'var(--ezco-mde-cb-gcol)',
-        },
-        [`${S} .cm-toolbar-first-active .cm-toolbar-state-icon-container > .cm-toolbar-state-icon`]: {
-            width: 'var(--ezco-mde-cb-glineno)',
-        },
-        [`${S} .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container`]: {
-            'margin-left': 'calc(0px - var(--ezco-mde-cb-gcol))',
-            'padding-left': 'var(--ezco-mde-cb-gcol)',
-        },
-        [`${S} .cm-toolbar-first-active .cm-toolbar-state-icon-container + .cm-toolbar-input-container > .cm-toolbar-input`]: {
-            'padding-left': '6px',
-        },
-        [`${S} .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container`]: {
-            width: 'calc(var(--ezco-mde-cb-gcol) - 5px)',
-        },
-        [`${S} .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon`]: {
-            width: 'calc(var(--ezco-mde-cb-glineno) - 5px)',
-        },
-        [`${S} .cm-toolbar-panel.cm-toolbar-first-active .cm-search-results .cm-search-result > .cm-search-result-label`]: {
-            'padding-left': '6px',
-        },
-        // The first tab when another is active: the same column, as a tab.
-        [`${S} .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-icon`]: {
-            width: 'var(--ezco-mde-cb-glineno)',
-        },
-        [`${S} .cm-toolbar-tabs-before > .cm-toolbar-tab:first-child > .cm-toolbar-tab-label`]: {
-            'padding-left': 'calc(var(--ezco-mde-cb-gcol) - var(--ezco-mde-cb-glineno) + 6px)',
-        },
     }
+}
+
+/** The strip's variables (codeblock's `--cm-tab-*`) from the chrome's. */
+const TAB_VARIABLES = {
+    '--cm-tab-border': 'var(--ezco-mde-cb-tab-border)',
+    '--cm-tab-tint': 'var(--ezco-mde-cb-tab-tint)',
+    '--cm-tab-col': 'var(--ezco-mde-cb-col)',
+    '--cm-tab-lineno': 'var(--ezco-mde-cb-lineno)',
+    '--cm-tab-gcol': 'var(--ezco-mde-cb-gcol)',
+    '--cm-tab-glineno': 'var(--ezco-mde-cb-glineno)',
+    '--cm-tab-shadow': 'var(--ezco-mde-chrome-shadow)',
 }
 
 export const styleModule: StyleModule = new StyleModule({
@@ -1453,6 +1283,7 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-cb-lineno': '26px',
         '--ezco-mde-cb-gcol': 'max(var(--cm-gutter-width, 2em), var(--cm-icon-col-width, 2em))',
         '--ezco-mde-cb-glineno': 'max(var(--cm-gutter-lineno-width, 2em), var(--cm-icon-col-width, 2em))',
+        ...TAB_VARIABLES,
         background: 'transparent',
         // A stacking context of its own (its panels' z-indexes stay inside),
         // at the note's level: what the note draws over it (a peer's caret
@@ -1476,12 +1307,13 @@ export const styleModule: StyleModule = new StyleModule({
         border: 'none',
         overflow: 'visible',
     },
-    ...windowTabStrip(FENCE_WINDOW, `${FENCE_WINDOW}[data-theme] .cm-toolbar-panel`),
+    ...windowTabStrip(FENCE_WINDOW, `${FENCE_WINDOW}[data-theme] .cm-toolbar-panel`, true),
     // The code area: the surface, square under the first tab.
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
-        'border-radius': '0 8px 8px 8px',
+        'border-radius': '8px',
+        'border-start-start-radius': 0,
         padding: '6px 0 7px',
     },
     // A terminal (extensions/terminal.ts): the code area's surface and
@@ -1491,7 +1323,8 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
-        'border-radius': '0 8px 8px 8px',
+        'border-radius': '8px',
+        'border-start-start-radius': 0,
         padding: '6px 8px 7px',
         'min-width': '0',
         overflow: 'hidden',
@@ -1539,7 +1372,8 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
-        'border-radius': '0 8px 8px 8px',
+        'border-radius': '8px',
+        'border-start-start-radius': 0,
         padding: '0',
         'min-width': '0',
         overflow: 'hidden',
@@ -1664,13 +1498,23 @@ export const styleModule: StyleModule = new StyleModule({
         'min-width': 0,
         'min-height': 0,
     },
+    // A grid: the head, and every tab's body in the one cell under it, the
+    // hidden ones laid out still (`visibility: hidden`, not `display:
+    // none`). A body taken out of layout measured nothing while hidden, and
+    // its note's chrome measured again as it came back (the comment margin,
+    // the code windows' gutters): that redrew its code windows.
     '.ezco-mde-workspace > .ezco-mde-pane': {
         position: 'absolute',
-        display: 'flex',
-        'flex-direction': 'column',
+        display: 'grid',
+        'grid-template-rows': 'auto minmax(0, 1fr)',
+        'grid-template-columns': 'minmax(0, 1fr)',
         'box-sizing': 'border-box',
         'min-width': 0,
         'min-height': 0,
+    },
+    '.ezco-mde-workspace > .ezco-mde-pane > .ezco-mde-pane-body': {
+        'grid-row': 2,
+        'grid-column': 1,
     },
     [PANE_HEAD]: {
         '--ezco-mde-cb-tab-border': 'var(--ezco-mde-context-menu-border)',
@@ -1679,6 +1523,7 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-cb-lineno': '26px',
         '--ezco-mde-cb-gcol': '26px',
         '--ezco-mde-cb-glineno': '26px',
+        ...TAB_VARIABLES,
         // The code window's toolbar type: 3px under the code's.
         '--ezco-mde-toolbar-font-size': 'calc(var(--cm-font-size, 16px) - 3px)',
         '--cm-toolbar-font-size': 'calc(var(--cm-font-size, 16px) - 3px)',
@@ -1693,7 +1538,7 @@ export const styleModule: StyleModule = new StyleModule({
         'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
         background: 'var(--ezco-mde-bg)',
     },
-    ...windowTabStrip(PANE_HEAD, `${PANE_HEAD} .cm-toolbar-panel.ezco-mde-toolbar`),
+    ...windowTabStrip(PANE_HEAD, `${PANE_HEAD} .cm-toolbar-panel.ezco-mde-toolbar`, false),
     // The title bar's pill taken off (`.cm-toolbar-panel.ezco-mde-toolbar`):
     // a bar across the head, its surface the note's, the tabs' colours the
     // note's ink (the pill re-points them at the menus').
@@ -1719,16 +1564,43 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-fg)',
     },
     // "+" stays in view at the strip's end when the tabs outgrow it (seven
-    // tabs squeezed it to a sliver by the save dot): sticky in the strip,
-    // which scrolls sideways, on the head's surface.
-    [`${PANE_HEAD} .cm-toolbar-tab.cm-toolbar-tab-add`]: {
+    // tabs squeezed it to a sliver): sticky in the strip, which scrolls
+    // sideways, on the head's surface. A selector of its own: written as
+    // the strip's own "+" rule's key, it replaced that rule in this object
+    // (a duplicate key), and the "+" took a tab's hairline and tint (the
+    // maintainer's "border styling it shouldn't").
+    // Sticky holds only within its parent's box: in the tabs after the field
+    // it could not leave that group, so with the strip scrolled to show the
+    // field, "+" stood half past the strip's end, under the demo's theme
+    // switch. The group is laid out as the strip's own items, so "+" sticks
+    // to the strip's visible end whatever its scroll.
+    [`${PANE_HEAD} .cm-toolbar-tabs.cm-toolbar-tabs-after`]: {
+        display: 'contents',
+    },
+    [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab`]: {
+        'margin-inline-start': '3px',
+        'align-self': 'flex-end',
+    },
+    [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab.cm-toolbar-tab-add`]: {
         position: 'sticky',
         'inset-inline-end': 0,
         'z-index': 3,
         background: 'var(--ezco-mde-bg)',
     },
-    // The indicators (the save dot, the live status) at the head's end.
-    [`${PANE_HEAD} > .ezco-mde-chrome-end`]: {
+    [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab.cm-toolbar-tab-add:hover`]: {
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 6%, var(--ezco-mde-bg))',
+    },
+    // A tab's bar (its toolbar and indicators): laid out as the head's own
+    // children, drawn only while its tab is shown (workspace.ts keeps an
+    // editor per tab, the others' bars and bodies `hidden`).
+    [`${PANE_HEAD} > .ezco-mde-pane-bar`]: {
+        display: 'contents',
+    },
+    [`${PANE_HEAD} > .ezco-mde-pane-bar[hidden]`]: {
+        display: 'none',
+    },
+    // The indicators (the live status) at the head's end.
+    [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-end`]: {
         'align-self': 'center',
         flex: 'none',
     },
@@ -1740,6 +1612,10 @@ export const styleModule: StyleModule = new StyleModule({
         'overflow-y': 'auto',
         display: 'flex',
         'flex-direction': 'column',
+    },
+    '.ezco-mde-workspace .ezco-mde-pane-body[hidden]': {
+        display: 'flex',
+        visibility: 'hidden',
     },
     // A narrow pane leaves the outline out (a pane is the note's host:
     // the window's width says nothing of it). Under 720px the outline's
@@ -5211,7 +5087,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // Who is here (live/status.ts): one button, the others' circles, "+N",
     // the state's dot.
-    '.ezco-mde-live-status, .ezco-mde-save-dot': {
+    '.ezco-mde-live-status': {
         display: 'inline-flex',
         'align-items': 'center',
         margin: '0',
@@ -5223,14 +5099,14 @@ export const styleModule: StyleModule = new StyleModule({
         font: 'inherit',
         cursor: 'pointer',
     },
-    '.ezco-mde-live-status:hover, .ezco-mde-save-dot:hover': {
+    '.ezco-mde-live-status:hover': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
     },
-    '.ezco-mde-live-status:focus-visible, .ezco-mde-save-dot:focus-visible': {
+    '.ezco-mde-live-status:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
         'outline-offset': '1px',
     },
-    '.ezco-mde-live-status[hidden], .ezco-mde-save-dot[hidden]': {
+    '.ezco-mde-live-status[hidden]': {
         display: 'none',
     },
     '.ezco-mde-live-avatar': {
@@ -5262,7 +5138,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The state: synced in the accent, syncing the accent faded, waiting for
     // a peer muted, a provenance problem in the danger colour.
-    '.ezco-mde-live-dot, .ezco-mde-save-dot::before': {
+    '.ezco-mde-live-dot': {
         width: '8px',
         height: '8px',
         'border-radius': '50%',
@@ -5280,43 +5156,6 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-live-dot[data-state="problem"]': {
-        background: 'var(--ezco-mde-danger)',
-    },
-    // Saved, unsaved, saving (extensions/save-indicator.ts): at rest a small
-    // filled muted dot (shown whenever a file is open, so the state is
-    // readable and the switch in reach; a dot, not a ring, so it is never
-    // taken for the live status's "waiting for a peer" ring beside it), the
-    // warning colour when edits wait, the accent faded while a write is
-    // under way, the danger colour when a setting could not be written.
-    '.ezco-mde-save-dot': {
-        width: '20px',
-        height: '20px',
-        'justify-content': 'center',
-    },
-    '.ezco-mde-save-dot::before': {
-        content: '""',
-        'margin-left': '0',
-        width: '6px',
-        height: '6px',
-        background: 'var(--ezco-mde-context-menu-item-color-muted)',
-        opacity: 0.7,
-    },
-    '.ezco-mde-save-dot[data-state="dirty"]::before': {
-        width: '8px',
-        height: '8px',
-        opacity: 1,
-        background: 'var(--ezco-mde-warning)',
-    },
-    '.ezco-mde-save-dot[data-state="saving"]::before': {
-        width: '8px',
-        height: '8px',
-        opacity: 1,
-        background: 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
-    },
-    '.ezco-mde-save-dot[data-problem]::before': {
-        width: '8px',
-        height: '8px',
-        opacity: 1,
         background: 'var(--ezco-mde-danger)',
     },
     // The detail behind the live status: who, what is shared, the state in
