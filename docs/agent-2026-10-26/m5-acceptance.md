@@ -771,3 +771,83 @@ edits the name (the cases select it with Ctrl+A first).
 The builder's note, checked against this: its claims hold except
 "a pane's tabs never shift" (failure 1) and that switching "loads
 nothing" for a note's code windows (failure 2).
+
+## doodle-2 (2026-11-07)
+
+Acceptance pass on `wip/doodle-2` at af4c3ef4, own dev server (port
+5222), every case through the runner in Chromium and Firefox, light and
+`--dark`, `--acceptance` shots, two workers. Two browsers (`?ws` and
+`?join&ws`, the relay) for everything shared; the off-line cases hold
+the peer's WebSocket frames (`partition()`, the builder's helper) while
+both sides have stopped editing live. Cases: the stream's matrix
+`scenarios/accept-doodle-2.scenario.mjs` (the builder's item cases, run
+as the item, plus mine, `doodle-2-accept-*`). Runs: light 15/15 (+2
+open), neighbours 13/13 after one set-up fix of my own, dark 28/28 (+2
+open). Shots: `shots/m5-accept-doodle-2-*.png`.
+
+### Item 1: a custom brush colour selector as the last option
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| `/doodle` in a new note; the picker is the last swatch after the four inks; a colour picked, a stroke in it (sheet and file), kept as a recent swatch, back after a reload | ok, light and dark | ok, light and dark | `doodle-2-colour-picker` | `colour-picked-light-chromium`, `colour-picked-dark-firefox` |
+| Neighbour: live, the host draws in a picked colour, the peer in the chrome ink: the peer sees the picked colour exactly; the ink follows each side's theme | ok | ok | `doodle-2-accept-colour-live` | |
+| Neighbour: four colours picked in turn: the three latest offered, newest first, the picker still last | ok | ok | `doodle-2-accept-recent-four` | |
+| Neighbour: Tab onto the picker shows a focus ring (the critic's case) | ok | ok | `doodle-2-critic-picker-focus` | |
+
+### Item 2: a configurable brush (size, tip, opacity, stylus, custom tips, boxy like MS Paint)
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| Brush panel: square at size 24 (boxy, keeps its angle on the diagonal), the nib in red, round at 50% opacity; each tip declared once in the file, reload draws the same, the fence body is the file | ok | ok | `doodle-2-tips-size-opacity` | `tips-light-firefox`, `tips-dark-chromium` |
+| A pen (CDP `pointerType: 'pen'`), light then hard: the stroke widens with pressure; the mouse draws at the chosen width | ok | n/a (no pen in Firefox's remote protocol) | `doodle-2-pen-pressure` | `pressure-light-chromium`, `pressure-dark-chromium` |
+| A tip drawn in the pad (a triangle), a stroke with it, live: the peer draws the stroke with it and is offered it, draws with it; tip declared once | ok | ok | `doodle-2-custom-tip-travels` | `tip-travels-peer-light-firefox`, `tip-travels-peer-dark-chromium` |
+| Neighbour: own tip (a flat bar, a chisel) still offered after a reload in another note's new doodle; that file declares it | ok | ok | `doodle-2-accept-own-tip-elsewhere` | |
+| Neighbour (security): a foreign doodle file whose tip and stroke carry `onload`, a `<script>`, an `<image onerror>`, a quote in the tip's name: nothing ran, no `on*` attribute or script in the drawn sheet, the bad tip not offered, nothing hostile written by the editor | ok | ok | `doodle-2-accept-hostile-tip` | |
+| Neighbour: a pen with force 0 throughout still draws (at a third of the size, 2 px at 6); a pen on the square tip widens with pressure (12 to 31.5) | ok | n/a (as above) | `doodle-2-accept-pen-zero-square` | |
+
+### Item 3: a doodle drawn on two replicas while not live merges, no conflict copy
+
+| What was done | Chromium | Firefox | Case | Shots |
+|---|---|---|---|---|
+| A note with a doodle and a stroke, shared to edit, joined; both stop live; apart each draws; back: the union on both, same order, in both files and the note's fence, no conflict copy | ok | ok | `doodle-2-off-line-union` | `off-line-merged-peer-light-firefox`, `off-line-merged-host-dark-chromium` |
+| Neighbour: the doodle made while live (after sharing), then both stop live and draw apart | **fails** (open) | **fails** (open) | `doodle-2-off-line-made-live` (the builder's, `open`) | `made-live-peer-light-chromium` |
+| Neighbour: apart, the host undoes the shared stroke, the peer draws with the square tip: merged, the taken-back stroke gone on both, the square tip declared in the host's file, no copy | ok | ok | `doodle-2-accept-off-line-undo-tip` | |
+| Neighbour: apart, each also writes a line under the title and draws: the drawing is the union on both, but the note gets a conflict copy (`text-… (conflict …).md`); the host's note keeps only its own line, the peer's line is in the copy | as described (copy) | as described (copy) | `doodle-2-accept-off-line-text-too` | `text-too-host-dark-chromium` |
+
+### What failed or looked wrong, ranked
+
+1. **A doodle made while live cannot be drawn on by the joiner once live
+   stops** (neighbour of item 3; the builder's open). Share a note, join,
+   `/doodle` in it live, draw; both *Stop editing live*; the peer
+   presses on the sheet: refused, "This drawing is only shown here".
+   The host's later strokes do reach the peer's view (the shot shows
+   them), so the builder's "nothing of it syncs" is not quite what is
+   seen; the peer's own drawing is what is refused. Not data loss (a
+   refusal, nothing taken), no leak. This is the maintainer's likeliest
+   route (draw together, then go apart), so the item only holds for a
+   doodle that existed before the share. `doodle-2-off-line-made-live`.
+2. **Text and drawing both changed apart: a conflict copy of the note**
+   (neighbour of item 3). As documented by the builder (only a note
+   that differs inside its doodles is merged); the drawing itself is
+   merged, and the other side's line is kept in the copy, so no data is
+   lost. The maintainer may still read "rather than making a conflict
+   copy" as covering this. `doodle-2-accept-off-line-text-too`.
+3. **Hostile lines in a foreign doodle file are kept verbatim** (item 2
+   neighbour, low). Nothing runs in the editor and the bad tip is not
+   offered, but the editor writes the file back with the foreign
+   `<script>`/`onload` lines untouched (round-trip). Only a risk to a
+   host that serves the SVG as a document; not a hole in the editor.
+   `doodle-2-accept-hostile-tip`.
+
+Pressure is Chromium only in the harness (Firefox's remote protocol has
+no pen); a real stylus on Firefox was not tried.
+
+### Verdicts
+
+- Item 1, the colour selector: passes as asked.
+- Item 2, the configurable brush (size, tips incl. square and one's own,
+  opacity, pen pressure, tips as data travelling with the drawing):
+  passes as asked.
+- Item 3, the off-line merge without a conflict copy: passes with a
+  neighbour failing (a doodle made while live: the joiner cannot draw
+  once live stops; and text changed on both sides still copies the note).

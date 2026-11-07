@@ -29,6 +29,24 @@ Incidental findings, deferred (see AGENTS.md).
   browsers at 2 workers): the second `settings` typed in the peer's title
   bar enters the settings mode without its "Open the settings file" row,
   and `openSettingsFile` waits for it.
+- (m5 doodle-2) A doodle made while live (after the note was shared)
+  names a file outside the share's paths: the share's closure is taken
+  when the share is made, and the live writer writes the new file to the
+  sharer's vault alone. Once live stops, the joiner's window on it is
+  read-only (`outsideShare()`, codeblock.ts) and neither side's strokes
+  reach the other. The same for any fence naming a file made while live.
+  Open scenario `doodle-2-off-line-made-live`.
+- (m5 doodle-2) A named fence's file changed by a share's sync while not
+  live is not taken into its open window (codeblock's `fileChangeBus`
+  hears only other views' saves); the note is read again, the window
+  keeps its text. Doodles now follow their file's log
+  (`followDoodleFile`); text fences do not (TODO there).
+- (m5 doodle-2) The demo's relay client has no reconnect (ws.ts's TODO),
+  and Playwright's `context.setOffline(true)` does not close a WebSocket
+  already open in Chromium: a scenario partitions with
+  `context.routeWebSocket` holding frames (accept-doodle-2's
+  `partition`).
+
 - (doodle, m4) codeblock.test.ts "writes a fence typed with ``` and no
   language as a plain one" fails now and then in its file at this tip's
   parent too (1 of 3 runs): nothing typed after the stub before it was

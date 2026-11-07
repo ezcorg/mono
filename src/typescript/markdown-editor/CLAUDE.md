@@ -903,6 +903,22 @@ demo. So, for any change that shows:
   (`fileReadOnly`): that is no refusal (the tools stay) and a press waits
   (`DoodleHost.reading`); whether the reader may draw is asked again after
   every transaction (a live start holds the input for a moment).
+- A doodle's brush (m5 doodle-2): a round stroke at one width is an SVG
+  line (`stroke`), any other (a tip other than round, a pen's varying
+  pressure) its outline, a filled path of one convex hull per step
+  (`outlineData`; hulls all turn one way, so `nonzero` fills their union
+  once, and opacity is even), naming its tip (`data-tip`) and declaring it
+  once in the file (`<defs><path id="tip-…" data-tip="…" d="…"/></defs>`,
+  inserted with the first stroke that uses it). `[data-tip]` strokes are
+  filled by the ink rules in styles.ts, not stroked. `cleanDoodle` keeps
+  tips and strokes in the text's order. A `hidden` swatch needs its own
+  `display: none` (the tools' `button` rule overrides `[hidden]`).
+- Not live, a doodle follows its file's log (`followDoodleFile` in
+  codeblock.ts): codeblock's views hear only one another's saves, so a
+  replica's strokes merged in by the log (storage's `defaultMerge`) reach
+  the sheet only through it. It writes unsaved strokes first (`persistFile`:
+  a stale write is merged by the log, not copied), then gives the head's
+  text to the view by `fileChangeBus.notify(fs, path, text, null, id)`.
 - Real pointer input in vitest: `commands.pointerStroke(points)`
   (vitest.config.ts) drives Playwright's mouse in the test frame's
   coordinates, the frame raised over the others run beside it. In the

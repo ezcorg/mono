@@ -213,6 +213,19 @@ const live = replicate(myLog, transport, { peers: ['memory:alice'] }) // keep sy
   in a live version wins; every other branch ending in other bytes is a
   conflict copy, `plan (conflict a1b2c3).md`, the same on every replica
   whatever order the versions came in. An edit beats a concurrent delete.
+- Merges in place of a copy (`merge.ts`, `VersionLogOptions.merge`, by
+  default `defaultMerge`; `null` for none): where the merge takes a fork,
+  the log records a version on both sides (parents the leaf and the
+  branch's tip, sorted) holding the merge of the two over the version they
+  forked from, so replicas holding the same versions make the same merge
+  version, with the same id, and no copy. A stale `put` it takes is merged
+  with the head and written on it. `defaultMerge` takes doodles (an SVG
+  with `data-doodle="1"`: the union of the strokes, keyed by
+  `data-author`/`data-t`, and of the tips, by `id`, less what one side took
+  back since the fork; strokes in time order) and a note whose two
+  versions differ only inside ```` ```doodle <file>.svg ```` fences (or
+  elsewhere on one side alone). A merge `admit` refuses is not made: the
+  copy stands.
 - A missing file is not a delete: only `remove` records one (and
   `replicate`, for a delete its watch saw stay). Hidden paths (`.vault/`,
   any dot-folder) are never logged, written or applied.
