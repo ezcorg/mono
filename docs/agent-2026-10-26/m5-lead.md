@@ -78,3 +78,14 @@ that come `share-coverage` and `history`, then `doodle-2`.
   (06:12Z), and at most four subagents run at once (a new launch waits
   for one to finish). Six were running at m37, three of them short fix
   rounds, so the count settles without cutting anyone's work.
+- 00:08Z, the lead's slip: a `git -C /work/mono checkout a4b90929 -- .`
+  meant for one directory reverted the whole working tree and index to
+  mission 4's tip for about a minute. Nothing was committed from it.
+  The tree was restored from HEAD (one file the restore re-added,
+  `save-indicator.ts`, was removed again) and mono-demo was restarted.
+- 00:12Z: rig's watchdog ended the run at its 6 h ceiling and restarted
+  it with the conversation intact. The two subagents it cut
+  (share-coverage's fix round, doodle-2's critique) were resumed from
+  their transcripts. Since then, subagents run their gates in the
+  foreground: a builder had waited for an hour on a background unit
+  whose end never reached it.
