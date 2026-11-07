@@ -46,6 +46,41 @@ Incidental findings, deferred (see AGENTS.md).
   already open in Chromium: a scenario partitions with
   `context.routeWebSocket` holding frames (accept-doodle-2's
   `partition`).
+- (m5 share-coverage) Scenarios: `pasteIntoNote` straight after Enter in
+  a list loses the paste on a joiner now and then (the size check sees the
+  new item and passes, or the paste never lands); wait `idle` after the
+  Enter first.
+- (m5 share-coverage, after the rebase on comments-3) Chromium: the
+  comment key (Ctrl+Alt+M) pressed on a word just selected on a host right
+  after sharing opens no composer now and then (seen 2 in 8 in
+  `share-coverage-*-crosses-*`); a second press does. Not looked into.
+- (m5 share-coverage acceptance) A holder got a conflict copy ("written
+  outside live mode while it was live") when the owner's tab went away
+  with one share: the owner's last save reaches the share after the
+  holder has become the writer, so the holder's put is on an old base.
+  The live writer's hand-over, not the coverage or the bridge; not fixed.
+- (m5 share-coverage acceptance) The owner's proposed-file bar for a
+  contributor's ```` ```md secret.md ```` typed key by key says "new file"
+  though secret.md exists, and is drawn two blocks above its fence; the
+  contributor sees no proposal on its side. `![[secret]]` typed key by key
+  stays literal text. The owner's rename of secret.md leaves the
+  contributor's `![[secret]]` on the old name (the rename rewrote only
+  the owner's vault copy before the share's sync). Not looked into.
+- (m5 share-coverage) Two shares of one note: a B contributor's plain
+  (not live) save is a version by a key A does not know, so A's log
+  refuses it and A's copy of the file lags the vault until the owner's
+  next write. Predates the bridge.
+- (m5 share-coverage) A `contribute` grant may create a file at any
+  non-hidden path in its share's log (`Create new file`); it replicates
+  nowhere unless covered, but it sits in the contributor's own copy.
+- (m5 share-coverage) A comment's author is its file name (`theo
+  2026-… .md`), which any commenter of a share may write: a comment can
+  be posted in another's name. Reactions files are now bound to the
+  writer's key; comment files would need the same (naming and reading
+  every comment by key), not done.
+- (m5 share-coverage) Every demo joiner is `guest`: two joiners' reactions
+  on one comment folder write the same `guest.reactions.jsonl`, and the
+  second lands as a conflict copy.
 
 - (doodle, m4) codeblock.test.ts "writes a fence typed with ``` and no
   language as a plain one" fails now and then in its file at this tip's

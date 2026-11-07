@@ -1025,3 +1025,22 @@ demo. So, for any change that shows:
   run's other groups draw none. `pointAt` outlines anything carrying
   `data-suggestion` (a suggested window, codeblock's marks), not only
   `.ezco-mde-suggestion-ins/del`.
+- A share covers what its metadata and its coverage records name
+  (`covered`, the vault): never decide from a note's text what a share
+  holds. A share grows only by the owner's explicit acts, which
+  `live/coverage.ts` reports (live or not): typed or pasted from outside
+  by this person, or ✓ here (`ACCEPTED_HERE`). An undo or redo
+  (`history$`), a history-panel restore or a tool's edit (`ezco-edit`), a
+  load, a peer's change (`PEER_CHANGE`) or an internal paste of others'
+  text only taints. A new route that changes the note must say which.
+- A joiner's links resolve in the share's files (`ShareStorage.heldLinks`,
+  asked by `wikilink.resolveTarget`), not the joiner's vault; a view
+  showing a missing target listens to `onResolutionsChanged`.
+- Two live sessions on one editor (a bridge, m5): each plugin has its own
+  key, and a session's `track` skips only its own key's transactions, so
+  the other's peer changes are this replica's edits to it. A meta check
+  for "a peer's change" reads `PEER_CHANGE`, not `liveSessionKey`.
+  Registering a plugin re-attaches every session: `attach` does nothing
+  once `ready`.
+- Scenarios across two shares settle on the notes' text, not `settled`:
+  the two documents' change counts differ.

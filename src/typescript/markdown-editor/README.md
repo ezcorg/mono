@@ -544,8 +544,44 @@ reads the comments from the share's own files
 (`ShareStorage.heldComments`), read again as the share's log takes a
 file. A commenter's and an editor's comments reach the others; a read
 link's holder writes none (no composer, no Comment, the log refusing it
-anyway). Reactions, and so a ✅'s resolution, are per replica: they live
-under `.vault/`, which no share replicates (open, m4-comments.md).
+anyway). Reactions on a comment, and so a ✅'s resolution, are a file in
+the comment's folder (`<identity>.reactions.jsonl`), written through the
+same log, so they cross both ways too; a reaction on a note stays the
+identity's own state under `.vault/`.
+
+**What a share covers grows with the note** (m5-share-coverage.md): an
+embed, a picture or a doodle the sharer puts in the shared note after
+sharing is covered from then on, and reaches the holders (and is drawn
+there: a joiner's links resolve in the share's files,
+`ShareStorage.heldLinks`). Only the sharer's own additions count (typed,
+pasted, or a suggestion the sharer accepted with ✓): a file a
+contributor or commenter names (an embed, a fence) never crosses, nor
+does it when the sharer's later edits carry it. The sharer's replica
+signs each addition into the share's auth log (a coverage record), and
+every holder serves and takes exactly what the records it holds cover, so
+a holder serving another while the sharer is offline serves only what the
+sharer covered.
+
+A note in two shares (this note, and with the notes it links to) is live
+with both when the reader turns on `live.bridge` (off by default; off, it
+is live with one share, and the detail says "live with this link only: the
+other link's people are not live with you"): the sharer's replica runs a bridge session on the second share
+beside its own and carries each side's typing to the other as its own
+(signed by the sharer: A's holders see B's words in the sharer's tint, and
+learn nothing of B). A commenter's suggestion on one side is held there
+and never reaches the other. While the sharer is away from the note the
+two sides do not meet, and a joiner's status says so ("sharer away:
+others with this note by another link see your edits when the sharer is
+back"; shown only on a note its sharer bridges); the sharer's own detail
+reads "Also shared: … · live, bridged". Open: three typing at the same
+moment across the bridge can misplace one side's words
+(m5-share-coverage.md).
+
+A link names its sharer's address alone: while the sharer is offline,
+the holders who have met keep serving each other (and each other's
+copies of what the sharer covered), but a newcomer with the link reaches
+nobody until the sharer is back. That is the design: no discovery of
+holders beyond the link.
 
 Several shares stand at once, one per note shared: sharing test.md after
 sharing.md leaves sharing.md's share open, replicating, its live
@@ -792,7 +828,8 @@ the caret's) and `charX`, the x of the edge of the character it follows
 (at a line's start, precedes), from a DOM `Range` over the drawn text, so
 a test asserts the drawing against the report (`fc-cursor-api`), `presencePending`, `suggestions` held and
 drawn, `refused`, `away`: the notes left live, one per share, with the
-connections kept for each, `received`: the live envelopes received
+connections kept for each, `bridges`: one per other share of the note this
+replica bridges (its id, peers connected, `ready`, change count), `received`: the live envelopes received
 lately, by the share whose channel brought them, `doc` the note's id), `toolbar` (the field's text, the text its list last
 answered, whether a search runs, its status line: "Joining…", "Not
 opened…"), `popover` (the link popover's input, the URL its preview shows,

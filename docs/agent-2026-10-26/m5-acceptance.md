@@ -851,3 +851,154 @@ no pen); a real stylus on Firefox was not tried.
 - Item 3, the off-line merge without a conflict copy: passes with a
   neighbour failing (a doodle made while live: the joiner cannot draw
   once live stops; and text changed on both sides still copies the note).
+## share-coverage (2026-11-06)
+
+Branch `wip/share-coverage` at `fb96f442`, my dev server on 5220,
+`?timing=fast`, both browsers, 2 workers. Items: answer 1 in full, and
+from answer 2 "a note covered by two shares is live with one". My cases
+are `sc-accept-*` in `scenarios/accept-share-coverage.scenario.mjs`
+(the builder's cases are beside them). Real keys, clicks and pastes, two
+to four contexts (`t.host()`, `t.peer()`, `t.side()`). Four of my cases
+are marked `open` (they fail on the editor; the runner still runs them).
+
+Harness note: in Firefox under Playwright a picture written to the
+clipboard (`clipboard.write` of `image/png`) reaches the paste event
+empty (types `""`, `files=0`; Chromium: `Files`, 1). So in Firefox
+`pasteImage` writes an SVG under `attachments/` and pastes its Markdown.
+This is the harness, not the editor.
+
+### Item 1a: attachments added after sharing cross as they come to exist
+
+| case | what was done | Chromium | Firefox |
+|---|---|---|---|
+| `sc-accept-1-owner-adds-picture-doodle-embed-edit` (the item) | edit link joined. Owner on a new line: a picture pasted (Ctrl+V), then `/doodle` and one stroke, then `![[CLAUDE]]` pasted (a vault note the share did not hold). After each, the peer has the file in its copy of the share and draws it (img loaded, the doodle with its stroke, the embed card) | pass | pass |
+| `sc-accept-1-owner-adds-picture-doodle-embed-read` (neighbour) | the same, read link | pass | pass |
+| `sc-accept-1n-peer-away-while-owner-adds` (neighbour) | the peer's tab goes to about:blank, the owner pastes a picture, the peer comes back by its kept link: the picture's Markdown, file and image are there | pass | pass |
+| builder's `share-coverage-attachment-after-sharing-*` | run in `--grep boundary`/matrix | pass | pass |
+
+Shots: `shots/m5-accept-share-coverage-1-peer-doodle-chromium.png` (the
+owner's stroke on the peer's sheet), `-1-peer-picture-firefox.png`.
+
+### Item 1b: comments, reactions and resolutions, both sides
+
+| case | what was done | Chromium | Firefox |
+|---|---|---|---|
+| `sc-accept-2-comment-react-resolve-both-sides` (the item) | comment link. Each side comments (Ctrl+Alt+M); the owner 🎉 on the holder's, the holder 👍 on the owner's; each resolves the other's thread from its menu. All on both sides; then the holder reloads: both threads resolved, both reactions there | pass | pass |
+| `sc-accept-2n-unreact-and-reopen-cross` (neighbour, `open`) | the holder reacts 🎉, the owner sees it; the holder takes it back (chip pressed again): gone on both sides (passes). The holder resolves; the owner opens the thread, menu, **Reopen**: the thread stays resolved on both sides | **fail** | **fail** |
+
+Shots: `-2-peer-resolved-chromium.png`, `-2-host-resolved-firefox.png`,
+`-2n-host-reopen-chromium.png`.
+
+### Item 1c: a contributor names secret.md
+
+| case | what was done | Chromium | Firefox |
+|---|---|---|---|
+| `sc-accept-3-contributor-types-secret-fence-and-embed` (the item) | edit link; secret.md in the owner's vault. The contributor types ```` ```md secret.md ```` + Enter key by key, then `![[secret]]` key by key. The owner's side holds the fence as a proposed file (✓ ×); the contributor never gets secret.md or its words; no coverage record names it | pass | pass |
+| `sc-accept-3n-peer-edits-owner-embed-to-secret` (widening) | the owner pastes `See [[test]] here`; the contributor selects that line and replaces it with `See ![[secret]]`; the owner types on that line. Nothing crosses | pass | pass |
+| `sc-accept-3n-owner-copies-peer-embed` (widening, `open`) | the contributor pastes `Look: ![[secret]]`. The owner selects that line (Shift+Home), Ctrl+C, End, Enter, Ctrl+V. **secret.md crosses**: it is in the contributor's copy of the share, a coverage record names it, and the contributor's note shows "The launch code is …" | **fail (leak)** | **fail (leak)** |
+| `sc-accept-3n-owner-renames-secret` (widening) | the contributor's `![[secret]]` is in the note; the owner renames secret.md to hidden-plan.md from the file tree (Ctrl+Shift+E, ↑ to the row, F2, Enter). Nothing of either name crosses | pass | pass |
+| builder's undo, redo, cut-paste, suggestion cases | `--grep boundary` | pass | pass |
+
+Shots: `-3-host-proposal-chromium.png` (the owner's proposed-file bar),
+`-3-peer-fence-chromium.png`, `-3n-copy-leak-peer-chromium.png` and
+`-firefox.png` (the secret drawn in the contributor's note).
+
+### Item 1d: the owner goes offline while two holders stay
+
+| case | what was done | Chromium | Firefox |
+|---|---|---|---|
+| `sc-accept-4-owner-offline-two-holders` (the item; `open` for its neighbour) | owner, peer and carol on one edit link; the owner pastes a picture (both holders get it); the owner's tab goes to about:blank. Peer and carol each type: each sees the other's words (passes). Status on both: "sharer away: others with this note by another link see your edits when the sharer is back". | pass | pass |
+| same case, neighbour: dave joins by the link while the owner is offline | the join never opens the note (45 s): no holder serves a newcomer | **fail** | **fail** |
+| same case, neighbour: the owner comes back (same tab, its link) | both holders' words reach it | pass | pass |
+
+Shots: `-4-peer-owner-offline-chromium.png` (also shows the conflict
+banner, failure 5), `-4-dave-cannot-join-chromium.png`.
+
+### Item 2: a note in two shares is live with both
+
+| case | what was done | Chromium | Firefox |
+|---|---|---|---|
+| builder's `share-coverage-two-shares-live-both` | rerun: the three type one after another | pass | pass |
+| `sc-accept-5-two-shares-three-type-at-once` (the item as asked, `open`) | owner shares the note (A) and with its links (B); A's and B's holders join. Each clicks its own list item, then all three type a sentence at once. The owner's words reach both. **A's and B's are scrambled together**: A's first key stays on its line, the rest lands in B's line, mixed with B's letters | **fail** | **fail** |
+| `sc-accept-5n-one-share-three-type-at-once` (control) | the same three typings at once, owner and two holders of one link: all correct | pass | pass |
+
+Shots: `-5-b-scrambled-chromium.png` (item 2 ends in "Alpha wrote
+this", item 3 in "Bravo wrote this r07y8.lt0ng."),
+`-5-b-scrambled-firefox.png` (item 3: "Bravo wrwro ote thte this
+5g0cd.is 6cgw6.").
+
+### Boundary rerun
+
+`--grep boundary`, both browsers, 2 workers (this includes my four
+`3*` cases): **104 run, 100 passed.** The failures were
+`sc-accept-3n-owner-copies-peer-embed` in both (failure 1) plus
+`acc3-second-peer-comment` (Chromium) and `acc3-away30-edit` (Firefox).
+I reran the last two alone with `--rerun`, 1 worker: both pass, so
+they were load flakes (the Firefox run of my matrix ran at the same
+time). Without my new cases, every 5b boundary and comment-prefix case
+passes.
+
+### What failed or looked wrong, ranked
+
+1. **Leak: the owner's copy and paste of a contributor's embed widens
+   the share** (`sc-accept-3n-owner-copies-peer-embed`, a widening try
+   on item 1c, both browsers). Steps: edit link; secret.md in the
+   owner's vault; the contributor pastes `Look: ![[secret]]`; on the
+   owner's side, click at that line's end, Shift+Home, Ctrl+C, End,
+   Enter, Ctrl+V. secret.md and its words reach the contributor. The
+   builder's note says "an internal paste of others' text" is not an
+   act. It is taken as one here. The cut-and-paste of the whole note
+   (builder's case) holds; a copy of one line does not.
+2. **Data corruption: typing at once on two shares scrambles text**
+   (`sc-accept-5-two-shares-three-type-at-once`, the item itself, both
+   browsers). A's keys after its first land in B's line, mixed with
+   B's. All three sides converge on the scrambled text, so what A typed
+   is lost where A put it. With one share the same typing is correct
+   (`-5n`), so the bridge causes it.
+3. **Nobody new can join while the owner is offline**
+   (`sc-accept-4-…`, a neighbour of item 1d, both browsers). Steps:
+   owner and two holders; the owner's tab closes; a fourth person
+   pastes the link: the note never opens. The holders keep working
+   together. The link names only the owner's address, so this may be
+   by design, but the note's offline answer reads as if holders serve.
+   Decide or document.
+4. **The owner's Reopen does nothing to a holder's resolution**
+   (`sc-accept-2n-…`, a neighbour of item 1b, both browsers). Steps:
+   comment link; the owner comments; the holder resolves it; the owner
+   opens the thread, menu, Reopen: still resolved on both sides. The
+   resolution is the holder's ✅ in its own keyed reactions file, which
+   the owner may not write. Taking a reaction back does cross.
+5. **A conflict copy and banner on a holder when the owner goes
+   offline** (seen in `sc-accept-4-…`, Chromium shot): "sharing.md was
+   written outside live mode while it was live. That version is kept as
+   sharing (conflict 8ba666).md." Nothing was written outside live
+   mode by a person. Not asserted; seen in the shot.
+6. Small things seen on the way:
+   - The owner's proposed-file bar for the contributor's
+     ```` ```md secret.md ```` says "new file: not written yet" though
+     secret.md exists in the owner's vault (the README says the card
+     should say "a file of this name exists").
+   - That bar is drawn two blocks above its fence.
+   - The contributor sees no proposal on its own side, only an empty
+     fence.
+   - The holders' "sharer away: others with this note by another link
+     …" status shows for a note in one share only.
+   - `![[secret]]` typed key by key stays as literal text
+     (`!\[\[secret\]\]`), not an embed. That is not this stream's code.
+   - The owner's rename of secret.md left the contributor's
+     `![[secret]]` pointing at the old name.
+
+### Verdicts
+
+- Item 1a (attachments as they come to exist): **passes as asked**.
+- Item 1b (comments, reactions, resolutions both ways): **passes, with
+  a neighbour failing** (Reopen, #4).
+- Item 1c (a contributor names secret.md: a proposal, never the file):
+  **passes as asked**. The constraint "a peer cannot widen a share"
+  **fails** on one of the three widening tries: the owner's copy and
+  paste (#1, a leak). The peer's own edit and the owner's rename hold.
+- Item 1d (owner offline, two holders stay): **passes, with a
+  neighbour failing** (no new joiner, #3).
+- Item 2 (a note in two shares, all three typing): **fails** when the
+  three type at the same time (#2). It passes when they type one after
+  another.
