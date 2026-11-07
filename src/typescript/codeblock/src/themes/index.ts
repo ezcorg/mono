@@ -25,7 +25,8 @@ export const codeblockTheme = EditorView.theme({
         outline: 'none',
         fontSize: TFS,
         color: 'var(--cm-toolbar-color)',
-        padding: '0 2px 0 6px',
+        padding: 0,
+        paddingInline: '6px 2px',
         width: '100%',
         flex: 1,
         // The field's own text stays selectable inside the chrome below.
@@ -68,8 +69,8 @@ export const codeblockTheme = EditorView.theme({
 
             '& > .cm-search-result-icon': {
                 fontSize: TFS,
-                textAlign: 'right',
-                paddingRight: '3px',
+                textAlign: 'end',
+                paddingInlineEnd: '3px',
                 boxSizing: 'border-box',
                 width: 'var(--cm-gutter-lineno-width)',
                 minWidth: 'var(--cm-icon-col-width, 2ch)',
@@ -87,7 +88,8 @@ export const codeblockTheme = EditorView.theme({
         },
         '& > .cm-search-result-label': {
             flex: 1,
-            padding: '0 2px 0 6px',
+            padding: 0,
+            paddingInline: '6px 2px',
             minWidth: '0',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -117,8 +119,8 @@ export const codeblockTheme = EditorView.theme({
         fontSize: TFS,
         color: 'var(--cm-foreground)',
         fontFamily: 'var(--cm-icon-font-family)',
-        paddingRight: '3px',
-        textAlign: 'right',
+        paddingInlineEnd: '3px',
+        textAlign: 'end',
         boxSizing: 'border-box',
         width: 'var(--cm-gutter-lineno-width)',
         minWidth: 'var(--cm-icon-col-width, 2ch)',

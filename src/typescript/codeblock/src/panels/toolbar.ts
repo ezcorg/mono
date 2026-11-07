@@ -8,7 +8,7 @@
  */
 import { EditorView, Panel } from "@codemirror/view";
 import { StateEffect, StateField } from "@codemirror/state";
-import { CodeblockFacet, openFileEffect, currentFileField, regionField, setRegionEffect, setThemeEffect, setLanguageEffect, refreshTabsEffect, lineWrappingCompartment, lineNumbersCompartment, foldGutterCompartment, persistFile, closeFile, numberedLines } from "../editor";
+import { CodeblockFacet, openFileEffect, currentFileField, regionField, setRegionEffect, setThemeEffect, setLanguageEffect, refreshTabsEffect, lineWrappingCompartment, lineNumbersCompartment, foldGutterCompartment, persistFile, closeFile, numberedLines, unsavedIn, onUnsavedChange } from "../editor";
 import type { ExtensionOrLanguage } from "../lsps";
 import { formatLineRange, lineRange, type LineRange } from "../utils/region";
 import { foldGutter } from "@codemirror/language";
@@ -489,6 +489,10 @@ export const toolbarPanel = (view: EditorView): Panel => {
         expandToolbar();
     }
 
+    // The field's tab says its file's unsaved edits with the strip's dot (as
+    // a workspace's tabs do), whatever the host's tabs say of it.
+    const offUnsaved = onUnsavedChange(view, () => core.setFieldDirty(unsavedIn(view)));
+
     // --- Panel lifecycle ---
     return {
         dom,
@@ -549,6 +553,7 @@ export const toolbarPanel = (view: EditorView): Panel => {
             }
         },
         destroy() {
+            offUnsaved();
             core.destroy();
             systemThemeQuery.removeEventListener('change', handleSystemThemeChange);
             if (autoHideEnabled) disableAutoHide();

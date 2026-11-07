@@ -209,6 +209,11 @@ export type CodeblockConfig = {
      *  where the host's files may not be written (a share's reader or
      *  commenter), so no Create, Save as, Rename or Delete is offered. */
     mayNameFiles?: () => boolean;
+    /** Whether edits are written as they are made, asked at each edit and
+     *  switch (the host's own "save as you type", which a reader turns on
+     *  and off): off, the edits wait for `persistFile` (a host's save). The
+     *  settings' `autosave` must also be on. Unset: the settings alone. */
+    autosave?: () => boolean;
     /**
      * When a file's language server is started: `open` (the default) as
      * soon as the file is open, so its diagnostics show at rest; `focus`
@@ -365,6 +370,40 @@ export type FileEvent =
 
 const fileListeners = new WeakMap<EditorView, Set<(event: FileEvent) => void>>();
 
+/** Whether each view's open file has edits not yet written. */
+const unsavedFlags = new WeakMap<EditorView, () => boolean>();
+const unsavedListeners = new WeakMap<EditorView, Set<() => void>>();
+
+/** Whether an edit in this state is written as it is made: the settings'
+ *  autosave and the host's (`CodeblockConfig.autosave`) both on. */
+function autosaving(state: EditorState): boolean {
+    return state.field(settingsField).autosave && (state.facet(CodeblockFacet).autosave?.() ?? true);
+}
+
+/** Whether `view`'s open file has edits not yet written (a tab's dirty dot:
+ *  the code window's tabs say it as a workspace's do). */
+export function unsavedIn(view: EditorView): boolean {
+    return unsavedFlags.get(view)?.() ?? false;
+}
+
+const pendingFlags = new WeakMap<EditorView, () => boolean>();
+
+/** Whether a write of `view`'s file is coming or under way: edits waiting
+ *  out autosave's pause, or a write not yet landed (a test waits on it; with
+ *  autosave off, unsaved edits wait for a save and are not pending). */
+export function writePending(view: EditorView): boolean {
+    return pendingFlags.get(view)?.() ?? false;
+}
+
+/** Be told when `unsavedIn(view)` changes (after the update that changed
+ *  it, so a listener may dispatch). Returns an unsubscribe. */
+export function onUnsavedChange(view: EditorView, listener: () => void): () => void {
+    let listeners = unsavedListeners.get(view);
+    if (!listeners) unsavedListeners.set(view, (listeners = new Set()));
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+
 function emitFileEvent(view: EditorView, event: FileEvent) {
     for (const listener of fileListeners.get(view) ?? []) listener(event);
 }
@@ -467,7 +506,7 @@ export const renderMarkdownCode = (code: any, parser: any, highlighter: Highligh
 };
 
 // Main codeblock factory
-export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer }: CodeblockConfig) => {
+export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, language, blankLabel, toolbar = true, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, autosave, languageServer }: CodeblockConfig) => {
     // Merge dark flag into initial settings for backward compat
     const resolvedSettings: Partial<EditorSettings> = { ...settings };
     if (dark !== undefined && !('theme' in resolvedSettings)) {
@@ -478,7 +517,7 @@ export const codeblock = ({ content, fs, cwd, filepath, range, anonymous, langua
     const wrapLines = resolvedSettings.lineWrap === true; // default false
 
     return [
-        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, languageServer })),
+        configCompartment.of(CodeblockFacet.of({ content, fs, filepath, range, anonymous, cwd, language, blankLabel, toolbar, toolbarLayout, search, files, versions, create, detached, svgPreview, dark, settings, typescript, tabs, activateTab, closeTab, addTab, commands, fileless, mayNameFiles, autosave, languageServer })),
         InitialSettingsFacet.of(resolvedSettings),
         currentFileField,
         regionField,
@@ -584,10 +623,25 @@ const codeblockView = ViewPlugin.define((view) => {
     // by a file's contents arriving, so opening and leaving a file (an image,
     // a file with CRLFs) writes nothing.
     let dirty = false;
+    // Said when it changes (a tab's dot), a microtask later: it changes
+    // inside an update, where a listener could not dispatch.
+    const markDirty = (on: boolean) => {
+        if (dirty === on) return;
+        dirty = on;
+        queueMicrotask(() => { for (const listener of unsavedListeners.get(view) ?? []) listener(); });
+    };
+    unsavedFlags.set(view, () => dirty);
 
     // Writes of the open file, one after another (a later save never lands
     // before an earlier one), awaitable as a whole by `persistFile`.
     let writing: Promise<void> = Promise.resolve();
+    // Writes queued or under way, for `writePending`.
+    let inFlight = 0;
+    const track = (write: () => Promise<void>) => () => {
+        inFlight++;
+        return write().finally(() => { inFlight--; });
+    };
+    pendingFlags.set(view, () => inFlight > 0 || (dirty && autosaving(view.state)));
 
     // For a region: the whole file as it was last loaded or saved, and where
     // the region's lines are in it. The region field mirrors `region`.
@@ -665,7 +719,7 @@ const codeblockView = ViewPlugin.define((view) => {
         } catch (error) {
             console.error(`Failed to save ${path}`, error);
             // Still unsaved: the next edit, switch or persist tries again.
-            if (view.state.field(currentFileField).path === path) dirty = true;
+            if (view.state.field(currentFileField).path === path) markDirty(true);
             emitFileEvent(view, { type: 'error', path, error });
             return;
         }
@@ -692,12 +746,12 @@ const codeblockView = ViewPlugin.define((view) => {
     const writeNow = (): Promise<void> => {
         save.cancel();
         const fileState = view.state.field(currentFileField);
-        if (view.state.facet(CodeblockFacet).detached) dirty = false;
+        if (view.state.facet(CodeblockFacet).detached) markDirty(false);
         if (!fileState.path || fileState.loading || fileState.preview || !dirty) return writing;
-        dirty = false;
+        markDirty(false);
         const path = fileState.path;
         const content = view.state.doc.toString();
-        writing = writing.then(() => store(path, content));
+        writing = writing.then(track(() => store(path, content)));
         return writing;
     };
 
@@ -711,7 +765,7 @@ const codeblockView = ViewPlugin.define((view) => {
         if (open && latest !== saved) await fs.writeFile(copy, whole(latest)).catch(console.error);
         emitFileEvent(view, { type: 'conflict', path, copy });
         if (!open) return;
-        dirty = false;
+        markDirty(false);
         void handleOpen(path, true);
     }
 
@@ -989,11 +1043,11 @@ const codeblockView = ViewPlugin.define((view) => {
         save.cancel();
         // Only edits are written back: an image, or a file opened and left
         // untouched, is not.
-        if (activePath && dirty && view.state.field(settingsField).autosave) {
-            dirty = false;
+        if (activePath && dirty && autosaving(view.state)) {
+            markDirty(false);
             const oldPath = activePath;
             const oldContent = view.state.doc.toString();
-            writing = writing.then(() => store(oldPath, oldContent, true));
+            writing = writing.then(track(() => store(oldPath, oldContent, true)));
             await writing;
         }
         try {
@@ -1224,14 +1278,14 @@ const codeblockView = ViewPlugin.define((view) => {
 
             // A file arriving replaces whatever was unsaved (written, or
             // given up with autosave off, when it was opened).
-            if (u.transactions.some(isLoad)) dirty = false;
+            if (u.transactions.some(isLoad)) markDirty(false);
             const edited = !receivingExternalUpdate && u.transactions.some((tr) => tr.docChanged && !isLoad(tr) && !tr.annotation(syncFromHost));
             const file = u.state.field(currentFileField);
             if (u.transactions.some((tr) => tr.effects.some((e) => e.is(closeFileEffect)))) {
                 // Nothing of the file's is written from here: not its pending
                 // save, nor an open still reading.
                 save.cancel();
-                dirty = false;
+                markDirty(false);
                 activePath = null;
                 shown = null;
                 region = null;
@@ -1255,8 +1309,8 @@ const codeblockView = ViewPlugin.define((view) => {
                 queueMicrotask(() => emitFileEvent(view, { type: 'load', path }));
             }
             if (edited && file.path && !file.loading && !file.preview && !u.state.facet(CodeblockFacet).detached) {
-                dirty = true;
-                if (u.state.field(settingsField).autosave) save();
+                markDirty(true);
+                if (autosaving(u.state)) save();
             }
 
             // Live SVG preview update

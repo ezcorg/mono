@@ -81,6 +81,27 @@ describe('The field, as files open', () => {
         core.destroy();
         core.dom.remove();
     });
+
+    it('keeps a name typed after the file it opened, when that file arrives late', () => {
+        // A workspace's new tab: a code file chosen, read slowly, and the
+        // next name already being typed when it arrives.
+        const opened: string[] = [];
+        const core = make(opened);
+        document.body.append(core.dom);
+        typeInto(core, 'example.ts');
+        (core as unknown as { handleSearchResult(r: unknown): void }).handleSearchResult({ id: 'example.ts', path: 'example.ts', match: 'path' });
+        expect(opened).toEqual(['example.ts']);
+        typeInto(core, 'te');
+        core.setFilePath('example.ts');
+        expect(core.input.value).toBe('te');
+        // Asked for and nothing typed since: named, as before.
+        typeInto(core, 'b.md');
+        (core as unknown as { handleSearchResult(r: unknown): void }).handleSearchResult({ id: 'b.md', path: 'b.md', match: 'path' });
+        core.setFilePath('b.md');
+        expect(core.input.value).toBe('b.md');
+        core.destroy();
+        core.dom.remove();
+    });
 });
 
 describe('Create new file, for a language', () => {

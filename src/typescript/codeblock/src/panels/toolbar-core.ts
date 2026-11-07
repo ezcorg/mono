@@ -12,6 +12,7 @@ import { extOrLanguageToLanguageId } from "../lsps";
 import { Seti } from "@m234/nerd-fonts/fs";
 import { fileOperations, pathTaken, type FileOperations, type FileSearch, type SearchHit, type VfsInterface } from "@joinezco/storage";
 import { StyleModule } from "style-mod";
+import { TabStrip } from "./tab-strip";
 import { vscodeStyleMod } from "../themes/vscode";
 
 // ---------------------------------------------------------------------------
@@ -450,7 +451,8 @@ const toolbarStyleModule = new StyleModule({
         outline: 'none',
         fontSize: TFS,
         color: 'var(--cm-toolbar-color)',
-        padding: '0 2px 0 6px',
+        padding: 0,
+        paddingInline: '6px 2px',
         width: '100%',
         flex: 1,
     },
@@ -464,116 +466,8 @@ const toolbarStyleModule = new StyleModule({
         flex: 1,
         color: 'var(--cm-toolbar-color)',
     },
-    // The strip: the tabs and the field in one row that scrolls sideways
-    // when the tabs outgrow the bar (the scrollbar hidden; the wheel
-    // scrolls it; the active tab is brought into view). The dropdown stays
-    // outside it, hung from the panel, or the strip's overflow would cut
-    // it off.
-    '.cm-toolbar-strip': {
-        display: 'flex',
-        alignItems: 'center',
-        flex: '1 1 auto',
-        minWidth: 0,
-        overflowX: 'auto',
-        overflowY: 'hidden',
-        scrollbarWidth: 'none',
-    },
-    '.cm-toolbar-strip::-webkit-scrollbar': {
-        display: 'none',
-    },
-    // The group's other tabs (`ToolbarHost.tabs`), before and after the
-    // field, and "+" after the last: plain here, shaped by the host's
-    // styles (the markdown editor draws them as a window's tabs).
-    '.cm-toolbar-tabs': {
-        display: 'flex',
-        alignItems: 'stretch',
-        gap: '2px',
-        flex: 'none',
-        minWidth: 0,
-    },
-    '.cm-toolbar-tabs:empty': {
-        display: 'none',
-    },
-    '.cm-toolbar-tab': {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '6px',
-        maxWidth: '28ch',
-        padding: '0 8px',
-        border: 'none',
-        background: 'transparent',
-        color: 'var(--cm-command-result-color)',
-        fontFamily: 'var(--cm-font-family)',
-        fontSize: TFS,
-        lineHeight: 1.4,
-        whiteSpace: 'nowrap',
-        cursor: 'pointer',
-        opacity: 0.7,
-    },
-    '.cm-toolbar-tab:hover, .cm-toolbar-tab:focus-visible': {
-        opacity: 1,
-    },
-    '.cm-toolbar-tab-icon': {
-        fontFamily: 'var(--cm-icon-font-family)',
-        flex: 'none',
-    },
-    '.cm-toolbar-tab-label': {
-        minWidth: 0,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-    },
-    '.cm-toolbar-tab-close': {
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flex: 'none',
-        width: '16px',
-        height: '16px',
-        margin: '0 0 0 2px',
-        padding: 0,
-        border: 'none',
-        borderRadius: '4px',
-        background: 'transparent',
-        color: 'inherit',
-        font: 'inherit',
-        fontSize: '13px',
-        lineHeight: 1,
-        cursor: 'pointer',
-        opacity: 0.6,
-    },
-    '.cm-toolbar-tab-close:hover, .cm-toolbar-tab-close:focus-visible': {
-        opacity: 1,
-        background: 'color-mix(in srgb, currentColor 15%, transparent)',
-    },
-    '.cm-toolbar-tab-close[hidden]': {
-        display: 'none',
-    },
-    // Unsaved: a dot in the close button's place until it is pointed at
-    // (the tab, or the button itself), when the × is back.
-    '.cm-toolbar-tab-close.cm-toolbar-tab-dirty': {
-        fontSize: 0,
-        opacity: 0.8,
-    },
-    '.cm-toolbar-tab-close.cm-toolbar-tab-dirty::before': {
-        content: '""',
-        width: '7px',
-        height: '7px',
-        borderRadius: '50%',
-        background: 'currentColor',
-    },
-    '.cm-toolbar-tab:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty, .cm-toolbar-input-container:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty, .cm-toolbar-tab-close.cm-toolbar-tab-dirty:focus-visible': {
-        fontSize: '13px',
-    },
-    '.cm-toolbar-tab:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-input-container:hover > .cm-toolbar-tab-close.cm-toolbar-tab-dirty::before, .cm-toolbar-tab-close.cm-toolbar-tab-dirty:focus-visible::before': {
-        display: 'none',
-    },
-    '.cm-toolbar-tab-struck .cm-toolbar-tab-label, .cm-toolbar-field-struck .cm-toolbar-input': {
-        textDecoration: 'line-through',
-    },
-    '.cm-toolbar-tab-add': {
-        padding: '0 7px',
-        fontSize: '1.15em',
-    },
+    // The strip's own rules (its row, the tabs, the close button and the
+    // dirty dot) are tab-strip.ts's: it mounts them with the strip.
     // Sized to the FULL gutter width (line numbers + fold gutter) —
     // matching `.cm-search-result-icon-container` below — so the toolbar
     // input that follows starts at the same x as the code content (which
@@ -595,8 +489,8 @@ const toolbarStyleModule = new StyleModule({
         fontSize: TFS,
         color: 'var(--cm-foreground)',
         fontFamily: 'var(--cm-icon-font-family)',
-        paddingRight: '3px',
-        textAlign: 'right',
+        paddingInlineEnd: '3px',
+        textAlign: 'end',
         boxSizing: 'border-box',
         width: 'var(--cm-gutter-lineno-width, 2em)',
         minWidth: 'var(--cm-icon-col-width, 2em)',
@@ -644,8 +538,8 @@ const toolbarStyleModule = new StyleModule({
             minWidth: 'var(--cm-icon-col-width, 2em)',
             '& > .cm-search-result-icon': {
                 fontSize: TFS,
-                textAlign: 'right',
-                paddingRight: '3px',
+                textAlign: 'end',
+                paddingInlineEnd: '3px',
                 boxSizing: 'border-box',
                 width: 'var(--cm-gutter-lineno-width, 2em)',
                 minWidth: 'var(--cm-icon-col-width, 2em)',
@@ -662,7 +556,8 @@ const toolbarStyleModule = new StyleModule({
         },
         '& > .cm-search-result-label': {
             flex: 1,
-            padding: '0 2px 0 6px',
+            padding: 0,
+            paddingInline: '6px 2px',
             minWidth: '0',
         },
         // A settings row's word on what is in effect, at its end.
@@ -739,11 +634,8 @@ export class ToolbarCore {
     readonly tabsBefore: HTMLElement;
     readonly tabsAfter: HTMLElement;
     readonly closeButton: HTMLButtonElement;
-    private activeTabId: string | null = null;
-    private stripObserver: ResizeObserver | null = null;
-    /** The tabs drawn now, by what they show, and "+" (`refreshTabs`). */
-    private drawnTabs = new Map<string, HTMLElement>();
-    private addButton: HTMLButtonElement | null = null;
+    /** The strip itself (tab-strip.ts): shared with every tab strip there is. */
+    readonly tabStrip: TabStrip;
 
     private host: ToolbarHost;
     private fileOps: FileOperations;
@@ -795,6 +687,8 @@ export class ToolbarCore {
     private inputTouched = false;
     /** The path the toolbar itself asked the host to open, until the host reports a file. */
     private opening: string | null = null;
+    /** The field typed in since `opening` was asked for. */
+    private typedSinceOpen = false;
     /** What the field says instead of the path (the language of an unnamed
      *  block whose file is a stand-in); back to it whenever the field resets. */
     private shownAs: string | null = null;
@@ -829,11 +723,6 @@ export class ToolbarCore {
         this.stateIcon.className = "cm-toolbar-state-icon";
         this.setGlyph(SEARCH_ICON);
         this.stateIconContainer.appendChild(this.stateIcon);
-        this.strip = document.createElement("div");
-        this.strip.className = "cm-toolbar-strip";
-        this.dom.appendChild(this.strip);
-        this.strip.appendChild(this.stateIconContainer);
-
         this.inputContainer = document.createElement("div");
         this.inputContainer.className = "cm-toolbar-input-container";
         this.input = document.createElement("input");
@@ -848,43 +737,23 @@ export class ToolbarCore {
         this.input.setAttribute("autocapitalize", "off");
         this.input.setAttribute("autocorrect", "off");
         this.inputContainer.appendChild(this.input);
-        this.strip.appendChild(this.inputContainer);
 
-        // The group's tabs: the ones before the field, the ones after it
-        // with "+", and the field's own close button. Empty, and hidden,
-        // for a host without tabs.
-        this.tabsBefore = document.createElement("div");
-        this.tabsBefore.className = "cm-toolbar-tabs cm-toolbar-tabs-before";
-        this.strip.insertBefore(this.tabsBefore, this.stateIconContainer);
-        this.closeButton = document.createElement("button");
-        this.closeButton.type = "button";
-        this.closeButton.className = "cm-toolbar-tab-close";
-        this.closeButton.textContent = "×";
-        this.closeButton.hidden = true;
-        this.closeButton.addEventListener("mousedown", (e) => e.preventDefault());
-        this.closeButton.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (this.activeTabId !== null) this.host.closeTab?.(this.activeTabId);
+        // The strip (tab-strip.ts): the group's tabs before and after the
+        // field, "+" after the last, the field's own close button. Empty,
+        // and hidden, for a host without tabs.
+        this.tabStrip = new TabStrip(this.stateIconContainer, this.inputContainer, () => ({
+            activate: (id) => this.host.activateTab?.(id),
+            close: (id) => this.host.closeTab?.(id),
+            add: () => this.host.addTab?.(),
+        }), (start, left) => {
+            if (this.dom.style.getPropertyValue("--cm-toolbar-tab-start") !== start) this.dom.style.setProperty("--cm-toolbar-tab-start", start);
+            if (this.dom.style.getPropertyValue("--cm-toolbar-tab-left") !== left) this.dom.style.setProperty("--cm-toolbar-tab-left", left);
         });
-        this.inputContainer.appendChild(this.closeButton);
-        this.tabsAfter = document.createElement("div");
-        this.tabsAfter.className = "cm-toolbar-tabs cm-toolbar-tabs-after";
-        this.strip.appendChild(this.tabsAfter);
-        // The strip scrolled: the dropdown follows the field. The wheel's
-        // vertical turn scrolls it sideways, as a tab bar's does.
-        this.strip.addEventListener("scroll", () => this.placeTab());
-        this.strip.addEventListener("wheel", (e) => {
-            if (this.strip.scrollWidth <= this.strip.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-            e.preventDefault();
-            this.strip.scrollLeft += e.deltaY;
-        }, { passive: false });
-        if (typeof ResizeObserver !== "undefined") {
-            // The strip resized, or the field (grown to a name that arrived
-            // after the tabs were drawn): the field kept in view, the edges marked.
-            this.stripObserver = new ResizeObserver(() => this.settleStrip());
-            this.stripObserver.observe(this.strip);
-            this.stripObserver.observe(this.inputContainer);
-        }
+        this.strip = this.tabStrip.dom;
+        this.tabsBefore = this.tabStrip.tabsBefore;
+        this.tabsAfter = this.tabStrip.tabsAfter;
+        this.closeButton = this.tabStrip.closeButton;
+        this.dom.appendChild(this.strip);
 
         this.resultsList = document.createElement("ul");
         this.resultsList.className = "cm-search-results";
@@ -912,121 +781,33 @@ export class ToolbarCore {
 
     /** The group's tabs drawn again from the host (`ToolbarHost.tabs`):
      *  the active one is the field, the others stand before and after it
-     *  in the group's order, "+" after the last. Where the field stands is
-     *  published as `--cm-toolbar-tab-left` for the dropdown to hang from. */
+     *  in the group's order, "+" after the last (tab-strip.ts). Where the
+     *  field stands is published as `--cm-toolbar-tab-start` (and
+     *  `--cm-toolbar-tab-left`) for the dropdown to hang from. */
     refreshTabs() {
-        const tabs = this.host.tabs?.() ?? [];
-        this.dom.classList.toggle("cm-toolbar-tabbed", tabs.length > 0);
-        this.closeButton.hidden = tabs.length === 0;
-        this.activeTabId = null;
-        // Whether the field is the first thing in the strip: a host's styles
-        // may lay the first tab out differently (on the gutter's column).
-        const active = Math.max(0, tabs.findIndex((tab) => tab.active));
-        this.dom.classList.toggle("cm-toolbar-first-active", tabs.length === 0 || active === 0);
-        const before: HTMLElement[] = [];
-        const after: HTMLElement[] = [];
-        // A tab drawn as it was is kept, not drawn again (a tab's dot
-        // coming and going, another tab shown): nothing in the strip is
-        // taken down and put back that has not changed.
-        const drawn = new Map<string, HTMLElement>();
-        this.inputContainer.classList.toggle("cm-toolbar-field-struck", !!tabs[active]?.struck);
-        if (tabs.length) {
-            this.activeTabId = tabs[active].id;
-            this.closeButton.title = `Close ${tabs[active].label}`;
-            this.closeButton.classList.toggle("cm-toolbar-tab-dirty", !!tabs[active].dirty);
-            this.closeButton.setAttribute("aria-label", `Close ${tabs[active].label}`);
-            tabs.forEach((tab, i) => {
-                if (i === active) return;
-                const signature = [tab.id, tab.label, tab.icon, tab.iconColor ?? "", tab.dirty ? "1" : ""].join("\0");
-                const element = this.drawnTabs.get(signature) ?? this.renderTab(tab);
-                drawn.set(signature, element);
-                (i < active ? before : after).push(element);
-            });
-            if (!this.addButton) {
-                const add = document.createElement("button");
-                add.type = "button";
-                add.className = "cm-toolbar-tab cm-toolbar-tab-add";
-                add.textContent = "+";
-                add.title = "Open a file in a new tab";
-                add.setAttribute("aria-label", "Open a file in a new tab");
-                add.addEventListener("mousedown", (e) => e.preventDefault());
-                add.addEventListener("click", (e) => { e.stopPropagation(); this.host.addTab?.(); });
-                this.addButton = add;
-            }
-            after.push(this.addButton);
-        }
-        this.drawnTabs = drawn;
-        const same = (parent: HTMLElement, children: HTMLElement[]) =>
-            parent.children.length === children.length && children.every((child, i) => parent.children[i] === child);
-        if (!same(this.tabsBefore, before)) this.tabsBefore.replaceChildren(...before);
-        if (!same(this.tabsAfter, after)) this.tabsAfter.replaceChildren(...after);
-        this.placeTab();
-        this.settleStrip();
+        const tabs = (this.host.tabs?.() ?? []).map((tab) => (tab.active && this.fieldDirty ? { ...tab, dirty: true } : tab));
+        this.tabStrip.update(tabs);
+        this.dom.classList.toggle("cm-toolbar-tabbed", this.tabStrip.tabbed);
+        // Whether the field is the first thing in the strip: a code window
+        // lays the first tab out on the gutter's column.
+        this.dom.classList.toggle("cm-toolbar-first-active", this.tabStrip.firstActive);
     }
 
-    /** Once laid out, the active tab brought into view: in the next frame,
-     *  and once more a moment later, for what lays out after it (the field
-     *  grown to a name that arrives late, a block shown by its tab from
-     *  hidden). Reads happen outside the resize observer's own turn, so
-     *  they never queue it against itself. */
-    private settleTimer: ReturnType<typeof setTimeout> | null = null;
     private settleStrip() {
-        requestAnimationFrame(() => {
-            if (this.strip.isConnected) this.revealActiveTab();
-        });
-        if (this.settleTimer) clearTimeout(this.settleTimer);
-        this.settleTimer = setTimeout(() => {
-            this.settleTimer = null;
-            if (this.strip.isConnected) this.revealActiveTab();
-        }, 80);
+        this.tabStrip.settle();
     }
 
-    /** The strip scrolled so the field (the active tab) is in view. */
-    private revealActiveTab() {
-        const strip = this.strip;
-        if (strip.scrollWidth <= strip.clientWidth) return;
-        const left = this.stateIconContainer.offsetLeft - strip.offsetLeft;
-        const right = this.inputContainer.offsetLeft + this.inputContainer.offsetWidth - strip.offsetLeft;
-        // A little clear of the edge, not just inside it.
-        const clear = 16;
-        if (left < strip.scrollLeft + clear) strip.scrollLeft = Math.max(0, left - clear);
-        else if (right > strip.scrollLeft + strip.clientWidth - clear) strip.scrollLeft = right - strip.clientWidth + clear;
+    /** The field's own file has unsaved edits (a code view's, told by its
+     *  editor): its tab shows the dot, whatever the host's tabs say. */
+    private fieldDirty = false;
+    setFieldDirty(on: boolean) {
+        if (this.fieldDirty === on) return;
+        this.fieldDirty = on;
+        this.refreshTabs();
     }
 
-
-    private renderTab(tab: ToolbarTab): HTMLElement {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = tab.struck ? "cm-toolbar-tab cm-toolbar-tab-struck" : "cm-toolbar-tab";
-        button.title = tab.label;
-        const icon = document.createElement("span");
-        icon.className = "cm-toolbar-tab-icon";
-        icon.textContent = tab.icon;
-        if (tab.iconColor) icon.style.color = tab.iconColor;
-        const label = document.createElement("span");
-        label.className = "cm-toolbar-tab-label";
-        label.textContent = tab.label;
-        // A close button inside a button is not allowed: a span with the role.
-        const close = document.createElement("span");
-        close.className = "cm-toolbar-tab-close";
-        close.setAttribute("role", "button");
-        close.setAttribute("aria-label", `Close ${tab.label}`);
-        close.tabIndex = 0;
-        close.textContent = "×";
-        if (tab.dirty) close.classList.add("cm-toolbar-tab-dirty");
-        close.addEventListener("click", (e) => { e.stopPropagation(); this.host.closeTab?.(tab.id); });
-        close.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); this.host.closeTab?.(tab.id); } });
-        button.append(icon, label, close);
-        button.addEventListener("mousedown", (e) => e.preventDefault());
-        button.addEventListener("click", (e) => { e.stopPropagation(); this.host.activateTab?.(tab.id); });
-        return button;
-    }
-
-    /** Where the field's icon column starts, within the panel (the strip's
-     *  scroll taken off: the dropdown is the panel's, not the strip's). */
     private placeTab() {
-        const left = `${this.stateIconContainer.offsetLeft - this.strip.scrollLeft}px`;
-        if (this.dom.style.getPropertyValue("--cm-toolbar-tab-left") !== left) this.dom.style.setProperty("--cm-toolbar-tab-left", left);
+        this.tabStrip.place();
     }
 
     // -----------------------------------------------------------------------
@@ -1041,7 +822,10 @@ export class ToolbarCore {
     setFilePath(path: string | null, shownAs?: string) {
         const asked = this.opening !== null && ToolbarCore.splitLines(this.opening).file === path;
         this.opening = null;
-        const typing = !asked && this.inputTouched && document.activeElement === this.input;
+        // Typing is kept: a file that opens on its own, or the one asked for
+        // arriving after the field was typed in again (a new tab's code file
+        // read slowly, the next name already being typed over it).
+        const typing = (!asked || this.typedSinceOpen) && this.inputTouched && document.activeElement === this.input;
         this.currentFilePath = path;
         this.shownAs = shownAs ?? null;
         if (typing || this.namingMode.active || this.settingsMode.active) return;
@@ -1062,7 +846,10 @@ export class ToolbarCore {
     private open(path: string, options?: { skipSave?: boolean; find?: string; newTab?: boolean }): Promise<void> {
         // A file asked for in a new tab opens in another editor: this field
         // never names it.
-        if (!options?.newTab) this.opening = path;
+        if (!options?.newTab) {
+            this.opening = path;
+            this.typedSinceOpen = false;
+        }
         return Promise.resolve(this.host.openFile(path, options));
     }
 
@@ -1077,8 +864,7 @@ export class ToolbarCore {
 
     destroy() {
         this.cancelAiClassify();
-        this.stripObserver?.disconnect();
-        if (this.settleTimer) clearTimeout(this.settleTimer);
+        this.tabStrip.destroy();
         document.removeEventListener("click", this.handleClickOutsideBound);
     }
 
@@ -2536,6 +2322,7 @@ export class ToolbarCore {
         const token = ++this.searchToken;
         this.selectedIndex = 0;
         this.inputTouched = true;
+        this.typedSinceOpen = true;
         this.resultsExpanded = false;
 
         if (this.deleteMode.active || this.overwriteMode.active || this.clearFilesystemPending) { this.input.value = ''; return; }
