@@ -643,7 +643,7 @@ function App() {
     let restoring: RestoreProgress | null = null;
     // A snapshot that could not be read, said to the editor once it is made.
     let restoreFailed: { error: string } | null = null;
-    const editorsNow = () => (workspaceRef.current ? workspaceRef.current.panes().map((pane) => pane.editor) : ed ? [ed] : []);
+    const editorsNow = () => (workspaceRef.current ? workspaceRef.current.panes().flatMap((pane) => pane.editors()) : ed ? [ed] : []);
     const sayProgress = (progress: RestoreProgress | { error: string } | null) => {
       for (const editor of editorsNow()) showVaultProgress(editor, progress);
     };
@@ -766,17 +766,21 @@ function App() {
           editor: () => optionsFor(false),
         });
         workspaceRef.current = ws;
-        const adopt = (pane: { editor: MarkdownEditor }) => {
-          testingOf(pane.editor)?.track('vault', vault.ready);
-          pane.editor.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
+        // Every tab's editor (a pane keeps one per tab), as it is made.
+        const adopt = (editor: MarkdownEditor) => {
+          testingOf(editor)?.track('vault', vault.ready);
+          editor.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
         };
-        ws.panes().forEach(adopt);
+        ws.panes().forEach((pane) => pane.editors().forEach(adopt));
+        const front = (editor: MarkdownEditor) => {
+          editorRef.current = editor;
+          (window as unknown as { editor?: MarkdownEditor }).editor = editor;
+        };
         ws.subscribe((event) => {
-          if (event.type === 'pane') adopt(event.pane);
-          if (event.type === 'focus') {
-            editorRef.current = event.pane.editor;
-            (window as unknown as { editor?: MarkdownEditor }).editor = event.pane.editor;
-          }
+          if (event.type === 'editor') adopt(event.editor);
+          // The page's `editor` is the focused pane's shown tab's.
+          if (event.type === 'focus') front(event.pane.editor);
+          if (event.type === 'show' && ws.focused() === event.pane) front(event.editor);
         });
         ed = ws.focused().editor;
         (window as unknown as { workspace?: Workspace }).workspace = ws;
@@ -890,7 +894,7 @@ function App() {
     const root = document.documentElement;
     if (themeMode === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeMode);
-    if (workspaceRef.current) for (const pane of workspaceRef.current.panes()) pane.editor.commands.setCodeblockTheme({ dark: isDark(themeMode) });
+    if (workspaceRef.current) for (const pane of workspaceRef.current.panes()) for (const editor of pane.editors()) editor.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     else editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     for (const peer of peersRef.current.values()) peer.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     themeModeRef.current = themeMode;
@@ -914,6 +918,8 @@ function App() {
 
       <div className={peerPanes.length ? `dev-panes${peerPanes.length > 1 ? ' dev-panes--many' : ''}` : 'dev-single'}>
       <MacWindow
+        // With tabs, the title bar is the top panes' heads (App.css).
+        className={TABS ? 'mac-window--tabs' : undefined}
         toolbarMountRef={toolbarMountRef}
         indicatorsMountRef={indicatorsMountRef}
         titlebarExtra={<ThemeToggle mode={themeMode} onChange={setThemeMode} />}

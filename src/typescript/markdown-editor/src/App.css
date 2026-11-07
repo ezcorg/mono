@@ -383,9 +383,40 @@
   letter-spacing: 0;
 }
 
-/* Tabs and splits (`?tabs`): the workspace fills the window under its
-   title bar; each pane scrolls on its own (src/lib/workspace). The note
-   keeps the plain demo's vertical padding. */
+/* Tabs and splits (`?tabs`): the title bar is the top panes' heads, on
+   the window's white (the note's surface): the traffic lights stand before
+   the tabs of the pane at the top's start, the theme switch where the
+   single editor has it, after the tabs of the pane at the top's end. The
+   bar itself only holds the two, over the heads, and lets every other
+   press through to the tabs. The panes say which of the workspace's edges
+   they stand on (`data-edges`, splits.ts). Each pane scrolls on its own
+   (src/lib/workspace). The note keeps the plain demo's vertical padding. */
+.mac-window--tabs > .mac-titlebar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 4;
+  background: transparent;
+  pointer-events: none;
+}
+.mac-window--tabs > .mac-titlebar > .mac-lights,
+.mac-window--tabs > .mac-titlebar > .theme-toggle {
+  pointer-events: auto;
+}
+.mac-window--tabs .ezco-mde-pane[data-edges~="top"] > .ezco-mde-pane-head {
+  /* As tall as the bar (40px), the tabs on its floor. */
+  box-sizing: border-box;
+  min-height: 40px;
+  padding-top: 9px;
+}
+.mac-window--tabs .ezco-mde-pane[data-edges~="top"][data-edges~="start"] > .ezco-mde-pane-head {
+  /* The bar's 14px, three lights of 12px 8px apart, 14px clear. */
+  padding-inline-start: 80px;
+}
+.mac-window--tabs .ezco-mde-pane[data-edges~="top"][data-edges~="end"] > .ezco-mde-pane-head {
+  /* The theme switch's width (--mac-toggle-width), the bar's 14px, 12px clear. */
+  padding-inline-end: calc(var(--mac-toggle-width, 80px) + 26px);
+}
+
 .mac-workspace {
   flex: 1;
   min-height: 0;

@@ -99,11 +99,14 @@ function App() {
     if (mode === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", mode);
     localStorage.setItem("eznote-theme", mode);
+    // Every tab's editor (a pane keeps one per tab).
     for (const pane of workspace?.panes() ?? []) {
-      try {
-        pane.editor.commands.setCodeblockTheme({ dark: isDark(mode) });
-      } catch {
-        /* command only exists once codeblocks are present */
+      for (const tabEditor of pane.editors()) {
+        try {
+          tabEditor.commands.setCodeblockTheme({ dark: isDark(mode) });
+        } catch {
+          /* command only exists once codeblocks are present */
+        }
       }
     }
   }
@@ -227,7 +230,9 @@ function App() {
     editor = workspace.focused().editor;
     workspace.subscribe((event) => {
       if (event.type === "focus") editor = event.pane.editor;
-      if (event.type === "pane") applyTheme(themeMode());
+      // The focused pane showing another tab: that tab's editor.
+      if (event.type === "show" && workspace?.focused() === event.pane) editor = event.editor;
+      if (event.type === "editor") applyTheme(themeMode());
       (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
     applyTheme(themeMode());
