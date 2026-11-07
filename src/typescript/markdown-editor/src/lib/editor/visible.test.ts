@@ -428,7 +428,6 @@ describe('What the editor draws can be seen', () => {
         problems.push(
             blank(alice.container.querySelector('.ezco-mde-live-avatar'), 'a peer’s circle'),
             unseen(alice.container.querySelector('.ezco-mde-live-dot'), 'the live state’s dot'),
-            unseen(alice.container.querySelector('.ezco-mde-save-dot'), 'the save indicator'),
         )
         ;(alice.container.querySelector('.ezco-mde-live-status') as HTMLElement).click()
         await waitFor(() => !!document.querySelector('.ezco-mde-live-pane'), 2000)

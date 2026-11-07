@@ -62,7 +62,7 @@ export interface UserCssState {
 
 export interface UserCssStorage {
     state(): UserCssState
-    /** A line for the save dot: what is wrong with the sheet, or null. */
+    /** A line for the toolbar's field: what is wrong with the sheet, or null. */
     trouble(): string | null
     /** Read the file again now. */
     reload(): Promise<void>

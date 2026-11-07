@@ -60,7 +60,6 @@ import { defaultSlashCommands } from './commands';
 import { ShareFeature, type ShareHostOptions } from './live/share';
 import { Live, shortKey, type LiveHostOptions } from './live/live';
 import { SyncStatus } from './live/status';
-import { SaveIndicator } from './extensions/save-indicator';
 import { UserCss } from './extensions/user-css';
 import { Testing } from './testing';
 import { AutomergeSchema } from './live/automerge-adapter';
@@ -520,9 +519,10 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 return settings && settings.isSettingsFile(path) && !path.endsWith('/schema.json') ? settingsFileExtensions(path, settings.schema, settings) : null;
             },
         }),
-        // Saved, unsaved, saving: a dot at the chrome's end, quiet until
-        // there is something to say (extensions/save-indicator.ts).
-        ...(services.fs ? [SaveIndicator] : []),
+        // No save indicator (the maintainer: "Remove the ezco-mde-save-dot"):
+        // a workspace's tab says unsaved with its dot, the palette saves and
+        // switches autosave, and a settings file or style sheet in trouble
+        // is said in the toolbar's field (toolbar.ts, `tellProblem`).
         // A style sheet of the reader's from the vault (`editor.css`).
         ...(services.fs ? [UserCss.configure({ subscribe: services.subscribe })] : []),
         // The test surface (`editor.storage.testing`, testing.ts): read-only.

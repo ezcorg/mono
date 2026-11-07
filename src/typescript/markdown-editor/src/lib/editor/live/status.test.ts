@@ -10,19 +10,19 @@ import { testingOf } from '../testing'
 import { shareOf } from './share'
 import { authorOf, hueOf, liveByDefault, liveChannel, liveOf, liveSigner } from './live'
 import { peersOf } from './status'
+import { paletteCommands } from '../commands/palette'
 import { initLive } from './sync-plugin'
 
 /**
- * The live status at the toolbar's end and the save indicator beside it,
- * as a person meets them: quiet until a share is open, the others as
- * circles, the detail by a press or Enter, the corner without a toolbar,
- * and a dot that says when the note is not saved.
+ * The live status at the toolbar's end, as a person meets it: quiet until
+ * a share is open, the others as circles, the detail by a press or Enter,
+ * the corner without a toolbar; and saving without the save dot (removed
+ * in mission 5: the palette's commands and ⌘S).
  */
 
 const { NOTE, person, shared, join, until, text, beats } = harnessFor()
 
 const part = (p: Person) => p.container.querySelector('.ezco-mde-live-status') as HTMLElement | null
-const saveDot = (p: Person) => p.container.querySelector('.ezco-mde-save-dot') as HTMLElement | null
 const shown = (el: HTMLElement | null) => !!el && !el.hidden && el.getBoundingClientRect().width > 0
 
 describe('The live status', () => {
@@ -30,33 +30,23 @@ describe('The live status', () => {
         const alice = await person('alice', { 'notes/plan.md': NOTE })
         await frames(3)
         expect(shown(part(alice))).toBe(false)
-        // The save dot stands whenever a file is open, quiet: a small muted
-        // dot (the lead's decision).
-        await waitFor(() => shown(saveDot(alice)), 2000)
-        expect(saveDot(alice)!.dataset.state).toBe('saved')
+        // Nothing else stands there: the save dot is gone.
+        expect(alice.container.querySelector('.ezco-mde-save-dot')).toBeNull()
         const end = alice.container.querySelector('.ezco-mde-chrome-end') as HTMLElement
         await shareOf(alice.editor)!.make({ scope: 'note', rights: 'edit' })
         await waitFor(() => shown(part(alice)), 2000)
-        // Waiting for a peer and saved are told apart by their form: the
-        // presence a hollow ring, the save state a smaller filled dot.
+        // Waiting for a peer: a hollow ring.
         const ring = getComputedStyle(part(alice)!.querySelector('.ezco-mde-live-dot')!)
-        const fill = getComputedStyle(saveDot(alice)!, '::before')
         expect(ring.boxShadow).not.toBe('none')
         expect(ring.backgroundColor).toBe('rgba(0, 0, 0, 0)')
-        expect(fill.boxShadow).toBe('none')
-        expect(fill.backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
-        expect(parseFloat(fill.width)).toBeLessThan(parseFloat(ring.width))
         // Not in the toolbar (the field is for input): right after it, in
-        // its mount (no `toolbar.indicators` given), the save dot after
-        // the status.
+        // its mount (no `toolbar.indicators` given).
         const toolbar = alice.container.querySelector('.ezco-mde-toolbar') as HTMLElement
         expect(toolbar.contains(part(alice))).toBe(false)
         expect(toolbar.nextElementSibling).toBe(end)
-        expect(end.contains(part(alice)) && end.contains(saveDot(alice))).toBe(true)
+        expect(end.contains(part(alice))).toBe(true)
         const bar = toolbar.getBoundingClientRect()
         const box = part(alice)!.getBoundingClientRect()
-        const dot = saveDot(alice)!.getBoundingClientRect()
-        expect(box.right).toBeLessThanOrEqual(dot.left + 0.5)
         // Right of the pill, level with it.
         expect(box.left).toBeGreaterThanOrEqual(bar.right - 0.5)
         expect(box.top).toBeGreaterThanOrEqual(bar.top - 0.5)
@@ -220,10 +210,6 @@ describe('The live status', () => {
     })
 
     it('stands where the host mounts it (`toolbar.indicators`), right of the field in a title bar, and goes when there is nothing to say', async () => {
-        const { Vault } = await import('@joinezco/vault')
-        const { memoryVfs } = await import('@joinezco/storage')
-        const { createEditor } = await import('../index')
-        const vault = await Vault.open(memoryVfs({ 'note.md': '# Plan\n\nText.' }))
         // A title bar as the demo's: the field's mount flows, the
         // indicators' mount after it, a control at the end.
         const bar = document.createElement('div')
@@ -235,33 +221,32 @@ describe('The live status', () => {
         const control = document.createElement('button')
         control.textContent = 'Theme'
         bar.append(fieldMount, indicators, control)
-        const container = document.createElement('div')
-        document.body.append(bar, container)
-        const editor = createEditor({
-            element: container,
-            fs: { fs: vault.fs, filepath: 'note.md', autoSave: false },
+        document.body.append(bar)
+        const alice = await person('alice', { 'note.md': '# Plan\n\nText.' }, 'note.md', {
             toolbar: { mount: () => fieldMount, autoHide: false, indicators: { mount: () => indicators } },
         })
+        const { editor, vault, container } = alice
+        void container
         try {
             await frames(3)
             await settingsOf(editor)!.ready
-            const dot = container.ownerDocument.querySelector('.ezco-mde-save-dot') as HTMLElement
+            await settingsOf(editor)!.set('files.autosave', false)
             const slot = () => indicators.querySelector('.ezco-mde-chrome-end') as HTMLElement | null
-            // At rest: the save dot alone, small and muted, in the host's
-            // place (shown whenever a file is open).
-            await waitFor(() => !!slot() && !dot.hidden, 2000)
-            expect(dot.dataset.state).toBe('saved')
-            expect(getComputedStyle(dot, '::before').width).toBe('6px')
+            const status = () => container.ownerDocument.querySelector('.ezco-mde-live-status') as HTMLElement | null
             const fieldBefore = fieldMount.getBoundingClientRect()
-            // Something to say (edits wait, autosave off): the dot, in the
-            // host's place, right of the field and inside the bar's height.
-            editor.commands.focus('end')
-            await userEvent.keyboard(' typed')
-            await waitFor(() => dot.dataset.state === 'dirty', 2000)
-            expect(slot()!.contains(dot)).toBe(true)
-            expect(fieldMount.contains(dot)).toBe(false)
+            // Nothing to say: nothing there (the save dot that stood there
+            // whenever a file was open is gone).
+            expect(container.ownerDocument.querySelector('.ezco-mde-save-dot')).toBeNull()
+            // Something to say (the host asks for the status): in the host's
+            // place, right of the field and inside the bar's height.
+            shareOf(editor)!.options!.status = true
+            ;(shareOf(editor) as unknown as { notify(): void }).notify()
+            await waitFor(() => shown(status()) && !!slot(), 2000)
+            const part = status()!
+            expect(slot()!.contains(part)).toBe(true)
+            expect(fieldMount.contains(part)).toBe(false)
             const field = fieldMount.getBoundingClientRect()
-            const box = dot.getBoundingClientRect()
+            const box = part.getBoundingClientRect()
             const barBox = bar.getBoundingClientRect()
             expect(box.left).toBeGreaterThanOrEqual(field.right)
             expect(box.right).toBeLessThanOrEqual(control.getBoundingClientRect().left)
@@ -272,25 +257,27 @@ describe('The live status', () => {
             // After the field in the keys' order.
             ;(fieldMount.querySelector('.cm-toolbar-input') as HTMLInputElement).focus()
             await userEvent.tab()
-            expect(document.activeElement).toBe(dot)
-            // ⌘S with the focus on the dot (outside the editor's root): saved,
-            // gone again (not the browser's Save Page).
+            expect(document.activeElement).toBe(part)
+            // ⌘S with the focus there (outside the editor's root): written,
+            // not the browser's Save Page.
+            editor.commands.focus('end')
+            await frames(2)
+            await userEvent.keyboard(' typed')
+            await waitFor(() => testingOf(editor)!.state().save?.state === 'dirty', 2000)
+            part.focus()
             await userEvent.keyboard('{Control>}s{/Control}')
-            await waitFor(() => dot.dataset.state === 'saved', 3000)
-            expect(await vault.fs.readFile('note.md')).toContain('typed')
+            await waitFor(async () => (await vault.fs.readFile('note.md')).includes('typed'), 3000)
             // And with the focus in the toolbar's field.
             editor.commands.focus('end')
             await frames(2)
             await userEvent.keyboard(' more')
-            await waitFor(() => dot.dataset.state === 'dirty', 2000)
             ;(fieldMount.querySelector('.cm-toolbar-input') as HTMLInputElement).focus()
             await userEvent.keyboard('{Control>}s{/Control}')
             await waitFor(async () => (await vault.fs.readFile('note.md')).includes('more'), 3000)
-            await waitFor(() => dot.dataset.state === 'saved', 3000)
+            await waitFor(() => testingOf(editor)!.state().save?.state === 'saved', 3000)
         } finally {
-            editor.destroy()
+            await settingsOf(editor)!.config!.unset('files.autosave', 'device')
             bar.remove()
-            container.remove()
         }
     })
 
@@ -320,61 +307,49 @@ describe('The live status', () => {
     })
 })
 
-describe('The save indicator', () => {
-    it('says unsaved with autosave off; “Save now” writes; the switch turns autosave on', async () => {
+describe('Saving, without the save dot', () => {
+    it('with autosave off: unsaved until ⌘S or the palette’s Save; the palette turns autosave on', async () => {
         const alice = await person('alice', { 'notes/plan.md': NOTE })
         await settingsOf(alice.editor)!.ready
-        // With autosave on (the host's), typing does not blink: drawn as
-        // saved while a write waits less than a moment.
+        const save = () => testingOf(alice.editor)!.state().save
+        const command = (title: string) => paletteCommands().find((c) => c.title === title)!
+        const run = (title: string) => {
+            const c = command(title)
+            expect(c.when?.(alice.editor as never)).toBe(true)
+            c.command({ editor: alice.editor } as never)
+        }
         alice.editor.commands.focus()
         alice.editor.commands.setTextSelection(alice.editor.state.doc.content.size - 1)
         await frames()
-        for (const ch of ' quiet') {
-            await userEvent.keyboard(ch)
-            expect(saveDot(alice)!.dataset.state).toBe('saved')
-        }
-        await waitFor(async () => (await alice.vault.fs.readFile('notes/plan.md')).includes('quiet'), 3000)
-        expect(saveDot(alice)!.dataset.state).toBe('saved')
-        // Off (the reader's choice over the host's option).
-        await settingsOf(alice.editor)!.set('files.autosave', false)
+        // Off (the reader's choice over the host's option), from the palette.
+        run('Stop saving as you type')
+        await waitFor(() => settingsOf(alice.editor)!.get('files.autosave') === false, 2000)
+        alice.editor.commands.focus()
         await userEvent.keyboard(' kept')
-        await waitFor(() => saveDot(alice)!.dataset.state === 'dirty', 2000)
-        expect(saveDot(alice)!.dataset.state).toBe('dirty')
-        expect(saveDot(alice)!.title).toBe('Unsaved changes · autosave off')
-        // (Was an 800 ms sleep, past autosave's 500 ms pause.) Idle: no save
-        // scheduled or under way, so none is coming.
+        await waitFor(() => save()?.state === 'dirty', 2000)
+        expect(save()?.autosave).toBe(false)
+        // Idle: no save scheduled or under way, so none is coming.
         await testingOf(alice.editor)!.whenIdle()
-        expect(testingOf(alice.editor)!.state().file.saving).toBe(false)
         expect(await alice.vault.fs.readFile('notes/plan.md')).not.toContain('kept')
-        // Its menu: Save now.
-        await userEvent.click(saveDot(alice)!)
-        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
-        const rows = () => [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')]
-        expect(rows().map((r) => r.textContent)).toEqual(['Save now', 'Save as you type'])
-        expect(rows()[1].getAttribute('aria-checked')).toBe('false')
-        await userEvent.click(rows()[0])
+        // The palette's Save writes.
+        run('Save')
         await waitFor(async () => (await alice.vault.fs.readFile('notes/plan.md')).includes('kept'), 3000)
-        await waitFor(() => saveDot(alice)!.dataset.state === 'saved', 2000)
+        await waitFor(() => save()?.state === 'saved', 2000)
         // ⌘S writes too.
         alice.editor.commands.focus()
         await frames()
         await userEvent.keyboard(' more')
-        await waitFor(() => shown(saveDot(alice)), 2000).catch(() => {
-            throw new Error(JSON.stringify({ active: document.activeElement?.className, text: text(alice).slice(-40), dirty: (alice.editor.storage as any).persistence.dirty, hidden: saveDot(alice)?.hidden }))
-        })
+        await waitFor(() => save()?.state === 'dirty', 2000)
         await userEvent.keyboard('{Control>}s{/Control}')
         await waitFor(async () => (await alice.vault.fs.readFile('notes/plan.md')).includes('more'), 3000)
-        // The switch: autosave on again.
+        // The switch: autosave on again, the edits waiting written with it.
         await userEvent.keyboard(' last')
-        await waitFor(() => saveDot(alice)!.dataset.state === 'dirty', 2000)
-        await userEvent.click(saveDot(alice)!)
-        await waitFor(() => rows().length === 2, 2000)
-        await userEvent.click(rows()[1])
+        await waitFor(() => save()?.state === 'dirty', 2000)
+        run('Save as you type')
         await waitFor(() => settingsOf(alice.editor)!.get('files.autosave') === true, 2000)
         await waitFor(async () => (await alice.vault.fs.readFile('notes/plan.md')).includes('last'), 3000)
-        expect(getMarkdownContent(alice.editor)).toContain('quiet kept more last')
+        expect(getMarkdownContent(alice.editor)).toContain('kept more last')
         await settingsOf(alice.editor)!.config!.unset('files.autosave', 'device')
-        expect(text(alice)).toContain('last')
         await until([], () => true)
     })
 
@@ -402,18 +377,11 @@ describe('The save indicator', () => {
             await testingOf(editor)!.whenIdle()
             expect(testingOf(editor)!.state().file.saving).toBe(false)
             expect(await vault.fs.readFile('note.md')).not.toContain('typed')
-            const dot = container.querySelector('.ezco-mde-save-dot') as HTMLElement
-            await waitFor(() => !dot.hidden, 2000).catch(() => {
-                throw new Error(JSON.stringify({ dirty: (editor.storage as any).persistence.dirty, state: dot.dataset.state, title: dot.title, inDoc: dot.isConnected, text: editor.getText().slice(-20) }))
-            })
-            expect(dot.title).toBe('Unsaved changes · autosave off')
+            expect(testingOf(editor)!.state().save).toEqual({ state: 'dirty', autosave: false })
             // The reader's choice wins over it.
             await settingsOf(editor)!.set('files.autosave', true)
             expect(settingsOf(editor)!.get('files.autosave')).toBe(true)
-            await userEvent.click(dot)
-            await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
-            expect(document.querySelectorAll('.ezco-mde-save-menu .ezco-mde-context-menu-item')[1].getAttribute('aria-checked')).toBe('true')
-            await userEvent.keyboard('{Escape}')
+            expect(testingOf(editor)!.state().save?.autosave).toBe(true)
             await settingsOf(editor)!.config!.unset('files.autosave', 'device')
             expect(settingsOf(editor)!.get('files.autosave')).toBe(false)
         } finally {

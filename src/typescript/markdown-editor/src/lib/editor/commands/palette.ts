@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core'
 import type { SlashCommand } from '../extensions/slash-commands'
 import { persistenceOf } from '../extensions/filesystem'
-import { setAutosave } from '../extensions/save-indicator'
+import { settingsOf } from '../settings'
 import { foldsOf } from '../extensions/folding'
 
 // ==============================================================================
@@ -32,6 +32,19 @@ const panel = (title: string, description: string, name: string): SlashCommand =
     command: ({ editor }) => (editor.commands as unknown as Record<string, () => boolean>)[name](),
 })
 
+/**
+ * "Save as you type" on or off (`files.autosave`, in the chrome's scope):
+ * the palette's pair of commands. Turned on with edits waiting, they are
+ * written at once.
+ */
+export async function setAutosave(editor: Editor, on: boolean): Promise<void> {
+    const settings = settingsOf(editor)
+    if (!settings) return
+    await settings.set('files.autosave', on)
+    const persistence = persistenceOf(editor)
+    if (on && persistence?.unsaved()) await persistence.save()
+}
+
 export function paletteCommands(): SlashCommand[] {
     const writes = (editor: Editor) => !!persistenceOf(editor)?.options.filepath
     return [
@@ -52,10 +65,21 @@ export function paletteCommands(): SlashCommand[] {
         },
         {
             title: 'Stop saving as you type',
-            description: 'Write edits only on Save (⌘S); the save dot shows unsaved changes (files.autosave)',
+            description: 'Write edits only on Save (⌘S); a tab’s dot shows unsaved changes (files.autosave)',
             kind: 'action',
             when: (editor) => writes(editor as Editor) && !!persistenceOf(editor as Editor)?.autoSave(),
             command: ({ editor }) => void setAutosave(editor as Editor, false),
+        },
+        // A settings file that does not parse never leaves the reader stuck:
+        // its text kept in a `.bak` beside it, the file written afresh from
+        // what was last read (the save dot's menu had it; the field says
+        // the trouble, `tellProblem` in toolbar.ts).
+        {
+            title: 'Repair the settings file',
+            description: 'Keep the settings file’s text in a .bak beside it and write it afresh from what was last read',
+            kind: 'action',
+            when: (editor) => !!settingsOf(editor as Editor)?.trouble(),
+            command: ({ editor }) => void settingsOf(editor as Editor)?.repair(),
         },
         {
             title: 'Fold this block',

@@ -5,7 +5,7 @@ import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { getJSONSchema } from '@joinezco/codemirror-json-schema'
 import { createEditor, settingsOf, MarkdownEditor } from './index'
-import { setAutosave } from './extensions/save-indicator'
+import { paletteCommands, setAutosave } from './commands/palette'
 import { parseDocument } from 'yaml'
 import { createTestContainer, frames, mod, trackEditors, waitFor } from '../../test/utils'
 import { testingOf } from './testing'
@@ -42,6 +42,15 @@ const root = (editor: MarkdownEditor) => editor.view.dom.closest('.ezco-mde') as
 const input = (c: HTMLElement) => c.querySelector('.cm-toolbar-input') as HTMLInputElement
 const results = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-search-result')]
 const labels = (c: HTMLElement) => results(c).map((r) => r.querySelector('.cm-search-result-label')?.textContent ?? '')
+/** A palette command run by its name, as a person does: the field, `>`, the
+ *  name, its row first, Enter. (The save dot's menu that had "Save as you
+ *  type" and "Repair the settings file" is gone: they are the palette's.) */
+async function runCommand(c: HTMLElement, typed: string, title: string) {
+    await userEvent.click(input(c))
+    await userEvent.keyboard(`{Control>}a{/Control}>${typed}`)
+    await waitFor(() => labels(c)[0] === title, 2000)
+    await userEvent.keyboard('{Enter}')
+}
 const entry = (c: HTMLElement, text: string) => results(c).find((r) => r.textContent?.includes(text))
 
 /**
@@ -294,8 +303,8 @@ describe('Settings', () => {
         await waitFor(() => !!persistence.codeView, 4000)
         const code = persistence.codeView!
         const disk = () => vault.fs.readFile(path) as Promise<string>
-        const dot = () => container.querySelector('.ezco-mde-save-dot') as HTMLElement
-        const shown = () => !!dot() && !dot().hidden && dot().getBoundingClientRect().width > 0
+        // The save's state as the test surface reads it (the dot is gone).
+        const save = () => testingOf(editor)!.state().save
         expect(settings.get('files.autosave')).toBe(true)
         // Turned off from the palette's Commands, with the file open: a click
         // on the field (the editor's keys stay in the note), `>`, the name.
@@ -307,52 +316,48 @@ describe('Settings', () => {
         await waitFor(async () => /autosave: false/.test(await disk()), 2000)
         // The view shows what was written.
         await waitFor(() => /autosave: false/.test(code.state.doc.toString()), 2000)
-        // Typed in the file: nothing written, the dot says unsaved, the
+        // Typed in the file: nothing written, it is unsaved, the
         // switch stays off. (It used to write the view's text, which had
         // no `autosave: false`, and the setting came back on.)
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# typed')
-        await waitFor(() => shown() && dot().dataset.state === 'dirty', 2000)
-        expect(dot().title).toBe('Unsaved changes · autosave off')
+        await waitFor(() => save()?.state === 'dirty', 2000)
+        expect(save()?.autosave).toBe(false)
         // (Was a 900 ms sleep, past the view's 500 ms autosave pause.) Idle:
         // no save scheduled or under way, so none is coming.
         await testingOf(editor)!.whenIdle()
         expect(await disk()).not.toContain('# typed')
         expect(settings.get('files.autosave')).toBe(false)
-        // ⌘S writes the file, with the choice in it; the dot goes.
+        // ⌘S writes the file, with the choice in it; saved.
         await userEvent.keyboard('{Control>}s{/Control}')
         await waitFor(async () => (await disk()).includes('# typed'), 3000)
         expect(await disk()).toMatch(/autosave: false/)
-        await waitFor(() => dot().dataset.state === 'saved', 2000)
+        await waitFor(() => save()?.state === 'saved', 2000)
         expect(settings.get('files.autosave')).toBe(false)
         // A choice made elsewhere while edits wait: the file gets the
         // choice alone, the view both, still unsaved; ⌘S writes both.
         code.focus()
         await userEvent.keyboard('{Enter}# waiting')
-        await waitFor(() => dot().dataset.state === 'dirty', 2000)
+        await waitFor(() => save()?.state === 'dirty', 2000)
         await settings.set('comments.step', 24, 'device')
         await waitFor(async () => /step: 24/.test(await disk()), 3000)
         expect(await disk()).not.toContain('# waiting')
         await waitFor(() => /step: 24/.test(code.state.doc.toString()), 3000)
         expect(code.state.doc.toString()).toContain('# waiting')
         expect(code.state.doc.toString()).toMatch(/autosave: false/)
-        expect(dot().dataset.state).toBe('dirty')
+        expect(save()?.state).toBe('dirty')
         code.focus()
         await userEvent.keyboard('{Control>}s{/Control}')
         await waitFor(async () => (await disk()).includes('# waiting'), 3000)
         expect(await disk()).toMatch(/step: 24/)
         expect(await disk()).toMatch(/autosave: false/)
         await waitFor(() => settings.get('comments.step') === 24 && settings.get('files.autosave') === false, 2000)
-        // Typed again, then the dot's switch turns it on: the edits are
+        // Typed again, then the palette's switch turns it on: the edits are
         // written with the choice, and the view shows both.
         code.focus()
         await userEvent.keyboard('{Enter}# more')
-        await waitFor(() => dot().dataset.state === 'dirty', 2000)
-        await userEvent.click(dot())
-        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
-        const item = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Save as you type')!
-        expect(item.getAttribute('aria-checked')).toBe('false')
-        await userEvent.click(item)
+        await waitFor(() => save()?.state === 'dirty', 2000)
+        await runCommand(container, 'save as you', 'Save as you type')
         await waitFor(() => settings.get('files.autosave') === true, 2000)
         await waitFor(async () => /autosave: true/.test(await disk()) && (await disk()).includes('# more'), 3000)
         await waitFor(() => /autosave: true/.test(code.state.doc.toString()) && code.state.doc.toString().includes('# more'), 2000)
@@ -577,27 +582,24 @@ describe('Settings', () => {
         expect(settings.get('files.autosave')).toBe(true)
         expect(await disk()).toMatch(/autosave: true/)
         // A file that does not parse takes no choice: nothing written, the
-        // setting back as it was, the reason in the dot's title.
+        // setting back as it was, the reason said in the field.
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}files: [[')
         await userEvent.keyboard('{Control>}s{/Control}')
         await waitFor(async () => (await disk()).includes('files: ['), 4000)
         await settings.set('files.autosave', false)
         expect(settings.problem).toMatch(/not saved/i)
-        const dot = document.querySelector('.ezco-mde-save-dot') as HTMLElement
-        await waitFor(() => /not saved/i.test(dot.title), 2000)
-        expect(dot.hasAttribute('data-problem')).toBe(true)
+        await waitFor(() => /not saved/i.test(settings.trouble()?.message ?? ''), 2000)
         expect(await disk()).toContain('files: [')
-        // Never stuck: the dot's menu repairs it (the text to a .bak, the
-        // file afresh), and the switch works again.
-        await userEvent.click(dot)
-        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
-        const repair = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Repair the settings file')!
-        expect(repair).toBeTruthy()
-        await userEvent.click(repair)
+        // Never stuck: the palette repairs it (the text to a .bak, the file
+        // afresh), and the switch works again.
+        // (This editor has no toolbar: the command is run as the palette runs it.)
+        const repair = paletteCommands().find((c) => c.title === 'Repair the settings file')!
+        expect(repair.when?.(editor as never)).toBe(true)
+        repair.command({ editor } as never)
         await waitFor(async () => parseDocument(await disk()).errors.length === 0, 5000)
         expect(settings.problem).toBeNull()
-        await waitFor(() => !dot.hasAttribute('data-problem'), 2000)
+        await waitFor(() => !settings.trouble(), 2000)
         await settings.set('files.autosave', false)
         expect(settings.problem).toBeNull()
         await waitFor(async () => /autosave: false/.test(await disk()), 3000)
@@ -610,15 +612,12 @@ describe('Settings', () => {
         await persistence.loadFile(path)
         await waitFor(() => !!persistence.codeView, 4000)
         const code = persistence.codeView!
-        const dot = () => container.querySelector('.ezco-mde-save-dot') as HTMLElement
-        await waitFor(() => !!dot() && !dot().hidden, 2000)
         // `foo: [`, the `]` CodeMirror closes it with taken out, saved.
         code.focus()
         await userEvent.keyboard('{Control>}{End}{/Control}{Enter}foo: [[')
         if (code.state.doc.toString().endsWith(']')) await userEvent.keyboard('{Delete}')
         await userEvent.keyboard('{Control>}s{/Control}')
-        await waitFor(() => dot().hasAttribute('data-problem'), 3000)
-        expect(dot().title).toMatch(/Settings file not read/)
+        await waitFor(() => /Settings file not read/.test(settings.trouble()?.message ?? ''), 3000)
         await waitFor(() => /Settings file not read/.test(container.querySelector('.cm-search-results')?.textContent ?? ''), 2000)
         // A choice now: refused at once, the setting as it was.
         const was = settings.get('files.autosave')
@@ -644,11 +643,7 @@ describe('Settings', () => {
         // Not the default: the value last read well.
         expect(fresh.file('device')).toBe(path)
         expect(fresh.get('files.autosave')).toBe(false)
-        const dot = () => box.querySelector('.ezco-mde-save-dot') as HTMLElement
-        await waitFor(() => !!dot() && dot().hasAttribute('data-problem'), 3000)
-        await userEvent.click(dot())
-        await waitFor(() => !!document.querySelector('.ezco-mde-save-menu'), 2000)
-        const repair = [...document.querySelectorAll<HTMLElement>('.ezco-mde-save-menu .ezco-mde-context-menu-item')].find((b) => b.textContent === 'Repair the settings file')!
+        await waitFor(() => !!fresh.trouble(), 3000)
         // What the field says, as it says it (a status line that a later
         // press puts away).
         const seen: string[] = []
@@ -656,14 +651,14 @@ describe('Settings', () => {
             for (const record of records) for (const node of record.addedNodes) seen.push(node.textContent ?? '')
         })
         watch.observe(box, { subtree: true, childList: true, characterData: true })
-        await userEvent.click(repair)
+        await runCommand(box, 'repair', 'Repair the settings file')
         await waitFor(async () => !(await vault.fs.readFile(path)).includes('foo: ['), 3000)
         const text = await vault.fs.readFile(path)
         expect(text).toContain('# mine: keep me')
         expect(text).toMatch(/autosave: false/)
         expect(await vault.fs.readFile(`${path}.bak`)).toContain('foo: [')
         expect(fresh.get('files.autosave')).toBe(false)
-        await waitFor(() => !dot().hasAttribute('data-problem'), 2000)
+        await waitFor(() => !fresh.trouble(), 2000)
         await waitFor(() => seen.some((t) => /\.bak/.test(t)), 2000)
         void container
         void persistence

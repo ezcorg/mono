@@ -22,6 +22,7 @@ import { setToolbarPanel } from '../ui/chrome-end'
 import { revealFragment } from './fragment'
 import { BLIND_PARAGRAPH, persistenceOf } from './filesystem'
 import { applySettingsEntry, confirmSettingsInput, settingsEntries, settingsOf, FILE_KEY, REPAIR_KEY } from '../settings'
+import { userCssOf } from './user-css'
 import type { Scope } from '@joinezco/config'
 import { parseShareLink } from '@joinezco/vault'
 import { shareOf } from '../live/share'
@@ -761,10 +762,14 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     }
                     describeKeys()
                     // A setting that could not be written (its file does not
-                    // parse, say): said in the field, once per problem.
+                    // parse, say), or the reader's style sheet not found or
+                    // with something refused (user-css.ts): said in the
+                    // field, once per problem (the save dot that also said
+                    // them is gone; the palette's "Repair the settings file"
+                    // mends the first).
                     let toldProblem: string | null = null
                     const tellProblem = () => {
-                        const problem = settings?.trouble()?.message ?? null
+                        const problem = settings?.trouble()?.message ?? userCssOf(editor)?.trouble() ?? null
                         // A word once (a file repaired, where its old text is).
                         if (settings?.notice) {
                             core.showStatus(settings.notice)
@@ -774,7 +779,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         toldProblem = problem
                     }
                     let wasUnread = false
-                    const unsubscribeKeys = settings?.subscribe(() => {
+                    const unsubscribeSettings = settings?.subscribe(() => {
                         describeKeys()
                         tellProblem()
                         // The settings mode's rows follow a file that stops or
@@ -785,6 +790,12 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         if (unread !== wasUnread && core.isSettingsModeActive()) core.refreshSettingsEntries()
                         wasUnread = unread
                     }) ?? (() => {})
+                    const unsubscribeCss = userCssOf(editor)?.subscribe(tellProblem) ?? (() => {})
+                    const unsubscribeKeys = () => {
+                        unsubscribeSettings()
+                        unsubscribeCss()
+                    }
+                    tellProblem()
                     if (className) {
                         for (const cls of className.split(/\s+/).filter(Boolean)) {
                             core.dom.classList.add(cls)

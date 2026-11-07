@@ -74,13 +74,13 @@ describe('A style sheet from the vault', () => {
         await one.settings!.unset('editor.css', 'instance')
     })
 
-    it('says a missing file in the save dot, and throws nothing', async () => {
+    it('says a missing file in the toolbar’s field, and throws nothing', async () => {
         const { editor, settings, container } = await open({})
         await settings!.set('editor.css', 'nowhere.css', 'instance')
         await waitFor(() => userCssOf(editor)!.state().problems.length > 0, 3000)
         expect(userCssOf(editor)!.trouble()).toBe('Style sheet nowhere.css: nowhere.css not found')
-        await waitFor(() => !!container.ownerDocument.querySelector('.ezco-mde-save-dot[data-problem]'), 3000)
-        expect(container.ownerDocument.querySelector('.ezco-mde-save-dot')!.getAttribute('title')).toContain('nowhere.css not found')
+        // (The save dot that said it is gone: the field's status line says it.)
+        await waitFor(() => [...container.ownerDocument.querySelectorAll('.cm-search-status')].some((line) => line.textContent?.includes('nowhere.css not found')), 3000)
         await settings!.unset('editor.css', 'instance')
     })
 

@@ -101,15 +101,13 @@ describe('Opening a share under a grant that may not write', () => {
             // Nothing alarming in the status.
             expect(liveOf(holder.editor)!.unsavable()).toBe('role')
             // The note takes no typing (nothing typed could be saved), the
-            // save dot does not claim it saved, the status says why.
+            // status says why.
             expect(holder.editor.view.editable).toBe(false)
             const before = text(holder)
             holder.editor.view.dom.focus()
             await userEvent.keyboard('typed')
             await frames(2)
             expect(text(holder)).toBe(before)
-            const dot = holder.container.querySelector('.ezco-mde-save-dot') as HTMLElement | null
-            expect(!dot || dot.hidden).toBe(true)
             await waitFor(() => (holder.container.querySelector('.ezco-mde-live-status') as HTMLElement | null)?.title.includes(rights === 'read' ? 'read only' : 'comment only') === true, 2000)
         })
     }

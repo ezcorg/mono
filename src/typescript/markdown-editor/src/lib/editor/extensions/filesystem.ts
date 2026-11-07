@@ -6,6 +6,7 @@ import {
     codeblock,
     basicSetup,
     persistFile,
+    unsavedIn,
     onFileEvent,
     syncFromHost,
     whenFileLoaded,
@@ -159,13 +160,13 @@ export interface FileSystemStorage {
      *  own loads and saves read. */
     codeDirty: boolean
     /** Whether the open file has edits not yet written, in the note or in
-     *  the code view: what the save indicator shows. */
+     *  the code view: what a workspace tab's dot shows. */
     unsaved: () => boolean
     /** Be told when the open file's unsaved state may have changed (an
      *  edit in the code view, a write): cheaper than a file event, which
      *  the panels re-read on. Returns an unsubscribe. */
     watchUnsaved: (listener: () => void) => () => void
-    /** Writes of the open file under way now (the save indicator's
+    /** Writes of the open file under way now (the test surface's
      *  "saving"). */
     saving: number
     /** Whether edits are written as they are made: the reader's choice
@@ -1449,7 +1450,15 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                 storage.dirty = false
                 void save(fs, filepath, getMarkdown(editor))
             }
-            return writing
+            // The note's named fences write their own files: with autosave
+            // off they wait for this save as the note does (codeblock asks
+            // the note's `autoSave` at each edit).
+            const fences: Promise<void>[] = []
+            for (const el of editor.view.dom.querySelectorAll<HTMLElement>('.cm-editor[data-fence]')) {
+                const code = EditorView.findFromDOM(el)
+                if (code && unsavedIn(code)) fences.push(persistFile(code))
+            }
+            return fences.length ? Promise.all([writing, ...fences]).then(() => {}) : writing
         }
 
         storage.refresh = () =>
