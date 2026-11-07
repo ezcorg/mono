@@ -639,6 +639,18 @@ Incidental findings, deferred (see AGENTS.md).
   between a tab's pointerdown and its click (the tab before, rightly):
   the case samples from the click.
 
+### Mission 5, fix-reopen (found on the way)
+
+- Firefox, on the tip (33a693de) without the fix too: `comments-3-6-spotlight`,
+  `comments-3-acc-1n-links`, `comments-3-acc-4-menus` (its panel-card
+  chevron neighbour), `comments-3-acc-7a-quote` and
+  `comments-3-acc-7an-table` fail when run alone (spotlight ink
+  `undefined`, the hover tint missing, a quote "Show more" missing).
+- Resolve from a card's menu closes the card and the demo's note goes
+  back to the top (the end grown for the card given back); opening the
+  thread again slides the note ~600 ms in Firefox. Not looked into
+  whether the jump is wanted.
+
 ### Mission 5, fix-scenarios (found on the way)
 
 - A click on the hidden front matter's handle (the body's top-left corner,

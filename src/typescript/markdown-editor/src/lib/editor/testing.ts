@@ -269,8 +269,10 @@ export interface TestState {
     /** The open note's comments: how many threads, for which note they
      *  were last read, the threads open and the one looked at, the tags
      *  drawn and those unread, and the comments whose ranges the pointer
-     *  lights (`hovered`: on their words, tag or card). */
-    comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number; hovered: string[] } | null
+     *  lights (`hovered`: on their words, tag or card), and whether the
+     *  note is scrolling smoothly for a card (`scrolling`: its controls
+     *  still slide). */
+    comments: { threads: number; readFor: string | null; open: string[]; active: string | null; revealing: string | null; tags: number; unread: number; hovered: string[]; scrolling: boolean } | null
     /** The reader's style sheet (`editor.css`, user-css.ts): the path named,
      *  whether it is applied, what was refused or missing, how many times
      *  its text was put in. Null without the extension. */
@@ -808,8 +810,11 @@ function readState(editor: Editor): TestState {
     // Comments (comments.ts) and their tags (comment-gutter.ts).
     const c = (editor.storage as unknown as { comments?: { comments?: () => unknown[]; readFor?: () => string | null; revealing?: () => string | null; open?: () => string[]; active?: () => string | null; hovered?: () => string[] } }).comments
     const tags = dom ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-comment-tag')] : []
+    // The note scrolling smoothly for a card (comment-margin.ts): its
+    // controls are still sliding.
+    const margin = (editor.storage as unknown as { commentMargin?: { scrolling?: () => boolean } }).commentMargin
     const comments = c?.comments
-        ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length, hovered: c.hovered?.() ?? [] }
+        ? { threads: c.comments().length, readFor: c.readFor?.() ?? null, open: c.open?.() ?? [], active: c.active?.() ?? null, revealing: c.revealing?.() ?? null, tags: tags.length, unread: tags.filter((t) => t.classList.contains('is-unread')).length, hovered: c.hovered?.() ?? [], scrolling: !!margin?.scrolling?.() }
         : null
 
     // The reader's style sheet being read (a change of the setting or the

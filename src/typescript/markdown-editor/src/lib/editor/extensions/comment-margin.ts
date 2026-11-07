@@ -89,6 +89,10 @@ export interface CommentMarginStorage {
     togglePanel: () => boolean
     /** Whether the comments float over the note (nothing beside it shows them). */
     floating: () => boolean
+    /** Whether the note is scrolling smoothly for a card (a card brought
+     *  into the frame, a thread's text into its middle): what is drawn is
+     *  still moving (the test surface's `comments.scrolling`). */
+    scrolling?: () => boolean
     /** Whether open comments stand within the note (`comments.inline`; over the note floating). */
     inline: () => boolean
     /** The box an inline comment's card stands in (comment-inline.ts): the same each time. */
@@ -1165,6 +1169,9 @@ class Margin {
     private lastActive: string | null = null
     /** Until when the scroll is the editor's (an alignment), not the reader's. */
     private quietUntil = 0
+    /** Until when a smooth scroll of the editor's own is under way (0: none):
+     *  `scrollend` ends it, the deadline if a browser sends none. */
+    private scrollingUntil = 0
     private scrollTarget: EventTarget | null = null
     private readonly spying = rafThrottle(() => this.spy())
     /** The host's layout: the panel, unless it said otherwise. */
@@ -1257,6 +1264,7 @@ class Margin {
         if (view.dom.parentElement) this.observer?.observe(view.dom.parentElement)
         storage.togglePanel = () => this.togglePanel()
         storage.floating = () => this.floating
+        storage.scrolling = () => Date.now() < this.scrollingUntil
         storage.inline = () => this.inlineNow()
         storage.inlineBox = (id) => this.box(id)
         storage.beside = () => this.besideNow()
@@ -1692,6 +1700,25 @@ class Margin {
         return commentsKey.getState(this.view.state)?.active ?? null
     }
 
+    /** Scroll the note (its scroller, or the window) smoothly to `top`, and
+     *  say it is moving until it stops: the cards and their controls slide
+     *  with it, so a test presses one only once it stands (Firefox's smooth
+     *  scroll takes about 600 ms; a press during it lands on what slid
+     *  under the pointer). Nothing waits on it here. */
+    private scrollSmoothly(scroller: HTMLElement | null, top: number) {
+        const target: HTMLElement | Window = scroller ?? window
+        const now = scroller ? scroller.scrollTop : window.scrollY
+        const most = scroller ? scroller.scrollHeight - scroller.clientHeight : document.documentElement.scrollHeight - window.innerHeight
+        target.scrollTo({ top, behavior: 'smooth' })
+        // A scroll that moves nothing sends no `scrollend`.
+        if (Math.abs(Math.max(0, Math.min(most, top)) - now) < 1) return
+        // The deadline is a bound for a browser without `scrollend`, not a
+        // wait: the event ends it first.
+        this.scrollingUntil = Date.now() + 1500
+        const done = () => (this.scrollingUntil = 0)
+        ;(scroller ?? document).addEventListener('scrollend', done, { once: true })
+    }
+
     /** Bring the text comment `id` is about into the middle of the frame. */
     reveal(id: string) {
         const state = commentsKey.getState(this.view.state)
@@ -1706,8 +1733,8 @@ class Margin {
         const scroller = scrollerOf(this.view.dom)
         if (scroller) {
             const box = scroller.getBoundingClientRect()
-            scroller.scrollTo({ top: scroller.scrollTop + (top - box.top) - scroller.clientHeight / 2, behavior: 'smooth' })
-        } else window.scrollTo({ top: window.scrollY + top - window.innerHeight / 2, behavior: 'smooth' })
+            this.scrollSmoothly(scroller, scroller.scrollTop + (top - box.top) - scroller.clientHeight / 2)
+        } else this.scrollSmoothly(null, window.scrollY + top - window.innerHeight / 2)
     }
 
     /** Take the note to the text of comment `id`: level with its bubble in
@@ -1751,8 +1778,7 @@ class Margin {
         const to = Math.max(0, Math.min(most, text + now - frameTop - inPanel))
         this.quietUntil = Date.now() + QUIET
         if (to !== now) {
-            if (scroller) scroller.scrollTo({ top: to, behavior: 'smooth' })
-            else window.scrollTo({ top: to, behavior: 'smooth' })
+            this.scrollSmoothly(scroller, to)
         }
         const left = text + now - to - (panelAt(to) + inPanel)
         if (Math.abs(left) > 1) this.list.scrollTo({ top: Math.max(0, this.list.scrollTop - left), behavior: 'smooth' })
@@ -1838,8 +1864,7 @@ class Margin {
             const end = host ? host.getBoundingClientRect().bottom : frame.bottom
             if (bottom > end) this.grow(bottom - end)
             this.quietUntil = Date.now() + QUIET
-            if (scroller) scroller.scrollTo({ top: now + over, behavior: 'smooth' })
-            else window.scrollTo({ top: now + over, behavior: 'smooth' })
+            this.scrollSmoothly(scroller, now + over)
         }
     }
 

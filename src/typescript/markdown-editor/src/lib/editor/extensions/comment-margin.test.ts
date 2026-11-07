@@ -1331,6 +1331,33 @@ describe('What a comment shows', () => {
         await waitFor(() => !host.style.paddingBottom, 2000)
     })
 
+    // A scenario pressed a card's chevron while the note still slid for
+    // the card (Firefox's smooth scroll, ~600 ms) and missed it. The test
+    // surface says when the note stands: then the card is in the frame and
+    // stays where it is.
+    it('says the note is scrolling for a card until it stands, the card then in the frame and still', async () => {
+        const longer = ['# Review', ...Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the longer part, nothing to say.`), ...paragraphs].join('\n\n') + '\n'
+        const files = { ...FILES, 'Review.md': longer, ...Object.fromEntries([comment('erin', '08', 'Paragraph 12 says', 'At the end.')]) }
+        const { editor, container, comments } = await openWith(files, 'float', 900, false)
+        await waitFor(() => comments.comments().some((c) => c.body === 'At the end.'), 4000)
+        const last = comments.comments().find((c) => c.body === 'At the end.')!
+        container.scrollTop = container.scrollHeight
+        const scrolling = () => editor.storage.testing.state().comments?.scrolling
+        expect(scrolling()).toBe(false)
+        editor.commands.focusComment(last.id)
+        await waitFor(() => !!card(container, last.id), 2000)
+        // The card's own scroll into the frame starts once it is drawn.
+        await waitFor(() => {
+            const frame = container.getBoundingClientRect()
+            const box = card(container, last.id).getBoundingClientRect()
+            return scrolling() === false && box.top >= frame.top && box.bottom <= frame.bottom + 1
+        }, 4000)
+        const at = card(container, last.id).getBoundingClientRect().top
+        await frames()
+        await frames()
+        expect(card(container, last.id).getBoundingClientRect().top).toBeCloseTo(at, 0)
+    })
+
     // The comment looked at should be the current one wherever the note
     // is. At the note's top it is not: the comment-margin's layout marks it
     // current, and the same layout's spy hands the mark to the comment

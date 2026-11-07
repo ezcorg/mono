@@ -855,7 +855,9 @@ editors with a write pending (`behind`): busy as `workspace`; null for an
 editor alone),
 `comments` (threads, the note they were read for, those open and the one
 looked at, a posted one about to open (`revealing`), tags drawn and
-unread, and `hovered`: the comments whose ranges the pointer lights), `history` (the history panel: open, its entries
+unread, `hovered`: the comments whose ranges the pointer lights, and
+`scrolling`: the note sliding smoothly for a card, its controls still
+moving), `history` (the history panel: open, its entries
 with who, when, the words added and taken out and the quote, a restore
 of which entry, the one selected and the one shown in place of the note
 with what is drawn of it, why this editor may not restore, the last words

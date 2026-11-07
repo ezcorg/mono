@@ -82,6 +82,13 @@ const menuOf = (page) =>
         }
     })
 
+/** Until the note stands still for the open card: a tag's press scrolls
+ *  the note smoothly to bring its card into the frame (about 600 ms in
+ *  Firefox, `state().comments.scrolling`), and a control pressed while it
+ *  slides is missed (Reopen was never in the menu: the press landed on the
+ *  note under it). */
+const cardStill = (page) => waitFor(page, async () => (await stateOf(page))?.comments?.scrolling === false, 3000, 'the note to stop scrolling for the card')
+
 /** The message `id`'s own control `selector` (in its byline), a locator. */
 const ownControl = (page, id, selector) =>
     page.locator(`.ezco-mde-comment-message[data-comment="${id.replace(/"/g, '\\"')}"]`).first().locator(`:scope > .ezco-mde-comment-bubble ${selector}`).first()
@@ -231,6 +238,7 @@ scenarios.push({
         const { tag } = await tagOf(page, 'Even to tools')
         if (!(await cardsOf(page)).length) await clickOn(page, tag)
         await t.within(page, async () => (await cardsOf(page)).length === 1, 3000, 'the card again')
+        await cardStill(page)
         await clickOn(page, ownControl(page, id, '.ezco-mde-comment-menu-button'))
         await t.within(page, async () => (await menuOf(page))?.items.includes('Reopen'), 3000, 'Reopen in the menu')
         t.log('the menu', JSON.stringify(await menuOf(page)), JSON.stringify(await comment(page, id)), await page.evaluate(() => document.activeElement?.className))
@@ -239,6 +247,7 @@ scenarios.push({
         t.step('a ✅ reaction resolves it too (the same mark)')
         if (!(await cardsOf(page)).length) await clickOn(page, (await tagOf(page, 'Even to tools')).tag)
         await t.within(page, async () => (await cardsOf(page)).length === 1, 3000, 'the card again')
+        await cardStill(page)
         await clickOn(page, ownControl(page, id, '.is-react'))
         await waitFor(page, () => page.evaluate(() => !!document.querySelector('.ezco-mde-reaction-grid, .ezco-mde-emoji-picker')), 3000, 'the reactions')
         // (✅ is found by its name in the whole grid: "+" then typed.)
@@ -760,6 +769,7 @@ scenarios.push({
         await t.within(page, async () => (await cardsOf(page)).length === 1, 3000, 'the resolved card open')
         t.eq(await resolveControls(page), [], 'no Reopen button on the resolved card')
         await t.shot(page, 'resolved-card')
+        await cardStill(page)
         await clickOn(page, ownControl(page, id, '.ezco-mde-comment-menu-button'))
         await t.within(page, async () => (await menuOf(page))?.items.includes('Reopen'), 3000, 'Reopen in the menu')
         await clickOn(page, page.locator('.ezco-mde-comment-menu [role^="menuitem"]', { hasText: 'Reopen' }).first())
