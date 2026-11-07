@@ -1002,3 +1002,142 @@ passes.
 - Item 2 (a note in two shares, all three typing): **fails** when the
   three type at the same time (#2). It passes when they type one after
   another.
+
+## The final pass (2026-11-07, on 416f970f)
+
+Every stream's maintainer items, once, on the tip, in Chromium and
+Firefox (dev server on 5227, 2 workers, `--acceptance`). Cases:
+`scenarios/accept-final-m5.scenario.mjs`. With some forty items and two
+hours, most items are taken again by the case the stream's own
+acceptance pass wrote for the item itself (renamed `final-m5-<stream>-<item>`,
+its `open` marker taken off so it passes or fails on its own). Own cases
+cover what the tip changed: a doodle made while live, drawn on once live
+stops; a note in two shares with `live.bridge` off (the default) and the
+settings file's stray `s` (the stream's cases press the save dot, which
+tabs-2 removed). Neighbours: one per stream at most. "C" is Chromium,
+"F" is Firefox.
+
+| Item | Case (`final-m5-…`) | C | F |
+|---|---|---|---|
+| suggest 1: leave and return, own marks, withdraw | `suggest-1-leave-return`, `-1-withdraw`, `-1-by-hand` | pass | pass |
+| suggest 2: embed files while live | `suggest-2-embed-live` | pass | pass |
+| suggest 3: controls at the run's edge | `suggest-3-controls` | pass | pass |
+| suggest 4: additions coloured apart from comments | `suggest-4-colours` (shot `m5-final-suggest-colours-host-light-chromium`) | pass | pass |
+| suggest 5: presence over a code window | `suggest-5-presence-over-code` | pass | pass |
+| comments-3 1: one hover per range | `comments-3-1-range-hover`; neighbour `-n-1-nested-hover` | pass | pass |
+| comments-3 2: no "Reply to @…" | `comments-3-2-reply-placeholder` | pass | pass |
+| comments-3 3: active card bare | `comments-3-3-active-card` | pass | pass |
+| comments-3 4, 5, 7f: menus | `comments-3-4-5-7f-menus` | pass | pass |
+| comments-3 6: spotlight greys code and other threads | `comments-3-6-spotlight` (shot `m5-final-comments-spotlight-light-chromium`) | pass | pass |
+| comments-3 7a-7e | `comments-3-7a-quote`, `-7b-replies`, `-7c-reply-field`, `-7d-times`, `-7e-react` | pass | pass |
+| tabs-2 1: no save dot | `tabs-2-1-no-save-dot` | pass | pass |
+| tabs-2 2: the strip as codeblock's | `tabs-2-2-strip`, `-2-hold-still`, `-2-new-at-end` | pass | pass |
+| tabs-2 3: no flash of the last title | `tabs-2-3-no-flash` | pass | pass |
+| tabs-2 4: a tab is not re-rendered | `tabs-2-4-kept` | **fail** | **fail** |
+| tabs-2 5: dirty kept | `tabs-2-5-dirty-kept` | pass | pass |
+| tabs-2 6: the dirty dot in codeblock | `tabs-2-6-code-dot` | pass | pass |
+| tabs-2 7: the title bar with the tabs | `tabs-2-7-title-bar` | pass | pass |
+| tabs-2 answer 2: caret/scroll/undo per tab, pane key, RTL | `tabs-2-8-answer-2` | pass | pass |
+| chrome-2 1: stray `s`, broken file said, repair | own `chrome-2-1-stray-s-and-repair` (shot `m5-final-chrome-settings-repair-row-light-firefox`) | pass (no stray `s` written; the case's ⌘S came too soon after the click to save, so the repair path was seen in Firefox only) | pass |
+| chrome-2 2: settings file row second | `chrome-2-2-settings-row-second` (and the own case) | pass | pass |
+| chrome-2 3: delete keeps the name | `chrome-2-3-delete-keeps-name` | pass | pass |
+| chrome-2 4: same column; the shift check | `chrome-2-4-layout-shift` | pass | pass |
+| chrome-2 5: no gap above a list's code block | `chrome-2-5-list-fence-gap` | pass | pass |
+| chrome-2 6: front matter hidden | `chrome-2-6-front-matter` | pass | pass |
+| chrome-2 7: code host 100% wide | `chrome-2-7-code-host-width` | pass | pass |
+| chrome-2 answer 3: replacements on, with quotes | `chrome-2-a3-replacements` | pass | pass |
+| chrome-2 9: `"` wraps; undo then same key is plain | `chrome-2-9-quote-wrap-undo` | pass | pass |
+| history a: the panel, who | `history-a-panel` (shot `m5-final-history-replacement-light-chromium`) | pass | pass |
+| history b: an entry shows added/removed | `history-b-entry-shown` | pass | pass |
+| history c: revert, a new entry | `history-c-revert` | pass | pass |
+| history d: undo one change, later edits over it | `history-d-undo-touched` ("Undone in part. Left as it is: “late”"); neighbour `-n-d-undo-a-deletion` | pass | pass |
+| answer 1a: attachments as they come to exist | `share-coverage-1a-attach-after` | pass | pass |
+| answer 1b: reactions, resolutions, reopen cross | `share-coverage-1b-react-resolve`, `-1b-unreact-reopen` | pass | pass |
+| answer 1c: a peer cannot widen a share | `share-coverage-1c-contributor-secret`, `-1c-owner-copies-peer-embed`, `-1c-owner-undo-peer-embed` | pass | pass |
+| answer 1d: owner offline | `share-coverage-1d-owner-offline` (a newcomer joining while the owner is offline) | fail (by design) | fail (by design) |
+| answer 2, two shares, `live.bridge` off (default) | own `share-coverage-a2-bridge-off-live-with-one` | **fail** | **fail** |
+| answer 2, two shares, `live.bridge` on | `share-coverage-a2-bridge-on-in-turn`, `-a2-bridge-on-commenter-b` | pass | pass |
+| same, all three typing at once | `share-coverage-a2-bridge-on-at-once` | **fail** | pass |
+| doodle-2 1: colour picker | `doodle-2-1-colour` | pass | pass |
+| doodle-2 2: tips, size, opacity, own tip, pressure | `doodle-2-2-own-tip`, `-2-pressure` (Chromium only: pen input is Chromium's CDP) | pass | pass |
+| doodle-2 3: off-line merge, no conflict copy | `doodle-2-3-off-line-union` | pass | pass |
+| doodle-2 3: made while live, drawn once live stops | own `doodle-2-made-live-drawn-after` (shot `m5-final-doodle-made-live-drawn-after-peer-*`) | pass | pass |
+| doodle-2 3, neighbour: the peer draws first | own `doodle-2-n-made-live-peer-first` | **fail** | **fail** |
+
+`doodle-2-off-line-made-live` (open in the stream) passes now as well:
+share coverage evaluated when asked closed it.
+
+### What failed or looked wrong, ranked
+
+No leak across a share and no security hole found: the contributor's
+fence and embed naming `secret.md`, the owner's copy-and-paste and undo
+of a peer's embed, and B's commenter on a bridged note all kept the
+file, its words and B's comments off the other side, both engines.
+
+1. **Two shares, bridge off (the default): the holder left out cannot
+   type, and its status says "live".** Label: **data loss** (what that
+   holder types is neither shown nor written; held). Steps: the host
+   shares `sharing.md` twice (this note; with what it links to), each
+   to edit; A joins by the first link, B by the second. The host's
+   detail rightly says "live with this link only: the other link's
+   people are not live with you (setting live.bridge)", and the host's
+   typing reaches A only. B's status line reads "synced with 1 peer ·
+   just now · live · verified"; its detail "owner · elsewhere in the
+   share … waiting for the note from <owner>… · live · verified"; its
+   test surface `live.on: true, ready: false`, `busy: loading, held`.
+   B clicks into the note and types a sentence: nothing appears in 20 s
+   and nothing is saved. Expected: B edits its copy (not live, as the
+   host's words say) or is told plainly it cannot. 
+   `final-m5-share-coverage-a2-bridge-off-live-with-one`; shots
+   `m5-final-bridge-off-host-detail-light-chromium`,
+   `m5-final-bridge-off-left-out-typed-light-{chromium,firefox}`.
+2. **A doodle made while live: once live stops, the host's first stroke
+   after the peer's stroke arrives is lost.** Label: **data loss** (a
+   stroke drawn is discarded, on the host itself). Steps: share to edit,
+   peer joins, the host makes `/doodle` live and draws; both *Stop
+   editing live*; the peer draws (it reaches the host); the host draws:
+   its stroke is not kept (2 strokes, not 3) and never reaches the peer.
+   In one Chromium run the host's sheet was gone (no box) at that
+   moment: the window seems drawn again when the other side's stroke
+   arrives, and a stroke made meanwhile is dropped. When the host draws
+   first after stopping, every later stroke on either side crosses
+   (`final-m5-doodle-2-made-live-drawn-after` passes). Both engines,
+   every run (4/4). `final-m5-doodle-2-n-made-live-peer-first`; shots
+   `m5-final-doodle-peer-first-host-stroke-lost-light-{chromium,firefox}`.
+3. **Bridge on, three typing at once (Chromium): words misplaced.**
+   Label: **data loss** (a person's words cut and spliced into another's
+   line), behind the off-by-default setting and recorded as open in the
+   README. The host shows "… Enter. Alpha wrote" and "Bravo wrotthis
+   a1m1c.e this ck6mu."; Firefox passed this run. In turn it passes.
+   `final-m5-share-coverage-a2-bridge-on-at-once`; shot
+   `m5-final-bridge-on-at-once-host-light-chromium`.
+4. **tabs-2 4: a note's code window is drawn again** (already "before
+   leaving", control at rest true; the switch's or not, as the stream's
+   pass said). Label: none. `final-m5-tabs-2-4-kept`.
+5. **chrome-2 1: the trouble's words name the save dot**, which tabs-2
+   removed: choosing a switch while the file is broken says "Repair it
+   from the settings or the save dot". Label: none. The stream's two
+   item-1 cases (`chrome-2-settings-choice-into-edited-file`,
+   `chrome-2-accept-settings-broken-by-hand`) press the dot and fail on
+   the tip for that reason alone (harness, stale).
+6. **Answer 1d: a newcomer cannot join while the owner is offline**
+   (the holders keep editing). Label: none; by design per
+   m5-share-coverage.md.
+
+### Verdicts
+
+- suggest 1-5: pass as asked.
+- comments-3 (all items): pass as asked; the nested-hover neighbour
+  that failed in the stream's pass passes.
+- tabs-2: pass as asked except item 4 (fails: a code window redrawn).
+- chrome-2 (all items, answer 3): pass as asked (item 1 by this pass's
+  own case; words naming the removed dot, minor).
+- history a-d: pass as asked; (b)'s scroll and deletion drawing and
+  (d)'s partial undo, failing in the stream's pass, now pass.
+- answer 1 (share coverage): passes as asked, the widening tries
+  holding; 1d's newcomer by design.
+- answer 2, two shares: bridge off is "live with one" on the host's
+  side, saying so, but **fails** for the holder left out (#1); bridge on
+  passes in turn and **fails** at once in Chromium (#3).
+- doodle-2 1-2: pass as asked. 3: passes, `off-line-made-live` now
+  passing, with a neighbour failing (#2).
