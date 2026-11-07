@@ -1536,12 +1536,80 @@ each stream has an `m5-<stream>.md` note, the acceptance passes are in
 
 ## Gates on the branch
 
+Each landing ran typecheck, the builds of what it touched and the
+stream's matrix on the rebased branch. The whole fast suite ran on a
+gate server (5190, a detached worktree of its own) at two workers per
+engine, holding one browser slot, while the streams kept the machine
+loaded. Its failures were then rerun alone, one worker.
+
+| After | Whole fast suite | Rerun alone | Notes |
+|---|---|---|---|
+| eznote-2 (c91c2e7b, 20:22Z) | 1164/1188, 3/18 open passing, 83 min wall | on a1b62318 (comments-3 landed too): 15 of 24 pass | the 6 `accept-pl-codeblock-*` and `final-m4-b7-2` runs need codeblock's own demo server, which the gate does not start (not run); `final-m4-b3-2-footnote` both browsers (the "Creating …" line, fixed by chrome-2); `acc2-a-5b-comment` Chromium |
+| comments-3, history, chrome-2 (7ea3b884, 23:16Z) | 1328/1348, 4/18 open passing, 67 min wall | on b3ac1591 (suggest and tabs-2 landed too): 13 of 20 pass | the same 6 not run; `finish-critic-blind-keys-tab-to-field` Firefox: the Tab path now crosses the hidden front matter's stop (chrome-2) and ends on a button (below) |
+
 ## Critiques and what changed because of them
+
+Every stream had one critique by a second Opus subagent, then one
+acceptance pass on the critiqued code, with a bounded fix round after
+each. What each critique changed:
+
+- **eznote-2**: in the demo, a served filesystem port leaked per stop.
+  A wrong 16 px line on the icon sheet was corrected, and the look-alike
+  16 px candidates were made distinct.
+- **comments-3**: overlapping comments brought the clipped glyph back
+  (the range ends are now their own decorations). Show more dropped
+  the focus, and a resolved range lit amber on hover.
+- **tabs-2**: a hidden tab's slash menu edited the hidden note (a
+  hidden tab now closes its floating chrome). An overflowing strip
+  jumped on click, and dead CSS was removed.
+- **history**: two data blockers. A restore emptied a named fence's
+  file (the history is now the note's alone), and a partial undo left
+  a fence unclosed (a structural guard). Opening on a long session
+  froze the page.
+- **chrome-2**: a merge could still write an unparseable settings
+  file. The column moved at laptop widths (now start-biased), the
+  replacements fired inside wikilinks, math and URLs, and the quote
+  wrap put a quote inside code.
+- **suggest**: a blocker: a commenter's forged withdrawal wiped the
+  owner's note (withdrawals are now bound to their author). Withdrawing
+  during an acceptance duplicated text, and the caret tag lost to a
+  growing z-index (windows are now isolated).
+- **share-coverage**: two blockers, both widening a share: the owner's
+  undo, and a rename or restore, counted as the owner naming a
+  contributor's file. Coverage now grows only from the owner's
+  explicit acts, with taint kept per link text. A commenter could
+  forge another identity's reactions (now bound to a key), and records
+  were not bound to their share.
+- **doodle-2**: a longer closing fence let prose be merged as strokes
+  (CommonMark-strict parsing). A stroke could be lost while the window
+  followed its file, and the picker had no focus ring.
 
 ## Acceptance
 
+The record is [m5-acceptance.md](m5-acceptance.md): a section per pass,
+each by a fresh Opus subagent who had not read the stream's code, the
+maintainer's items verbatim, at most three neighbours each, both
+browsers.
+
+| Stream | Pass | What it found (fixed in the round unless said) |
+|---|---|---|
+| eznote-2 | both items pass | an empty bullet above a fence typed in a list; Firefox's selection over a restored fence's chrome |
+| comments-3 | 10 of 12 as asked; 1 and 7c with a neighbour failing | the panel's Reply button below the window; an inner comment's hover invisible |
+| tabs-2 | 4 as asked, 2 failed, 2 with a neighbour failing | the first tab widening 7 px; a code window writing with autosave off; the strip under the theme toggle; open: a kept tab's code window rebuilt, with screenshots on only |
+| history | (a), (c) pass; (b), (d) failed | undo refusing a whole change for one touched word (now word by word with a structural check); a shown entry not scrolled to its change |
+| chrome-2 | all nine pass | the "Creating …" line left over a new file; a broken file's wording |
+| suggest | 2, 4, 5 pass; 1 failed; 3 with a neighbour failing | a hand deletion after a return committing the wrong change; chained runs' controls now outline everything they commit |
+| share-coverage | 1a, 1c, 1d pass; 1b with a neighbour; 2 failed; a leak | the owner's copy and paste of a contributor's embed widened the share (fixed); Reopen (fixed); the bridge losing a holder's words under concurrent typing (below) |
+| doodle-2 | all three pass | a foreign file's script kept on save (every write is now the cleaned SVG) |
+
 ## Unfinished or known broken
+
+(Written at the wrap-up.)
 
 ## What I would do next
 
+(Written at the wrap-up.)
+
 ## Questions for the maintainer
+
+(Written at the wrap-up.)
