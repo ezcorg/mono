@@ -111,6 +111,18 @@ export const commentsKey = new PluginKey<CommentsState>('comments')
 
 /** The mark of a resolved comment: a ✅ reaction from anyone. */
 export const RESOLVED = '✅'
+/** A reopening: a reaction line of the reopener's own (no emoji shown).
+ *  A thread is resolved when its latest ✅ or reopening, across every
+ *  identity's reactions (by time, then identity), is a ✅: a reopening is
+ *  the reopener's, since nobody writes another's reactions file (m5). */
+export const REOPENED = 'reopened'
+
+/** Whether `reactions` leave a thread resolved: its latest ✅ or reopening. */
+export function resolvedBy(reactions: Reaction[]): boolean {
+    const marks = reactions.filter((r) => r.emoji === RESOLVED || r.emoji === REOPENED)
+    marks.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0) || (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
+    return marks[marks.length - 1]?.emoji === RESOLVED
+}
 /** What a deleted comment's body says when replies keep it in place. */
 export const DELETED_BODY = '[deleted]'
 /** Where a note's comments go: `comments/<note>/`. */
@@ -445,7 +457,7 @@ async function gather(
             target: { link: ref.link, range: null, approximate: false, orphaned: false, whole: false },
             replies: own,
             reactions: mine,
-            resolved: mine.some((r) => r.emoji === RESOLVED),
+            resolved: resolvedBy(mine),
             anchor: null,
         })
     }
@@ -800,6 +812,27 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
             return true
         }
 
+        /** Resolve or reopen: this identity's mark of the one, its mark of the
+         *  other taken away, made anew (now) if it was there, so it is the
+         *  latest. */
+        const mark = (id: string, emoji: typeof RESOLVED | typeof REOPENED) => ({ state, dispatch }: { state: EditorState; dispatch?: (tr: Transaction) => void }) => {
+            const rx = reactions()
+            const c = find(state, id)
+            if (!rx?.identity || !c) return false
+            if (dispatch) {
+                const to = { doc: c.ref.source, ref: refKey(c.ref.link) }
+                const mine = (emoji: string) => c.reactions.some((r) => r.by === rx.identity && r.emoji === emoji)
+                const other = emoji === RESOLVED ? REOPENED : RESOLVED
+                void (async () => {
+                    if (rx.mark) return rx.mark(to, emoji, [other])
+                    if (mine(other)) await rx.toggle(to, other)
+                    if (mine(emoji)) await rx.toggle(to, emoji)
+                    await rx.toggle(to, emoji)
+                })().then(refresh, (error) => console.error('The thread could not be resolved or reopened', error))
+            }
+            return true
+        }
+
         return {
             startComment:
                 () =>
@@ -856,8 +889,8 @@ export const Comments = Extension.create<CommentsOptions, CommentsStorage>({
                 },
             editComment: (id, body) => change(id, (c) => ({ link: c.ref.link, body: body.trim() })),
             deleteComment: (id) => change(id, (c) => (c.replies.length ? { link: c.ref.link, body: DELETED_BODY } : null)),
-            resolveComment: (id) => react(id, RESOLVED),
-            reopenComment: (id) => react(id, RESOLVED),
+            resolveComment: (id) => mark(id, RESOLVED),
+            reopenComment: (id) => mark(id, REOPENED),
             reactToComment: (id, emoji) => react(id, emoji),
             openCommentAsNote:
                 (id) =>

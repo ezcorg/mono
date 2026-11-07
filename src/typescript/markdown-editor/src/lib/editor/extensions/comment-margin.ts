@@ -44,7 +44,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { menuPopover } from '../ui/popover'
 import { parseTextFragment, type Reaction } from '@joinezco/vault'
-import { DELETED_BODY, RESOLVED, commentsKey, type CommentInfo, type CommentsStorage, clearNewDraft, keepDraftAnchor } from './comments'
+import { DELETED_BODY, RESOLVED, REOPENED, commentsKey, type CommentInfo, type CommentsStorage, clearNewDraft, keepDraftAnchor } from './comments'
 import { Composer } from './comment-composer'
 import { inlineKey } from './comment-inline'
 import { isUnread } from './comment-gutter'
@@ -188,7 +188,7 @@ function quoteOf(fragment: string | null): string {
 function reactionsOf(c: CommentInfo): [string, Reaction[]][] {
     const by = new Map<string, Reaction[]>()
     for (const r of c.reactions) {
-        if (r.emoji === RESOLVED) continue
+        if (r.emoji === RESOLVED || r.emoji === REOPENED) continue
         by.set(r.emoji, [...(by.get(r.emoji) ?? []), r])
     }
     // The most given first; among equals, the earliest.
