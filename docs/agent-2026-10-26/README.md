@@ -1513,6 +1513,8 @@ each stream has an `m5-<stream>.md` note, the acceptance passes are in
 
 | Commit | What | Why | How to try it | Status |
 |---|---|---|---|---|
+| e212c2d7, 4eeef885, 4c221740 | the final pass's two data losses on the default path, fixed. A doodle: storage's note merge wrote a list fence's body at column 0, so the read-back rebuilt the sheet between pointerdown and pointerup and the host's stroke was never recorded (the indentation is now kept, and a read-back waits for the pen to lift). Two shares, bridge off: the left-out holder's keys were held for a live note nobody sent; the owner now answers "not live: the sharer is live on this note by another link", only an admin's answer is taken, and a hold with no answer ends not live with every held key typed. `doodle-2-off-line-made-live` is no longer open | the final pass (data loss) | `--grep final-m5-doodle`, `--grep final-m5-share-coverage` | landed; gates: typecheck, storage (172), the cases 2/2 and their groups both browsers |
+| 50666aea | the mission's final pass: its record and `accept-final-m5` cases | the brief | `pnpm scenarios --grep final-m5 --browser both` | landed |
 | 69af72b4..416f970f | share-coverage: a share's coverage evaluated by the side that serves, when a peer asks: the signed paths plus admin-signed coverage records, grown only by the owner's explicit acts in the editor (typed or pasted from outside, or a ✓), never by undo, restore, rename or another's text; taint per link text, persisted; holders serve holders only what records cover; reactions and resolutions in the comment's folder, bound to their writer's key, so they cross; Reopen as the reopener's own mark; a note in two shares bridged by its owner, behind `live.bridge`, OFF by default (concurrent typing across the bridge can misplace words) | the maintainer's answer 1; answer 2's two shares | share a note, then add an image or embed; react and resolve on both sides; `pnpm scenarios --grep accept-share-coverage --browser both` | landed; gates: typecheck, storage, vault (131 node) and codeblock builds; on the rebased branch the matrix 50/50 and `--grep boundary` 104/104 both browsers; two cases open (a newcomer while the owner is offline: by design; three typing at once across the bridge) |
 | bd8f255f..96c2ade5 | doodle-2: a colour picker as the last swatch (recent colours kept), a brush panel (round, square that keeps its angle like Paint's, nib, the file's tips, your own drawn tip; size; opacity), pen pressure, tips as `<defs>` data so a custom tip travels with the drawing; doodle forks merged by the union of strokes in storage's version log (no conflict copy; CommonMark-strict fence parsing; allow-listed output); every doodle write the cleaned SVG | the maintainer's doodle-2 item; answer 2's conflict copy | `/doodle`; two browsers apart then together; `pnpm scenarios --grep accept-doodle --browser both` | landed; gates: typecheck, storage (170) and codeblock builds; on the branch `--grep accept-doodle` 50/50 both browsers; one open case (a doodle made while live, waiting for share-coverage) |
 | 5c2122ac..0e9b85a6 | tabs-2: one tab strip module in codeblock (`panels/tab-strip.ts`) used by code windows and pane tabs, in logical properties (the RTL strip mirrors); an editor kept per workspace tab (caret, scroll, undo and the dirty state survive a switch with no reload, no flash of the previous title, nothing in the pane replaced); a hidden tab's menus closed; new tabs at the end; the dirty dot on code tabs; a code window following autosave; `keys.nextPane`/`previousPane` (Ctrl/⌘+Alt+O); the save dot removed; the demo's `?tabs` title bar with the traffic lights left of the tabs | the maintainer's tabs-2 list; answer 2 | demo `?tabs`; `pnpm scenarios --grep accept-tabs-2 --browser both` | landed; gates: typecheck, codeblock's build and suite (109), the editor's library build, eznote's tsc; on the rebased branch the matrix 46/46 and accept-tabs-splits 60/60 both browsers; one acceptance case open (a kept tab's code window rebuilt with screenshots on) |
@@ -1547,6 +1549,7 @@ loaded. Its failures were then rerun alone, one worker.
 |---|---|---|---|
 | eznote-2 (c91c2e7b, 20:22Z) | 1164/1188, 3/18 open passing, 83 min wall | on a1b62318 (comments-3 landed too): 15 of 24 pass | the 6 `accept-pl-codeblock-*` and `final-m4-b7-2` runs need codeblock's own demo server, which the gate does not start (not run); `final-m4-b3-2-footnote` both browsers (the "Creating …" line, fixed by chrome-2); `acc2-a-5b-comment` Chromium |
 | comments-3, history, chrome-2 (7ea3b884, 23:16Z) | 1328/1348, 4/18 open passing, 67 min wall | on b3ac1591 (suggest and tabs-2 landed too): 13 of 20 pass | the same 6 not run; `finish-critic-blind-keys-tab-to-field` Firefox: the Tab path now crosses the hidden front matter's stop (chrome-2) and ends on a button (below) |
+| every stream (416f970f, 01:11Z) | 1501/1526, 6/12 open passing, 73 min wall | on 4eeef885 (with the final-pass fixes): 5 of 25 pass; of the 20 left, 6 need codeblock's demo server (not run) and the rest were scenarios stale after tabs-2 (the save dot removed, per-tab toolbars): see the next row | |
 
 ## Critiques and what changed because of them
 
@@ -1648,6 +1651,13 @@ recorded only.
   trip, but only with screenshots on (`tabs-2-accept-a-tab-is-kept`,
   open, cause not found). Closing a dirty tab with autosave off writes
   it without asking. Hidden tabs are never unloaded (about 7 MB each).
+- **After the final-pass fixes**: when the owner's live save of the
+  note reaches the left-out holder's store just before that holder
+  saves, its words go to a conflict copy beside the note (nothing is
+  lost; 1 of 2 runs). Starting or stopping live mode rebuilds a
+  doodle's block and would still drop a stroke drawn at that moment. A
+  doodle fence in a nested list item (indented more than three
+  spaces) gets a conflict copy, not a merge.
 - **Keyboard order**: in Firefox, Tab from a fresh join now passes the
   hidden front matter's stop and ends on a button before the field
   (`finish-critic-blind-keys-tab-to-field`).
