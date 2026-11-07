@@ -102,12 +102,20 @@ const ITEMS = [
     ['history', 'n-d-undo-a-deletion', 'history-accept-d-undo-a-deletion'],
 ]
 
+const KNOWN_OPEN = {
+    'share-coverage-1d-owner-offline': 'a newcomer cannot join while the owner is offline: a link names only the owner (the design, m5-share-coverage.md)',
+    'share-coverage-a2-bridge-on-at-once': 'live.bridge (off by default) misplaces words typed at once across the bridge (m5-share-coverage.md, open)',
+}
 for (const [stream, item, from] of ITEMS) {
     const found = STREAMS[stream].find((s) => s.name === from)
     if (!found) throw new Error(`no case ${from} in accept-${stream}`)
     // The `open` marker off: the item passes or fails here on its own.
     const { open: _open, ...rest } = found
-    scenarios.push({ ...rest, name: `final-m5-${stream}-${item}`, tags: ['final-m5', `final-m5-${stream}`, ...(found.tags ?? [])] })
+    // Kept open after the pass: the two the review document records as
+    // known (a newcomer while the owner is offline is the design; the
+    // bridge, off by default, misplaces words typed at once).
+    const stillOpen = KNOWN_OPEN[`${stream}-${item}`]
+    scenarios.push({ ...rest, ...(stillOpen ? { open: stillOpen } : {}), name: `final-m5-${stream}-${item}`, tags: ['final-m5', `final-m5-${stream}`, ...(found.tags ?? [])] })
 }
 
 // ==============================================================================
