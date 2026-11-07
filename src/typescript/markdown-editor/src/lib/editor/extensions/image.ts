@@ -327,6 +327,8 @@ export const Image = Node.create<ImageOptions>({
                         return
                     }
                     if (dom.firstChild !== img) showing(img, 'image')
+                    dom.classList.remove('is-missing')
+                    dom.removeAttribute('data-missing')
                     img.alt = alt
                     img.title = current.attrs.title ?? ''
                     img.style.width = width ? `${width}px` : ''
@@ -338,6 +340,14 @@ export const Image = Node.create<ImageOptions>({
                 }
             }
             void render()
+            // A picture not there yet is looked for again when what links
+            // resolve to changes (on a joiner, a file the share's owner
+            // covered arriving: m5-share-coverage.md); one shown is left
+            // alone (a playing video would restart).
+            const wikilink = (editor.storage as unknown as { wikilink?: { onResolutionsChanged?: (f: () => void) => () => void } }).wikilink
+            const offResolutions = wikilink?.onResolutionsChanged?.(() => {
+                if (dom.classList.contains('is-missing')) void render()
+            }) ?? (() => {})
             // A reader's choice (`embeds.*`) shows the node again.
             // Only when one of them changed: anything else would restart a
             // playing video.
@@ -364,6 +374,7 @@ export const Image = Node.create<ImageOptions>({
                     release()
                     player?.destroy()
                     off()
+                    offResolutions()
                 },
             }
         }

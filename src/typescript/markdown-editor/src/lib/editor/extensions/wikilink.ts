@@ -59,6 +59,9 @@ export interface WikilinkStorage {
     resolveTarget: (target: string, syntax: LinkSyntax) => Promise<LinkResolution | null | undefined>
     /** Be told when cached resolutions were dropped. */
     onResolutionsChanged: (listener: () => void) => () => void
+    /** Forget every resolution and tell the listeners (a joined share's
+     *  files changed: `ShareStorage.heldLinks`). */
+    refreshResolutions: () => void
 }
 
 /** The text a link shows: its alias, else its target and fragment. */
@@ -186,6 +189,7 @@ export const Wikilink = Node.create<WikilinkOptions, WikilinkStorage>({
             resolve: async () => null,
             resolveTarget: async () => undefined,
             onResolutionsChanged: () => () => {},
+            refreshResolutions: () => {},
         }
     },
 
@@ -209,7 +213,11 @@ export const Wikilink = Node.create<WikilinkOptions, WikilinkStorage>({
             return () => listeners.delete(listener)
         }
 
+        storage.refreshResolutions = invalidate
         storage.resolveTarget = (target, syntax) => {
+            // A joiner's note links into the share's files, not its own vault.
+            const held = (editor.storage as unknown as { share?: { heldLinks?: () => { resolve: NonNullable<typeof resolver>['resolve'] } | null } }).share?.heldLinks?.()
+            if (held) return held.resolve(target, openNotePath(editor), syntax).catch(() => null)
             if (!resolver) return Promise.resolve(undefined)
             const from = openNotePath(editor)
             const key = `${syntax}\u0000${from ?? ''}\u0000${target}`

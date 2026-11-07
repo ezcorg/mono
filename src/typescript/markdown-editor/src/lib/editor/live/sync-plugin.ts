@@ -147,7 +147,21 @@ export interface LiveSessionOptions {
     /** Changes held from one actor at most (200): a flood from one key
      *  cannot crowd out the others'. */
     maxHeldPerActor?: number
+    /**
+     * A **bridge** (m5-share-coverage.md): a second session on the same
+     * note, for another share the note is in, beside the editor's own
+     * (live mode's). Its plugin has a key of its own, so each session takes
+     * the other's peers' changes, shown in the editor, for this replica's
+     * edits, and re-issues them to its own peers signed by this replica. It
+     * never decides whether the editor is editable, and it never reads its
+     * document into the editor: started from saved changes, it takes the
+     * editor's note as it is (one change of this replica's on them).
+     */
+    bridge?: PluginKey
 }
+
+/** On every transaction that shows a peer's change (any session's). */
+export const PEER_CHANGE = 'livePeerChange'
 
 /** Who wrote a character: the change that inserted it, its author, when. */
 export interface Authorship {
@@ -301,6 +315,13 @@ export const liveSessionKey = new PluginKey('liveSession')
  * still cuts it, and the receiving side would still link a part).
  */
 const REMOTE_NO_AUTOLINK = 'preventAutolink'
+/** On the transaction that applies a suggestion this replica's person
+ *  accepted (✓): a peer's change, but one this person consented to, so
+ *  the files it names are theirs to share (`live/coverage.ts`). */
+export const ACCEPTED_HERE = 'liveAcceptedHere'
+/** On the transaction that imports the note's file into the session: the
+ *  file's text, not anything typed here (`live/coverage.ts`). */
+export const IMPORTED = 'liveImported'
 
 export class LiveSession {
     /** The Tiptap extension an editor takes (it brings `AutomergeSchema`). */
@@ -338,6 +359,8 @@ export class LiveSession {
     private readonly ports = new Map<LivePort, (event: MessageEvent) => void>()
     /** Per Automerge index, the hash of the change that inserted the unit. */
     private who: string[] = []
+    /** While a suggestion this person accepted is being applied. */
+    private accepting = false
     /** Each applied change's author and time, by hash (`authorAt`'s index). */
     private readonly changesByHash = new Map<string, { author: string | null; time: number }>()
     /** Authors by actor: Automerge writes `author` on an actor's first
@@ -359,6 +382,8 @@ export class LiveSession {
      *  than for its interval). */
     beats = 0
     private readonly id: string
+    /** The plugin's key, and the key of the meta on its own transactions. */
+    private readonly key: PluginKey
     private readonly verify: Verify
     private readonly pauseMs: number
     private readonly maxWaitMs: number
@@ -385,6 +410,7 @@ export class LiveSession {
     constructor(readonly options: LiveSessionOptions) {
         if (!A.isWasmInitialized()) throw new Error('liveSession: Automerge is not initialized; await initLive() (or initializeBase64Wasm) first')
         this.id = options.id ?? 'note'
+        this.key = options.bridge ?? liveSessionKey
         this.verify = options.verify ?? verifyEd25519
         this.pauseMs = options.pause ?? 750
         this.maxWaitMs = options.maxWait ?? 2000
@@ -401,8 +427,8 @@ export class LiveSession {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const session = this
         this.plugin = new Plugin({
-            key: liveSessionKey,
-            props: { editable: () => session.ready && !session.options.readOnly?.() },
+            key: this.key,
+            props: options.bridge ? {} : { editable: () => session.ready && !session.options.readOnly?.() },
             // Every edit of the editor's own, mapped, until it is a change.
             state: { init: () => null, apply: (tr) => session.track(tr) },
             filterTransaction: (tr) => {
@@ -607,7 +633,7 @@ export class LiveSession {
         const view = this.view
         if (!view || !this.ready) return
         if (this.ops.length > 0) this.flush()
-        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false)
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(IMPORTED, true)
         view.dispatch(tr)
         void this.flush(message)
     }
@@ -672,6 +698,10 @@ export class LiveSession {
         // constructor reaches a Tiptap editor that is not there yet.
         setTimeout(() => {
             if (this.view !== view) return
+            // Attached again (ProseMirror makes every plugin view anew when a
+            // plugin is registered: a bridge's, beside this session): the
+            // document is the editor's already.
+            if (this.ready) return
             if (this.options.join || this.options.changes?.length) void this.enqueue(() => this.showIfLoaded())
             else this.create()
         })
@@ -704,14 +734,24 @@ export class LiveSession {
         this.baseline = view.state.doc
         this.mirrored(this.baseline)
         this.ready = true
-        view.dispatch(view.state.tr.setMeta(liveSessionKey, 'ready'))
+        view.dispatch(view.state.tr.setMeta(this.key, 'ready'))
         this.options.onReady?.()
     }
 
     /** Once the document has arrived (joining, or from saved changes): shown. */
     private showIfLoaded(): void {
         if (this.ready || !this.view || !this.doc.text) return
-        this.reload()
+        if (this.options.bridge) {
+            // A bridge takes the editor's note as it stands: what the other
+            // share's peers wrote while this one was away is the note's now.
+            const view = this.view
+            const units = this.units!
+            const spans = toSpans(collect(view.state.doc, 0, view.state.doc.content.size))
+            const config = { defaultExpand: 'after' as const, perMarkExpand: Object.fromEntries(Object.keys(this.schema!.marks).map((name) => [name, units.expand(name)])) }
+            this.commit((doc: any) => A.updateSpans(doc, PATH, spans, config))
+            this.baseline = view.state.doc
+            this.mirrored(this.baseline)
+        } else this.reload()
         this.ready = true
         this.options.onReady?.()
     }
@@ -721,7 +761,7 @@ export class LiveSession {
         const view = this.view
         if (!view || !this.doc.text) return
         const doc = fromSpans(this.adapter!, A.spans(this.doc, PATH), this.schema!)
-        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote').setMeta(REMOTE_NO_AUTOLINK, true)
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content).setMeta('addToHistory', false).setMeta(this.key, 'remote').setMeta(PEER_CHANGE, true).setMeta(REMOTE_NO_AUTOLINK, true)
         this.baseline = tr.doc
         this.mirrored(tr.doc)
         view.dispatch(tr)
@@ -737,7 +777,7 @@ export class LiveSession {
     /** An edit of the editor's (not a peer's change being shown): mapped,
      *  so a cursor resolved in the mirror is carried over it. */
     track(tr: Transaction): null {
-        if (!tr.docChanged || tr.getMeta(liveSessionKey) || !this.mirror) return null
+        if (!tr.docChanged || tr.getMeta(this.key) || !this.mirror) return null
         if (this.mapped !== tr.before) return null
         this.since.appendMapping(tr.mapping)
         this.mapped = tr.doc
@@ -1185,7 +1225,12 @@ export class LiveSession {
     acceptSuggestion(hash: string): boolean {
         if (!this.held.has(hash)) return false
         if (this.ops.length > 0) this.flush()
-        this.applyHeld(hash)
+        this.accepting = true
+        try {
+            this.applyHeld(hash)
+        } finally {
+            this.accepting = false
+        }
         const before = this.doc
         const after = A.emptyChange(before, { message: this.options.message?.() ?? `accept:${hash}`, time: Math.floor(Date.now() / 1000) })
         this.doc = after
@@ -1688,7 +1733,8 @@ export class LiveSession {
             for (let i = first; i < lastNew; i++) blocks.push(fresh.child(i))
             tr = view.state.tr.replaceWith(from, to, blocks)
         }
-        tr.setMeta('addToHistory', false).setMeta(liveSessionKey, 'remote').setMeta(REMOTE_NO_AUTOLINK, true)
+        tr.setMeta('addToHistory', false).setMeta(this.key, 'remote').setMeta(PEER_CHANGE, true).setMeta(REMOTE_NO_AUTOLINK, true)
+        if (this.accepting) tr.setMeta(ACCEPTED_HERE, true)
         // This replica's caret kept where it was when the block it stands in
         // was replaced only for an attribute (a peer ticking the task the host
         // types in): mapped through the replacement it fell out of the block,

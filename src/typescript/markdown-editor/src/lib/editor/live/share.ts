@@ -17,15 +17,17 @@ import {
     type KeyStore,
     type Rights,
     Vault,
-    inFolderEntry,
+    covered,
     type CommentIndex,
     type Reactions,
     type Share,
+    type GrantRecord,
     type ShareScope,
 } from '@joinezco/vault'
 import { persistenceOf } from '../extensions/filesystem'
 import { emptyUncoveredFences } from '../extensions/codeblock'
 import { writablePath, namedOwn } from './share-paths'
+import { coveragePlugin } from './coverage'
 
 // ==============================================================================
 // Sharing a note (RFC §3.1): a share made from the open note, a link, a peer
@@ -179,6 +181,12 @@ export interface ShareStorage {
      * share's notes: neither side saw the other's comments.
      */
     heldComments(identity: string | null): { index: CommentIndex; reactions: Reactions } | null
+    /** When the editor's files are the open share's store (a joiner's): the
+     *  links of the share's files (the same index as `heldComments`), so an
+     *  embed resolves to the share's copy, and resolves again when a file
+     *  arrives (one the owner covered after sharing); null otherwise (the
+     *  host's resolver stands). */
+    heldLinks(): { resolve(target: string, from: string | null, syntax?: 'wikilink' | 'markdown'): Promise<{ path: string; exists: boolean } | null> } | null
     /** Whether this replica may write a comment on the note shown: false
      *  only while the editor's files are a share's held under a read grant
      *  (the share's log would refuse the comment's document). */
@@ -188,16 +196,12 @@ export interface ShareStorage {
     subscribe(listener: () => void): () => void
 }
 
-/** Whether `path` is one of the share's: a file it took, or under a folder
- *  it replicates (the entry's comment folder, `comments/<name>/`). */
+/** Whether `path` is one of the share's: the vault's `covered`, what the
+ *  share took and what its owner has covered since (records that arrive
+ *  with the share's sync), never a hidden path or a sub-folder of a folder
+ *  it takes (m5-share-coverage.md). */
 export function inShare(share: Share, path: string): boolean {
-    const at = normalizePath(path)
-    return share.metadata.paths.some((entry) => {
-        const own = normalizePath(entry)
-        // A folder entry holds its own documents, not a folder under it
-        // (another note's comments: the vault's `inFolderEntry`).
-        return entry.endsWith('/') ? inFolderEntry(own.endsWith('/') ? own : `${own}/`, at) : at === own
-    })
+    return covered(share, path)
 }
 
 /** The editor's view, or null while it is not mounted (Tiptap throws on
@@ -250,6 +254,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             covers: () => true,
             held: () => null,
             heldComments: () => null,
+            heldLinks: () => null,
             mayComment: () => true,
             peers: () => 0,
             subscribe: (listener: () => void) => {
@@ -270,6 +275,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         const storage = this.storage
         const editor = this.editor
         return [
+            coveragePlugin(editor, storage),
             new Plugin({
                 key: new PluginKey('shareReadOnly'),
                 props: {
@@ -527,24 +533,38 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
         // state directory is apart from the share's own `.vault/` records
         // (it keeps the joiner's reactions, which no share replicates: a
         // hidden path).
-        let joinedComments: { share: Share; identity: string | null; vault: Vault; index: CommentIndex; off: () => void } | null = null
+        let joinedComments: { share: Share; identity: string | null; vault: Vault; index: CommentIndex; off: () => void; settled: () => Promise<void> } | null = null
+        let lastIdentity: string | null = null
         const closeJoinedComments = () => {
             joinedComments?.off()
             joinedComments?.vault.close()
             joinedComments = null
         }
         storage.heldComments = (identity) => {
+            lastIdentity = identity
             const state = storage.state
             const persistence = persistenceOf(editor)
             if (!state || !persistence || persistence.options.fs !== state.share.store) return null
             if (joinedComments && (joinedComments.share !== state.share || joinedComments.identity !== identity)) closeJoinedComments()
             if (!joinedComments) {
                 const share = state.share
-                // Read-only reactions (no identity): a joiner's reaction, a
-                // ✅ included, would stay in its copy (a hidden path no share
-                // replicates), so none is offered (open, m4-comments.md).
-                void identity
-                const vault = new Vault(share.store, { watch: false, dir: '.vault/joined' })
+                // A comment's reactions (a ✅ included) are a file in its
+                // folder, written through the share's log (which admits it
+                // as a comment file, and refuses a reader's), so they cross
+                // the share as comments do (m5-share-coverage.md).
+                const vault = new Vault(share.store, {
+                    watch: false,
+                    dir: '.vault/joined',
+                    // (An author named otherwise than a reactions identity, `[A-Za-z0-9_.-]+`, reacts read-only.)
+                    identity: identity && /^[A-Za-z0-9_.-]+$/.test(identity) && covers(share.role, 'comment') ? identity : null,
+                    // Named by this device's key: the share admits a reactions
+                    // file only from the key in its name.
+                    reactionKey: share.device.id,
+                    reactionWriter: async (path, text) => {
+                        const result = await share.log.put(path, (await share.log.head(path))?.id ?? null, text)
+                        if (result.ok === false) throw new Error(`${path} changed meanwhile`)
+                    },
+                })
                 // A burst of versions (a sync's exchange) is one read, and
                 // the index is asked only between rebuilds: a rebuild clears
                 // it first, and a reading in between found no comments, so
@@ -555,9 +575,12 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                 const off = share.log.subscribe((path) => {
                     if (isHidden(normalizePath(path)) || queued) return
                     queued = true
-                    rebuilt = rebuilt.then(() => {
+                    rebuilt = rebuilt.then(async () => {
                         queued = false
-                        return vault.rebuild()
+                        await vault.rebuild()
+                        // What links resolve to may have changed (a file the
+                        // owner covered arriving): embeds read again.
+                        ;(editor.storage as unknown as { wikilink?: { refreshResolutions?: () => void } }).wikilink?.refreshResolutions?.()
                     })
                 })
                 const settled = async () => {
@@ -572,9 +595,19 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
                     update: (ref, next) => vault.comments.update(ref, next),
                     subscribe: (listener) => vault.subscribe(listener),
                 }
-                joinedComments = { share, identity, vault, index, off }
+                joinedComments = { share, identity, vault, index, off, settled }
             }
             return { index: joinedComments.index, reactions: joinedComments.vault.reactions }
+        }
+        storage.heldLinks = () => {
+            if (!storage.heldComments(lastIdentity) || !joinedComments) return null
+            const joined = joinedComments
+            return {
+                resolve: async (target, from, syntax) => {
+                    await joined.settled()
+                    return joined.vault.links.resolve(target, from, syntax)
+                },
+            }
         }
         storage.mayComment = () => {
             const share = storage.state?.share
@@ -626,7 +659,7 @@ export const ShareFeature = Extension.create<{ host: ShareHostOptions | null }, 
             share.following = followShare(host.vault, share)
             // The holders it had: synced with again at once (they reach this
             // replica by its key; it no longer knows their addresses).
-            const holders = [...new Set(share.auth.all().filter((record) => record.kind === 'grant' && record.subject !== host.device.id).map((record) => record.subject))]
+            const holders = [...new Set(share.auth.all().filter((record): record is GrantRecord => record.kind === 'grant' && record.subject !== host.device.id).map((record) => record.subject))]
             start(share, link, holders, key)
             return share
         }
