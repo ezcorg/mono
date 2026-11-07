@@ -140,6 +140,7 @@ export function replicate(log: VersionLog, transport: Transport, options: Replic
                     const path = normalizePath(event.filename)
                     if (!path || isHidden(path)) continue
                     if (options.paths && !options.paths.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))) continue
+                    if (options.scope && !options.scope(path)) continue
                     if (!(await log.fs.exists(path).catch(() => true))) {
                         confirmDelete(path)
                         continue

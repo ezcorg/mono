@@ -401,6 +401,31 @@ describe('Two replicas over a MessageChannel', () => {
         await sync(carol.log, q1, { paths: ['private/'] })
         expect(await files(carol.fs)).toEqual([])
     })
+
+    it('keep to a scope test asked each time, which may grow between exchanges', async () => {
+        const a = replica('alice', { 'notes/a.md': 'A', 'notes/b.md': 'B', 'private/p.md': 'P' })
+        const b = replica('bob')
+        await observeAll(a.log)
+        const covered = new Set(['notes/a.md'])
+        const scope = (path: string) => covered.has(path)
+        const { port1, port2 } = new MessageChannel()
+        serveSync(a.log, port2, { scope })
+        // Bob asks for everything; Alice answers only for what her test passes.
+        const session = serveSync(b.log, port1)
+        await session.sync()
+        expect(await files(b.fs)).toEqual(['notes/a.md'])
+        covered.add('notes/b.md')
+        await session.sync()
+        expect(await files(b.fs)).toEqual(['notes/a.md', 'notes/b.md'])
+        session.close()
+        // And on the side that accepts: offered more than its test passes,
+        // it takes only that.
+        const c = replica('carol')
+        const { port1: q1, port2: q2 } = new MessageChannel()
+        serveSync(a.log, q2)
+        await sync(c.log, q1, { scope: (path) => path === 'notes/b.md' })
+        expect(await files(c.fs)).toEqual(['notes/b.md'])
+    })
 })
 
 // ── Transports ───────────────────────────────────────────────────────────────

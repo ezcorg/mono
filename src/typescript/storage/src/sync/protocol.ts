@@ -37,6 +37,11 @@ export interface SyncOptions {
     /** The paths exchanged: exact paths, or folders ending in `/`. Default
      *  every path in the log. */
     paths?: string[]
+    /** A test every path exchanged must pass as well, asked each time (a
+     *  share's coverage, which grows as its owner extends it: a list fixed
+     *  when the session starts would not follow). Not sent to the other
+     *  side: each side applies its own to what it answers and accepts. */
+    scope?: (path: string) => boolean
     /** Paths whose bytes are fetched and applied together (default 32). */
     batch?: number
     /** Told of every version this side refused. */
@@ -249,7 +254,8 @@ function within(scope: readonly string[] | null | undefined, path: string): bool
  */
 export function serveSync(log: VersionLog, port: PortLike, options: SyncOptions = {}): SyncSession {
     const own = options.paths ?? null
-    const inScope = (requested: string[] | null) => (path: string) => within(own, path) && within(requested, path)
+    const test = options.scope
+    const inScope = (requested: string[] | null) => (path: string) => within(own, path) && within(requested, path) && (!test || test(path))
 
     const indexFor = (requested: string[] | null) => Index.of(log, inScope(requested), options.offer)
     // The bytes this side has offered, by the versions it sent: nothing
