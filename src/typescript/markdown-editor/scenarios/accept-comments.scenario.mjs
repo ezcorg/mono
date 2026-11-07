@@ -600,7 +600,6 @@ item1.push({
 item1.push({
     name: 'c1-open-attachment-added-after-sharing',
     tags: ['comments', 'share', 'accept'],
-    open: 'a share’s paths are fixed in its signed metadata when it is made: a file embedded later is not covered and never replicates (extending them needs the admin to re-sign the metadata; vault decision, m4-comments.md)',
     async run(t) {
         const { host, peer } = await sharedPair(t, 'edit')
         t.step('the host embeds test.md after sharing')
@@ -613,7 +612,6 @@ item1.push({
 item1.push({
     name: 'c1-open-resolve-crosses-share',
     tags: ['comments', 'share', 'accept'],
-    open: 'reactions, and so a ✅ resolving a comment, live under .vault/state/<identity>/, a hidden path no share replicates: a resolve stays on the replica that made it (a joiner is offered none for that reason; vault decision, m4-comments.md)',
     async run(t) {
         const { host, peer } = await sharedPair(t, 'comment')
         const words = trimmedWord(sentence('Peer'))
@@ -714,7 +712,6 @@ accept.push({
     // the shared note while it is shared, as a person would add a picture.
     name: 'accept-cm-1-attachment-added-while-shared-renders-on-peer',
     tags: ['comments', 'share', 'accept'],
-    open: 'a share’s paths are signed into its metadata when it is made: a file embedded later is in none of them and never replicates (extending a share: the admin re-signs the metadata with the new path, and every replica takes the newer metadata; a question for the maintainer, m4-comments.md)',
     async run(t) {
         const { host, peer } = await sharedPair(t, 'edit')
         t.step('the host pastes ![[test]] on a new line of the shared note')
@@ -760,7 +757,6 @@ accept.push({
 accept.push({
     name: 'accept-cm-1n-reaction-crosses',
     tags: ['comments', 'share', 'accept'],
-    open: 'reactions live under .vault/state/<identity>/, a hidden path no share replicates, so a joiner is offered no React (it would stay on its side) and the host’s never reaches the peer (vault decision, m4-comments.md)',
     async run(t) {
         const { host, peer } = await sharedPair(t, 'comment')
         const words = trimmedWord(sentence('Host'))
