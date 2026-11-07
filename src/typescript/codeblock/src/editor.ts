@@ -59,8 +59,9 @@ class FileChangeBus {
         };
     }
 
-    /** Notify all listeners for `path` except the source view. */
-    notify(path: string, content: string, sourceView: EditorView, version?: string) {
+    /** Notify all listeners for `path` except the source view (none: a
+     *  change from outside every view, a log's). */
+    notify(path: string, content: string, sourceView: EditorView | null, version?: string) {
         const set = this.listeners.get(path);
         if (!set) return;
         for (const listener of set) {
@@ -102,7 +103,7 @@ export const fileChangeBus = {
         return busOf(fs).subscribe(path, view, callback);
     },
     /** Tell every other view of `path` on `fs` that `sourceView` saved `content`. */
-    notify(fs: VfsInterface, path: string, content: string, sourceView: EditorView, version?: string): void {
+    notify(fs: VfsInterface, path: string, content: string, sourceView: EditorView | null, version?: string): void {
         buses.get(keyOf(fs))?.notify(path, content, sourceView, version);
     },
 };
