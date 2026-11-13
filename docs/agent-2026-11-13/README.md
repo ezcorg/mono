@@ -13,18 +13,19 @@ capability, with every grant involved visible and revocable at icanhaz.
 
 | stream | state | note |
 |---|---|---|
-| `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | design written; building | [modes.md](modes.md) |
-| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | design written; in critique | [grants.md](grants.md) |
+| `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | building | [modes.md](modes.md) |
+| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | design critiqued and revised; daemon half building | [grants.md](grants.md) |
 | `inference`: icanhaz inference for witmproxy plugins | not started | |
-| `annotate`: a labelling capability icanhaz provides | design written; in critique | [annotate.md](annotate.md) |
-| `youtube`: the plugin | not started | |
-| `provided`: capabilities an application registers | design written; in critique | [provided.md](provided.md) |
+| `annotate`: a labelling capability icanhaz provides | design critiqued and revised | [annotate.md](annotate.md) |
+| `youtube`: the plugin | fixtures being captured | |
+| `provided`: capabilities an application registers | design critiqued and revised | [provided.md](provided.md) |
 
 ## What the branch contains
 
 | commit | what | why | how to try it | status |
 |---|---|---|---|---|
-| (this one) | the review document and four design notes | designs before code; three of them go to a critique first | read them | written |
+| `051ae680` | the review document and four design notes | designs before code | read them | written |
+| `ab7afc25` | `grants`, `provided`, `annotate` revised after one critique each | each note ends with the findings and what changed; the largest: applications authenticate with keys both ways and no secret crosses the wire; budgets belong to a narrowing lineage; the user's goals never enter the prompt that makes shareable labels | read the "Critique" tables | written |
 
 ## The cut taken
 
