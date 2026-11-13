@@ -73,3 +73,10 @@ this VM at 22:12Z on 2026-11-13 (`/run/rig/env`). Model for tests:
 1. Should `embedded` be a default feature of witmproxy, and should the
    default mode be `embedded` when it is? The branch leaves both off: the
    default binary and the default behaviour are today's.
+2. The mirror's lease (grants.md): when witmproxy cannot reach the daemon
+   for 30 s, plugins' daemon-held capabilities stop admitting, event
+   handling included, so a quit tray app in connect mode stops plugins
+   half a minute later, and whoever can stall the daemon can switch a
+   filtering plugin off. The other choice (`--plugins-icanhaz-lease 0`)
+   trusts the copy for as long as the daemon is away, so a revocation made
+   meanwhile waits for the reconnect. Which should be the default?
