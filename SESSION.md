@@ -1624,3 +1624,46 @@ Incidental findings, deferred (see AGENTS.md).
 - (acceptance pass, text-and-chrome) Enter at the end of a heading whose
   title ends in inline code carries the `code` mark into the new
   paragraph (the mark is inclusive): the new line types code.
+
+## Mission 6 (icanhaz under witmproxy, 2026-11-13)
+
+Found by the design critiques, existing before the mission (file:line as of b9051d97):
+
+- `broker.narrow(token, true)` returns a token whose `state.*` counters
+  start at zero: a `state.tokens` budget is reset by narrowing
+  (`ezcap/src/membrane.rs`, `insert`). Fixed by the `grants` stream
+  (budgets belong to a lineage).
+- `GrantStore::admit` returns Ok for a grant with no membrane instance,
+  and `restore` keeps a row whose environment is missing with
+  `instance: None`: a scoped grant whose environment fails to load admits
+  everything (`broker.rs` 1006, 896-910). Fixed by `grants`.
+- Certified grants are persisted and unpersisted by detached tasks with
+  no ordering: a revoke can lose the race with the write that preceded it
+  and the row returns at restart (`broker.rs` 974, 985, 1460). Fixed by
+  `grants` for every persisted grant.
+- `configuration.configured(owner-prefix)` is gated only on the absence
+  of an origin: any local process reads any declared configuration,
+  secrets unmasked (`configuration_serve.rs` 155-160). Includes plugin
+  settings and inference backend keys.
+- `process` and `terminal` spawn children with the daemon's environment
+  (`host/src/process.rs` 175-181, `terminal.rs` 94-98), which carries
+  `ICANHAZ_ANTHROPIC_API_KEY` when backends are configured from it.
+- A served function with no return value reports success to a wRPC caller
+  whose stream was dropped (the unit codec decodes from zero bytes); a
+  denied call on such a function looks like a success.
+- The store-component path reads the grant token inline in the
+  per-function accept loop with no deadline
+  (`component_serve.rs` 1491-1513): a caller that sends a header and no
+  token stalls that function for everyone. wRPC's frame ingress
+  zero-fills a declared length before reading it.
+- `component_serve::flatten_val` binds some shapes wrongly for admission:
+  `option<list<…>>` some binds as none, an empty list binds as bytes,
+  tuples, flags and variant tags are unbound.
+- witmproxy's `--plugins-icanhaz ws://…` used `wrpc_websockets::Client`
+  (one socket per invocation), which the daemon's port (one multiplexed
+  socket) does not speak; only the TCP loopback in tests worked. Replaced
+  by the `modes` stream.
+- NixOS has no `/bin/bash`; `cel-cxx` builds cel-cpp with Bazel, whose
+  genrules need it and whose shell actions get an empty `PATH`. Worked
+  around outside the repository (`BAZEL_SH`); the flake's dev shell could
+  export it.

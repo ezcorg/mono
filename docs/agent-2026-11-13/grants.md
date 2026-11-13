@@ -1,6 +1,11 @@
-# `grants`: a host holds its grants at the daemon
+# `grants`: an application holds its grants at the daemon
 
-Status: design, before critique. Stream of mission 6 (see README.md).
+Status: design, revised after its critique (see "Critique" at the end).
+
+A word first. The brief says "a foreign host". The broker already has
+`Hosts`, the allowlist of origins that may prompt, so this note and the
+code say **application** for a native program that registers with the
+daemon (witmproxy), and keep "host" for what it already meant.
 
 ## Problem
 
@@ -13,223 +18,301 @@ admitting calls in-process from a copy.
 
 Three things are missing at the daemon:
 
-1. A **host identity**. A native client with no `Origin` is the anonymous
-   principal `local`; every local process shares it, and `broker.granted`
-   hands back that principal's bearer tokens. Plugin grants held as `local`
-   would be readable by any process that can open the loopback port.
+1. An **application identity**. A native client with no `Origin` is the
+   anonymous principal `local`; every local process shares it, and
+   `broker.granted` hands back that principal's bearer tokens.
 2. A **kind the daemon does not implement**, with a real admission
    environment, so a scope is type-checked at the daemon and the tray can
    validate a narrowing.
-3. A **feed**: what changed on the grants a host holds.
+3. A **feed**: what changed on the grants an application holds.
 
 ## Design
 
-### Host identity
+### Identity: keys both ways, no secret on the wire
 
-- `ReqCtx` gains `host: Option<String>`: set only by the transport, when it
-  proved a registered host.
-  - WebSocket: the handshake carries `Authorization: Bearer <host>.<secret>`.
-    A handshake that also carries `Origin` is a browser: the credential is
-    ignored. A wrong credential closes the handshake (401), it does not fall
-    back to `local`.
-  - In-process transport (`modes`): the embedder names the host directly.
-  - Child mode: the parent mints the secret and hands it to `icanhazd` in
-    its environment (`ICANHAZ_HOST_CREDENTIAL=<host>.<secret>`); the daemon
-    keeps only its SHA-256.
-- `hosts.register(name, reason)` is how a host gets a credential from a
-  daemon it did not start: it raises consent at the daemon ("witmproxy asks
-  to register as a host: it will hold grants for its own plugins and may
-  offer capabilities"), and returns the secret once. The daemon stores
-  `sha256(secret)` under `broker/host:<name>`. Registering a name that
-  exists is refused without a prompt (`not-authorized`): the human removes
-  the host at the tray first. This stops a local process prompting its way
-  into witmproxy's name.
-- Host names are `[a-z0-9-]{1,32}`.
-- `principal_of`: a host context is `installed-app` with id `<host>`. A
-  grant held for one of the host's own subjects (a plugin) has principal id
-  `<host>:<subject>` and display name `<subject> (<host>)`. A host can only
-  name subjects under its own prefix, so host A cannot touch host B's.
+An application has an Ed25519 key pair (`ezcap::Keypair`, what the broker
+already signs certificates with). The daemon knows applications by name
+and public key. Nothing secret crosses the connection, in an environment
+variable, or into the daemon's store.
 
-### A kind a host provides
+- **Session.** After connecting, as ordinary calls on the socket:
+  1. `applications.hello(name, nonce-a)` returns `nonce-d`, the daemon's
+     public key and its signature over
+     `"icanhaz-app-hello-v1" ‖ name ‖ nonce-a ‖ nonce-d`.
+     The application verifies it against the daemon key it **pinned**. A
+     process squatting on the daemon's port cannot produce it, and the
+     application adopts nothing from a connection that fails this.
+  2. `applications.prove(signature over "icanhaz-app-prove-v1" ‖ name ‖ nonce-d ‖ nonce-a)`
+     binds the *connection* to the application (`AppSessions`, keyed by
+     the transport's connection id; `ReqCtx.app` on every later
+     invocation on that socket). A handshake that carried `Origin` is a
+     browser and can never bind. Nonces are 32 random bytes, single use,
+     dropped with the socket.
+- **Registration.** `applications.register(name, public-key, reason)`
+  raises consent at the daemon, showing the name and the key's
+  fingerprint (which witmproxy also prints), and returns the daemon's
+  public key for the application to pin. Idempotent for the same name and
+  key (a lost reply is retried, not bricked). The same name with another
+  key is refused without a prompt: the human removes the application at
+  the tray first, and **removing an application revokes every grant it
+  holds** and forgets its declarations, so the next registrant of the name
+  inherits nothing. Names are `[a-z0-9-]{1,32}` minus `local`, `http`,
+  `https`, `ws`, `wss`, `iroh`, `peer`.
+- **Child mode.** The parent generates the pair, gives the child its
+  *public* key (`ICANHAZ_APPLICATION=<name>=<public key>`; not a secret,
+  so a process the daemon spawns under a process or terminal grant learns
+  nothing by reading its environment), and pins the identity the child
+  prints on its ready line, read from the pipe of the process it started.
+- **Embedded.** The in-memory transport names its application; no
+  handshake.
+- First contact with a daemon somebody else runs is trust on first use:
+  the registration reply is where the application learns the key to pin.
+  The fingerprints on both sides are for the human who wants to check.
 
-`capability-kind` gains a case (appended, so existing discriminants keep
+### Principals are structured
+
+A grant records `app: Option<String>` and `subject: Option<String>`
+beside its principal, in memory and in its durable row. **Every
+authorisation decision compares those fields exactly** (and the principal
+*kind* wherever principals are compared); nothing matches a prefix of a
+principal id. The principal an application's grant shows is
+`installed-app`, id `<app>` or `<app>:<subject>`, display name
+`<subject> (<app>)`: for people, not for checks. A subject is 1 to 128
+bytes with no control characters.
+
+### A kind an application provides
+
+`capability-kind` gains a case (appended; existing discriminants keep
 their wire values):
 
 ```wit
-/// A capability a registered host implements itself. The daemon holds the
-/// grant, type-checks its scope against the WIT the host declared, and
-/// tells the host when it changes; the host enforces it (and, for a served
-/// interface, the daemon gates and forwards calls: see provided.md).
 provided(provided-request),
 
 record provided-request {
-  /// A kind path in the host's declared WIT:
+  /// A kind path in the application's declared WIT:
   /// `witmproxy:plugin/capabilities.local-storage-client`.
   kind: string,
-  /// The host that declared it.
-  host: string,
+  /// The application that declared it.
+  app: string,
   /// What the grant is pinned to at the provider (a plugin id for
   /// per-plugin storage). A provider parameter like a filesystem root:
-  /// shown at consent, fixed for the grant's life, and no clause can widen
-  /// it because no clause can name it.
+  /// shown at consent, fixed for the grant's life; no clause can widen it
+  /// because no clause can name it.
   pinned: option<string>,
+  /// The digest of the declaration its scope was checked against. Set by
+  /// the daemon; a requester leaves it empty.
+  declaration: option<string>,
 }
 ```
 
-Its environment key is `<host>#<kind>`, so a host cannot shadow a native
-kind's environment, a store component's or another host's.
+- **Declarations are immutable by digest.** `declare` with bytes already
+  declared is a no-op. Changed WIT is a new declaration beside the old
+  one: environments are keyed `<app>#<digest>#<kind>`, a grant names the
+  digest it was checked against, and an old declaration is dropped when
+  no grant names it. Nothing ever replaces a membrane under a live grant.
+- **Opaque kinds** (event kinds whose `when` runs over witmproxy's own
+  event environment) have no environment at the daemon: the scope is
+  stored, shown and fed back; a clause is checked only for being a closed
+  expression; the application type-checks it. The daemon **denies** any
+  call it is itself asked to admit on an opaque grant.
+- **No environment, no admission.** A grant with a restricted scope and no
+  membrane instance is refused by `admit`, and dropped at restore.
+  (Today `admit` returns Ok for it: a persisted grant whose environment
+  failed to load would admit everything.)
+- Until `provided` lands, only the declaring application may ask for a
+  grant of its own provided kinds.
 
-### `icanhaz:nocap/hosts`
+### `icanhaz:nocap/applications`
 
 ```wit
-interface hosts {
+interface applications {
   use types.{capability-kind, denied};
   use ezco:ezcap/types@0.1.0.{scope};
 
-  record credential { host: string, secret: string }
-  /// Consent-gated; see above. The only call that needs no host context.
-  register: func(name: string, reason: string) -> result<credential, denied>;
+  record daemon-hello { nonce: list<u8>, identity: string, signature: list<u8> }
+  hello: func(name: string, nonce: list<u8>) -> result<daemon-hello, denied>;
+  prove: func(signature: list<u8>) -> result<_, denied>;
+  /// Returns the daemon's identity, to pin.
+  register: func(name: string, public-key: string, reason: string) -> result<string, denied>;
 
-  /// Declare kinds by WIT. `wit` is a binary-encoded WIT package with its
-  /// dependencies (what `wasm-tools component wit --wasm` writes); `kinds`
-  /// are paths in it (interface, resource or method). The daemon generates
-  /// one admission environment per kind, as it does for a store component.
-  /// `opaque` kinds get no environment: their scope is stored, shown and
-  /// fed back, but only the host can type-check it (event kinds whose
-  /// `when` runs over the host's event environment). Idempotent; persisted,
-  /// so grants of these kinds restore after a daemon restart.
-  record declaration { wit: list<u8>, kinds: list<string>, opaque: list<string> }
-  declare: func(declaration: declaration) -> result<_, string>;
+  /// `wit` is a binary-encoded WIT package with its dependencies. `kinds`
+  /// get admission environments; `opaque` kinds do not; `serve` names
+  /// interfaces the application answers calls for (provided.md; refused
+  /// with `unsupported` until that lands). Returns the declaration's
+  /// digest.
+  record served { interface: string, pin-required: bool }
+  record declaration {
+    wit: list<u8>,
+    kinds: list<string>,
+    opaque: list<string>,
+    serve: list<served>,
+  }
+  declare: func(declaration: declaration) -> result<string, denied>;
 
-  /// A grant this host holds, for itself (`subject` none) or for a subject.
-  record held {
+  /// A grant this application holds, for itself or for a subject.
+  record held-grant {
     token: string,
     subject: option<string>,
     kind: capability-kind,
     scope: scope,
-    expires-in-secs: u64,
+    /// None: until revoked. An application's grants do not lapse on the
+    /// consent window's default hour.
+    expires-in-secs: option<u64>,
     summary: string,
+    /// The position in this daemon's change log at which the grant came
+    /// to be as described. A holder applies a state only over an older
+    /// one.
+    revision: u64,
   }
 
   /// Ask for a grant on behalf of `subject`. Consent is raised at the
   /// daemon as for `broker.request-scoped`, showing the subject and the
-  /// host; the grant is issued at the daemon, held by `<host>:<subject>`.
-  /// `want` may be any kind: a `provided` one of this host's, or a kind the
-  /// daemon serves (inference, a store component), which the host then
-  /// uses on the subject's behalf with the returned token.
-  request-for: func(subject: string, want: capability-kind, scope: scope, reason: string) -> result<held, denied>;
+  /// application. `want` may be a `provided` kind of this application's,
+  /// or a kind the daemon serves (inference, a store component), which
+  /// the application then uses on the subject's behalf with the token.
+  /// Delegated tokens in a component request must be held for the same
+  /// subject.
+  request-for: func(subject: string, want: capability-kind, scope: scope, reason: string) -> result<held-grant, denied>;
 
   /// Tighten a held grant in place: same token, scope conjoined with
-  /// `extra`. No consent (a holder may always give authority away).
-  narrow: func(token: string, extra: scope) -> result<held, denied>;
-  /// Drop one grant, or everything held for a subject (a plugin removed).
-  release: func(token: string) -> bool;
-  release-subject: func(subject: string) -> u32;
+  /// `extra`. (`broker.narrow` mints a child; this does not.)
+  restrict: func(token: string, extra: scope) -> result<held-grant, denied>;
+  release: func(token: string) -> result<bool, denied>;
+  /// Everything held for a subject: a plugin removed.
+  release-subject: func(subject: string) -> result<u32, denied>;
+  held: func() -> result<list<held-grant>, denied>;
 
-  /// Everything this host holds, itself and its subjects.
-  held: func() -> list<held>;
-
-  variant change {
-    revoked(string),
-    /// The grant as it is now: the full scope, never a delta.
-    narrowed(held),
-  }
+  record cursor { epoch: string, revision: u64 }
+  variant state { revoked, current(held-grant) }
+  record change { revision: u64, token: string, state: state }
   record change-batch {
-    /// Identifies this daemon process. A different epoch than the caller's
-    /// means the log restarted: reconcile from `held`.
-    epoch: string,
-    /// Pass back as `after`.
-    cursor: u64,
+    cursor: cursor,
     changes: list<change>,
-    /// `after` fell off the daemon's bounded log: reconcile from `held`.
+    /// The cursor given was from another daemon process or fell off the
+    /// log: reconcile from `held`. Answered at once.
     lost: bool,
   }
-  /// Long-poll: changes after `after` on grants this host holds, waiting
-  /// up to `wait-ms` (capped at 30 s) when there are none.
-  changes: func(epoch: string, after: u64, wait-ms: u32) -> result<change-batch, denied>;
+  /// Long-poll. `none`: the current cursor and no changes, at once.
+  /// Otherwise changes after `after` on grants this application holds,
+  /// waiting up to `wait-ms` (at most 30 s) when there are none.
+  changes: func(after: option<cursor>, wait-ms: u32) -> result<change-batch, denied>;
 }
 ```
 
+Every call but `hello`, `prove` and `register` needs a bound session and
+is `not-authorized` without one.
+
 Why a long-poll and not a `stream<change>`: every call across a process
-must have a deadline (decision 6), reconnecting is the same call again with
-the last cursor, and the browser stubs and the mux already carry plain
-calls. A stream would need its own liveness and resume protocol to reach
-the same place.
+has a deadline (decision 6), reconnecting is the same call with the last
+cursor, and the mux and the browser stubs already carry plain calls.
 
-### In the grant store
+### In the grant store and the membranes
 
-- `GrantStore::rescope(token, extra)`: conjoin `extra` onto the grant's
-  scope **and onto every grant narrowed from it** (a holder could otherwise
-  mint a child with `narrow(token, true)` before the human tightens the
-  parent, and keep the old scope). Each affected grant gets a new membrane
-  instance narrowed from its current one; counters (`state.calls`,
-  `state.tokens`) are copied to the new instance, since a reset would turn a
-  narrowing into a widened budget.
-- A change log: `seq`, a ring of the last 4096 `(seq, holder id, change)`,
-  a `tokio::sync::Notify`. `revoke` and `rescope` append; `changes` filters
-  by the caller's host prefix. Revocation by expiry is not logged: `held`
-  carries the remaining life and the mirror expires it on its own
-  monotonic clock.
-- Persistence: a grant held by a host principal is persisted like a
-  certified one (`broker/grant:<token>`), on issue and on rescope. Host
-  declarations persist under `broker/hostdecl:<host>` and are restored
-  before grants, so a `provided` grant's scope compiles on restore.
-- The tray's `GrantView` gains the holder's host and subject, the kind
-  path, and the scope as sentences; the app gains "narrow" beside "revoke"
-  (a clause, validated with `check_scope` before it is applied).
+- **Budgets belong to a lineage** (`ezcap::Membrane`). Today a narrowed
+  instance starts its counters at zero, so `broker.narrow(token, true)`
+  hands back a token with a fresh `state.tokens`: a budget anyone can
+  reset. Fix, in `ezcap`: admitting a call on an instance evaluates the
+  instance's own clause against its own counters **and every ancestor's
+  clause against that ancestor's counters**, and a charge or an admitted
+  call advances the instance and all its ancestors. A child's narrower
+  budget counts its own use; the parent's counts everyone's.
+- **Rescope in place** (`Membrane::rescope`, `GrantStore::rescope`): the
+  instance's scope is conjoined and recompiled where it stands, counters
+  untouched. Descendants are constrained because admission walks
+  ancestors; their displayed scope text is conjoined too, so the tray
+  shows what is enforced. Sturdy references keep working and later
+  redemptions narrow from the tightened scope.
+- **The tray's narrow on a paired origin's grant forgets the pairing that
+  covers it**, as revoking does, or the origin would re-request the wider
+  scope without consent.
+- **A change log per application**: a ring of the last 1,024 changes for
+  that application's grants, a `Notify`, and one `revision` counter per
+  store. Only changes to application-held grants are logged, so no other
+  holder can push an application off its own log. `issue`, `rescope` and
+  `revoke` log (`current`, `current`, `revoked`). Expiry is not logged:
+  `held-grant` carries the remaining life and the mirror expires it on
+  its own monotonic clock.
+- **Persistence is ordered.** Application-held grants persist on issue
+  and rescope and are deleted on revoke through one writer task that
+  applies operations in order. `release`, `restrict` and the tray's
+  revoke and narrow answer after their write has landed. (Today each
+  write is a detached task: a revoke can lose the race with the issue
+  that preceded it and the row comes back at restart.) Declarations
+  persist under `broker/appdecl:<app>:<digest>`, applications under
+  `broker/app:<name>`; both are restored before grants.
+- The tray's `GrantView` gains the application and subject, the kind
+  path, and the scope as sentences; the app gains "narrow" beside
+  "revoke" (a clause validated with `check_scope` before it is applied),
+  and lists applications with "remove".
 
 ### In witmproxy
 
 - witmproxy's `GrantStore<PluginKind>` stays, as the **mirror**: every
-  resource still admits in-process through it. A grant from the daemon is
-  adopted under the daemon's token (`GrantStore::adopt`), a `narrowed`
-  change replaces its scope (`rescope` to the absolute scope), a `revoked`
-  change revokes it.
+  resource still admits in-process through it. One function applies a
+  state to it, `apply(token, revision, state)`, and it is the only way the
+  mirror changes for a daemon-held grant:
+  - a state older than what the mirror has for that token (including a
+    tombstone) is ignored;
+  - `current` for an unknown token adopts it; for a known one, rescopes
+    in place to the absolute scope (counters kept);
+  - `revoked` revokes and leaves a tombstone until the next full
+    reconcile.
+  The reply to `request-for` goes through `apply` like any change, so a
+  revoke or a narrowing that the feed delivered first wins.
 - At registration a provider capability is requested with
-  `hosts.request-for(plugin id, provided{kind, host: "witmproxy", pinned:
-  plugin id}, scope, reason)`; this replaces `broker.consent`. Event
-  capabilities are requested the same way as **opaque** kinds, so the tray
-  lists and revokes them too; witmproxy compiles the returned `when` against
-  its event environment, and a narrowing from the tray that does not
-  compile there disables the capability (fail closed) with a log line.
+  `request-for(plugin id, provided{kind, app: "witmproxy", pinned: plugin
+  id}, scope, reason)`; this replaces `broker.consent`. Event capabilities
+  are requested the same way as opaque kinds, so the tray lists and
+  revokes them too; witmproxy compiles the returned `when` against its
+  event environment, and a narrowing from the tray that does not compile
+  there disables the capability (fail closed) with a log line.
 - The logger is the exception (decision 4): granted by witmproxy in the
   mirror alone, never sent to the daemon.
-- The feed: one task per connection. Reconcile is `changes(epoch, cursor,
-  0)` for the current cursor, then `held()`, then the long-poll from that
-  cursor; replayed changes are idempotent because they carry absolute
-  state. On reconcile, a capability witmproxy believes granted that the
-  daemon does not hold becomes ungranted; a grant held for a plugin that is
-  no longer installed is released.
-- **Lease.** The mirror is trusted for 30 s after the last answered poll
-  (poll wait 10 s). Past that, daemon-held grants admit nothing
-  (`capability-error::unavailable`) until a reconcile succeeds. A daemon
+- **The feed.** One task per connection. Reconcile is `changes(none)`
+  for the cursor, then `held()`, applied under one lock, then the
+  long-poll from that cursor; replays are harmless because states are
+  absolute and carry revisions. A capability witmproxy believes granted
+  that the daemon does not hold becomes ungranted. Grants the daemon
+  holds for a plugin witmproxy does not know are **left alone** (an
+  empty database, or a second instance under the name, must not release
+  everything); they are released only when a plugin is removed.
+- **Lease.** The mirror is trusted for `--plugins-icanhaz-lease` seconds
+  (default 30) after the last answered poll (poll wait 10 s). Past that,
+  daemon-held grants admit nothing (`capability-error::unavailable`) and
+  event capabilities do not match, until a reconcile succeeds: a daemon
   that is gone cannot revoke, so the copy must not outlive it for long.
-  Plugins see unavailable capabilities; the proxy keeps carrying traffic.
-- Without a daemon (`standalone`, the default when the `embedded` feature
-  is off and nothing is configured): the store is authoritative and every
-  wanted capability is granted as proposed, as today.
+  Plugins stop; the proxy keeps carrying traffic. This is a real cost in
+  connect mode (quit the tray app and plugins stop half a minute later)
+  and a lever for whoever can stall the daemon to switch a filtering
+  plugin off; `0` trusts the copy indefinitely. A question for the
+  maintainer.
+- Without a daemon (`off`): the store is authoritative and every wanted
+  capability is granted as proposed, as today.
 
-### The race that remains
+### How late a revocation can be
 
-A call admitted in-process in the instant after a revocation at the tray
-and before the long-poll returns it (loopback: under a millisecond; the
-test bounds it) runs. Calls admitted at the daemon (inference, annotate)
-have no such window. The alternative, asking the daemon per call, is what
-decision 2 says not to do for local kinds.
+Connected: the time for the long-poll to return and the mirror to apply
+it (the test measures it; loopback is well under ten milliseconds). On a
+connection that died silently: up to the lease. Calls the daemon admits
+itself (inference, annotate) have no window.
 
 ## Alternatives
 
-- **Tokens stay at witmproxy, the daemon only lists them.** No revocation
-  at the daemon; rejected by decision 2.
+- **A bearer secret in the handshake** (the first draft). A process that
+  binds the daemon's port while it is down is handed the secret, and the
+  child-mode secret sat in an environment the daemon's own spawned
+  processes inherit.
 - **The daemon admits every call.** One round trip per `logger.info`;
-  rejected by decisions 2 and 7 for local kinds, used for daemon-served
+  ruled out for local kinds by decisions 2 and 7, used for daemon-served
   ones.
-- **A `stream<change>` feed.** See above.
-- **Host identity by OS peer credentials (SO_PEERCRED on a Unix socket).**
-  Stronger on one machine, nothing for a remote daemon, and a second
-  listener. Worth doing later for the local case.
-- **Per-plugin principals without a host prefix.** A second host could
-  claim `@ezco/noshorts`.
+- **Adopt new grants only from the feed.** Removes one race by adding a
+  wait to every install; revisions and tombstones remove it without.
+- **OS peer credentials on a Unix socket.** Stronger on one machine,
+  nothing for a remote daemon, a second listener. Worth adding for the
+  local case later.
+- **Replace an application's environment when its WIT changes.** Either
+  refuses an upgrade while grants are live or swaps a membrane under
+  them; declarations by digest do neither.
 
 ## Hostile parties
 
@@ -237,39 +320,75 @@ What each can do now that it could not before; the tests assert "nothing".
 
 - **A hostile plugin** holds no token and no socket, only resources. Its
   subject is bound by the registry from the installed plugin's id, never
-  from guest input, so it cannot ask for or use another plugin's grant. The
-  adversarial suite still passes.
+  from guest input. The adversarial suite still passes.
 - **A hostile local client** (can open the loopback port; cannot read
-  witmproxy's files or environment) has no host context: every `hosts`
-  call but `register` is `not-authorized`; `register` under an existing
-  name is refused without a prompt; `broker.granted` lists only `local`'s
-  grants, never a host's. It cannot guess a token (122 bits).
-- **A hostile remote peer** (iroh, a browser origin) is refused every
-  `hosts` call: a context with an origin or a peer key is never a host.
-- **A hostile host** (registered, then malicious) holds only grants the
-  human approved for it, names only its own subjects, declares environments
-  only under its own key, and its declared WIT is size-capped (256 KiB, 64
-  kinds).
+  witmproxy's files): has no session, so every `applications` call past
+  the handshake is `not-authorized`; cannot complete `prove` without the
+  key; `register` under an existing name is refused without a prompt;
+  `broker.granted` lists only what its own principal *kind and id* hold.
+  Squatting on the daemon's port gets it a public key and a failed
+  `hello`. It can make the daemon prompt for a registration under a new
+  name, as it can already prompt for any grant.
+- **A hostile remote peer or browser origin**: a context with an origin
+  or a peer key never binds a session.
+- **A hostile application** (registered, then malicious) holds only
+  grants the human approved for it, names only its own subjects, declares
+  environments only under its own name and digest (256 KiB, 64 kinds),
+  and reads only its own change log.
 
 Not solved here: a process running as the same user can read witmproxy's
-key file and so its credential, as it can already read the daemon's
-store. Plain `ws://` beyond loopback carries the credential in the clear
-(as the README already says of the registry's): use a tailnet or TLS in
-front.
+key file, as it can already read the daemon's store. A plain `ws://`
+beyond loopback is authenticated but not encrypted or bound to the
+channel: tokens in `held` cross in the clear and an active attacker on
+the path can take over an authenticated socket. Remote means a tailnet or
+TLS in front, as the README already says of the registry.
 
 ## Proof
 
-- broker: rescope cascades to children and keeps counters; the change log
-  resumes, reports `lost` and a new epoch; a restart restores declarations
-  then grants; every `hosts` call is refused for `local`, an origin and a
-  peer; a second `register` of a name is refused.
+- `ezcap`: a child cannot outspend its parent's budget; `narrow(true)`
+  does not reset it; rescope keeps counters and binds descendants.
+- broker: the session handshake (a wrong daemon key, a wrong application
+  key, a replayed nonce, a context with an origin, each refused); every
+  `applications` call refused for `local`, an origin and a peer;
+  `register` idempotent for a key and refused for another; removal
+  revokes; a declaration changed while grants are live leaves them
+  admitting under the old one; a restricted grant with no environment is
+  denied and dropped at restore; revoke then restart does not bring the
+  grant back; the change log resumes, reports `lost`, and is not
+  disturbed by other principals' churn.
 - end to end, in each mode: a plugin being called in a loop; narrowed at
   the daemon (its next out-of-scope call is `denied` with the sentence),
-  then revoked (its next call is `unavailable`); the daemon killed (calls
-  go `unavailable` after the lease; the proxy carries on); restarted
+  then revoked (its next call is `unavailable`); a revoke racing an
+  install does not leave the grant mirrored; the daemon killed (calls go
+  `unavailable` after the lease; the proxy carries on); restarted
   (reconciled).
 - `plugins/adversarial_tests.rs` unchanged and passing.
 
 ## Critique
 
-(to be filled in)
+One fresh reviewer attacked the first draft before any code. Ranked as it
+ranked them:
+
+| # | finding | change |
+|---|---|---|
+| 1 | The application never authenticated the daemon: a port squatter was handed the bearer credential and could feed a wide-open `held()`. | Key pairs, a mutual challenge, the daemon's key pinned. |
+| 2 | The child-mode credential sat in an environment that processes spawned under process and terminal grants inherit. | Only a public key is passed. |
+| 3 | An idempotent `declare` replaced the membrane under live grants, so an old grant's instance id became whatever was minted next. | Declarations immutable by digest. |
+| 4 | A revoke or narrowing racing `request-for` was dropped (unknown token), then the wider reply adopted. | Revisions, tombstones, one `apply`. |
+| 5 | Principals matched by string prefix: an application named `https` would be fed every web origin's tokens, and `Origin: witmproxy:x` landed in witmproxy's `held()`. | Structured `app`/`subject`; kinds compared; reserved names. |
+| 6 | No environment meant admit-everything; opaque kinds could not be issued or narrowed as written. | An explicit opaque state that denies at the daemon; restricted scope with no instance is refused and dropped. |
+| 7 | Revocations and narrowings were not durable (detached, unordered writes). | One ordered writer; answers after the write. |
+| 8 | Removing an application left its grants for the next registrant; a lost `register` reply bricked the name. | Removal revokes; `register` idempotent per key; fingerprints shown. |
+| 9 | Budgets reset on narrow (already true of `broker.narrow` today), and on reconcile. | Lineage budgets in `ezcap`; rescope in place. |
+| 10 | A tray narrowing was undone by the origin's pairing. | Narrowing forgets the pairing. |
+| 11 | Plugin grants would expire on the consent window's default hour. | `expires-in-secs` optional; none for applications unless the human sets one. |
+| 12 | The WIT did not parse (`held` twice); `provided` had no durable form. | `held-grant`; the kind's JSON form. |
+| 13 | A lease lapse switches filtering plugins off; "under a millisecond" was the lease on a dead socket. | Said plainly; the lease is configurable; a question for the maintainer. |
+| 14 | One shared ring let any holder push every application to `lost`. | A ring per application. |
+| 15 | Auto-release at reconcile was destructive. | Release only on removal. |
+| 16 | Names and shapes: calls with no `result`, `narrow` meaning two things, a string epoch with no first-call form, `hosts` already taken, `declaration` about to gain a field. | `result` everywhere, `restrict`, `option<cursor>`, `applications`, `serve` present from the start. |
+
+Also recorded from the same review, existing before this mission and now
+in SESSION.md: `configuration.configured` is readable by any local
+process (plugin settings, secrets included); `process` and `terminal`
+spawn with the daemon's environment.

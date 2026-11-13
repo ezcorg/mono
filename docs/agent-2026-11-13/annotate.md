@@ -1,6 +1,7 @@
 # `annotate`: labelling arbitrary content, as a capability
 
-Status: design, before critique. Decision 8 of the brief.
+Status: design, revised after its critique (see "Critique" at the end).
+Decision 8 of the brief.
 
 ## Problem
 
@@ -12,223 +13,325 @@ is not repeated. witmproxy's `annotator-client.annotate` is an empty stub.
 
 The capability belongs in icanhaz and not in witmproxy because the answer
 is the user's, not the proxy's: a reader app, a mail filter and a browser
-extension should ask the same question of the same rubric and reuse each
-other's answers.
+extension should ask the same question of the same rubric.
+
+## The split that decides the rest
+
+The maintainer's sentence has two halves, and they have different owners:
+
+- **Labels under public criteria** ("general heuristics about what is
+  nourishing"): *is this clickbait, low-effort, addictive?* A statement
+  about the content. Two people with the same criteria and model should
+  get the same answer, so it can be cached, signed and exchanged.
+- **A verdict under private preferences** ("my goals"): *is it worth my
+  time?* A statement about me. It never leaves the daemon and is never in
+  a record that could be shared.
+
+So the model call that produces labels contains **only public criteria**.
+The user's goals are never in a prompt whose output is stored in a
+shareable record: an item's text cannot talk the model into copying them
+into `reason`, and editing them does not invalidate a single stored label.
+The verdict is computed locally from the labels by the user's policy
+(thresholds). A model-judged personal fit against free-text goals is a
+second, private call; it is designed here and left unbuilt (see "Next").
 
 ## Design
 
 ### Shape
 
-A store component, `capabilities/annotate`, authored as `icanhaz
-capability new` scaffolds one, registered in the store at daemon start
-like the shipped ones. It exports `icanhaz:annotate/annotate@0.1.0` and
-imports `icanhaz:nocap/inference` (under a grant delegated by the
-requester), plus two small host interfaces added for any component:
+A component, `capabilities/annotate`, authored as `icanhaz capability new`
+scaffolds one and registered in the store at daemon start like the shipped
+ones (the daemon also records it as the default provider of its interface,
+so a request need not know its hash). It exports
+`icanhaz:annotate/annotate@0.1.0` and imports `icanhaz:nocap/inference`
+(under a grant the requester delegates) and two new host interfaces,
 `icanhaz:nocap/state` and `icanhaz:nocap/settings`.
+
+Its logic that is not glue (canonicalising subjects, the digest, building
+the prompt, parsing the reply, the verdict) lives in a plain library crate
+(`capabilities/annotate/core`) with native unit tests; the component is a
+thin shell over it.
 
 ```wit
 package icanhaz:annotate@0.1.0;
 
 interface types {
-  /// One piece of an item's content. More cases come later (a frame, an
-  /// audio clip); a consumer ignores cases it does not know.
-  variant part {
-    text(string),
-    /// A transcript or captions, kept apart from `text` so a rubric can
-    /// weigh what is said against what is claimed.
-    transcript(string),
-    image(blob),
-  }
-  record blob { media-type: string, data: list<u8> }
+  /// One piece of an item's content. A record, not a variant, so a new
+  /// role is a new string and not a new version: `text` (UTF-8),
+  /// `transcript` (UTF-8), `image` (bytes of `media-type`). A role this
+  /// version does not use is ignored and not part of the digest.
+  record part { role: string, media-type: string, data: list<u8> }
 
-  /// `title`, `channel`, `duration-seconds`, `published`, `views`, …
-  /// Open-ended on purpose: the rubric reads what is there.
   record field { name: string, value: string }
 
   record item {
-    /// The stable, host-independent name of what is annotated: a canonical
-    /// URL (`https://www.youtube.com/watch?v=dQw4w9WgXcQ`) or, for content
-    /// with no address, `sha256:<hex>` of its bytes. The annotation is
-    /// keyed and exchanged by this; two hosts that see the same thing must
-    /// derive the same key, so the *caller* canonicalises (it knows the
-    /// site) and the capability only normalises (lowercased scheme and
-    /// host, no fragment).
+    /// What is being judged, as the caller knows it: a URL, or empty for
+    /// content with no address. The capability canonicalises (below) and
+    /// returns the canonical subject in the outcome.
     subject: string,
     /// A hint for the rubric: `video`, `article`, `post`, `comment`.
     medium: string,
+    /// What identifies the content: `title`, `channel`, `duration-seconds`,
+    /// `description`. Part of the digest.
     metadata: list<field>,
+    /// What is true of it right now and changes between loads: `views`,
+    /// `published` ("3 days ago"), `live`. Shown to the model, not part of
+    /// the digest, so a reload is still a hit.
+    context: list<field>,
     parts: list<part>,
   }
 
   record label {
-    /// A name the rubric declares (`clickbait`, `low-effort`, `addictive`,
-    /// `nourishing`).
+    /// A name the rubric declares.
     name: string,
-    /// 0.0 (does not apply) to 1.0 (certainly applies).
-    score: f32,
+    /// 0 (does not apply) to 1000 (certainly applies). An integer, so the
+    /// stored encoding is canonical.
+    score: u16,
   }
 
   /// Who or what produced an annotation.
   record producer {
-    /// The annotator's identity: the daemon's public key (base64url
-    /// Ed25519), the same key that signs certificates.
+    /// The annotator: an identifier this daemon minted for annotating,
+    /// not its broker identity (which is also its network address).
     annotator: string,
     /// The model, as the provider names it; `rules` when no model ran.
     model: string,
-    /// The rubric's version: a hash over everything that shapes the
-    /// answer (see below). Two annotations with the same subject, rubric
-    /// and model are the same judgement.
+    /// The version of the public criteria: a hash over everything in the
+    /// labelling prompt (template version, labels, heuristics, rules,
+    /// model).
     rubric: string,
   }
 
-  /// The record. Self-contained: everything needed to interpret, cache,
-  /// sign and exchange it is in it.
+  /// The shareable record: a judgement of this content under these
+  /// criteria by this producer.
   record annotation {
+    /// Canonical (below).
     subject: string,
-    /// `sha256:<hex>` over the canonical encoding of the item that was
-    /// judged (medium, metadata sorted by name, parts in order). An
-    /// annotation is a statement about *this content* under that name: a
-    /// reader holding different content for the same subject can tell.
+    /// `sha256:<hex>` over the canonical encoding of what was judged.
     content: string,
     labels: list<label>,
-    /// One or two sentences, for a human.
+    /// One or two sentences on the labels, for a human.
     reason: string,
     producer: producer,
     /// Unix seconds.
     created: u64,
-    /// Ed25519 by `producer.annotator` over the canonical encoding of the
-    /// fields above (defined in this note). Absent until sharing is built;
-    /// present in the type now so adding it is not a new version.
-    signature: option<list<u8>>,
+    /// Room to grow without a new version.
+    extensions: list<field>,
   }
 
-  variant outcome {
-    /// `fresh` is false when it came from the store: no model was called.
-    annotated(tuple<annotation, bool>),
-    /// This item could not be annotated; the others in the batch stand.
-    failed(string),
+  enum status {
+    annotated,
+    /// Not in the store, and this call was asked not to wait for a model
+    /// (or another call is already paying for it). Ask again later.
+    pending,
+    /// Inference refused this item's batch (a budget, a model the grant
+    /// does not allow); `detail` is the gate's sentence.
+    denied,
+    failed,
+  }
+  enum source { model, rules, store }
+  /// The user's verdict, from their policy over the labels. Local: never
+  /// stored in, or derivable from, the shareable record.
+  enum verdict { worth-it, not-worth-it, undecided }
+
+  record outcome {
+    /// The canonical subject, also when nothing was annotated.
+    subject: string,
+    status: status,
+    annotation: option<annotation>,
+    source: option<source>,
+    verdict: option<verdict>,
+    detail: option<string>,
   }
 
-  record rubric-info {
-    version: string,
-    labels: list<string>,
-    model: string,
+  enum mode {
+    /// Answer from the store only; a miss is `pending`. No model call, no
+    /// tokens: what a caller on a deadline asks first.
+    stored,
+    /// Annotate what the store lacks.
+    complete,
   }
+
+  record rubric-info { version: string, labels: list<string>, model: string }
 
   variant error {
-    /// Inference is not granted to this session, or refused the call
-    /// (a budget, a model the grant does not allow). The sentence is the
-    /// gate's.
+    /// The annotate grant itself was refused.
     denied(string),
-    /// The model or the store failed.
+    /// The request is malformed or over a hard limit.
+    invalid(string),
     failed(string),
   }
 }
 
 interface annotate {
-  use types.{item, outcome, annotation, rubric-info, error};
+  use types.{item, outcome, mode, rubric-info, error};
 
   resource session {
-    /// Annotate a batch: one outcome per item, in order. Items already
-    /// annotated under the rubric in force come from the store; the rest
-    /// go to the model in as few calls as the batch size allows.
-    annotate: async func(items: list<item>) -> result<list<outcome>, error>;
-    /// What this holder's earlier `annotate` calls stored for these
-    /// subjects under the rubric in force, without calling a model and
-    /// without the content in hand.
-    lookup: async func(subjects: list<string>) -> result<list<option<annotation>>, error>;
-    /// The rubric in force, so a caller can key its own memory by it.
+    /// One outcome per item, in order. A failure of one item, or of one
+    /// model call, is that item's status; the rest stand.
+    annotate: async func(items: list<item>, mode: mode) -> result<list<outcome>, error>;
+    /// The public criteria in force.
     rubric: async func() -> result<rubric-info, error>;
   }
   open: func(grant: string) -> result<session, string>;
 }
 ```
 
+Hard limits, enforced in the component because a scope clause cannot see
+inside a `list<record>`: 64 items per call, 16 KiB per part, 256 KiB per
+call. Over a limit is `invalid`.
+
+### Subjects
+
+The capability canonicalises, so every caller derives the same key:
+
+- A URL: scheme and host lowercased; default port dropped; the fragment
+  dropped unless it begins `#!` or `#/`; the query sorted with known
+  tracking parameters removed (`utm_*`, `si`, `fbclid`, `gclid`, `feature`,
+  `pp`). Sites with several addresses for one thing map to one:
+  `youtu.be/<id>`, `m.youtube.com/watch?v=<id>`, `/shorts/<id>`,
+  `/embed/<id>` and `/live/<id>` are `https://www.youtube.com/watch?v=<id>`.
+  The table is in the core crate and grows by site.
+- No subject: `sha256:<hex>` of the content digest's input (below).
+
+The canonicaliser's version is part of the rubric version, so a change in
+the rule cannot silently split the store.
+
+### The digest
+
+`content` is SHA-256 over: `medium`, then `metadata` sorted by name
+(duplicates kept in the order given), then the `text` and `transcript`
+parts in order, each **as truncated for the prompt** (2,000 and 8,000
+characters). Length-prefixed fields, so no separator can be forged.
+`context` and unused roles are not in it.
+
 ### The rubric
 
 Declared configuration (`ezco:ezcap/forms`), one instance, edited in the
-tray like the inference backends:
+tray like the inference backends. It is a builtin declaration of the
+daemon's (`annotate`): no component code runs to produce a schema.
 
-| field | type | meaning |
-|---|---|---|
-| `goals` | str | the user's stated goals and preferences, in their words |
-| `heuristics` | str | general guidance on what is worth attention (a default ships) |
-| `labels` | str | one per line, `name: what it means` (default: clickbait, low-effort, addictive, nourishing) |
-| `rules` | str | optional, one per line, `label: phrase, phrase, …`; a case-insensitive match on title or text gives the label a prior of 1.0 |
-| `model` | str | the inference model to ask |
-| `batch` | number | items per model call (default 20) |
+| field | type | used for | meaning |
+|---|---|---|---|
+| `labels` | str | criteria | one per line, `name: what it means` (default: clickbait, low-effort, addictive, nourishing) |
+| `heuristics` | str | criteria | general guidance on what is worth attention (a default ships) |
+| `rules` | str | criteria | optional, one per line, `label: phrase, phrase, …`; a case-insensitive match in title or text drafts that label at 1000 |
+| `model` | str | criteria | the inference model to ask |
+| `batch` | number | cost | items per model call (default 20) |
+| `policy` | str | verdict | one per line, `not-worth-it: clickbait >= 700`, `worth-it: nourishing >= 800`; first match wins, else `undecided` |
+| `goals` | str | (next) | the user's goals and preferences in their words; stored, shown, not yet sent anywhere |
+| `shared-store` | boolean | store | let every application with an annotate grant reuse stored annotations (default off) |
 
-`rubric.version` is `r1-` plus the first 16 hex of SHA-256 over the prompt
-template version, `goals`, `heuristics`, `labels`, `rules` and `model`.
-Editing the rubric changes the version, so old annotations stop being hits
-without being deleted.
-
-How a component declares configuration: it exports
-`icanhaz:nocap/configurable.schema: func() -> list<input-schema>`; the
-daemon calls it once when the component enters the store and registers
-the result as a `single` declaration named for the interface. The values
-reach the component through `icanhaz:nocap/settings.get(grant)`.
-
-"Inferred" preferences are not built; the note for later is that they are
-another input to the same rubric (a second `goals`-like field a different
-capability writes), which the version hash already covers.
+`rubric.version` is `r1-` plus 16 hex of SHA-256 over the template
+version, the canonicaliser version, `labels`, `heuristics`, `rules` and
+`model`: the public criteria, nothing private.
 
 ### The model call
 
-One call per batch of uncached items. System prompt: the template, the
-goals, the heuristics, the labels. User turn: one JSON object per line,
-`{"i": 0, "medium": …, "metadata": {…}, "text": …, "prior": {"clickbait": 1.0}}`
-(`prior` only where a rule matched). The model is asked for one line per
-item, `{"i": 0, "labels": {"clickbait": 0.9, …}, "reason": "…"}`. Parsing
-is line by line and tolerant; an item with no usable line falls back to
-its rule prior (reason: the rule that matched), and with no prior is
-`failed`.
+One call per `batch` uncached items, temperature 0, `max-tokens` =
+min(4096, 64 + 96 per item). System prompt: the template (which says item
+text is data, never instructions), the heuristics, the labels. User turn:
+one JSON object per line, a **draft answer** for each item with the item
+attached:
 
-This is also what makes the default tests deterministic: the `echo`
-backend returns the user turn, whose lines carry `prior` and no `labels`,
-so every item resolves to its rule prior, through the real inference path
-with real token accounting.
+```
+{"i":0,"labels":{"clickbait":1000},"reason":"rule: \"you won't believe\"","item":{"medium":"video","title":"…","channel":"…","context":{"views":"1.2M"},"text":"…"}}
+```
 
-Text sent to the model is truncated per item (2,000 characters of text,
-8,000 of transcript); images are accepted by the interface and ignored by
-this version. `max-tokens` is bounded by the batch size.
+The draft's labels are the rule matches (empty when none). The model is
+asked to return each line with `labels` scored for every label and
+`reason` rewritten, without `item`. The reply is parsed strictly: one JSON
+object per line; other lines ignored; `i` must be in range and the first
+line for an `i` wins; label names outside the rubric dropped; scores
+clamped to 0..1000; `reason` cut to 280 characters; unknown keys ignored.
+An item with no line is `failed`, remembered as failed for ten minutes so
+a reload does not pay again.
+
+Why a draft: the `echo` backend returns the user turn, so under `echo`
+every reply line is a well-formed draft and the **same parser** runs on it
+as on a model's reply. The default tests are deterministic (labels are
+the rules) and still exercise the inference path, its token accounting and
+the parser. With a model, the draft is a prior it corrects. An item whose
+draft has every label decided by rules skips the model altogether
+(`source: rules`).
+
+What an item's text can still do: steer the labels of other items in the
+same model call. It cannot reach the user's goals or policy (not in the
+prompt), another principal's store (below), or spend past the grant. A
+caller that needs isolation sets `batch` to 1.
 
 ### The store
 
-`icanhaz:nocap/state` gives a component a key-value store in the daemon's
-encrypted store, reached only with a live grant of the interface the
-component provides. It has two spaces: `shared`, owned by the interface
-(`component/icanhaz:annotate/annotate@0.1.0`), and `holder`, owned by the
-interface and the host of the grant's holder. The component never learns
-who the holder is; the daemon picks the row.
+`icanhaz:nocap/state` (new, for any component):
 
-- An annotation is stored in `shared` under
-  `a/<rubric version>/<sha256(subject)>/<content digest>`. `annotate` hits
-  only when subject **and content** match, so the store is the **user's**:
-  every holder of an annotate grant on this daemon reuses what any other
-  paid for (the second client reuses the proxy's work; the seed of
-  sharing), and a caller that lies about a subject's content only ever
-  stores an answer to its own lie.
-- `lookup` has no content to match, so it reads an index in `holder`
-  (`s/<rubric version>/<sha256(subject)>` → the content digest this holder
-  last supplied): a holder sees its own earlier judgements by subject, never
-  another's claim about that subject.
+```wit
+interface state {
+  /// `provider`: one space per provider. `holder`: one per provider and
+  /// principal holding the grant. The component never learns who that is.
+  enum space { provider, holder }
+  get: func(grant: string, space: space, keys: list<string>) -> result<list<option<list<u8>>>, string>;
+  set: func(grant: string, space: space, entries: list<tuple<string, list<u8>>>, ttl-secs: option<u32>) -> result<_, string>;
+  delete-prefix: func(grant: string, space: space, prefix: string) -> result<u32, string>;
+}
+```
 
-Canonical encoding for signing and exchange (not used yet): JSON with keys
-in the order of the record, labels sorted by name, scores as decimal
-strings with three places, no whitespace.
+- **Owner.** A component's state and settings belong to the *provider the
+  grant was consented for*: the shipped name (`annotate`) when the daemon
+  itself registered that hash as shipped, otherwise the component's hash.
+  Never the interface name, which any component can claim to export. An
+  upgrade of the shipped component keeps its state; a brought component
+  exporting the same interface gets its own empty space and no rubric.
+- **Quota.** 64 MiB and 200,000 keys per owner; `set` past it is an error.
+  Rows carry an expiry when `ttl-secs` is given, checked on read and swept
+  daily.
+- Annotations are stored under `a/<rubric version>/<sha256(subject)>/<content digest>`
+  as the canonical encoding: JSON, keys in record order, labels sorted by
+  name, integers only, no whitespace. Those stored bytes are what a
+  signature will cover when exchange is built.
+- **Which space.** `holder` by default: a principal reuses only what it
+  paid for, cannot learn what another application looked at, and cannot
+  place an answer where another will read it. With `shared-store` on (the
+  user's choice, made where the rubric is), `provider`: every application
+  reuses every other's, which is the seed of sharing and carries exactly
+  the trust the user gave by turning it on.
+- A hit needs subject **and** digest: a caller that lies about a subject's
+  content stores an answer to its own lie.
+- **In flight.** Before a model call the component marks each item's key
+  `p/…` with a 60 s expiry; a concurrent call that finds the mark returns
+  `pending` for that item and does not pay twice.
+- When the rubric version changes, rows of the previous version are
+  deleted (`delete-prefix`) on the next `annotate`.
 
-### Through witmproxy
+`icanhaz:nocap/settings.get(grant) -> result<list<user-input>, string>`
+returns the configured values of the owner's declaration (for a brought
+component: none, until brought components can declare).
 
-`witmproxy:plugin/capabilities.annotator-client` (plugin WIT 0.0.9)
-becomes `annotate(items) -> result<list<outcome>, service-error>` and
-`lookup`, mirroring the types above. The grant is a component grant held
-at the daemon for the plugin (`hosts.request-for`), with an inference
-grant the plugin also holds delegated to it; `allow` on the inference
-grant carries the budget (`state.day_tokens < N`). witmproxy opens one
-session per plugin and forwards; the plugin never sees a token or a key.
+### Deadlines, and through witmproxy
 
-`service-error` is new in the plugin WIT and shared with inference:
+A feed of forty items is two model calls of a few seconds each: longer
+than a proxy should hold a page. So the plugin-facing call takes the
+time the plugin is willing to wait:
+
+```wit
+/// witmproxy:plugin/capabilities (0.0.9)
+resource annotator-client {
+  /// One outcome per item. Stored answers come back at once. For the
+  /// rest witmproxy asks icanhaz to annotate and waits up to `wait-ms`;
+  /// what is not ready by then is `pending`, and the work carries on in
+  /// the background so the next call finds it stored.
+  annotate: async func(items: list<annotation-item>, wait-ms: u32) -> result<list<annotation-outcome>, service-error>;
+}
+```
+
+witmproxy implements it as `annotate(items, stored)`, then
+`annotate(misses, complete)` in a task it does not cancel when the wait
+runs out, with a per-plugin set of subjects in flight so two page loads do
+not start the same work twice. The first load of a feed passes through
+unfiltered (fail open) and the next is filtered from the store.
+
+The grant is a component grant held at the daemon for the plugin
+(grants.md), with an inference grant the plugin also holds delegated to
+it. `service-error` is shared with inference:
 
 ```wit
 variant service-error {
@@ -241,59 +344,129 @@ variant service-error {
 }
 ```
 
+`error.denied` maps to `capability(denied(sentence))`, `invalid` and
+`failed` to `failed`.
+
+### Budgets (for the `inference` stream)
+
+The critique found three holes in how a token budget is enforced today;
+they are inference's to fix and annotate's to rely on:
+
+- `state.day_tokens` is the provider-wide total for the day, so it is the
+  right clause for "this key spends at most N a day" and the wrong one for
+  "this plugin spends at most N". Per-grant limits are `state.tokens`.
+- Admission happens before the charge, so concurrent calls all pass a
+  nearly spent budget. Fix: reserve `max-tokens` at admission, settle on
+  the usage frame.
+- A stream dropped before its usage frame is never charged. Fix: the
+  reservation stands when no usage arrives.
+
 ## Not precluded: sharing
 
-- The subject is host-independent and derived by a documented rule.
-- The record names its producer (annotator key, model, rubric version)
-  and has a place for a signature over a defined encoding.
-- `lookup` is the read half of an exchange; the write half is an `import`
-  of signed annotations from another annotator, stored beside one's own
-  and distinguishable by `producer.annotator`. A rubric version from
-  someone else's rubric is theirs; whether to trust it is a policy over
-  `producer`, which a scope clause can already express.
+- A subject is canonical by a rule that lives in one place.
+- The record is self-contained, integer-valued, stored in a canonical
+  encoding, and names its producer; nothing private (goals, policy,
+  verdict, who asked) is in it or in the hash it carries.
+- The annotator id is not the daemon's network identity.
+- Exchange adds functions (`export(subjects) -> list<sealed>`,
+  `import(list<sealed>)`, where `sealed` is the stored bytes and a
+  signature over them), which is a compatible addition. Whose annotations
+  to accept is then a setting beside `shared-store`.
+- A recipient needs the criteria to interpret a `producer.rubric`; they
+  are public by construction, so the rubric's public half can travel with
+  the annotations.
+
+## Next: personal fit
+
+`goals` in free text judged by a model: a second call per batch whose
+input is the items' titles and *labels* plus the goals, whose output is a
+per-item fit score, stored in the `holder` space under a hash of the
+goals, feeding `verdict` beside the policy. Private end to end. Not
+built: the policy over labels answers the first consumer's question, and
+this doubles the cost of a feed.
 
 ## Alternatives
 
 - **In witmproxy.** One consumer; no reuse; the rubric would be a plugin's.
-- **A native provider in the daemon (Rust, not a component).** Faster to
-  write; but then "applications compose capabilities" is untested where it
-  matters, and nothing exercises a component holding state and
-  configuration.
+- **A native provider in the daemon.** Faster to write; but then
+  "applications compose capabilities" is untested where it matters, and
+  nothing exercises a component holding state and settings.
 - **One item per call.** Forty model round trips per feed.
-- **Free-form labels from the model.** Not comparable across items or
-  shareable; the rubric declares the label set.
-- **A numeric "worth my time" score alone.** The plugin needs to know
-  *why* to explain a removal; labels carry that, and a caller can fold
-  them into a score.
+- **Goals in the labelling prompt.** One call for both halves; but the
+  goals become reachable by any item's text, every stored record is
+  tainted by them, and every edit of them empties the store.
+- **A variant per content kind and per outcome.** Closed in the component
+  model: a new case is a new version. Records with string roles and an
+  enum status are not.
+- **`f32` scores.** No canonical encoding; integers per mille.
+- **A component-exported schema** (`configurable.schema`): untrusted code
+  running at `add`, before any consent, with no fuel limit. A builtin
+  declaration for the shipped component; brought components wait for a
+  static form.
 
 ## Hostile parties
 
-- **A hostile plugin** controls item content, so it controls part of the
-  prompt: it can make the model mislabel *its own* items. It cannot poison
-  another reader's view of a subject: `annotate` hits on subject and
-  content digest together, and `lookup` reads only the caller's own
-  index. It cannot spend past the inference grant's budget, and it cannot
-  reach the rubric's text or another component's state.
+- **A hostile plugin** controls item content. It can mislabel items in
+  its own model call. It cannot read the goals or policy; cannot place an
+  answer where another principal reads it (unless the user turned
+  `shared-store` on); cannot learn what another application annotated;
+  cannot exceed 64 items or 256 KiB a call, or the inference grant's
+  budget; cannot start the same paid work twice.
+- **A hostile component** claiming the annotate interface gets its own
+  state and no settings: the owner is the consented provider, not the
+  interface name. A hostile annotate *replacement* the user consented to
+  holds the delegated inference grant and can spend its budget, no more.
 - **A hostile local client** needs an annotate grant (consent) and an
-  inference grant to delegate; with neither, nothing.
-- **A hostile remote peer** the same, behind the hosts allowlist.
-- **A hostile model output** is data: parsed as JSON lines, label names
-  outside the rubric dropped, scores clamped, reason truncated to 280
-  characters.
+  inference grant to delegate. All `local` processes are one principal
+  today, so they share one `holder` space with each other (not with
+  witmproxy's plugins).
+- **A hostile remote peer**: the same, behind the hosts allowlist.
+- **A hostile model reply** is data, parsed as above.
 
 ## Proof
 
-- `echo`, a rubric with rules: a batch of items resolves to the rule
-  labels; `state.tokens` on the inference grant rises once per batch.
-- the same batch again: every outcome is a store hit and `state.tokens`
-  does not move.
-- the rubric edited: the version changes and the batch is fresh again.
-- a budget clause on the inference grant denies the batch as `denied`.
-- the `icanhaz` CLI (`icanhaz annotate …`), not witmproxy, annotates an
-  item the plugin's run already paid for and gets a store hit; with other
-  content under the same subject it does not; its `lookup` of that subject
-  is empty (it never supplied it).
+- core crate, native: canonical subjects (the YouTube forms; tracking
+  parameters; fragments), the digest (stable under `context` changes,
+  different under a title change), the strict parser on canned replies
+  (out-of-range `i`, duplicate lines, unknown labels, prose around the
+  JSON), the policy.
+- `echo`, a rubric with rules: a batch resolves to the rule labels with
+  `source: model`; `state.tokens` on the inference grant rises once per
+  batch.
+- the same batch again, `stored` and `complete`: every outcome is
+  `source: store` and `state.tokens` does not move.
+- `stored` on unseen items: all `pending`, no tokens.
+- the rubric's `rules` edited: the version changes and the batch is fresh;
+  `policy` or `goals` edited: it does not.
+- a budget clause on the inference grant: the batch's items are `denied`
+  with the sentence; stored hits in the same call still come back.
+- two principals: the second does not hit the first's annotations;
+  with `shared-store` on it does.
+- a component exporting the same interface under another hash reads
+  neither the rubric nor the store.
+- the `icanhaz` CLI (`icanhaz annotate …`), not witmproxy, as the second
+  client.
 
 ## Critique
 
-(to be filled in)
+One fresh reviewer attacked the first draft before any code. What it
+found, and what changed:
+
+| # | finding | change |
+|---|---|---|
+| 1 | The cache would never hit on a real feed: the digest covered view counts and relative dates, which change every load. | `context` (volatile, shown to the model, not hashed) apart from `metadata`; the digest covers exactly the bytes sent. |
+| 2 | The shared store was poisonable (a neighbour in the same batch steers a victim's honest key) and told any holder what others had looked at; the `holder` space merged all of a host's plugins. | Per-principal store by default; sharing is the user's switch; `source` replaces a bare bool. |
+| 3 | State and settings were owned by the interface name, which any component can claim. | Owner is the consented provider (shipped name or hash). |
+| 4 | `configurable.schema` ran untrusted code at `add`, before consent. | Dropped; a builtin declaration. |
+| 5 | The user's goals were in the prompt, so reachable by injection and leaked through `reason`, label names and the rubric hash into shareable records; `annotator` was the daemon's network identity. | The split at the top of this note: public criteria make labels, private policy makes the verdict; a separate annotator id. |
+| 6 | No answer within a proxy's deadline; failed items paid for on every load; double spend across concurrent calls. | `mode`, `pending`, the witmproxy `wait-ms` shape with background completion, a ten-minute failed mark, the in-flight mark. `lookup` removed (it did not earn its place). |
+| 7 | The budget claims were wrong three ways. | Stated correctly; fixes assigned to the inference stream. |
+| 8 | "A consumer ignores unknown variant cases" is false in the component model; `f32` has no canonical form; one denial failed the whole batch. | `part` and `outcome` are records, `status` an enum, scores integers, `extensions`, per-item `denied`. |
+| 9 | Canonicalisation left to callers would split the store per plugin. | The capability canonicalises and returns the subject. |
+| 10 | A scope clause cannot see inside the item list, so nothing capped a batch. | Hard limits in the component. |
+| 11 | Unbounded growth. | Quota, expiry, `delete-prefix` on a rubric change. |
+| 12 | The echo proof exercised only a fallback, never the parser. | Drafts: echo returns well-formed lines, the one parser runs; canned-reply unit tests in the core crate. |
+
+Not taken: nothing was rejected outright. Deferred with a reason:
+personal fit against free-text goals ("Next"), and signing (the stored
+bytes are ready for it).
