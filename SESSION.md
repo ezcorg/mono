@@ -1667,3 +1667,8 @@ Found by the design critiques, existing before the mission (file:line as of b905
   genrules need it and whose shell actions get an empty `PATH`. Worked
   around outside the repository (`BAZEL_SH`); the flake's dev shell could
   export it.
+- `scripts/build-wasm.sh` rewrites the committed fixture artifacts
+  (`host/fixtures/*.wasm`) with different bytes on this machine even when
+  nothing changed (the base fails `build-wasm.sh --check` here): the
+  guests' builds are not reproducible across toolchains or paths, so
+  every run of `check-icanhaz.sh` leaves the tree dirty.
