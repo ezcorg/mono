@@ -43,12 +43,18 @@ open.
 ## The model API ledger
 
 Cap: 30 USD for the mission; stop real-model runs at 25. The key reached
-this VM at 22:12Z on 2026-11-13 (`/run/rig/env`). Model for tests:
-(to be chosen: the cheapest current Haiku-class model that does the job).
+this VM at 22:12Z on 2026-11-13 (`/run/rig/env`).
+
+Model for tests: **`claude-haiku-5-5`**, the cheapest current model
+(0.10 USD per million input tokens, 0.50 per million output, for prompts
+up to 100K tokens). Checked with one request through the proxy. Two
+things about it shaped the code: it rejects a non-default `temperature`
+(the Anthropic backend no longer sends one), and it thinks by default, so
+its output count includes thinking tokens.
 
 | date (UTC) | what ran | input tokens | output tokens | cost (USD) | running total |
 |---|---|---|---|---|---|
-| | nothing yet | 0 | 0 | 0.00 | 0.00 |
+| 11-13 23:58 | one `curl` to confirm the model id through the proxy | 18 | 4 | 0.000004 | 0.00 |
 
 ## The machine
 
