@@ -21,7 +21,7 @@ path = "src/main.rs"
 [dependencies]
 # Async runtime
 tokio = { version = "1.47.1", features = ["full"] }
-tokio-util = { version = "0.7.16", features = ["codec", "compat"] }
+tokio-util = { version = "0.7.16", features = ["codec", "compat", "rt"] }
 
 # HTTP/HTTPS
 hyper = { version = "1.7.0", features = ["http1", "http2", "server", "client"] }
@@ -67,10 +67,13 @@ serde_json = "1.0"
 ezcap = { path = "../../rust/ezcap" }
 # icanhaz's broker as a library: plugin capabilities are grants in its store.
 icanhaz-broker = { path = "../icanhaz/broker" }
-# Install-time consent asks the icanhaz tray app over wRPC (WebSocket; TCP in tests).
-wrpc-transport = { path = "../../rust/wrpc/crates/transport", features = ["net"] }
-wrpc-websockets = { path = "../../rust/wrpc/crates/websockets", features = ["ring", "rand"] }
-tokio-websockets = { version = "0.13", default-features = false, features = ["client"] }
+# How witmproxy reaches the icanhaz daemon (its WebSocket, in-process, or TCP
+# in tests) and the typed calls it makes there.
+icanhaz-client = { version = "0.0.0", path = "../icanhaz/client" }
+# The daemon itself, for `--plugins-icanhaz embedded` (the `embedded`
+# feature). wasmtime is shared with witmproxy; iroh, WebTransport, a PTY and
+# OCI clients come with it (the binary cost is in the README).
+icanhaz-host = { version = "0.0.0", path = "../icanhaz/host", optional = true }
 # The encrypted store (SQLCipher) with a keychain-first key source.
 ezdb = { path = "../../rust/ezdb" }
 toml = "0.9.8"
@@ -154,6 +157,8 @@ reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] 
 
 [features]
 default = ["otel"]
+# `--plugins-icanhaz embedded`: run the icanhaz daemon in this process.
+embedded = ["dep:icanhaz-host"]
 # Feature to expose test utilities for integration tests in other crates
 test-helpers = ["dep:tempfile"]
 # OpenTelemetry metrics, logs, and tracing

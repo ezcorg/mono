@@ -23,10 +23,11 @@ tracing = "0.1"
 futures = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
 uuid = { version = "1", features = ["v4"] }
-# The broker's wRPC handler + client stubs (`broker.wit`); no transport
-# heavier than TCP is linked here.
+# The broker's wRPC handler; no transport heavier than TCP is linked here.
 wrpc-transport = { path = "../../../../src/rust/wrpc/crates/transport", features = ["net"] }
-wit-bindgen-wrpc = { path = "../../../../src/rust/wrpc/crates/wit-bindgen" }
+# The generated bindings (`broker.wit`, `configuration.wit`) live in the
+# client crate, so the handler here and every client share one set of types.
+icanhaz-client = { version = "0.0.0", path = "../client" }
 # The shared capability scope model (ezco:ezcap): membranes + certificates.
 ezcap = { path = "../../../rust/ezcap" }
 # The encrypted store (declared configuration + per-owner state).
@@ -35,6 +36,7 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 sha2 = "0.10"
 getrandom = "0.2"
 base64 = "0.22"
+bytes = "1"
 
 [build-dependencies]
 # build.rs generates the ezcap CEL environments from ../wit (see build.rs).

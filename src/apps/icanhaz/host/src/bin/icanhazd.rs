@@ -25,6 +25,26 @@
 //! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated: native
 //! applications known without registering, such as a witmproxy this daemon's
 //! parent started; public keys only, so it is not a secret).
+//!
+//! Started by another program (witmproxy's `child` mode), it is told where to
+//! keep its data and how to report back:
+//!
+//! - `ICANHAZ_DATA_DIR`: the store (`icanhaz.db`), the component store and
+//!   the jail (`root/`) all under this directory instead of the user's
+//!   (`ICANHAZ_ROOT` still overrides the jail), and no demo tree is seeded;
+//! - `ICANHAZ_WS_BIND=127.0.0.1:0` binds a free port, and once every
+//!   transport serves, one line on stdout says where and under which key:
+//!   `ICANHAZ_READY ws://127.0.0.1:<port> identity=<base64url key>`
+//!   (`none` in place of the URL when no WebSocket is served);
+//! - `ICANHAZ_WT_BIND=none` and `ICANHAZ_IROH=0` serve neither;
+//!   `ICANHAZ_BROWSERS=0` closes WebSocket handshakes that carry an `Origin`;
+//! - `ICANHAZ_EXIT_WITH_PARENT=1`: exit when stdin closes, so a parent that
+//!   crashed does not leave the daemon behind (incompatible with the console
+//!   prompt, which reads stdin);
+//! - `ICANHAZ_CONSENT=auto-for:<application>`: decide for the parent
+//!   application: approve what it asks on its plugins' behalf, its own
+//!   `provided` kinds and registering its own name; refuse every native
+//!   kind (`auto-foreign`: the same with no application, foreign wants only).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -33,6 +53,7 @@ use anyhow::Context as _;
 use icanhaz_host::approve::{open_approval_page, serve_approval, PendingConsent};
 use icanhaz_host::broker::{Consent, GrantStore, Hosts, Pairings};
 use icanhaz_host::daemon::{parse_applications, run, DaemonConfig, Services};
+use icanhaz_host::AppSessions;
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -46,14 +67,24 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
+    let off = |v: &str| matches!(v, "none" | "off" | "0");
     let ws_bind = std::env::var("ICANHAZ_WS_BIND").unwrap_or_else(|_| "127.0.0.1:7777".to_string());
-    let wt_bind: SocketAddr = std::env::var("ICANHAZ_WT_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:7778".to_string())
-        .parse()
-        .context("invalid ICANHAZ_WT_BIND")?;
+    let ws_bind = (!off(&ws_bind)).then_some(ws_bind);
+    let wt_bind = std::env::var("ICANHAZ_WT_BIND").unwrap_or_else(|_| "127.0.0.1:7778".to_string());
+    let wt_bind: Option<SocketAddr> = if off(&wt_bind) {
+        None
+    } else {
+        Some(wt_bind.parse().context("parse ICANHAZ_WT_BIND")?)
+    };
+    let data_dir = std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from);
     let root = std::env::var("ICANHAZ_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("icanhaz-demo-root"));
+        .unwrap_or_else(|_| match &data_dir {
+            Some(dir) => dir.join("root"),
+            None => std::env::temp_dir().join("icanhaz-demo-root"),
+        });
+    let flag = |name: &str, default: bool| std::env::var(name).map(|v| !off(&v)).unwrap_or(default);
+    let exit_with_parent = flag("ICANHAZ_EXIT_WITH_PARENT", false);
 
     // The grant store the broker mints into and every gated capability checks.
     let grants = GrantStore::shared();
@@ -66,7 +97,14 @@ async fn main() -> anyhow::Result<()> {
             PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
                 .join(".icanhaz-pairings.json")
         });
-    let pairings = Pairings::load(pairings_path);
+    // With a data directory (another program's daemon) nothing of the
+    // user's own daemon is touched: no legacy file is imported (and so
+    // deleted); pairings and hosts live in this daemon's store alone.
+    let pairings = if data_dir.is_some() {
+        Pairings::shared()
+    } else {
+        Pairings::load(pairings_path)
+    };
     // Approved-hosts allowlist (who may initiate requests). Empty ⇒ allow all.
     // Same store-with-legacy-file arrangement as pairings.
     let hosts_path = std::env::var("ICANHAZ_HOSTS")
@@ -75,7 +113,12 @@ async fn main() -> anyhow::Result<()> {
             PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
                 .join(".icanhaz-hosts.json")
         });
-    let hosts = Hosts::load(hosts_path, false); // headless: permissive (empty ⇒ allow all)
+    // headless: permissive (empty ⇒ allow all)
+    let hosts = if data_dir.is_some() {
+        Hosts::shared()
+    } else {
+        Hosts::load(hosts_path, false)
+    };
     let (consent, consent_label) = match std::env::var("ICANHAZ_CONSENT").as_deref() {
         Ok("auto") => (
             Consent::AutoApprove,
@@ -84,6 +127,23 @@ async fn main() -> anyhow::Result<()> {
         Ok("deny") => (
             Consent::AutoDeny,
             "auto-deny (ICANHAZ_CONSENT=deny)".to_string(),
+        ),
+        Ok(owned) if owned.starts_with("auto-for:") => {
+            let owner = owned.trim_start_matches("auto-for:").to_string();
+            icanhaz_host::applications::valid_name(&owner)
+                .map_err(|e| anyhow::anyhow!("ICANHAZ_CONSENT `{owned}`: {e}"))?;
+            (
+                Consent::AutoApproveFor(owner.clone()),
+                format!(
+                    "decide for {owner}: its plugins' and its own provided kinds as proposed, \
+                     native kinds refused (ICANHAZ_CONSENT={owned})"
+                ),
+            )
+        }
+        Ok("auto-foreign") => (
+            Consent::AutoApproveFor(String::new()),
+            "approve what an application asks for its own callers, refuse native kinds (ICANHAZ_CONSENT=auto-foreign)"
+                .to_string(),
         ),
         Ok("surface") => {
             let approve_bind = std::env::var("ICANHAZ_APPROVE_BIND")
@@ -106,12 +166,17 @@ async fn main() -> anyhow::Result<()> {
                 format!("approve at {approve_url} (loopback page)"),
             )
         }
+        _ if exit_with_parent => anyhow::bail!(
+            "ICANHAZ_EXIT_WITH_PARENT watches stdin, which the console consent prompt reads: \
+             set ICANHAZ_CONSENT to auto, auto-for:<application>, deny or surface"
+        ),
         _ => (
             Consent::cli_prompt(),
             "prompt — approve each request at this console [y/N]".to_string(),
         ),
     };
 
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let config = DaemonConfig {
         ws_bind,
         wt_bind,
@@ -126,14 +191,61 @@ async fn main() -> anyhow::Result<()> {
         cert: std::env::var("ICANHAZ_CERT").ok(),
         key: std::env::var("ICANHAZ_KEY").ok(),
         consent_label,
-        iroh: std::env::var("ICANHAZ_IROH")
-            .map(|v| v != "0")
-            .unwrap_or(true),
+        iroh: flag("ICANHAZ_IROH", true),
+        seed_demo: data_dir.is_none(),
+        banner: true,
+        browsers: flag("ICANHAZ_BROWSERS", true),
+        local: Vec::new(),
+        ready: Some(ready_tx),
+        app_sessions: AppSessions::new(),
+        configuration_for_applications_only: flag("ICANHAZ_CONFIGURATION_APPLICATIONS_ONLY", false),
         applications: match std::env::var("ICANHAZ_APPLICATION") {
             Ok(spec) => parse_applications(&spec).context("invalid ICANHAZ_APPLICATION")?,
             Err(_) => Vec::new(),
         },
     };
-    let services = Services::open().await;
-    run(config, grants, pairings, hosts, consent, services).await
+    let services = match &data_dir {
+        Some(dir) => Services::open_in(dir, None)
+            .await
+            .context("open the daemon's data directory")?,
+        None => Services::open().await,
+    };
+
+    // The ready line: whoever started this process reads stdout for it.
+    tokio::spawn(async move {
+        if let Ok(ready) = ready_rx.await {
+            let ws = ready
+                .ws
+                .map(|addr| format!("ws://{addr}"))
+                .unwrap_or_else(|| "none".to_string());
+            println!("ICANHAZ_READY {ws} identity={}", ready.identity);
+            use std::io::Write as _;
+            let _ = std::io::stdout().flush();
+        }
+    });
+
+    let daemon = run(config, grants, pairings, hosts, consent, services);
+    if !exit_with_parent {
+        return daemon.await;
+    }
+    // Stdin closing is the parent going away (exited, crashed, killed): the
+    // daemon goes with it. Read on a thread of its own, detached: a blocking
+    // read cannot be cancelled, and `tokio::io::stdin` would hold the
+    // runtime's shutdown (and so this process) until the parent closed it,
+    // even after the daemon failed.
+    let (gone_tx, gone_rx) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut stdin = std::io::stdin();
+        let mut buf = [0u8; 64];
+        while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
+        let _ = gone_tx.send(());
+    });
+    tokio::select! {
+        res = daemon => res,
+        _ = gone_rx => {
+            tracing::info!("stdin closed: the parent is gone, exiting");
+            Ok(())
+        }
+    }
 }

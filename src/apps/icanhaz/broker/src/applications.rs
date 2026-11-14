@@ -30,11 +30,11 @@ use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use base64::Engine as _;
+use bytes::Bytes;
 use futures::stream::select_all;
 use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use wit_bindgen_wrpc::bytes::Bytes;
 
 use crate::broker::{
     provided_env_key, scope_from_wire, BrokerProvider, CapabilityKind, Change, ForApplication,
@@ -42,18 +42,11 @@ use crate::broker::{
 };
 use crate::{AppSessions, AsOrigin};
 
+/// The `applications-wrpc` bindings, generated once in `icanhaz-client`
+/// (sharing the broker's `capability-kind`, `denied` and `scope`), so the
+/// handler here and an application's client share their types.
 pub mod bindings {
-    wit_bindgen_wrpc::generate!({
-        world: "applications-wrpc",
-        path: "../wit",
-        // The shared vocabulary is the broker's: one `capability-kind`,
-        // `denied` and `scope` type across both interfaces.
-        with: {
-            "wasi:clocks/wall-clock@0.2.12": crate::broker::bindings::wasi::clocks::wall_clock,
-            "ezco:ezcap/types@0.1.0": crate::broker::bindings::ezco::ezcap::types,
-            "icanhaz:nocap/types@0.1.0": crate::broker::bindings::icanhaz::nocap::types,
-        },
-    });
+    pub use icanhaz_client::bindings::applications::*;
 }
 
 /// The generated wRPC **client** stubs (`hello`, `prove`, `register`, …).

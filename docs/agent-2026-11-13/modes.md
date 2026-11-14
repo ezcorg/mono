@@ -121,3 +121,148 @@ the proxy answers) run with `off` excluded and each of `embedded`,
 ## Critique
 
 (to be filled in after the code critique)
+
+## Code critique
+
+One fresh Opus reviewer read the diff against this note, read-only. All
+of it was fixed in one round ("After the review" below has how).
+
+| # | finding | kind |
+|---|---|---|
+| 1 | A daemon witmproxy owns listened on loopback by default, and `configuration.*` refused only browsers: any local process could read and rewrite plugin settings, which in `off` mode sit behind witmproxy's authenticated API. In embedded mode a local client could also grow memory inside witmproxy's process. | security |
+| 2 | The child inherited witmproxy's whole environment (`AUTH_JWT_SECRET`, `DB_PASSWORD`, …), and the daemon passes its own on to processes it spawns. | security |
+| 3 | Child mode imported, and then deleted, the user's legacy `~/.icanhaz-pairings.json` and hosts file. Running the tests on a developer's machine did the same. | data |
+| 4 | If the child died, the client redialled the port and trusted whoever answered. | security |
+| 5 | `icanhazd` could hang on exit while reading stdin, so a failed start took 30 s to report "not ready". | correctness |
+| 6 | The mux client leaked an entry per call dropped at its deadline and never noticed a stalled socket. | correctness |
+| 7 | Start-up talked to the daemon per plugin, serially, before the proxy started. | correctness |
+| 8 | The child and embedded branches of `start` were never run by a test; the child tests used the real keychain; one test rebound a freed port. | tests |
+| 9 | Options validated in modes that do not use them; the child shared witmproxy's process group; wrong docs on the consent mode; undocumented public items. | maintainability |
+| 10 | The benchmark's grant had a trivial scope. | measurement |
+
+## As built
+
+What differs from the design above, and why.
+
+- **No host credential.** A design critique found the bearer credential
+  (`Authorization: Bearer <host>.<secret>`) unsafe, and the lead withdrew it
+  mid-build. In its place, the seam the next stream builds on: `ReqCtx.app`
+  (the concept is an *application*; "host" already names the broker's
+  allowlist), `AsOrigin::application`, and `AppSessions`, a connection id to
+  application table the WebSocket mux reads for every invocation and forgets
+  when the socket closes, never for a socket whose handshake carried an
+  `Origin`. Nothing binds over the wire yet. The in-memory transport names
+  its application directly. `principal_of` makes an application an
+  `installed-app` principal; an origin outranks it. Child mode connects as
+  an ordinary local client, and `ICANHAZ_READY` carries the broker's
+  identity (`identity=<base64url key>`) for the next stream to pin.
+- **The stubs are generated once, in `icanhaz-client`**, and `icanhaz-broker`
+  re-exports them as `broker::bindings` and `configuration_serve::bindings`.
+  Generating twice would give the client and the broker two sets of
+  structurally equal, nominally different types (witmproxy uses `Denied`
+  and `Principal` from both sides); depending on the broker from the client
+  would pull cel-cpp and SQLCipher into every client.
+- **The data directory is the caller's `Services`**: `Services::open_in(dir,
+  key)` puts the store and the component store under `dir`, and
+  `DaemonConfig::embedded(dir, capabilities)` the jail at `dir/root`.
+  `Services` is built by the caller and handed to `run` (the tray holds it),
+  so the directory belongs there rather than in `DaemonConfig`.
+- **`auto` consent in an owned daemon approves foreign wants only**
+  (`Consent::AutoApproveForeign`, `ICANHAZ_CONSENT=auto-foreign`): what
+  witmproxy asks on its plugins' behalf is approved as proposed, as before;
+  a native kind (a process, a filesystem root) is refused. The design's
+  "grant as proposed" would have auto-approved native grants for any local
+  process that opens the loopback port.
+- **An owned daemon closes browser handshakes** (`WsAccess::browsers`,
+  `ICANHAZ_BROWSERS=0`): any page the user visits can open
+  `ws://127.0.0.1:<port>`, and the daemon is not for pages. The bind is
+  checked loopback-only.
+- **Ready means serving.** Each transport registers every handler before its
+  accept loop starts (an invocation arriving at start used to find no
+  handler), and `ready` fires once all of them serve. Every accept loop and
+  the WebSocket connections are owned by the transport's future, so a daemon
+  that stops closes its sockets; clients see EOF at once, not a socket that
+  stops answering. (WebTransport sessions are still detached.)
+- **The mux client** dials `ws://` only (`wss://` is a TODO) and never
+  retries a failed call: a socket that died fails the calls on it, and the
+  next call opens a new one.
+- **The benchmark's body** is a 64 KiB string through the `greeter`
+  (`list<u8>` and `string` are both a length and the bytes on the wire); a
+  `list<u8>` would have needed a new guest fixture. Running it found the
+  one thing in the way: with no `tracing` subscriber installed, `tracing`'s
+  `log` feature records every span's fields, and wRPC's frame writer's span
+  field is its buffer in hex. The 64 KiB call went from ~1,100 a second to
+  ~18,000 (in-memory) and ~9,000 (WebSocket) with a subscriber, which every
+  real embedder has; the benchmark installs one and the client's docs say
+  so. Small calls were already 15,000 to 85,000 a second. Calls on one
+  component share its store's single task, so 32 in flight overlap their
+  transport but not their execution.
+- **An embedded daemon finds the shipped components in the source tree**
+  (or `$ICANHAZ_CAPABILITIES_DIR`), as `icanhazd` does; shipping them with
+  the binary is a TODO.
+- **Binary cost** (release, LTO, unstripped, warm dependency cache, this
+  12-core VM): `witm` 59,178,264 bytes, built in 207 s; with
+  `--features embedded` 81,948,808 bytes (+22.8 MB, +38%), built in 277 s.
+
+### After the review
+
+A fresh reviewer's round, fixed on the same branch:
+
+- **An owned daemon's configuration is for its application.**
+  `ConfigurationProvider::applications_only` refuses every caller the
+  transport did not establish as an application, so a local process on the
+  loopback port reads and rewrites no plugin settings (secrets included).
+  Embedded mode declares as before (the in-memory transport names
+  `witmproxy`) and serves no listener unless `--plugins-icanhaz-bind` names
+  one. Child mode keeps plugin settings in witmproxy's own database, as
+  `off` does, and declares nothing at the child, until the next stream's
+  authenticated handshake makes witmproxy an application on the socket
+  (TODO in `plugins/icanhaz.rs`); consent still goes to the child. A
+  daemon somebody else runs (`ws://`, the tray) keeps its configuration
+  open as before.
+- **One socket, at most 1,024 streams** (`MAX_STREAMS_PER_SOCKET`): a frame
+  opening one more closes the socket.
+- **The child's environment is an allowlist** (`PATH`, `HOME`, `LANG`,
+  `LC_*`, `TMPDIR`, certificates, proxies, `ICANHAZ_*_API_KEY|BASE_URL|MODELS`,
+  `ICANHAZ_ECHO`, `ICANHAZ_DB_KEY`, `ICANHAZ_CAPABILITIES_DIR`, `RUST_LOG`)
+  plus what the supervisor sets; witmproxy's secrets never reach it, nor
+  the processes its capabilities spawn. With `ICANHAZ_DATA_DIR`, `icanhazd`
+  keeps pairings and hosts in its own store and never imports (and so
+  deletes) the user's `~/.icanhaz-*.json`.
+- **A child that dies is not redialled**: a watcher owns it, and when it
+  exits closes its client (`MuxClient::close`), so calls fail at once and
+  nobody else on the freed port is trusted. Pinning the identity is the next
+  stream's. The child runs in its own process group, so Ctrl-C reaches
+  witmproxy, whose shutdown stops it in order; its stderr goes to
+  witmproxy's log, and its last lines are in the error when it fails to
+  start.
+- **`icanhazd` reads stdin on a detached thread**: a daemon that failed no
+  longer waits for its parent to close stdin before exiting.
+- **The mux client** forgets a call abandoned at its deadline (its read
+  half's drop removes the id), and pings every 10 s: no word for 10 s after
+  a ping and the socket is dropped, the next call redialling.
+- **Start-up syncs every plugin's settings at once, under one 10 s
+  deadline**; what did not sync is declared and read by the settings poll.
+- The bind and consent options are read only in the owned modes.
+- The benchmark adds a row under a grant with a clause
+  (`size(call.args.name) < 64`) and says it runs with a no-op subscriber.
+
+### After the merge with the grants stream
+
+- One `AppSessions`, `DaemonConfig::app_sessions`: the transports read it
+  for every invocation and forget a closed socket; `applications.prove`
+  binds in it.
+- `applications.*` is reachable by an unbound socket (`hello`, `prove`,
+  `register` gate themselves); only `configuration.*` is
+  applications-only in an owned daemon.
+- `auto` in an owned daemon is `Consent::AutoApproveFor(owner)`
+  (`ICANHAZ_CONSENT=auto-for:<name>`): foreign wants from anyone (they
+  issue nothing), a `provided` kind `owner` declared (only `owner`'s own
+  `request-for` can ask for one), and registering the name `owner`; every
+  native kind is refused, `owner`'s requests included.
+- Each in-memory listener's application is registered at start as
+  configured, under a key derived from the broker's identity (stable, so no
+  start looks like a removal; provable by nobody outside the process). Its
+  invocations carry no connection id, the applications provider's sign of
+  the in-process transport, so its resource handles live until the daemon
+  stops (TODO in `serve_local_all`).

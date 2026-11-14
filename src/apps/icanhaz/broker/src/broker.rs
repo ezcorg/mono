@@ -27,19 +27,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::AsOrigin;
 
+/// The `broker-wrpc` bindings, generated once in `icanhaz-client` so the
+/// handler here and every client share their types.
 pub mod bindings {
-    wit_bindgen_wrpc::generate!({
-        world: "broker-wrpc",
-        path: "../wit",
-        // `types` references `wasi:clocks` (caveat::expires(datetime)); generate
-        // those bindings inline rather than expecting them already in scope.
-        with: {
-            "wasi:clocks/wall-clock@0.2.12": generate,
-            // The shared scope record (`ezco:ezcap/types.scope`) the scoped
-            // request and `narrow` take.
-            "ezco:ezcap/types@0.1.0": generate,
-        },
-    });
+    pub use icanhaz_client::bindings::broker::*;
 }
 
 /// The generated wRPC **client** stub for the broker (`request`/`granted`/`revoke`).
@@ -157,6 +148,25 @@ pub enum Consent {
     AutoApprove,
     /// Refuse everything (tests).
     AutoDeny,
+    /// Decide by itself for a daemon application `owner` embeds or started
+    /// (`witmproxy`), approving as proposed only:
+    ///
+    /// - a foreign want (`broker.consent`, from any caller): a kind this
+    ///   broker does not implement, asked about so the asker can enforce the
+    ///   answer; approving it issues nothing here, so it hands a stranger
+    ///   nothing;
+    /// - a `provided` kind `owner` declared, which only `owner`'s own
+    ///   `applications.request-for` can ask for (`broker.request` refuses a
+    ///   provided kind, and `request-for` pins it to the asker's own
+    ///   declaration): what `owner` implements for its plugins;
+    /// - registering the name `owner` (a child's parent registering
+    ///   itself), and no other name.
+    ///
+    /// Every native kind (a process, a filesystem root, inference) is
+    /// refused, whoever asks, `owner` included: the daemon's loopback port is
+    /// reachable by every local process, and approving one unasked would hand
+    /// out the machine. A human decides those (`surface`).
+    AutoApproveFor(String),
     /// Ask a human at the daemon's console — a real per-request decision. The
     /// `Mutex` serializes prompts so concurrent requests don't interleave on the
     /// shared tty; a closed/absent stdin (a detached daemon) reads EOF ⇒ deny.
@@ -188,6 +198,25 @@ impl Consent {
                 remember: true,
             },
             Consent::AutoDeny => Decision::Deny(Denied::UserRejected),
+            Consent::AutoApproveFor(owner) => {
+                let approved = match want {
+                    Want::Foreign { .. } => true,
+                    Want::Native(CapabilityKind::Provided(p)) => p.app == *owner,
+                    Want::Native(_) => false,
+                    Want::Application { name, .. } => name == owner,
+                };
+                if approved {
+                    Decision::Approve {
+                        grant: want.native().cloned(),
+                        narrowing: None,
+                        via: Vec::new(),
+                        ttl: GRANT_TTL,
+                        remember: false,
+                    }
+                } else {
+                    Decision::Deny(Denied::NotAuthorized)
+                }
+            }
             Consent::CliPrompt(lock) => cli_decide(lock, want, scope, reason, requester).await,
             Consent::Surface(pending) => {
                 surface_decide(pending, want, scope, reason, requester).await
@@ -4576,6 +4605,84 @@ mod tests {
         assert_eq!(store.lock().unwrap().grants.len(), 0);
 
         server.abort();
+    }
+
+    /// The embedded daemon's "decide by itself": what an application asks on
+    /// its plugins' behalf is approved as proposed, and a native kind asked
+    /// for by anyone on the loopback port (a hostile local process) is not.
+    #[tokio::test]
+    async fn auto_approving_foreign_wants_refuses_every_native_kind() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let provider = BrokerProvider::new(
+            store.clone(),
+            Consent::AutoApproveFor("witmproxy".to_string()),
+            Pairings::shared(),
+        );
+        let refused = provider
+            .request(
+                crate::ReqCtx::default(),
+                terminal_want(),
+                "a shell".to_string(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(refused, Err(Denied::NotAuthorized)));
+        assert_eq!(store.lock().unwrap().grants.len(), 0);
+        let capability = bindings::ezco::ezcap::types::Capability {
+            kind: "witmproxy:plugin/capabilities.logger".to_string(),
+            scope: ScopeWire {
+                when: "true".to_string(),
+                allow: "true".to_string(),
+            },
+        };
+        let approved = provider
+            .consent(
+                crate::ReqCtx::default(),
+                capability,
+                "logging for @ezco/noop".to_string(),
+                "log".to_string(),
+                "witmproxy".to_string(),
+            )
+            .await
+            .unwrap()
+            .expect("a foreign want is approved as proposed");
+        assert_eq!(approved.scope.allow, "true");
+        assert_eq!(store.lock().unwrap().grants.len(), 0, "and grants nothing");
+
+        // The owner's own provided kinds and its own name are approved; any
+        // other application's, any other name, and every native kind (the
+        // owner's included) are not.
+        let consent = Consent::AutoApproveFor("witmproxy".to_string());
+        let decides = |want: Want| {
+            let consent = consent.clone();
+            async move {
+                matches!(
+                    consent
+                        .decide(&want, &EzScope::unrestricted(), "r", "q")
+                        .await,
+                    Decision::Approve { .. }
+                )
+            }
+        };
+        let provided = |app: &str| {
+            Want::Native(CapabilityKind::Provided(ProvidedRequest {
+                kind: "witmproxy:plugin/capabilities.local-storage-client".to_string(),
+                app: app.to_string(),
+                pinned: Some("@ezco/noshorts".to_string()),
+                declaration: None,
+            }))
+        };
+        assert!(decides(provided("witmproxy")).await);
+        assert!(!decides(provided("notes")).await);
+        assert!(!decides(Want::Native(terminal_want())).await);
+        let register = |name: &str| Want::Application {
+            name: name.to_string(),
+            fingerprint: "f".to_string(),
+        };
+        assert!(decides(register("witmproxy")).await);
+        assert!(!decides(register("squatter")).await);
     }
 
     /// A certified grant persists; after a "restart" (a fresh store with the

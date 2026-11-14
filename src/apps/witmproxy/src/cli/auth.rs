@@ -9,6 +9,10 @@ use crate::db::{Db, tenants::Tenant};
 
 use crate::cli::api_client::{ApiClient, AuthStore, LocalDaemon};
 
+// `SetPassword` carries `PluginScopedConfig`, which grew with the icanhaz
+// options. As for `ServiceCommands`: the `Subcommands` derive cannot generate
+// against a `Box<T>`, and the enum is built once per CLI invocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommands)]
 #[conf(serde)]
 pub enum AuthCommands {

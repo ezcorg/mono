@@ -743,13 +743,38 @@ pub struct PluginConfig {
     )]
     pub enabled: bool,
 
-    /// An icanhaz broker (`ws://127.0.0.1:7777`, the tray app) that decides,
-    /// at install time, which of the capabilities a plugin wants it gets. The
-    /// human sees each one there, may narrow its scope, and witmproxy
-    /// enforces the result. Unset: every wanted capability is granted as
-    /// proposed.
+    /// How witmproxy reaches icanhaz, which decides at install time which of
+    /// the capabilities a plugin wants it gets (the human sees each one at
+    /// the tray, may narrow its scope, and witmproxy enforces the result)
+    /// and holds plugin settings. `off` (or unset): no daemon, every wanted
+    /// capability granted as proposed. `embedded`: a daemon in this process
+    /// (needs the `embedded` build feature). `child`: an `icanhazd` this
+    /// process starts and stops. `ws://host:port`: a daemon someone else
+    /// runs (the tray app), connected on first use.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
+
+    /// embedded, child: the daemon's data directory (its store, components
+    /// and jail). Unset: `<instance root>/icanhaz`.
+    #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
+    pub icanhaz_dir: Option<PathBuf>,
+
+    /// child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
+    /// `PATH`.
+    #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
+    pub icanhaz_bin: Option<PathBuf>,
+
+    /// embedded, child: where other clients (the `icanhaz` command line)
+    /// reach the daemon; loopback only. Unset: embedded serves no listener
+    /// (`none`), a child `127.0.0.1:0` (a free port, logged at start).
+    #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
+    pub icanhaz_bind: Option<String>,
+
+    /// embedded, child: how the daemon decides. `auto` (unset): approve what
+    /// witmproxy proposes for its plugins, refuse every other request.
+    /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
+    #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
+    pub icanhaz_consent: Option<String>,
 
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
     #[arg(
@@ -1297,11 +1322,38 @@ pub struct PluginScopedConfig {
     #[arg(flatten)]
     pub tls: TlsConfig,
 
-    /// An icanhaz broker (`ws://127.0.0.1:7777`, the tray app) that decides
-    /// which of the capabilities a plugin wants it gets (see
-    /// `PluginConfig::icanhaz`). Unset: everything as proposed.
+    /// How witmproxy reaches icanhaz, which decides at install time which of
+    /// the capabilities a plugin wants it gets (the human sees each one at
+    /// the tray, may narrow its scope, and witmproxy enforces the result)
+    /// and holds plugin settings. `off` (or unset): no daemon, every wanted
+    /// capability granted as proposed. `embedded`: a daemon in this process
+    /// (needs the `embedded` build feature). `child`: an `icanhazd` this
+    /// process starts and stops. `ws://host:port`: a daemon someone else
+    /// runs (the tray app), connected on first use.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
+
+    /// embedded, child: the daemon's data directory (its store, components
+    /// and jail). Unset: `<instance root>/icanhaz`.
+    #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
+    pub icanhaz_dir: Option<PathBuf>,
+
+    /// child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
+    /// `PATH`.
+    #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
+    pub icanhaz_bin: Option<PathBuf>,
+
+    /// embedded, child: where other clients (the `icanhaz` command line)
+    /// reach the daemon; loopback only. Unset: embedded serves no listener
+    /// (`none`), a child `127.0.0.1:0` (a free port, logged at start).
+    #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
+    pub icanhaz_bind: Option<String>,
+
+    /// embedded, child: how the daemon decides. `auto` (unset): approve what
+    /// witmproxy proposes for its plugins, refuse every other request.
+    /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
+    #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
+    pub icanhaz_consent: Option<String>,
 }
 
 impl PluginScopedConfig {
@@ -1309,6 +1361,47 @@ impl PluginScopedConfig {
         self.db.resolve_paths(instance)?;
         self.tls.resolve_paths(instance)?;
         Ok(self)
+    }
+
+    /// The icanhaz settings, as `plugins::icanhaz` reads them.
+    pub fn icanhaz(&self) -> IcanhazOptions {
+        IcanhazOptions {
+            mode: self.icanhaz.clone(),
+            dir: self.icanhaz_dir.clone(),
+            bin: self.icanhaz_bin.clone(),
+            bind: self.icanhaz_bind.clone(),
+            consent: self.icanhaz_consent.clone(),
+        }
+    }
+}
+
+/// How witmproxy reaches icanhaz, as configured (`--plugins-icanhaz*`), the
+/// same whether a command took them from [`PluginConfig`] or
+/// [`PluginScopedConfig`]. Interpreted by `plugins::icanhaz`.
+#[derive(Clone, Debug, Default)]
+pub struct IcanhazOptions {
+    /// `--plugins-icanhaz`: `off`, `embedded`, `child` or a `ws://` URL.
+    pub mode: Option<String>,
+    /// `--plugins-icanhaz-dir`: an owned daemon's data directory.
+    pub dir: Option<PathBuf>,
+    /// `--plugins-icanhaz-bin`: the `icanhazd` a child runs.
+    pub bin: Option<PathBuf>,
+    /// `--plugins-icanhaz-bind`: an owned daemon's loopback listener.
+    pub bind: Option<String>,
+    /// `--plugins-icanhaz-consent`: how an owned daemon decides.
+    pub consent: Option<String>,
+}
+
+impl PluginConfig {
+    /// The icanhaz settings, as `plugins::icanhaz` reads them.
+    pub fn icanhaz(&self) -> IcanhazOptions {
+        IcanhazOptions {
+            mode: self.icanhaz.clone(),
+            dir: self.icanhaz_dir.clone(),
+            bin: self.icanhaz_bin.clone(),
+            bind: self.icanhaz_bind.clone(),
+            consent: self.icanhaz_consent.clone(),
+        }
     }
 }
 

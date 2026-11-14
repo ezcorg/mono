@@ -25,7 +25,7 @@ use service::ServiceCommands;
 use tenant::TenantCommands;
 use trust::CaCommands;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use conf::{Conf, Subcommands};
 use notify::{Event as NotifyEvent, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use serde::{Deserialize, Serialize};
@@ -1231,12 +1231,21 @@ impl ResolvedCli {
         // Keep a pool handle for transparent proxy tenant resolution
         let db_pool = db.pool.clone();
 
+        // The icanhaz daemon witmproxy owns, if any: held for the life of
+        // the proxy and stopped after it (dropped early by an error, it is
+        // killed or aborted instead).
+        let mut icanhaz = None;
         // Plugin registry which will be shared across the proxy and web server
         let plugin_registry = if self.config.plugins.enabled {
             let runtime = Runtime::try_default()?;
             let mut registry = PluginRegistry::new(db, runtime)?;
-            if let Some(url) = &self.config.plugins.icanhaz {
-                registry.set_icanhaz(Some(crate::plugins::icanhaz::Icanhaz::connect(url)?));
+            // Wherever `--plugins-icanhaz` puts the daemon (in this process,
+            // a child, someone else's), the registry sees one client.
+            icanhaz = crate::plugins::icanhaz::start(&self.config.plugins.icanhaz(), &app_dir)
+                .await
+                .context("bring up icanhaz")?;
+            if let Some(running) = &icanhaz {
+                registry.set_icanhaz(Some(running.icanhaz.clone()));
             }
             // Activate the global baseline sandbox limits from config. A value
             // of 0 means "unlimited" for that dimension. Individual plugins may
@@ -1380,6 +1389,9 @@ impl ResolvedCli {
         }
 
         proxy.shutdown().await;
+        if let Some(daemon) = icanhaz.and_then(|running| running.daemon) {
+            daemon.stop().await;
+        }
 
         Ok(())
     }

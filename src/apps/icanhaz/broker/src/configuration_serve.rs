@@ -15,14 +15,9 @@ use tokio::net::TcpListener;
 use crate::configuration::{Declared, Field, InputType, Registry, UserInput, Value};
 use crate::AsOrigin;
 
+/// The `configuration-wrpc` bindings, generated once in `icanhaz-client`.
 pub mod bindings {
-    wit_bindgen_wrpc::generate!({
-        world: "configuration-wrpc",
-        path: "../wit",
-        with: {
-            "ezco:ezcap/forms@0.1.0": generate,
-        },
-    });
+    pub use icanhaz_client::bindings::configuration::*;
 }
 
 /// The generated wRPC **client** stubs (`declare`/`undeclare`/`configured`).
@@ -44,6 +39,8 @@ pub type Changed = Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, ()>
 pub struct ConfigurationProvider {
     registry: Arc<Registry>,
     changed: Option<Changed>,
+    /// Serve only callers a transport established as an application.
+    applications_only: bool,
 }
 
 impl ConfigurationProvider {
@@ -51,7 +48,31 @@ impl ConfigurationProvider {
         Self {
             registry,
             changed: None,
+            applications_only: false,
         }
+    }
+
+    /// Refuse every caller that is not an application (see
+    /// [`AsOrigin::application`]): an anonymous local process too. What a
+    /// daemon an application owns serves, since its configuration holds that
+    /// application's settings, secrets included, and its loopback port is
+    /// open to every process on the machine.
+    pub fn applications_only(mut self, only: bool) -> Self {
+        self.applications_only = only;
+        self
+    }
+
+    /// Whether `cx` may use the interface: never a page, and only an
+    /// application when [`ConfigurationProvider::applications_only`].
+    fn gate(&self, cx: &impl AsOrigin) -> Result<(), String> {
+        local_only(cx)?;
+        if self.applications_only && cx.application().is_none() {
+            return Err(
+                "not-authorized: this daemon's configuration is for the application that runs it"
+                    .to_string(),
+            );
+        }
+        Ok(())
     }
 
     /// Run `changed` after `configure` or `unconfigure` lands.
@@ -163,7 +184,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
     bindings::exports::icanhaz::nocap::configuration::Handler<C> for ConfigurationProvider
 {
     async fn declare(&self, cx: C, declared: DeclaredWire) -> anyhow::Result<Result<(), String>> {
-        if let Err(e) = local_only(&cx) {
+        if let Err(e) = self.gate(&cx) {
             return Ok(Err(e));
         }
         let declared = declared_from_wire(declared);
@@ -176,7 +197,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
     }
 
     async fn undeclare(&self, cx: C, capability: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = local_only(&cx) {
+        if let Err(e) = self.gate(&cx) {
             return Ok(Err(e));
         }
         Ok(self
@@ -191,7 +212,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         cx: C,
         owner_prefix: String,
     ) -> anyhow::Result<Result<SnapshotWire, String>> {
-        if let Err(e) = local_only(&cx) {
+        if let Err(e) = self.gate(&cx) {
             return Ok(Err(e));
         }
         Ok(self
@@ -219,7 +240,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         instance: String,
         inputs: Vec<UserInputWire>,
     ) -> anyhow::Result<Result<(), String>> {
-        if let Err(e) = local_only(&cx) {
+        if let Err(e) = self.gate(&cx) {
             return Ok(Err(e));
         }
         let inputs: Vec<UserInput> = inputs.into_iter().map(user_input_from_wire).collect();
@@ -241,7 +262,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         capability: String,
         instance: String,
     ) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = local_only(&cx) {
+        if let Err(e) = self.gate(&cx) {
             return Ok(Err(e));
         }
         let res = self
@@ -360,4 +381,44 @@ pub async fn serve_tcp_all(
     }
     accept.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bindings::exports::icanhaz::nocap::configuration::Handler as _;
+    use super::*;
+
+    /// A daemon an application owns serves its configuration to that
+    /// application alone: a local process without the application's
+    /// connection, and a page, are refused before anything is read.
+    #[tokio::test]
+    async fn applications_only_refuses_every_other_caller() {
+        let provider = ConfigurationProvider::new(Arc::new(Registry::new(None, Vec::new())))
+            .applications_only(true);
+        let refused = |r: Result<SnapshotWire, String>| matches!(r, Err(e) if e.starts_with("not-authorized"));
+        let stranger = provider
+            .configured(crate::ReqCtx::default(), "witmproxy/".to_string())
+            .await
+            .expect("handled");
+        assert!(refused(stranger));
+        let page = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
+            app: Some("witmproxy".to_string()),
+            ..Default::default()
+        };
+        let page = provider
+            .configured(page, "witmproxy/".to_string())
+            .await
+            .expect("handled");
+        assert!(page.is_err());
+        let app = crate::ReqCtx {
+            app: Some("witmproxy".to_string()),
+            ..Default::default()
+        };
+        let app = provider
+            .configured(app, "witmproxy/".to_string())
+            .await
+            .expect("handled");
+        assert!(!refused(app), "the application is let through");
+    }
 }

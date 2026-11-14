@@ -27,7 +27,7 @@ use crate::component_serve::{
     Router,
 };
 use crate::components::{bindings as components, ComponentsProvider};
-use crate::{AsOrigin, ReqCtx};
+use crate::{AppSessions, AsOrigin, ReqCtx};
 use icanhaz_broker::applications::{bindings as applications, Applications};
 use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
 
@@ -38,10 +38,11 @@ use std::io;
 
 use bytes::Bytes;
 use futures::SinkExt as _;
-use tokio::io::AsyncWrite;
-use tokio::sync::mpsc;
+use tokio::io::{AsyncWrite, ReadHalf, WriteHalf};
+use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::io::StreamReader;
+use tokio_util::task::AbortOnDropHandle;
 use wrpc_websockets::tokio_websockets::{Message, WebSocketStream};
 
 /// The shipped capability components the daemon serves over wRPC, each
@@ -211,6 +212,9 @@ pub fn register_component_envs_for(
 }
 
 /// Register every capability on a shared server and drive them until idle.
+/// `registered` fires once every handler is in place: a transport accepts
+/// nothing before it, so an invocation that arrives at start waits rather
+/// than finding no handler for its function.
 async fn drive<C, S>(
     srv: Arc<S>,
     broker_p: BrokerProvider,
@@ -219,6 +223,7 @@ async fn drive<C, S>(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    registered: oneshot::Sender<()>,
 ) -> anyhow::Result<()>
 where
     C: AsOrigin + Send + Sync + 'static,
@@ -315,6 +320,7 @@ where
             })
         })
     });
+    let _ = registered.send(());
     let mut broker_i = select_all(
         broker_invs
             .into_iter()
@@ -382,7 +388,16 @@ struct MuxTx {
     id: u32,
     sink: mpsc::UnboundedSender<Message>,
     ended: bool,
+    /// Held while the invocation lives: the socket counts its streams by
+    /// the clones of this token (see [`MAX_STREAMS_PER_SOCKET`]).
+    _live: Arc<()>,
 }
+
+/// How many invocations one WebSocket may have open at once. Each holds a
+/// task and a buffer at the daemon; a frame opening one more closes the
+/// socket, so one client cannot grow the daemon (or, embedded, the process
+/// it is embedded in) without bound.
+pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 
 impl MuxTx {
     fn frame(&self, kind: u8, payload: &[u8]) -> Message {
@@ -432,6 +447,34 @@ impl Drop for MuxTx {
     }
 }
 
+/// The application a WebSocket's invocations are from: whatever the socket
+/// was bound to, and never anything for a socket whose handshake carried an
+/// `Origin`. A browser page is never an application, whatever it calls and
+/// whatever got bound to its connection.
+fn socket_app(origin: Option<&str>, sessions: &AppSessions, conn: u64) -> Option<String> {
+    match origin {
+        Some(_) => None,
+        None => sessions.app_of(conn),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_socket_with_an_origin_is_never_an_application() {
+    let sessions = AppSessions::new();
+    let conn = crate::next_connection();
+    assert_eq!(socket_app(None, &sessions, conn), None);
+    sessions.bind(conn, "witmproxy".to_string());
+    assert_eq!(
+        socket_app(None, &sessions, conn).as_deref(),
+        Some("witmproxy")
+    );
+    assert_eq!(
+        socket_app(Some("https://evil.example"), &sessions, conn),
+        None
+    );
+}
+
 /// Demux one accepted WebSocket into many concurrent wRPC invocations. A single writer task
 /// serializes every virtual stream's output back onto the socket; the read loop routes inbound
 /// frames to per-id channels, spawning `srv.accept` the first time it sees an id.
@@ -440,12 +483,23 @@ async fn serve_ws_mux(
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     origin: Option<String>,
     handles: Arc<Handles>,
+    sessions: AppSessions,
 ) {
     let (mut sink, mut stream) = ws.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
+    // Queue every frame that is ready, then flush once: with many
+    // invocations in flight, a burst of replies is one write, not one each.
     let writer = tokio::spawn(async move {
-        while let Some(msg) = out_rx.recv().await {
-            if sink.send(msg).await.is_err() {
+        'socket: while let Some(msg) = out_rx.recv().await {
+            if sink.feed(msg).await.is_err() {
+                break;
+            }
+            while let Ok(msg) = out_rx.try_recv() {
+                if sink.feed(msg).await.is_err() {
+                    break 'socket;
+                }
+            }
+            if sink.flush().await.is_err() {
                 break;
             }
         }
@@ -456,6 +510,8 @@ async fn serve_ws_mux(
     // when the socket goes).
     let conn_id = crate::next_connection();
     let conn = Some(conn_id);
+    // Every live invocation on this socket holds a clone.
+    let live = Arc::new(());
     // id -> the sender feeding that invocation's read half.
     let mut feeders: HashMap<u32, mpsc::UnboundedSender<io::Result<Bytes>>> = HashMap::new();
     while let Some(msg) = stream.next().await {
@@ -481,7 +537,17 @@ async fn serve_ws_mux(
                 if let Some(feed) = feeders.get(&id) {
                     let _ = feed.send(Ok(body));
                 } else {
-                    // First frame for this id → a new invocation. Feed it, then spawn accept.
+                    // First frame for this id → a new invocation, unless the
+                    // socket already has its fill: then the socket goes.
+                    // `live` itself is one of the counted clones.
+                    if Arc::strong_count(&live) > MAX_STREAMS_PER_SOCKET {
+                        tracing::warn!(
+                            conn = conn_id,
+                            "WebSocket closed: more than {MAX_STREAMS_PER_SOCKET} streams open"
+                        );
+                        break;
+                    }
+                    // Feed it, then spawn accept.
                     let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
                     let _ = feed.send(Ok(body));
                     feeders.insert(id, feed);
@@ -490,13 +556,16 @@ async fn serve_ws_mux(
                         id,
                         sink: out_tx.clone(),
                         ended: false,
+                        _live: Arc::clone(&live),
                     };
                     let srv = Arc::clone(&srv);
+                    // Read per invocation: a handshake on the socket may bind
+                    // it after the first calls.
                     let cx = ReqCtx {
                         origin: origin.clone(),
                         peer: None,
                         conn,
-                        app: None,
+                        app: socket_app(origin.as_deref(), &sessions, conn_id),
                     };
                     tokio::spawn(async move {
                         if let Err(err) = srv.accept(cx, tx, rx).await {
@@ -513,26 +582,60 @@ async fn serve_ws_mux(
         }
     }
     writer.abort();
-    // The socket is gone: so is every handle it held.
+    // The socket is gone: so is every handle it held, and the application
+    // it was bound to (a later socket with a recycled id is nobody).
+    sessions.forget(conn_id);
     handles.forget_connection(conn_id).await;
+}
+
+/// Who the WebSocket port lets in, and how it names them.
+#[derive(Clone, Debug, Default)]
+pub struct WsAccess {
+    /// Accept handshakes that carry an `Origin` (browser pages). A daemon a
+    /// native application embeds or starts serves that application and the
+    /// command line, not the web: there, any page the user visits could
+    /// otherwise open `ws://127.0.0.1:<port>` and ask for grants, so a
+    /// handshake with an `Origin` is closed unanswered.
+    pub browsers: bool,
+    /// Which application each socket was established as.
+    pub sessions: AppSessions,
 }
 
 /// Serve every capability over wRPC/WebSocket on `listener`.
 pub async fn serve_websocket_all(
     listener: TcpListener,
+    access: WsAccess,
     broker_p: BrokerProvider,
     apps_p: Applications,
     cfg_p: ConfigurationProvider,
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+    // The accept loop waits for every handler to be registered, then says
+    // the transport is serving.
+    let (registered, gate) = oneshot::channel::<()>();
+    let opened = async move {
+        let _ = gate.await;
+        if let Some(serving) = serving {
+            let _ = serving.send(());
+        }
+    };
     let srv = Arc::new(wrpc_transport::Server::<ReqCtx, MuxRx, MuxTx>::default());
     let handles = Arc::clone(&capabilities.handles);
-    let accept = tokio::spawn({
+    // The accept loop owns every connection's task, and this function owns
+    // the loop: when the daemon stops (this future returns or is dropped),
+    // the listener closes and every open socket with it, so a client sees
+    // its daemon go rather than a socket that silently stops answering.
+    let _accept = AbortOnDropHandle::new(tokio::spawn({
         let srv = Arc::clone(&srv);
         async move {
+            opened.await;
+            let mut connections = JoinSet::new();
             loop {
+                // Reap the connections that ended, so the set holds live ones.
+                while connections.try_join_next().is_some() {}
                 match listener.accept().await {
                     Ok((stream, _addr)) => {
                         // Every invocation is a few small frames each way; with
@@ -543,7 +646,8 @@ pub async fn serve_websocket_all(
                         }
                         let srv = Arc::clone(&srv);
                         let handles = Arc::clone(&handles);
-                        tokio::spawn(async move {
+                        let access = access.clone();
+                        connections.spawn(async move {
                             match wrpc_websockets::ServerBuilder::new().accept(stream).await {
                                 Ok((req, ws)) => {
                                     // Browser-attested Origin (page JS can't forge it) → the
@@ -553,8 +657,13 @@ pub async fn serve_websocket_all(
                                         .get("origin")
                                         .and_then(|v| v.to_str().ok())
                                         .map(str::to_string);
+                                    if origin.is_some() && !access.browsers {
+                                        tracing::info!(?origin, "browser refused: this daemon serves native clients only");
+                                        drop(ws);
+                                        return;
+                                    }
                                     // One socket → many multiplexed invocations.
-                                    serve_ws_mux(ws, srv, origin, handles).await;
+                                    serve_ws_mux(ws, srv, origin, handles, access.sessions).await;
                                 }
                                 Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
                             }
@@ -564,8 +673,8 @@ pub async fn serve_websocket_all(
                 }
             }
         }
-    });
-    let res = drive(
+    }));
+    drive(
         Arc::clone(&srv),
         broker_p,
         apps_p,
@@ -573,10 +682,85 @@ pub async fn serve_websocket_all(
         cmp_p,
         capabilities,
         components,
+        registered,
     )
-    .await;
-    accept.abort();
-    res
+    .await
+}
+
+/// The server end of the in-memory transport.
+type LocalRx = ReadHalf<icanhaz_client::LocalStream>;
+type LocalTx = WriteHalf<icanhaz_client::LocalStream>;
+
+/// Serve every capability over the in-memory transport: each invocation a
+/// duplex [`icanhaz_client::LocalClient`] in this process handed over.
+///
+/// Every invocation is from `app`, the embedder's own name: only code in this
+/// process holds the client half, so there is nobody else it could be from.
+/// Its invocations carry no connection id (the applications provider's sign
+/// of the in-process transport), so the resource handles served on it are
+/// scoped to "no connection" and live until the daemon stops.
+// TODO: a connection id the applications provider can tell from a socket's,
+// so in-process handles are released when the embedder lets go.
+pub async fn serve_local_all(
+    mut listener: icanhaz_client::LocalListener,
+    app: String,
+    broker_p: BrokerProvider,
+    apps_p: Applications,
+    cfg_p: ConfigurationProvider,
+    cmp_p: ComponentsProvider,
+    capabilities: CapabilitiesServe,
+    components: ComponentsServe,
+    serving: Option<oneshot::Sender<()>>,
+) -> anyhow::Result<()> {
+    // The accept loop waits for every handler to be registered, then says
+    // the transport is serving.
+    let (registered, gate) = oneshot::channel::<()>();
+    let opened = async move {
+        let _ = gate.await;
+        if let Some(serving) = serving {
+            let _ = serving.send(());
+        }
+    };
+    let srv = Arc::new(wrpc_transport::Server::<ReqCtx, LocalRx, LocalTx>::default());
+    let _accept = AbortOnDropHandle::new(tokio::spawn({
+        let srv = Arc::clone(&srv);
+        async move {
+            opened.await;
+            let mut invocations = JoinSet::new();
+            while let Some(stream) = listener.accept().await {
+                while invocations.try_join_next().is_some() {}
+                let (rx, tx) = tokio::io::split(stream);
+                let srv = Arc::clone(&srv);
+                // No connection id: that is how the applications provider
+                // knows the in-process transport (it named the application;
+                // there is no socket a handshake could have bound).
+                let cx = ReqCtx {
+                    origin: None,
+                    peer: None,
+                    conn: None,
+                    app: Some(app.clone()),
+                };
+                // Accept off the loop: reading the invocation's header waits
+                // on the client, and one slow client must not hold up the next.
+                invocations.spawn(async move {
+                    if let Err(err) = srv.accept(cx, tx, rx).await {
+                        tracing::error!(?err, "local invocation failed");
+                    }
+                });
+            }
+        }
+    }));
+    drive(
+        Arc::clone(&srv),
+        broker_p,
+        apps_p,
+        cfg_p,
+        cmp_p,
+        capabilities,
+        components,
+        registered,
+    )
+    .await
 }
 
 /// Serve every capability over wRPC/iroh on `endpoint`: the peer path, where
@@ -591,14 +775,30 @@ pub async fn serve_iroh_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+    // The accept loop waits for every handler to be registered, then says
+    // the transport is serving.
+    let (registered, gate) = oneshot::channel::<()>();
+    let opened = async move {
+        let _ = gate.await;
+        if let Some(serving) = serving {
+            let _ = serving.send(());
+        }
+    };
     let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
-    let accept = tokio::spawn(crate::iroh::accept_iroh::<()>(
-        endpoint,
-        Arc::clone(&srv),
-        Arc::clone(&capabilities.handles),
-    ));
-    let res = drive(
+    let _accept = AbortOnDropHandle::new(tokio::spawn({
+        let accept = crate::iroh::accept_iroh::<()>(
+            endpoint,
+            Arc::clone(&srv),
+            Arc::clone(&capabilities.handles),
+        );
+        async move {
+            opened.await;
+            accept.await
+        }
+    }));
+    drive(
         Arc::clone(&srv),
         broker_p,
         apps_p,
@@ -606,10 +806,9 @@ pub async fn serve_iroh_all(
         cmp_p,
         capabilities,
         components,
+        registered,
     )
-    .await;
-    accept.abort();
-    res
+    .await
 }
 
 /// Serve every capability over wRPC/WebTransport bound at `bind` with `identity`.
@@ -622,7 +821,17 @@ pub async fn serve_webtransport_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+    // The accept loop waits for every handler to be registered, then says
+    // the transport is serving.
+    let (registered, gate) = oneshot::channel::<()>();
+    let opened = async move {
+        let _ = gate.await;
+        if let Some(serving) = serving {
+            let _ = serving.send(());
+        }
+    };
     use core::time::Duration;
     use wtransport::{Endpoint, ServerConfig};
 
@@ -644,9 +853,10 @@ pub async fn serve_webtransport_all(
         wrpc_webtransport::ConnHandler,
     >::new());
     let handles = Arc::clone(&capabilities.handles);
-    let accept = tokio::spawn({
+    let _accept = AbortOnDropHandle::new(tokio::spawn({
         let srv = Arc::clone(&srv);
         async move {
+            opened.await;
             loop {
                 let incoming = ep.accept().await;
                 let srv = Arc::clone(&srv);
@@ -693,8 +903,8 @@ pub async fn serve_webtransport_all(
                 });
             }
         }
-    });
-    let res = drive(
+    }));
+    drive(
         Arc::clone(&srv),
         broker_p,
         apps_p,
@@ -702,8 +912,7 @@ pub async fn serve_webtransport_all(
         cmp_p,
         capabilities,
         components,
+        registered,
     )
-    .await;
-    accept.abort();
-    res
+    .await
 }

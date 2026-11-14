@@ -13,7 +13,7 @@ use crate::{
     plugins::registry::PluginRegistry,
     wasm::Runtime,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use conf::{Conf, Subcommands};
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
@@ -461,8 +461,11 @@ impl PluginHandler {
         // Create runtime and registry
         let runtime = Runtime::try_default()?;
         let mut registry = PluginRegistry::new(db, runtime)?;
-        if let Some(url) = &self.config.icanhaz {
-            registry.set_icanhaz(Some(crate::plugins::icanhaz::Icanhaz::connect(url)?));
+        let icanhaz = crate::plugins::icanhaz::start(&self.config.icanhaz(), &self.instance.root())
+            .await
+            .context("bring up icanhaz")?;
+        if let Some(running) = &icanhaz {
+            registry.set_icanhaz(Some(running.icanhaz.clone()));
         }
 
         // Create plugin from component bytes (including signature verification)
@@ -483,6 +486,11 @@ impl PluginHandler {
 
         // Register the plugin
         registry.register_plugin(plugin).await?;
+        // A daemon started for this command stops with it (on an error
+        // above, dropping it kills or aborts it instead).
+        if let Some(daemon) = icanhaz.and_then(|running| running.daemon) {
+            daemon.stop().await;
+        }
 
         info!("Plugin successfully added from {}", source);
         Ok(())

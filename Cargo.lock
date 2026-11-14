@@ -4238,10 +4238,12 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "bytes",
  "ezcap",
  "ezdb",
  "futures",
  "getrandom 0.2.16",
+ "icanhaz-client",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4251,9 +4253,24 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "wit-bindgen-wrpc",
  "wit-component 0.254.0",
  "wit-parser 0.254.0",
+ "wrpc-transport",
+]
+
+[[package]]
+name = "icanhaz-client"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "futures",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tokio-websockets",
+ "tracing",
+ "wit-bindgen-wrpc",
  "wrpc-transport",
 ]
 
@@ -4271,10 +4288,12 @@ dependencies = [
  "ezcap",
  "ezdb",
  "futures",
+ "http 1.3.1",
  "http-body-util",
  "hyper 1.11.1",
  "hyper-util",
  "icanhaz-broker",
+ "icanhaz-client",
  "iroh",
  "notify",
  "oci-client",
@@ -4288,6 +4307,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tokio-websockets",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -13078,6 +13098,8 @@ dependencies = [
  "hyper 1.11.1",
  "hyper-util",
  "icanhaz-broker",
+ "icanhaz-client",
+ "icanhaz-host",
  "jsonwebtoken",
  "libc",
  "libsqlite3-sys",
@@ -13107,7 +13129,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-stream",
  "tokio-util",
- "tokio-websockets",
  "toml 0.9.8",
  "tracing",
  "tracing-appender",
@@ -13120,8 +13141,6 @@ dependencies = [
  "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wit-bindgen 0.61.1",
- "wrpc-transport",
- "wrpc-websockets",
  "zeroize",
 ]
 

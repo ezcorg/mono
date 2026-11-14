@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The transports' failure modes, which are the crate's promise: a daemon
+//! that is not there, goes away or stalls is a [`CallError`], promptly.
+//! (The mux client against the daemon's real mux server, including
+//! reconnecting after a restart, is tested in `icanhaz-host`, where that
+//! server lives.)
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::net::TcpListener;
+use wrpc_transport::{InvokeExt as _, ServeExt as _};
+
+use super::*;
+
+type LocalServer = wrpc_transport::Server<(), ReadHalf<LocalStream>, WriteHalf<LocalStream>>;
+
+/// Serve `test.echo(string) -> string` on `listener` until it closes.
+fn serve_echo(mut listener: LocalListener) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let srv = Arc::new(LocalServer::default());
+        let invocations = srv
+            .serve_values::<(String,), (String,)>("test", "echo", Arc::from([]))
+            .await
+            .expect("serve echo");
+        let handler = tokio::spawn(async move {
+            let mut invocations = std::pin::pin!(invocations);
+            while let Some(Ok(((), (s,), _rx, reply))) = invocations.next().await {
+                tokio::spawn(async move {
+                    let _ = reply((s,)).await;
+                });
+            }
+        });
+        while let Some(stream) = listener.accept().await {
+            let (rx, tx) = tokio::io::split(stream);
+            let srv = Arc::clone(&srv);
+            tokio::spawn(async move {
+                let _ = srv.accept((), tx, rx).await;
+            });
+        }
+        handler.abort();
+    })
+}
+
+async fn echo(client: &Client, s: &str) -> Result<String, CallError> {
+    let no_paths: [&[Option<usize>]; 0] = [];
+    Client::call(Duration::from_secs(2), async {
+        client
+            .invoke_values_blocking::<_, (String,), (String,)>(
+                (),
+                "test",
+                "echo",
+                (s.to_string(),),
+                no_paths,
+            )
+            .await
+            .map(|(r,)| r)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn the_local_transport_carries_calls_and_fails_once_the_daemon_is_gone() {
+    let (client, listener) = local_pair();
+    let client = Client::from(client);
+    let daemon = serve_echo(listener);
+    assert_eq!(echo(&client, "hello").await.expect("served"), "hello");
+    // Many calls in flight, each on its own duplex.
+    let calls = (0..32).map(|i| {
+        let client = client.clone();
+        async move { echo(&client, &format!("call {i}")).await }
+    });
+    for (i, r) in futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(r.expect("served"), format!("call {i}"));
+    }
+    // The daemon stops: its listener is dropped, and the next call is an
+    // error at once (not a deadline).
+    daemon.abort();
+    let _ = daemon.await;
+    let Client::Local(local) = &client else {
+        unreachable!("built from a LocalClient")
+    };
+    assert!(!local.is_connected());
+    assert!(matches!(
+        echo(&client, "anyone?").await,
+        Err(CallError::Unreachable(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_daemon_that_is_not_there_is_unreachable() {
+    // Bind and drop: a loopback port with nothing behind it.
+    let addr = {
+        let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        l.local_addr().expect("addr")
+    };
+    let mux = Client::mux(&format!("ws://{addr}")).expect("a ws url");
+    assert!(matches!(
+        echo(&mux, "x").await,
+        Err(CallError::Unreachable(_))
+    ));
+    assert!(matches!(
+        echo(&Client::tcp(addr), "x").await,
+        Err(CallError::Unreachable(_))
+    ));
+    // The eager form says so at connect.
+    assert!(MuxClient::connect(&format!("ws://{addr}")).await.is_err());
+}
+
+#[tokio::test]
+async fn a_daemon_that_stalls_is_a_deadline() {
+    // Accepts the TCP connection and never answers the WebSocket handshake.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (held_tx, mut held_rx) = tokio::sync::mpsc::unbounded_channel();
+    let stall = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let _ = held_tx.send(stream);
+        }
+    });
+    let mux = Client::mux(&format!("ws://{addr}")).expect("a ws url");
+    let no_paths: [&[Option<usize>]; 0] = [];
+    let r = Client::call(
+        Duration::from_millis(200),
+        mux.invoke_values_blocking::<_, (String,), (String,)>(
+            (),
+            "test",
+            "echo",
+            ("x".to_string(),),
+            no_paths,
+        ),
+    )
+    .await;
+    assert!(matches!(r, Err(CallError::Deadline(_))), "{r:?}");
+    // The connection was made (and is being held), so the deadline, not a
+    // refusal, is what ended the call.
+    assert!(held_rx.recv().await.is_some());
+    stall.abort();
+}
+
+#[test]
+fn only_ws_urls_are_accepted() {
+    assert!(Client::mux("http://127.0.0.1:7777").is_err());
+    assert!(Client::mux("ws://127.0.0.1:7777").is_ok());
+}
+
+/// A daemon stand-in that completes the WebSocket upgrade and then never
+/// reads the socket again: open, and silent. Counts the sockets it took.
+async fn silent_daemon() -> (
+    std::net::SocketAddr,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let task = tokio::spawn({
+        let taken = Arc::clone(&taken);
+        async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                if let Ok((_req, ws)) = tokio_websockets::ServerBuilder::new().accept(stream).await
+                {
+                    taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    held.push(ws);
+                }
+            }
+        }
+    });
+    (addr, taken, task)
+}
+
+#[tokio::test]
+async fn a_call_abandoned_at_its_deadline_leaves_nothing_behind() {
+    let (addr, _taken, daemon) = silent_daemon().await;
+    let mux = MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+    let client = Client::from(mux.clone());
+    for _ in 0..3 {
+        let no_paths: [&[Option<usize>]; 0] = [];
+        let r = Client::call(
+            Duration::from_millis(100),
+            client.invoke_values_blocking::<_, (String,), (String,)>(
+                (),
+                "test",
+                "echo",
+                ("x".to_string(),),
+                no_paths,
+            ),
+        )
+        .await;
+        assert!(matches!(r, Err(CallError::Deadline(_))), "{r:?}");
+    }
+    // The abandoned calls' I/O tasks are aborted when their futures drop,
+    // and the runtime drops them (and their read halves) as it gets to it.
+    let drained = tokio::time::timeout(Duration::from_secs(2), async {
+        while mux.open_streams().await != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(drained.is_ok(), "no feeder outlives its call");
+    daemon.abort();
+}
+
+#[tokio::test]
+async fn a_socket_that_stops_answering_pings_is_dropped_and_the_next_call_redials() {
+    let (addr, taken, daemon) = silent_daemon().await;
+    let every = Duration::from_millis(100);
+    let mux = MuxClient::lazy(&format!("ws://{addr}"))
+        .expect("url")
+        .with_keepalive(every);
+    let client = Client::from(mux.clone());
+    let no_paths: [&[Option<usize>]; 0] = [];
+    let call = || {
+        Client::call(
+            Duration::from_secs(5),
+            client.invoke_values_blocking::<_, (String,), (String,)>(
+                (),
+                "test",
+                "echo",
+                ("x".to_string(),),
+                no_paths,
+            ),
+        )
+    };
+    // A call waiting on the silent socket fails once the keepalive gives
+    // up on it (EOF), well before its own deadline.
+    let t = std::time::Instant::now();
+    assert!(matches!(call().await, Err(CallError::Unreachable(_))));
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert_eq!(mux.sockets_opened(), 1);
+    // The next call opens a new socket.
+    assert!(call().await.is_err());
+    assert_eq!(mux.sockets_opened(), 2);
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 2);
+    daemon.abort();
+}
+
+#[tokio::test]
+async fn a_closed_client_fails_at_once_and_never_dials() {
+    let (addr, taken, daemon) = silent_daemon().await;
+    let mux = MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+    mux.close().await;
+    assert!(mux.is_closed());
+    assert!(matches!(
+        echo(&Client::from(mux.clone()), "x").await,
+        Err(CallError::Unreachable(_))
+    ));
+    assert_eq!(mux.sockets_opened(), 0);
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 0);
+    daemon.abort();
+}

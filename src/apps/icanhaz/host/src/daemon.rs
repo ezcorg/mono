@@ -22,20 +22,23 @@ use crate::configuration_serve::ConfigurationProvider;
 use crate::process::ProcessProvider;
 use crate::providers::Providers;
 use crate::serve::{
-    serve_iroh_all, serve_websocket_all, serve_webtransport_all, CapabilitiesServe, ComponentsServe,
+    serve_iroh_all, serve_local_all, serve_websocket_all, serve_webtransport_all,
+    CapabilitiesServe, ComponentsServe, WsAccess,
 };
 use crate::store::Store;
 use crate::terminal::TerminalProvider;
 use crate::watch::WatchProvider;
 use crate::workspace::WorkspaceProvider;
+use crate::AppSessions;
 use icanhaz_broker::applications::Applications;
 
 /// Where the daemon binds and finds its bits.
 pub struct DaemonConfig {
-    /// WebSocket bind, e.g. `127.0.0.1:7777`.
-    pub ws_bind: String,
-    /// WebTransport bind, e.g. `127.0.0.1:7778`.
-    pub wt_bind: SocketAddr,
+    /// WebSocket bind, e.g. `127.0.0.1:7777` (`127.0.0.1:0`: a free port,
+    /// reported through `ready`). `None` serves no WebSocket.
+    pub ws_bind: Option<String>,
+    /// WebTransport bind, e.g. `127.0.0.1:7778`. `None` serves none.
+    pub wt_bind: Option<SocketAddr>,
     /// The jail: the directory filesystem grants are rooted under.
     pub root: std::path::PathBuf,
     /// Where the shipped capability components live: `<dir>/<name>/target/
@@ -55,10 +58,79 @@ pub struct DaemonConfig {
     /// broker's identity: the same key signs certificates and authenticates
     /// the QUIC handshake, so a certificate's issuer is its locator.
     pub iroh: bool,
+    /// Seed the demo tree under `root` (a file inside the jail, one outside,
+    /// a small crate). The standalone daemon does, for the browser demo; an
+    /// embedded one does not.
+    pub seed_demo: bool,
+    /// Print the startup banner to stderr.
+    pub banner: bool,
+    /// Let browser pages in on the WebSocket port (see
+    /// [`crate::serve::WsAccess::browsers`]).
+    pub browsers: bool,
+    /// In-memory transports, each served with every invocation from the
+    /// application it names (see [`crate::serve::serve_local_all`]).
+    pub local: Vec<LocalServe>,
+    /// Told where the daemon can be reached once it is serving.
+    pub ready: Option<tokio::sync::oneshot::Sender<Ready>>,
+    /// Which application each WebSocket connection was established as;
+    /// shared with whatever binds them (the authenticated handshake).
+    pub app_sessions: AppSessions,
+    /// Serve `icanhaz:nocap/configuration` to applications only (see
+    /// `ConfigurationProvider::applications_only`): what a daemon an
+    /// application owns does, as its configuration holds that application's
+    /// settings and its port is open to every local process.
+    pub configuration_for_applications_only: bool,
     /// Native applications registered from configuration
     /// (`ICANHAZ_APPLICATION=<name>=<public key>,…`): known without a
     /// prompt, and not persisted, so the configuration stays the authority.
     pub applications: Vec<(String, ezcap::PublicKey)>,
+}
+
+/// One in-memory transport the daemon serves.
+pub struct LocalServe {
+    /// The application every invocation on it is from.
+    pub app: String,
+    /// The daemon half of the embedder's `icanhaz_client::local_pair()`.
+    pub listener: icanhaz_client::LocalListener,
+}
+
+/// What a started daemon tells its embedder.
+#[derive(Clone, Debug)]
+pub struct Ready {
+    /// Where the WebSocket port was bound, if one was.
+    pub ws: Option<SocketAddr>,
+    /// The broker's public key: what certificates are issued under, and
+    /// what a client that started this daemon can pin.
+    pub identity: ezcap::PublicKey,
+}
+
+impl DaemonConfig {
+    /// A daemon for a native application to embed or start: its data under
+    /// `data_dir` (the jail at `<data_dir>/root`), no WebTransport, no iroh,
+    /// no demo seeding, no banner, no browsers, no WebSocket until the
+    /// embedder names a bind, and configuration for applications only.
+    /// Consent is the embedder's [`Consent`].
+    pub fn embedded(data_dir: &Path, capabilities_dir: PathBuf) -> Self {
+        Self {
+            ws_bind: None,
+            wt_bind: None,
+            root: data_dir.join("root"),
+            capabilities_dir,
+            registry_bind: None,
+            cert: None,
+            key: None,
+            consent_label: String::new(),
+            iroh: false,
+            seed_demo: false,
+            banner: false,
+            browsers: false,
+            local: Vec::new(),
+            ready: None,
+            app_sessions: AppSessions::new(),
+            configuration_for_applications_only: true,
+            applications: Vec::new(),
+        }
+    }
 }
 
 /// Parse `ICANHAZ_APPLICATION`: `<name>=<public key>`, comma-separated for
@@ -144,7 +216,33 @@ impl Services {
         Self::with_store(store).await
     }
 
+    /// Open the store at `<dir>/icanhaz.db`, with its components beside it
+    /// (`<dir>/components`): a daemon an application embeds or starts, kept
+    /// apart from the user's own. The key is `source`'s, or with `None` found
+    /// as [`Store::open`] finds it (`$ICANHAZ_DB_KEY`, the keychain, a key
+    /// file in `dir`). Unlike [`Services::open`], a store that will not open
+    /// is an error: an embedder asked for this one.
+    pub async fn open_in(dir: &Path, source: Option<&ezdb::KeySource>) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+        let path = dir.join("icanhaz.db");
+        let store = match source {
+            Some(source) => Store::open_with(&path, source).await,
+            None => Store::open(&path).await,
+        }
+        .with_context(|| format!("open the store in {}", dir.display()))?;
+        Ok(Self::with_store_in(Some(store), dir.join("components")).await)
+    }
+
     pub async fn with_store(store: Option<Store>) -> Self {
+        let components_dir = Store::default_path()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+            .join("components");
+        Self::with_store_in(store, components_dir).await
+    }
+
+    async fn with_store_in(store: Option<Store>, components_dir: PathBuf) -> Self {
         let providers = Arc::new(Providers::load(store.clone()).await);
         let identity = match &store {
             Some(store) => load_identity(store).await,
@@ -155,11 +253,6 @@ impl Services {
             ezcap::Keypair::generate().unwrap_or_else(|e| panic!("no randomness: {e}"))
         });
         let registry = Arc::new(Registry::new(store.clone(), Self::declared()));
-        let components_dir = Store::default_path()
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default()
-            .join("components");
         let components = Arc::new(crate::components::ComponentStore::new(
             components_dir,
             store.clone(),
@@ -321,6 +414,22 @@ async fn load_identity(store: &Store) -> Option<ezcap::Keypair> {
 /// kind finds its declaration's environment (and one whose declaration is
 /// gone is dropped); then grants of applications no longer registered are
 /// revoked and the declarations no grant names any more go.
+/// The key an in-process application is registered under. It is never used
+/// to prove anything (the in-memory transport names its application, no
+/// handshake): it exists because a registration has one, and it is derived
+/// from the broker's own secret so it is the same at every start (a changed
+/// key would be a removal, revoking what the application held), and nobody
+/// outside this process can prove it over a socket.
+fn in_process_key(broker: &ezcap::Keypair, app: &str) -> ezcap::PublicKey {
+    use sha2::Digest as _;
+    let mut h = sha2::Sha256::new();
+    h.update(b"icanhaz in-process application\0");
+    h.update(broker.to_bytes());
+    h.update(app.as_bytes());
+    let seed: [u8; 32] = h.finalize().into();
+    ezcap::Keypair::from_bytes(&seed).public()
+}
+
 async fn build_applications(
     broker: BrokerProvider,
     sessions: icanhaz_broker::AppSessions,
@@ -357,7 +466,12 @@ pub async fn run(
     consent: Consent,
     services: Services,
 ) -> anyhow::Result<()> {
-    seed_jail(&config.root)?;
+    if config.seed_demo {
+        seed_jail(&config.root).context("seed the demo jail")?;
+    } else {
+        std::fs::create_dir_all(&config.root)
+            .with_context(|| format!("create the jail root {}", config.root.display()))?;
+    }
 
     // Every capability shares one grant store: a token from `broker.request` is the
     // same one fs + terminal validate. `hosts` gates which origins may even prompt.
@@ -367,7 +481,9 @@ pub async fn run(
     let process = ProcessProvider::new(grants.clone());
     let workspace = WorkspaceProvider::new(config.root.clone(), grants.clone());
     let watch = WatchProvider::new(config.root.clone(), grants.clone());
-    let configuration = services.configuration_provider();
+    let configuration = services
+        .configuration_provider()
+        .applications_only(config.configuration_for_applications_only);
     let components = services.components_provider();
     let registry_store = services.store.clone();
     let Services {
@@ -377,11 +493,11 @@ pub async fn run(
         ..
     } = services;
     grants.lock().unwrap().set_identity(broker_key.clone());
-    // SEAM: the connection → application table the transports read when they
-    // build each invocation's context. The `modes` stream owns one in
-    // `DaemonConfig`/`run` for its transports; at merge both must be this one
-    // instance, or a proved session never reaches the transports' contexts.
-    let sessions = icanhaz_broker::AppSessions::new();
+    // The connection → application table: one instance, the configuration's,
+    // shared by the transports (which read it for every invocation's
+    // context and forget a closed socket) and the applications provider
+    // (whose `prove` binds a socket in it).
+    let sessions = config.app_sessions.clone();
     // Pairings and the hosts allowlist live in the store from here on (their
     // legacy JSON files are imported once, then removed).
     if let Some(store) = &store {
@@ -598,91 +714,178 @@ pub async fn run(
     // applications' declarations (restored first, inside). A grant whose
     // environment is missing is dropped rather than kept admitting nothing
     // in particular.
+    // Every in-memory transport's application is registered as configured,
+    // so its calls (`app: Some(name)`, no connection) are a registered
+    // application's, and nobody else can register its name.
+    let mut configured = config.applications.clone();
+    for local in &config.local {
+        configured.push((local.app.clone(), in_process_key(&broker_key, &local.app)));
+    }
     let applications = build_applications(
         broker.clone(),
         sessions,
-        &config.applications,
+        &configured,
         &grants,
         store.as_ref(),
     )
     .await;
     let _ = services.applications.set(applications.clone());
 
-    // TLS identity for WebTransport: user-supplied cert/key, else self-signed.
-    let identity = match (&config.cert, &config.key) {
-        (Some(cert), Some(key)) => wtransport::Identity::load_pemfiles(cert, key)
-            .await
-            .with_context(|| format!("failed to load cert `{cert}` / key `{key}`"))?,
-        _ => wtransport::Identity::self_signed(["localhost", "127.0.0.1", "::1"])
-            .context("failed to generate self-signed certificate")?,
-    };
-    let cert_hashes = identity.certificate_chain().as_slice()[0]
-        .hash()
-        .fmt(wtransport::tls::Sha256DigestFmt::BytesArray);
-
-    let ws_listener = TcpListener::bind(&config.ws_bind)
-        .await
-        .with_context(|| format!("failed to bind WebSocket on {}", config.ws_bind))?;
-
-    eprintln!("icanhaz — broker (consent gate) + the shipped capabilities (filesystem, process, terminal, watch, workspace, inference) + the component store:");
-    eprintln!(
-        "  inference    : {} model(s) configured",
-        providers.models().len()
-    );
-    eprintln!("  WebSocket    : ws://{}", config.ws_bind);
-    eprintln!("  WebTransport : https://{}", config.wt_bind);
-    eprintln!("  cert hashes  : {cert_hashes}");
-    eprintln!("                 ^ paste into the browser demo (serverCertificateHashes)");
-    eprintln!("  identity     : {}", broker_key.public());
-    match &iroh_ep {
-        Some(ep) => {
-            let addrs: Vec<String> = ep.addr().ip_addrs().map(ToString::to_string).collect();
-            eprintln!("  iroh         : {} [{}]", ep.id(), addrs.join(", "));
+    // TLS identity for WebTransport (when served): user-supplied cert/key,
+    // else self-signed.
+    let wt = match config.wt_bind {
+        Some(bind) => {
+            let identity = match (&config.cert, &config.key) {
+                (Some(cert), Some(key)) => wtransport::Identity::load_pemfiles(cert, key)
+                    .await
+                    .with_context(|| format!("failed to load cert `{cert}` / key `{key}`"))?,
+                _ => wtransport::Identity::self_signed(["localhost", "127.0.0.1", "::1"])
+                    .context("failed to generate self-signed certificate")?,
+            };
+            Some((bind, identity))
         }
-        None => eprintln!("  iroh         : off"),
-    }
-    eprintln!("  consent      : {}", config.consent_label);
-    eprintln!("  root (jail)  : {}", config.root.display());
+        None => None,
+    };
 
-    // One wRPC server per transport, all capabilities on it (wRPC routes by instance
-    // name); broker + terminal + process + workspace + watch share `grants`.
-    tokio::try_join!(
-        serve_websocket_all(
-            ws_listener,
+    let ws_listener = match &config.ws_bind {
+        Some(bind) => Some(
+            TcpListener::bind(bind)
+                .await
+                .with_context(|| format!("failed to bind WebSocket on {bind}"))?,
+        ),
+        None => None,
+    };
+    let ws_addr = match &ws_listener {
+        Some(l) => Some(
+            l.local_addr()
+                .context("read the WebSocket's bound address")?,
+        ),
+        None => None,
+    };
+
+    if config.banner {
+        eprintln!("icanhaz — broker (consent gate) + the shipped capabilities (filesystem, process, terminal, watch, workspace, inference) + the component store:");
+        eprintln!(
+            "  inference    : {} model(s) configured",
+            providers.models().len()
+        );
+        match ws_addr {
+            Some(addr) => eprintln!("  WebSocket    : ws://{addr}"),
+            None => eprintln!("  WebSocket    : off"),
+        }
+        match &wt {
+            Some((bind, identity)) => {
+                let cert_hashes = identity.certificate_chain().as_slice()[0]
+                    .hash()
+                    .fmt(wtransport::tls::Sha256DigestFmt::BytesArray);
+                eprintln!("  WebTransport : https://{bind}");
+                eprintln!("  cert hashes  : {cert_hashes}");
+                eprintln!(
+                    "                 ^ paste into the browser demo (serverCertificateHashes)"
+                );
+            }
+            None => eprintln!("  WebTransport : off"),
+        }
+        eprintln!("  identity     : {}", broker_key.public());
+        match &iroh_ep {
+            Some(ep) => {
+                let addrs: Vec<String> = ep.addr().ip_addrs().map(ToString::to_string).collect();
+                eprintln!("  iroh         : {} [{}]", ep.id(), addrs.join(", "));
+            }
+            None => eprintln!("  iroh         : off"),
+        }
+        eprintln!("  consent      : {}", config.consent_label);
+        eprintln!("  root (jail)  : {}", config.root.display());
+    }
+
+    // One wRPC server per transport, all capabilities on it (wRPC routes by
+    // instance name); every transport shares `grants`. Each is optional, so
+    // they are collected and run together: the first to fail stops the rest.
+    let mut transports: Vec<futures::future::BoxFuture<'static, anyhow::Result<()>>> = Vec::new();
+    // Each transport says when it is serving; "ready" is all of them.
+    let mut serving = Vec::new();
+    let mut signal = || {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        serving.push(rx);
+        Some(tx)
+    };
+    if let Some(listener) = ws_listener {
+        transports.push(Box::pin(serve_websocket_all(
+            listener,
+            WsAccess {
+                browsers: config.browsers,
+                sessions: config.app_sessions.clone(),
+            },
             broker.clone(),
             applications.clone(),
             configuration.clone(),
             components.clone(),
             capabilities.clone(),
-            components_serve.clone()
-        ),
-        serve_webtransport_all(
-            config.wt_bind,
+            components_serve.clone(),
+            signal(),
+        )));
+    }
+    if let Some((bind, identity)) = wt {
+        transports.push(Box::pin(serve_webtransport_all(
+            bind,
             identity,
             broker.clone(),
             applications.clone(),
             configuration.clone(),
             components.clone(),
             capabilities.clone(),
-            components_serve.clone()
-        ),
-        async {
-            match iroh_ep {
-                Some(ep) => {
-                    serve_iroh_all(
-                        ep,
-                        broker,
-                        applications,
-                        configuration,
-                        components,
-                        capabilities,
-                        components_serve,
-                    )
-                    .await
+            components_serve.clone(),
+            signal(),
+        )));
+    }
+    if let Some(ep) = iroh_ep {
+        transports.push(Box::pin(serve_iroh_all(
+            ep,
+            broker.clone(),
+            applications.clone(),
+            configuration.clone(),
+            components.clone(),
+            capabilities.clone(),
+            components_serve.clone(),
+            signal(),
+        )));
+    }
+    for LocalServe { app, listener } in config.local {
+        transports.push(Box::pin(serve_local_all(
+            listener,
+            app,
+            broker.clone(),
+            applications.clone(),
+            configuration.clone(),
+            components.clone(),
+            capabilities.clone(),
+            components_serve.clone(),
+            signal(),
+        )));
+    }
+    if transports.is_empty() {
+        // Nothing to serve on: an embedder with no transport is a
+        // configuration mistake, not a daemon to keep running.
+        anyhow::bail!("no transport configured: name a WebSocket bind or a local listener");
+    }
+    // Ready once every transport has its handlers registered and accepts.
+    if let Some(ready) = config.ready {
+        let identity = broker_key.public();
+        transports.push(Box::pin(async move {
+            for rx in serving {
+                // A transport that failed before serving drops its sender;
+                // its error ends `try_join_all` below, so nothing waits here.
+                if rx.await.is_err() {
+                    return Ok(());
                 }
-                None => std::future::pending().await,
             }
-        },
-    )?;
+            let _ = ready.send(Ready {
+                ws: ws_addr,
+                identity,
+            });
+            Ok(())
+        }));
+    }
+    futures::future::try_join_all(transports).await?;
     Ok(())
 }

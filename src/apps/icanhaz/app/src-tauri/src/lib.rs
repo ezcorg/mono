@@ -60,10 +60,12 @@ fn daemon_config() -> DaemonConfig {
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("icanhaz-demo-root"));
     DaemonConfig {
-        ws_bind: env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777"),
-        wt_bind: env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778")
-            .parse()
-            .expect("invalid ICANHAZ_WT_BIND"),
+        ws_bind: Some(env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777")),
+        wt_bind: Some(
+            env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778")
+                .parse()
+                .expect("invalid ICANHAZ_WT_BIND"),
+        ),
         root,
         capabilities_dir: std::env::var("ICANHAZ_CAPABILITIES_DIR")
             .map(PathBuf::from)
@@ -79,6 +81,17 @@ fn daemon_config() -> DaemonConfig {
         iroh: std::env::var("ICANHAZ_IROH")
             .map(|v| v != "0")
             .unwrap_or(true),
+        // As before the embedding options existed: the demo tree, the banner,
+        // browsers on the WebSocket port, no in-memory transport.
+        seed_demo: true,
+        banner: true,
+        browsers: true,
+        local: Vec::new(),
+        ready: None,
+        app_sessions: icanhaz_host::AppSessions::new(),
+        // The tray is the human's own daemon: its settings surface and the
+        // command line configure through it.
+        configuration_for_applications_only: false,
         // Filled in by `run`, which can report a malformed variable in the
         // window rather than crash.
         applications: Vec::new(),

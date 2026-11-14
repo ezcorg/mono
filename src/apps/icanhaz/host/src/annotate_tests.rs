@@ -1154,28 +1154,19 @@ async fn the_command_line_annotates_through_a_running_daemon() {
         )
         .await
         .unwrap();
-    let ws_port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let wt_bind = std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let config = crate::daemon::DaemonConfig {
-        ws_bind: format!("127.0.0.1:{ws_port}"),
-        wt_bind,
-        root: dir.path().join("root"),
-        capabilities_dir: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../capabilities"),
-        registry_bind: None,
-        cert: None,
-        key: None,
-        consent_label: "auto (test)".to_string(),
-        iroh: false,
-        applications: Vec::new(),
-    };
+    // The daemon as `icanhazd` runs it for the command line (a free
+    // WebSocket port, configuration open to local callers), told to say when
+    // it serves rather than polled.
+    let mut config = crate::daemon::DaemonConfig::embedded(
+        &dir.path().join("daemon"),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../capabilities"),
+    );
+    config.root = dir.path().join("root");
+    config.ws_bind = Some("127.0.0.1:0".to_string());
+    config.consent_label = "auto (test)".to_string();
+    config.configuration_for_applications_only = false;
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    config.ready = Some(ready_tx);
     let daemon = tokio::spawn(crate::daemon::run(
         config,
         GrantStore::shared(),
@@ -1184,16 +1175,14 @@ async fn the_command_line_annotates_through_a_running_daemon() {
         Consent::AutoApprove,
         services,
     ));
-    let url = format!("ws://127.0.0.1:{ws_port}");
-    let mut client = None;
-    for _ in 0..100 {
-        if let Ok(c) = crate::ws_client::MuxClient::connect(&url).await {
-            client = Some(c);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let client = client.expect("the daemon is listening");
+    let ready = tokio::time::timeout(Duration::from_secs(120), ready_rx)
+        .await
+        .expect("ready in time")
+        .expect("the daemon started");
+    let url = format!("ws://{}", ready.ws.expect("a WebSocket"));
+    let client = crate::ws_client::MuxClient::connect(&url)
+        .await
+        .expect("the daemon is listening");
 
     let rubric = run(
         &client,

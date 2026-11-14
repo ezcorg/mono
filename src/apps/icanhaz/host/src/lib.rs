@@ -48,8 +48,9 @@ pub mod session;
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
-mod iroh_tests;
+mod daemon_tests;
 #[cfg(test)]
+mod iroh_tests;
 #[cfg(test)]
 mod remote_tests;
 
@@ -83,4 +84,9 @@ pub mod remote;
 /// Scaffolds for authoring capabilities (`icanhaz capability new|wrap`).
 pub mod scaffold;
 /// The multiplexed WebSocket client a native program uses to talk to a daemon.
-pub mod ws_client;
+/// It lives in `icanhaz-client` (what an application embeds without linking
+/// the daemon); re-exported here so the command line and the tests keep
+/// their paths.
+pub mod ws_client {
+    pub use icanhaz_client::MuxClient;
+}

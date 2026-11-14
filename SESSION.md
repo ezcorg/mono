@@ -1624,6 +1624,40 @@ Incidental findings, deferred (see AGENTS.md).
 - (acceptance pass, text-and-chrome) Enter at the end of a heading whose
   title ends in inline code carries the `code` mark into the new
   paragraph (the mark is inclusive): the new line types code.
+- (mission 6, modes) A fresh worktree has no `src/rust/wrpc` or
+  `src/rust/conf-rs` checked out (submodules not initialised); a
+  `git submodule update --init` against `/work/mono`'s copies fixes it.
+- (modes) cel-cxx-ffi's build script downloads Bazel from GitHub into
+  each new `OUT_DIR` and fails here (the download ignores the proxy);
+  copying an existing `out/cel/bazel` into the new hash's `out/cel/`
+  works. A different `-p` selection is a different hash, so this recurs.
+- (modes) `make -C src/rust/witmproxy-plugin-noop` (and the other plugin
+  Makefiles) fails with status 127 under `dev` here; the tests build and
+  sign the plugins themselves, so only check-witmproxy.sh's `make` lines
+  are affected.
+- (modes) `src/apps/icanhaz/scripts/build-wasm.sh` rewrites the committed
+  fixture `.wasm` files with different bytes on this machine (same
+  sources): the fixtures are not reproducible across toolchains.
+- (modes) The daemon's components store is writable by any local client
+  as `local` (the install gate exempts it): a hostile local process can put
+  code in an embedded or child daemon's store. Same as `icanhazd` today.
+- (modes) An embedded daemon finds the shipped capability components in
+  the source tree (`CARGO_MANIFEST_DIR`), as `icanhazd` does: an installed
+  `witm --features embedded` without the tree fails to start the daemon.
+- (modes) WebTransport sessions' tasks are still detached `tokio::spawn`s:
+  a daemon that stops leaves open WebTransport sessions running until
+  their peers go (the WebSocket and in-memory paths are now owned).
+- (modes) `--features embedded` turns on `jsonwebtoken/aws_lc_rs` (through
+  `oci-client`'s `rustls-tls`) beside witmproxy's `rust_crypto`; with both,
+  jsonwebtoken panicked on every sign/verify. witmproxy now installs the
+  rust_crypto provider before first use (web/auth.rs). The same features
+  also compile aws-lc-sys into an embedded `witm`: worth trimming
+  oci-client's features in icanhaz-host.
+- (modes) With no `tracing` subscriber installed, `tracing`'s `log` feature
+  evaluates every span's fields; wRPC's `Outgoing::poll_write` span
+  formats its buffer in hex (`frame/conn/mod.rs:557`). Any icanhaz-client
+  user without a subscriber pays ~15x on 64 KiB calls. Worth dropping that
+  field upstream (vendored submodule).
 
 ## Mission 6 (icanhaz under witmproxy, 2026-11-13)
 

@@ -95,6 +95,9 @@ src/apps/icanhaz/
                   resources.drop); deps/ committed, refreshed by `wkg wit fetch`
   broker/         icanhaz-broker: grant store, scopes, certificates, consent,
                   pairings, durable state (also embedded by witmproxy)
+  client/         icanhaz-client: what a native application links to reach a
+                  daemon (multiplexed WebSocket, in-memory, TCP), call
+                  deadlines, the generated broker and configuration stubs
   host/           icanhaz-host: the daemon (serving layer, router, raw layer,
                   providers, component store, scaffold) and the binaries
     src/bin/icanhazd.rs   the headless daemon
@@ -130,9 +133,10 @@ headless daemon:
 ICANHAZ_CONSENT=auto cargo run --bin icanhazd
 ```
 
-`icanhazd` reads `ICANHAZ_WS_BIND`, `ICANHAZ_WT_BIND`, `ICANHAZ_ROOT` (the
+`icanhazd` reads `ICANHAZ_WS_BIND`, `ICANHAZ_WT_BIND` (`none` for either
+serves none; `127.0.0.1:0` a free port), `ICANHAZ_ROOT` (the
 filesystem jail), `ICANHAZ_CAPABILITIES_DIR`, `ICANHAZ_CONSENT`
-(`auto` | `deny` | `approve` over `ICANHAZ_APPROVE_BIND`), `ICANHAZ_PAIRINGS`,
+(`auto` | `deny` | `auto-for:<application>` | `surface` over `ICANHAZ_APPROVE_BIND`), `ICANHAZ_PAIRINGS`,
 `ICANHAZ_HOSTS`, `ICANHAZ_DB` and `ICANHAZ_DB_KEY`, `ICANHAZ_IROH` (`0` to skip
 the peer endpoint), `ICANHAZ_REGISTRY_BIND` to serve the daemon's own OCI
 registry (off unless set), `ICANHAZ_CERT` and `ICANHAZ_KEY` for WebTransport
@@ -155,11 +159,66 @@ and the tray's revoke and narrow answer once the change is on disk. A
 persisted grant whose environment is gone (a declaration removed, a scope
 that no longer compiles) is dropped at restore, never kept unscoped.
 
+## Embedding it
+
+A native application reaches a daemon through `icanhaz-client`: one
+`Client` over the daemon's multiplexed WebSocket (reconnected on the next
+call after the socket died), an in-memory transport to a daemon in the same
+process, or plain TCP, with every call bounded (`Client::call(deadline,
+fut)`: a daemon that is not there, went away or stalls is a `CallError`).
+
+To run the daemon itself, `daemon::run` takes a `DaemonConfig`:
+`DaemonConfig::embedded(dir, capabilities)` keeps the jail under the
+application's own directory and serves no WebTransport, no iroh, no demo
+tree and no browsers; push a `LocalServe` (an application name and the
+`LocalListener` of `icanhaz_client::local_pair()`) for in-process calls, set
+`ws_bind` for other local clients, and `ready` to hear the bound address and
+the broker's identity once every transport serves. `Services::open_in(dir,
+key)` keeps the store and the component store there too. Calls on a local
+listener are from the named application (`installed-app` principal); calls
+on a socket are from `local` unless the socket was bound to an application
+(`AppSessions`).
+
+Started by another program, `icanhazd` takes the same shape from its
+environment: `ICANHAZ_DATA_DIR`, `ICANHAZ_WS_BIND=127.0.0.1:0`,
+`ICANHAZ_BROWSERS=0`, and `ICANHAZ_EXIT_WITH_PARENT=1` (it exits when its
+stdin closes). Once serving it prints one line on stdout:
+`ICANHAZ_READY ws://127.0.0.1:<port> identity=<base64url key>`.
+
+How fast a capability call is (`cargo run --release -p icanhaz-host
+--example bench_calls`: the `greeter` store component through the whole
+path, grant validated and call admitted; a 64 KiB argument answered with as
+much; "clause" is the small call under a grant whose scope is
+`size(call.args.name) < 64`, admitted per call; a no-op tracing subscriber
+installed; 12-core VM):
+
+| transport | call | in flight | calls/s | p50 | p99 |
+|---|---|---|---|---|---|
+| in-memory | small | 1 | 44,000–51,000 | 18–21 µs | 34–45 µs |
+| in-memory | small | 32 | 82,000–84,000 | 284–304 µs | 1.4–1.6 ms |
+| in-memory | clause | 1 | 49,000 | 20 µs | 33 µs |
+| in-memory | clause | 32 | 92,000 | 271 µs | 1.4 ms |
+| in-memory | 64 KiB | 1 | 18,000–19,000 | 48–50 µs | 98–114 µs |
+| in-memory | 64 KiB | 32 | 13,000–14,000 | 1.7–2.0 ms | 8–10 ms |
+| WebSocket | small | 1 | 15,000–17,000 | 56–60 µs | 84–107 µs |
+| WebSocket | small | 32 | 81,000–85,000 | 330–338 µs | 0.9–1.3 ms |
+| WebSocket | clause | 1 | 16,000 | 59 µs | 91 µs |
+| WebSocket | clause | 32 | 81,000 | 360 µs | 0.8 ms |
+| WebSocket | 64 KiB | 1 | 7,300–8,900 | 107–132 µs | 149–221 µs |
+| WebSocket | 64 KiB | 32 | 11,000 | 2.7–2.8 ms | 5.9–6.9 ms |
+
+Calls on one component share its store, which runs on one task: many in
+flight overlap their transport, not their execution. A process with no
+`tracing` subscriber pays for every span's fields (`tracing`'s `log`
+feature records them for the `log` crate), and wRPC's frame writer records
+its buffer in hex: install one, as `icanhazd`, the tray and witmproxy do.
+Without it the 64 KiB call is ~1,100 a second.
+
 ## Tests
 
 ```sh
 src/scripts/check-icanhaz.sh                      # what CI runs: lint, the wasm guests, host + broker tests
-cargo test -p icanhaz-host -p icanhaz-broker     # host: each capability, routing, chains, handles, iroh, scaffold
+cargo test -p icanhaz-host -p icanhaz-broker -p icanhaz-client   # each capability, routing, chains, handles, iroh, scaffold, the transports
 cd src/apps/icanhaz/web && pnpm test:browser      # browser: starts its own daemon on free ports
 ```
 

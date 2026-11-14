@@ -1,46 +1,158 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! icanhaz, as witmproxy uses it: install-time consent and plugin
-//! configuration, both decided and edited at the tray app.
+//! configuration, both decided and edited at the daemon.
 //!
 //! **Consent.**
 //! A plugin's manifest says what it *wants* (its capabilities and the scopes
 //! it proposes); whether it *gets* them is a human's decision. With an
-//! icanhaz broker configured (`--plugins-icanhaz ws://127.0.0.1:7777`, the
-//! tray app), every wanted capability is put to the human there, where every
-//! other grant on the machine is decided: the kind by path, the scope as
-//! sentences, the reason from the manifest. The human may append clauses.
-//! icanhaz issues nothing; the approved scope comes back and witmproxy
-//! enforces it in its own grant store, type-checking it against the
-//! capability's interface as it does any scope.
+//! icanhaz daemon configured (`--plugins-icanhaz`), every wanted capability
+//! is put to the human there, where every other grant on the machine is
+//! decided: the kind by path, the scope as sentences, the reason from the
+//! manifest. The human may append clauses. icanhaz issues nothing; the
+//! approved scope comes back and witmproxy enforces it in its own grant
+//! store, type-checking it against the capability's interface as it does
+//! any scope.
 //!
-//! Without a broker configured, every wanted capability is granted as
+//! Without a daemon (`off`), every wanted capability is granted as
 //! proposed: a single-user proxy that trusts what it installs.
 //!
 //! **Configuration.** A plugin's manifest declares its settings as an
-//! `ezco:ezcap/forms` schema. With a broker configured, witmproxy declares
-//! that schema at the daemon (`icanhaz:nocap/configuration`), the tray app
+//! `ezco:ezcap/forms` schema. With a daemon, witmproxy declares that schema
+//! there (`icanhaz:nocap/configuration`), the tray app (or `icanhaz config`)
 //! renders the form beside every other capability's, the values land in the
 //! daemon's store, and witmproxy reads them back, polling the revision so an
-//! edit reaches the plugin on its next event. Without a broker, the values
-//! come from witmproxy's own database as before.
+//! edit reaches the plugin on its next event. Without one, the values come
+//! from witmproxy's own database as before.
+//!
+//! **Where the daemon is** does not matter here: [`Icanhaz`] is one
+//! [`Client`], whichever transport it rides ([`start`] picks it from the
+//! mode, and [`crate::plugins::icanhaz_daemon`] runs the daemons witmproxy
+//! owns). Every call is bounded by a deadline, so a daemon that is not
+//! there, has gone, or stalls is an error the caller handles, never a wait
+//! on the proxy's path.
+
+use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use icanhaz_broker::broker::bindings::ezco::ezcap::types::{Capability, Scope};
-use icanhaz_broker::broker::client;
 use icanhaz_broker::broker::denied_text;
-use icanhaz_broker::configuration_serve::client as configuration;
+use icanhaz_client::bindings::broker::ezco::ezcap::types::{Capability, Scope};
+use icanhaz_client::{CONTROL_DEADLINE, Client, broker as client, configuration};
 use tracing::info;
 
+use crate::config::IcanhazOptions;
 use crate::plugins::capabilities::Capability as PluginCapability;
+use crate::plugins::icanhaz_daemon::{self as daemons, ConsentMode, Daemon, Mode};
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind;
 use crate::wasm::bindgen::{ActualInput, InputSchema, InputType, UserInput};
 
-/// How witmproxy reaches the broker.
-pub enum Icanhaz {
-    /// The tray app (or a headless daemon) over WebSocket.
-    Ws(wrpc_websockets::Client<'static>),
-    /// A loopback broker over TCP (tests).
-    Tcp(wrpc_transport::tcp::Client<std::net::SocketAddr>),
+/// How long a consent question may wait for its answer: past the broker's
+/// own two minutes for a human at the approval surface, so the broker's
+/// refusal, not our deadline, is what a human who walked away produces.
+const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
+
+/// witmproxy's handle on the icanhaz daemon, wherever it runs. Cheap to clone.
+#[derive(Clone, Debug)]
+pub struct Icanhaz {
+    client: Client,
+    /// Whether plugin settings live at this daemon (declared there, edited
+    /// there, read back) or stay in witmproxy's own database as with no
+    /// daemon at all.
+    settings_at_daemon: bool,
+}
+
+/// A configured daemon: the handle, and the daemon itself when witmproxy
+/// owns it (embedded, child), to stop on shutdown.
+pub struct Running {
+    pub icanhaz: Icanhaz,
+    pub daemon: Option<Daemon>,
+}
+
+/// What tests set when they bring a daemon up through [`start`]: the store
+/// key, so no test touches the machine's keychain.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StartOverrides {
+    pub(crate) db_key: Option<String>,
+}
+
+/// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
+/// a URL (connected on first use, so a daemon not running yet is not fatal
+/// here), or the daemon itself, with its data under `instance_root/icanhaz`
+/// unless `--plugins-icanhaz-dir` says otherwise.
+pub async fn start(options: &IcanhazOptions, instance_root: &Path) -> Result<Option<Running>> {
+    start_with(options, instance_root, &StartOverrides::default()).await
+}
+
+pub(crate) async fn start_with(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+) -> Result<Option<Running>> {
+    let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
+    let dir = options
+        .dir
+        .clone()
+        .unwrap_or_else(|| instance_root.join("icanhaz"));
+    // The bind and the consent are an owned daemon's: read (and refused if
+    // malformed) only when there is one.
+    let consent =
+        || ConsentMode::parse(options.consent.as_deref()).context("read --plugins-icanhaz-consent");
+    let bind = |default| {
+        daemons::parse_bind(options.bind.as_deref(), default).context("read --plugins-icanhaz-bind")
+    };
+    match mode {
+        Mode::Off => Ok(None),
+        Mode::Remote(url) => Ok(Some(Running {
+            icanhaz: Icanhaz::connect(&url)?,
+            daemon: None,
+        })),
+        Mode::Child => {
+            let bind = bind(Some(daemons::ANY_LOOPBACK_PORT))?.context(
+                "--plugins-icanhaz child connects over the daemon's WebSocket: \
+                 --plugins-icanhaz-bind cannot be `none`",
+            )?;
+            let bin = daemons::daemon_binary(options.bin.as_deref());
+            let extra: Vec<(&str, std::ffi::OsString)> = overrides
+                .db_key
+                .iter()
+                .map(|key| ("ICANHAZ_DB_KEY", key.into()))
+                .collect();
+            let child = daemons::ChildDaemon::start_with(&bin, &dir, bind, consent()?, &extra)
+                .await
+                .context("start the icanhaz daemon as a child")?;
+            // TODO(grants stream): witmproxy is not yet an application on
+            // the child's socket (the authenticated handshake comes next),
+            // and the child serves its configuration to applications only,
+            // so plugin settings stay in witmproxy's own database for now.
+            Ok(Some(Running {
+                icanhaz: Icanhaz::new(Client::Mux(child.client())).settings_here(),
+                daemon: Some(Daemon::Child(child)),
+            }))
+        }
+        #[cfg(feature = "embedded")]
+        Mode::Embedded => {
+            let key = overrides
+                .db_key
+                .clone()
+                .map(|key| ezdb::KeySource::Provided(ezdb::Key::from(key)));
+            let embedded =
+                daemons::EmbeddedDaemon::start(&dir, bind(None)?, consent()?, key.as_ref())
+                    .await
+                    .context("embed the icanhaz daemon")?;
+            Ok(Some(Running {
+                icanhaz: Icanhaz::new(Client::Local(embedded.client())),
+                daemon: Some(Daemon::Embedded(embedded)),
+            }))
+        }
+        #[cfg(not(feature = "embedded"))]
+        Mode::Embedded => {
+            let _ = (dir, bind, consent, overrides);
+            anyhow::bail!(
+                "--plugins-icanhaz embedded: this witm was built without the `embedded` feature \
+                 (use `child` with icanhazd, or rebuild with --features embedded)"
+            )
+        }
+    }
 }
 
 /// The configuration prefix a plugin's settings live under in the store.
@@ -62,16 +174,43 @@ pub struct Settings {
 }
 
 impl Icanhaz {
-    /// `ws://host:port`, the daemon's WebSocket endpoint.
-    pub fn connect(url: &str) -> Result<Self> {
-        let builder = tokio_websockets::ClientBuilder::new()
-            .uri(url)
-            .with_context(|| format!("icanhaz url `{url}`"))?;
-        Ok(Icanhaz::Ws(wrpc_websockets::Client::from_builder(builder)))
+    /// A handle over `client`; plugin settings live at that daemon.
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            settings_at_daemon: true,
+        }
     }
 
+    /// Keep plugin settings in witmproxy's own database: consent goes to
+    /// the daemon, configuration does not.
+    pub fn settings_here(mut self) -> Self {
+        self.settings_at_daemon = false;
+        self
+    }
+
+    /// Whether plugin settings are declared and kept at the daemon.
+    pub fn settings_at_daemon(&self) -> bool {
+        self.settings_at_daemon
+    }
+
+    /// `ws://host:port`, the daemon's WebSocket endpoint. Nothing is
+    /// connected until the first call.
+    pub fn connect(url: &str) -> Result<Self> {
+        Ok(Self::new(
+            Client::mux(url).with_context(|| format!("icanhaz url `{url}`"))?,
+        ))
+    }
+
+    /// A plain wRPC/TCP serve (tests).
     pub fn tcp(addr: std::net::SocketAddr) -> Self {
-        Icanhaz::Tcp(wrpc_transport::tcp::Client::from(addr))
+        Self::new(Client::tcp(addr))
+    }
+
+    /// The transport, for callers that make their own calls (tests, the
+    /// next stream's grant feed).
+    pub fn client(&self) -> &Client {
+        &self.client
     }
 
     async fn ask(
@@ -81,10 +220,11 @@ impl Icanhaz {
         reason: &str,
         requester: &str,
     ) -> Result<Result<client::Approval, client::Denied>> {
-        match self {
-            Icanhaz::Ws(c) => client::consent(c, (), capability, summary, reason, requester).await,
-            Icanhaz::Tcp(c) => client::consent(c, (), capability, summary, reason, requester).await,
-        }
+        Ok(Client::call(
+            CONSENT_DEADLINE,
+            client::consent(&self.client, (), capability, summary, reason, requester),
+        )
+        .await?)
     }
 
     /// Declare a plugin's settings schema at the daemon, so the tray app
@@ -103,10 +243,11 @@ impl Icanhaz {
             fields: schema.iter().map(schema_to_wire).collect(),
             description: (!description.is_empty()).then(|| description.to_string()),
         };
-        let res = match self {
-            Icanhaz::Ws(c) => configuration::declare(c, (), &declared).await,
-            Icanhaz::Tcp(c) => configuration::declare(c, (), &declared).await,
-        }
+        let res = Client::call(
+            CONTROL_DEADLINE,
+            configuration::declare(&self.client, (), &declared),
+        )
+        .await
         .with_context(|| format!("declaring {plugin_id}'s configuration at icanhaz"))?;
         res.map_err(|e| anyhow::anyhow!("icanhaz refused the declaration: {e}"))
     }
@@ -114,10 +255,11 @@ impl Icanhaz {
     /// Withdraw a plugin's schema (when it is deleted).
     pub async fn undeclare(&self, plugin_id: &str) -> Result<()> {
         let name = capability_name(plugin_id);
-        let res = match self {
-            Icanhaz::Ws(c) => configuration::undeclare(c, (), &name).await,
-            Icanhaz::Tcp(c) => configuration::undeclare(c, (), &name).await,
-        }
+        let res = Client::call(
+            CONTROL_DEADLINE,
+            configuration::undeclare(&self.client, (), &name),
+        )
+        .await
         .with_context(|| format!("withdrawing {plugin_id}'s configuration at icanhaz"))?;
         res.map(|_| ())
             .map_err(|e| anyhow::anyhow!("icanhaz refused: {e}"))
@@ -126,10 +268,11 @@ impl Icanhaz {
     /// A plugin's settings as the user last saved them, with the revision.
     pub async fn settings(&self, plugin_id: &str) -> Result<Settings> {
         let prefix = owner_prefix(plugin_id);
-        let res = match self {
-            Icanhaz::Ws(c) => configuration::configured(c, (), &prefix).await,
-            Icanhaz::Tcp(c) => configuration::configured(c, (), &prefix).await,
-        }
+        let res = Client::call(
+            CONTROL_DEADLINE,
+            configuration::configured(&self.client, (), &prefix),
+        )
+        .await
         .with_context(|| format!("reading {plugin_id}'s configuration from icanhaz"))?;
         let snapshot = res.map_err(|e| anyhow::anyhow!("icanhaz refused: {e}"))?;
         let values = snapshot
@@ -183,11 +326,12 @@ impl Icanhaz {
     }
 }
 
-type WireSchema = icanhaz_broker::configuration_serve::bindings::ezco::ezcap::forms::InputSchema;
-type WireType = icanhaz_broker::configuration_serve::bindings::ezco::ezcap::forms::InputType;
-type WireInput = icanhaz_broker::configuration_serve::bindings::ezco::ezcap::forms::ActualInput;
-type WireUserInput = icanhaz_broker::configuration_serve::bindings::ezco::ezcap::forms::UserInput;
-type WireFile = icanhaz_broker::configuration_serve::bindings::ezco::ezcap::forms::FileInput;
+use icanhaz_client::bindings::configuration::ezco::ezcap::forms as wire_forms;
+type WireSchema = wire_forms::InputSchema;
+type WireType = wire_forms::InputType;
+type WireInput = wire_forms::ActualInput;
+type WireUserInput = wire_forms::UserInput;
+type WireFile = wire_forms::FileInput;
 
 fn type_to_wire(t: &InputType) -> WireType {
     match t {

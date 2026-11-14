@@ -1,0 +1,31 @@
+[package]
+name = "icanhaz-client"
+version = "0.0.0"
+license = "AGPL-3.0-only"
+edition = "2021"
+publish = false
+description = "What a native application embeds to use icanhaz without being a component: the daemon's wRPC transports (its multiplexed WebSocket, an in-memory pair, plain TCP) behind one client type, call deadlines, and the generated broker and configuration stubs."
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+bytes = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["macros", "rt", "sync", "net", "io-util", "time"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["io"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "rand", "ring"] }
+tracing = "0.1"
+wit-bindgen-wrpc = { version = "0.11.0", path = "../../../rust/wrpc/crates/wit-bindgen" }
+wrpc-transport = { version = "0.29.0", path = "../../../rust/wrpc/crates/transport", features = ["net"] }
+
+# Same stance as icanhaz-broker: the generated bindings trip these two.
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "server", "ring", "rand"] }

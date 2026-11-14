@@ -23,6 +23,7 @@ pub mod capabilities;
 pub mod cel;
 pub mod grants;
 pub mod icanhaz;
+pub mod icanhaz_daemon;
 pub mod limits;
 pub mod registry;
 
@@ -36,6 +37,9 @@ mod perf_tests;
 
 #[cfg(test)]
 mod adversarial_tests;
+
+#[cfg(test)]
+mod modes_tests;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WitmPlugin {

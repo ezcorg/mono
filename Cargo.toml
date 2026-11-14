@@ -13,6 +13,7 @@ members = [
     "src/apps/ezfilter/src-tauri",
     "src/apps/ezfilter/e2e",
     "src/apps/icanhaz/broker",
+    "src/apps/icanhaz/client",
     "src/apps/icanhaz/host",
     # The annotate capability's logic, a plain library inside the (excluded)
     # capabilities tree: native unit tests here, compiled into the guest there.

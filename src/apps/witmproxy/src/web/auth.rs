@@ -39,8 +39,27 @@ impl Claims {
     }
 }
 
+/// Select `jsonwebtoken`'s crypto provider (the pure-Rust one witmproxy asks
+/// for) before its first use. `jsonwebtoken` picks one from its features
+/// only when exactly one is on; `--features embedded` links the icanhaz
+/// daemon, whose OCI client turns `aws_lc_rs` on as well, and with both on
+/// every sign and verify panics instead.
+fn jwt_provider() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        // An `Err` is a provider installed already: that one stands.
+        if jsonwebtoken::crypto::rust_crypto::DEFAULT_PROVIDER
+            .install_default()
+            .is_err()
+        {
+            debug!("a jsonwebtoken crypto provider was already installed");
+        }
+    });
+}
+
 /// Create a signed JWT from claims using a local secret.
 pub fn create_token(claims: &Claims, secret: &str) -> Result<String, jsonwebtoken::errors::Error> {
+    jwt_provider();
     encode(
         &Header::default(),
         claims,
@@ -55,6 +74,7 @@ pub fn decode_token(
     issuer: Option<&str>,
     audience: Option<&str>,
 ) -> Result<TokenData<Claims>, jsonwebtoken::errors::Error> {
+    jwt_provider();
     let mut validation = Validation::default();
     if let Some(iss) = issuer {
         validation.set_issuer(&[iss]);

@@ -132,6 +132,51 @@ witm plugin add @ezco/noop # add a plugin from the witmproxy.rs registry
 witm plugin add ./path/to/component.wasm # add a local plugin
 ```
 
+### Who decides what a plugin gets: icanhaz
+
+A plugin's manifest proposes its capabilities and their scopes. With
+`--plugins-icanhaz` set, each one is put to a human at
+[icanhaz](../icanhaz/README.md), who may narrow it, and the plugin's settings
+are edited there too (the tray app, or `icanhaz config`); witmproxy reads
+them back within seconds. Where the daemon runs:
+
+```sh
+witm run --plugins-icanhaz off                  # the default: plugins get what they propose
+witm run --plugins-icanhaz embedded             # in this process (build with --features embedded)
+witm run --plugins-icanhaz child                # an icanhazd this witm starts and stops
+witm run --plugins-icanhaz ws://127.0.0.1:7777  # one somebody else runs (the tray app)
+```
+
+For `embedded` and `child`:
+
+- `--plugins-icanhaz-dir` holds the daemon's data (default
+  `<instance root>/icanhaz`);
+- `--plugins-icanhaz-bind` is where the `icanhaz` command line reaches it,
+  loopback only (embedded: no listener unless one is named; child: default
+  `127.0.0.1:0`, a free port, logged at start);
+- `--plugins-icanhaz-consent` is how it decides: `auto` (default) approves
+  what witmproxy proposes for its plugins and refuses every other request
+  (its port is open to every local process), `surface` asks on a loopback
+  approval page, `deny` refuses;
+- `--plugins-icanhaz-bin` (child) names `icanhazd` (default: beside `witm`,
+  else on `PATH`). The child exits by itself if witmproxy dies.
+
+An owned daemon serves no browser pages, no WebTransport and no peers, and
+its configuration only to the application that owns it: a local process on
+its port reads no plugin settings. In `child` mode witmproxy is not yet an
+application on the child's socket, so plugin settings stay in witmproxy's
+own database there, as in `off`; consent still goes to the child. The child
+gets only an allowlist of witmproxy's environment (`PATH`, `HOME`, locale,
+proxies, certificates, icanhaz's provider settings), never its secrets. A
+daemon that is not running, stops or stalls never holds up the proxy: every
+call has a deadline, a plugin installed meanwhile gets nothing, and plugins
+keep the settings they had.
+
+`--features embedded` links the daemon (iroh, WebTransport, a PTY, OCI
+clients) into `witm`: a release `witm` grows from 59.2 MB to 81.9 MB
+(+22.8 MB, +38%; unstripped, LTO), and its release build from a warm
+dependency cache from 207 s to 277 s. `child` costs `witm` nothing.
+
 ### Deploying plugins as files
 
 `witm run --plugin-dir <dir>` loads every component in a directory and

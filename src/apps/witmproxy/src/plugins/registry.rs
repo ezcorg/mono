@@ -40,6 +40,9 @@ pub enum Configured {
     Refused(String),
 }
 
+/// How long start-up waits for icanhaz to sync every plugin's settings.
+const STARTUP_SYNC: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct PluginRegistry {
     /// Copy-on-write plugin map: readers take an `Arc` snapshot and never hold
     /// a lock across guest execution; mutators clone the map, apply the change,
@@ -322,13 +325,25 @@ impl PluginRegistry {
         let mut db = self.db.clone();
         let mut plugins =
             WitmPlugin::all(&mut db, &self.runtime.engine, self.env, &self.grants).await?;
-        for plugin in plugins.iter_mut() {
+        // Every plugin's settings at once, under one deadline: a daemon that
+        // stalls holds start-up for `STARTUP_SYNC`, not that per plugin. A
+        // plugin not synced by then starts with the values it has, and the
+        // settings poll declares and reads it later.
+        let syncs = plugins.iter_mut().map(|plugin| async move {
             if let Err(err) = self.sync_settings(plugin).await {
                 warn!(
                     "could not sync settings for {} from icanhaz: {err:#}",
                     plugin.id()
                 );
             }
+        });
+        if tokio::time::timeout(STARTUP_SYNC, futures::future::join_all(syncs))
+            .await
+            .is_err()
+        {
+            warn!(
+                "icanhaz did not answer within {STARTUP_SYNC:?}; plugins start with the settings they have"
+            );
         }
         for plugin in plugins.into_iter() {
             self.replace_plugin(&plugin.id(), Some(plugin));
@@ -475,7 +490,7 @@ impl PluginRegistry {
     /// plugin without declared inputs declares nothing. With no daemon
     /// configured this is a no-op.
     pub async fn sync_settings(&self, plugin: &mut WitmPlugin) -> Result<()> {
-        let Some(icanhaz) = &self.icanhaz else {
+        let Some(icanhaz) = self.settings_daemon() else {
             return Ok(());
         };
         if plugin.input_schema.is_empty() {
@@ -493,6 +508,14 @@ impl PluginRegistry {
         Ok(())
     }
 
+    /// The daemon plugin settings live at, if they live at one (see
+    /// [`crate::plugins::icanhaz::Icanhaz::settings_at_daemon`]).
+    fn settings_daemon(&self) -> Option<&crate::plugins::icanhaz::Icanhaz> {
+        self.icanhaz
+            .as_deref()
+            .filter(|icanhaz| icanhaz.settings_at_daemon())
+    }
+
     fn lock_seen(
         seen: &Mutex<HashMap<String, u64>>,
     ) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
@@ -504,44 +527,66 @@ impl PluginRegistry {
     /// copy-on-write swap; in-flight events keep their snapshot). Returns
     /// immediately with no daemon configured.
     pub fn spawn_settings_sync(self: Arc<Self>, interval: std::time::Duration) {
-        if self.icanhaz.is_none() {
+        if self.settings_daemon().is_none() {
             return;
         }
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(interval).await;
-                let Some(icanhaz) = &self.icanhaz else { return };
-                let plugins = self.plugins();
-                for (id, plugin) in plugins.iter() {
-                    if plugin.input_schema.is_empty() {
-                        continue;
-                    }
-                    let settings = match icanhaz.settings(id).await {
-                        Ok(s) => s,
-                        Err(err) => {
-                            debug!("settings poll for {id} failed: {err:#}");
-                            continue;
-                        }
-                    };
-                    let seen = Self::lock_seen(&self.settings_seen).get(id).copied();
-                    if seen == Some(settings.revision) {
-                        continue;
-                    }
-                    if let Some(values) = settings.values {
-                        info!(
-                            "settings for {id} changed at icanhaz (revision {}); applying",
-                            settings.revision
-                        );
-                        let mut updated = (**plugin).clone();
-                        updated.configuration = values;
-                        self.mutate_plugins(|map| {
-                            map.insert(id.clone(), Arc::new(updated));
-                        });
-                    }
-                    Self::lock_seen(&self.settings_seen).insert(id.clone(), settings.revision);
-                }
+                self.poll_settings().await;
             }
         });
+    }
+
+    /// One pass of the settings poll: every plugin with declared inputs
+    /// whose revision at the daemon moved gets the saved values. A daemon
+    /// that cannot be reached is logged and skipped (each read is bounded by
+    /// the client's deadline); the plugins keep the settings they have.
+    pub async fn poll_settings(&self) {
+        let Some(icanhaz) = self.settings_daemon() else {
+            return;
+        };
+        let plugins = self.plugins();
+        for (id, plugin) in plugins.iter() {
+            if plugin.input_schema.is_empty() {
+                continue;
+            }
+            // Never synced (the daemon was not there at start-up, or did not
+            // answer in time): declare it and read its values now.
+            if !Self::lock_seen(&self.settings_seen).contains_key(id) {
+                let mut updated = (**plugin).clone();
+                match self.sync_settings(&mut updated).await {
+                    Ok(()) => self.mutate_plugins(|map| {
+                        map.insert(id.clone(), Arc::new(updated));
+                    }),
+                    Err(err) => debug!("settings sync for {id} failed: {err:#}"),
+                }
+                continue;
+            }
+            let settings = match icanhaz.settings(id).await {
+                Ok(s) => s,
+                Err(err) => {
+                    debug!("settings poll for {id} failed: {err:#}");
+                    continue;
+                }
+            };
+            let seen = Self::lock_seen(&self.settings_seen).get(id).copied();
+            if seen == Some(settings.revision) {
+                continue;
+            }
+            if let Some(values) = settings.values {
+                info!(
+                    "settings for {id} changed at icanhaz (revision {}); applying",
+                    settings.revision
+                );
+                let mut updated = (**plugin).clone();
+                updated.configuration = values;
+                self.mutate_plugins(|map| {
+                    map.insert(id.clone(), Arc::new(updated));
+                });
+            }
+            Self::lock_seen(&self.settings_seen).insert(id.clone(), settings.revision);
+        }
     }
 
     pub async fn register_plugin(&self, mut plugin: WitmPlugin) -> Result<()> {
@@ -710,7 +755,7 @@ impl PluginRegistry {
         // Withdraw its settings form from the tray app. The saved values stay
         // in the daemon's store until removed there: they may hold a key the
         // user wants back on reinstall.
-        if let Some(icanhaz) = &self.icanhaz {
+        if let Some(icanhaz) = self.settings_daemon() {
             for plugin_id in &removed_plugin_ids {
                 Self::lock_seen(&self.settings_seen).remove(plugin_id);
                 if let Err(err) = icanhaz.undeclare(plugin_id).await {
