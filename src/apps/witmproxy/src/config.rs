@@ -793,7 +793,8 @@ pub struct PluginConfig {
 
     /// embedded, child: how the daemon decides. `auto` (unset): approve what
     /// witmproxy's installed plugins ask for, `inference` and the annotator
-    /// included (the install is the consent), refuse every other request.
+    /// included (the install is the consent), and the operator's
+    /// configuration on a child's own socket; refuse every other request.
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
@@ -1413,7 +1414,8 @@ pub struct PluginScopedConfig {
 
     /// embedded, child: how the daemon decides. `auto` (unset): approve what
     /// witmproxy's installed plugins ask for, `inference` and the annotator
-    /// included (the install is the consent), refuse every other request.
+    /// included (the install is the consent), and the operator's
+    /// configuration on a child's own socket; refuse every other request.
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
