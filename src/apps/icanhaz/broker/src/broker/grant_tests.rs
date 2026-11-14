@@ -1142,3 +1142,203 @@ async fn an_approvals_budget_survives_a_restart() {
         "90 before the restart and 20 after are over 100"
     );
 }
+
+// ------------------------------------------------------------------------------
+// Bounds on lineages and holders (host review m49/5)
+// ------------------------------------------------------------------------------
+
+/// m49/5. As found, a narrowing chain had no depth limit, and admission
+/// walks the whole chain under the grant store's lock: a holder could narrow
+/// a grant thousands of times and make every call on the last one slow for
+/// everyone. Eight narrowings deep is the most; the ninth `narrow`, `redeem`
+/// or child mint is refused, with the reason.
+#[test]
+fn a_lineage_is_at_most_eight_narrowings_deep() {
+    let mut store = declared_store();
+    let root = issue_app(
+        &mut store,
+        provided("witmproxy", "d1", KV),
+        EzScope::unrestricted(),
+        None,
+    )
+    .unwrap();
+    let mut at = root.clone();
+    for depth in 1..=MAX_LINEAGE_DEPTH {
+        at = store
+            .narrow_grant(&at, Narrowing::default())
+            .unwrap_or_else(|d| panic!("narrowing {depth} refused: {d:?}"));
+    }
+    let ninth = store.narrow_grant(&at, Narrowing::default());
+    assert!(
+        matches!(&ninth, Err(Denied::Unsupported(why)) if why.contains("deep")),
+        "{ninth:?}"
+    );
+    // Redeeming a certificate on the deepest grant would be a ninth.
+    let sturdy = "sturdy-for-the-depth-test".to_string();
+    store.sturdy.insert(sturdy.clone(), at.clone());
+    let cert = ezcap::Certificate::issue(
+        &store.identity,
+        sturdy,
+        ezcap::Audience::Any,
+        unix_now() + 60,
+        Narrowing::default(),
+    );
+    let redeemed = store.redeem(
+        &cert.encode(),
+        &ezcap::Presented::default(),
+        Holder::application("witmproxy", None),
+    );
+    assert!(
+        matches!(&redeemed, Err(Denied::Unsupported(why)) if why.contains("deep")),
+        "{redeemed:?}"
+    );
+    // The deepest grant still admits; a sibling higher up still narrows.
+    assert!(store.admit(&at, get("k")).is_ok());
+    assert!(store.narrow_grant(&root, Narrowing::default()).is_ok());
+}
+
+/// m49/5, the membrane's own bound: whatever a host does, an instance has
+/// at most `MAX_ANCESTORS` above it, so admission's walk is short.
+#[test]
+fn the_membrane_refuses_a_child_past_its_bound() {
+    let membranes = Membranes::from_envs(vec![("kv".to_string(), kv_env())], &[]).expect("env");
+    let mut at = membranes
+        .mint("kv", &EzScope::unrestricted())
+        .expect("root");
+    for _ in 0..ezcap::MAX_ANCESTORS {
+        at = membranes
+            .mint_child("kv", &at, &EzScope::unrestricted())
+            .expect("within the bound");
+    }
+    let err = membranes
+        .mint_child("kv", &at, &EzScope::unrestricted())
+        .expect_err("past the bound");
+    assert!(err.to_string().contains("deep"), "{err}");
+    assert!(membranes.narrow("kv", &at, &Narrowing::default()).is_err());
+}
+
+/// m49/5. One principal holds at most 4,096 live grants: past that a new
+/// one is `quota`, for that principal only, until one goes.
+#[test]
+fn one_principal_holds_at_most_4096_live_grants() {
+    let mut store = GrantStore::default();
+    let shell = || {
+        CapabilityKind::Terminal(TerminalRequest {
+            shell: None,
+            jailed: true,
+        })
+    };
+    let holder = || Holder::application("witmproxy", Some("@ezco/noshorts"));
+    let mut tokens = Vec::new();
+    for _ in 0..MAX_GRANTS_PER_PRINCIPAL {
+        tokens.push(
+            store
+                .issue_for(
+                    shell(),
+                    EzScope::unrestricted(),
+                    String::new(),
+                    Duration::from_secs(60),
+                    holder(),
+                    Vec::new(),
+                )
+                .expect("within the bound"),
+        );
+    }
+    let over = store.issue_for(
+        shell(),
+        EzScope::unrestricted(),
+        String::new(),
+        Duration::from_secs(60),
+        holder(),
+        Vec::new(),
+    );
+    assert!(matches!(over, Err(Denied::Quota)), "{over:?}");
+    // A narrowing is a grant too.
+    assert!(matches!(
+        store.narrow_grant(&tokens[0], Narrowing::default()),
+        Err(Denied::Quota)
+    ));
+    // Another principal is not affected.
+    assert!(store
+        .issue_for(
+            shell(),
+            EzScope::unrestricted(),
+            String::new(),
+            Duration::from_secs(60),
+            Holder::application("witmproxy", Some("@ezco/other")),
+            Vec::new(),
+        )
+        .is_ok());
+    // One gone, one more.
+    assert!(store.revoke(&tokens[0]));
+    assert!(store
+        .issue_for(
+            shell(),
+            EzScope::unrestricted(),
+            String::new(),
+            Duration::from_secs(60),
+            holder(),
+            Vec::new(),
+        )
+        .is_ok());
+}
+
+// ------------------------------------------------------------------------------
+// What a holder's mirror needs (witmproxy's grant store is one)
+// ------------------------------------------------------------------------------
+
+/// A holder that admits calls from a copy of what the daemon holds adopts a
+/// grant under the daemon's token, and moves it to the daemon's absolute
+/// scope in place, its counters kept.
+#[test]
+fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
+    let mut store = declared_store();
+    let kind = provided("witmproxy", "d1", KV);
+    store
+        .adopt(
+            "daemon-token",
+            kind.clone(),
+            EzScope::allow("state.calls < 3"),
+            String::new(),
+            GrantStore::<CapabilityKind>::FOREVER,
+            Holder::application("witmproxy", Some("@ezco/noshorts")).principal,
+        )
+        .expect("adopted");
+    // A token already live is never replaced.
+    assert!(store
+        .adopt(
+            "daemon-token",
+            kind.clone(),
+            EzScope::unrestricted(),
+            String::new(),
+            GrantStore::<CapabilityKind>::FOREVER,
+            Holder::application("witmproxy", None).principal,
+        )
+        .is_err());
+    assert!(store.admit("daemon-token", get("other/a")).is_ok());
+    store
+        .set_scope_in_place(
+            "daemon-token",
+            &EzScope::allow(r#"(state.calls < 3) && (call.args.key.startsWith("seen/"))"#),
+        )
+        .expect("moved");
+    assert!(matches!(
+        store.admit("daemon-token", get("other/a")),
+        Err(Denied::OutOfScope(_))
+    ));
+    // The counters carried over: one call before the move, two after, and
+    // the fourth is over the budget.
+    assert!(store.admit("daemon-token", get("seen/a")).is_ok());
+    assert!(store.admit("daemon-token", get("seen/b")).is_ok());
+    assert!(store.admit("daemon-token", get("seen/c")).is_err());
+    // A scope that is not canonical, or does not compile, changes nothing.
+    assert!(store
+        .set_scope_in_place("daemon-token", &EzScope::allow("call.args.ttl > 0"))
+        .is_err());
+    assert!(store
+        .set_scope_in_place("daemon-token", &EzScope::allow("true // x"))
+        .is_err());
+    assert!(store
+        .set_scope_in_place("no-such-token", &EzScope::unrestricted())
+        .is_err());
+}

@@ -47,7 +47,7 @@ pub use bind::Val;
 pub use cert::{Audience, CertError, Certificate, Keypair, Presented, PublicKey};
 pub use env::CallEnv;
 #[cfg(feature = "runtime")]
-pub use membrane::{Call, Caller, Instance, InstanceId, Membrane};
+pub use membrane::{Call, Caller, Instance, InstanceId, MAX_ANCESTORS, Membrane};
 pub use profile::{Sentence, render};
 #[cfg(feature = "runtime")]
 pub use registry::{Membranes, RegistryError};

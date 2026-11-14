@@ -153,6 +153,19 @@ impl Membranes {
             .map_err(RegistryError::from)
     }
 
+    /// Move `id` to `scope` in place, counters and children kept. See
+    /// [`Membrane::set_scope`]: for a holder's copy of a grant held
+    /// elsewhere, not for narrowing.
+    pub fn set_scope(
+        &self,
+        tag: &str,
+        id: &InstanceId,
+        scope: &Scope,
+    ) -> Result<(), RegistryError> {
+        self.with(tag, |m| m.set_scope(id, scope))?
+            .map_err(RegistryError::from)
+    }
+
     /// The scope an instance enforces on its own (its ancestors' scopes are
     /// enforced too); `None` for an unknown tag or instance.
     pub fn scope(&self, tag: &str, id: &InstanceId) -> Option<Scope> {

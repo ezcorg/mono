@@ -27,6 +27,14 @@ use crate::types::{Capability, CapabilityError, Kind, Narrowing, Scope, ScopeErr
 use cel_cxx::{Activation, Env, Program, Value};
 use std::collections::HashMap;
 
+/// The most ancestors an instance may have (host review m49/5). Admission
+/// evaluates every ancestor's clause, walking the chain under whatever lock
+/// the host holds, so the chain's length is the cost of every call on its
+/// last instance. A host's own rule may be tighter (icanhaz allows eight
+/// narrowings of a grant); this is the bound nothing gets past: eight
+/// narrowings and an approval's budget above the root.
+pub const MAX_ANCESTORS: usize = 9;
+
 /// Opaque per-membrane instance id. Sturdy references (M2) wrap these.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InstanceId(pub String);
@@ -110,6 +118,9 @@ pub enum MembraneError {
     /// The scope has no canonical form (see [`crate::canon`]).
     #[error("scope refused: {0}")]
     Scope(#[from] ScopeError),
+    /// A child would have more than [`MAX_ANCESTORS`] above it.
+    #[error("too deep: an instance has at most {MAX_ANCESTORS} ancestors")]
+    TooDeep,
 }
 
 /// The runtime for one capability kind.
@@ -276,6 +287,29 @@ impl Membrane {
         Ok(scope)
     }
 
+    /// Move an instance to `scope` where it stands: recompiled, with its id,
+    /// its counters and its children kept. Unlike [`Membrane::rescope`] this
+    /// does not conjoin, so it can widen the instance's own clause: it is for
+    /// a host that keeps a *copy* of a grant held elsewhere (witmproxy's
+    /// mirror of what the daemon holds), where the scope is absolute and the
+    /// authority to set it is the holder's, not a caller's. A revoked or
+    /// unknown instance is refused; a scope that is not canonical or does not
+    /// compile changes nothing.
+    pub fn set_scope(&mut self, id: &InstanceId, scope: &Scope) -> Result<(), MembraneError> {
+        if !self.instances.get(id).is_some_and(|inst| !inst.revoked) {
+            return Err(MembraneError::NoInstance(id.0.clone()));
+        }
+        let (when, allow) = self.compile(scope)?;
+        let inst = self
+            .instances
+            .get_mut(id)
+            .ok_or_else(|| MembraneError::NoInstance(id.0.clone()))?;
+        inst.scope = scope.clone();
+        inst.when = when;
+        inst.allow = allow;
+        Ok(())
+    }
+
     /// The instance and its ancestors, nearest first. `None` when the
     /// instance or any ancestor is unknown or revoked: a lineage with a gap
     /// admits nothing. (Revocation cascades, so a revoked ancestor normally
@@ -354,6 +388,13 @@ impl Membrane {
         scope: Scope,
         parent: Option<InstanceId>,
     ) -> Result<InstanceId, MembraneError> {
+        // The child's ancestors are its parent's plus the parent: refused
+        // before anything is compiled or counted.
+        if let Some(parent) = &parent {
+            if self.lineage_ids(parent).len() > MAX_ANCESTORS {
+                return Err(MembraneError::TooDeep);
+            }
+        }
         let (when, allow) = self.compile(&scope)?;
         let id = InstanceId(format!("i-{}", self.next));
         self.next += 1;

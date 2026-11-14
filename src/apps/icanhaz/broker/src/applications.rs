@@ -121,27 +121,48 @@ pub fn valid_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `subject` may name what a grant is for: 1 to 128 bytes, no
-/// control characters.
+/// Whether `subject` may name what a grant is for: what a plugin id is,
+/// `[A-Za-z0-9@/_.:+-]{1,128}` (host review m49/9). A subject is shown at
+/// consent beside the application's name, so it is an identifier, not text:
+/// with only control characters excluded, a bidi override or a zero-width
+/// character made `@ezco/\u{202e}stroh` read as another plugin there.
 pub fn valid_subject(subject: &str) -> Result<(), String> {
     if subject.is_empty() || subject.len() > 128 {
-        return Err("a subject is 1 to 128 bytes".to_string());
+        return Err("a subject is 1 to 128 characters".to_string());
     }
-    if subject.chars().any(char::is_control) {
-        return Err("a subject has no control characters".to_string());
+    if !subject
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"@/_.:+-".contains(&b))
+    {
+        return Err(
+            "a subject is ASCII letters, digits and `@ / _ . : + -` (a plugin id)".to_string(),
+        );
     }
     Ok(())
 }
 
 fn random_nonce() -> anyhow::Result<[u8; NONCE_LEN]> {
     let mut nonce = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    getrandom::getrandom(&mut nonce)
+        .map_err(|e| anyhow::anyhow!("no randomness: {e}"))
+        .context("read random bytes")?;
     Ok(nonce)
 }
 
 // ==============================================================================
 // The registry
 // ==============================================================================
+
+/// Why `state` is never poisoned: nothing that can panic runs while it is
+/// held (its sections are table edits). Were it poisoned anyway, the
+/// handshake and binding tables would be unknown, so the call fails rather
+/// than recover them.
+const STATE_LOCK: &str = "nothing panics while holding the applications' state";
+/// Why `registry` is never poisoned: a leaf lock over plain map edits.
+const REGISTRY_LOCK: &str = "nothing panics while holding the applications' registry";
+/// Why a test hook's lock is never poisoned: the hooks are set and read.
+#[cfg(test)]
+const HOOK_LOCK: &str = "nothing panics while holding a test hook";
 
 // Three locks, always taken in this order and never the other way round:
 // `state` (declarations, handshakes, bound connections), then the grant
@@ -354,7 +375,7 @@ impl Applications {
         let weak = Arc::downgrade(&apps.inner);
         sessions.on_forget(Arc::new(move |conn| {
             if let Some(inner) = weak.upgrade() {
-                let mut state = inner.state.lock().unwrap();
+                let mut state = inner.state.lock().expect(STATE_LOCK);
                 state.drop_pending(conn);
                 state.bound.remove(&conn);
             }
@@ -369,11 +390,20 @@ impl Applications {
 
     #[cfg(test)]
     pub(crate) fn set_pending_ttl(&self, ttl: Duration) {
-        *self.inner.pending_ttl.lock().unwrap() = ttl;
+        *self
+            .inner
+            .pending_ttl
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ttl;
     }
 
     fn pending_ttl(&self) -> Duration {
-        *self.inner.pending_ttl.lock().unwrap()
+        // A plain value: a panic elsewhere cannot have half-written it.
+        *self
+            .inner
+            .pending_ttl
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     #[cfg(test)]
@@ -387,23 +417,35 @@ impl Applications {
         self.inner.broker.grants()
     }
 
+    /// The grant store, locked (see [`crate::broker::lock_store`]).
+    fn store(&self) -> std::sync::MutexGuard<'_, GrantStore> {
+        crate::broker::lock_store(self.grants())
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.inner.state.lock().unwrap()
+        self.inner.state.lock().expect(STATE_LOCK)
     }
 
     fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
-        self.inner.registry.lock().unwrap()
+        self.inner.registry.lock().expect(REGISTRY_LOCK)
     }
 
     fn db(&self) -> Option<crate::store::Store> {
-        self.inner.db.lock().unwrap().clone()
+        // A plain handle: a panic elsewhere cannot have half-written it.
+        self.inner
+            .db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Register `name` under `key` from the daemon's configuration: no
     /// prompt (whoever configures the daemon decides). Its key is recorded
     /// at [`Applications::restore`] so a later start can tell it changed.
     pub fn configure(&self, name: &str, key: ezcap::PublicKey) -> anyhow::Result<()> {
-        valid_name(name).map_err(|e| anyhow::anyhow!(e))?;
+        valid_name(name)
+            .map_err(|e| anyhow::anyhow!(e))
+            .context("check the configured application's name")?;
         let mut registry = self.registry();
         if let Some(existing) = registry.by_name.get(name) {
             if existing.key != key {
@@ -429,7 +471,7 @@ impl Applications {
     /// recording a configured application that is no longer configured is
     /// dropped the same way.
     pub async fn restore(&self, store: &crate::store::Store) {
-        *self.inner.db.lock().unwrap() = Some(store.clone());
+        *self.inner.db.lock().unwrap_or_else(|e| e.into_inner()) = Some(store.clone());
         let apps = store
             .state_list("broker", "app:")
             .await
@@ -591,7 +633,7 @@ impl Applications {
                 envs.push((provided_env_key(app, digest, kind), env));
             }
         }
-        let mut grants = self.grants().lock().unwrap();
+        let mut grants = self.store();
         for (key, env) in envs {
             // An environment already there is never replaced: a live grant
             // may be admitting under it.
@@ -619,7 +661,7 @@ impl Applications {
             let Some(by_digest) = state.declarations.get_mut(app) else {
                 return;
             };
-            let mut grants = self.grants().lock().unwrap();
+            let mut grants = self.store();
             let unused: Vec<String> = by_digest
                 .values()
                 .filter(|d| Some(&d.digest) != current.as_ref())
@@ -666,7 +708,7 @@ impl Applications {
             .iter()
             .map(|(n, r)| (n.clone(), r.key, r.configured))
             .collect();
-        let grants = self.grants().lock().unwrap();
+        let grants = self.store();
         let mut list: Vec<ApplicationView> = names
             .into_iter()
             .map(|(name, key, configured)| ApplicationView {
@@ -699,7 +741,8 @@ impl Applications {
             state.declarations.remove(name).unwrap_or_default()
         };
         let flush = {
-            let mut grants = self.grants().lock().unwrap();
+            let mut grants = self.store();
+            let mark = grants.write_mark();
             for token in grants.tokens_held(name, None) {
                 grants.revoke(&token);
             }
@@ -709,7 +752,7 @@ impl Applications {
                 }
             }
             grants.forget_feed(name);
-            grants.flush()
+            grants.writes_since(mark)
         };
         let flushed = flush.await;
         if let Some(db) = self.db() {
@@ -848,7 +891,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         }
         let nonce_d = random_nonce().context("mint the daemon's nonce")?;
         let (identity, signature) = {
-            let grants = self.grants().lock().unwrap();
+            let grants = self.store();
             (
                 grants.identity().to_string(),
                 grants.sign_message(
@@ -967,7 +1010,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // the reply is this daemon's (re-review D1: a process on the
         // address could answer anything).
         let identity = {
-            let grants = self.grants().lock().unwrap();
+            let grants = self.store();
             Registration {
                 identity: grants.identity().to_string(),
                 signature: Bytes::copy_from_slice(&grants.sign_message(
@@ -1201,7 +1244,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             move || {
                 registry
                     .lock()
-                    .unwrap()
+                    .expect(REGISTRY_LOCK)
                     .generation(&app)
                     .is_some_and(|g| g == generation)
             }
@@ -1231,11 +1274,13 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(denied) => return Ok(Err(denied)),
         };
         #[cfg(test)]
-        if let Some(hook) = &*self.inner.hooks.after_issue.lock().unwrap() {
+        if let Some(hook) = &*self.inner.hooks.after_issue.lock().expect(HOOK_LOCK) {
             hook(&issued.token);
         }
-        let flush = self.grants().lock().unwrap().flush();
-        if let Err(denied) = durable(flush).await {
+        // The issue's own writes, claimed under the lock it was issued under
+        // (m49/6): not a flush taken later, which could report another
+        // caller's failure, or miss this one's.
+        if let Err(denied) = durable(issued.written).await {
             return Ok(Err(denied));
         }
         Ok(issued
@@ -1259,14 +1304,15 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(denied) => return Ok(Err(denied)),
         };
         let (held, flush) = {
-            let mut grants = self.grants().lock().unwrap();
+            let mut grants = self.store();
             if grants.app_of(&token).as_deref() != Some(app.as_str()) {
                 return Ok(Err(Denied::NotAuthorized));
             }
+            let mark = grants.write_mark();
             if let Err(denied) = grants.rescope(&token, &extra) {
                 return Ok(Err(denied));
             }
-            (grants.held_grant(&token), grants.flush())
+            (grants.held_grant(&token), grants.writes_since(mark))
         };
         if let Err(denied) = durable(flush).await {
             return Ok(Err(denied));
@@ -1280,11 +1326,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(denied) => return Ok(Err(denied)),
         };
         let (released, flush) = {
-            let mut grants = self.grants().lock().unwrap();
+            let mut grants = self.store();
+            let mark = grants.write_mark();
             // Another holder's token and no token at all answer alike.
             let released =
                 grants.app_of(&token).as_deref() == Some(app.as_str()) && grants.revoke(&token);
-            (released, grants.flush())
+            (released, grants.writes_since(mark))
         };
         Ok(durable(flush).await.map(|()| released))
     }
@@ -1295,14 +1342,15 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(denied) => return Ok(Err(denied)),
         };
         let (count, flush) = {
-            let mut grants = self.grants().lock().unwrap();
+            let mut grants = self.store();
+            let mark = grants.write_mark();
             let mut count = 0u32;
             for token in grants.tokens_held(&app, Some(&subject)) {
                 if grants.held_grant(&token).is_some() && grants.revoke(&token) {
                     count += 1;
                 }
             }
-            (count, grants.flush())
+            (count, grants.writes_since(mark))
         };
         Ok(durable(flush).await.map(|()| count))
     }
@@ -1312,7 +1360,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
-        let (cursor, held) = self.grants().lock().unwrap().holdings(&app);
+        let (cursor, held) = self.store().holdings(&app);
         Ok(Ok(Holdings {
             cursor: cursor_wire(cursor),
             grants: held.into_iter().map(|h| self.held_wire(h)).collect(),
@@ -1330,7 +1378,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(denied) => return Ok(Err(denied)),
         };
         let Some(after) = after else {
-            let cursor = self.grants().lock().unwrap().cursor();
+            let cursor = self.store().cursor();
             return Ok(Ok(ChangeBatch {
                 cursor: cursor_wire(cursor),
                 changes: Vec::new(),
@@ -1343,20 +1391,20 @@ impl<C: AsOrigin + Send + Sync + 'static>
         };
         // Register for the next append *before* looking, so a change that
         // lands between the look and the wait still wakes us.
-        let notify = self.grants().lock().unwrap().feed_notify(&app);
+        let notify = self.store().feed_notify(&app);
         let notified = notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let read = self.grants().lock().unwrap().changes_after(&app, &after);
+        let read = self.store().changes_after(&app, &after);
         if read.lost || !read.changes.is_empty() || wait_ms == 0 {
             return Ok(Ok(self.batch(read)));
         }
         #[cfg(test)]
-        if let Some(waiting) = &*self.inner.hooks.waiting.lock().unwrap() {
+        if let Some(waiting) = &*self.inner.hooks.waiting.lock().expect(HOOK_LOCK) {
             waiting.send_modify(|n| *n += 1);
         }
         let _ = tokio::time::timeout(long_poll_wait(wait_ms), notified).await;
-        let read = self.grants().lock().unwrap().changes_after(&app, &after);
+        let read = self.store().changes_after(&app, &after);
         Ok(Ok(self.batch(read)))
     }
 }

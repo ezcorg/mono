@@ -2005,3 +2005,111 @@ fn the_long_poll_waits_at_most_thirty_seconds() {
     assert_eq!(long_poll_wait(MAX_WAIT_MS), Duration::from_secs(30));
     assert_eq!(long_poll_wait(u32::MAX), Duration::from_secs(30));
 }
+
+// ------------------------------------------------------------------------------
+// The host review's grant-store items (m49/6, m49/9)
+// ------------------------------------------------------------------------------
+
+/// m49/6. As found, the writer kept one "first failure since the last
+/// flush" slot: `broker.revoke` never flushed, so its failed delete was
+/// reported to nobody, and the next caller to flush (here a `release` that
+/// wrote nothing at all) was told *its* change did not persist. Each
+/// operation now hears its own writes and only those.
+#[tokio::test]
+async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
+    let (s, _) = d.app("witmproxy").await;
+    client::declare(&s, (), &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+        .await
+        .unwrap()
+        .unwrap();
+    db.close_for_test().await;
+    // The bearer's revoke: its delete fails, and the handler hears it.
+    // (`revoke` returns nothing on the wire, so the client is not waiting
+    // for an answer; the invocation's error is logged at the daemon.)
+    {
+        use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let revoked = d.broker.revoke(ReqCtx::default(), held.token.clone()).await;
+        assert!(
+            revoked.is_err(),
+            "the failed delete is reported: {revoked:?}"
+        );
+    }
+    // A release of a token held by no one writes nothing, so nothing of
+    // the revoke's failure is its to report.
+    let released = client::release(&s, (), "no-such-token").await.unwrap();
+    assert!(matches!(released, Ok(false)), "{released:?}");
+    // The tray's revoke of a grant it issues now hears its own failure.
+    let token = d
+        .grants
+        .lock()
+        .unwrap()
+        .issue_for(
+            held.kind.clone(),
+            EzScope::unrestricted(),
+            String::new(),
+            Duration::from_secs(60),
+            Holder::application("witmproxy", None),
+            vec![],
+        )
+        .expect("issued");
+    assert!(
+        crate::broker::revoke_and_unpair(&d.grants, &Pairings::shared(), &token)
+            .await
+            .is_err()
+    );
+}
+
+/// m49/9. As found, a subject was any 1 to 128 bytes without control
+/// characters, so bidi overrides and other format characters reached the
+/// consent prompt, where `@ezco/\u{202e}stroh` reads as something else. A
+/// subject is what a plugin id is: `[A-Za-z0-9@/_.:+-]{1,128}`.
+#[tokio::test]
+async fn a_subject_is_an_identifier_not_text() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    client::declare(&s, (), &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let long = "a".repeat(129);
+    for subject in [
+        "@ezco/\u{202e}stroh",
+        "@ezco/no\u{200b}shorts",
+        "@ezco/no shorts",
+        "@ezco/noshörts",
+        "",
+        long.as_str(),
+    ] {
+        let asked =
+            client::request_for(&s, (), subject, &kv_want("witmproxy"), &scope("true"), "r")
+                .await
+                .unwrap();
+        assert!(
+            matches!(&asked, Err(Denied::Unsupported(why)) if why.contains("subject")),
+            "{subject:?}: {asked:?}"
+        );
+    }
+    for subject in [
+        "@ezco/noshorts",
+        "test/adversarial",
+        "a.b_c:d+e-f",
+        &"a".repeat(128),
+    ] {
+        assert!(
+            client::request_for(&s, (), subject, &kv_want("witmproxy"), &scope("true"), "r")
+                .await
+                .unwrap()
+                .is_ok(),
+            "{subject:?}"
+        );
+    }
+    assert!(valid_subject("@ezco/\u{202e}stroh").is_err());
+}

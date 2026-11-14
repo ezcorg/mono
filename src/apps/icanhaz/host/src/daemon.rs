@@ -147,7 +147,8 @@ pub fn parse_applications(spec: &str) -> anyhow::Result<Vec<(String, ezcap::Publ
                 .split_once('=')
                 .with_context(|| format!("`{entry}` is not `<name>=<public key>`"))?;
             icanhaz_broker::applications::valid_name(name.trim())
-                .map_err(|e| anyhow::anyhow!("`{name}`: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("`{name}`: {e}"))
+                .context("check the application's name")?;
             let key = key
                 .trim()
                 .parse()

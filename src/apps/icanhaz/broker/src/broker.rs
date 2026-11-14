@@ -701,6 +701,30 @@ pub fn denied_text(denied: &Denied) -> String {
     }
 }
 
+/// Lock a shared grant store. A poisoned lock (a panic while it was held) is
+/// not recovered: the grants and their membrane instances may then disagree,
+/// and admitting from them is not safe, so the caller's task fails instead.
+pub fn lock_store<K: GrantKind>(
+    store: &Arc<Mutex<GrantStore<K>>>,
+) -> std::sync::MutexGuard<'_, GrantStore<K>> {
+    store
+        .lock()
+        .expect("nothing panics while holding the grant store's lock")
+}
+
+/// The most times a grant's lineage may be narrowed (host review m49/5): a
+/// grant is at most this many `narrow`s, `redeem`s or child mints below its
+/// root. Admission evaluates every ancestor's clause under the store's lock,
+/// so an unbounded chain made every call on its last grant (and everyone
+/// waiting on the lock) as slow as its holder liked. Eight is room for a
+/// pledge, a certificate and its redemption several times over.
+pub const MAX_LINEAGE_DEPTH: usize = 8;
+
+/// The most live grants one principal (kind and id) may hold (host review
+/// m49/5): past it a new grant is `quota` until one goes. A plugin's grants
+/// are a handful; this bounds what one holder can make the store keep.
+pub const MAX_GRANTS_PER_PRINCIPAL: usize = 4096;
+
 /// The live set of issued grants, keyed by their (secret) token. Shared between
 /// the broker (which mints into it) and the capabilities (which `validate`
 /// against it, and `admit` each call through the grant's membrane instance).
@@ -787,66 +811,141 @@ pub fn account_key(origin: &str, want: &serde_json::Value, scope: &EzScope) -> S
 // Every durable grant row goes through one task that applies writes in the
 // order they were made. A detached task per write (what this replaced) let a
 // revoke's delete land before the issue's insert, and the grant came back at
-// the next restart. `flush` enqueues a marker and resolves once everything
-// before it has landed, so a reply can promise its write is durable. A write
-// that fails is remembered and the next `flush` reports it: a reply must not
-// claim durability for a change the store refused.
+// the next restart.
+//
+// Each write reports its own outcome (host review m49/6). A caller takes a
+// mark ([`GrantStore::write_mark`]), makes its change, and claims the
+// outcomes of the writes made since the mark ([`GrantStore::writes_since`]),
+// all under one hold of the grant store's lock, so the writes it claims are
+// exactly its own: a reply must not claim durability for a change the store
+// refused, nor report another caller's failure. (One shared "first failure
+// since the last flush" slot, what this replaced, told whoever flushed next:
+// `broker.revoke` never flushed, so its failure reached the next caller, and
+// `request-for` flushed in a second lock acquisition, so it could hear of
+// someone else's write.) Outcomes nobody claims are dropped once a later
+// mark is claimed; the writer has logged them.
+
+/// Where a write reports how it went.
+type Outcome = tokio::sync::oneshot::Sender<Result<(), String>>;
 
 enum WriteOp {
-    Set(String, Vec<u8>),
-    Delete(String),
-    Flush(tokio::sync::oneshot::Sender<Result<(), String>>),
+    Set(String, Vec<u8>, Outcome),
+    Delete(String, Outcome),
+}
+
+/// The writes enqueued and not yet claimed, by sequence number.
+#[derive(Default)]
+struct Unclaimed {
+    next: u64,
+    waiting: Vec<(u64, tokio::sync::oneshot::Receiver<Result<(), String>>)>,
 }
 
 #[derive(Clone)]
 struct Writer {
     tx: tokio::sync::mpsc::UnboundedSender<WriteOp>,
+    unclaimed: Arc<Mutex<Unclaimed>>,
 }
 
-/// What [`GrantStore::flush`] reports when a write since the last flush did
-/// not land: the change stands in memory but would not survive a restart.
+/// What a reply says when its write did not land: the change stands in
+/// memory but would not survive a restart.
 pub fn not_persisted(reason: &str) -> Denied {
     Denied::Unsupported(format!("could not persist: {reason}"))
 }
+
+/// The outcome of the writes one operation made: resolves once they have
+/// all landed, with the first failure among them.
+pub type Written = futures::future::BoxFuture<'static, Result<(), String>>;
 
 impl Writer {
     /// Start the writer on the current runtime, over `store`'s `broker` owner.
     fn spawn(store: crate::store::Store) -> Self {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WriteOp>();
         tokio::spawn(async move {
-            // The first failure since the last flush, for that flush to report.
-            let mut failed: Option<String> = None;
             while let Some(op) = rx.recv().await {
-                match op {
-                    WriteOp::Set(key, value) => {
-                        if let Err(err) = store.state_set("broker", &key, &value).await {
+                let (outcome, done) = match op {
+                    WriteOp::Set(key, value, done) => {
+                        let res = store.state_set("broker", &key, &value).await;
+                        if let Err(err) = &res {
                             tracing::warn!(?err, key, "could not persist a grant");
-                            failed.get_or_insert_with(|| format!("{err:#}"));
                         }
+                        (res.map(drop), done)
                     }
-                    WriteOp::Delete(key) => {
-                        if let Err(err) = store.state_delete("broker", &key).await {
+                    WriteOp::Delete(key, done) => {
+                        let res = store.state_delete("broker", &key).await;
+                        if let Err(err) = &res {
                             tracing::warn!(?err, key, "could not delete a persisted grant");
-                            failed.get_or_insert_with(|| format!("{err:#}"));
                         }
+                        (res.map(drop), done)
                     }
-                    WriteOp::Flush(done) => {
-                        // Nobody waiting is fine: the failure is then reported
-                        // to no one, and the next flush starts clean.
-                        let _ = done.send(failed.take().map_or(Ok(()), Err));
-                    }
-                }
+                };
+                // Nobody waiting is fine: the outcome was not claimed, and
+                // the warning above is all there is to say.
+                let _ = done.send(outcome.map_err(|e| format!("{e:#}")));
             }
         });
-        Writer { tx }
+        Writer {
+            tx,
+            unclaimed: Arc::new(Mutex::new(Unclaimed::default())),
+        }
     }
 
-    fn send(&self, op: WriteOp) {
+    fn unclaimed(&self) -> std::sync::MutexGuard<'_, Unclaimed> {
+        // A plain list: a panic while holding it cannot leave it half-updated
+        // in a way that matters (at worst an outcome goes unclaimed).
+        self.unclaimed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set(&self, key: String, value: Vec<u8>) {
+        self.send(|done| WriteOp::Set(key, value, done));
+    }
+
+    fn delete(&self, key: String) {
+        self.send(|done| WriteOp::Delete(key, done));
+    }
+
+    fn send(&self, op: impl FnOnce(Outcome) -> WriteOp) {
+        let (done, outcome) = tokio::sync::oneshot::channel();
+        {
+            let mut unclaimed = self.unclaimed();
+            let seq = unclaimed.next;
+            unclaimed.next += 1;
+            unclaimed.waiting.push((seq, outcome));
+        }
         // The task ends only with its runtime; a write after that has nowhere
-        // to land, and the warning says so.
-        if self.tx.send(op).is_err() {
+        // to land: its outcome's sender is dropped with the op, which the
+        // claimer hears as "the grant writer is gone".
+        if self.tx.send(op(done)).is_err() {
             tracing::warn!("grant writer is gone; a grant change was not persisted");
         }
+    }
+
+    fn mark(&self) -> u64 {
+        self.unclaimed().next
+    }
+
+    /// The outcomes of every write from `mark` on, which the caller claims.
+    /// Earlier unclaimed ones belong to a lock hold that ended without
+    /// claiming them, and are dropped.
+    fn claim(&self, mark: u64) -> Written {
+        use futures::FutureExt as _;
+        let mine: Vec<_> = {
+            let mut unclaimed = self.unclaimed();
+            unclaimed.waiting.retain(|(seq, _)| *seq >= mark);
+            std::mem::take(&mut unclaimed.waiting)
+        };
+        async move {
+            let mut first = Ok(());
+            for (_, outcome) in mine {
+                let res = outcome
+                    .await
+                    .unwrap_or_else(|_| Err("the grant writer is gone".to_string()));
+                if first.is_ok() {
+                    first = res;
+                }
+            }
+            first
+        }
+        .boxed()
     }
 }
 
@@ -1486,6 +1585,7 @@ impl<K: GrantKind> GrantStore<K> {
         via: Vec<String>,
         account: Option<&str>,
     ) -> Result<String, Denied> {
+        self.within_quota(&holder.principal)?;
         let (instance, opaque) = match self.admission_for(&kind, &scope)? {
             Admission::Instance(id) => (Some(id), false),
             Admission::Opaque => (None, true),
@@ -1588,10 +1688,10 @@ impl<K: GrantKind> GrantStore<K> {
     fn reserve_revisions(&mut self) {
         let Some(writer) = &self.writer else { return };
         self.feed.reserved = self.feed.revision + REVISION_RESERVE;
-        writer.send(WriteOp::Set(
+        writer.set(
             REVISION_KEY.to_string(),
             self.feed.reserved.to_string().into_bytes(),
-        ));
+        );
     }
 
     /// Forget `app`'s change log (the application was removed). A reader
@@ -1715,26 +1815,35 @@ impl<K: GrantKind> GrantStore<K> {
         Arc::clone(&self.feed.logs.entry(app.to_string()).or_default().notify)
     }
 
-    /// Resolves once every grant write made before this call has landed in
-    /// the store (at once when nothing persists), with the first failure
-    /// since the last flush, if a write did not land. Take it under the lock
-    /// and await it after releasing the lock.
-    pub fn flush(&self) -> futures::future::BoxFuture<'static, Result<(), String>> {
+    /// Where the writes the caller is about to make begin: take it, make
+    /// the change, and claim with [`GrantStore::writes_since`], all under
+    /// one hold of the lock (see "Ordered persistence").
+    pub fn write_mark(&self) -> u64 {
+        self.writer.as_ref().map_or(0, Writer::mark)
+    }
+
+    /// Resolves once every grant write made since `mark` has landed (at
+    /// once when nothing persists), with the first of *those* writes'
+    /// failures. Take it under the lock that made the writes and await it
+    /// after releasing the lock.
+    pub fn writes_since(&self, mark: u64) -> Written {
         use futures::FutureExt as _;
         match &self.writer {
-            Some(writer) => {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                writer.send(WriteOp::Flush(tx));
-                rx.map(|r| r.unwrap_or_else(|_| Err("the grant writer is gone".to_string())))
-                    .boxed()
-            }
+            Some(writer) => writer.claim(mark),
             None => futures::future::ready(Ok(())).boxed(),
         }
     }
 
+    /// Every write not yet claimed, landed: for a caller that made all of
+    /// them itself (a restore, a test). A caller sharing the store with
+    /// others takes a mark instead.
+    pub fn flush(&self) -> Written {
+        self.writes_since(0)
+    }
+
     /// Lock `this`, take a [`GrantStore::flush`], release, and await it.
     pub async fn flushed(this: &Arc<Mutex<Self>>) -> Result<(), String> {
-        let flush = this.lock().unwrap().flush();
+        let flush = lock_store(this).flush();
         flush.await
     }
 
@@ -1825,6 +1934,123 @@ impl<K: GrantKind> GrantStore<K> {
             tracing::warn!(token = %t, "a descendant could not be rescoped; revoked");
             self.revoke(&t);
         }
+        Ok(())
+    }
+
+    /// How many grants `token` was narrowed from (0 for a root), counted up
+    /// its `parent` links. Bounded: a chain longer than the store allows (or
+    /// a cycle, which no path writes) counts as too deep.
+    fn depth_of(&self, token: &str) -> usize {
+        let mut depth = 0;
+        let mut at = self.grants.get(token).and_then(|g| g.parent.as_deref());
+        while let Some(parent) = at {
+            depth += 1;
+            if depth > MAX_LINEAGE_DEPTH {
+                break;
+            }
+            at = self.grants.get(parent).and_then(|g| g.parent.as_deref());
+        }
+        depth
+    }
+
+    /// `quota` when `principal` already holds [`MAX_GRANTS_PER_PRINCIPAL`]
+    /// live grants. A scan: issuing is rare next to admitting, and a count
+    /// kept beside the map would have to follow every removal path.
+    fn within_quota(&self, principal: &Principal) -> Result<(), Denied> {
+        let now = Instant::now();
+        let held = self
+            .grants
+            .values()
+            .filter(|g| g.expires > now && !g.cancel.is_cancelled())
+            .filter(|g| same_principal(&g.principal, principal))
+            .count();
+        if held >= MAX_GRANTS_PER_PRINCIPAL {
+            tracing::info!(principal = %principal.id, held, "grant refused: the principal's quota is full");
+            return Err(Denied::Quota);
+        }
+        Ok(())
+    }
+
+    /// Hold a copy of a grant issued elsewhere, under the token it has
+    /// there: what a holder that admits calls in-process from a mirror of
+    /// what a daemon holds does (witmproxy's plugin grants). The rules are
+    /// [`GrantStore::issue_for`]'s (a canonical scope that compiles against
+    /// the kind's environment, the principal's quota); the token is the
+    /// caller's, and a token already in the store is refused rather than
+    /// replaced. Nothing is logged in a feed or persisted: the copy's
+    /// authority is the original, wherever it lives.
+    pub fn adopt(
+        &mut self,
+        token: &str,
+        kind: K,
+        scope: EzScope,
+        summary: String,
+        ttl: Duration,
+        principal: Principal,
+    ) -> Result<(), Denied> {
+        if self.grants.contains_key(token) {
+            return Err(Denied::Unsupported(
+                "a grant under that token is already held".to_string(),
+            ));
+        }
+        self.within_quota(&principal)?;
+        let (instance, opaque) = match self.admission_for(&kind, &scope)? {
+            Admission::Instance(id) => (Some(id), false),
+            Admission::Opaque => (None, true),
+            Admission::Unrestricted => (None, false),
+        };
+        self.grants.insert(
+            token.to_string(),
+            Grant {
+                kind,
+                scope,
+                instance,
+                opaque,
+                app: None,
+                subject: None,
+                revision: 0,
+                parent: None,
+                account: None,
+                summary,
+                expires: Instant::now() + ttl,
+                principal,
+                cancel: CancellationToken::new(),
+                remote: None,
+                via: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Move a live grant to `scope` where it stands: same token, recompiled,
+    /// counters kept ([`ezcap::Membrane::set_scope`]). Unlike
+    /// [`GrantStore::rescope`] the scope is absolute, not conjoined, so it
+    /// is for a mirror following the original's state (see
+    /// [`GrantStore::adopt`]), never for a caller narrowing a grant it holds.
+    /// A scope that is not canonical or does not compile changes nothing;
+    /// a grant with no instance takes only an unrestricted scope.
+    pub fn set_scope_in_place(&mut self, token: &str, scope: &EzScope) -> Result<(), Denied> {
+        let (kind, instance) = {
+            let g = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
+            if g.expires <= Instant::now() || g.cancel.is_cancelled() {
+                return Err(Denied::Revoked);
+            }
+            (g.kind.clone(), g.instance.clone())
+        };
+        if canonical_scope(scope)? != *scope {
+            return Err(Denied::InvalidScope(
+                "the scope is not in canonical form".to_string(),
+            ));
+        }
+        match &instance {
+            Some(id) => self
+                .membranes
+                .set_scope(&kind.env_key(), id, scope)
+                .map_err(|e| Denied::InvalidScope(e.to_string()))?,
+            None if is_unrestricted(scope) => {}
+            None => return Err(no_environment(&kind.env_key())),
+        }
+        self.set_scope(token, scope.clone());
         Ok(())
     }
 
@@ -1968,7 +2194,7 @@ impl<K: GrantKind> GrantStore<K> {
                 }
             }
             for key in stale {
-                writer.send(WriteOp::Delete(key));
+                writer.delete(key);
             }
             me.writer = Some(writer);
             me.feed.revision = max_revision;
@@ -1990,6 +2216,16 @@ impl<K: GrantKind> GrantStore<K> {
         now_unix: u64,
     ) -> Option<u64> {
         let kind = K::from_json(&row.kind)?;
+        // A lineage deeper than issuing allows (written before the bound) is
+        // dropped, never restored at a length admission must then walk.
+        if row
+            .parent
+            .as_deref()
+            .is_some_and(|p| self.depth_of(p) >= MAX_LINEAGE_DEPTH)
+        {
+            tracing::warn!(token, "a persisted grant is narrowed too deep; dropped");
+            return None;
+        }
         // The scope entry, as for issuing: a persisted scope with no
         // canonical form (written before the parser, with a comment, say) is
         // dropped, never admitted. One that has a different canonical text
@@ -2092,7 +2328,8 @@ impl<K: GrantKind> GrantStore<K> {
         registered: impl Fn(&str) -> bool,
     ) -> Result<usize, String> {
         let (count, flush) = {
-            let mut me = this.lock().unwrap();
+            let mut me = lock_store(this);
+            let mark = me.write_mark();
             let orphans: Vec<String> = me
                 .grants
                 .iter()
@@ -2105,7 +2342,7 @@ impl<K: GrantKind> GrantStore<K> {
                     count += 1;
                 }
             }
-            (count, me.flush())
+            (count, me.writes_since(mark))
         };
         flush.await.map(|()| count)
     }
@@ -2149,7 +2386,7 @@ impl<K: GrantKind> GrantStore<K> {
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
         };
-        writer.send(WriteOp::Set(format!("grant:{token}"), json));
+        writer.set(format!("grant:{token}"), json);
     }
 
     /// Write the durable rows of a grant and of every grant it was narrowed
@@ -2191,7 +2428,7 @@ impl<K: GrantKind> GrantStore<K> {
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
         };
-        writer.send(WriteOp::Set(format!("account:{key}"), json));
+        writer.set(format!("account:{key}"), json);
     }
 
     /// Drop the durable rows of revoked grants (every one, persisted or not:
@@ -2199,7 +2436,7 @@ impl<K: GrantKind> GrantStore<K> {
     fn unpersist(&self, tokens: Vec<String>) {
         let Some(writer) = &self.writer else { return };
         for token in tokens {
-            writer.send(WriteOp::Delete(format!("grant:{token}")));
+            writer.delete(format!("grant:{token}"));
         }
     }
 
@@ -2275,6 +2512,11 @@ impl<K: GrantKind> GrantStore<K> {
         until: Option<Instant>,
     ) -> Result<String, Denied> {
         let extra = canonical_narrowing(&extra)?;
+        if self.depth_of(token) >= MAX_LINEAGE_DEPTH {
+            return Err(Denied::Unsupported(format!(
+                "too deep: a grant is narrowed at most {MAX_LINEAGE_DEPTH} times below its root"
+            )));
+        }
         let (kind, scope, instance, opaque, holder, expires, cancel, via, remote) = {
             let parent = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
             if parent.expires <= Instant::now() || parent.cancel.is_cancelled() {
@@ -2301,6 +2543,7 @@ impl<K: GrantKind> GrantStore<K> {
                 parent.remote.clone(),
             )
         };
+        self.within_quota(&holder.principal)?;
         let tag = kind.env_key();
         let tag = tag.as_str();
         let instance = match instance {
@@ -2691,7 +2934,8 @@ pub async fn revoke_and_unpair<K: GrantKind>(
     id: &str,
 ) -> Result<bool, String> {
     let (revoked, flush) = {
-        let mut g = grants.lock().unwrap();
+        let mut g = lock_store(grants);
+        let mark = g.write_mark();
         let target = g.grant_target(id);
         let revoked = g.revoke(id);
         if let Some((Some(origin), want, scope)) = target {
@@ -2700,7 +2944,7 @@ pub async fn revoke_and_unpair<K: GrantKind>(
                 .unwrap()
                 .revoke_capability(&origin, &want, &scope);
         }
-        (revoked, g.flush())
+        (revoked, g.writes_since(mark))
     };
     // The grant is gone either way; a failed write means it would come
     // back at a restart, which the caller must hear.
@@ -2719,7 +2963,8 @@ pub async fn rescope_and_unpair<K: GrantKind>(
     extra: &Narrowing,
 ) -> Result<(), Denied> {
     let flush = {
-        let mut g = grants.lock().unwrap();
+        let mut g = lock_store(grants);
+        let mark = g.write_mark();
         let target = g.grant_target(id);
         g.rescope(id, extra)?;
         if let Some((Some(origin), want, scope)) = target {
@@ -2728,7 +2973,7 @@ pub async fn rescope_and_unpair<K: GrantKind>(
                 .unwrap()
                 .revoke_capability(&origin, &want, &scope);
         }
-        g.flush()
+        g.writes_since(mark)
     };
     flush.await.map_err(|e| not_persisted(&e))
 }
@@ -3528,6 +3773,9 @@ pub(crate) struct Issued {
     pub token: String,
     pub pairing: Option<String>,
     pub held: Option<HeldGrant<CapabilityKind>>,
+    /// The issue's own writes landing, claimed under the lock it was issued
+    /// under: what a reply that promises durability awaits.
+    pub written: Written,
 }
 
 /// What `applications.request-for` adds to the consent path: the lifetime
@@ -3756,6 +4004,7 @@ impl BrokerProvider {
         if application.is_some_and(|a| !(a.still_registered)()) {
             return Err(Denied::NotAuthorized);
         }
+        let mark = store.write_mark();
         let token =
             store.issue_under(kind, scope, summary, ttl, holder, via, account.as_deref())?;
         let held = store.held_grant(&token);
@@ -3763,6 +4012,7 @@ impl BrokerProvider {
             token,
             pairing,
             held,
+            written: store.writes_since(mark),
         })
     }
 
@@ -4044,9 +4294,23 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
 
     async fn revoke(&self, _cx: C, grant: String) -> anyhow::Result<()> {
         // Fires the grant's cancellation (tearing down live sessions) and drops
-        // everything narrowed from it, like the app's "Revoke" button.
-        self.store.lock().unwrap().revoke(&grant);
-        Ok(())
+        // everything narrowed from it, like the app's "Revoke" button. Then
+        // waits for its own deletes (m49/6): a revoke whose delete did not
+        // land would bring the grant back at the next restart, and the caller
+        // must hear it. `revoke` returns nothing on the wire, so the failure
+        // is the invocation's error.
+        let written = {
+            let mut store = lock_store(&self.store);
+            let mark = store.write_mark();
+            store.revoke(&grant);
+            store.writes_since(mark)
+        };
+        written.await.map_err(|e| {
+            anyhow::anyhow!(
+                "the grant is revoked, but {}",
+                denied_text(&not_persisted(&e))
+            )
+        })
     }
 }
 
