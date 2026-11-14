@@ -505,9 +505,12 @@ findings, one commit each on `served-fix`, a test first for each fix
 5. **Host details and tokens.** A plugin is told fixed sentences
    (`icanhaz is unreachable`, `… did not answer within the deadline`);
    the detail goes to the host's log at debug. Tokens are logged by
-   `mirror::fingerprint` (the first 16 hex of their SHA-256). Tests: a
-   capturing subscriber sees the supersede line with the fingerprint and
-   no token; a plugin's `unreachable` names no address or socket.
+   `mirror::fingerprint` (the first 16 hex of their SHA-256). Tests: every
+   log macro naming a token in `mirror.rs`, `icanhaz.rs`, `registry.rs`
+   and `served.rs` passes it through `fingerprint` (a capturing
+   subscriber, the first test, failed first as asked, but is not reliable
+   beside the suite's parallel tests, `tracing`'s callsite interest being
+   process-wide); a plugin's `unreachable` names no address or socket.
 6. **Documentation.** `annotate.md` ("Hostile parties") and the README:
    the annotator is a budget-bounded model through `reason`, content can
    steer its own stored labels, `shared-store` serves one sharer's steered
