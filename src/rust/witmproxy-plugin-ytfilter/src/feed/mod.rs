@@ -256,8 +256,9 @@ impl Feed {
     ///
     /// `Ok(None)` when this is not a response the plugin rewrites: a
     /// content type other than JSON or HTML (or a charset other than
-    /// UTF-8), an HTML page without `ytInitialData`, or a body over
-    /// [`MAX_BODY_BYTES`]. A payload with no feed items in it (a player
+    /// UTF-8), an HTML page without `ytInitialData`, a body over
+    /// [`MAX_BODY_BYTES`], or a payload listing more than [`MAX_ITEMS`]
+    /// items. Every string of an item is cut to [`MAX_TEXT_BYTES`]. A payload with no feed items in it (a player
     /// response, the logged-out home page) is `Ok(Some)` with no items.
     ///
     /// `ytInitialPlayerResponse` and everything else in a page is never
@@ -273,7 +274,7 @@ impl Feed {
                     offset: e.valid_up_to(),
                 })?;
                 let root = json::parse_document(text).map_err(FeedError::from)?;
-                Ok(Some(Feed::build(Source::Json, text.to_owned(), root)))
+                Ok(Feed::build(Source::Json, text.to_owned(), root))
             }
             Some(Media::Html) => {
                 let Some((form, start)) = locate(body) else {
@@ -309,7 +310,7 @@ impl Feed {
                             span: start..start + end,
                             form,
                         };
-                        Ok(Some(Feed::build(source, json, root)))
+                        Ok(Feed::build(source, json, root))
                     }
                     Form::JsString => {
                         let end = js_string::find_end(rest, 0)
@@ -326,7 +327,7 @@ impl Feed {
                             span: start..start + end,
                             form,
                         };
-                        Ok(Some(Feed::build(source, json, root)))
+                        Ok(Feed::build(source, json, root))
                     }
                 }
             }
@@ -493,14 +494,21 @@ impl Feed {
         }
     }
 
-    fn build(source: Source, json: String, root: Node) -> Feed {
+    /// `None` when the payload lists more than [`MAX_ITEMS`] items (counted
+    /// as the walk finds them, extracted or not): not a feed this plugin
+    /// reads.
+    fn build(source: Source, json: String, root: Node) -> Option<Feed> {
         let mut walker = Walker {
             text: &json,
             path: Vec::new(),
             found: Vec::new(),
             shelves: Vec::new(),
+            overflow: false,
         };
         walker.walk(&root, None);
+        if walker.overflow {
+            return None;
+        }
         let Walker { found, shelves, .. } = walker;
 
         // Each shelf's item arrays, from every item found in it (extracted
@@ -529,7 +537,11 @@ impl Feed {
             .get("channelMetadataRenderer")
             .get("title")
             .string()
-            .filter(|c| !c.is_empty());
+            .filter(|c| !c.is_empty())
+            .map(|mut c| {
+                cap_text(&mut c);
+                c
+            });
 
         let mut items = Vec::new();
         let mut places = Vec::new();
@@ -540,13 +552,15 @@ impl Feed {
             let Some(mut item) = extract::item(renderer, V::new(&json, node)) else {
                 continue;
             };
+            cap_item(&mut item);
+            // Capped above, so a copy per item is at most MAX_TEXT_BYTES.
             if item.channel.is_none() {
                 item.channel.clone_from(&page_channel);
             }
             items.push(item);
             places.push(place);
         }
-        Feed {
+        Some(Feed {
             source,
             json,
             root,
@@ -554,8 +568,37 @@ impl Feed {
             places,
             shelves,
             changed: false,
-        }
+        })
     }
+}
+
+/// Cut `s` to [`MAX_TEXT_BYTES`], on a character boundary.
+fn cap_text(s: &mut String) {
+    if s.len() > MAX_TEXT_BYTES {
+        let mut end = MAX_TEXT_BYTES;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+}
+
+/// Every string of an item capped; at most 16 badges.
+fn cap_item(item: &mut Item) {
+    cap_text(&mut item.title);
+    for s in [
+        &mut item.channel,
+        &mut item.snippet,
+        &mut item.views,
+        &mut item.age,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        cap_text(s);
+    }
+    item.badges.truncate(16);
+    item.badges.iter_mut().for_each(cap_text);
 }
 
 impl From<ParseError> for FeedError {
@@ -707,6 +750,8 @@ struct Walker<'a> {
     path: Vec<u32>,
     found: Vec<(&'static str, Place)>,
     shelves: Vec<Vec<u32>>,
+    /// Set past [`MAX_ITEMS`]; the walk then stops.
+    overflow: bool,
 }
 
 /// What an element of an array is.
@@ -726,6 +771,9 @@ impl Walker<'_> {
     /// Visit `node` (at `self.path`). The tree is at most
     /// [`json::MAX_DEPTH`] deep, which bounds this recursion.
     fn walk(&mut self, node: &Node, shelf: Option<usize>) {
+        if self.overflow {
+            return;
+        }
         match &node.kind {
             Kind::Object(members) => {
                 if node
@@ -759,6 +807,9 @@ impl Walker<'_> {
                                 shelf,
                             };
                             self.found.push((name, place));
+                            if self.found.len() > MAX_ITEMS {
+                                self.overflow = true;
+                            }
                         }
                         Element::Skipped => {}
                         Element::Shelf => {
