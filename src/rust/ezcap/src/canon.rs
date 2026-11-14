@@ -186,14 +186,78 @@ pub const COMMENT_REFUSED: &str = "a `//` comment (CEL ignores the rest of the l
 
 /// Parse `src` as one CEL expression.
 pub fn parse(src: &str) -> Result<Expr, ParseError> {
+    // Before anything else: nothing longer is read at all (see
+    // `MAX_CLAUSE_BYTES`), whoever sent it.
+    if src.len() > MAX_CLAUSE_BYTES {
+        return err(
+            format!(
+                "a clause is at most {MAX_CLAUSE_BYTES} bytes (this one is {})",
+                src.len()
+            ),
+            0,
+        );
+    }
+    // A clause that nests (parentheses, brackets, unary chains) is parsed
+    // on a thread of its own with a stack sized for the worst the limits
+    // allow: the parser recurses once per nesting level, and an unoptimised
+    // build spends several KiB of stack per level, which a 2 MiB runtime
+    // thread does not have to spare. A flat clause, the common case, is
+    // parsed where it is. The tree that comes back is at most `MAX_DEPTH`
+    // deep, which every walk over it (printing, comparing, dropping) can
+    // afford on any thread.
+    if nesting_estimate(src) <= SHALLOW {
+        return parse_here(src);
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("ezcap-parse".to_string())
+            .stack_size(PARSER_STACK)
+            .spawn_scoped(scope, || parse_here(src))
+            .map_err(|e| ParseError {
+                reason: format!("could not start the parser: {e}"),
+                at: 0,
+            })?
+            .join()
+            .unwrap_or_else(|_| err("the parser failed", 0))
+    })
+}
+
+/// Nesting up to which a clause is parsed on the caller's thread.
+const SHALLOW: usize = 24;
+
+/// The parser thread's stack: room for `MAX_RECURSION` levels in an
+/// unoptimised build (about 5 KiB each, measured), with a wide margin.
+const PARSER_STACK: usize = 16 << 20;
+
+/// An upper bound on how deeply `src` nests: its deepest bracket nesting
+/// plus every `!` and `-` in it (each may start a unary chain). Counted
+/// over raw characters, string literals included, so it never
+/// underestimates; it only decides which thread parses.
+fn nesting_estimate(src: &str) -> usize {
+    let (mut depth, mut deepest, mut unary) = (0usize, 0usize, 0usize);
+    for c in src.chars() {
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '!' | '-' => unary += 1,
+            _ => {}
+        }
+    }
+    deepest + unary
+}
+
+fn parse_here(src: &str) -> Result<Expr, ParseError> {
     let toks = lex(src)?;
     let mut p = Parser {
         toks,
         pos: 0,
-        depth: 0,
+        recursion: 0,
         end: src.chars().count(),
     };
-    let e = p.expr()?;
+    let (e, _) = p.expr()?;
     match p.peek() {
         None => Ok(e),
         Some(t) => Err(ParseError {
@@ -607,14 +671,36 @@ fn number(chars: &[char], i: usize) -> Result<(Tok, usize), ParseError> {
 // the left; the printed form parenthesises every non-primary operand, so
 // the tree, not a reader's idea of precedence, is what the text says.
 
-/// How deep expressions may nest: a guard against a clause built to
-/// exhaust the stack, far beyond any scope a person writes.
-const MAX_DEPTH: usize = 128;
+/// The longest clause this parser reads, in bytes, checked before anything
+/// else: a scope is shown whole at consent, and 4 KiB is already far more
+/// than a person reads there (a hundred-host allow-list fits). It also
+/// bounds the work: lexing, parsing and printing are linear in it, and the
+/// tree has at most a couple of thousand nodes.
+pub const MAX_CLAUSE_BYTES: usize = 4096;
+
+/// How deep the *tree* may be: nodes inside nodes, wherever the nesting
+/// came from (parentheses, a member chain `x.a.b…`, a left-associative chain
+/// `a && b && …`, unary operators). Every walk over a tree (printing,
+/// dropping, comparing, splitting conjuncts) recurses once per level, so
+/// this is what keeps them off the end of the stack: 128 levels of them fit
+/// on a 1 MiB stack in an unoptimised build (`*_at_the_limit_fit`), and a
+/// hundred-alternative `||` chain fits in 128.
+pub const MAX_DEPTH: usize = 128;
+
+/// How deep the parser itself may recurse (it runs on its own large stack
+/// when a clause nests, see `parse`): each level of the tree costs at most
+/// three entries (a parenthesis and a unary operator around it) when the
+/// canonical text is read back, so the guard never refuses a canonical text
+/// whose tree passed `MAX_DEPTH`.
+const MAX_RECURSION: usize = 3 * MAX_DEPTH + 8;
+
+/// An expression and its depth as a tree.
+type Node = (Expr, usize);
 
 struct Parser {
     toks: Vec<Spanned>,
     pos: usize,
-    depth: usize,
+    recursion: usize,
     end: usize,
 }
 
@@ -651,145 +737,211 @@ impl Parser {
         }
     }
 
-    fn nest(&mut self) -> Result<(), ParseError> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
+    fn enter(&mut self) -> Result<(), ParseError> {
+        self.recursion += 1;
+        if self.recursion > MAX_RECURSION {
             return err("an expression nested too deeply", self.at());
         }
         Ok(())
     }
 
-    fn expr(&mut self) -> Result<Expr, ParseError> {
-        self.nest()?;
-        let cond = self.binary(0)?;
-        let e = if self.eat("?") {
-            let then = self.binary(0)?;
-            self.expect(":")?;
-            let otherwise = self.expr()?;
-            Expr::Cond(Box::new(cond), Box::new(then), Box::new(otherwise))
-        } else {
-            cond
-        };
-        self.depth -= 1;
-        Ok(e)
+    fn leave(&mut self) {
+        self.recursion -= 1;
     }
 
-    /// Binary operators by precedence level, loosest first.
-    fn binary(&mut self, level: usize) -> Result<Expr, ParseError> {
-        const LEVELS: &[&[(&str, BinaryOp)]] = &[
-            &[("||", BinaryOp::Or)],
-            &[("&&", BinaryOp::And)],
-            &[
-                ("==", BinaryOp::Eq),
-                ("!=", BinaryOp::Ne),
-                ("<", BinaryOp::Lt),
-                ("<=", BinaryOp::Le),
-                (">", BinaryOp::Gt),
-                (">=", BinaryOp::Ge),
-                ("in", BinaryOp::In),
-            ],
-            &[("+", BinaryOp::Add), ("-", BinaryOp::Sub)],
-            &[
-                ("*", BinaryOp::Mul),
-                ("/", BinaryOp::Div),
-                ("%", BinaryOp::Rem),
-            ],
-        ];
-        let Some(ops) = LEVELS.get(level) else {
-            return self.unary();
+    /// A node over children of depth up to `below`: refused past
+    /// [`MAX_DEPTH`], whichever loop or recursion built it.
+    fn node(&self, e: Expr, below: usize) -> Result<Node, ParseError> {
+        let depth = below + 1;
+        if depth > MAX_DEPTH {
+            return err("an expression nested too deeply", self.at());
+        }
+        Ok((e, depth))
+    }
+
+    fn expr(&mut self) -> Result<Node, ParseError> {
+        self.enter()?;
+        let (cond, dc) = self.binary(0)?;
+        let node = if self.eat("?") {
+            let (then, dt) = self.binary(0)?;
+            self.expect(":")?;
+            let (otherwise, do_) = self.expr()?;
+            self.node(
+                Expr::Cond(Box::new(cond), Box::new(then), Box::new(otherwise)),
+                dc.max(dt).max(do_),
+            )?
+        } else {
+            (cond, dc)
         };
-        let mut left = self.binary(level + 1)?;
+        self.leave();
+        Ok(node)
+    }
+
+    /// The binary operator at the cursor, if any, and its precedence
+    /// (loosest first: `||`, `&&`, relations, `+ -`, `* / %`).
+    fn peek_binary(&self) -> Option<(usize, BinaryOp)> {
+        let op = match self.peek_tok()? {
+            Tok::In => return Some((2, BinaryOp::In)),
+            Tok::Punct(p) => *p,
+            _ => return None,
+        };
+        Some(match op {
+            "||" => (0, BinaryOp::Or),
+            "&&" => (1, BinaryOp::And),
+            "==" => (2, BinaryOp::Eq),
+            "!=" => (2, BinaryOp::Ne),
+            "<" => (2, BinaryOp::Lt),
+            "<=" => (2, BinaryOp::Le),
+            ">" => (2, BinaryOp::Gt),
+            ">=" => (2, BinaryOp::Ge),
+            "+" => (3, BinaryOp::Add),
+            "-" => (3, BinaryOp::Sub),
+            "*" => (4, BinaryOp::Mul),
+            "/" => (4, BinaryOp::Div),
+            "%" => (4, BinaryOp::Rem),
+            _ => return None,
+        })
+    }
+
+    /// Binary operators of precedence `min` or tighter, by precedence
+    /// climbing: one frame per precedence level in play (at most five), not
+    /// one per level of CEL's grammar per parenthesis, which is what keeps
+    /// a deeply parenthesised clause's recursion small.
+    fn binary(&mut self, min: usize) -> Result<Node, ParseError> {
+        let (mut left, mut dl) = self.unary()?;
+        // A loop, not recursion: `a && b && c` grows the tree to the left
+        // one level per operator, and each level is counted (see `node`).
         loop {
-            let op = ops.iter().find(|(sym, _)| match self.peek_tok() {
-                Some(Tok::Punct(p)) => p == sym,
-                Some(Tok::In) => *sym == "in",
-                _ => false,
-            });
-            let Some(&(_, op)) = op else {
-                return Ok(left);
+            let Some((prec, op)) = self.peek_binary().filter(|(p, _)| *p >= min) else {
+                return Ok((left, dl));
             };
             self.pos += 1;
-            let right = self.binary(level + 1)?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
+            let (right, dr) = self.binary(prec + 1)?;
+            (left, dl) = self.node(
+                Expr::Binary(op, Box::new(left), Box::new(right)),
+                dl.max(dr),
+            )?;
         }
     }
 
-    fn unary(&mut self) -> Result<Expr, ParseError> {
-        self.nest()?;
-        let e = if self.eat("!") {
-            Expr::Unary(UnaryOp::Not, Box::new(self.unary()?))
+    // The recursive functions below (`expr`, `binary`, `unary`, `member`,
+    // `primary`) keep their frames small: everything that does not recurse
+    // is in a helper of its own that is off the stack while the recursion
+    // runs. In a debug build the frames had grown to ~13 KiB per
+    // parenthesis, which put a 4 KiB clause within reach of a 2 MiB stack.
+
+    fn unary(&mut self) -> Result<Node, ParseError> {
+        self.enter()?;
+        let node = if self.eat("!") {
+            let (e, d) = self.unary()?;
+            self.node(Expr::Unary(UnaryOp::Not, Box::new(e)), d)?
         } else if self.eat("-") {
-            // `-` directly on a numeric literal is a negative literal (how
-            // cel-cpp reads it, and the only way to write `i64::MIN`), unless
-            // a member access follows: `-1.f()` negates the call.
-            let literal = match self.peek_tok() {
-                Some(Tok::Int(n)) => Some(Tok::Int(*n)),
-                Some(Tok::Double(d)) => Some(Tok::Double(*d)),
-                _ => None,
-            };
-            let suffix = matches!(
-                self.toks.get(self.pos + 1).map(|s| &s.tok),
-                Some(Tok::Punct("." | "["))
-            );
-            match literal {
-                Some(lit) if !suffix => {
-                    let at = self.at();
-                    self.pos += 1;
-                    Expr::Lit(match lit {
-                        Tok::Int(n) => match 0i64.checked_sub_unsigned(n) {
-                            Some(v) => Lit::Int(v),
-                            None => return err("an integer literal out of range", at),
-                        },
-                        Tok::Double(d) => Lit::Double(-d),
-                        _ => return err("a numeric literal", at),
-                    })
+            match self.negative_literal()? {
+                Some(lit) => (Expr::Lit(lit), 1),
+                None => {
+                    let (e, d) = self.unary()?;
+                    self.node(Expr::Unary(UnaryOp::Neg, Box::new(e)), d)?
                 }
-                _ => Expr::Unary(UnaryOp::Neg, Box::new(self.unary()?)),
             }
         } else {
             self.member()?
         };
-        self.depth -= 1;
-        Ok(e)
+        self.leave();
+        Ok(node)
     }
 
-    fn member(&mut self) -> Result<Expr, ParseError> {
-        let mut e = self.primary()?;
+    /// After a `-`: a numeric literal it negates directly (how cel-cpp
+    /// reads it, and the only way to write `i64::MIN`), unless a member
+    /// access follows (`-1.f()` negates the call).
+    #[inline(never)]
+    fn negative_literal(&mut self) -> Result<Option<Lit>, ParseError> {
+        let literal = match self.peek_tok() {
+            Some(Tok::Int(n)) => Some(Tok::Int(*n)),
+            Some(Tok::Double(d)) => Some(Tok::Double(*d)),
+            _ => None,
+        };
+        let suffix = matches!(
+            self.toks.get(self.pos + 1).map(|s| &s.tok),
+            Some(Tok::Punct("." | "["))
+        );
+        let Some(lit) = literal.filter(|_| !suffix) else {
+            return Ok(None);
+        };
+        let at = self.at();
+        self.pos += 1;
+        Ok(Some(match lit {
+            Tok::Int(n) => match 0i64.checked_sub_unsigned(n) {
+                Some(v) => Lit::Int(v),
+                None => return err("an integer literal out of range", at),
+            },
+            Tok::Double(d) => Lit::Double(-d),
+            _ => return err("a numeric literal", at),
+        }))
+    }
+
+    fn member(&mut self) -> Result<Node, ParseError> {
+        let mut node = self.primary()?;
+        // A loop, not recursion: `x.a.b[0].f()` grows the tree one level per
+        // access, and each level is counted (see `node`).
         loop {
-            if self.eat(".") {
-                if self.eat("?") {
-                    return err(
-                        "the optional syntax (`.?`) is not supported in scopes",
-                        self.at(),
-                    );
-                }
-                let name = self.ident()?;
-                if self.eat("(") {
-                    let args = self.args(")")?;
-                    e = Expr::Call {
-                        target: Some(Box::new(e)),
-                        function: name,
-                        args,
-                    };
-                } else {
-                    e = Expr::Select(Box::new(e), name);
-                }
+            node = if self.eat(".") {
+                self.access(node)?
             } else if self.eat("[") {
-                if self.eat("?") {
-                    return err(
-                        "the optional syntax (`[?`) is not supported in scopes",
-                        self.at(),
-                    );
-                }
+                self.refuse_optional("[?")?;
                 let index = self.expr()?;
                 self.expect("]")?;
-                e = Expr::Index(Box::new(e), Box::new(index));
-            } else if matches!(self.peek_tok(), Some(Tok::Punct("{"))) {
-                return err("message construction is not supported in scopes", self.at());
+                self.wrap_index(node, index)?
             } else {
-                return Ok(e);
-            }
+                self.refuse_message()?;
+                return Ok(node);
+            };
         }
+    }
+
+    /// `.name` or `.name(args)` after `target`.
+    #[inline(never)]
+    fn access(&mut self, target: Node) -> Result<Node, ParseError> {
+        self.refuse_optional(".?")?;
+        let name = self.ident()?;
+        let (e, d) = target;
+        if self.eat("(") {
+            let (args, da) = self.args(")")?;
+            self.node(
+                Expr::Call {
+                    target: Some(Box::new(e)),
+                    function: name,
+                    args,
+                },
+                d.max(da),
+            )
+        } else {
+            self.node(Expr::Select(Box::new(e), name), d)
+        }
+    }
+
+    #[inline(never)]
+    fn wrap_index(&mut self, target: Node, index: Node) -> Result<Node, ParseError> {
+        let ((e, d), (i, di)) = (target, index);
+        self.node(Expr::Index(Box::new(e), Box::new(i)), d.max(di))
+    }
+
+    #[inline(never)]
+    fn refuse_optional(&mut self, which: &str) -> Result<(), ParseError> {
+        if self.eat("?") {
+            return err(
+                format!("the optional syntax (`{which}`) is not supported in scopes"),
+                self.at(),
+            );
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn refuse_message(&self) -> Result<(), ParseError> {
+        if matches!(self.peek_tok(), Some(Tok::Punct("{"))) {
+            return err("message construction is not supported in scopes", self.at());
+        }
+        Ok(())
     }
 
     fn ident(&mut self) -> Result<String, ParseError> {
@@ -803,93 +955,116 @@ impl Parser {
         }
     }
 
-    /// Comma-separated expressions up to `close`; a trailing comma is
-    /// allowed in lists, not in calls.
-    fn args(&mut self, close: &str) -> Result<Vec<Expr>, ParseError> {
+    /// Comma-separated expressions up to `close`, with the deepest one's
+    /// depth; a trailing comma is allowed in lists, not in calls.
+    fn args(&mut self, close: &str) -> Result<(Vec<Expr>, usize), ParseError> {
         let mut out = Vec::new();
+        let mut deepest = 0;
         if self.eat(close) {
-            return Ok(out);
+            return Ok((out, deepest));
         }
         loop {
-            out.push(self.expr()?);
+            let (e, d) = self.expr()?;
+            out.push(e);
+            deepest = deepest.max(d);
             if self.eat(close) {
-                return Ok(out);
+                return Ok((out, deepest));
             }
             self.expect(",")?;
             if close == "]" && self.eat(close) {
-                return Ok(out);
+                return Ok((out, deepest));
             }
         }
     }
 
-    fn primary(&mut self) -> Result<Expr, ParseError> {
+    fn primary(&mut self) -> Result<Node, ParseError> {
+        // Parentheses add no level to the tree: `((x))` is `x`. (Their
+        // recursion is bounded by `MAX_RECURSION`.)
+        if self.eat("(") {
+            let node = self.expr()?;
+            self.expect(")")?;
+            return Ok(node);
+        }
+        self.atom()
+    }
+
+    /// Everything but a parenthesis: a literal, an identifier or a global
+    /// call, a list, a map.
+    #[inline(never)]
+    fn atom(&mut self) -> Result<Node, ParseError> {
         let at = self.at();
         let Some(tok) = self.peek_tok().cloned() else {
             return err("an expression ended early", at);
         };
         self.pos += 1;
-        Ok(match tok {
+        let lit = |l: Lit| Ok((Expr::Lit(l), 1));
+        match tok {
             Tok::Ident(name) => {
                 if self.eat("(") {
-                    Expr::Call {
-                        target: None,
-                        function: name,
-                        args: self.args(")")?,
-                    }
+                    let (args, da) = self.args(")")?;
+                    self.node(
+                        Expr::Call {
+                            target: None,
+                            function: name,
+                            args,
+                        },
+                        da,
+                    )
                 } else {
-                    Expr::Ident(name)
+                    Ok((Expr::Ident(name), 1))
                 }
             }
             Tok::Int(n) => match i64::try_from(n) {
-                Ok(v) => Expr::Lit(Lit::Int(v)),
-                Err(_) => return err("an integer literal out of range", at),
+                Ok(v) => lit(Lit::Int(v)),
+                Err(_) => err("an integer literal out of range", at),
             },
-            Tok::Uint(n) => Expr::Lit(Lit::Uint(n)),
-            Tok::Double(d) => Expr::Lit(Lit::Double(d)),
-            Tok::Str(s) => Expr::Lit(Lit::String(s)),
-            Tok::Bytes(b) => Expr::Lit(Lit::Bytes(b)),
-            Tok::True => Expr::Lit(Lit::Bool(true)),
-            Tok::False => Expr::Lit(Lit::Bool(false)),
-            Tok::Null => Expr::Lit(Lit::Null),
-            Tok::Punct("(") => {
-                let e = self.expr()?;
-                self.expect(")")?;
-                e
+            Tok::Uint(n) => lit(Lit::Uint(n)),
+            Tok::Double(d) => lit(Lit::Double(d)),
+            Tok::Str(s) => lit(Lit::String(s)),
+            Tok::Bytes(b) => lit(Lit::Bytes(b)),
+            Tok::True => lit(Lit::Bool(true)),
+            Tok::False => lit(Lit::Bool(false)),
+            Tok::Null => lit(Lit::Null),
+            Tok::Punct("[") => {
+                let (items, d) = self.args("]")?;
+                self.node(Expr::List(items), d)
             }
-            Tok::Punct("[") => Expr::List(self.args("]")?),
-            Tok::Punct("{") => {
-                let mut entries = Vec::new();
-                if !self.eat("}") {
-                    loop {
-                        if self.eat("?") {
-                            return err(
-                                "optional map entries (`?k: v`) are not supported in scopes",
-                                at,
-                            );
-                        }
-                        let k = self.expr()?;
-                        self.expect(":")?;
-                        let v = self.expr()?;
-                        entries.push((k, v));
-                        if self.eat("}") {
-                            break;
-                        }
-                        self.expect(",")?;
-                        if self.eat("}") {
-                            break;
-                        }
-                    }
+            Tok::Punct("{") => self.map(at),
+            Tok::Punct(".") => err(
+                "a leading `.` on an identifier is not supported in scopes",
+                at,
+            ),
+            other => err(format!("unexpected `{other}`"), at),
+        }
+    }
+
+    /// A map literal's entries, after its `{`.
+    fn map(&mut self, at: usize) -> Result<Node, ParseError> {
+        let mut entries = Vec::new();
+        let mut deepest = 0;
+        if !self.eat("}") {
+            loop {
+                if self.eat("?") {
+                    return err(
+                        "optional map entries (`?k: v`) are not supported in scopes",
+                        at,
+                    );
                 }
-                Expr::Map(entries)
+                let (k, dk) = self.expr()?;
+                self.expect(":")?;
+                let (v, dv) = self.expr()?;
+                entries.push((k, v));
+                deepest = deepest.max(dk).max(dv);
+                if self.eat("}") {
+                    break;
+                }
+                self.expect(",")?;
+                if self.eat("}") {
+                    break;
+                }
             }
-            Tok::Punct(".") => {
-                return err(
-                    "a leading `.` on an identifier is not supported in scopes",
-                    at,
-                );
-            }
-            other => return err(format!("unexpected `{other}`"), at),
-        })
+        }
+        self.node(Expr::Map(entries), deepest)
     }
 }
 
@@ -1227,8 +1402,79 @@ mod tests {
                 Err(e) => assert!(e.reason.contains(reason), "{src:?}: {e}"),
             }
         }
-        let deep = format!("{}x{}", "(".repeat(200), ")".repeat(200));
+        let deep = format!("{}x{}", "(".repeat(300), ")".repeat(300));
         assert!(canonical(&deep).is_err());
+    }
+
+    /// Second host review, B2: chains built by the parser's loops (member
+    /// access, left-associative operators) were not counted against the
+    /// depth limit, and the recursive walks over the tree (printing,
+    /// dropping, comparing) overflowed the stack. Each is refused, quickly.
+    #[test]
+    fn long_chains_are_refused_quickly() {
+        let started = std::time::Instant::now();
+        let chains = [
+            format!("x{}", ".a".repeat(50_000)),
+            format!("a{}", "&&a".repeat(50_000)),
+            format!("a{}", " || a".repeat(50_000)),
+            format!("x{}", "+x".repeat(50_000)),
+            format!("x{}", "[0]".repeat(50_000)),
+            format!("x{}", ".f()".repeat(50_000)),
+            format!("{}x", "!".repeat(50_000)),
+            format!("{}x{}", "(".repeat(50_000), ")".repeat(50_000)),
+            format!("x.a{}", ".a".repeat(1_000)),
+            format!("a{}", "&&a".repeat(1_000)),
+        ];
+        for chain in &chains {
+            assert!(canonical(chain).is_err(), "{} bytes accepted", chain.len());
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// The deepest inputs the limits accept parse, print, compare and drop
+    /// on a thread with half the stack a tokio worker has.
+    fn fits_in_a_small_stack(src: String) {
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let tree = parse(&src).expect("at the limit");
+                let printed = tree.to_string();
+                let again = parse(&printed).expect("its canonical text reads back");
+                assert!(again == tree);
+                assert!(contains(&tree, &again));
+                assert!(!conjuncts(&tree).is_empty());
+                let _ = crate::profile::render(&printed);
+                drop((tree, again));
+            })
+            .expect("spawn")
+            .join()
+            .expect("no overflow");
+    }
+
+    #[test]
+    fn redundant_parentheses_at_the_limit_fit() {
+        let n = MAX_RECURSION / 2 - 1;
+        fits_in_a_small_stack(format!("{}x{}", "(".repeat(n), ")".repeat(n)));
+    }
+
+    #[test]
+    fn a_left_chain_at_the_limit_fits() {
+        fits_in_a_small_stack(format!("a{}", " && a".repeat(MAX_DEPTH - 2)));
+        fits_in_a_small_stack(format!("a{}", " + a".repeat(MAX_DEPTH - 2)));
+    }
+
+    #[test]
+    fn a_unary_chain_at_the_limit_fits() {
+        fits_in_a_small_stack(format!("{}x", "!".repeat(MAX_DEPTH - 1)));
+    }
+
+    #[test]
+    fn a_member_chain_at_the_limit_fits() {
+        fits_in_a_small_stack(format!("x{}", ".a".repeat(MAX_DEPTH - 1)));
     }
 
     /// Second host review, B1: doubles are compared by value bits, so

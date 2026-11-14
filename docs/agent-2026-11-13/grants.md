@@ -623,3 +623,14 @@ another principal's holdings.
   double has one printed spelling, and no two doubles share one. The
   property generator gained doubles, arithmetic and a signed-zero
   mutation; it fails on the old equality.
+- **B2, stack overflow on long chains.** The parser's loops (member
+  access, left-associative operators) built trees without counting their
+  depth, and the recursive walks over those trees overflowed the stack:
+  `x` followed by 50,000 `.a`, or `a&&a&&…`, sent by any page or peer,
+  aborted the daemon. A clause is now at most 4 KiB, refused before it is
+  read. 4 KiB is already more than anyone reads at consent, a hundred-host
+  allow-list fits in it, and it bounds the tree to a couple of thousand
+  nodes. Tree depth is counted wherever a node is built and capped at
+  128. Parentheses add no level. The parser recurses once per nesting
+  level and spends several KiB of stack per level in a debug build, so a
+  clause that nests is parsed on a thread with a 16 MiB stack.

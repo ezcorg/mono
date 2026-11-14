@@ -4304,6 +4304,46 @@ mod tests {
             .is_err());
     }
 
+    /// Second host review, B2: a page sends a scope built to be one long
+    /// chain (`x.a.a…`, `a&&a&&…`). It reaches the scope entry before the
+    /// host allow-list, so it must be refused there, quickly, without the
+    /// daemon's stack overflowing.
+    #[tokio::test]
+    async fn a_page_cannot_overflow_the_stack_with_a_long_scope() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let provider = BrokerProvider::new(
+            GrantStore::shared(),
+            Consent::AutoApprove,
+            Pairings::shared(),
+        );
+        let page = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        for allow in [
+            format!("x{}", ".a".repeat(50_000)),
+            format!("a{}", "&&a".repeat(50_000)),
+        ] {
+            let res = provider
+                .request_scoped(
+                    page.clone(),
+                    terminal_want(),
+                    wire_scope(&allow),
+                    "deep".to_string(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(res, Err(Denied::InvalidScope(_))),
+                "{} bytes",
+                allow.len()
+            );
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     /// Second host review, B1: `-0.0 == 0.0` as doubles, so tree equality
     /// said a re-request with `1.0 / 0.0 > 0.0` (always true) was the
     /// approved `1.0 / -0.0 > 0.0` (always false), and the pairing skipped
