@@ -2264,6 +2264,7 @@ mod tests {
                 base_url: String::new(),
                 api_key: String::new(),
                 models: vec!["echo".to_string()],
+                max_output: crate::providers::DEFAULT_MAX_OUTPUT,
             }],
             None,
         ));

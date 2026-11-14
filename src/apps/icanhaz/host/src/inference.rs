@@ -20,12 +20,14 @@
 //! to the grant's lineage and to the provider's day, the clause is evaluated
 //! with that charge counted (so one call cannot reserve past the limit
 //! either), and a refused call's charge is rolled back, all before the next
-//! call is admitted. The usage frame corrects both to the real figure. A stream that
-//! ends any other way (the caller gone, the grant revoked, a provider error
-//! after output, no usage frame) keeps the reservation as its charge, so
-//! dropping a stream never spends less than finishing it. The provider's day
-//! total is written back to the store at both steps, so a budget clause holds
-//! across restarts.
+//! call is admitted. `max-tokens` is clamped to the backend's `max_output`,
+//! so a requester cannot size its own reservation without bound. The usage
+//! frame corrects both counters to the real figure. A stream that ends any
+//! other way (the caller gone, the grant revoked, a provider error, no usage
+//! frame) is charged its input estimate and the output generated until
+//! then: near what the provider billed, rather than a reservation nothing
+//! was spent on. The provider's day total is written back to the store at
+//! both steps, so `state.day_tokens` holds across restarts.
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
@@ -33,7 +35,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use wit_bindgen_wrpc::bytes::Bytes;
 
 use crate::broker::{denied_text, AdmitCall, GrantStore};
-use crate::providers::{Frame, Providers, Request};
+use crate::providers::{Frame, Providers, Request, DEFAULT_MAX_OUTPUT};
 use crate::raw::ClientRequest;
 use crate::store::today;
 
@@ -130,14 +132,15 @@ impl InferenceProvider {
         self.relay(self.providers.complete(provider, req), hold)
     }
 
-    /// Pass a provider's frames on as bytes, settling `hold` as they pass:
-    /// the usage frame corrects the reservation to the real figure, and a
-    /// provider error before any output gives back its output part (nothing
-    /// was generated; the input may still have been read and billed, so its
-    /// estimate stays). Leaving the loop any other way keeps the reservation
-    /// whole: the caller went away (its next frame fails to send, and the
-    /// provider's stream is dropped with the rest unread) or the stream ended
-    /// with no usage frame.
+    /// Pass a provider's frames on as bytes, settling `hold` exactly once:
+    /// a usage frame with a real figure corrects the reservation to it;
+    /// every other ending (a provider error, a usage frame reporting
+    /// nothing, the caller gone, the stream ended with no usage frame) is
+    /// charged the input estimate and the output generated so far
+    /// ([`Hold::settle_estimate`]). The caller going away is seen at the next
+    /// frame, which fails to send; the provider's stream is then dropped with
+    /// the rest unread, and that frame, generated and billed all the same,
+    /// is counted.
     fn relay(
         &self,
         frames: impl futures::Stream<Item = Frame> + Send + 'static,
@@ -151,20 +154,32 @@ impl InferenceProvider {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         tokio::spawn(async move {
             let mut frames = Box::pin(frames);
-            let mut produced = false;
+            // Output bytes the provider generated, as the frames carry them.
+            let mut generated = 0usize;
+            let mut settled = false;
             while let Some(frame) = frames.next().await {
+                // Settled before the ending frame is passed on, so a caller
+                // that has read it sees the counters it implies.
                 match &frame {
-                    Frame::Text(_) | Frame::ToolCall(_) => produced = true,
-                    // Settled before it is passed on, so a caller that has
-                    // read the usage frame sees the counters it reports.
-                    Frame::Usage { .. } => hold.settle(frame.tokens()).await,
-                    Frame::Error(_) if !produced => hold.refund_output().await,
-                    Frame::Error(_) => {}
+                    Frame::Text(text) => generated += text.len(),
+                    Frame::ToolCall(call) => generated += call.name.len() + call.arguments.len(),
+                    Frame::Usage { .. } if frame.tokens() > 0 => {
+                        hold.settle(frame.tokens()).await;
+                        settled = true;
+                    }
+                    // No real figure: a server that does not report usage.
+                    Frame::Usage { .. } | Frame::Error(_) => {
+                        hold.settle_estimate(generated).await;
+                        settled = true;
+                    }
                 }
                 let done = matches!(frame, Frame::Usage { .. } | Frame::Error(_));
                 if tx.send(frame.encode()).is_err() || done {
                     break;
                 }
+            }
+            if !settled {
+                hold.settle_estimate(generated).await;
             }
         });
         crate::session::grant_scoped(Box::pin(UnboundedReceiverStream::new(rx)), revocation, ())
@@ -199,15 +214,21 @@ impl InferenceProvider {
                 }
                 // The clause sees the bound the call runs under: a `0` is
                 // the ceiling, else `call.args.request.max_tokens <= 1000`
-                // would pass a request that left the bound to the host.
-                let admit = AdmitCall::new("complete")
-                    .arg("request.model", request.model.clone())
-                    .arg(
-                        "request.max_tokens",
-                        i64::from(effective_max_tokens(request.max_tokens)),
-                    );
+                // would pass a request that left the bound to the host; and
+                // a request over the backend's `max_output` is clamped.
+                let admit_under = |max_output: u32| {
+                    AdmitCall::new("complete")
+                        .arg("request.model", request.model.clone())
+                        .arg(
+                            "request.max_tokens",
+                            i64::from(effective_max_tokens(request.max_tokens, max_output)),
+                        )
+                };
                 let remote = me.store.lock().unwrap().remote_of(&token);
                 if let Some(remote) = remote {
+                    // No local backend: the issuer clamps to its own; the
+                    // local clause sees the default ceiling's clamp.
+                    let admit = admit_under(DEFAULT_MAX_OUTPUT);
                     // The issuing daemon reserves and settles the budget;
                     // here only the proxy grant's own clause is admitted
                     // (see `complete_remote` for its counters).
@@ -237,15 +258,16 @@ impl InferenceProvider {
                             provider.name
                         )
                     })?;
-                let reservation = Reservation::of(&request);
+                let admit = admit_under(provider.max_output);
+                let reservation = Reservation::of(&request, provider.max_output);
                 let hold = me.admit_and_reserve(&token, &provider.name, day, admit, reservation)?;
                 hold.persist(reservation.total()).await;
-                // A request that leaves the bound to the provider is sent the
-                // ceiling it was reserved at: a provider's own default may be
-                // far larger, and a caller that drops the stream would then
-                // spend past its reservation unseen.
+                // The request is sent the bound it was reserved at: a
+                // provider's own default may be far larger than the ceiling,
+                // and a request over `max_output` is clamped to it, so the
+                // reservation is a real bound on what the call can generate.
                 let mut request = request;
-                request.max_tokens = effective_max_tokens(request.max_tokens);
+                request.max_tokens = effective_max_tokens(request.max_tokens, provider.max_output);
                 Ok(me.native_complete(hold, &provider, from_client_request(request)))
             })
         });
@@ -386,13 +408,18 @@ impl InferenceProvider {
 /// leaves `max-tokens` to the provider (`0`).
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 
-/// The output bound a request is reserved at and sent with.
-fn effective_max_tokens(requested: u32) -> u32 {
-    if requested == 0 {
+/// The output bound a request is reserved at and sent with: what it asked
+/// for ([`DEFAULT_MAX_TOKENS`] for `0`), at most the backend's `max_output`.
+/// The requester does not size its own reservation without bound: a huge
+/// `max-tokens` would otherwise hold that much of the provider's day until
+/// it settles.
+fn effective_max_tokens(requested: u32, max_output: u32) -> u32 {
+    let asked = if requested == 0 {
         DEFAULT_MAX_TOKENS
     } else {
         requested
-    }
+    };
+    asked.min(max_output.max(1))
 }
 
 /// What a completion is charged at admission, before the provider says what
@@ -407,12 +434,13 @@ struct Reservation {
     /// every turn's content and tool calls, and the tools offered (their
     /// schemas are sent as input too). Roles and framing are not.
     input: i64,
-    /// `max-tokens`, or [`DEFAULT_MAX_TOKENS`].
+    /// `max-tokens`, or [`DEFAULT_MAX_TOKENS`], clamped to the backend's
+    /// `max_output` ([`effective_max_tokens`]).
     output: i64,
 }
 
 impl Reservation {
-    fn of(request: &ClientRequest) -> Self {
+    fn of(request: &ClientRequest, max_output: u32) -> Self {
         let system = request.system.as_deref().map_or(0, str::len);
         let turns: usize = request
             .messages
@@ -433,7 +461,7 @@ impl Reservation {
         let bytes = system + turns + tools;
         Self {
             input: i64::try_from(bytes.div_ceil(3)).unwrap_or(i64::MAX),
-            output: i64::from(effective_max_tokens(request.max_tokens)),
+            output: i64::from(effective_max_tokens(request.max_tokens, max_output)),
         }
     }
 
@@ -446,7 +474,7 @@ impl Reservation {
 /// it.
 #[cfg(test)]
 pub(crate) fn reservation_for(request: &ClientRequest) -> i64 {
-    Reservation::of(request).total()
+    Reservation::of(request, DEFAULT_MAX_OUTPUT).total()
 }
 
 /// A completion's reservation, charged to its grant's lineage and its
@@ -465,18 +493,24 @@ struct Hold {
 
 impl Hold {
     /// The usage frame: correct the reservation to the real figure, which
-    /// may be less or more. A frame reporting no tokens at all is a provider
-    /// that does not report usage (an OpenAI-compatible server without
-    /// `stream_options`), not a free call: the reservation stands.
+    /// may be less or more.
     async fn settle(&self, real: i64) {
-        if real > 0 {
-            self.adjust(real - self.reservation.total()).await;
-        }
+        self.adjust(real - self.reservation.total()).await;
     }
 
-    /// A provider error before any output: give back the output part.
-    async fn refund_output(&self) {
-        self.adjust(-self.reservation.output).await;
+    /// A stream that ends with no real figure (the caller went away, the
+    /// grant was revoked, the provider failed, or it reported no usage):
+    /// charge the input estimate and the output generated so far,
+    /// `generated` bytes over 3 rounded up (the input's rule, on the high
+    /// side), at most the output reserved. Keeping the whole reservation
+    /// instead let a holder pin the provider's day for every other grant by
+    /// asking for a large `max-tokens` and dropping each stream at once.
+    async fn settle_estimate(&self, generated: usize) {
+        let output = i64::try_from(generated.div_ceil(3))
+            .unwrap_or(i64::MAX)
+            .min(self.reservation.output);
+        let charge = self.reservation.input.saturating_add(output);
+        self.adjust(charge - self.reservation.total()).await;
     }
 
     /// Charge `delta` (negative to give back) to the grant's lineage and the
@@ -649,17 +683,19 @@ mod tests {
     /// [`HELLO`] reserved with `max-tokens` 10.
     const HELLO_RESERVED: i64 = 4 + 10;
 
+    fn echo_config() -> ProviderConfig {
+        ProviderConfig {
+            name: "echo".to_string(),
+            kind: ProviderKind::Echo,
+            base_url: String::new(),
+            api_key: String::new(),
+            models: vec!["echo".to_string()],
+            max_output: crate::providers::DEFAULT_MAX_OUTPUT,
+        }
+    }
+
     fn echo() -> Arc<Providers> {
-        Arc::new(Providers::new(
-            vec![ProviderConfig {
-                name: "echo".to_string(),
-                kind: ProviderKind::Echo,
-                base_url: String::new(),
-                api_key: String::new(),
-                models: vec!["echo".to_string()],
-            }],
-            None,
-        ))
+        Arc::new(Providers::new(vec![echo_config()], None))
     }
 
     fn inference_grant(grants: &Arc<Mutex<GrantStore>>, allow: &str) -> String {
@@ -833,14 +869,17 @@ mod tests {
     #[tokio::test]
     async fn max_tokens_zero_reserves_the_default_ceiling() {
         assert_eq!(
-            Reservation::of(&request(HELLO, 0)),
+            Reservation::of(&request(HELLO, 0), DEFAULT_MAX_OUTPUT),
             Reservation {
                 input: 4,
                 output: i64::from(DEFAULT_MAX_TOKENS)
             }
         );
-        assert_eq!(effective_max_tokens(0), DEFAULT_MAX_TOKENS);
-        assert_eq!(effective_max_tokens(7), 7);
+        assert_eq!(
+            effective_max_tokens(0, DEFAULT_MAX_OUTPUT),
+            DEFAULT_MAX_TOKENS
+        );
+        assert_eq!(effective_max_tokens(7, DEFAULT_MAX_OUTPUT), 7);
 
         let grants = GrantStore::shared();
         let token = inference_grant(&grants, "state.tokens < 100000");
@@ -870,14 +909,53 @@ mod tests {
         .await;
     }
 
+    /// Host review A4: the backend's `max_output` clamps what a request
+    /// may reserve (and what the clause sees, and what is sent).
+    #[tokio::test]
+    async fn max_tokens_is_clamped_to_the_backends_max_output() {
+        assert_eq!(effective_max_tokens(100_000, 50), 50);
+        assert_eq!(effective_max_tokens(0, 50), 50);
+        assert_eq!(effective_max_tokens(20, 50), 20);
+        assert_eq!(
+            effective_max_tokens(u32::MAX, DEFAULT_MAX_OUTPUT),
+            DEFAULT_MAX_OUTPUT
+        );
+
+        let providers = Arc::new(Providers::new(
+            vec![ProviderConfig {
+                max_output: 50,
+                ..echo_config()
+            }],
+            None,
+        ));
+        let grants = GrantStore::shared();
+        let token = inference_grant(
+            &grants,
+            "state.tokens < 100000 && call.args.request.max_tokens <= 50",
+        );
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let stream = complete(token.clone(), request(HELLO, 1_000_000))
+            .await
+            .expect("clamped to 50, under the clause");
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 50);
+        drain(stream).await;
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_REAL);
+
+        // The declaration carries the setting, so a backend can set it.
+        assert!(Providers::declared()
+            .fields
+            .iter()
+            .any(|f| f.name == "max_output"));
+    }
+
     /// The input estimate counts the system prompt, the turns' tool calls
     /// and the tools offered, and rounds up.
     #[test]
     fn the_input_estimate_counts_everything_sent_and_rounds_up() {
         let mut req = request("abcd", 1);
-        assert_eq!(Reservation::of(&req).input, 2);
+        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 2);
         req.system = Some("xy".to_string());
-        assert_eq!(Reservation::of(&req).input, 2);
+        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 2);
         req.messages[0].tool_calls.push(crate::raw::ClientToolCall {
             id: "call-1".to_string(),
             name: "abc".to_string(),
@@ -889,7 +967,7 @@ mod tests {
             parameters: "{}".to_string(),
         });
         // 4 + 2 + (3 + 2) + (3 + 1 + 2) = 17 bytes.
-        assert_eq!(Reservation::of(&req).input, 6);
+        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 6);
     }
 
     /// Admit and reserve [`HELLO`] on `token`, then relay frames the test
@@ -910,7 +988,7 @@ mod tests {
                 "echo",
                 day,
                 AdmitCall::new("complete"),
-                Reservation::of(&request(HELLO, 10)),
+                Reservation::of(&request(HELLO, 10), DEFAULT_MAX_OUTPUT),
             )
             .expect("admitted");
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
@@ -918,10 +996,13 @@ mod tests {
         (tx, out)
     }
 
-    /// A caller that goes away before the usage frame is charged its whole
-    /// reservation: the usage frame that follows is never read.
+    /// Host review A4: a caller that goes away before the usage frame is
+    /// charged its input estimate and the output generated so far, not the
+    /// whole reservation, so dropping streams cannot pin a provider's day
+    /// with reservations nothing was spent on. The usage frame that follows
+    /// is never read.
     #[tokio::test]
-    async fn a_stream_dropped_before_its_usage_frame_keeps_the_reservation() {
+    async fn a_stream_dropped_before_its_usage_frame_is_charged_what_was_generated() {
         let grants = GrantStore::shared();
         let token = inference_grant(&grants, "state.tokens < 100000");
         let (frames, mut out) = held(&grants, &token).await;
@@ -931,7 +1012,8 @@ mod tests {
         out.next().await.expect("the first delta");
         drop(out);
         // The relay finds the caller gone at the next frame and stops
-        // reading, dropping the provider's stream.
+        // reading, dropping the provider's stream. That frame was generated
+        // (and billed) all the same, so it counts.
         let _ = frames.send(Frame::Text("there".to_string()));
         let _ = frames.send(Frame::Usage {
             input_tokens: 2,
@@ -940,13 +1022,16 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), frames.closed())
             .await
             .expect("the relay stops");
-        assert_eq!(counter(&grants, &token, "tokens"), HELLO_RESERVED);
+        // Settling runs as the relay ends; wait for it.
+        tokio::task::yield_now().await;
+        // The input estimate (4) and "hello there" (11 bytes: 4).
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 4);
     }
 
     /// A stream that ends with no usage frame, or with a usage frame that
-    /// reports nothing, keeps the reservation too.
+    /// reports nothing, is charged the same estimate.
     #[tokio::test]
-    async fn a_stream_with_no_usage_keeps_the_reservation() {
+    async fn a_stream_with_no_usage_is_charged_what_was_generated() {
         let grants = GrantStore::shared();
         let token = inference_grant(&grants, "state.tokens < 100000");
 
@@ -954,7 +1039,7 @@ mod tests {
         frames.send(Frame::Text("hello".to_string())).unwrap();
         drop(frames);
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), HELLO_RESERVED);
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 2);
 
         let (frames, out) = held(&grants, &token).await;
         frames
@@ -964,13 +1049,13 @@ mod tests {
             })
             .unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 2 * HELLO_RESERVED);
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 2 + 4);
     }
 
-    /// A provider error before any output gives the output part back and
-    /// keeps the input estimate; after output, the whole reservation stands.
+    /// A provider error is charged the input estimate and what was
+    /// generated before it; the estimate never exceeds the reservation.
     #[tokio::test]
-    async fn a_provider_error_refunds_the_output_only_before_any_output() {
+    async fn a_provider_error_is_charged_the_input_and_what_was_generated() {
         let grants = GrantStore::shared();
         let token = inference_grant(&grants, "state.tokens < 100000");
 
@@ -983,7 +1068,17 @@ mod tests {
         frames.send(Frame::Text("hello".to_string())).unwrap();
         frames.send(Frame::Error("reset".to_string())).unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + HELLO_RESERVED);
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 4 + 2);
+
+        // 300 bytes would be 100 tokens, but only 10 were reserved.
+        let (frames, out) = held(&grants, &token).await;
+        frames.send(Frame::Text("x".repeat(300))).unwrap();
+        drop(frames);
+        drain(out).await;
+        assert_eq!(
+            counter(&grants, &token, "tokens"),
+            4 + 4 + 2 + HELLO_RESERVED
+        );
     }
 
     /// A narrowed child's calls are reserved against its parent's budget

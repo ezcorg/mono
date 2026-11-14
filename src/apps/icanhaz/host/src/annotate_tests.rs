@@ -90,6 +90,7 @@ fn echo_provider() -> crate::providers::ProviderConfig {
         base_url: String::new(),
         api_key: String::new(),
         models: vec!["echo".to_string()],
+        max_output: crate::providers::DEFAULT_MAX_OUTPUT,
     }
 }
 
@@ -1323,6 +1324,7 @@ async fn five_items_through_a_real_model() {
         api_key: std::env::var("ICANHAZ_ANTHROPIC_API_KEY")
             .expect("ICANHAZ_ANTHROPIC_API_KEY is set for a real-model run"),
         models: vec![model.clone()],
+        max_output: crate::providers::DEFAULT_MAX_OUTPUT,
     };
     // Tee every completion's frames, to read the usage frames afterwards.
     let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));

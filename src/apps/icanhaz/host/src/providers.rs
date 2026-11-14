@@ -65,7 +65,16 @@ pub struct ProviderConfig {
     pub api_key: String,
     /// The models this provider serves. A request names one of these.
     pub models: Vec<String>,
+    /// The most output tokens one call through this backend may ask for: a
+    /// request's `max-tokens` is clamped to it, reserved at it and sent it,
+    /// so the requester does not size its own reservation without bound.
+    /// One figure for the backend's every model (TODO: per model, when a
+    /// backend serves models with very different limits).
+    pub max_output: u32,
 }
+
+/// [`ProviderConfig::max_output`] when the configuration leaves it unset.
+pub const DEFAULT_MAX_OUTPUT: u32 = 16_384;
 
 impl std::fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,6 +84,7 @@ impl std::fmt::Debug for ProviderConfig {
             .field("base_url", &self.base_url)
             .field("api_key", &"[REDACTED]")
             .field("models", &self.models)
+            .field("max_output", &self.max_output)
             .finish()
     }
 }
@@ -263,6 +273,12 @@ impl Providers {
                 .destination(),
                 Field::new("api_key", InputType::Secret, "API key, if the backend needs one").optional(),
                 Field::new("models", InputType::Str, "Comma-separated model names this backend serves"),
+                Field::new(
+                    "max_output",
+                    InputType::Number,
+                    "Most output tokens one call may ask for (16,384 when unset); larger requests are clamped to it",
+                )
+                .optional(),
             ],
         )
     }
@@ -312,6 +328,17 @@ impl Providers {
                 tracing::warn!(owner, "provider has no valid `kind`; skipped");
                 continue;
             };
+            // A number, positive and at most `u32::MAX`; anything else (unset,
+            // zero, a fraction below one) is the default.
+            let max_output = rows
+                .iter()
+                .find(|(n, _)| n == "max_output")
+                .and_then(|(_, v)| serde_json::from_value::<Value>(v.clone()).ok())
+                .and_then(|v| match v {
+                    Value::Number(n) if n >= 1.0 => Some(n.min(f64::from(u32::MAX)) as u32),
+                    _ => None,
+                })
+                .unwrap_or(DEFAULT_MAX_OUTPUT);
             out.push(ProviderConfig {
                 name,
                 kind,
@@ -324,6 +351,7 @@ impl Providers {
                     .filter(|m| !m.is_empty())
                     .map(str::to_string)
                     .collect(),
+                max_output,
             });
         }
         Ok(out)
@@ -345,6 +373,7 @@ impl Providers {
                     input("base_url", Value::Str(p.base_url.clone())),
                     input("api_key", Value::Secret(p.api_key.clone())),
                     input("models", Value::Str(p.models.join(","))),
+                    input("max_output", Value::Number(f64::from(p.max_output))),
                 ],
             )
             .await
@@ -444,6 +473,7 @@ impl Providers {
                     .unwrap_or_else(|_| "https://api.anthropic.com".to_string()),
                 api_key: key,
                 models: list("ICANHAZ_ANTHROPIC_MODELS", "claude-haiku-5-5"),
+                max_output: DEFAULT_MAX_OUTPUT,
             });
         }
         if let Ok(base_url) = std::env::var("ICANHAZ_OPENAI_BASE_URL") {
@@ -453,6 +483,7 @@ impl Providers {
                 base_url,
                 api_key: std::env::var("ICANHAZ_OPENAI_API_KEY").unwrap_or_default(),
                 models: list("ICANHAZ_OPENAI_MODELS", ""),
+                max_output: DEFAULT_MAX_OUTPUT,
             });
         }
         if std::env::var("ICANHAZ_ECHO").is_ok_and(|v| v == "1" || v == "true") {
@@ -462,6 +493,7 @@ impl Providers {
                 base_url: String::new(),
                 api_key: String::new(),
                 models: vec!["echo".to_string()],
+                max_output: DEFAULT_MAX_OUTPUT,
             });
         }
         out
@@ -784,8 +816,8 @@ mod openai {
         if !saw_usage {
             // A server without `stream_options` support: report nothing rather
             // than guess, but still terminate the stream properly. (A usage
-            // of zero settles nothing: the call's reservation stands as its
-            // charge, see `inference::Hold::settle`.)
+            // of zero is no figure: the call is charged its estimate, see
+            // `inference::Hold::settle_estimate`.)
             let _ = tx.send(Frame::Usage {
                 input_tokens: 0,
                 output_tokens: 0,
@@ -1278,6 +1310,7 @@ mod tests {
                 base_url: String::new(),
                 api_key: String::new(),
                 models: vec!["echo".to_string()],
+                max_output: DEFAULT_MAX_OUTPUT,
             }],
             None,
         );
