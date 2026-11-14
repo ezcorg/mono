@@ -309,7 +309,8 @@ async fn under_remote() -> Under {
 /// `iroh:` (the `remote` feature): a daemon on another machine, here an
 /// `icanhazd` with iroh on, reached over loopback UDP at its direct address
 /// (no relays). It is told witmproxy's key up front
-/// (`ICANHAZ_APPLICATION`), the design's no-prompt path; the locator's node
+/// (`ICANHAZ_APPLICATION`, marked `,remote`: remote binding is opt-in per
+/// application), the design's no-prompt path; the locator's node
 /// id is the pin. The tray's stand-in is a second session of witmproxy's
 /// on the daemon's Unix socket.
 #[cfg(feature = "remote")]
@@ -330,7 +331,7 @@ async fn under_iroh() -> Under {
             ("ICANHAZ_IROH", "1".into()),
             (
                 "ICANHAZ_APPLICATION",
-                format!("{APPLICATION}={}", key.public()).into(),
+                format!("{APPLICATION}={},remote", key.public()).into(),
             ),
         ],
     )

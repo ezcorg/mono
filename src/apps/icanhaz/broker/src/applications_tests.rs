@@ -3000,3 +3000,237 @@ async fn a_served_interface_has_short_names() {
     .unwrap();
     refused_because(r, "a name longer than").expect("refused");
 }
+
+/// A peer's handshake for `name` under `key`, on an iroh context whose
+/// channel names the peer and this daemon, run through the handler: the
+/// result of `prove`.
+async fn prove_as_peer(d: &Daemon, name: &str, key: &ezcap::Keypair) -> Result<(), Denied> {
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    let channel = icanhaz_client::session::Channel::iroh(&key.public(), &d.identity());
+    let cx = ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some(channel.clone()),
+        peer: Some(key.public()),
+        remote: true,
+        ..Default::default()
+    };
+    let nonce_a = [8u8; NONCE_LEN];
+    let hello = d
+        .apps
+        .hello(
+            cx.clone(),
+            name.to_string(),
+            Bytes::copy_from_slice(&nonce_a),
+        )
+        .await
+        .unwrap()?;
+    let proof = key.sign_message(
+        PROVE_DOMAIN,
+        &[
+            name.as_bytes(),
+            hello.nonce.as_ref(),
+            &nonce_a,
+            channel.as_bytes(),
+        ],
+    );
+    d.apps
+        .prove(cx, Bytes::copy_from_slice(&proof))
+        .await
+        .unwrap()
+}
+
+/// Host review of the iroh stream, item 2. As found, an application known
+/// locally (given at start, or registered over a socket) could bind over
+/// iroh from anywhere with a copy of its key: witmproxy's `0600` key file
+/// was a network credential. Remote binding is now opt-in per application,
+/// default no.
+#[tokio::test]
+async fn a_copy_of_a_local_applications_key_cannot_bind_over_iroh() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", key.public()).unwrap();
+    assert!(matches!(
+        prove_as_peer(&d, "witmproxy", &key).await,
+        Err(Denied::NotAuthorized)
+    ));
+    // Registered over a socket: local-only too.
+    let (_s, registered) = d.app("notes").await;
+    assert!(matches!(
+        prove_as_peer(&d, "notes", &registered).await,
+        Err(Denied::NotAuthorized)
+    ));
+}
+
+/// Item 2, the opt-in: an application configured `,remote`, or allowed at
+/// the tray, binds over iroh; one turned back to local-only does not (on
+/// its next handshake).
+#[tokio::test]
+async fn an_application_allowed_to_bind_remotely_does() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure_remote("witmproxy", key.public()).unwrap();
+    prove_as_peer(&d, "witmproxy", &key)
+        .await
+        .expect("marked remote: binds");
+    assert!(
+        d.apps.set_remote("witmproxy", false).await.is_err(),
+        "a configured application's setting is its configuration's"
+    );
+    let (_s, notes) = d.app("notes").await;
+    d.apps.set_remote("notes", true).await.expect("allowed");
+    prove_as_peer(&d, "notes", &notes)
+        .await
+        .expect("allowed: binds");
+    d.apps.set_remote("notes", false).await.expect("forbidden");
+    assert!(matches!(
+        prove_as_peer(&d, "notes", &notes).await,
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(d
+        .apps
+        .list()
+        .iter()
+        .any(|a| a.name == "witmproxy" && a.remote));
+}
+
+/// Item 2: registered over iroh (by a peer the human approved as a host),
+/// the application may bind over iroh, and the prompt said so; a remote
+/// session's own requests are labelled remote.
+#[tokio::test]
+async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    let pending = crate::approve::PendingConsent::with_notifier(|_| {});
+    let hosts = crate::broker::Hosts::shared();
+    let key = ezcap::Keypair::generate().unwrap();
+    hosts
+        .lock()
+        .unwrap()
+        .add(&crate::broker::peer_principal(&key.public()).id);
+    let grants = GrantStore::shared();
+    let sessions = AppSessions::new();
+    let broker = BrokerProvider::new(
+        grants.clone(),
+        Consent::Surface(pending.clone()),
+        Pairings::shared(),
+    )
+    .with_hosts(hosts);
+    let apps = Applications::new(broker.clone(), sessions.clone());
+    let d = Daemon {
+        sessions,
+        broker,
+        apps,
+        grants,
+        tasks: Vec::new(),
+    };
+    // The human approves whatever comes, and the test reads what it saw.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let human = tokio::spawn({
+        let pending = pending.clone();
+        let seen = Arc::clone(&seen);
+        async move {
+            loop {
+                if let Some(req) = pending.list().pop() {
+                    seen.lock()
+                        .unwrap()
+                        .push((req.requester.clone(), req.summary.clone()));
+                    pending.resolve(
+                        &req.id,
+                        Some(crate::approve::Approval {
+                            grant: None,
+                            narrowing: None,
+                            via: vec![],
+                            remember: false,
+                            ttl_secs: 60,
+                        }),
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    });
+    let peer_cx = || ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some(icanhaz_client::session::Channel::iroh(
+            &key.public(),
+            &d.identity(),
+        )),
+        peer: Some(key.public()),
+        remote: true,
+        ..Default::default()
+    };
+    let registered = d
+        .apps
+        .register(
+            peer_cx(),
+            "remoteapp".to_string(),
+            key.public().to_string(),
+            "from afar".to_string(),
+            Bytes::from_static(&[3; NONCE_LEN]),
+        )
+        .await
+        .unwrap();
+    assert!(registered.is_ok(), "{registered:?}");
+    assert!(
+        seen.lock().unwrap()[0].1.contains("another machine"),
+        "the prompt says remote: {:?}",
+        seen.lock().unwrap()
+    );
+    prove_as_peer(&d, "remoteapp", &key)
+        .await
+        .expect("registered over iroh: binds");
+
+    // A bound remote session's own request: the prompt names it remote.
+    let cx = peer_cx();
+    let nonce_a = [8u8; NONCE_LEN];
+    let hello = d
+        .apps
+        .hello(
+            cx.clone(),
+            "remoteapp".to_string(),
+            Bytes::copy_from_slice(&nonce_a),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let proof = key.sign_message(
+        PROVE_DOMAIN,
+        &[
+            b"remoteapp",
+            hello.nonce.as_ref(),
+            &nonce_a,
+            cx.channel.as_deref().unwrap().as_bytes(),
+        ],
+    );
+    d.apps
+        .prove(cx.clone(), Bytes::copy_from_slice(&proof))
+        .await
+        .unwrap()
+        .expect("bound");
+    let bound = ReqCtx {
+        app: Some("remoteapp".to_string()),
+        ..cx
+    };
+    let _ = d
+        .broker
+        .request(
+            bound,
+            CapabilityKind::Terminal(crate::broker::TerminalRequest {
+                shell: None,
+                jailed: false,
+            }),
+            "a shell".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|(who, _)| who == "remoteapp (remote)"),
+        "{:?}",
+        seen.lock().unwrap()
+    );
+    human.abort();
+}

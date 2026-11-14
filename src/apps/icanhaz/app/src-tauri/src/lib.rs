@@ -96,6 +96,7 @@ fn daemon_config() -> DaemonConfig {
         // Filled in by `run`, which can report a malformed variable in the
         // window rather than crash.
         applications: Vec::new(),
+        remote_applications: Vec::new(),
     }
 }
 
@@ -107,6 +108,14 @@ fn configured_applications() -> Result<Vec<(String, ezcap::PublicKey)>, String> 
             .map_err(|e| format!("ICANHAZ_APPLICATION ignored: {e:#}")),
         Err(_) => Ok(Vec::new()),
     }
+}
+
+/// The configured applications marked `,remote` (allowed to bind over iroh).
+fn configured_remote_applications() -> Vec<String> {
+    std::env::var("ICANHAZ_APPLICATION")
+        .ok()
+        .and_then(|spec| icanhaz_host::daemon::parse_remote_applications(&spec).ok())
+        .unwrap_or_default()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -123,6 +132,7 @@ pub fn run() {
             consent::check_grant_narrowing,
             consent::list_applications,
             consent::remove_application,
+            consent::set_application_remote,
             consent::list_capabilities,
             consent::list_pairings,
             consent::forget_pairing,
@@ -204,6 +214,7 @@ pub fn run() {
                 Ok(applications) => config.applications = applications,
                 Err(message) => errors.push(message),
             }
+            config.remote_applications = configured_remote_applications();
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // The store + configured capabilities: opened here so the

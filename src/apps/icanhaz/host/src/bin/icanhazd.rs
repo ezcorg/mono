@@ -22,8 +22,9 @@
 //! `ICANHAZ_KEY` (PEM paths; a self-signed cert is generated if either is
 //! absent), `ICANHAZ_CONSENT` (`prompt` default · `surface` · `auto` · `deny`),
 //! `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`), and
-//! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated: native
-//! applications known without registering, such as a witmproxy this daemon's
+//! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated, each
+//! optionally followed by `,remote` to let it bind over iroh from another
+//! machine (default local-only): native applications known without registering, such as a witmproxy this daemon's
 //! parent started; public keys only, so it is not a secret).
 //!
 //! Started by another program (witmproxy's `child` mode), it is told where to
@@ -216,6 +217,12 @@ async fn main() -> anyhow::Result<()> {
         app_sessions: AppSessions::new(),
         applications: match std::env::var("ICANHAZ_APPLICATION") {
             Ok(spec) => parse_applications(&spec).context("invalid ICANHAZ_APPLICATION")?,
+            Err(_) => Vec::new(),
+        },
+        // `<name>=<key>,remote`: that one may bind over iroh too.
+        remote_applications: match std::env::var("ICANHAZ_APPLICATION") {
+            Ok(spec) => icanhaz_host::daemon::parse_remote_applications(&spec)
+                .context("invalid ICANHAZ_APPLICATION")?,
             Err(_) => Vec::new(),
         },
     };

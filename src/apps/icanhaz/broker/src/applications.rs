@@ -210,6 +210,13 @@ struct Registered {
     /// generation, not a name: once the name is removed and registered
     /// again, the old socket is no one.
     generation: u64,
+    /// May bind over iroh, from another machine. Opt-in per application,
+    /// default no (host review of the iroh stream, item 2, the operator's
+    /// decision): a child's, an embedded or a socket registration is never
+    /// reachable remotely, so a copy of its key file is no network
+    /// credential. Set by registering over iroh (the prompt says so), by
+    /// `ICANHAZ_APPLICATION=<name>=<key>,remote`, or at the tray.
+    remote: bool,
 }
 
 #[derive(Default)]
@@ -219,7 +226,7 @@ struct Registry {
 }
 
 impl Registry {
-    fn insert(&mut self, name: &str, key: ezcap::PublicKey, configured: bool) -> u64 {
+    fn insert(&mut self, name: &str, key: ezcap::PublicKey, configured: bool, remote: bool) -> u64 {
         self.next_generation += 1;
         let generation = self.next_generation;
         self.by_name.insert(
@@ -228,6 +235,7 @@ impl Registry {
                 key,
                 configured,
                 generation,
+                remote,
             },
         );
         generation
@@ -306,6 +314,10 @@ struct RegisteredRow {
     key: ezcap::PublicKey,
     #[serde(default)]
     configured: bool,
+    /// May bind over iroh. A row written before this existed reads `false`:
+    /// every existing registration is local-only.
+    #[serde(default)]
+    remote: bool,
 }
 
 struct Pending {
@@ -444,6 +456,8 @@ pub struct ApplicationView {
     /// Given in the daemon's configuration: removing it lasts until the
     /// next start.
     pub configured: bool,
+    /// May bind over iroh, from another machine (off unless asked for).
+    pub remote: bool,
     /// How many live grants it holds.
     pub grants: usize,
 }
@@ -585,6 +599,21 @@ impl Applications {
     /// prompt (whoever configures the daemon decides). Its key is recorded
     /// at [`Applications::restore`] so a later start can tell it changed.
     pub fn configure(&self, name: &str, key: ezcap::PublicKey) -> anyhow::Result<()> {
+        self.configure_with(name, key, false)
+    }
+
+    /// [`Applications::configure`], allowed to bind over iroh too
+    /// (`ICANHAZ_APPLICATION=<name>=<key>,remote`).
+    pub fn configure_remote(&self, name: &str, key: ezcap::PublicKey) -> anyhow::Result<()> {
+        self.configure_with(name, key, true)
+    }
+
+    fn configure_with(
+        &self,
+        name: &str,
+        key: ezcap::PublicKey,
+        remote: bool,
+    ) -> anyhow::Result<()> {
         valid_name(name)
             .map_err(|e| anyhow::anyhow!(e))
             .context("check the configured application's name")?;
@@ -595,7 +624,40 @@ impl Applications {
             }
             return Ok(());
         }
-        registry.insert(name, key, true);
+        registry.insert(name, key, true, remote);
+        Ok(())
+    }
+
+    /// Allow or forbid `name` to bind over iroh (the tray's switch). A
+    /// configured application's setting is its configuration's, and is
+    /// refused here. Already bound remote sessions are not cut by turning
+    /// it off: removing the application does that.
+    pub async fn set_remote(&self, name: &str, remote: bool) -> Result<(), String> {
+        let key = {
+            let mut registry = self.registry();
+            let Some(r) = registry.by_name.get_mut(name) else {
+                return Err(format!("no application `{name}`"));
+            };
+            if r.configured {
+                return Err(format!(
+                    "`{name}` is given in the daemon's configuration: mark it `,remote` there"
+                ));
+            }
+            r.remote = remote;
+            r.key
+        };
+        if let Some(db) = self.db() {
+            let row = serde_json::to_vec(&RegisteredRow {
+                key,
+                configured: false,
+                remote,
+            })
+            .map_err(|e| format!("encode a registration: {e}"))?;
+            db.state_set("broker", &format!("app:{name}"), &row)
+                .await
+                .map_err(|e| format!("could not persist: {e:#}"))?;
+        }
+        tracing::info!(app = %name, remote, "remote binding changed at the tray");
         Ok(())
     }
 
@@ -657,7 +719,7 @@ impl Applications {
                             stale.push(key);
                         }
                         None => {
-                            registry.insert(&name, row.key, false);
+                            registry.insert(&name, row.key, false, row.remote);
                         }
                     }
                 }
@@ -751,6 +813,7 @@ impl Applications {
             let row = RegisteredRow {
                 key,
                 configured: true,
+                remote: false,
             };
             match serde_json::to_vec(&row) {
                 Ok(bytes) => {
@@ -956,18 +1019,19 @@ impl Applications {
 
     /// The registered applications, for the tray.
     pub fn list(&self) -> Vec<ApplicationView> {
-        let names: Vec<(String, ezcap::PublicKey, bool)> = self
+        let names: Vec<(String, ezcap::PublicKey, bool, bool)> = self
             .registry()
             .by_name
             .iter()
-            .map(|(n, r)| (n.clone(), r.key, r.configured))
+            .map(|(n, r)| (n.clone(), r.key, r.configured, r.remote))
             .collect();
         let grants = self.store();
         let mut list: Vec<ApplicationView> = names
             .into_iter()
-            .map(|(name, key, configured)| ApplicationView {
+            .map(|(name, key, configured, remote)| ApplicationView {
                 fingerprint: fingerprint(&key),
                 configured,
+                remote,
                 grants: grants.held(&name).len(),
                 name,
             })
@@ -1470,10 +1534,25 @@ impl<C: AsOrigin + Send + Sync + 'static>
             .registry()
             .by_name
             .get(&pending.name)
-            .map(|r| (r.key, r.generation));
-        let Some((key, generation)) = registered else {
+            .map(|r| (r.key, r.generation, r.remote));
+        let Some((key, generation, remote)) = registered else {
             return Ok(Err(Denied::NotAuthorized));
         };
+        // Over iroh, only an application allowed to bind remotely, from a
+        // peer the host allowlist admits (host review of the iroh stream,
+        // item 2).
+        if let Some(peer) = cx.peer() {
+            if !remote {
+                tracing::info!(app = %pending.name, conn, "application handshake refused: not allowed to bind over iroh");
+                return Ok(Err(Denied::NotAuthorized));
+            }
+            if !self.inner.broker.host_allows(
+                &crate::broker::peer_principal(peer),
+                "an application session",
+            ) {
+                return Ok(Err(Denied::NotAuthorized));
+            }
+        }
         // An iroh peer binds only as the application whose key it is: its
         // node key is the application key (witmproxy's endpoint uses it), so
         // a peer holding some other key cannot be any application, even one
@@ -1572,9 +1651,13 @@ impl<C: AsOrigin + Send + Sync + 'static>
         {
             return Ok(Err(Denied::NotAuthorized));
         }
+        // Registered over iroh: it may bind over iroh, which the prompt says
+        // (a socket's registration is local-only).
+        let remote = cx.peer().is_some();
         let want = Want::Application {
             name: name.clone(),
             fingerprint: fingerprint(&key),
+            remote,
         };
         let requester = crate::broker::principal_label_of(&cx);
         if !self.inner.broker.ask(&want, &reason, &requester).await {
@@ -1589,12 +1672,13 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 Some(_) => return Ok(Err(Denied::NotAuthorized)),
                 None => {}
             }
-            registry.insert(&name, key, false);
+            registry.insert(&name, key, false, remote);
         }
         if let Some(db) = self.db() {
             let row = serde_json::to_vec(&RegisteredRow {
                 key,
                 configured: false,
+                remote,
             })
             .context("encode a registration")?;
             if let Err(err) = db.state_set("broker", &format!("app:{name}"), &row).await {
@@ -1955,10 +2039,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 reason,
                 None,
                 Some(ForApplication {
+                    remote: cx.peer().is_some(),
                     lifetime: GrantStore::<CapabilityKind>::FOREVER,
                     still_registered: Box::new(still),
                 }),
                 None,
+                false,
             )
             .await;
         let issued = match issued {

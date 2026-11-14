@@ -82,6 +82,9 @@ pub enum CapabilityDto {
     Application {
         name: String,
         fingerprint: String,
+        /// Asked over iroh: it will be able to connect from another
+        /// machine (the window shows it).
+        remote: bool,
     },
     /// A capability a store component provides: the interface, and the
     /// component the requester suggested (a store hash), if any.
@@ -118,9 +121,14 @@ impl From<&Want> for CapabilityDto {
                 path: kind.clone(),
                 summary: summary.clone(),
             },
-            Want::Application { name, fingerprint } => CapabilityDto::Application {
+            Want::Application {
+                name,
+                fingerprint,
+                remote,
+            } => CapabilityDto::Application {
                 name: name.clone(),
                 fingerprint: fingerprint.clone(),
+                remote: *remote,
             },
         }
     }
@@ -459,6 +467,25 @@ pub async fn remove_application(app: AppHandle, name: String) -> Result<bool, St
     apps.remove(&name)
         .await
         .map_err(|e| format!("removed, but could not persist: {e}"))
+}
+
+/// Allow or forbid an application to connect from another machine (over
+/// iroh). Off unless asked for; an application given in the daemon's
+/// configuration is changed there (`,remote`). The window's switch is a
+/// later task.
+#[tauri::command]
+pub async fn set_application_remote(
+    app: AppHandle,
+    name: String,
+    remote: bool,
+) -> Result<(), String> {
+    let Some(apps) = app
+        .try_state::<Services>()
+        .and_then(|s| s.applications.get().cloned())
+    else {
+        return Err("the daemon is still starting".to_string());
+    };
+    apps.set_remote(&name, remote).await
 }
 
 /// An installed capability, for the Capabilities tab.
@@ -1011,6 +1038,7 @@ mod tests {
         let dto = CapabilityDto::from(&Want::Application {
             name: "witmproxy".into(),
             fingerprint: "ab12-cd34-ef56-7890".into(),
+            remote: false,
         });
         assert!(matches!(&dto, CapabilityDto::Application { name, .. } if name == "witmproxy"));
         assert!(dto.into_capability().is_none());

@@ -84,6 +84,10 @@ pub struct DaemonConfig {
     /// (`ICANHAZ_APPLICATION=<name>=<public key>,…`): known without a
     /// prompt, and not persisted, so the configuration stays the authority.
     pub applications: Vec<(String, ezcap::PublicKey)>,
+    /// The configured applications allowed to bind over iroh
+    /// (`ICANHAZ_APPLICATION=<name>=<key>,remote`); every other one is
+    /// local-only.
+    pub remote_applications: Vec<String>,
 }
 
 /// One in-memory transport the daemon serves.
@@ -131,31 +135,63 @@ impl DaemonConfig {
             ready: None,
             app_sessions: AppSessions::new(),
             applications: Vec::new(),
+            remote_applications: Vec::new(),
         }
     }
 }
 
 /// Parse `ICANHAZ_APPLICATION`: `<name>=<public key>`, comma-separated for
-/// several. Only public keys: the variable is not a secret, so a process
-/// the daemon spawns learns nothing by reading it.
+/// several, each optionally followed by the flag `,remote` (allowed to bind
+/// over iroh, from another machine; default local-only):
+/// `witmproxy=<key>,remote,notes=<key>`. Only public keys: the variable is
+/// not a secret, so a process the daemon spawns learns nothing by reading
+/// it.
 pub fn parse_applications(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey)>> {
-    spec.split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            let (name, key) = entry
-                .split_once('=')
-                .with_context(|| format!("`{entry}` is not `<name>=<public key>`"))?;
-            icanhaz_broker::applications::valid_name(name.trim())
-                .map_err(|e| anyhow::anyhow!("`{name}`: {e}"))
-                .context("check the application's name")?;
-            let key = key
-                .trim()
-                .parse()
-                .with_context(|| format!("the public key for `{name}`"))?;
-            Ok((name.trim().to_string(), key))
-        })
-        .collect()
+    Ok(parse_application_spec(spec)
+        .context("read the applications")?
+        .into_iter()
+        .map(|(name, key, _)| (name, key))
+        .collect())
+}
+
+/// The names `ICANHAZ_APPLICATION` marks `,remote` (see
+/// [`parse_applications`]).
+pub fn parse_remote_applications(spec: &str) -> anyhow::Result<Vec<String>> {
+    Ok(parse_application_spec(spec)
+        .context("read the applications")?
+        .into_iter()
+        .filter(|(_, _, remote)| *remote)
+        .map(|(name, _, _)| name)
+        .collect())
+}
+
+fn parse_application_spec(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey, bool)>> {
+    let mut entries: Vec<(String, ezcap::PublicKey, bool)> = Vec::new();
+    for entry in spec.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        if !entry.contains('=') {
+            anyhow::ensure!(
+                entry == "remote",
+                "`{entry}` is neither `<name>=<public key>` nor the flag `remote`"
+            );
+            let last = entries
+                .last_mut()
+                .with_context(|| "`remote` follows no application".to_string())?;
+            last.2 = true;
+            continue;
+        }
+        let (name, key) = entry
+            .split_once('=')
+            .with_context(|| format!("`{entry}` is not `<name>=<public key>`"))?;
+        icanhaz_broker::applications::valid_name(name.trim())
+            .map_err(|e| anyhow::anyhow!("`{name}`: {e}"))
+            .context("check the application's name")?;
+        let key = key
+            .trim()
+            .parse()
+            .with_context(|| format!("the public key for `{name}`"))?;
+        entries.push((name.trim().to_string(), key, false));
+    }
+    Ok(entries)
 }
 
 /// Seed the demo tree under `root`: one file inside the jail, one outside, plus a
@@ -517,12 +553,18 @@ async fn build_applications(
     broker: BrokerProvider,
     sessions: icanhaz_broker::AppSessions,
     configured: &[(String, ezcap::PublicKey)],
+    remote: &[String],
     grants: &Arc<Mutex<GrantStore>>,
     store: Option<&Store>,
 ) -> Applications {
     let applications = Applications::new(broker, sessions);
     for (name, key) in configured {
-        if let Err(e) = applications.configure(name, *key) {
+        let configured = if remote.contains(name) {
+            applications.configure_remote(name, *key)
+        } else {
+            applications.configure(name, *key)
+        };
+        if let Err(e) = configured {
             tracing::warn!(error = %e, %name, "configured application refused");
         }
     }
@@ -824,6 +866,7 @@ pub async fn run(
         broker.clone(),
         sessions,
         &configured,
+        &config.remote_applications,
         &grants,
         store.as_ref(),
     )

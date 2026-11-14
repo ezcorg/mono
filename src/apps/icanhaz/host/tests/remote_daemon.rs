@@ -47,7 +47,12 @@ async fn start(dir: &Path, key: &ezcap::Keypair, consent: &str) -> Daemon {
         .env("ICANHAZ_BROWSERS", "0")
         .env("ICANHAZ_CONSENT", consent)
         .env("ICANHAZ_DB_KEY", DB_KEY)
-        .env("ICANHAZ_APPLICATION", format!("notes={}", key.public()))
+        // Marked `remote`: an application may bind over iroh only when the
+        // operator said so (host review of the iroh stream, item 2).
+        .env(
+            "ICANHAZ_APPLICATION",
+            format!("notes={},remote", key.public()),
+        )
         .env("HOME", dir)
         .env(
             "ICANHAZ_CAPABILITIES_DIR",

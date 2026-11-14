@@ -100,6 +100,9 @@ pub enum Want {
     Application {
         name: String,
         fingerprint: String,
+        /// Asked over iroh: the application will be able to bind from
+        /// another machine.
+        remote: bool,
     },
 }
 
@@ -109,8 +112,18 @@ impl Want {
         match self {
             Want::Native(k) => summarize(k),
             Want::Foreign { summary, .. } => summary.clone(),
-            Want::Application { name, fingerprint } => {
-                format!("register the application “{name}” (key {fingerprint})")
+            Want::Application {
+                name,
+                fingerprint,
+                remote,
+            } => {
+                if *remote {
+                    format!(
+                        "register the application “{name}” (key {fingerprint}), to connect from another machine"
+                    )
+                } else {
+                    format!("register the application “{name}” (key {fingerprint})")
+                }
             }
         }
     }
@@ -3682,6 +3695,19 @@ impl BrokerProvider {
     /// no one here: registering an application from another machine is
     /// never a default); otherwise its attempt is recorded for the review
     /// list, with `what` it asked for, and no prompt fires.
+    /// The host allowlist as every peer request meets it
+    /// ([`Hosts::is_allowed`]: permissive while the list is empty and the
+    /// daemon is not strict), recording a refused attempt for review.
+    pub fn host_allows(&self, principal: &Principal, what: &str) -> bool {
+        let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+        if hosts.is_allowed(&principal.id) {
+            return true;
+        }
+        hosts.record_seen(&principal.id, what);
+        tracing::info!(requester = %principal.id, what, "request from an unapproved host: recorded, refused");
+        false
+    }
+
     pub fn host_admits(&self, principal: &Principal, what: &str) -> bool {
         if !matches!(
             principal.kind,
@@ -3945,16 +3971,22 @@ pub fn principal_of(cx: &impl AsOrigin) -> Principal {
     }
     match (cx.origin(), cx.peer()) {
         (Some(o), _) => principal_from_origin(Some(o)),
-        (None, Some(peer)) => Principal {
-            kind: PrincipalKind::Peer,
-            id: peer.to_string(),
-            display_name: Some(format!("peer {}", &peer.to_string()[..8])),
-        },
+        (None, Some(peer)) => peer_principal(peer),
         // Anonymous: the operator only on the operator's connection
         // (access round 3); any other anonymous caller is "a local
         // program", gated and labelled like a page, never the operator.
         (None, None) if cx.is_operator() => anonymous_principal(),
         (None, None) => loopback_principal(),
+    }
+}
+
+/// The principal of an iroh peer: its key, whatever application its
+/// connection proved.
+pub fn peer_principal(peer: &ezcap::PublicKey) -> Principal {
+    Principal {
+        kind: PrincipalKind::Peer,
+        id: peer.to_string(),
+        display_name: Some(format!("peer {}", &peer.to_string()[..8])),
     }
 }
 
@@ -3980,9 +4012,25 @@ pub fn anonymous_principal() -> Principal {
     }
 }
 
-/// The consent prompt's label for whoever a context proves.
+/// The consent prompt's label for whoever a context proves; an
+/// application's session over iroh is marked remote.
 pub(crate) fn principal_label_of(cx: &impl AsOrigin) -> String {
-    principal_label(&principal_of(cx))
+    let principal = principal_of(cx);
+    let remote = cx.peer().is_some() && matches!(principal.kind, PrincipalKind::InstalledApp);
+    marked(principal_label(&principal), remote)
+}
+
+/// `label`, marked as a remote application's when `remote`:
+/// `witmproxy` reads `witmproxy (remote)`, `noshorts (witmproxy)` reads
+/// `noshorts (witmproxy, remote)`.
+pub(crate) fn marked(label: String, remote: bool) -> String {
+    if !remote {
+        return label;
+    }
+    match label.strip_suffix(')') {
+        Some(open) if open.contains('(') => format!("{open}, remote)"),
+        _ => format!("{label} (remote)"),
+    }
 }
 
 /// A narrowing off the wire (see `narrowing_from_wire`), for the other
@@ -4018,6 +4066,8 @@ pub(crate) struct Issued {
 /// asked (a removal while the human was deciding must not let the grant
 /// through). It must not take the grant store's lock itself.
 pub(crate) struct ForApplication {
+    /// The application's session is over iroh: its prompts say so.
+    pub remote: bool,
     pub lifetime: Duration,
     pub still_registered: Box<dyn Fn() -> bool + Send + Sync>,
 }
@@ -4042,6 +4092,7 @@ impl BrokerProvider {
         pairing: Option<String>,
         application: Option<ForApplication>,
         anonymous_connection: Option<u64>,
+        remote_session: bool,
     ) -> Result<Issued, Denied> {
         // An anonymous caller's share, before anyone is asked (and again at
         // issue, under the lock, for requests racing each other).
@@ -4187,7 +4238,8 @@ impl BrokerProvider {
             }
         }
 
-        let requester = principal_label(&principal);
+        let remote = application.as_ref().is_some_and(|a| a.remote) || remote_session;
+        let requester = marked(principal_label(&principal), remote);
         let asked = Want::Native(want.clone());
         match self
             .consent
@@ -4360,6 +4412,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 pairing,
                 None,
                 anonymous_connection,
+                cx.peer().is_some() && cx.application().is_some(),
             )
             .await;
         Ok(issued.map(|i| GrantReply {
@@ -5951,6 +6004,7 @@ mod tests {
         let register = |name: &str| Want::Application {
             name: name.to_string(),
             fingerprint: "f".to_string(),
+            remote: false,
         };
         assert!(!decides(register("witmproxy")).await);
         assert!(!decides(register("squatter")).await);
