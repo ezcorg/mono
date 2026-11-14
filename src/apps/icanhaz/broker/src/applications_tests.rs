@@ -1825,28 +1825,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .is_ok());
     let _ = h3;
 
-    // At the table's bound a new `hello` is refused; the one in progress
-    // is kept (re-review D4).
-    d.apps.set_max_pending(1);
-    let first = d.local().await;
-    let second = d.local().await;
-    let hf = client::hello(&first, (), "witmproxy", &Bytes::copy_from_slice(&a1))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        client::hello(&second, (), "witmproxy", &Bytes::copy_from_slice(&a1))
-            .await
-            .unwrap(),
-        Err(Denied::Quota)
-    ));
-    assert!(client::prove(&first, (), &prove_for(&hf, &a1))
-        .await
-        .unwrap()
-        .is_ok());
-
     // A socket that closes takes its pending `hello` with it.
-    d.apps.set_max_pending(MAX_PENDING);
     let conn = crate::next_connection();
     let closing = d
         .socket_with(ReqCtx {
@@ -1866,57 +1845,82 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .is_err());
 }
 
-/// Re-review D4: a flood of `hello("witmproxy")` from other sockets fills
-/// the table and is refused there; witmproxy's own handshake in progress is
-/// not pushed out, and its `prove` binds.
+/// Review E4. As found, the pending-hello table was one table for every
+/// transport, capped at 4,096: a local program on loopback TCP (or, once
+/// peers may say `hello`, any remote peer) held every slot, and witmproxy's
+/// `hello` on its private Unix socket got `quota`. Now every live
+/// connection holds at most its own one entry, gone with the connection,
+/// and there is no table-wide cap to fill.
 #[tokio::test]
-async fn a_flood_of_hellos_does_not_push_out_a_handshake_in_progress() {
+async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket() {
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
     let (_, key) = d.app("witmproxy").await;
-    d.apps.set_max_pending(8);
-    let own = d.local().await;
-    let nonce_a = [4u8; NONCE_LEN];
-    let hello = client::hello(&own, (), "witmproxy", &Bytes::copy_from_slice(&nonce_a))
-        .await
-        .unwrap()
-        .unwrap();
-    let mut refused = 0;
-    for _ in 0..20 {
-        let flood = d.local().await;
-        if matches!(
-            client::hello(
-                &flood,
-                (),
-                "witmproxy",
-                &Bytes::from_static(&[1; NONCE_LEN])
-            )
-            .await
-            .unwrap(),
-            Err(Denied::Quota)
-        ) {
-            refused += 1;
+    let peer = ezcap::Keypair::generate().unwrap().public();
+    for i in 0..5_000u32 {
+        // A local program on loopback TCP, and a remote anonymous peer.
+        let loopback = ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(format!(
+                "tcp:127.0.0.1:{}>127.0.0.1:7777",
+                1024 + i % 60_000
+            )),
+            ..Default::default()
+        };
+        let remote = ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(format!(
+                "tcp:192.0.2.1:{}>192.0.2.9:7777",
+                1024 + i % 60_000
+            )),
+            peer: Some(peer),
+            remote: true,
+            ..Default::default()
+        };
+        for cx in [loopback, remote] {
+            let _ = d
+                .apps
+                .hello(
+                    cx,
+                    "witmproxy".to_string(),
+                    Bytes::from_static(&[1; NONCE_LEN]),
+                )
+                .await
+                .unwrap();
         }
     }
-    assert_eq!(refused, 20 - 7, "the table holds 8, witmproxy's among them");
+    let own = ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some("unix:/run/icanhaz/icanhazd.sock".to_string()),
+        ..Default::default()
+    };
+    let nonce_a = [4u8; NONCE_LEN];
+    let hello = d
+        .apps
+        .hello(
+            own.clone(),
+            "witmproxy".to_string(),
+            Bytes::copy_from_slice(&nonce_a),
+        )
+        .await
+        .unwrap()
+        .expect("answered, whatever else is in progress");
     let proof = key.sign_message(
         PROVE_DOMAIN,
         &[
             b"witmproxy",
             hello.nonce.as_ref(),
             &nonce_a,
-            CHANNEL.as_bytes(),
+            b"unix:/run/icanhaz/icanhazd.sock",
         ],
     );
-    assert!(client::prove(&own, (), &Bytes::copy_from_slice(&proof))
+    d.apps
+        .prove(own, Bytes::copy_from_slice(&proof))
         .await
         .unwrap()
-        .is_ok());
-    assert!(client::held(&own, ()).await.unwrap().is_ok());
+        .expect("bound");
 }
 
-/// Re-review D4: a `hello` expires (10 s; here at once). Its `prove` is
-/// `revoked`, which the client takes as transient: a fresh `hello` and one
-/// retry, then an error that is not a refusal (not "another key").
 #[tokio::test]
 async fn an_expired_hello_is_a_transient_failure_not_another_key() {
     let mut d = Daemon::new(Consent::AutoApprove);

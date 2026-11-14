@@ -22,8 +22,9 @@ interface applications {
   /// `tcp:<client address>><daemon address>`, or `unix:<socket path>`. A
   /// handshake relayed from another connection names another channel.
   record daemon-hello { nonce: list<u8>, identity: string, signature: list<u8> }
-  /// `nonce` is 32 random bytes the application chose. `quota` when too
-  /// many handshakes are in progress at the daemon (try again).
+  /// `nonce` is 32 random bytes the application chose. One `hello` is
+  /// pending per connection (a second replaces the first); it is gone
+  /// with the connection, or after 10 s.
   hello: func(name: string, nonce: list<u8>) -> result<daemon-hello, denied>;
   /// The application's signature over
   /// `"icanhaz-app-prove-v2" ‖ name ‖ nonce-d ‖ nonce-a ‖ channel`, for the
