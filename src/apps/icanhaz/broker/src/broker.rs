@@ -184,10 +184,25 @@ pub enum Consent {
     /// wire, and the port is open to every local process (host review 2,
     /// A1: approving `owner`'s name let a stranger take it).
     ///
-    /// Every native kind (a process, a filesystem root, inference) is
-    /// refused, whoever asks, `owner` included: the daemon's loopback port is
-    /// reachable by every local process, and approving one unasked would hand
-    /// out the machine. A human decides those (`surface`).
+    /// - the native kinds a plugin manifest can lead to, asked for by
+    ///   `owner`'s own `applications.request-for` on a session that proved
+    ///   `owner`'s key (`ForApplication`; in-process, the embedder): `inference`
+    ///   (its scope is the manifest's, enforced here as for any grant), and a
+    ///   `component` grant on the shipped annotate interface
+    ///   ([`owner_plugins_may_ask`]), lent grants the owner holds. The
+    ///   maintainer's decision (m70): in a daemon an application owns
+    ///   (`child`, `embedded`), the install is the consent; spending is gated
+    ///   by the operator configuring a provider, not by a prompt.
+    ///
+    /// Every other native kind (a process, a filesystem root, a terminal, a
+    /// workspace, a watch, configuration, components, any other component
+    /// interface) is refused, whoever asks, `owner` included: no plugin
+    /// manifest can ask for one, so a request for one is not what the
+    /// installed plugins ask, and a confused or compromised `owner` must not
+    /// mint one. And every native kind, the two above included, is refused
+    /// to anyone but the proved owner: the daemon's socket is reachable by
+    /// local processes, and its name is not proof. A human decides those
+    /// (`surface`).
     AutoApproveFor(String),
     /// Ask a human at the daemon's console — a real per-request decision. The
     /// `Mutex` serializes prompts so concurrent requests don't interleave on the
@@ -204,12 +219,16 @@ impl Consent {
         Consent::CliPrompt(Arc::new(tokio::sync::Mutex::new(())))
     }
 
+    /// `asker` is the application whose proved session made the request
+    /// (`applications.request-for`), `None` for any other caller: what
+    /// `auto-for:<owner>` trusts, never the requester's name.
     pub async fn decide(
         &self,
         want: &Want,
         scope: &EzScope,
         reason: &str,
         requester: &str,
+        asker: Option<&str>,
     ) -> Decision {
         match self {
             Consent::AutoApprove => Decision::Approve {
@@ -224,7 +243,9 @@ impl Consent {
                 let approved = match want {
                     Want::Foreign { .. } => true,
                     Want::Native(CapabilityKind::Provided(p)) => p.app == *owner,
-                    Want::Native(_) => false,
+                    Want::Native(kind) => {
+                        asker == Some(owner.as_str()) && owner_plugins_may_ask(kind)
+                    }
                     Want::Application { .. } => false,
                 };
                 if approved {
@@ -244,6 +265,24 @@ impl Consent {
                 surface_decide(pending, want, scope, reason, requester).await
             }
         }
+    }
+}
+
+/// The native kinds a witmproxy plugin manifest can lead its owner to ask
+/// for at an owned daemon: `inference` (a plugin's model, or the one lent
+/// to its annotator), and the shipped annotate interface's component grant
+/// (the annotator), with no provider or source named, so it is the
+/// daemon's own shipped component. Nothing else: see
+/// [`Consent::AutoApproveFor`].
+pub fn owner_plugins_may_ask(kind: &CapabilityKind) -> bool {
+    match kind {
+        CapabilityKind::Inference(_) => true,
+        CapabilityKind::Component(c) => {
+            c.provides == icanhaz_client::ANNOTATE_INTERFACE
+                && c.provider.is_none()
+                && c.source.is_none()
+        }
+        _ => false,
     }
 }
 
@@ -4093,6 +4132,8 @@ pub(crate) struct Issued {
 /// asked (a removal while the human was deciding must not let the grant
 /// through). It must not take the grant store's lock itself.
 pub(crate) struct ForApplication {
+    /// The application whose proved session asks.
+    pub app: String,
     /// The application's session is over iroh: its prompts say so.
     pub remote: bool,
     pub lifetime: Duration,
@@ -4270,7 +4311,13 @@ impl BrokerProvider {
         let asked = Want::Native(want.clone());
         match self
             .consent
-            .decide(&asked, &scope, &reason, &requester)
+            .decide(
+                &asked,
+                &scope,
+                &reason,
+                &requester,
+                application.as_ref().map(|a| a.app.as_str()),
+            )
             .await
         {
             Decision::Deny(denied) => {
@@ -4375,7 +4422,7 @@ impl BrokerProvider {
     pub(crate) async fn ask(&self, want: &Want, reason: &str, requester: &str) -> bool {
         matches!(
             self.consent
-                .decide(want, &EzScope::unrestricted(), reason, requester)
+                .decide(want, &EzScope::unrestricted(), reason, requester, None)
                 .await,
             Decision::Approve { .. }
         )
@@ -4529,7 +4576,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         };
         match self
             .consent
-            .decide(&want, &scope, &reason, &requester)
+            .decide(&want, &scope, &reason, &requester, None)
             .await
         {
             Decision::Deny(denied) => {
@@ -5999,7 +6046,7 @@ mod tests {
             async move {
                 matches!(
                     consent
-                        .decide(&want, &EzScope::unrestricted(), "r", "q")
+                        .decide(&want, &EzScope::unrestricted(), "r", "q", None)
                         .await,
                     Decision::Approve { .. }
                 )

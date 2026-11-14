@@ -2071,6 +2071,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 reason,
                 None,
                 Some(ForApplication {
+                    app: app.clone(),
                     remote: cx.peer().is_some(),
                     lifetime: GrantStore::<CapabilityKind>::FOREVER,
                     still_registered: Box::new(still),

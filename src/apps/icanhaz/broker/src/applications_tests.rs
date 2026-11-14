@@ -3440,3 +3440,92 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
         Ok(0)
     ));
 }
+
+/// The maintainer's decision on owned daemons (m70): under
+/// `auto-for:<owner>` the install is the consent, so the proved owner's
+/// `request-for` of what a plugin manifest can lead to (`inference`, and
+/// the shipped annotate component lent the owner's inference grant) is
+/// approved as asked. Nothing else changes: the same wants from an
+/// anonymous local caller or another application are refused, and so is
+/// the owner's `request-for` of any other native kind.
+#[tokio::test]
+async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_else() {
+    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", key.public()).unwrap();
+    let (owner, _) = bind_on(&mut d, "witmproxy", &key).await;
+    let inference = CapabilityKind::Inference(InferenceRequest { models: vec![] });
+    let budget = scope("state.tokens < 30000");
+    let model = client::request_for(&owner, (), "p", &inference, &budget, "a model")
+        .await
+        .unwrap()
+        .expect("the owner's request-for of inference is approved");
+    assert_eq!(model.scope.allow, budget.allow, "the scope as asked");
+    let annotate = |provides: &str| {
+        CapabilityKind::Component(ComponentRequest {
+            provides: provides.into(),
+            provider: None,
+            delegated: vec![model.token.clone()],
+            source: None,
+        })
+    };
+    client::request_for(
+        &owner,
+        (),
+        "p",
+        &annotate(icanhaz_client::ANNOTATE_INTERFACE),
+        &scope("true"),
+        "labels",
+    )
+    .await
+    .unwrap()
+    .expect("the annotator, lent the owner's inference grant, is approved");
+    // Another component interface: not what a manifest can ask.
+    assert!(matches!(
+        client::request_for(
+            &owner,
+            (),
+            "p",
+            &annotate("example:greeter/greeter@0.1.0"),
+            &scope("true"),
+            "r"
+        )
+        .await
+        .unwrap(),
+        Err(Denied::NotAuthorized)
+    ));
+    // Every other native kind stays refused, the owner included.
+    for kind in [
+        CapabilityKind::Process(crate::broker::ProcessRequest {
+            image: "sh".into(),
+            args: vec![],
+            guest_chooses_argv: false,
+        }),
+        CapabilityKind::Terminal(crate::broker::TerminalRequest {
+            shell: None,
+            jailed: false,
+        }),
+    ] {
+        let refused = client::request_for(&owner, (), "p", &kind, &scope("true"), "r")
+            .await
+            .unwrap();
+        assert!(refused.is_err(), "{kind:?}: {refused:?}");
+    }
+    // Inference from an anonymous local caller on the socket: refused.
+    let local = d.local().await;
+    let anonymous = broker_client::request(&local, (), &inference, "r", None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(anonymous, Err(Denied::NotAuthorized)),
+        "{anonymous:?}"
+    );
+    // From another application the daemon knows: refused.
+    let beta = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("beta", beta.public()).unwrap();
+    let (other, _) = bind_on(&mut d, "beta", &beta).await;
+    let beta = client::request_for(&other, (), "q", &inference, &budget, "r")
+        .await
+        .unwrap();
+    assert!(beta.is_err(), "{beta:?}");
+}
