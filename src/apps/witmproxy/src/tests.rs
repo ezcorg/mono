@@ -260,3 +260,57 @@ async fn large_body_through_content_plugin_is_not_truncated() -> anyhow::Result<
     );
     Ok(())
 }
+
+/// Host review 11, finding 6: an upstream that fails mid-body behind a
+/// plugin that buffers and rewrites the page. The plugin's own stream ends
+/// cleanly (it saw the end of what it could read), but the client must not
+/// get a clean, truncated 200: its read fails, as it does with no plugin.
+#[tokio::test]
+async fn an_upstream_failing_mid_body_fails_the_clients_read_behind_a_rewriting_plugin()
+-> anyhow::Result<()> {
+    use crate::test_utils::*;
+    let first = "<!DOCTYPE html><html><body><h1>Hello from test server</h1><p>half";
+    for with_plugin in [true, false] {
+        let (mut proxy, registry, ca, _config, _tmp) = create_witmproxy().await?;
+        proxy.start().await.expect("proxy starts");
+        if with_plugin {
+            register_test_component(&registry)
+                .await
+                .expect("registered");
+        }
+        let target =
+            create_html_server_failing_mid_body("127.0.0.1", ca.clone(), Protocol::Http2, first)
+                .await;
+        let client = create_client(
+            ca,
+            &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),
+            Protocol::Http2,
+        )
+        .await;
+        let read = async {
+            let response = client
+                .get(format!(
+                    "https://127.0.0.1:{}/",
+                    target.listen_addr().port()
+                ))
+                .send()
+                .await
+                .expect("the response's head arrives");
+            assert!(
+                response.status().is_success(),
+                "with_plugin={with_plugin}: the failure is mid-body, after a 200: {}",
+                response.status()
+            );
+            response.text().await
+        };
+        let read = tokio::time::timeout(std::time::Duration::from_secs(20), read)
+            .await
+            .expect("the read ends");
+        assert!(
+            read.is_err(),
+            "with_plugin={with_plugin}: a failed upstream is a failed read, not {read:?}"
+        );
+        target.shutdown().await;
+    }
+    Ok(())
+}

@@ -354,6 +354,74 @@ pub async fn create_html_server_with_body(
     proto: Protocol,
     body: String,
 ) -> ServerHandle {
+    use http_body_util::BodyExt as _;
+    serve_html(
+        host,
+        port,
+        ca,
+        proto,
+        Arc::new(move || {
+            http_body_util::Full::new(bytes::Bytes::from(body.clone()))
+                .map_err(|never| match never {})
+                .boxed()
+        }),
+    )
+    .await
+}
+
+/// A server whose page is `first`, then a failure: the response's body
+/// ends in an error mid-way (an HTTP/2 reset of the stream; on HTTP/1 the
+/// connection closes short of the end), as an upstream that fails while
+/// sending does.
+pub async fn create_html_server_failing_mid_body(
+    host: &str,
+    ca: CertificateAuthority,
+    proto: Protocol,
+    first: &'static str,
+) -> ServerHandle {
+    use http_body_util::BodyExt as _;
+    serve_html(
+        host,
+        None,
+        ca,
+        proto,
+        Arc::new(move || {
+            // The first part, then (once the response is well under way)
+            // the failure.
+            let frames = futures::stream::unfold(0u8, move |step| async move {
+                match step {
+                    0 => Some((
+                        Ok(http_body::Frame::data(bytes::Bytes::from_static(
+                            first.as_bytes(),
+                        ))),
+                        1,
+                    )),
+                    1 => {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        Some((
+                            Err(std::io::Error::other("the upstream failed mid-body")),
+                            2,
+                        ))
+                    }
+                    _ => None,
+                }
+            });
+            http_body_util::StreamBody::new(frames).boxed()
+        }),
+    )
+    .await
+}
+
+/// What a test page server answers every request with.
+type PageBody = http_body_util::combinators::BoxBody<bytes::Bytes, std::io::Error>;
+
+async fn serve_html(
+    host: &str,
+    port: Option<u16>,
+    ca: CertificateAuthority,
+    proto: Protocol,
+    body: Arc<dyn Fn() -> PageBody + Send + Sync>,
+) -> ServerHandle {
     let port = port.unwrap_or(0); // Use OS-assigned port if None
 
     let cert = ca
@@ -406,14 +474,12 @@ pub async fn create_html_server_with_body(
 
                                 let body = body.clone();
                                 let svc = hyper::service::service_fn(move |_req| {
-                                    let html = body.clone();
+                                    let page = body();
                                     async move {
                                         Ok::<_, hyper::Error>(
                                             hyper::Response::builder()
                                                 .header("content-type", "text/html")
-                                                .body(http_body_util::Full::new(
-                                                    bytes::Bytes::from(html),
-                                                ))
+                                                .body(page)
                                                 .unwrap(),
                                         )
                                     }
