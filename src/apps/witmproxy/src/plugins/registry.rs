@@ -257,6 +257,12 @@ impl PluginRegistry {
         )
     }
 
+    /// A counter of a grant in the registry's store (tests).
+    #[cfg(test)]
+    pub(crate) fn grants_counter_for_test(&self, token: &str, counter: &str) -> Option<i64> {
+        crate::plugins::grants::lock(&self.grants).counter(token, counter)
+    }
+
     /// The storage client a plugin's resources get (tests).
     #[cfg(test)]
     pub(crate) fn storage_for_test(&self, plugin: &WitmPlugin) -> LocalStorageClient {
@@ -427,6 +433,48 @@ impl PluginRegistry {
                 .context("reconcile with what witmproxy holds at icanhaz")?;
         }
         Ok(())
+    }
+
+    /// Start from the copy of the daemon's grants saved in witmproxy's
+    /// database (host review F8), once the installed plugins are loaded
+    /// (each saved grant is met with what its plugin proposes now). A
+    /// no-op without a daemon. Returns how many grants the copy holds.
+    pub async fn load_saved_grants(&self) -> Result<usize> {
+        match &self.mirror {
+            Some(mirror) => mirror
+                .load(&self.db)
+                .await
+                .context("load the saved copy of the grants held at icanhaz"),
+            None => Ok(0),
+        }
+    }
+
+    /// Wait (at most `timeout`) for the feed's first reconcile. Returns
+    /// whether it came: when it does not, plugins start from the saved copy
+    /// (under the lease), and the log says so.
+    pub async fn await_first_reconcile(&self, timeout: Duration) -> bool {
+        let Some(mirror) = &self.mirror else {
+            return true;
+        };
+        let mut changes = mirror.subscribe();
+        let reconciled = tokio::time::timeout(timeout, async {
+            while mirror.reconciles() == 0 {
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+        .await
+        .is_ok()
+            && mirror.reconciles() > 0;
+        if !reconciled {
+            warn!(
+                "icanhaz did not answer within {timeout:?}: plugins start from witmproxy's saved copy \
+                 of their grants (under --plugins-icanhaz-lease), and the copy is reconciled when \
+                 icanhaz answers"
+            );
+        }
+        reconciled
     }
 
     /// Who holds plugins' grants: the daemon when there is one.
@@ -612,9 +660,13 @@ impl PluginRegistry {
     /// plugins are loaded, and spawn the feed
     /// ([`PluginRegistry::spawn_grant_feed`]) to keep the mirror current.
     pub fn set_icanhaz(&mut self, icanhaz: Option<crate::plugins::icanhaz::Icanhaz>) {
-        self.mirror = icanhaz
-            .as_ref()
-            .map(|icanhaz| Mirror::new(Arc::clone(&self.grants), self.env, icanhaz.lease()));
+        self.mirror = icanhaz.as_ref().map(|icanhaz| {
+            let mirror = Mirror::new(Arc::clone(&self.grants), self.env, icanhaz.lease());
+            // Saved in witmproxy's database (F8), so a start with the daemon
+            // away serves what was last known.
+            mirror.save_in(self.db.clone());
+            mirror
+        });
         self.icanhaz = icanhaz.map(Arc::new);
     }
 
@@ -638,7 +690,7 @@ impl PluginRegistry {
                     }
                     _ => crate::plugins::icanhaz::Reuse::Never,
                 };
-                icanhaz
+                let decided = icanhaz
                     .decide(
                         mirror,
                         &subject,
@@ -647,7 +699,9 @@ impl PluginRegistry {
                         &mut plugin.capabilities,
                     )
                     .await
-                    .with_context(|| format!("decide {}'s capabilities at icanhaz", plugin.id()))
+                    .with_context(|| format!("decide {}'s capabilities at icanhaz", plugin.id()));
+                mirror.save().await;
+                decided
             }
             _ => {
                 plugin

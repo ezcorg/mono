@@ -83,6 +83,8 @@ pub struct Lease {
     start: Instant,
     /// When the daemon last answered, in milliseconds since `start`.
     answered_ms: AtomicU64,
+    /// The same, as wall-clock seconds, for the saved copy (F8).
+    answered_unix: AtomicU64,
     /// Set while the mirror cannot be trusted whatever the lease (its feed
     /// is down, its lock was poisoned): every daemon-held grant fails
     /// closed until a reconcile succeeds.
@@ -96,6 +98,7 @@ impl Lease {
             limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
             start: Instant::now(),
             answered_ms: AtomicU64::new(0),
+            answered_unix: AtomicU64::new(0),
             closed: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -122,6 +125,7 @@ impl Lease {
     /// The daemon answered (a poll, a reconcile): the lease runs from now.
     fn answered(&self) {
         self.answered_ms.store(self.now_ms(), Ordering::Release);
+        self.answered_unix.store(unix_now(), Ordering::Release);
     }
 }
 
@@ -160,6 +164,8 @@ struct Held {
     /// When it lapses, on this process's monotonic clock.
     expires: Option<Instant>,
     enforced: Enforced,
+    /// The state as the daemon said it, for the saved copy (F8).
+    wire: HeldGrant,
 }
 
 /// What admission reads (host review F9): for each (subject, kind path),
@@ -287,6 +293,7 @@ impl Held {
                 .expires_in_secs
                 .and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs))),
             enforced: Enforced::Nothing,
+            wire: grant.clone(),
         }
     }
 
@@ -330,6 +337,8 @@ pub struct Mirror {
     /// What admission reads, republished under the state's lock after
     /// every change (see [`Snapshot`]).
     published: arc_swap::ArcSwap<Snapshot>,
+    /// Where the copy is saved (witmproxy's database; F8), once set.
+    saved_in: Mutex<Option<crate::db::Db>>,
 }
 
 impl std::fmt::Debug for Mirror {
@@ -354,6 +363,7 @@ impl Mirror {
             reconciles: AtomicU64::new(0),
             closed_why: Mutex::new(None),
             published: arc_swap::ArcSwap::from_pointee(Snapshot::default()),
+            saved_in: Mutex::new(None),
         })
     }
 
@@ -947,6 +957,231 @@ impl Mirror {
 }
 
 // ==============================================================================
+// The saved copy (host review F8, F10)
+// ==============================================================================
+
+/// A token's row in `icanhaz_mirror`: the state as the daemon last said
+/// it, its lifetime as wall-clock seconds (the monotonic clock does not
+/// survive a restart).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedGrant {
+    subject: Option<String>,
+    /// The kind's durable form (the broker's).
+    kind: serde_json::Value,
+    when: String,
+    allow: String,
+    expires_unix: Option<u64>,
+    summary: String,
+}
+
+/// How long a start waits for the first reconcile before it serves from
+/// the saved copy (F8): long enough for a daemon on this machine that is
+/// up (it answers in milliseconds), short enough that a proxy whose daemon
+/// is away is not held up for long.
+pub const FIRST_RECONCILE: Duration = Duration::from_secs(3);
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+impl Mirror {
+    /// Save the copy in `db` from now on (after each reconcile and feed
+    /// round, and after each install's decisions).
+    pub fn save_in(&self, db: crate::db::Db) {
+        *self.saved_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(db);
+    }
+
+    /// Write the copy: every token, its revision, its state and the copy's
+    /// counters (its budgets' `calls` and `bytes`, which the daemon never
+    /// sees: F10), and when the daemon last answered. A failure is logged:
+    /// the copy in memory stands, and the next save tries again.
+    pub async fn save(&self) {
+        let Some(db) = self
+            .saved_in
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return;
+        };
+        if let Err(err) = self.save_to(&db).await {
+            warn!("could not save witmproxy's copy of its icanhaz grants: {err:#}");
+        }
+    }
+
+    async fn save_to(&self, db: &crate::db::Db) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use icanhaz_broker::broker::GrantKind as _;
+        let rows: Vec<(String, i64, Option<String>, String)> = {
+            let st = self.state();
+            let store = grants::lock(&self.grants);
+            let now = Instant::now();
+            let mut rows = Vec::with_capacity(st.entries.len());
+            for (token, entry) in &st.entries {
+                let revision = i64::try_from(entry.revision).unwrap_or(i64::MAX);
+                let Some(held) = &entry.held else {
+                    rows.push((token.clone(), revision, None, "{}".to_string()));
+                    continue;
+                };
+                let saved = SavedGrant {
+                    subject: held.wire.subject.clone(),
+                    kind: held.wire.kind.to_json(),
+                    when: held.wire.scope.when.clone(),
+                    allow: held.wire.scope.allow.clone(),
+                    expires_unix: held.expires.map(|at| {
+                        unix_now().saturating_add(at.saturating_duration_since(now).as_secs())
+                    }),
+                    summary: held.wire.summary.clone(),
+                };
+                let counters: HashMap<&str, i64> = ["calls", "bytes"]
+                    .into_iter()
+                    .filter_map(|c| store.counter(token, c).map(|v| (c, v)))
+                    .collect();
+                rows.push((
+                    token.clone(),
+                    revision,
+                    Some(serde_json::to_string(&saved).context("encode a saved grant")?),
+                    serde_json::to_string(&counters).context("encode its counters")?,
+                ));
+            }
+            rows
+        };
+        let answered = self.lease.answered_unix.load(Ordering::Acquire);
+        let mut tx = db.pool.begin().await.context("begin saving the copy")?;
+        sqlx::query("DELETE FROM icanhaz_mirror")
+            .execute(&mut *tx)
+            .await
+            .context("clear the saved copy")?;
+        for (token, revision, held, counters) in rows {
+            sqlx::query(
+                "INSERT INTO icanhaz_mirror (token, revision, held, counters) VALUES (?, ?, ?, ?)",
+            )
+            .bind(token)
+            .bind(revision)
+            .bind(held)
+            .bind(counters)
+            .execute(&mut *tx)
+            .await
+            .context("save a token")?;
+        }
+        sqlx::query(
+            "INSERT OR REPLACE INTO icanhaz_mirror_meta (key, value) VALUES ('answered_unix', ?)",
+        )
+        .bind(answered.to_string())
+        .execute(&mut *tx)
+        .await
+        .context("save when the daemon last answered")?;
+        tx.commit().await.context("commit the saved copy")?;
+        Ok(())
+    }
+
+    /// Start from the copy saved in `db` (F8). Each row goes through the
+    /// same door as a reconcile's (canonical scopes, the meet with what the
+    /// installed plugin proposes now, the subject naming its publisher), so
+    /// load the plugins first; a grant that lapsed while witmproxy was down
+    /// is dropped, and the copy's counters are put back on what it adopts
+    /// (F10). With a lease, a copy older than the lease is not trusted
+    /// until a reconcile succeeds, as a live one would not be. Returns how
+    /// many grants it holds.
+    pub async fn load(&self, db: &crate::db::Db) -> anyhow::Result<usize> {
+        use anyhow::Context as _;
+        use icanhaz_broker::broker::GrantKind as _;
+        use sqlx::Row as _;
+        let rows = sqlx::query("SELECT token, revision, held, counters FROM icanhaz_mirror")
+            .fetch_all(&db.pool)
+            .await
+            .context("read the saved copy")?;
+        let answered: Option<u64> =
+            sqlx::query("SELECT value FROM icanhaz_mirror_meta WHERE key = 'answered_unix'")
+                .fetch_optional(&db.pool)
+                .await
+                .context("read when the daemon last answered")?
+                .and_then(|row| row.try_get::<String, _>("value").ok())
+                .and_then(|v| v.parse().ok());
+        let now_unix = unix_now();
+        let mut held = 0;
+        let mut counters_of: Vec<(String, HashMap<String, i64>)> = Vec::new();
+        {
+            let mut st = self.state();
+            for row in rows {
+                let token: String = row.try_get("token").context("a saved token")?;
+                let revision: i64 = row.try_get("revision").context("its revision")?;
+                let revision = u64::try_from(revision).unwrap_or(0);
+                let saved: Option<String> = row.try_get("held").context("its state")?;
+                let Some(saved) = saved else {
+                    self.put_locked(
+                        &mut st,
+                        &token,
+                        revision,
+                        HeldState::Revoked,
+                        &Compiled::new(),
+                    );
+                    continue;
+                };
+                let Ok(saved) = serde_json::from_str::<SavedGrant>(&saved) else {
+                    warn!(%token, "a saved grant does not decode; dropped");
+                    continue;
+                };
+                let Some(kind) = WireKind::from_json(&saved.kind) else {
+                    warn!(%token, "a saved grant's kind does not decode; dropped");
+                    continue;
+                };
+                let expires_in_secs = match saved.expires_unix {
+                    Some(at) if at <= now_unix => continue,
+                    Some(at) => Some(at - now_unix),
+                    None => None,
+                };
+                let grant = HeldGrant {
+                    token: token.clone(),
+                    subject: saved.subject,
+                    kind,
+                    scope: icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
+                        when: saved.when,
+                        allow: saved.allow,
+                    },
+                    expires_in_secs,
+                    summary: saved.summary,
+                    revision,
+                };
+                self.put_locked(
+                    &mut st,
+                    &token,
+                    revision,
+                    HeldState::Current(grant),
+                    &Compiled::new(),
+                );
+                held += 1;
+                let counters: String = row.try_get("counters").unwrap_or_default();
+                if let Ok(counters) = serde_json::from_str::<HashMap<String, i64>>(&counters) {
+                    counters_of.push((token, counters));
+                }
+            }
+        }
+        {
+            let mut store = grants::lock(&self.grants);
+            for (token, counters) in counters_of {
+                for (name, value) in counters {
+                    store.set_counter(&token, &name, value);
+                }
+            }
+        }
+        let lease = self.lease.limit();
+        let stale = !lease.is_zero()
+            && answered.is_none_or(|at| now_unix.saturating_sub(at) > lease.as_secs());
+        if stale {
+            self.close("the saved copy is older than the lease; waiting for icanhaz");
+        }
+        if let Some(at) = answered {
+            self.lease.answered_unix.store(at, Ordering::Release);
+        }
+        self.bump();
+        Ok(held)
+    }
+}
+
+// ==============================================================================
 // The feed
 // ==============================================================================
 
@@ -1048,6 +1283,8 @@ async fn reconcile(
         "reconciled with icanhaz"
     );
     mirror.reconcile_locked(holdings);
+    drop(_gate);
+    mirror.save().await;
     Ok((cursor, socket))
 }
 
@@ -1107,6 +1344,9 @@ async fn follow_from(
         if changed {
             mirror.bump();
         }
+        // Each round (at most the poll's wait apart), so the saved copy's
+        // counters and the time of the last answer stay close to the live.
+        mirror.save().await;
     }
 }
 

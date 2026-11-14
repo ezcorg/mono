@@ -1682,6 +1682,77 @@ mod tests {
         daemon.task.abort();
     }
 
+    /// F8, F10. As found, nothing of the mirror was saved: a start with the
+    /// daemon away ran no daemon-held capability at all (defeating the
+    /// default lease), and a budget's counters started from zero. Now the
+    /// copy is saved in witmproxy's database and a start serves from it
+    /// (under the lease), counters included.
+    #[tokio::test]
+    async fn a_start_with_the_daemon_away_serves_from_the_saved_copy() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        let (db, _db_dir) = crate::test_utils::create_db().await;
+        let registry_over = |db: crate::db::Db, icanhaz: Icanhaz| {
+            let mut registry =
+                crate::PluginRegistry::new(db, crate::Runtime::try_default().expect("runtime"))
+                    .expect("registry");
+            registry.set_icanhaz(Some(icanhaz));
+            registry
+        };
+        let first = registry_over(db.clone(), daemon.icanhaz.clone());
+        let mut plugin = test_component(&first).await;
+        let subject = plugin.subject();
+        first.consent_for(&mut plugin).await.expect("decided");
+        first.register_plugin(plugin).await.expect("registered");
+        let mirror = first.mirror().expect("a mirror");
+        let admission = mirror.provider_admission(&subject, &CapabilityKind::LocalStorage, "x");
+        for _ in 0..3 {
+            crate::wasm::admit_for_test(&admission, "get", vec![("key", "a".into())], 0)
+                .expect("admitted");
+        }
+        mirror.save().await;
+        let token = mirror
+            .held_for(&subject, &CapabilityKind::LocalStorage)
+            .expect("held")
+            .0;
+        drop(first);
+        daemon.task.abort();
+
+        // witmproxy starts again, and icanhaz is not there.
+        let dead: std::net::SocketAddr = "127.0.0.1:1".parse().expect("addr");
+        let again = registry_over(db.clone(), Icanhaz::tcp(dead));
+        again.load_plugins().await.expect("loaded");
+        assert!(again.load_saved_grants().await.expect("loaded") > 0);
+        let mirror = again.mirror().expect("a mirror");
+        assert!(mirror.enforces(&subject, &CapabilityKind::LocalStorage));
+        let admission = mirror.provider_admission(&subject, &CapabilityKind::LocalStorage, "x");
+        assert!(
+            crate::wasm::admit_for_test(&admission, "get", vec![("key", "b".into())], 0).is_ok()
+        );
+        assert_eq!(
+            again.grants_counter_for_test(&token, "calls"),
+            Some(4),
+            "three before the restart, one after"
+        );
+
+        // With a lease shorter than the copy's age, it is not trusted.
+        let leased = registry_over(
+            db,
+            Icanhaz::tcp(dead).with_lease(std::time::Duration::from_secs(1)),
+        );
+        sqlx::query("UPDATE icanhaz_mirror_meta SET value = '1' WHERE key = 'answered_unix'")
+            .execute(&leased.db.pool)
+            .await
+            .expect("aged");
+        leased.load_plugins().await.expect("loaded");
+        leased.load_saved_grants().await.expect("loaded");
+        let mirror = leased.mirror().expect("a mirror");
+        assert!(mirror.untrusted().is_some());
+        let admission = mirror.provider_admission(&subject, &CapabilityKind::LocalStorage, "x");
+        assert!(
+            crate::wasm::admit_for_test(&admission, "get", vec![("key", "c".into())], 0).is_err()
+        );
+    }
+
     /// F1: a `.wasm` in `--plugin-dir` is decided like any install.
     #[tokio::test]
     async fn a_plugin_dir_load_is_asked_about() {

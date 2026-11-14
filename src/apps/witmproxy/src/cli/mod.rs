@@ -1253,6 +1253,13 @@ impl ResolvedCli {
             // baseline per event.
             registry.set_limits(self.config.plugins.resolved_limits());
             registry.load_plugins().await?;
+            // With icanhaz: what was last known of the plugins' grants, until
+            // the first reconcile says what is held now (F8).
+            match registry.load_saved_grants().await {
+                Ok(0) => {}
+                Ok(n) => info!("{n} grants from witmproxy's saved copy of what icanhaz holds"),
+                Err(err) => warn!("could not load the saved copy of icanhaz grants: {err:#}"),
+            }
             info!("Number of plugins loaded: {}", registry.plugins().len());
             let registry = Arc::new(registry);
             // Settings edited at the tray app reach plugins within a few seconds.
@@ -1260,6 +1267,11 @@ impl ResolvedCli {
             // Grants narrowed or revoked there reach them as the feed
             // delivers (the task lives as long as the runtime).
             drop(registry.spawn_grant_feed());
+            // A short wait for the daemon's word before traffic flows; past
+            // it, plugins run from the saved copy (and the log says so).
+            registry
+                .await_first_reconcile(crate::plugins::mirror::FIRST_RECONCILE)
+                .await;
             Some(registry)
         } else {
             None
