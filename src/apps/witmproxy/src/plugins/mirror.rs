@@ -261,6 +261,9 @@ struct State {
     /// What each plugin proposed, by plugin id and kind path: the other side
     /// of every meet.
     proposals: HashMap<(String, String), ezcap::Scope>,
+    /// The component digest of each installed plugin, by subject: what a
+    /// saved grant is bound to (second host review, 8).
+    components: HashMap<String, String>,
 }
 
 /// The scope witmproxy asks the daemon for, for one capability: the
@@ -901,11 +904,20 @@ impl Mirror {
         self.bump();
     }
 
+    /// The component installed for `subject` now (its digest), which the
+    /// saved copy binds its grants to.
+    pub fn set_component(&self, subject: &str, digest: &str) {
+        self.state()
+            .components
+            .insert(subject.to_string(), digest.to_string());
+    }
+
     /// Forget what `subject` proposed (a plugin removed): what is held for
     /// it enforces nothing from now on.
     pub fn forget_subject(&self, subject: &str) {
         {
             let mut st = self.state();
+            st.components.remove(subject);
             st.proposals.retain(|(s, _), _| s != subject);
             self.reenforce(&mut st, subject);
         }
@@ -913,7 +925,9 @@ impl Mirror {
     }
 
     fn reenforce(&self, st: &mut State, subject: &str) {
-        let State { entries, proposals } = st;
+        let State {
+            entries, proposals, ..
+        } = st;
         for (token, entry) in entries.iter_mut() {
             if let Some(held) = entry.held.as_mut()
                 && held.subject.as_deref() == Some(subject)
@@ -1089,6 +1103,11 @@ struct SavedGrant {
     allow: String,
     expires_unix: Option<u64>,
     summary: String,
+    /// The digest of the component installed for the subject when the copy
+    /// was saved: a grant saved for one component is not served to another
+    /// (second host review, 8).
+    #[serde(default)]
+    component: Option<String>,
 }
 
 /// How long a start waits for the first reconcile before it serves from
@@ -1161,7 +1180,14 @@ impl Mirror {
                     rows.push((token.clone(), revision, None, "{}".to_string()));
                     continue;
                 };
+                let component = held
+                    .wire
+                    .subject
+                    .as_ref()
+                    .and_then(|s| st.components.get(s))
+                    .cloned();
                 let saved = SavedGrant {
+                    component,
                     subject: held.wire.subject.clone(),
                     kind: held.wire.kind.to_json(),
                     when: held.wire.scope.when.clone(),
@@ -1284,6 +1310,13 @@ impl Mirror {
                     warn!(%token, "a saved grant does not decode; dropped");
                     continue;
                 };
+                // Saved for another component than the one installed now
+                // (or for none): not this one's (second host review, 8).
+                let installed = saved.subject.as_ref().and_then(|s| st.components.get(s));
+                if saved.subject.is_some() && saved.component.as_ref() != installed {
+                    debug!(%token, "a saved grant was for another component; not served from the copy");
+                    continue;
+                }
                 let Some(kind) = WireKind::from_json(&saved.kind) else {
                     warn!(%token, "a saved grant's kind does not decode; dropped");
                     continue;

@@ -708,3 +708,25 @@ fn a_refused_served_capability_is_handed_nothing_that_is_held() {
         "granted, it is"
     );
 }
+
+/// Second host review, 8 (second half): a saved grant is bound to the
+/// component it was decided for, so a copy saved for one component is not
+/// served to another under the same subject.
+#[tokio::test]
+async fn a_saved_grant_is_bound_to_its_component() {
+    let (db, _dir) = crate::test_utils::create_db().await;
+    let storage = CapabilityKind::LocalStorage;
+    let m = mirror();
+    m.save_in(db.clone());
+    m.set_component(PLUGIN, "digest-one");
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("t1", PLUGIN, &storage, "true", "true", 1));
+    m.save().await;
+    for (digest, served) in [("digest-two", false), ("digest-one", true)] {
+        let again = mirror();
+        again.set_component(PLUGIN, digest);
+        again.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+        again.load(&db).await.expect("loaded");
+        assert_eq!(again.enforces(PLUGIN, &storage), served, "{digest}");
+    }
+}

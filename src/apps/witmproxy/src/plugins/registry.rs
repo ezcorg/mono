@@ -344,6 +344,7 @@ impl PluginRegistry {
         // What it proposes is the other side of every meet the mirror makes
         // for its daemon-held grants.
         if let (Some(mirror), Some(plugin)) = (&self.mirror, &incoming) {
+            mirror.set_component(&plugin.subject(), &plugin.component_digest());
             mirror.set_proposals(&plugin.subject(), &plugin.capabilities);
         }
         let mut outgoing = None;
@@ -905,6 +906,11 @@ impl PluginRegistry {
         let plugin_id = plugin.id();
         // Add it to the registry, revoking the grants of the plugin it replaces.
         self.replace_plugin(&plugin_id, Some(plugin));
+        // The saved copy binds its grants to the component now installed
+        // (second host review, 8): saved again with it.
+        if let Some(mirror) = &self.mirror {
+            mirror.save().await;
+        }
         // An upsert replaces the component, so the cached resolution of the
         // previous one must go with it: otherwise events keep instantiating
         // the old code until the daemon restarts.
