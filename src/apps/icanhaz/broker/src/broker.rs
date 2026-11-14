@@ -924,6 +924,12 @@ struct DurableGrant {
     /// restart (revisions are monotonic across processes).
     #[serde(default)]
     revision: u64,
+    /// Its membrane instance's own counters (`calls`, `bytes`, `tokens`,
+    /// …) when the row was written, put back on restore so a budget does
+    /// not restart at zero with the daemon. A row from before counters were
+    /// kept has none, and starts at zero as it always did.
+    #[serde(default)]
+    counters: HashMap<String, i64>,
 }
 
 fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
@@ -1889,6 +1895,12 @@ impl<K: GrantKind> GrantStore<K> {
             Admission::Opaque => (None, true),
             Admission::Unrestricted => (None, false),
         };
+        // Its own counters, on its own instance: its parent's row carries
+        // the parent's, which already count this one's spend.
+        if let Some(id) = &instance {
+            self.membranes
+                .restore_counters(&kind.env_key(), id, &row.counters);
+        }
         let (kind_s, id, display_name) = row.principal;
         self.grants.insert(
             token.to_string(),
@@ -1975,11 +1987,32 @@ impl<K: GrantKind> GrantStore<K> {
             app: grant.app.clone(),
             subject: grant.subject.clone(),
             revision: grant.revision,
+            counters: grant
+                .instance
+                .as_ref()
+                .and_then(|id| self.membranes.counters(&grant.kind.env_key(), id))
+                .unwrap_or_default(),
         };
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
         };
         writer.send(WriteOp::Set(format!("grant:{token}"), json));
+    }
+
+    /// Write the durable rows of a grant and of every grant it was narrowed
+    /// from (those that persist), so their counters as they stand now
+    /// survive a restart. The membrane advances every ancestor's counters
+    /// with a child's spend, so a charge on a child changes each of those
+    /// rows. Called when a charge is final (an inference settlement), not
+    /// per admission: one write per row per completion.
+    pub fn persist_counters(&self, token: &str) {
+        let mut at = Some(token.to_string());
+        while let Some(t) = at {
+            if self.persists(&t) {
+                self.persist_grant(&t);
+            }
+            at = self.grants.get(&t).and_then(|g| g.parent.clone());
+        }
     }
 
     /// Drop the durable rows of revoked grants (every one, persisted or not:

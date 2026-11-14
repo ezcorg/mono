@@ -12,7 +12,11 @@ package icanhaz:nocap@0.1.0;
 ///
 /// - `state.tokens`: this grant's own spend, input and output, including
 ///   everything spent through grants narrowed from it (narrowing never hands
-///   back a fresh budget: a child's spend is its parent's too).
+///   back a fresh budget: a child's spend is its parent's too). Persisted
+///   with the grant when the grant itself is (an application's grants, or
+///   one a certificate names), as each completion settles, so it does not
+///   restart at zero with the daemon; a completion in flight when the
+///   daemon stops is not counted.
 /// - `state.day_tokens`: the provider's total for the day (UTC), across
 ///   every grant that used it, whoever holds them: "this key spends at most
 ///   N today". Kept by the host and persisted, so it holds across restarts.

@@ -456,6 +456,18 @@ impl Membrane {
         }
     }
 
+    /// Put back an instance's own counters as a host persisted them, on
+    /// that instance alone: each instance of a lineage was persisted with
+    /// its own figures (which already include its descendants' spend), so
+    /// restoring each one's must not carry them to its ancestors again.
+    pub fn restore_counters(&mut self, id: &InstanceId, counters: &HashMap<String, i64>) {
+        if let Some(inst) = self.instances.get_mut(id) {
+            for (name, value) in counters {
+                inst.counters.insert(name.clone(), *value);
+            }
+        }
+    }
+
     /// Set a host-defined counter to `value` on the instance and every
     /// ancestor: for a figure the host keeps itself and every instance in
     /// the lineage must see the same (an inference provider's spend today,

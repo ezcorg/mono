@@ -188,6 +188,19 @@ impl Membranes {
         let _ = self.with(tag, |m| m.charge(id, counter, amount));
     }
 
+    /// An instance's own counters, for a host to persist.
+    pub fn counters(&self, tag: &str, id: &InstanceId) -> Option<HashMap<String, i64>> {
+        self.with(tag, |m| m.get(id).map(|i| i.counters.clone()))
+            .ok()
+            .flatten()
+    }
+
+    /// Put back an instance's own counters as persisted (that instance
+    /// only; see [`Membrane::restore_counters`]).
+    pub fn restore_counters(&self, tag: &str, id: &InstanceId, counters: &HashMap<String, i64>) {
+        let _ = self.with(tag, |m| m.restore_counters(id, counters));
+    }
+
     /// Set a host-defined counter on the instance and its ancestors.
     pub fn set_counter(&self, tag: &str, id: &InstanceId, counter: &str, value: i64) {
         let _ = self.with(tag, |m| m.set_counter(id, counter, value));

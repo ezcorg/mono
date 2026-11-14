@@ -27,7 +27,10 @@
 //! frame) is charged its input estimate and the output generated until
 //! then: near what the provider billed, rather than a reservation nothing
 //! was spent on. The provider's day total is written back to the store at
-//! both steps, so `state.day_tokens` holds across restarts.
+//! both steps, so `state.day_tokens` holds across restarts; a grant's own
+//! counters are written with the grant at settlement when the grant
+//! persists (`GrantStore::persist_counters`), so its `state.tokens` does
+//! too. A daemon stopped mid-call loses that call's charge.
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
@@ -524,26 +527,31 @@ impl Hold {
         self.adjust(charge - self.reservation.total()).await;
     }
 
-    /// Charge `delta` (negative to give back) to the grant's lineage and the
-    /// provider's day, then persist the day's change.
+    /// Settle: charge `delta` (negative to give back) to the grant's lineage
+    /// and the provider's day, write the lineage's rows so the grant's
+    /// counters survive a restart (for grants that persist; one write per
+    /// row per completion, coalesced here rather than per charge), then
+    /// persist the day's change.
     async fn adjust(&self, delta: i64) {
-        if delta == 0 {
-            return;
-        }
         {
             let mut grants = self
                 .grants
                 .lock()
                 .expect("the grant store lock is not poisoned: no holder panics while holding it");
-            grants.charge(&self.token, "tokens", delta);
-            if let Some(spent) = self
-                .providers
-                .add_day_spent(&self.provider, self.day, delta)
-            {
-                grants.set_counter(&self.token, "day_tokens", spent);
+            if delta != 0 {
+                grants.charge(&self.token, "tokens", delta);
+                if let Some(spent) = self
+                    .providers
+                    .add_day_spent(&self.provider, self.day, delta)
+                {
+                    grants.set_counter(&self.token, "day_tokens", spent);
+                }
             }
+            grants.persist_counters(&self.token);
         }
-        self.persist(delta).await;
+        if delta != 0 {
+            self.persist(delta).await;
+        }
     }
 
     /// Write a change of the provider's day to the store. A failure is
@@ -1118,6 +1126,46 @@ mod tests {
         frames.send(Frame::Error("overloaded".to_string())).unwrap();
         drain(out).await;
         assert_eq!(counter(&grants, &token, "tokens"), 4 + 7);
+    }
+
+    /// Host review A5: a settled completion's charge on a grant that
+    /// persists (an application's) is written with the grant, so the
+    /// daemon's next run starts from it rather than from zero.
+    #[tokio::test]
+    async fn a_settled_charge_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store opens");
+        let before = GrantStore::shared();
+        GrantStore::restore(&before, &db).await;
+        let token = before
+            .lock()
+            .unwrap()
+            .issue_for(
+                CapabilityKind::Inference(InferenceRequest { models: vec![] }),
+                ezcap::Scope::allow("state.tokens < 100000"),
+                "inference (echo)".to_string(),
+                GrantStore::<CapabilityKind>::FOREVER,
+                crate::broker::Holder::application("witmproxy", None),
+                Vec::new(),
+            )
+            .expect("issued");
+        let (complete, _) = InferenceProvider::new(before.clone(), echo()).native_for_grants();
+        drain(
+            complete(token.clone(), request(HELLO, 10))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        GrantStore::flushed(&before)
+            .await
+            .expect("the store takes writes");
+
+        let after = GrantStore::shared();
+        GrantStore::restore(&after, &db).await;
+        assert_eq!(counter(&after, &token, "tokens"), HELLO_REAL);
     }
 
     /// A narrowed child's calls are reserved against its parent's budget

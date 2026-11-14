@@ -570,6 +570,7 @@ async fn restore_drops_what_it_could_not_admit() {
         app: None,
         subject: None,
         revision: 0,
+        counters: HashMap::new(),
     };
     db.state_set(
         "broker",
@@ -1028,6 +1029,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
         app: Some("witmproxy".into()),
         subject: None,
         revision: 0,
+        counters: HashMap::new(),
     };
     db.state_set(
         "broker",
@@ -1043,4 +1045,48 @@ async fn no_entry_point_skips_the_canonical_scope() {
         "restore admitted a comment"
     );
     assert!(db.state_list("broker", "grant:").await.unwrap().is_empty());
+}
+
+// ------------------------------------------------------------------------------
+// Counters across a restart (host review A5)
+// ------------------------------------------------------------------------------
+
+/// A persisted grant's counters come back after a restart, each instance's
+/// own, under the restored lineage: `state.tokens` does not restart at 0
+/// with the daemon, and a child's spend still binds its parent's budget.
+#[tokio::test]
+async fn a_persisted_grants_counters_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let before = Arc::new(Mutex::new(GrantStore::default()));
+    GrantStore::restore(&before, &db).await;
+    let inference = CapabilityKind::Inference(InferenceRequest { models: vec![] });
+    let (parent, child) = {
+        let mut g = before.lock().unwrap();
+        let parent = issue_app(
+            &mut g,
+            inference.clone(),
+            EzScope::allow("state.tokens < 100"),
+            None,
+        )
+        .unwrap();
+        let child = g.narrow_grant(&parent, Narrowing::default()).unwrap();
+        g.charge(&parent, "tokens", 30);
+        g.charge(&child, "tokens", 50);
+        g.persist_counters(&child);
+        (parent, child)
+    };
+    GrantStore::flushed(&before)
+        .await
+        .expect("the store takes writes");
+
+    let after = Arc::new(Mutex::new(GrantStore::default()));
+    GrantStore::restore(&after, &db).await;
+    let mut g = after.lock().unwrap();
+    assert_eq!(g.counter(&parent, "tokens"), Some(80));
+    assert_eq!(g.counter(&child, "tokens"), Some(50));
+    // The lineage binds again: 25 more on the child is the parent's 105.
+    g.charge(&child, "tokens", 25);
+    assert_eq!(g.counter(&parent, "tokens"), Some(105));
+    assert!(g.admit(&child, AdmitCall::new("complete")).is_err());
 }
