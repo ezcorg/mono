@@ -2257,3 +2257,12 @@ The ytfilter plugin after host review m73, found on the way:
   timeout on `handle` alone with the relay bounded separately.
 - The guest has no timer (no `wasi:clocks` import in the plugin world), so
   a body that stalls between two chunks is only noticed at the next one.
+- The annotator does not log how many lines of a model's reply it could
+  use. In one live run the replies for a whole search page gave no usable
+  answer for most items (failed for ten minutes, then asked again and
+  answered); nothing says whether the reply was empty, cut, or in another
+  shape. A debug line per reply (lines asked, lines parsed) would.
+- A page's worth of items the model did not answer leaves that page
+  unfiltered for ten minutes (`FAILED_TTL`) with one warning in the log.
+  A shorter mark for a whole batch that came back empty, as against one
+  item skipped, would recover sooner.

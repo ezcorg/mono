@@ -195,10 +195,11 @@ its output count includes thinking tokens.
 | 11-14 about 17:00 | by accident: a builder ran a test by hand from a shell that exports the key, the test's child daemon inherited it, and the annotator labelled one item under the default rubric (the builder reported it; not measured: by the other runs' proportions about 1,000 tokens) | | | about 0.0005 | 0.06 |
 | 11-14 17:28 | the live run in the default mode (a daemon the proxy owns, default consent, shipped rubric), six calls | 27,040 in and out together | | at most 0.014 | 0.08 |
 | 11-14 about 18:00 | by accident again: a second builder's first hand-run tests started child daemons with the key in the shell (it reported it: `an_owned_daemon_with_no_provider_spends_nothing` failed because there was a provider); a completion and an item or two per run, a few runs; not measured | | | under 0.005 | 0.09 |
+| 11-14 18:21 to 18:36 | the live checks after m73 in the default mode (another site's fetches: no call; the policy edited on the owned daemon; a search re-asked after ten minutes), 21 calls; and one 20-item batch through the command line beside them | 72,033 in and out together | | at most 0.036 | 0.13 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
-token were output: an upper bound. **Total for the mission: at most 0.09
+token were output: an upper bound. **Total for the mission: at most 0.13
 USD of the 30.** Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 

@@ -298,12 +298,47 @@ first load
 decided from the stored labels. (The model was called again in that
 pass, for results the earlier loads had not contained.)
 
+**After the last review (m73), on the final plugin, 18:21Z to 18:36Z.**
+Three checks in the default mode, with the daemon's logging on:
+
+- *Another site's page.* From a page on example.com, three `no-cors`
+  fetches of YouTube searches nobody had made
+  ([`live/cross-site.js`](live/cross-site.js), `run.sh cross-site`): the
+  browser got its opaque responses, the plugin was not woken (the scope
+  refuses a request that does not say the user or YouTube's page made
+  it), and the daemon made no model call: zero before, zero after.
+- *The policy, edited on the owned daemon.* With the proxy running,
+  `icanhaz capability configure annotate default policy='not-worth-it:
+  clickbait >= 650' --daemon unix:<the child's socket>` (the operator's
+  connection: the answer to the lead's question after m70). The next
+  loads removed items scored 650 that the shipped policy would have
+  kept, on both surfaces, with no model call for them.
+- *A reply the daemon could not use.* On the first search of this
+  session the model's replies carried no usable answer for most of the
+  items (three calls, 13,279 tokens; why is not known: the daemon does
+  not log a reply). The annotator marks such an item failed for ten
+  minutes, the plugin keeps it, and the page was unfiltered for those
+  ten minutes; at the eleventh the items were asked again, answered, and
+  removed as in the earlier runs. This is the designed degradation and
+  it held, but for ten minutes a user would have seen an unfiltered
+  search and one warning in the proxy's log. A count of parsed lines per
+  reply in the daemon's debug log would have said what happened
+  (SESSION.md).
+
+And one defect, found because the daemon was logging: every model call's
+settle ended with `could not persist token spend … database is locked`.
+The provider's day figure was never written while a persisted grant's
+counters were, so a `state.day_tokens` budget was forgotten whenever the
+daemon restarted (under an owned daemon: whenever the proxy did). Fixed
+after this run; inference.md, "Found by the live run".
+
 **What it cost.** The default-mode run: six model calls for the two
 surfaces, each loaded twice: 27,040 tokens settled against 63,614
 reserved at admission (the daemon's debug line per call). The first run:
-six calls and 28,097 tokens, ten and 41,966 with its policy pass. At
-claude-haiku-5-5's output price for every token, which overstates it,
-0.035 USD for both.
+six calls and 28,097 tokens, ten and 41,966 with its policy pass. The checks after m73: 21 calls and 67,347
+tokens, and 4,686 for an experiment beside them. At claude-haiku-5-5's
+output price for every token, which overstates it, 0.07 USD for all of
+it.
 
 **What the runs found.**
 

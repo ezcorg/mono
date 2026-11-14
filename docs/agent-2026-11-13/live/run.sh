@@ -163,6 +163,23 @@ drive)
     node "$HERE/drive.js" "$@"
   ;;
 
+cross-site)
+  # Another site's page fetching YouTube feeds: the model must not be
+  # called for them (host review 11, finding 1). The count is of the
+  # daemon's settled calls, which `up` has it log.
+  CA="$(find "$HOME" -name ca.crt | head -n 1)"
+  [ -n "$CA" ] || { echo "no root certificate under $HOME" >&2; exit 1; }
+  SPKI="$(openssl x509 -in "$CA" -pubkey -noout | openssl pkey -pubin -outform der \
+    | openssl dgst -sha256 -binary | openssl base64)"
+  before="$(grep -c 'inference call settled' "$LIVE/witm.log" || true)"
+  env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy \
+    LIVE_PROXY="http://$PROXY_ADDR" LIVE_SPKI="$SPKI" \
+    node "$HERE/cross-site.js"
+  after="$(grep -c 'inference call settled' "$LIVE/witm.log" || true)"
+  echo "model calls before: $before, after: $after"
+  [ "$before" = "$after" ]
+  ;;
+
 down)
   for name in witm icanhazd; do
     if [ -f "$LIVE/$name.pid" ]; then
@@ -173,7 +190,7 @@ down)
   ;;
 
 *)
-  echo "usage: $0 up | up-standalone | drive <search query> <video id> | down" >&2
+  echo "usage: $0 up | up-standalone | drive <search query> <video id> | cross-site | down" >&2
   exit 2
   ;;
 esac
