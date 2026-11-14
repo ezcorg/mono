@@ -89,6 +89,50 @@ async fn test_http1_to_http2() {
     .await;
 }
 
+/// A response whose headers pass 16 KiB arrives. An HTTP/2 client refuses a
+/// header list over its limit by resetting the stream, and hyper's default
+/// limit is 16 KiB: YouTube's documents (several content-security-policy,
+/// origin-trial and reporting headers, six cookies) pass it on some loads,
+/// which a browser behind the proxy saw as a 502 on a reload.
+#[tokio::test]
+async fn a_response_with_headers_over_16_kib_arrives_from_an_http2_upstream() {
+    use crate::test_utils::{LARGE_HEADER_BYTES, LARGE_HEADERS_COUNT, LARGE_HEADERS_PATH};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http2).await;
+    let target = server.listen_addr();
+    // With a plugin installed the proxy intercepts, so the request upstream
+    // is its own client's and not the tunnelled bytes of the test's.
+    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    register_noop_plugin(&registry).await.unwrap();
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
+    proxy.start().await.unwrap();
+
+    // The client speaks HTTP/1.1 to the proxy, so the only HTTP/2 header
+    // limit on the path is the proxy's own, towards the upstream.
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.listen_addr().unwrap()),
+        Protocol::Http1,
+    )
+    .await;
+    let response = client
+        .get(format!("https://{target}{LARGE_HEADERS_PATH}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let large: Vec<_> = response.headers().get_all("x-large").iter().collect();
+    assert_eq!(large.len(), LARGE_HEADERS_COUNT);
+    assert!(large.iter().all(|value| value.len() == LARGE_HEADER_BYTES));
+    assert_eq!(response.text().await.unwrap(), "hello world");
+
+    proxy.shutdown().await;
+    server.shutdown().await;
+}
+
 /// A request inside a tunnel to one host, for another host, is refused:
 /// otherwise a client allowed to reach only the proxy reaches whatever the
 /// proxy can, by writing a Host header.

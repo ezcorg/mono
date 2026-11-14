@@ -285,6 +285,10 @@ pub fn client(ca: CertificateAuthority) -> ProxyResult<UpstreamClient> {
     build_upstream_client(&ca, None)
 }
 
+/// The largest header list the proxy accepts on an upstream HTTP/2 response:
+/// what Chromium accepts.
+pub(crate) const UPSTREAM_MAX_HEADER_LIST_SIZE: u32 = 256 * 1024;
+
 /// The upstream client with `resolver` deciding what each name is: the
 /// policy's [`crate::proxy::egress::FilteringResolver`] for a client the
 /// proxy fronts, the system's (`None`) for one it does not judge.
@@ -315,6 +319,13 @@ pub fn build_upstream_client(
         .http2_initial_connection_window_size(Some(4 * 1024 * 1024)) // 4MB connection window
         .http2_adaptive_window(true) // Let the client adapt window sizes
         .http2_max_frame_size(Some(16384)) // Standard 16KB frame size
+        // A response's header list may be far larger than hyper's default of
+        // 16 KiB: a site that sends several content-security-policy,
+        // origin-trial and reporting headers and a handful of cookies passes
+        // it (YouTube does), and the client then resets the stream with
+        // PROTOCOL_ERROR, which the browser sees as a 502 on some loads and
+        // not others. Browsers accept 256 KiB; so does the proxy.
+        .http2_max_header_list_size(UPSTREAM_MAX_HEADER_LIST_SIZE)
         .http2_keep_alive_interval(Some(std::time::Duration::from_secs(60)))
         .http2_keep_alive_timeout(std::time::Duration::from_secs(20))
         .http2_keep_alive_while_idle(true)

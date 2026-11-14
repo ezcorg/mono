@@ -457,6 +457,12 @@ pub async fn create_html_server_with_body(
     }
 }
 
+/// The hello server's path whose response carries `LARGE_HEADERS_COUNT`
+/// `x-large` headers of `LARGE_HEADER_BYTES` each: 24 KiB of headers.
+pub const LARGE_HEADERS_PATH: &str = "/large-headers";
+pub const LARGE_HEADERS_COUNT: usize = 12;
+pub const LARGE_HEADER_BYTES: usize = 2048;
+
 pub async fn create_hello_server(
     host: &str,
     port: u16,
@@ -510,10 +516,25 @@ pub async fn create_hello_server(
                             Ok(tls) => {
                                 let io = hyper_util::rt::TokioIo::new(tls);
 
-                                let svc = hyper::service::service_fn(|_req| async {
-                                    Ok::<_, hyper::Error>(hyper::Response::new(
+                                let svc = hyper::service::service_fn(|req: hyper::Request<hyper::body::Incoming>| async move {
+                                    let mut response = hyper::Response::new(
                                         http_body_util::Full::new(bytes::Bytes::from("hello world")),
-                                    ))
+                                    );
+                                    // What a large site's response looks like to the
+                                    // proxy's upstream client: more header bytes
+                                    // than an HTTP/2 client accepts by default.
+                                    if req.uri().path() == LARGE_HEADERS_PATH {
+                                        for _ in 0..LARGE_HEADERS_COUNT {
+                                            response.headers_mut().append(
+                                                "x-large",
+                                                hyper::header::HeaderValue::from_bytes(
+                                                    &[b'a'; LARGE_HEADER_BYTES],
+                                                )
+                                                .expect("ASCII letters are a header value"),
+                                            );
+                                        }
+                                    }
+                                    Ok::<_, hyper::Error>(response)
                                 });
 
                                 match proto {
