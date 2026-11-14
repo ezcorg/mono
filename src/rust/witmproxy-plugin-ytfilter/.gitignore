@@ -1,0 +1,6 @@
+/target
+*.wasm
+key.secret
+# Unscrubbed captures: cookies and visitor ids. Never commit.
+/fixtures/raw/
+__pycache__/

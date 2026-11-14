@@ -158,3 +158,49 @@ above) and for `request` (its own review path only); `annotator`;
 ## Critique
 
 (the code critique, when built)
+
+## As built (feed)
+
+`src/rust/witmproxy-plugin-ytfilter`, module `feed` (no run-time
+dependencies; `quickcheck` and `serde_json` for tests only):
+
+- `Feed::parse(content_type, body) -> Result<Option<Feed>, FeedError>`;
+  `items() -> &[Item]`; `remove(&HashSet<String, S>) -> usize` (items
+  removed; an emptied Shorts shelf goes too, uncounted);
+  `mark(id, prefix) -> bool`; `encode(self) -> Vec<u8>`.
+  `Item { id, title, channel, duration_seconds, snippet, kind, views, age,
+  badges, renderer }`, `ItemKind { Video, Short, Live }`,
+  `FeedError { Syntax, TooDeep, InvalidUtf8 }` (each with a byte offset),
+  `MAX_BODY_BYTES` (8 MiB).
+- **Numbers and key order: a raw representation.** The parser
+  (`feed/json.rs`) keeps every value's source span; `encode` copies every
+  untouched subtree verbatim and rewrites only the containers on the path
+  to an edit, compactly. Numbers, key order and string escapes therefore
+  come back as YouTube wrote them, without `serde_json`'s
+  `preserve_order`/`arbitrary_precision`, which Cargo would unify into
+  every workspace member's `serde_json` (and `arbitrary_precision` breaks
+  numbers under `#[serde(flatten)]`, used in witmproxy's CLI).
+- Locate: only an assignment that opens a `<script>` counts
+  (`var ytInitialData =`, and the older `window["ytInitialData"] =`), so
+  text inside a payload cannot fake one. Mobile's `\x` literal is decoded
+  and re-encoded by `feed/js_string.rs`, byte-identical on every mobile
+  fixture.
+- Walk: any array element keyed by an item renderer (directly or under
+  `richItemRenderer.content`) is an item; shelves are
+  `gridShelfViewModel`, `reelShelfRenderer`, `richShelfRenderer` (also
+  under `richSectionRenderer.content`). Skipped: any object whose
+  `targetId` is `comments-section`; ads (`adSlotRenderer`,
+  `searchPyvRenderer`); collections (non-video lockups, playlist, mix and
+  channel renderers; TODO); `engagementPanels`, `frameworkUpdates`,
+  `responseContext`, `topbar`.
+- `mark` prefixes the title's first string and every `label` /
+  `accessibilityText` in the renderer that begins with the title (2 places
+  per item on desktop, 3 on mobile); the prefix is JSON-escaped with `<>&`
+  as `<>&`.
+- Against `MANIFEST.json` every fixture's items match (ids in order,
+  titles, channels, durations, views, ages, badges, kinds), except, as
+  asserted: 12 collections skipped (6 + 4 in the rust search, 1 playlist
+  in the live watch-next continuation, which REPORT.md counts as a video,
+  1 in mobile watch-next), and the channel grid's items get the page's
+  channel name where the manifest has none. Shorts posing as video
+  renderers keep their duration (`0:31`); shelf Shorts and live have none.

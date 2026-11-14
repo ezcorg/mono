@@ -13160,6 +13160,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "witmproxy-plugin-ytfilter"
+version = "0.1.0"
+dependencies = [
+ "quickcheck",
+ "serde_json",
+]
+
+[[package]]
 name = "witmproxy-test"
 version = "0.0.1"
 dependencies = [

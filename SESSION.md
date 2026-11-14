@@ -1731,3 +1731,26 @@ Found by the `annotate` stream (daemon side):
 - A rubric version change deletes the previous version's rows only in the
   spaces of callers who call again: the `holder` rows of a principal that
   never returns stay until the quota or a later cleanup (none yet).
+
+Found by the `youtube` stream (feed layer):
+
+- `REPORT.md` (capture) lost its backslashes in two places: desktop writes
+  `&<>` as `&<>`, but the report read "as `&` `<` `>`"
+  (and "`<` → `<`"). Fixed in the crate's copy only; the capture
+  directory's original still has it.
+- `REPORT.md` says the live watch-next continuation holds 20 video
+  lockups; one of them is a playlist (`LOCKUP_CONTENT_TYPE_PLAYLIST`,
+  "View full playlist"). Watch-next mixes collections in like search does.
+- `MANIFEST.json` drops `contentType` (and snippets): a playlist lockup is
+  only recognisable there by `content_id != video_id`.
+- `capture.js` requires Playwright from an absolute path
+  (`/work/mono/src/typescript/markdown-editor/node_modules/playwright`).
+- Running the capture tools writes `__pycache__/` beside them (`-I` does
+  not imply `-B`); git-ignored in the crate.
+- `serde_json`'s `preserve_order` / `arbitrary_precision` are unsafe to
+  enable in any one member: Cargo unifies them into every member of a
+  workspace build, and witmproxy's CLI uses `#[serde(flatten)]`, which
+  `arbitrary_precision` breaks for numbers. ytfilter avoids both (its
+  parser keeps spans); worth a line wherever dependency rules live.
+- noshorts's `.gitignore` lists `Cargo.lock`, which a workspace member
+  never has.

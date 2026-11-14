@@ -1,0 +1,13 @@
+[package]
+name = "witmproxy-plugin-ytfilter"
+version = "0.1.0"
+edition = "2024"
+authors = ["Theodore Brockman"]
+description = "Removes the items a user's icanhaz rubric judges not worth it from YouTube's feeds, by editing the feed data itself"
+license = "AGPL-3.0-only"
+
+[dependencies]
+
+[dev-dependencies]
+quickcheck = { version = "1.1", default-features = false }
+serde_json = "1"
