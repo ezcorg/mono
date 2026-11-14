@@ -32,6 +32,10 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `96d87b2d` | annotate: the output bound covers the model's thinking | the first real run lost four answers of five to it | the real-model command above | landed |
 | `67bf7b7e` | `witmproxy-plugin-ytfilter`: the `feed` layer (find the feed in a YouTube response, list items, remove or mark, re-encode byte-exactly) and 20 scrubbed real fixtures | the plugin's core, testable without a proxy | `cargo test -p witmproxy-plugin-ytfilter` | landed; Opus-built; critique with the rest of the plugin |
 | `2d1a2956` | inference: a budget is reserved at admission and settled on the usage frame | concurrent calls all passed a nearly spent budget; a dropped stream was never charged | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core --lib inference::tests` | landed; Opus-built; critique with the witmproxy side |
+| `60a8d86f` | annotate-core: a subject canonicalises to the same key every time | a property test found a URL whose key changed on re-canonicalising | `cargo test -p annotate-core` | landed |
+| `d11d289e` | witmproxy reaches icanhaz `embedded`, as a `child`, or by `ws://` URL; `icanhaz-client` (the Rust client an application embeds); the applications interface live in a real daemon; the benchmark | decision 1 and 7 | `src/scripts/check-witmproxy.sh` (runs one proof body in the three modes); `cargo run --release -p icanhaz-host --example bench_calls`; `witm --plugins-icanhaz child` with `icanhazd` beside it | landed; Opus-built; code critique found 10 items, fixed |
+| `28aef870` | `ezcap`: every scope is parsed by `ezcap::canon`; only its canonical text is shown, stored, remembered, conjoined and compiled; containment is structural; the membrane refuses non-canonical text | host review finding 1: CEL `//` comments defeated the textual checks, so a paired origin could widen past consent and a budget clause could be shown and not enforced | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core -p icanhaz-client --lib canon`; `--test membrane` for the property | landed; reproduced first; gated on main; awaiting host re-review |
+| `4e44b00b` | icanhaz: `configuration` is default deny on every transport; applications reach only their own declarations; built-in ones need a `configuration` grant through `configuration-editor`; annotate's goals and policy are private fields; peers can no longer remove or publish components | host review finding 2: "no origin" was treated as trusted, so any local process or iroh peer could read and rewrite annotate's rubric and the inference backends | `src/scripts/check-icanhaz.sh` (runs `host/tests/configuration_daemon.rs` against a real `icanhazd` and the CLI) | landed; reproduced first; gated on main; awaiting host re-review |
 
 ## The cut taken
 
@@ -111,6 +115,38 @@ its output count includes thinking tokens.
   `/work/bin/bazel-sh` (a wrapper that sets a `PATH` when there is none)
   named by `BAZEL_SH` in `/root/.cargo/config.toml`'s `[env]`. Worth
   putting in the image or the flake's dev shell.
+
+## The host reviews, and where each finding went
+
+Two read-only reviews by the operator's independent reviewer arrived
+while the streams were being built (m49 on the first landings, m51 on
+the next). The maintainer's order: who-may-do-what first (m49's 1 and 2,
+then m51's A1 and A2), each reproduced with a failing test and landed as
+its own commit; token accounting next (A3 to A5); the rest to the owning
+stream. No feature work on the lead until 1 and 2 landed.
+
+| finding | what | where it went | state |
+|---|---|---|---|
+| m49/1 | CEL comments defeat textual scope checks | `28aef870` | landed |
+| m49/2 | configuration unauthenticated | `4e44b00b` | landed |
+| m49/3 | lineage charging corrupts ancestors' `day_tokens` | `2d1a2956` (set absolutely along the lineage); the lineage-with-day test still to add | fixed; test owed |
+| m49/4 | admission precedes charging | `2d1a2956` (reserve, settle) | landed; see A3 |
+| m49/5 | no depth limit on narrowing chains | hardening round, resumed after A1 to A5 | queued |
+| m49/6 | a failed write reported to the wrong caller; revoke never flushes | the same round (work in progress saved) | queued |
+| m49/7 | size limits only in the guest | the same round, with `provided`'s caps | queued |
+| m49/8 | pending-hello table evicts the oldest | the same round | queued |
+| m49/9 | subjects carry bidi characters to the prompt | the same round | queued |
+| m49/10 | conventions in `applications.rs` | the same round | queued |
+| A1 | any local process can register as "witmproxy" at a child daemon | builder running: key pair, owner given at start and never registrable, session on every connect, a Unix socket for the child | building |
+| A2 | witmproxy adopts whatever scope a daemon returns; daemon not authenticated in `ws://` mode | the same builder: never wider than proposed, identity pinned, non-loopback `ws://` refused | building |
+| A3 | one call's spend is not bounded by the budget | inference builder, after A1 and A2 | queued |
+| A4 | the requester sizes the reservation; a dropped stream keeps it on the provider's day | the same | queued |
+| A5 | a grant's counters are not persisted | the same | queued |
+| A6 | the mux has no cancel frame | with `provided` (which specifies a reset frame for the same mux) | queued |
+| A7 | thinking tokens not counted as produced on error | with A3 to A5 | queued |
+| A8 | ytfilter removes a mixed shelf whole | the `youtube` stream | queued |
+| A9 | conventions | A1/A2 builder for its files; inference builder for the rest | queued |
+| A10 | the benchmark's subscriber is the best case | said beside the numbers in this document | done |
 
 ## Unfinished
 
