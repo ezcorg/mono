@@ -13,12 +13,12 @@ capability, with every grant involved visible and revocable at icanhaz.
 
 | stream | state | note |
 |---|---|---|
-| `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | built, critiqued, fixed; being merged with the main branch | [modes.md](modes.md) |
-| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | daemon half landed (critiqued, fixed); witmproxy half waits on `modes` | [grants.md](grants.md) |
+| `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | landed; a remote daemon over iroh is designed (m61) and queued | [modes.md](modes.md) |
+| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | both halves landed; the tray's window for grants is still to do | [grants.md](grants.md) |
 | `inference`: icanhaz inference for witmproxy plugins | the daemon's budgets landed; the plugin side waits on `grants` | [inference.md](inference.md) |
 | `annotate`: a labelling capability icanhaz provides | daemon side landed (critiqued, fixed); through witmproxy with `inference` | [annotate.md](annotate.md) |
 | `youtube`: the plugin | the feed layer and fixtures landed; the plugin around it waits on `annotate` through witmproxy | [youtube.md](youtube.md) |
-| `provided`: capabilities an application registers | design critiqued and revised | [provided.md](provided.md) |
+| `provided`: capabilities an application registers | design critiqued; daemon and client side building | [provided.md](provided.md) |
 
 ## What the branch contains
 
@@ -51,6 +51,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `0d2c45ef` | tests: budgets along a lineage with `day_tokens`, across a day change, and under thirty parallel annotate calls; a proxy grant's `day_tokens` is per day | m49/3's missing test and the smaller accounting items | the same | landed |
 | `28d2cfed` | the anonymous principal is local only on a Unix socket, the in-process transport or a loopback peer address; a remote anonymous caller gets the session handshake and nothing else; `components.remove`/`publish`/`unpublish` refuse applications too | host re-review C5, decided by the maintainer (m56) | `src/scripts/check-icanhaz.sh` (a real `icanhazd` bound to this machine's non-loopback address) | landed; test failing first |
 | `126989d1` | a component is private unless its operator shares it: `components.all`/`get` answer pages, peers and applications only for shared components (a private one is indistinguishable from not found); the CLI (`capability add --visibility`, `capability visibility`) and the tray set it, over the wire only under a `configuration({components, write})` grant; components already published stay shared, the rest become private | the maintainer's decision after host review C4 (m54, m55) | the same script; in the tray, a component's page has "visible to" ([screenshot](shots/tray-component-visibility.png)) | landed. The browser client's suite (`web/`, not a gate here, not edited) lists and reads components from a page in two tests, which now see less: they need updating |
+| `bc330851` | a grant can be narrowed at most eight times below its root and a principal holds at most 4,096 live grants; each operation hears of its own failed write and only its own (`broker.revoke` included); a subject is a plugin-id-shaped string | host review m49/5, 6, 9, 10 | `src/scripts/check-icanhaz.sh` | landed; tests failing first |
+| `1ef79ddb` | witmproxy holds its plugins' grants at icanhaz (`request-for`), mirrors them for in-process admission (`plugins/mirror.rs`), follows the change feed; the lease flag (default 0); event kinds as opaque grants | decision 2, witmproxy's side | `src/scripts/check-witmproxy.sh`: `grants_e2e` runs one body in `embedded`, `child` and `ws://`: a plugin called in a loop while its storage grant is narrowed (next out-of-scope call denied with the sentence), revoked (unavailable), its event grant revoked (not run); daemon stopped under both lease settings; restarted and reconciled; a wiped store fails closed | landed; Opus-built; adversarial suite unchanged and passing; a revocation reaches the plugin in 13 to 20 ms |
 
 ## The cut taken
 
@@ -146,12 +148,12 @@ stream. No feature work on the lead until 1 and 2 landed.
 | m49/2 | configuration unauthenticated | `4e44b00b` | landed |
 | m49/3 | lineage charging corrupts ancestors' `day_tokens` | `2d1a2956` (set absolutely along the lineage); the test in `0d2c45ef` | landed |
 | m49/4 | admission precedes charging | `2d1a2956` (reserve, settle) | landed; see A3 |
-| m49/5 | no depth limit on narrowing chains | the `grants` stream's witmproxy half (its brief carries 5, 6, 9, 10) | building |
-| m49/6 | a failed write reported to the wrong caller; revoke never flushes | the same round (work in progress saved) | queued |
-| m49/7 | size limits only in the guest | the same round, with `provided`'s caps | queued |
-| m49/8 | pending-hello table evicts the oldest | the same round | queued |
-| m49/9 | subjects carry bidi characters to the prompt | the same round | queued |
-| m49/10 | conventions in `applications.rs` | the same round | queued |
+| m49/5 | no depth limit on narrowing chains | `bc330851` | landed |
+| m49/6 | a failed write reported to the wrong caller; revoke never flushes | `bc330851` | landed |
+| m49/7 | size limits only in the guest | with `provided` (router caps, store limits) | building |
+| m49/8 | pending-hello table evicts the oldest | `957c47a7` (with D4) | landed |
+| m49/9 | subjects carry bidi characters to the prompt | `bc330851` | landed |
+| m49/10 | conventions in `applications.rs` | `bc330851` | landed |
 | A1 | any local process can register as "witmproxy" at a child daemon | `cba0eb01` | landed |
 | A2 | witmproxy adopts whatever scope a daemon returns; daemon not authenticated in `ws://` mode | `9c4e22ac` | landed |
 | A3 | one call's spend is not bounded by the budget | `9d216c52` | landed |
