@@ -169,8 +169,8 @@ fn map_host_resources(
 /// are not counted; whoever consumes a stream bounds it.
 pub const MAX_CALL_PARAMS: usize = 8 << 20;
 
-/// How long routing a store-component call (reading its token or handle
-/// from the wire, composing its chain) may take.
+/// How long routing a store-component call may wait for the token or
+/// handle it reads from the wire.
 pub const ROUTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 // ==============================================================================
@@ -1251,7 +1251,11 @@ where
         match params_ty.first() {
             Some(types::Type::Own(ty) | types::Type::Borrow(ty)) if self.union().contains(ty) => {
                 // `own`/`borrow` of a guest resource: a 16-byte handle, length-prefixed.
-                let head = rx.peek(17).await.context("peek resource handle")?;
+                // Within a deadline (item 3): the wire is the caller's.
+                let head = tokio::time::timeout(ROUTE_DEADLINE, rx.peek(17))
+                    .await
+                    .map_err(|_| anyhow::anyhow!("no handle within {ROUTE_DEADLINE:?}"))?
+                    .context("peek resource handle")?;
                 anyhow::ensure!(head[0] == 16, "resource handle is not 16 bytes");
                 let id = Uuid::from_bytes_le(head[1..17].try_into()?);
                 let entry = self.handles.get(&id).context("unknown resource handle")?;
@@ -1261,7 +1265,10 @@ where
                 Ok((chain, entry.grant))
             }
             Some(types::Type::String) if (self.spec.token_calls)(iface, name, first_param) => {
-                let token = peek_string(rx).await.context("peek grant token")?;
+                let token = tokio::time::timeout(ROUTE_DEADLINE, peek_string(rx))
+                    .await
+                    .map_err(|_| anyhow::anyhow!("no token within {ROUTE_DEADLINE:?}"))?
+                    .context("peek grant token")?;
                 let via = (self.spec.resolve_token)(iface, name, &token)?;
                 loop {
                     let chain = self.chain_for(via.clone()).await?;
@@ -1684,26 +1691,23 @@ where
                     let (host_resources, io_streams) =
                         (Arc::clone(&host_resources), Arc::clone(&io_streams));
                     routing.spawn(async move {
-                        let res = tokio::time::timeout(
-                            ROUTE_DEADLINE,
-                            serve_one(
-                                &router,
-                                &iface,
-                                &name,
-                                &param_names,
-                                &params_ty,
-                                &results_ty,
-                                &host_resources,
-                                &io_streams,
-                                conn,
-                                tx,
-                                rx,
-                            ),
+                        // The deadline is on what the caller sends (the
+                        // token or handle routing reads, `Router::route`),
+                        // not on composing and compiling a chain.
+                        let res = serve_one(
+                            &router,
+                            &iface,
+                            &name,
+                            &param_names,
+                            &params_ty,
+                            &results_ty,
+                            &host_resources,
+                            &io_streams,
+                            conn,
+                            tx,
+                            rx,
                         )
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(anyhow::anyhow!("not routed within {ROUTE_DEADLINE:?}"))
-                        });
+                        .await;
                         if let Err(err) = res {
                             let chain: Vec<String> = err.chain().map(|e| e.to_string()).collect();
                             #[cfg(test)]
