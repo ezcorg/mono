@@ -182,7 +182,7 @@ async fn declare_kv(client: &Client, app: &str) -> anyhow::Result<String> {
         client,
         (),
         &apps::Declaration {
-            wit: kv_package(app)?,
+            wit: kv_package(app).context("encode the kv WIT")?,
             kinds: vec![],
             opaque: vec![],
             serve: vec![apps::Served {
@@ -275,7 +275,8 @@ async fn main() -> anyhow::Result<()> {
     // measured.
     let token = grants
         .lock()
-        .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))?
+        .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))
+        .context("issue the greeter grant")?
         .issue(
             CapabilityKind::Component(ComponentRequest {
                 provides: IFACE.to_string(),
@@ -292,7 +293,8 @@ async fn main() -> anyhow::Result<()> {
     // program over the call's own argument, evaluated per call.
     let scoped = grants
         .lock()
-        .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))?
+        .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))
+        .context("issue the scoped greeter grant")?
         .issue_scoped(
             CapabilityKind::Component(ComponentRequest {
                 provides: IFACE.to_string(),
@@ -305,9 +307,14 @@ async fn main() -> anyhow::Result<()> {
             Duration::from_secs(3600),
             anonymous_principal(),
         )
-        .map_err(|e| anyhow::anyhow!("the clause did not compile: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("the clause did not compile: {e:?}"))
+        .context("issue the scoped greeter grant")?;
 
-    let mux = Client::from(MuxClient::connect(&ws).await?);
+    let mux = Client::from(
+        MuxClient::connect(&ws)
+            .await
+            .context("connect to the daemon")?,
+    );
     let local = Client::from(local);
     let small = "world".to_string();
     let body = "x".repeat(64 * 1024);
@@ -337,7 +344,9 @@ async fn main() -> anyhow::Result<()> {
         }
         for (call, name, calls, grant) in rows {
             for inflight in [1usize, 32] {
-                let r = run(client, grant, name, calls, inflight).await?;
+                let r = run(client, grant, name, calls, inflight)
+                    .await
+                    .context("run a store row")?;
                 println!(
                     "{:<10} {:<8} {:>9} {:>12.0} {:>10} {:>10}",
                     transport,
@@ -354,12 +363,12 @@ async fn main() -> anyhow::Result<()> {
     // The forwarded path: the same key-value interface served by an
     // embedded application (`kvapp`, in-memory) and by an application on a
     // proved WebSocket session (`kvws`).
-    let srv = kv_server("kvapp").await?;
+    let srv = kv_server("kvapp").await.context("serve kvapp")?;
     let _serving = match &local {
         Client::Local(l) => l.serve(Arc::clone(&srv)).context("serve in memory")?,
         _ => unreachable!("the local client is in-memory"),
     };
-    let kvapp_digest = declare_kv(&local, "kvapp").await?;
+    let kvapp_digest = declare_kv(&local, "kvapp").await.context("declare kvapp")?;
     let provider = Client::from(
         MuxClient::authenticated(
             &ws,
@@ -368,16 +377,20 @@ async fn main() -> anyhow::Result<()> {
                 kvws_key,
                 icanhaz_client::FixedPin(ready.identity),
             ),
-        )?
-        .serving(kv_server("kvws").await?),
+        )
+        .context("set up the kvws provider")?
+        .serving(kv_server("kvws").await.context("serve kvws")?),
     );
-    let kvws_digest = declare_kv(&provider, "kvws").await?;
+    let kvws_digest = declare_kv(&provider, "kvws")
+        .await
+        .context("declare kvws")?;
     // Issued directly, as above, so naming the declaration as the daemon
     // would (`request-scoped` fills it in).
     let provided = |app: &str, digest: &str| -> anyhow::Result<String> {
         grants
             .lock()
-            .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))?
+            .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))
+            .context("issue a provided grant")?
             .issue_scoped(
                 CapabilityKind::Provided(icanhaz_host::broker::ProvidedRequest {
                     kind: format!("{app}:store/kv@0.1.0"),
@@ -402,7 +415,8 @@ async fn main() -> anyhow::Result<()> {
         // what is measured is the route, not that cap refusing calls.
         let tokens: Vec<String> = (0..4)
             .map(|_| provided(app, digest))
-            .collect::<anyhow::Result<_>>()?;
+            .collect::<anyhow::Result<_>>()
+            .context("issue the forwarded rows' grants")?;
         let iface = format!("{app}:store/kv@0.1.0");
         for (call, calls) in [("fwd small", CALLS), ("fwd 64 KiB", BODY_CALLS)] {
             for inflight in [1usize, 32] {
@@ -419,7 +433,8 @@ async fn main() -> anyhow::Result<()> {
                         async move { forwarded(&client, &iface, &token, call, body).await }
                     }
                 })
-                .await?;
+                .await
+                .context("run a forwarded row")?;
                 println!(
                     "{:<10} {:<10} {:>7} {:>12.0} {:>10} {:>10}",
                     transport,
@@ -456,7 +471,9 @@ async fn forwarded(
             )
             .await
             .context("call get")?;
-        reply.map_err(|e| anyhow::anyhow!("the provider refused: {e}"))?;
+        reply
+            .map_err(|e| anyhow::anyhow!("the provider refused: {e}"))
+            .context("call get")?;
     } else {
         let (reply,) = client
             .invoke_values_blocking::<_, (String, String, bytes::Bytes), (Result<u32, String>,)>(
@@ -468,7 +485,9 @@ async fn forwarded(
             )
             .await
             .context("call put")?;
-        reply.map_err(|e| anyhow::anyhow!("the provider refused: {e}"))?;
+        reply
+            .map_err(|e| anyhow::anyhow!("the provider refused: {e}"))
+            .context("call put")?;
     }
     Ok(())
 }
@@ -481,7 +500,7 @@ where
     Fut: std::future::Future<Output = anyhow::Result<()>> + Send,
 {
     for _ in 0..WARMUP {
-        call(0).await?;
+        call(0).await.context("warm up")?;
     }
     let started = Instant::now();
     let workers = (0..inflight).map(|worker| {
@@ -491,7 +510,7 @@ where
             let mut latencies = Vec::with_capacity(n);
             for _ in 0..n {
                 let t = Instant::now();
-                call(worker).await?;
+                call(worker).await.context("make a measured call")?;
                 latencies.push(t.elapsed());
             }
             anyhow::Ok(latencies)
@@ -499,7 +518,11 @@ where
     });
     let mut latencies = Vec::with_capacity(calls);
     for worker in futures::future::join_all(workers).await {
-        latencies.extend(worker.context("a worker panicked")??);
+        latencies.extend(
+            worker
+                .context("a worker panicked")?
+                .context("a worker's calls")?,
+        );
     }
     let elapsed = started.elapsed();
     latencies.sort();
@@ -537,7 +560,9 @@ async fn greet(client: &Client, token: &str, name: &str) -> anyhow::Result<()> {
         )
         .await
         .context("call greet")?;
-    reply.map_err(|e| anyhow::anyhow!("the greeter refused: {e}"))?;
+    reply
+        .map_err(|e| anyhow::anyhow!("the greeter refused: {e}"))
+        .context("call greet")?;
     Ok(())
 }
 
@@ -550,7 +575,7 @@ async fn run(
     inflight: usize,
 ) -> anyhow::Result<Run> {
     for _ in 0..WARMUP {
-        greet(client, token, name).await?;
+        greet(client, token, name).await.context("warm up")?;
     }
     let started = Instant::now();
     let workers = (0..inflight).map(|_| {
@@ -562,7 +587,9 @@ async fn run(
             let mut latencies = Vec::with_capacity(n);
             for _ in 0..n {
                 let t = Instant::now();
-                greet(&client, &token, &name).await?;
+                greet(&client, &token, &name)
+                    .await
+                    .context("make a measured call")?;
                 latencies.push(t.elapsed());
             }
             anyhow::Ok(latencies)
@@ -570,7 +597,11 @@ async fn run(
     });
     let mut latencies = Vec::with_capacity(calls);
     for worker in futures::future::join_all(workers).await {
-        latencies.extend(worker.context("a worker panicked")??);
+        latencies.extend(
+            worker
+                .context("a worker panicked")?
+                .context("a worker's calls")?,
+        );
     }
     let elapsed = started.elapsed();
     latencies.sort();
