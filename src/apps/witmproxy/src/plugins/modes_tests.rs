@@ -1990,3 +1990,68 @@ async fn a_second_embedded_daemon_on_one_store_is_refused() {
         .expect("not off");
     again.daemon.expect("owned").stop().await;
 }
+
+// ==============================================================================
+// The provider key in a test's environment
+// ==============================================================================
+
+/// The tests never hand a daemon the provider settings of the shell they
+/// run in (agent shells here export a real key): a child started by a test
+/// inherits no `ICANHAZ_*_API_KEY`, `_BASE_URL` or `_MODELS`, and an
+/// embedded daemon reads none from the process, unless
+/// `ICANHAZ_REAL_MODEL_TESTS=1`. This test runs itself again with a
+/// stand-in key in its environment (set at the process's start: setting a
+/// variable in a running, threaded test process is not sound) and looks at
+/// what the daemons got.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_test_daemon_inherits_no_provider_settings() {
+    const PROBE: &str = "WITM_PROVIDER_ENV_PROBE";
+    const STAND_IN: &str = "sk-stand-in-not-a-key";
+    if std::env::var_os(PROBE).is_none() {
+        let out = tokio::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "plugins::modes_tests::a_test_daemon_inherits_no_provider_settings",
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .env("ICANHAZ_ANTHROPIC_API_KEY", STAND_IN)
+            .env("ICANHAZ_ANTHROPIC_MODELS", "stand-in-model")
+            .env_remove("ICANHAZ_REAL_MODEL_TESTS")
+            .output()
+            .await
+            .expect("run the probe");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "the probe:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    // In the probe: the key is in this process's environment.
+    assert_eq!(std::env::var("ICANHAZ_ANTHROPIC_API_KEY").as_deref(), Ok(STAND_IN));
+    let under = under_child().await;
+    let pid = under.pid.expect("a child");
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).expect("the child's environment");
+    let environ = String::from_utf8_lossy(&environ);
+    assert!(
+        !environ.contains("ICANHAZ_ANTHROPIC"),
+        "the child inherited the provider settings"
+    );
+    (under.stop)().await;
+    #[cfg(feature = "embedded")]
+    {
+        let under = under_embedded().await;
+        let Configure::InProcess(_, providers) = &under.configure else {
+            panic!("an embedded daemon")
+        };
+        assert!(
+            !providers.models().iter().any(|(provider, _)| provider == "anthropic"),
+            "the embedded daemon read the provider settings: {:?}",
+            providers.models()
+        );
+        (under.stop)().await;
+    }
+}
