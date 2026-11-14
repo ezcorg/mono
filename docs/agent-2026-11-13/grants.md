@@ -1098,3 +1098,68 @@ capability's leftover grant is handed to no resource (a mirror test).
 Conventions: the plugin-dir load's `?`s carry context; the broker's
 handlers lock through `lock_store` and `expect`; a reconcile publishes its
 snapshot before reopening the mirror.
+
+## The tray's window
+
+What the tray's window shows of the grants an application holds, using
+the commands above (`list_grants`, `check_grant_narrowing`, `narrow_grant`,
+`list_applications`, `set_application_remote`, `remove_application`).
+
+**Grants, grouped.** The Grants tab groups grants by who holds them: a
+site's origin, "a local program", this machine's operator, a peer, or an
+application; under an application, by subject, so a plugin's grants sit
+under the plugin (`@ezco/noshorts`, with its publisher's fingerprint
+shortened beside it). Each grant shows its icon, what it is of, what it is
+provided through (store components by name, or the application providing
+a provided kind), its scope as sentences, and when it lapses ("until
+revoked" for an application's). "Revoke" is unchanged.
+
+`list_grants` now returns a tray DTO (`consent::GrantDto`): the broker's
+`GrantView` plus `what`, the kind's summary *without* the scope (the
+broker's `summary` has the scope's sentences appended, which the tab lists
+under the grant instead; a provided kind is named by its resource,
+`local-storage-client`, `handle-event.request`), and `provided_by`. The
+list is sorted (application, subject, holder, kind) so the window's
+one-second poll does not reorder rows. The window keeps grants in a Solid
+store reconciled by `id`, so a poll that only moves the countdowns does
+not remount a row and an open "narrow" field survives it. `id` is the
+grant's bearer token: the window only hands it back to `revoke_grant` and
+`narrow_grant`, and renders it nowhere, not even in an attribute (a test
+checks no other field carries it).
+
+**Narrow.** "narrow…" opens a field for one CEL clause. It is checked as
+it is typed (`check_grant_narrowing`, 250 ms after the last key): the
+scope it would leave is shown in place of the current one, or the
+checker's message as it is. "narrow" (or Enter) applies it with
+`narrow_grant`; the sentences then include the clause. An application's
+event grant (an opaque kind) is narrowed too: its clause goes to `when`,
+the event filter witmproxy evaluates, with a hint that the application
+runs it and decides whether it makes sense to it, while the daemon only
+checks it is one expression. Every other grant's clause goes to `allow`.
+
+![The Grants tab: a local program's grant, then witmproxy's grants under
+its two plugins; the storage grant narrowed by a second clause, the event
+grant's field open with a clause being checked](shots/tray-grants-by-plugin.png)
+
+**Applications.** A section of the Hosts tab, not a tab of its own: hosts
+and applications are both who may ask this machine for grants (a site by
+its origin, a program by its key), and a sixth tab does not fit the
+window's width. Each registered application shows its name, its key's
+fingerprint, how many grants it holds, and a switch "may connect from
+another machine" (`set_application_remote`, off by default) with one line
+saying what on means. An application given in the daemon's configuration
+has the switch disabled, with a line saying to mark it `,remote` there.
+"remove" first says that every grant it holds, for itself and its
+plugins, is revoked and its key forgotten; "remove and revoke" then calls
+`remove_application`.
+
+![The Hosts tab: witmproxy, its fingerprint, three grants, allowed to
+connect from another machine, and the removal's confirmation](shots/tray-applications.png)
+
+How the screenshots were made: the tray on display `:1` against Vite,
+its data in a fresh directory, iroh off; a throwaway program
+(`icanhaz-client`) registered `witmproxy` over the tray's Unix socket,
+declared witmproxy's plugin WIT, and asked for a storage grant with a
+clause and an event grant for `@ezco/noshorts@…` and an inference grant
+for `@ezco/summary@…`; a second asked for a process grant over loopback
+TCP. Each was approved in the window.

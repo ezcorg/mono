@@ -2071,7 +2071,7 @@ Host review of the iroh stream (items 1 to 10), found while fixing:
 
 - Since item 6 the peer-is-the-key check in `prove` cannot be reached by
   any test alone (`hello` refuses first); it stays as depth.
-- The tray's switch for `set_application_remote` is not in the window yet.
+- (fixed on `wip/tray`.) The tray's switch for `set_application_remote` is not in the window yet.
 - The client has no cap per decoded result over iroh; the QUIC windows
   and the call deadline bound it.
 - The headless daemon's host list is still permissive while empty for
@@ -2081,3 +2081,24 @@ Host review of the iroh stream (items 1 to 10), found while fixing:
   copy 5 s under a 6 s lease and has one second for everything after, which
   a loaded machine can exceed. It passes alone (three runs); not part of
   this round.
+
+The tray's window (grants grouped, narrowing, applications), found while
+building it:
+
+- The scope renderer has no sentence for `size(x) < n`: the tray shows
+  `` `size(call.args.value) < 1024` `` in backticks among the sentences.
+- When the tray's store will not open (here an old `tmp/trayhome` store
+  under another `ICANHAZ_DB_KEY`), the daemon runs with an ephemeral
+  identity but leaves the old `identity.pub` in place, so a local
+  application pins a key the daemon no longer has and its registration
+  fails with a pin mismatch. Removing (or not trusting) the file when the
+  identity is ephemeral would make the failure say so.
+- A grant's `id` in `list_grants` is its bearer token, so the webview holds
+  every token (it never renders them). A separate handle for the window
+  would keep tokens out of the webview altogether.
+- The consent card shows "remember this site" for an application's
+  `request-for` and registration, where there is no site.
+- A fresh store's shipped components are listed by the name `root` (the
+  inference and process offers read "root icanhaz:nocap/…").
+- `fmtDur` rounds 59m59s up to "60m"; emoji icons are boxes under Xvfb here
+  (no emoji font).

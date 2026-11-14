@@ -503,9 +503,22 @@ origin, what it provides, and its exports and imports. The daemon's own
 registry credential and the credentials for other registries live under
 Settings.
 
-Each grant lists its holder (an application and the subject it holds the
-grant for, a site, a peer), its kind's interface path and its scope as
-sentences; besides "revoke" it can be narrowed in place (`narrow_grant`,
-validated first by `check_grant_narrowing`), which for a site also forgets
-the pairing that covered the wider scope. Registered applications are listed
-with their key fingerprints; removing one revokes everything it holds.
+Grants are grouped by who holds them: a site's origin, "a local program",
+this machine's operator, a peer, or an application, and under an
+application by the plugin (subject) it holds them for. Each grant shows
+what it is of (a provided kind by its resource name, with the application
+providing it), what it is provided through, its scope as sentences and when
+it lapses ("until revoked" for an application's). Beside "revoke",
+"narrow…" opens a field for one CEL clause: it is checked as it is typed
+(`check_grant_narrowing`; the scope it would leave is shown, or the
+checker's message), and applied in place (`narrow_grant`), which for a site
+also forgets the pairing that covered the wider scope. An application's
+event grant (an opaque kind) is narrowed on its `when`, which the
+application evaluates; every other grant on its `allow`.
+
+Registered applications are listed under Hosts with their key
+fingerprints, how many grants each holds, and a switch for whether it may
+connect from another machine (`set_application_remote`, off by default;
+an application given in the daemon's configuration is changed there).
+"Remove" first says that every grant it holds is revoked and its key
+forgotten. See `docs/agent-2026-11-13/grants.md`, "The tray's window".
