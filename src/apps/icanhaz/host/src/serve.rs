@@ -399,6 +399,11 @@ struct MuxTx {
 /// it is embedded in) without bound.
 pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 
+/// How many invocations one socket may have refused (a remote anonymous
+/// caller's, see `anonymous_may_call`) before it is closed (access round 3,
+/// E11): a client doing the handshake needs none, a confused one a few.
+pub const MAX_REFUSALS_PER_SOCKET: usize = 16;
+
 impl MuxTx {
     fn frame(&self, kind: u8, payload: &[u8]) -> Message {
         let mut buf = Vec::with_capacity(5 + payload.len());
@@ -626,6 +631,7 @@ async fn serve_ws_mux<S>(
     // Invocations refused at their first frame (see `anonymous_may_call`):
     // their later frames are dropped, not taken for new invocations.
     let mut refused: HashSet<u32> = HashSet::new();
+    let mut refusals = 0usize;
     // Who the socket's peer is, as the accept decided (access round 3).
     let remote = locality == Locality::Remote;
     let operator = locality == Locality::Operator;
@@ -692,6 +698,19 @@ async fn serve_ws_mux<S>(
                             ?target,
                             "refused: an anonymous caller from another machine"
                         );
+                        // E11: each refusal costs an id remembered and a
+                        // frame queued; a socket that keeps asking is closed
+                        // instead of growing both.
+                        // (Counted, not the set's size: a client that ends
+                        // each refused id would keep the set small.)
+                        refusals += 1;
+                        if refusals > MAX_REFUSALS_PER_SOCKET {
+                            tracing::warn!(
+                                conn = conn_id,
+                                "WebSocket closed: more than {MAX_REFUSALS_PER_SOCKET} refused invocations"
+                            );
+                            break;
+                        }
                         refused.insert(id);
                         let mut end = Vec::with_capacity(5);
                         end.extend_from_slice(&id.to_le_bytes());

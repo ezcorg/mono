@@ -940,3 +940,9 @@ publication's reference, digest and hash, private components' included, to
 pages, peers and applications. It is now filtered by the rule `all`
 follows (`shown_to`): the operator sees every tag, anyone else only those
 of shared components.
+
+**E11, the refused ids grew without bound.** Each refusal remembered its
+id and queued an end frame on the unbounded writer. A socket is now closed
+after 16 refused invocations, counted, not measured by the set's size: a
+client that ends each refused id would keep the set small. A client doing
+the handshake needs none.

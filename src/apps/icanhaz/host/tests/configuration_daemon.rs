@@ -962,3 +962,68 @@ async fn an_origin_claimed_from_another_machine_is_refused() {
     assert!(asked.is_err(), "and could ask for grants: {asked:?}");
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// Access round 3, E11: a remote anonymous caller's refused invocations
+/// cost the daemon a little each (an id remembered, an end frame queued),
+/// so a socket that keeps sending them is closed after a few, rather than
+/// growing both without bound. Driven with raw frames, as such a client
+/// would send them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_that_keeps_being_refused_is_closed() {
+    use futures::{SinkExt as _, StreamExt as _};
+    let Some(ip) = non_loopback_address() else {
+        panic!("this test needs a non-loopback interface address");
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bind = std::net::SocketAddr::new(ip, 0).to_string();
+    let mut daemon = start_with(dir.path(), &[], &[("ICANHAZ_WS_BIND", &bind)]).await;
+    let addr = daemon.url.trim_start_matches("ws://").to_string();
+    let tcp = tokio::net::TcpStream::connect(&addr).await.expect("dial");
+    let (mut ws, _) = tokio_websockets::ClientBuilder::new()
+        .uri(&daemon.url)
+        .expect("uri")
+        .connect_on(tcp)
+        .await
+        .expect("the upgrade");
+    // `broker.granted`'s invocation header: version 0, then the instance
+    // and function names, each length-prefixed.
+    let mut header = vec![0u8];
+    for name in ["icanhaz:nocap/broker@0.1.0", "granted"] {
+        header.push(u8::try_from(name.len()).expect("short"));
+        header.extend_from_slice(name.as_bytes());
+    }
+    let mut closed = false;
+    for id in 1u32..=1000 {
+        let mut frame = id.to_le_bytes().to_vec();
+        frame.push(0); // data
+        frame.extend_from_slice(&header);
+        if ws
+            .send(tokio_websockets::Message::binary(frame))
+            .await
+            .is_err()
+        {
+            closed = true;
+            break;
+        }
+    }
+    // Whatever was queued drains; then the daemon has closed the socket.
+    if !closed {
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(msg) = ws.next().await {
+                match msg {
+                    Ok(m) if m.is_close() => return true,
+                    Ok(_) => continue,
+                    Err(_) => return true,
+                }
+            }
+            true
+        })
+        .await;
+        closed = matches!(ended, Ok(true));
+    }
+    assert!(
+        closed,
+        "a thousand refused invocations and the socket is still open"
+    );
+    daemon.child.kill().await.expect("stop icanhazd");
+}
