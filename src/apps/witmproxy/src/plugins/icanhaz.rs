@@ -1545,6 +1545,62 @@ mod tests {
         daemon.task.abort();
     }
 
+    /// F5. As found, an upgrade asking for more released the installed
+    /// version's grant first, and a refusal then left it with nothing. Now
+    /// the new grant is asked for first, and a refusal keeps the old one.
+    #[tokio::test]
+    async fn a_refused_upgrade_keeps_what_the_installed_version_held() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        // Approve the first question, refuse every later one.
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                for req in pending.list() {
+                    n += 1;
+                    let approve = (n == 1).then(|| Approval {
+                        grant: None,
+                        narrowing: None,
+                        via: Vec::new(),
+                        remember: false,
+                        ttl_secs: 60,
+                    });
+                    pending.resolve(&req.id, approve);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        let mirror = crate::plugins::mirror::for_tests();
+        let seen = r#"call.args.key.startsWith("seen/")"#;
+        let mut caps = vec![cap(CapabilityKind::LocalStorage, "true", seen)];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", Reuse::Never, "r", &mut caps)
+            .await
+            .expect("answers");
+        assert!(caps[0].granted);
+        let (held, _) = mirror
+            .held_for("@ezco/noshorts", &CapabilityKind::LocalStorage)
+            .expect("held");
+        let mut wider = vec![cap(CapabilityKind::LocalStorage, "true", "true")];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", Reuse::Upgrade, "r", &mut wider)
+            .await
+            .expect("answers");
+        assert!(!mirror.is_revoked(&held), "the installed version's grant stays");
+        assert!(wider[0].granted, "kept, as the meet with the new proposal");
+        assert_eq!(
+            mirror
+                .enforced_scope("@ezco/noshorts", &CapabilityKind::LocalStorage)
+                .expect("enforced")
+                .allow,
+            seen
+        );
+        assert_eq!(daemon.icanhaz.held().await.expect("held").grants.len(), 1);
+        daemon.task.abort();
+    }
+
     /// F1: a `.wasm` in `--plugin-dir` is decided like any install.
     #[tokio::test]
     async fn a_plugin_dir_load_is_asked_about() {
