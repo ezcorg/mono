@@ -98,7 +98,8 @@ impl WitmPlugin {
     pub fn subject(&self) -> String {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(&self.publickey);
-        format!("{}@{}", self.id(), hex::encode(&digest[..16]))
+        let fingerprint: String = hex::encode(digest).chars().take(32).collect();
+        format!("{}@{fingerprint}", self.id())
     }
 
     /// The SHA-256 of the component's bytes, in hex: which component a held
