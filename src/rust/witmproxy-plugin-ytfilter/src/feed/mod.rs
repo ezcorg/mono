@@ -40,6 +40,17 @@ use json::{Kind, Node, ParseError, ParseErrorKind};
 /// payload; the cap bounds the memory and time one response can cost.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
+/// Past this many items a response is not treated as a feed, and passes
+/// through untouched: YouTube's largest page holds 45, and each item costs
+/// two paths and its strings, which a crafted body could multiply.
+pub const MAX_ITEMS: usize = 2000;
+
+/// Every string extracted from an item (title, channel, snippet, views,
+/// age, each badge) is cut to this many bytes, on a character boundary.
+/// YouTube's titles are at most 100 characters; a page's channel name is
+/// copied into every item of its grid.
+pub const MAX_TEXT_BYTES: usize = 1024;
+
 // ==============================================================================
 // The public surface
 // ==============================================================================
@@ -203,7 +214,7 @@ enum Form {
 #[derive(Clone)]
 struct Shelf {
     element: Vec<u32>,
-    lists: Vec<Vec<u32>>,
+    lists: HashSet<Vec<u32>>,
 }
 
 /// Paths are child indices from the root: array positions and object
@@ -498,15 +509,17 @@ impl Feed {
             .into_iter()
             .map(|element| Shelf {
                 element,
-                lists: Vec::new(),
+                lists: HashSet::new(),
             })
             .collect();
         for (_, place) in &found {
+            // A set: a shelf of a hundred thousand one-item arrays costs a
+            // hash each, not a comparison with every array before it
+            // (finding 4).
             if let Some(shelf) = place.shelf.and_then(|s| shelves.get_mut(s))
                 && let Some((_, list)) = place.element.split_last()
-                && !shelf.lists.iter().any(|l| l.as_slice() == list)
             {
-                shelf.lists.push(list.to_vec());
+                shelf.lists.insert(list.to_vec());
             }
         }
 
@@ -636,6 +649,10 @@ fn locate(body: &[u8]) -> Option<(Form, usize)> {
             continue;
         }
         let close = tag + 7 + body.get(tag + 7..)?.iter().position(|&b| b == b'>')?;
+        // The next tag is looked for past this one's `>`, so no byte is
+        // scanned twice (fix round, finding 3: restarting after the `<`
+        // made a page of unclosed `<script ` tags quadratic).
+        from = close + 1;
         let mut at = skip_ws(body, close + 1);
         let Some(assignment) = ASSIGNMENTS
             .iter()

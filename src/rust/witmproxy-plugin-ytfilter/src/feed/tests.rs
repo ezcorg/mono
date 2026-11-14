@@ -315,3 +315,112 @@ fn a_shelf_goes_only_when_its_array_is_empty() {
     let section = &out["contents"][0]["itemSectionRenderer"]["contents"];
     assert_eq!(section.as_array().map(Vec::len), Some(1), "{out}");
 }
+
+/// Run `f` on another thread; `false` when it is not done within `secs`
+/// (it is then left running: the test has failed). A bound far above the
+/// fixed code's time and far below the quadratic one's, so neither a
+/// loaded machine nor a fast one decides the outcome.
+fn finishes_within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(secs))
+        .is_ok()
+}
+
+/// Fix round, finding 3: the script-tag scan restarted after every `<`
+/// and searched to the end for each tag's `>`, so a page of `<script `
+/// repeated and one `>` at the end was quadratic (hours at 8 MiB).
+#[test]
+fn locating_a_crafted_page_is_linear() {
+    let mut page = b"<script ".repeat((MAX_BODY_BYTES - 1) / 8);
+    page.push(b'>');
+    assert!(page.len() <= MAX_BODY_BYTES);
+    assert!(
+        finishes_within(20, move || Feed::parse("text/html", &page)
+            .map(|f| f.is_none())),
+        "the scan is not linear"
+    );
+}
+
+/// A shelf whose items each sit in an array of their own: one list per
+/// item. Each list was compared with every list before it (finding 4).
+fn shelf_of_lists(n: usize) -> String {
+    let lists: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                r#"{{"x":[{{"shortsLockupViewModel":{{"onTap":{{"innertubeCommand":{{"reelWatchEndpoint":{{"videoId":"{i:011}"}}}}}},"overlayMetadata":{{"primaryText":{{"content":"t"}}}}}}}}]}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"contents":[{{"gridShelfViewModel":{{"contents":[{}]}}}}]}}"#,
+        lists.join(",")
+    )
+}
+
+#[test]
+fn a_shelf_of_many_lists_is_read_in_linear_time() {
+    let body = shelf_of_lists(40_000);
+    assert!(
+        finishes_within(5, move || Feed::parse("application/json", body.as_bytes())
+            .map(|f| f.map(|f| f.items().len()))),
+        "shelf lists are compared pairwise"
+    );
+    let mut feed = parse("application/json", shelf_of_lists(3).as_bytes());
+    let all: HashSet<String> = feed.items().iter().map(|i| i.id.clone()).collect();
+    assert_eq!(feed.remove(&all), 3);
+    let out: Value = serde_json::from_slice(&feed.encode()).expect("JSON");
+    assert_eq!(out["contents"].as_array().map(Vec::len), Some(0), "{out}");
+}
+
+/// Finding 5: a crafted body costs memory per item. Past `MAX_ITEMS` the
+/// response is not treated as a feed; each extracted string is capped.
+#[test]
+fn a_crafted_feed_is_bounded() {
+    let item = |i: usize| {
+        format!(
+            r#"{{"videoWithContextRenderer":{{"videoId":"{i:011}","headline":{{"runs":[{{"text":"t"}}]}}}}}}"#
+        )
+    };
+    let feed_of = |n: usize| {
+        let items: Vec<String> = (0..n).map(item).collect();
+        format!(r#"{{"contents":[{}]}}"#, items.join(","))
+    };
+    let at_cap = Feed::parse("application/json", feed_of(MAX_ITEMS).as_bytes())
+        .expect("parses")
+        .expect("a feed");
+    assert_eq!(at_cap.items().len(), MAX_ITEMS);
+    assert!(
+        Feed::parse("application/json", feed_of(MAX_ITEMS + 1).as_bytes())
+            .expect("parses")
+            .is_none(),
+        "past the cap: not a feed"
+    );
+
+    // A channel grid whose page names a 1 MiB channel, and a title as long:
+    // each item's strings are cut (on a character boundary).
+    let long = "é".repeat(512 * 1024);
+    let body = format!(
+        r#"{{"metadata":{{"channelMetadataRenderer":{{"title":"{long}"}}}},"contents":[{{"compactVideoRenderer":{{"videoId":"aaaaaaaaaaa","title":{{"runs":[{{"text":"{long}"}}]}}}}}},{{"compactVideoRenderer":{{"videoId":"bbbbbbbbbbb","title":{{"runs":[{{"text":"t"}}]}}}}}}]}}"#
+    );
+    let feed = parse("application/json", body.as_bytes());
+    for item in feed.items() {
+        let channel = item.channel.as_deref().expect("the page's channel");
+        assert!(channel.len() <= MAX_TEXT_BYTES, "{}", channel.len());
+        assert!(item.title.len() <= MAX_TEXT_BYTES, "{}", item.title.len());
+        assert!(channel.starts_with('é'));
+    }
+}
+
+/// Finding 10: where a key repeats, a browser's `JSON.parse` keeps the
+/// last; so do the lookups, or the plugin would judge an id the page does
+/// not show.
+#[test]
+fn a_repeated_key_reads_as_its_last() {
+    let body = br#"{"contents":[{"videoWithContextRenderer":{"videoId":"aaaaaaaaaaa","videoId":"bbbbbbbbbbb","headline":{"runs":[{"text":"first"}]},"headline":{"runs":[{"text":"last"}]}}}]}"#;
+    let feed = parse("application/json", body);
+    assert_eq!(feed.items()[0].id, "bbbbbbbbbbb");
+    assert_eq!(feed.items()[0].title, "last");
+}
