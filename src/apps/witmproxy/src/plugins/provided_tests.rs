@@ -1195,7 +1195,7 @@ async fn a_removal_the_daemon_did_not_hear_is_reconciled_at_the_next_start() {
     .await
     .expect("removed here all the same");
     assert_eq!(removal.removed, [s.plugin.id()]);
-    assert_eq!(removal.unreleased, [subject.clone()], "said");
+    assert_eq!(removal.unreleased, std::slice::from_ref(&subject), "said");
     assert!(s.held_for(&subject).await > 0, "the daemon heard nothing");
 
     let (registry, mut proxy, feed, _icanhaz) = s.start_again().await;
