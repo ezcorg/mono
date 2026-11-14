@@ -1671,3 +1671,30 @@ async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
     target.shutdown().await;
     wiped.daemon.expect("owned").stop().await;
 }
+
+/// F6: `witm plugin add` beside a running proxy with a child daemon uses
+/// that daemon (over its socket, as witmproxy) instead of starting a second
+/// one over the same store.
+#[tokio::test]
+async fn a_command_beside_a_running_child_uses_it() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let options = IcanhazOptions {
+        mode: Some("child".to_string()),
+        bin: Some(icanhazd()),
+        ..Default::default()
+    };
+    let running = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .expect("starts")
+        .expect("not off");
+    let command = icanhaz::start_for_command(&options, root.path())
+        .await
+        .expect("connects")
+        .expect("not off");
+    assert!(command.daemon.is_none(), "no second daemon");
+    assert!(
+        held(command.icanhaz.client()).await,
+        "witmproxy at the running child"
+    );
+    running.daemon.expect("owned").stop().await;
+}

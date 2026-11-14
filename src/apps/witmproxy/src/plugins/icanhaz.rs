@@ -402,6 +402,43 @@ async fn connect_remote(
     Ok(Icanhaz::new(Client::Mux(client)))
 }
 
+/// [`start`], for a one-off command (`witm plugin add`) beside a proxy that
+/// may be running: in the modes that own a daemon (`embedded`, `child`),
+/// when a daemon already answers on the data directory's socket (the
+/// running proxy's), this command connects to it as witmproxy, trusting the
+/// identity in that directory, rather than start a second daemon over the
+/// same store (host review F6). With nothing answering there it starts its
+/// own, as [`start`] does.
+pub async fn start_for_command(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+) -> Result<Option<Running>> {
+    let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
+    #[cfg(unix)]
+    if matches!(mode, Mode::Child | Mode::Embedded) {
+        let dir = options
+            .dir
+            .clone()
+            .unwrap_or_else(|| instance_root.join("icanhaz"));
+        let socket = dir.join(daemons::CHILD_SOCKET);
+        if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+            info!(socket = %socket.display(), "an icanhaz daemon already serves this data directory; using it");
+            let url = format!("unix:{}", socket.display());
+            let running = connect_remote(&url, None, Some(&dir), instance_root)
+                .await
+                .context("connect to the running icanhaz daemon")?;
+            let lease = Duration::from_secs(options.lease.unwrap_or(0));
+            return Ok(Some(Running {
+                icanhaz: running.with_lease(lease),
+                daemon: None,
+            }));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    start(options, instance_root).await
+}
+
 pub(crate) async fn start_with(
     options: &IcanhazOptions,
     instance_root: &Path,
@@ -1601,6 +1638,46 @@ mod tests {
             seen
         );
         assert_eq!(daemon.icanhaz.held().await.expect("held").grants.len(), 1);
+        daemon.task.abort();
+    }
+
+    /// F6. As found, `witm plugin add`'s direct-database fallback decided
+    /// over an empty mirror: every re-add asked again and minted a second
+    /// grant, and an error then released the installed version's grants.
+    /// Now the command loads what is installed and reconciles first.
+    #[tokio::test]
+    async fn the_commands_fallback_reconciles_before_deciding() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let human = counting_human(pending);
+        let (db, _db_dir) = crate::test_utils::create_db().await;
+        let registry_over = |db: crate::db::Db| {
+            let mut registry =
+                crate::PluginRegistry::new(db, crate::Runtime::try_default().expect("runtime"))
+                    .expect("registry");
+            registry.set_icanhaz(Some(daemon.icanhaz.clone()));
+            registry
+        };
+        // The running proxy installed it once.
+        let proxy = registry_over(db.clone());
+        let mut plugin = test_component(&proxy).await;
+        proxy.consent_for(&mut plugin).await.expect("decided");
+        proxy.register_plugin(plugin).await.expect("registered");
+        let asked_once = asked(&human);
+        let held_once = daemon.icanhaz.held().await.expect("held").grants.len();
+        drop(proxy);
+
+        // `witm plugin add` of the same component, through the fallback.
+        let command = registry_over(db);
+        command.prepare_to_install().await.expect("prepared");
+        let mut again = test_component(&command).await;
+        command.consent_for(&mut again).await.expect("decided");
+        assert_eq!(asked(&human), asked_once, "nothing asked again");
+        assert_eq!(
+            daemon.icanhaz.held().await.expect("held").grants.len(),
+            held_once,
+            "no second grant minted"
+        );
         daemon.task.abort();
     }
 

@@ -412,6 +412,23 @@ impl PluginRegistry {
         (held, Some(word.to_string()))
     }
 
+    /// Before a one-off install (`witm plugin add` with no proxy to ask):
+    /// load what is installed (so an upgrade is recognised as one, and a
+    /// failure does not release the installed version's grants) and, with a
+    /// daemon, reconcile the mirror once (so what is held is reused, not
+    /// asked for and minted again). Host review F6.
+    pub async fn prepare_to_install(&self) -> Result<()> {
+        self.load_plugins()
+            .await
+            .context("load the installed plugins")?;
+        if let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) {
+            crate::plugins::mirror::reconcile_once(mirror, icanhaz)
+                .await
+                .context("reconcile with what witmproxy holds at icanhaz")?;
+        }
+        Ok(())
+    }
+
     /// Who holds plugins' grants: the daemon when there is one.
     fn authority(&self) -> Authority {
         match self.mirror {

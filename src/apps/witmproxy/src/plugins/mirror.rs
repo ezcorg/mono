@@ -844,6 +844,11 @@ where
     }
 }
 
+/// One reconcile, for a caller with no feed running (`witm plugin add`).
+pub async fn reconcile_once(mirror: &Mirror, icanhaz: &Icanhaz) -> anyhow::Result<()> {
+    reconcile(mirror, icanhaz).await.map(drop)
+}
+
 /// One reconcile: declare, then `held` applied under the gate. Returns the
 /// cursor to follow from and the socket it was read on.
 async fn reconcile(

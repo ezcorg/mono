@@ -461,12 +461,23 @@ impl PluginHandler {
         // Create runtime and registry
         let runtime = Runtime::try_default()?;
         let mut registry = PluginRegistry::new(db, runtime)?;
-        let icanhaz = crate::plugins::icanhaz::start(&self.config.icanhaz(), &self.instance.root())
-            .await
-            .context("bring up icanhaz")?;
+        // Never a second daemon on the running proxy's store (F6): when its
+        // owned daemon answers on its socket, this command uses that one.
+        let icanhaz = crate::plugins::icanhaz::start_for_command(
+            &self.config.icanhaz(),
+            &self.instance.root(),
+        )
+        .await
+        .context("bring up icanhaz")?;
         if let Some(running) = &icanhaz {
             registry.set_icanhaz(Some(running.icanhaz.clone()));
         }
+        // What is installed and what is held, before deciding anything
+        // (host review F6).
+        registry
+            .prepare_to_install()
+            .await
+            .context("prepare to install")?;
 
         // Create plugin from component bytes (including signature verification)
         let mut plugin = registry
