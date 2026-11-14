@@ -16,7 +16,10 @@
 //! charging only then would let N concurrent calls all pass a nearly spent
 //! `state.tokens < limit`. So admission and a reservation happen under one
 //! hold of the grant store's lock: the call's ceiling (`max-tokens`, else
-//! [`DEFAULT_MAX_TOKENS`], plus an input estimate on the high side) is charged
+//! [`DEFAULT_MAX_TOKENS`], plus the input counted a token a byte with each
+//! message's and tool's framing, an upper bound on what it can be billed;
+//! a request past [`MAX_MESSAGES`] or [`MAX_REQUEST_BYTES`] is refused
+//! first) is charged
 //! to the grant's lineage and to the provider's day, the clause is evaluated
 //! with that charge counted (so one call cannot reserve past the limit
 //! either), and a refused call's charge is rolled back, all before the next
@@ -226,6 +229,8 @@ impl InferenceProvider {
                         request.model
                     ));
                 }
+                // Capped before anything is admitted or reserved.
+                within_caps(&request)?;
                 // The clause sees the bound the call runs under: a `0` is
                 // the ceiling, else `call.args.request.max_tokens <= 1000`
                 // would pass a request that left the bound to the host; and
@@ -455,6 +460,16 @@ fn peer_ledger(locator: &str) -> String {
     format!("peer:{locator}")
 }
 
+/// The most messages one request may carry. Far above what a conversation
+/// or an annotate batch sends; a cap so that per-message framing, which no
+/// byte count sees, cannot be multiplied without bound.
+pub const MAX_MESSAGES: usize = 1024;
+
+/// The most bytes one request may carry, counted as [`Reservation::of`]
+/// counts them (1 MiB): a token a byte, this is a reservation of about a
+/// million tokens, above any model's context.
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
 /// The output a completion is reserved at, and bounded by, when its request
 /// leaves `max-tokens` to the provider (`0`).
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
@@ -473,45 +488,107 @@ fn effective_max_tokens(requested: u32, max_output: u32) -> u32 {
     asked.min(max_output.max(1))
 }
 
-/// What a completion is charged at admission, before the provider says what
-/// it really cost: the most it may generate, and an estimate of what it
-/// sends.
+// The input a request can be billed is bounded by counting it the way the
+// most hostile tokenizer could: a token for every byte of every string sent,
+// plus each provider's fixed framing. The figures are at or above what the
+// providers document or bill:
+//
+// - per message, 8: OpenAI documents 3 framing tokens a message (4 with a
+//   name), Anthropic's turn markers are of the same order; twice that.
+// - per request, 16: OpenAI primes every reply with 3; the system prompt's
+//   own framing is a message's.
+// - per tool definition, 32: the wrapping each tool's name, description and
+//   schema are rendered in (the strings themselves are counted a token a
+//   byte, above what any rendering of them bills).
+// - per tool call in a turn, 16: the same for a call's id, name, arguments.
+// - once, when tools are offered, 1,024: Anthropic's tool-use system prompt
+//   (documented at 264 to 530 tokens depending on model and `tool_choice`);
+//   OpenAI's is smaller.
+
+const PER_MESSAGE: usize = 8;
+const PER_REQUEST: usize = 16;
+const PER_TOOL: usize = 32;
+const PER_TOOL_CALL: usize = 16;
+const TOOL_PREAMBLE: usize = 1024;
+
+/// The bytes a request sends, as reserved and capped: every string that
+/// reaches the provider. With the number of messages, for the caps.
+fn request_bytes(request: &ClientRequest) -> usize {
+    let system = request.system.as_deref().map_or(0, str::len);
+    let turns: usize = request
+        .messages
+        .iter()
+        .map(|m| {
+            m.role.len()
+                + m.content.len()
+                + m.tool_call_id.as_deref().map_or(0, str::len)
+                + m.tool_calls
+                    .iter()
+                    .map(|c| c.id.len() + c.name.len() + c.arguments.len())
+                    .sum::<usize>()
+        })
+        .sum();
+    let tools: usize = request
+        .tools
+        .iter()
+        .map(|t| t.name.len() + t.description.len() + t.parameters.len())
+        .sum();
+    system + turns + tools
+}
+
+/// Refuse a request past [`MAX_MESSAGES`] or [`MAX_REQUEST_BYTES`], before
+/// anything is admitted or reserved.
+fn within_caps(request: &ClientRequest) -> Result<(), String> {
+    if request.messages.len() > MAX_MESSAGES {
+        return Err(format!(
+            "inference: a request may carry at most 1,024 messages (this one has {})",
+            request.messages.len()
+        ));
+    }
+    let bytes = request_bytes(request);
+    if bytes > MAX_REQUEST_BYTES {
+        return Err(format!(
+            "inference: a request may carry at most 1 MiB of text (this one has {bytes} bytes)"
+        ));
+    }
+    Ok(())
+}
+
+/// What a completion is charged at admission: an upper bound on what it
+/// can be billed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reservation {
-    /// The request's text in bytes over 3, rounded up. Tokenizers average
-    /// around four bytes a token for English and fewer for code or other
-    /// scripts; three is deliberately on the high side, since the error the
-    /// settlement corrects should be a refund. Counted: the system prompt,
-    /// every turn's content and tool calls, and the tools offered (their
-    /// schemas are sent as input too). Roles and framing are not.
+    /// A token a byte of everything sent ([`request_bytes`]) and the
+    /// framing above: no tokenizer bills more for the same text, so the
+    /// input part is at least the provider's `input_tokens`. Generous for
+    /// ordinary prose (three or four bytes a token); the settlement gives
+    /// the difference back.
     input: i64,
     /// `max-tokens`, or [`DEFAULT_MAX_TOKENS`], clamped to the backend's
-    /// `max_output` ([`effective_max_tokens`]).
+    /// `max_output` ([`effective_max_tokens`]); the provider is sent this
+    /// bound, so it does not generate past it.
     output: i64,
 }
 
 impl Reservation {
     fn of(request: &ClientRequest, max_output: u32) -> Self {
-        let system = request.system.as_deref().map_or(0, str::len);
-        let turns: usize = request
-            .messages
-            .iter()
-            .map(|m| {
-                m.content.len()
-                    + m.tool_calls
-                        .iter()
-                        .map(|c| c.name.len() + c.arguments.len())
-                        .sum::<usize>()
-            })
-            .sum();
-        let tools: usize = request
-            .tools
-            .iter()
-            .map(|t| t.name.len() + t.description.len() + t.parameters.len())
-            .sum();
-        let bytes = system + turns + tools;
+        let framing = PER_REQUEST
+            + PER_MESSAGE * (request.messages.len() + usize::from(request.system.is_some()))
+            + PER_TOOL_CALL
+                * request
+                    .messages
+                    .iter()
+                    .map(|m| m.tool_calls.len())
+                    .sum::<usize>()
+            + PER_TOOL * request.tools.len()
+            + if request.tools.is_empty() {
+                0
+            } else {
+                TOOL_PREAMBLE
+            };
+        let input = request_bytes(request).saturating_add(framing);
         Self {
-            input: i64::try_from(bytes.div_ceil(3)).unwrap_or(i64::MAX),
+            input: i64::try_from(input).unwrap_or(i64::MAX),
             output: i64::from(effective_max_tokens(request.max_tokens, max_output)),
         }
     }
@@ -732,12 +809,15 @@ mod tests {
     use crate::providers::{ProviderConfig, ProviderKind};
     use crate::raw::ClientMessage;
 
-    /// `"hello there"`: 11 bytes, so an input estimate of 4.
+    /// `"hello there"`, one `user` turn.
     const HELLO: &str = "hello there";
+    /// Its input reservation: 11 bytes, the role's 4, a message's framing
+    /// (8) and the request's (16).
+    const HELLO_INPUT: i64 = 11 + 4 + 8 + 16;
     /// What `echo` reports for [`HELLO`]: two words in, two out.
     const HELLO_REAL: i64 = 4;
     /// [`HELLO`] reserved with `max-tokens` 10.
-    const HELLO_RESERVED: i64 = 4 + 10;
+    const HELLO_RESERVED: i64 = HELLO_INPUT + 10;
 
     fn echo_config() -> ProviderConfig {
         ProviderConfig {
@@ -812,8 +892,8 @@ mod tests {
         let (complete, _) =
             InferenceProvider::new(grants.clone(), providers.clone()).native_for_grants();
 
-        // 0 spent, but this one call would reserve 14: not under 10.
-        let small = inference_grant(&grants, "state.tokens < 10");
+        // 0 spent, but this one call would reserve 49: not under 49.
+        let small = inference_grant(&grants, &format!("state.tokens < {HELLO_RESERVED}"));
         let refused = complete(small.clone(), request(HELLO, 10))
             .await
             .err()
@@ -823,27 +903,27 @@ mod tests {
         assert_eq!(counter(&grants, &small, "calls"), 0, "not admitted");
 
         // A huge `max-tokens` at a budget's edge is refused, not admitted.
-        let edge = inference_grant(&grants, "state.tokens < 30");
+        let edge = inference_grant(&grants, &format!("state.tokens < {}", HELLO_RESERVED + 16));
         let held = complete(edge.clone(), request(HELLO, 10))
             .await
-            .expect("14 < 30");
+            .expect("49 < 65");
         let refused = complete(edge.clone(), request(HELLO, 100_000))
             .await
             .err()
-            .expect("14 + 100,004 is over");
+            .expect("49 + 100,039 is over");
         assert!(refused.contains("out of scope"), "{refused}");
         assert_eq!(counter(&grants, &edge, "tokens"), HELLO_RESERVED);
         drain(held).await;
 
         // The day: the reservation is counted there too, and rolled back.
-        let day = inference_grant(&grants, "state.day_tokens < 10");
+        let day = inference_grant(&grants, &format!("state.day_tokens < {HELLO_RESERVED}"));
         let before = providers.day_spent("echo", today());
         assert!(complete(day.clone(), request(HELLO, 10)).await.is_err());
         assert_eq!(providers.day_spent("echo", today()), before);
 
         // The lineage: a child with no clause of its own is refused by its
         // parent's, counting the child's reservation.
-        let parent = inference_grant(&grants, "state.tokens < 18");
+        let parent = inference_grant(&grants, "state.tokens < 60");
         let child = grants
             .lock()
             .unwrap()
@@ -851,10 +931,10 @@ mod tests {
             .expect("narrowed");
         let first = complete(child.clone(), request(HELLO, 1))
             .await
-            .expect("5 < 18");
-        // 5 + 14 is not under 18.
+            .expect("40 < 60");
+        // 40 + 49 is not under 60.
         assert!(complete(child.clone(), request(HELLO, 10)).await.is_err());
-        assert_eq!(counter(&grants, &parent, "tokens"), 5);
+        assert_eq!(counter(&grants, &parent, "tokens"), HELLO_INPUT + 1);
         drain(first).await;
     }
 
@@ -864,14 +944,17 @@ mod tests {
     #[tokio::test]
     async fn concurrent_completions_are_admitted_only_as_far_as_their_reservations_go() {
         let grants = GrantStore::shared();
-        let token = inference_grant(&grants, "state.tokens < 43");
+        let token = inference_grant(
+            &grants,
+            &format!("state.tokens < {}", 3 * HELLO_RESERVED + 1),
+        );
         let (complete, _) = InferenceProvider::new(grants.clone(), echo()).native_for_grants();
 
         let calls = (0..5).map(|_| complete(token.clone(), request(HELLO, 10)));
         let results = futures::future::join_all(calls).await;
 
-        // With its own reservation counted, each sees 14, 28, 42 (under 43),
-        // then 56.
+        // With its own reservation counted, each sees 49, 98, 147 (under
+        // 148), then 196.
         let (admitted, refused): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
         assert_eq!(admitted.len(), 3);
         for refusal in refused {
@@ -893,8 +976,10 @@ mod tests {
     async fn the_day_budget_is_the_providers_across_grants() {
         let grants = GrantStore::shared();
         let providers = echo();
-        let first = inference_grant(&grants, "state.day_tokens < 20");
-        let second = inference_grant(&grants, "state.day_tokens < 20");
+        // 49 fits, 98 does not; settled (4), 53 does.
+        let day_budget = format!("state.day_tokens < {}", HELLO_RESERVED + 6);
+        let first = inference_grant(&grants, &day_budget);
+        let second = inference_grant(&grants, &day_budget);
         let (complete, _) =
             InferenceProvider::new(grants.clone(), providers.clone()).native_for_grants();
 
@@ -927,7 +1012,7 @@ mod tests {
         assert_eq!(
             Reservation::of(&request(HELLO, 0), DEFAULT_MAX_OUTPUT),
             Reservation {
-                input: 4,
+                input: HELLO_INPUT,
                 output: i64::from(DEFAULT_MAX_TOKENS)
             }
         );
@@ -945,7 +1030,7 @@ mod tests {
             .expect("admitted");
         assert_eq!(
             counter(&grants, &token, "tokens"),
-            4 + i64::from(DEFAULT_MAX_TOKENS)
+            HELLO_INPUT + i64::from(DEFAULT_MAX_TOKENS)
         );
         drain(stream).await;
         assert_eq!(counter(&grants, &token, "tokens"), HELLO_REAL);
@@ -993,7 +1078,7 @@ mod tests {
         let stream = complete(token.clone(), request(HELLO, 1_000_000))
             .await
             .expect("clamped to 50, under the clause");
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 50);
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 50);
         drain(stream).await;
         assert_eq!(counter(&grants, &token, "tokens"), HELLO_REAL);
 
@@ -1004,26 +1089,32 @@ mod tests {
             .any(|f| f.name == "max_output"));
     }
 
-    /// The input estimate counts the system prompt, the turns' tool calls
-    /// and the tools offered, and rounds up.
+    /// The input reservation counts a token a byte of everything sent, and
+    /// each message's, tool's and tool call's framing.
     #[test]
-    fn the_input_estimate_counts_everything_sent_and_rounds_up() {
+    fn the_input_reservation_counts_everything_sent_and_its_framing() {
         let mut req = request("abcd", 1);
-        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 2);
+        // "abcd" and "user", a message, the request.
+        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 8 + 8 + 16);
         req.system = Some("xy".to_string());
-        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 2);
+        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 32 + 2 + 8);
         req.messages[0].tool_calls.push(crate::raw::ClientToolCall {
             id: "call-1".to_string(),
             name: "abc".to_string(),
             arguments: "{}".to_string(),
         });
+        req.messages[0].tool_call_id = Some("c".to_string());
         req.tools.push(crate::raw::ClientTool {
             name: "abc".to_string(),
             description: "d".to_string(),
             parameters: "{}".to_string(),
         });
-        // 4 + 2 + (3 + 2) + (3 + 1 + 2) = 17 bytes.
-        assert_eq!(Reservation::of(&req, DEFAULT_MAX_OUTPUT).input, 6);
+        // The call (6 + 3 + 2, framing 16), the id (1), the tool (3 + 1 +
+        // 2, framing 32) and the tool-use preamble (1,024).
+        assert_eq!(
+            Reservation::of(&req, DEFAULT_MAX_OUTPUT).input,
+            42 + 11 + 16 + 1 + 6 + 32 + 1024
+        );
     }
 
     /// Admit and reserve [`HELLO`] on `token`, then relay frames the test
@@ -1094,8 +1185,8 @@ mod tests {
             .expect("the relay stops");
         // Settling runs as the relay ends; wait for it.
         tokio::task::yield_now().await;
-        // The input estimate (4) and "hello there" (11 bytes: 4).
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 4);
+        // The input reservation and "hello there" (11 bytes: 4).
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 4);
     }
 
     /// A stream that ends with no usage frame, or with a usage frame that
@@ -1109,7 +1200,7 @@ mod tests {
         frames.send(Frame::Text("hello".to_string())).unwrap();
         drop(frames);
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 2);
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 2);
 
         let (frames, out) = held(&grants, &token).await;
         frames
@@ -1119,7 +1210,10 @@ mod tests {
             })
             .unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 2 + 4);
+        assert_eq!(
+            counter(&grants, &token, "tokens"),
+            HELLO_INPUT + 2 + HELLO_INPUT
+        );
     }
 
     /// A provider error is charged the input estimate and what was
@@ -1132,13 +1226,13 @@ mod tests {
         let (frames, out) = held(&grants, &token).await;
         frames.send(Frame::Error("HTTP 529".to_string())).unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4);
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT);
 
         let (frames, out) = held(&grants, &token).await;
         frames.send(Frame::Text("hello".to_string())).unwrap();
         frames.send(Frame::Error("reset".to_string())).unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 4 + 2);
+        assert_eq!(counter(&grants, &token, "tokens"), 2 * HELLO_INPUT + 2);
 
         // 300 bytes would be 100 tokens, but only 10 were reserved.
         let (frames, out) = held(&grants, &token).await;
@@ -1147,7 +1241,7 @@ mod tests {
         drain(out).await;
         assert_eq!(
             counter(&grants, &token, "tokens"),
-            4 + 4 + 2 + HELLO_RESERVED
+            2 * HELLO_INPUT + 2 + HELLO_RESERVED
         );
     }
 
@@ -1162,7 +1256,7 @@ mod tests {
         unseen.fetch_add(21, std::sync::atomic::Ordering::Relaxed);
         frames.send(Frame::Error("overloaded".to_string())).unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 4 + 7);
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 7);
     }
 
     /// Host review A5: a settled completion's charge on a grant that
@@ -1217,7 +1311,8 @@ mod tests {
         let me = InferenceProvider::new(grants.clone(), echo());
         let day = today();
         me.providers.load_day("echo", day).await.expect("no store");
-        me.providers.add_day_spent("echo", day, 980);
+        me.providers
+            .add_day_spent("echo", day, 1000 - 6 - HELLO_RESERVED);
         let parent = inference_grant(&grants, "state.day_tokens < 1000");
         let children: Vec<String> = (0..3)
             .map(|_| {
@@ -1239,7 +1334,7 @@ mod tests {
             )
         };
 
-        // 980 + 14 is under 1000; the second child's 994 + 14 is not.
+        // 945 + 49 is under 1000; the second child's 994 + 49 is not.
         let first = call(&children[0], day).expect("994 < 1000");
         assert!(call(&children[1], day).is_err());
         assert!(call(&children[2], day).is_err());
@@ -1251,11 +1346,14 @@ mod tests {
         let next = day + 1;
         me.providers.load_day("echo", next).await.expect("no store");
         let _second = call(&children[1], next).expect("a new day");
-        assert_eq!(counter(&grants, &parent, "day_tokens"), 14);
-        assert_eq!(counter(&grants, &children[1], "day_tokens"), 14);
-        let _third = call(&children[2], next).expect("28 < 1000");
-        assert_eq!(counter(&grants, &parent, "day_tokens"), 28);
-        assert_eq!(counter(&grants, &children[2], "day_tokens"), 28);
+        assert_eq!(counter(&grants, &parent, "day_tokens"), HELLO_RESERVED);
+        assert_eq!(counter(&grants, &children[1], "day_tokens"), HELLO_RESERVED);
+        let _third = call(&children[2], next).expect("98 < 1000");
+        assert_eq!(counter(&grants, &parent, "day_tokens"), 2 * HELLO_RESERVED);
+        assert_eq!(
+            counter(&grants, &children[2], "day_tokens"),
+            2 * HELLO_RESERVED
+        );
     }
 
     /// A narrowed child's calls are reserved against its parent's budget
@@ -1264,7 +1362,10 @@ mod tests {
     #[tokio::test]
     async fn a_narrowed_childs_call_reserves_against_its_parent() {
         let grants = GrantStore::shared();
-        let parent = inference_grant(&grants, "state.tokens < 43");
+        let parent = inference_grant(
+            &grants,
+            &format!("state.tokens < {}", 3 * HELLO_RESERVED + 1),
+        );
         let (complete, _) = InferenceProvider::new(grants.clone(), echo()).native_for_grants();
         let first = complete(parent.clone(), request(HELLO, 10))
             .await
@@ -1277,16 +1378,16 @@ mod tests {
 
         let second = complete(child.clone(), request(HELLO, 10))
             .await
-            .expect("28 < 43 on the parent");
+            .expect("98 < 148 on the parent");
         let third = complete(child.clone(), request(HELLO, 10))
             .await
-            .expect("42 < 43 on the parent");
+            .expect("147 < 148 on the parent");
         assert_eq!(counter(&grants, &parent, "tokens"), 3 * HELLO_RESERVED);
         assert_eq!(counter(&grants, &child, "tokens"), 2 * HELLO_RESERVED);
         let refused = complete(child.clone(), request(HELLO, 10))
             .await
             .err()
-            .expect("the parent's 56 is over its budget, the child's 42 is not");
+            .expect("the parent's 196 is over its budget, the child's 147 is not");
         assert!(refused.contains("out of scope"), "{refused}");
 
         for stream in [first, second, third] {
@@ -1294,5 +1395,232 @@ mod tests {
         }
         assert_eq!(counter(&grants, &parent, "tokens"), 3 * HELLO_REAL);
         assert_eq!(counter(&grants, &child, "tokens"), 2 * HELLO_REAL);
+    }
+
+    // --------------------------------------------------------------------------
+    // A stand-in provider (host review, second round)
+    // --------------------------------------------------------------------------
+
+    /// What the stand-in backend does with one request.
+    #[allow(dead_code)] // `Keep` arrives with the E2 tests.
+    enum Script {
+        /// Answer with these SSE `data:` payloads, then close.
+        Answer(Vec<String>),
+        /// Send these, then repeat the last one every 10 ms until the client
+        /// goes away (a model that keeps thinking).
+        Keep(Vec<String>),
+    }
+
+    /// An Anthropic Messages backend on loopback, for what `echo` never
+    /// does: bill more than was reserved, report input at `message_start`
+    /// and keep generating after the caller left. `script` sees each
+    /// request's JSON body. `closed` is set once a `Keep` answer's client
+    /// has gone away.
+    #[allow(dead_code)] // `closed` arrives with the E2 tests.
+    struct StandIn {
+        config: ProviderConfig,
+        closed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    async fn stand_in(
+        script: impl Fn(&serde_json::Value) -> Script + Send + Sync + 'static,
+    ) -> StandIn {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let script = Arc::new(script);
+        let flag = closed.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let script = script.clone();
+                let flag = flag.clone();
+                tokio::spawn(async move {
+                    // The request: headers, then a body of Content-Length.
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    let head_end = loop {
+                        let n = socket.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break at + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    while buf.len() < head_end + length {
+                        let n = socket.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&buf[head_end..head_end + length])
+                            .unwrap_or_default();
+                    let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                    if socket.write_all(header.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    let event = |data: &str| format!("data: {data}\n\n");
+                    match script(&body) {
+                        Script::Answer(events) => {
+                            for e in events {
+                                let _ = socket.write_all(event(&e).as_bytes()).await;
+                            }
+                        }
+                        Script::Keep(events) => {
+                            for e in &events {
+                                let _ = socket.write_all(event(e).as_bytes()).await;
+                            }
+                            let last = events.last().cloned().unwrap_or_default();
+                            // Until a write fails: the client closed. Bounded,
+                            // so a client that never closes ends the test.
+                            for _ in 0..1000 {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                                if socket.write_all(event(&last).as_bytes()).await.is_err()
+                                    || socket.flush().await.is_err()
+                                {
+                                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        StandIn {
+            config: ProviderConfig {
+                name: "stand-in".to_string(),
+                kind: ProviderKind::Anthropic,
+                base_url: format!("http://{addr}"),
+                api_key: "not a key".to_string(),
+                models: vec!["stand-in".to_string()],
+                max_output: crate::providers::DEFAULT_MAX_OUTPUT,
+            },
+            closed,
+        }
+    }
+
+    /// An Anthropic answer: `message_start` with `input`, one text delta,
+    /// `message_delta` with `output`, `message_stop`.
+    fn answer(input: u64, output: u64) -> Script {
+        Script::Answer(vec![
+            format!(
+                r#"{{"type":"message_start","message":{{"usage":{{"input_tokens":{input},"output_tokens":1}}}}}}"#
+            ),
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}"#
+                .to_string(),
+            format!(
+                r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":{output}}}}}"#
+            ),
+            r#"{"type":"message_stop"}"#.to_string(),
+        ])
+    }
+
+    /// A tokenizer as hostile as the review assumes: a token for every byte
+    /// of the text and of the role, and four for each message's framing
+    /// (OpenAI documents three or four), plus three to prime the reply.
+    fn hostile_bill(body: &serde_json::Value) -> u64 {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let text: usize = messages
+            .iter()
+            .map(|m| {
+                m["role"].as_str().map_or(0, str::len) + m["content"].as_str().map_or(0, str::len)
+            })
+            .sum::<usize>()
+            + body["system"].as_str().map_or(0, str::len);
+        (text + 4 * messages.len() + 3) as u64
+    }
+
+    /// About a thousand alternating one-byte turns, `max-tokens` 1: the
+    /// review's case (it used 3,000, which the message cap now refuses).
+    fn alternating(turns: usize) -> ClientRequest {
+        ClientRequest {
+            model: "stand-in".to_string(),
+            messages: (0..turns)
+                .map(|i| ClientMessage {
+                    role: if i % 2 == 0 { "user" } else { "assistant" }.to_string(),
+                    content: "a".to_string(),
+                    tool_calls: vec![],
+                    tool_call_id: None,
+                })
+                .collect(),
+            tools: vec![],
+            max_tokens: 1,
+            temperature: None,
+            system: None,
+        }
+    }
+
+    /// Host review E1: a reservation is at least what the call is billed,
+    /// even by a tokenizer that charges a token a byte, so under
+    /// `state.tokens < 100000` the calls admitted at once are bounded by
+    /// what they will be billed, not by a third of their bytes.
+    #[tokio::test]
+    async fn a_reservation_covers_what_a_hostile_tokenizer_bills() {
+        let backend = stand_in(|body| answer(hostile_bill(body), 1)).await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+
+        let request = alternating(1000);
+        let billed = i64::try_from(hostile_bill(&serde_json::json!({
+            "messages": request.messages.iter().map(|m| serde_json::json!({"role": m.role, "content": m.content})).collect::<Vec<_>>(),
+        })))
+        .unwrap()
+            + 1;
+        let reserved = Reservation::of(&request, DEFAULT_MAX_OUTPUT).total();
+        assert!(reserved >= billed, "reserved {reserved}, billed {billed}");
+
+        let calls = (0..30).map(|_| complete(token.clone(), alternating(1000)));
+        let admitted: Vec<_> = futures::future::join_all(calls)
+            .await
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(!admitted.is_empty());
+        let in_flight = i64::try_from(admitted.len()).unwrap();
+        assert!(
+            in_flight * billed < 100_000,
+            "{in_flight} admitted at once, each billed {billed}"
+        );
+        for stream in admitted {
+            drain(stream).await;
+        }
+        assert_eq!(counter(&grants, &token, "tokens"), in_flight * billed);
+    }
+
+    /// Host review E1: the host caps a request before anything is reserved:
+    /// at most [`MAX_MESSAGES`] messages and [`MAX_REQUEST_BYTES`] bytes.
+    #[tokio::test]
+    async fn requests_past_the_caps_are_refused_before_reserving() {
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), echo()).native_for_grants();
+
+        let mut many = alternating(MAX_MESSAGES + 1);
+        many.model = "echo".to_string();
+        let refused = complete(token.clone(), many).await.err().expect("too many");
+        assert!(refused.contains("at most 1,024 messages"), "{refused}");
+
+        let big = request(&"x".repeat(MAX_REQUEST_BYTES + 1), 1);
+        let refused = complete(token.clone(), big).await.err().expect("too big");
+        assert!(refused.contains("at most 1 MiB"), "{refused}");
+        assert_eq!(counter(&grants, &token, "tokens"), 0, "nothing reserved");
+        assert_eq!(counter(&grants, &token, "calls"), 0, "nothing admitted");
+
+        let mut at_cap = alternating(MAX_MESSAGES);
+        at_cap.model = "echo".to_string();
+        drain(complete(token.clone(), at_cap).await.expect("at the cap")).await;
     }
 }

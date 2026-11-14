@@ -24,22 +24,32 @@ package icanhaz:nocap@0.1.0;
 /// A completion is charged a **reservation** at admission, to both counters
 /// and before any other call is admitted: its `max-tokens` (the host's
 /// default ceiling, 4,096, when `0`; at most the backend's `max_output`
-/// setting, 16,384 unless configured) plus an estimate of its input (the
-/// request's text in bytes over 3, on the high side). So concurrent calls
-/// cannot all pass a nearly spent budget: each sees the reservations of
-/// those already in flight. The usage frame corrects the charge to the real
-/// figure. A stream that ends without one (the caller dropped it, the grant
-/// was revoked, the provider failed, or the provider reported no usage) is
-/// charged the input estimate and the output generated until then (its
-/// bytes over 3), at most the reservation.
+/// setting, 16,384 unless configured) plus its input counted a token a byte
+/// of every string sent (content, roles, the system prompt, tool names,
+/// descriptions and schemas, tool-call ids and arguments) and a fixed
+/// framing: 16 a request, 8 a message, 32 a tool, 16 a tool call, and
+/// 1,024 once when tools are offered. A request of more than 1,024 messages
+/// or 1 MiB of such text is refused before anything is reserved. So
+/// concurrent calls cannot all pass a nearly spent budget: each sees the
+/// reservations of those already in flight. The usage frame corrects the
+/// charge to the real figure. A stream that ends without one (the caller
+/// dropped it, the grant was revoked, the provider failed, or the provider
+/// reported no usage) is charged the input reservation and the output
+/// generated until then (its bytes over 3), at most the reservation.
 ///
 /// The clause is evaluated with the call's own reservation already counted,
 /// on the grant, on every grant it was narrowed from, and on the day: a
 /// clause such as `state.tokens < 50000` admits a call only if what is spent,
 /// what calls in flight reserved, and what this call reserves stay under
-/// 50,000. So no one call, however large its `max-tokens` or prompt, takes
-/// a budget past its limit (when the provider keeps to `max-tokens`). A
-/// refused call is charged nothing.
+/// 50,000. No call is admitted whose reservation would pass the limit, and
+/// the reservation is an upper bound on what the call can be billed,
+/// because the provider is sent the output bound reserved, and no tokenizer
+/// bills more than a token for each byte of text plus the framing counted
+/// (above what the providers document: OpenAI 3 to 4 tokens a message,
+/// Anthropic's tool-use prompt 264 to 530). What could still exceed it: a
+/// provider that bills more than that per byte or per message, or one that
+/// generates past the `max-tokens` it was sent. A refused call is charged
+/// nothing.
 ///
 /// For a grant held at another host (a proxy), that host reserves and
 /// settles; the local counters only record the usage it reports:
