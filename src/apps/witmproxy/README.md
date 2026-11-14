@@ -140,7 +140,7 @@ A plugin's manifest proposes its capabilities and their scopes. With
 behalf, a human decides there (and may narrow it), and the daemon **holds**
 the grant, so the tray lists, narrows and revokes it, and it outlives a
 restart of either side. The plugin's settings are edited there too (the tray
-app, or `icanhaz config`); witmproxy reads them back within seconds. Where
+app, or `witm plugin configure`); witmproxy reads them back within seconds. Where
 the daemon runs:
 
 ```sh
