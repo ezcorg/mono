@@ -1194,8 +1194,19 @@ fn handshake_conn(
     Ok((conn, channel.to_string()))
 }
 
+///
+/// An identifier, by the subject's character set (`[A-Za-z0-9@/_.:+-]`),
+/// which is every character a WIT path needs (package `ns:pkg@version`,
+/// `/interface`, `.resource`, kebab-case names) and no more: the tray shows
+/// it beside the application, and a bidi override or a zero-width
+/// character must not make one kind read as another (the host's review of
+/// the plugin's side, 9).
 fn valid_kind_path(kind: &str) -> bool {
-    !kind.is_empty() && kind.len() <= 512 && !kind.chars().any(char::is_control)
+    !kind.is_empty()
+        && kind.len() <= 512
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@/_.:+-".contains(&b))
 }
 
 /// Whether `pin` may be what a grant is pinned to: shown at consent and

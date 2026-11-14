@@ -3335,3 +3335,27 @@ async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
     );
     let _ = &mut d;
 }
+
+/// The host's review of the plugin's side, 9: a kind path is shown in the
+/// tray beside the application, so it is an identifier by the subject's
+/// character set (`[A-Za-z0-9@/_.:+-]`, which every WIT path needs and no
+/// more), never text a bidi override or a zero-width character could make
+/// read as another's.
+#[test]
+fn a_kind_path_is_an_identifier() {
+    for ok in [
+        "witmproxy:plugin/capabilities.local-storage-client",
+        "witmproxy:plugin/capabilities.handle-event.inbound-content",
+        "example:greeter/greeter@0.1.0.hello",
+    ] {
+        assert!(valid_kind_path(ok), "{ok}");
+    }
+    for bad in [
+        "witmproxy:plugin/capabilities.\u{202e}tneilc-egarots",
+        "witmproxy:plugin/capabilities.local\u{200b}-storage-client",
+        "witmproxy:plugin/capabilities.local storage",
+        "",
+    ] {
+        assert!(!valid_kind_path(bad), "{bad:?}");
+    }
+}

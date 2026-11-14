@@ -872,7 +872,7 @@ function GrantRow(props: { g: GrantView; componentName: (hash: string) => string
     <div class="row top" classList={{ sub: props.g.app !== null }}>
       <span class="ico">{props.g.icon}</span>
       <div class="grow">
-        <span class="chip" title={props.g.kind}>{props.g.what}</span>
+        <span class="chip" title={props.g.kind}><bdi>{props.g.what}</bdi></span>
         <Show when={props.g.via.length > 0}>
           <span class="dim"> via {props.g.via.map(props.componentName).join(" → ")}</span>
         </Show>
