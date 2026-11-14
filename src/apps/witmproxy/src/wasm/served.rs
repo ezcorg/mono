@@ -194,8 +194,61 @@ enum Which {
 /// lives on, and its handle.
 struct Opened {
     token: String,
-    socket: Option<u64>,
+    session: Arc<SessionInner>,
+}
+
+/// A session open at the daemon, shared by the slot and by every call
+/// using it (host review, 3). A session the slot lets go of (replaced, its
+/// socket failed, the plugin closed) is marked stale and released at the
+/// daemon when the last call using it ends, never under a call still on
+/// it; one on a socket that has gone is not released (the daemon did).
+struct SessionInner {
     handle: Bytes,
+    /// The socket it was minted on.
+    socket: Option<u64>,
+    stale: std::sync::atomic::AtomicBool,
+    icanhaz: Icanhaz,
+    released: watch::Sender<u64>,
+}
+
+/// A call's hold on a session: the session is not released while it lives.
+type SessionUse = Arc<SessionInner>;
+
+impl SessionInner {
+    fn handle(&self) -> Bytes {
+        self.handle.clone()
+    }
+}
+
+impl Drop for SessionInner {
+    fn drop(&mut self) {
+        if !self.stale.load(Ordering::Acquire) || self.icanhaz.sockets_opened() != self.socket {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let client = self.icanhaz.client().clone();
+        let (handle, settled) = (self.handle.clone(), self.released.clone());
+        runtime.spawn(async move {
+            match Client::call(
+                CONTROL_DEADLINE,
+                icanhaz_client::release_handle(&client, handle),
+            )
+            .await
+            {
+                Ok(released) => {
+                    if !released {
+                        tracing::debug!("an icanhaz session was gone already");
+                    }
+                    settled.send_modify(|n| *n += 1);
+                }
+                Err(err) => {
+                    tracing::debug!(%err, "an icanhaz session was not released; it goes with its connection");
+                }
+            }
+        });
+    }
 }
 
 /// An item as the daemon's store keys it: its canonical subject and the
@@ -233,6 +286,8 @@ pub struct Served {
     closed: CancellationToken,
     /// How many annotate tasks were started (tests).
     started: AtomicU64,
+    /// How many sessions were opened (tests).
+    opened: AtomicU64,
     /// How many sessions the daemon confirmed it no longer holds (tests).
     released: watch::Sender<u64>,
     /// How many annotate calls are waiting on work in flight (tests).
@@ -286,6 +341,7 @@ impl Served {
             lookups: Arc::new(Semaphore::new(MAX_CALLS)),
             closed: CancellationToken::new(),
             started: AtomicU64::new(0),
+            opened: AtomicU64::new(0),
             released: watch::channel(0).0,
             waiting: watch::channel(0).0,
         })
@@ -303,6 +359,22 @@ impl Served {
         let _all = self
             .tasks
             .acquire_many(u32::try_from(MAX_ANNOTATE_TASKS).expect("four"))
+            .await
+            .expect("the semaphore is never closed");
+    }
+
+    /// How many sessions this plugin opened so far (tests).
+    #[cfg(test)]
+    pub(crate) fn sessions_opened(&self) -> u64 {
+        self.opened.load(Ordering::Acquire)
+    }
+
+    /// Wait until at most `n` annotate tasks are in flight (tests).
+    #[cfg(test)]
+    pub(crate) async fn tasks_at_most(&self, n: usize) {
+        let _free = self
+            .tasks
+            .acquire_many(u32::try_from(MAX_ANNOTATE_TASKS - n).expect("small"))
             .await
             .expect("the semaphore is never closed");
     }
@@ -349,7 +421,7 @@ impl Served {
         which: Which,
         token: &str,
         until: Instant,
-    ) -> Result<Bytes, ServiceError> {
+    ) -> Result<SessionUse, ServiceError> {
         if self.closed.is_cancelled() {
             return Err(gone());
         }
@@ -364,16 +436,13 @@ impl Served {
         let socket = self.icanhaz.sockets_opened();
         if let Some(o) = opened.as_ref()
             && o.token == token
-            && o.socket == socket
+            && o.session.socket == socket
         {
-            return Ok(o.handle.clone());
+            return Ok(Arc::clone(&o.session));
         }
-        // The one it replaces is released where it was opened; on a socket
-        // that has gone the daemon released it already.
-        if let Some(old) = opened.take()
-            && old.socket == socket
-        {
-            self.release(old.handle);
+        // The one it replaces is released once no call uses it.
+        if let Some(old) = opened.take() {
+            old.session.stale.store(true, Ordering::Release);
         }
         let client = self.client();
         let handle: Result<Bytes, String> = match which {
@@ -403,55 +472,33 @@ impl Served {
             }
         };
         let handle = handle.map_err(classify)?;
+        self.opened.fetch_add(1, Ordering::AcqRel);
         // The socket the session was minted on: read after the open, which
         // is what dialled one if the last had gone.
+        let session = Arc::new(SessionInner {
+            handle,
+            socket: self.icanhaz.sockets_opened(),
+            stale: std::sync::atomic::AtomicBool::new(false),
+            icanhaz: self.icanhaz.clone(),
+            released: self.released.clone(),
+        });
         *opened = Some(Opened {
             token: token.to_string(),
-            socket: self.icanhaz.sockets_opened(),
-            handle: handle.clone(),
+            session: Arc::clone(&session),
         });
-        Ok(handle)
+        Ok(session)
     }
 
-    /// Forget `which`'s session after a call on it failed in transport or
-    /// ran past its deadline: the next call opens another. Released at the
-    /// daemon when it lives on the socket still open (a deadline, not a
-    /// dead socket), so it does not stay open there for the connection's
-    /// life.
+    /// Forget `which`'s session after a call on it failed in transport:
+    /// the next call opens another. Not after a call ran past its deadline
+    /// (host review, 3): the session is fine, and other calls of the plugin
+    /// may be on it. Released when the last call using it ends, if its
+    /// socket still stands.
     async fn forget(&self, which: Which) {
         let mut opened = self.slot(which).lock().await;
-        if let Some(old) = opened.take()
-            && old.socket == self.icanhaz.sockets_opened()
-        {
-            self.release(old.handle);
+        if let Some(old) = opened.take() {
+            old.session.stale.store(true, Ordering::Release);
         }
-    }
-
-    /// Release a session at the daemon, off the caller's path. The daemon
-    /// answers whether it released a live session; `false` is a session it
-    /// no longer holds (released with its grant, as a removed plugin's are
-    /// by `release-subject`). Either way none is left there by that handle.
-    fn release(&self, handle: Bytes) {
-        let client = self.client().clone();
-        let settled = self.released.clone();
-        tokio::spawn(async move {
-            match Client::call(
-                CONTROL_DEADLINE,
-                icanhaz_client::release_handle(&client, handle),
-            )
-            .await
-            {
-                Ok(released) => {
-                    if !released {
-                        tracing::debug!("an icanhaz session was gone already");
-                    }
-                    settled.send_modify(|n| *n += 1);
-                }
-                Err(err) => {
-                    tracing::debug!(%err, "an icanhaz session was not released; it goes with its connection");
-                }
-            }
-        });
     }
 
     /// The plugin is gone (removed, or replaced by another publisher's):
@@ -463,7 +510,7 @@ impl Served {
         self.closed.cancel();
         for which in [Which::Inference, Which::Annotate] {
             if let Some(old) = self.slot(which).lock().await.take() {
-                self.release(old.handle);
+                old.session.stale.store(true, Ordering::Release);
             }
         }
     }
@@ -599,15 +646,17 @@ impl InferenceClient {
         let served = &self.served;
         let permit = permit(&served.calls, "inference calls")?;
         let until = Instant::now() + served.deadline();
-        let handle = served.session(Which::Inference, &self.token, until).await?;
+        let session = served.session(Which::Inference, &self.token, until).await?;
         let request = to_wire_request(request);
-        let borrowed = ResourceBorrow::from(handle);
+        let borrowed = ResourceBorrow::from(session.handle());
         let call =
             icanhaz_client::inference::Session::complete(served.client(), (), &borrowed, &request);
         let (started, io) = match Client::call(left(until), call).await {
             Ok(answer) => answer,
             Err(err) => {
-                served.forget(Which::Inference).await;
+                if matches!(err, CallError::Unreachable(_)) {
+                    served.forget(Which::Inference).await;
+                }
                 return Err(unreachable(err));
             }
         };
@@ -637,8 +686,8 @@ impl InferenceClient {
         let (done_tx, done_rx) = oneshot::channel();
         let (served, token) = (Arc::clone(&self.served), self.token.clone());
         tokio::spawn(async move {
-            // The call's share is held until its stream ends.
-            let _permit = permit;
+            // The call's share, and its session, held until its stream ends.
+            let _held = (permit, session);
             let ended = relay(frames, &text_tx, until, &served.closed).await;
             // The daemon's stream is dropped by now (it was moved into the
             // relay): its transport goes too.
@@ -684,8 +733,8 @@ impl InferenceClient {
         let served = &self.served;
         let _permit = permit(&served.calls, "inference calls")?;
         let until = Instant::now() + served.deadline();
-        let handle = served.session(Which::Inference, &self.token, until).await?;
-        let borrowed = ResourceBorrow::from(handle);
+        let session = served.session(Which::Inference, &self.token, until).await?;
+        let borrowed = ResourceBorrow::from(session.handle());
         let listed = match Client::call(
             left(until),
             icanhaz_client::inference::Session::models(served.client(), (), &borrowed),
@@ -694,7 +743,9 @@ impl InferenceClient {
         {
             Ok(listed) => listed,
             Err(err) => {
-                served.forget(Which::Inference).await;
+                if matches!(err, CallError::Unreachable(_)) {
+                    served.forget(Which::Inference).await;
+                }
                 return Err(unreachable(err));
             }
         };
@@ -878,8 +929,8 @@ impl AnnotatorClient {
         mode: at::Mode,
         until: Instant,
     ) -> Result<Vec<at::Outcome>, ServiceError> {
-        let handle = served.session(Which::Annotate, token, until).await?;
-        let borrowed = ResourceBorrow::from(handle);
+        let session = served.session(Which::Annotate, token, until).await?;
+        let borrowed = ResourceBorrow::from(session.handle());
         let answer = Client::call(
             left(until),
             icanhaz_client::annotate::Session::annotate(
@@ -901,11 +952,10 @@ impl AnnotatorClient {
                 }
                 return Err(why);
             }
-            Err(err) => {
-                served.forget(Which::Annotate).await;
-                return Err(unreachable(err));
-            }
+            // Past the deadline: the session stays (others may be on it).
+            Err(err) => return Err(unreachable(err)),
         };
+        drop(session);
         let outcomes = answer.map_err(|e| match e {
             at::Error::Denied(sentence) => {
                 ServiceError::Capability(CapabilityError::Denied(sentence))

@@ -141,7 +141,14 @@ async fn answer(
         )
     };
     let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-    let mut first = format!("{header}{}{}", event(start), event(&delta("partial ")));
+    // `heldecho` holds like `held`, then answers the last user turn as is
+    // (as `echo` does), so an annotate draft parses.
+    let opening = if model == "heldecho" {
+        "\\n"
+    } else {
+        "partial "
+    };
+    let mut first = format!("{header}{}{}", event(start), event(&delta(opening)));
     if model == "chatty" {
         for _ in 0..200 {
             first.push_str(&event(&delta("word ")));
@@ -182,7 +189,19 @@ async fn answer(
                 _ = read.read(&mut rest) => false,
             };
             if go {
-                let finish = format!("{}{}", event(&delta("done")), end(5));
+                let last = body["messages"]
+                    .as_array()
+                    .and_then(|m| m.last())
+                    .and_then(|m| m["content"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let text = if model == "heldecho" {
+                    let quoted = serde_json::to_string(&last).unwrap_or_default();
+                    quoted.trim_matches('"').to_string()
+                } else {
+                    "done".to_string()
+                };
+                let finish = format!("{}{}", event(&delta(&text)), end(5));
                 let _ = write.write_all(finish.as_bytes()).await;
             } else {
                 let _ = left.send(model);
@@ -229,7 +248,7 @@ async fn configure_with(configure: &Configure, stand_in: &str, rules: &str, mode
                 select("kind", "anthropic"),
                 str_("base_url", stand_in),
                 secret("api_key", "not a key"),
-                str_("models", "held,billed,chatty,forbidden"),
+                str_("models", "held,billed,chatty,forbidden,heldecho"),
             ],
         ),
         (
@@ -1660,5 +1679,84 @@ async fn an_annotator_revoked_reads_as_unavailable_and_its_lent_budget_with_it()
     .await;
     let gone = ask(&p.client, p.port, &[("x-witm-annotate", CLICKBAIT)]).await;
     assert_eq!(said(&gone, "x-witm-annotations"), "none");
+    (under.stop)().await;
+}
+
+/// Host review, 3: one of a plugin's calls on its annotate session runs past
+/// its deadline while another on the same session is in flight; the second
+/// completes (a deadline is not a dead session, so it is not released under
+/// the call still using it).
+#[tokio::test]
+async fn a_call_past_its_deadline_leaves_the_session_to_the_others() {
+    const DEADLINE: Duration = Duration::from_secs(3);
+    let under = under_child_consenting(Some(YES)).await;
+    let mut stand_in = stand_in().await;
+    configure_with(&under.configure, &stand_in.base_url, "", "heldecho").await;
+    let icanhaz = under.icanhaz.clone().with_inference_timeout(DEADLINE);
+    let p = proxied(&icanhaz).await;
+    let subject = install_asking(
+        &p.registry,
+        vec![wanted_capability(
+            CapabilityKind::Annotator,
+            "state.tokens < 1000000",
+        )],
+    )
+    .await;
+    let served = p.registry.served_for(&subject).expect("a daemon");
+    // The first: work started in the background, held at the model.
+    let first = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-annotate", "https://example.com/first|First"),
+            ("x-witm-wait-ms", "0"),
+        ],
+    )
+    .await;
+    assert!(said(&first, "x-witm-annotations").starts_with("pending,"));
+    within(stand_in.arrivals.recv(), "the first model call").await;
+    // Half a deadline later (the point: the two calls' deadlines differ),
+    // the second, which waits for its own work.
+    tokio::time::sleep(DEADLINE / 2).await;
+    let second = {
+        let (client, port) = (p.client.clone(), p.port);
+        tokio::spawn(async move {
+            said(
+                &ask(
+                    &client,
+                    port,
+                    &[
+                        ("x-witm-annotate", "https://example.com/second|Second"),
+                        ("x-witm-wait-ms", "4000"),
+                    ],
+                )
+                .await,
+                "x-witm-annotations",
+            )
+        })
+    };
+    within(stand_in.arrivals.recv(), "the second model call").await;
+    // The first runs past its deadline; then the model answers.
+    within(served.tasks_at_most(1), "the first call past its deadline").await;
+    stand_in.release.send_replace(true);
+    let second = second.await.expect("ran");
+    assert!(
+        second.starts_with("annotated,model,"),
+        "the second completes: {second}"
+    );
+    // And the session both used is still the one: nothing released under
+    // the second, nothing opened anew.
+    let third = ask(
+        &p.client,
+        p.port,
+        &[("x-witm-annotate", "https://example.com/second|Second")],
+    )
+    .await;
+    assert!(said(&third, "x-witm-annotations").starts_with("annotated,store,"));
+    assert_eq!(
+        served.sessions_opened(),
+        1,
+        "one annotate session throughout"
+    );
     (under.stop)().await;
 }
