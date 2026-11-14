@@ -179,6 +179,48 @@ const MAX_FRAME_BYTES: usize = 1024 * 1024;
 /// waits too (and so the daemon's stream does), until the deadline.
 const TEXT_BACKLOG: usize = 64;
 
+/// The most bytes of text waiting for the plugin to read them (host review,
+/// 8): a hostile daemon's deltas cannot make witmproxy hold more than this
+/// per completion, however few deltas carry it.
+const TEXT_BACKLOG_BYTES: usize = 256 * 1024;
+
+/// The largest text delta handed on: a provider streams words, not pages.
+const MAX_DELTA_BYTES: usize = 64 * 1024;
+
+/// One delta, and its share of the byte budget, returned when it is read.
+type Delta = (Bytes, tokio::sync::OwnedSemaphorePermit);
+
+/// The relay's end of the text channel: deltas, bounded in count and bytes.
+struct TextTx {
+    tx: mpsc::Sender<Delta>,
+    budget: Arc<Semaphore>,
+}
+
+/// The text channel of one completion.
+fn text_channel() -> (TextTx, mpsc::Receiver<Delta>) {
+    let (tx, rx) = mpsc::channel(TEXT_BACKLOG);
+    (
+        TextTx {
+            tx,
+            budget: Arc::new(Semaphore::new(TEXT_BACKLOG_BYTES)),
+        },
+        rx,
+    )
+}
+
+/// `text` cut to at most `n` bytes, at a character boundary: what a plugin
+/// is handed of a field a daemon fills (host review, 8).
+fn cut(mut text: String, n: usize) -> String {
+    if text.len() > n {
+        let mut at = n;
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        text.truncate(at);
+    }
+    text
+}
+
 // ==============================================================================
 // Per plugin
 // ==============================================================================
@@ -655,7 +697,7 @@ pub struct InferenceClient {
 /// What a started completion hands its caller: the text deltas, and how it
 /// ended, once.
 type Started = (
-    mpsc::Receiver<Bytes>,
+    mpsc::Receiver<Delta>,
     oneshot::Receiver<Result<wit::Usage, ServiceError>>,
 );
 
@@ -709,7 +751,7 @@ impl InferenceClient {
                 return Err(classify(refused));
             }
         };
-        let (text_tx, text_rx) = mpsc::channel(TEXT_BACKLOG);
+        let (text_tx, text_rx) = text_channel();
         let (done_tx, done_rx) = oneshot::channel();
         let (served, token) = (Arc::clone(&self.served), self.token.clone());
         tokio::spawn(async move {
@@ -737,7 +779,7 @@ impl InferenceClient {
     ) -> Result<wit::Completion, ServiceError> {
         let (mut text, done) = self.start(request).await?;
         let mut collected = Vec::new();
-        while let Some(delta) = text.recv().await {
+        while let Some((delta, _budget)) = text.recv().await {
             if collected.len() + delta.len() > MAX_COMPLETION_BYTES {
                 return Err(ServiceError::Failed(format!(
                     "the completion is longer than {MAX_COMPLETION_BYTES} bytes"
@@ -776,10 +818,13 @@ impl InferenceClient {
                 return Err(unreachable(err));
             }
         };
+        // Capped (host review, 8): a daemon cannot hand a plugin an
+        // unbounded list.
         Ok(listed
             .map_err(classify)?
             .into_iter()
-            .map(|m| m.model)
+            .take(MAX_MODELS)
+            .map(|m| cut(m.model, MAX_NAME))
             .collect())
     }
 }
@@ -821,7 +866,7 @@ fn check_request(request: &wit::CompletionRequest) -> Result<(), ServiceError> {
 /// daemon's call.
 async fn relay(
     frames: impl futures::Stream<Item = Bytes> + Unpin,
-    text: &mpsc::Sender<Bytes>,
+    text: &TextTx,
     until: Instant,
     closed: &CancellationToken,
 ) -> Option<Result<wit::Usage, ServiceError>> {
@@ -838,7 +883,7 @@ async fn relay(
         // and the daemon is paying for it.
         let next = tokio::select! {
             next = tokio::time::timeout_at(until, frames.next()) => next,
-            () = text.closed() => return went_away(),
+            () = text.tx.closed() => return went_away(),
             () = closed.cancelled() => return Some(Err(gone())),
         };
         let chunk = match next {
@@ -846,11 +891,18 @@ async fn relay(
             Ok(None) => return None,
             Ok(Some(chunk)) => chunk,
         };
+        // Checked before it is kept: no chunk makes the buffer more than
+        // one frame of the largest kind.
+        if buf.len() + chunk.len() > 5 + MAX_FRAME_BYTES {
+            return Some(Err(ServiceError::Failed(
+                "icanhaz sent more than a frame's worth at once".to_string(),
+            )));
+        }
         buf.extend_from_slice(&chunk);
         // Every whole frame in what has arrived.
         while let Some(&[kind, a, b, c, d]) = buf.get(..5) {
             let len = u32::from_be_bytes([a, b, c, d]) as usize;
-            if len > MAX_FRAME_BYTES {
+            if len > MAX_FRAME_BYTES || (kind == 0 && len > MAX_DELTA_BYTES) {
                 return Some(Err(ServiceError::Failed(format!(
                     "icanhaz sent a frame of {len} bytes"
                 ))));
@@ -864,8 +916,19 @@ async fn relay(
                     // Handed to the plugin under the same deadline: a plugin
                     // that does not read holds the relay (and the daemon's
                     // stream) no longer than the call may take.
+                    let bytes = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+                    let send = async {
+                        let budget = Arc::clone(&text.budget)
+                            .acquire_many_owned(bytes)
+                            .await
+                            .map_err(|_closed| ())?;
+                        text.tx
+                            .send((Bytes::from(payload), budget))
+                            .await
+                            .map_err(|_gone| ())
+                    };
                     let sent = tokio::select! {
-                        sent = tokio::time::timeout_at(until, text.send(Bytes::from(payload))) => sent,
+                        sent = tokio::time::timeout_at(until, send) => sent,
                         () = closed.cancelled() => return Some(Err(gone())),
                     };
                     match sent {
@@ -1207,9 +1270,22 @@ fn to_core_item(item: &at::Item) -> annotate_core::Item {
     }
 }
 
+/// The most a plugin is handed of each field of an outcome (host review,
+/// 8), whatever the daemon sent: well above what the annotate component
+/// writes (a 280-character reason, a `sha256:` digest, a rubric's sixteen
+/// labels), so only a hostile daemon is cut.
+const MAX_SUBJECT: usize = 2048;
+const MAX_NAME: usize = 256;
+const MAX_REASON: usize = 1024;
+const MAX_DETAIL: usize = 1024;
+const MAX_LABELS: usize = 16;
+const MAX_EXTENSIONS: usize = 16;
+/// The most model names `models()` hands a plugin.
+const MAX_MODELS: usize = 256;
+
 fn from_wire_outcome(o: at::Outcome) -> wit::AnnotationOutcome {
     wit::AnnotationOutcome {
-        subject: o.subject,
+        subject: cut(o.subject, MAX_SUBJECT),
         status: match o.status {
             at::Status::Annotated => wit::AnnotationStatus::Annotated,
             at::Status::Pending => wit::AnnotationStatus::Pending,
@@ -1217,29 +1293,31 @@ fn from_wire_outcome(o: at::Outcome) -> wit::AnnotationOutcome {
             at::Status::Failed => wit::AnnotationStatus::Failed,
         },
         annotation: o.annotation.map(|a| wit::Annotation {
-            subject: a.subject,
-            content: a.content,
+            subject: cut(a.subject, MAX_SUBJECT),
+            content: cut(a.content, MAX_NAME),
             labels: a
                 .labels
                 .into_iter()
+                .take(MAX_LABELS)
                 .map(|l| wit::AnnotationLabel {
-                    name: l.name,
+                    name: cut(l.name, MAX_NAME),
                     score: l.score,
                 })
                 .collect(),
-            reason: a.reason,
+            reason: cut(a.reason, MAX_REASON),
             producer: wit::AnnotationProducer {
-                annotator: a.producer.annotator,
-                model: a.producer.model,
-                rubric: a.producer.rubric,
+                annotator: cut(a.producer.annotator, MAX_NAME),
+                model: cut(a.producer.model, MAX_NAME),
+                rubric: cut(a.producer.rubric, MAX_NAME),
             },
             created: a.created,
             extensions: a
                 .extensions
                 .into_iter()
+                .take(MAX_EXTENSIONS)
                 .map(|f| wit::AnnotationField {
-                    name: f.name,
-                    value: f.value,
+                    name: cut(f.name, MAX_NAME),
+                    value: cut(f.value, MAX_NAME),
                 })
                 .collect(),
         }),
@@ -1253,7 +1331,7 @@ fn from_wire_outcome(o: at::Outcome) -> wit::AnnotationOutcome {
             at::Verdict::NotWorthIt => wit::AnnotationVerdict::NotWorthIt,
             at::Verdict::Undecided => wit::AnnotationVerdict::Undecided,
         }),
-        detail: o.detail,
+        detail: o.detail.map(|d| cut(d, MAX_DETAIL)),
     }
 }
 
@@ -1305,7 +1383,7 @@ impl<T> HostInferenceClientWithStore<T> for WitmProxy {
         // ending as a future resolved once, by the relay.
         let body = http_body_util::StreamBody::new(
             tokio_stream::wrappers::ReceiverStream::new(text)
-                .map(|delta| Ok(http_body::Frame::data(delta))),
+                .map(|(delta, _budget)| Ok(http_body::Frame::data(delta))),
         )
         .boxed_unsync();
         let ended = async move {
@@ -1456,12 +1534,12 @@ mod tests {
         all.extend(frame(1, br#"{"input_tokens":3,"output_tokens":2}"#));
         // One byte at a time: frames split across chunks reassemble.
         let chunks: Vec<Bytes> = all.iter().map(|b| Bytes::from(vec![*b])).collect();
-        let (tx, mut rx) = mpsc::channel(TEXT_BACKLOG);
+        let (tx, mut rx) = text_channel();
         let until = Instant::now() + Duration::from_secs(5);
         let ended = relay(futures::stream::iter(chunks), &tx, until, &open()).await;
         drop(tx);
         let mut text = Vec::new();
-        while let Some(delta) = rx.recv().await {
+        while let Some((delta, _)) = rx.recv().await {
             text.extend_from_slice(&delta);
         }
         assert_eq!(text, b"hello world");
@@ -1471,7 +1549,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_error_frame_is_failed_and_no_ending_is_none() {
-        let (tx, _rx) = mpsc::channel(TEXT_BACKLOG);
+        let (tx, _rx) = text_channel();
         let until = Instant::now() + Duration::from_secs(5);
         let failed = relay(
             futures::stream::iter([Bytes::from(frame(2, b"provider: overloaded"))]),
@@ -1504,7 +1582,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stream_past_its_deadline_is_unreachable() {
-        let (tx, _rx) = mpsc::channel(TEXT_BACKLOG);
+        let (tx, _rx) = text_channel();
         let until = Instant::now() + Duration::from_millis(20);
         let stalled = relay(futures::stream::pending::<Bytes>(), &tx, until, &open()).await;
         assert!(matches!(stalled, Some(Err(ServiceError::Unreachable(_)))));
@@ -1514,7 +1592,7 @@ mod tests {
     /// with deltas still coming.
     #[tokio::test]
     async fn a_reader_that_never_reads_is_let_go_at_the_deadline() {
-        let (tx, _unread) = mpsc::channel(TEXT_BACKLOG);
+        let (tx, _unread) = text_channel();
         let until = Instant::now() + Duration::from_millis(50);
         let deltas =
             futures::stream::iter((0..TEXT_BACKLOG * 2).map(|_| Bytes::from(frame(0, b"word "))))
@@ -1528,7 +1606,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_plugin_ends_its_stream() {
-        let (tx, _rx) = mpsc::channel(TEXT_BACKLOG);
+        let (tx, _rx) = text_channel();
         let closed = CancellationToken::new();
         closed.cancel();
         let until = Instant::now() + Duration::from_secs(5);
@@ -1555,6 +1633,105 @@ mod tests {
                 assert!(!text.contains(leak), "{text}");
             }
         }
+    }
+
+    /// Host review, 8: a delta past 64 KiB, or a chunk past what any frame
+    /// may be, is not buffered or handed on.
+    #[tokio::test]
+    async fn a_hostile_daemons_large_frames_are_refused() {
+        let until = Instant::now() + Duration::from_secs(5);
+        let (tx, mut rx) = text_channel();
+        let big = relay(
+            futures::stream::iter([Bytes::from(frame(0, &vec![b'a'; 100 * 1024]))]),
+            &tx,
+            until,
+            &open(),
+        )
+        .await;
+        assert!(matches!(big, Some(Err(ServiceError::Failed(_)))), "{big:?}");
+        assert!(rx.try_recv().is_err(), "nothing handed on");
+        let (tx, _rx) = text_channel();
+        let chunk = relay(
+            futures::stream::iter([Bytes::from(vec![0u8; 3 * 1024 * 1024])]),
+            &tx,
+            until,
+            &open(),
+        )
+        .await;
+        assert!(
+            matches!(chunk, Some(Err(ServiceError::Failed(_)))),
+            "{chunk:?}"
+        );
+    }
+
+    /// Host review, 8: what waits for the plugin is bounded in bytes, not
+    /// only in deltas.
+    #[tokio::test]
+    async fn the_backlog_is_bounded_in_bytes() {
+        let (tx, mut unread) = text_channel();
+        let until = Instant::now() + Duration::from_millis(100);
+        let deltas =
+            futures::stream::iter((0..10).map(|_| Bytes::from(frame(0, &vec![b'a'; 60 * 1024]))))
+                .chain(futures::stream::pending());
+        let held = relay(Box::pin(deltas), &tx, until, &open()).await;
+        assert!(matches!(held, Some(Err(ServiceError::Unreachable(_)))));
+        let mut waiting = 0;
+        while unread.try_recv().is_ok() {
+            waiting += 1;
+        }
+        assert!(
+            waiting * 60 * 1024 <= TEXT_BACKLOG_BYTES + 60 * 1024,
+            "{waiting} deltas of 60 KiB waiting"
+        );
+    }
+
+    /// Host review, 8: an outcome's fields are capped before a plugin sees
+    /// them, and a model list too.
+    #[test]
+    fn what_a_plugin_is_handed_is_capped() {
+        let huge = "x".repeat(1024 * 1024);
+        let outcome = at::Outcome {
+            subject: huge.clone(),
+            status: at::Status::Annotated,
+            annotation: Some(at::Annotation {
+                subject: huge.clone(),
+                content: huge.clone(),
+                labels: (0..1000)
+                    .map(|i| at::Label {
+                        name: format!("{i}{huge}"),
+                        score: 1,
+                    })
+                    .collect(),
+                reason: huge.clone(),
+                producer: at::Producer {
+                    annotator: huge.clone(),
+                    model: huge.clone(),
+                    rubric: huge.clone(),
+                },
+                created: 0,
+                extensions: (0..1000)
+                    .map(|_| at::Field {
+                        name: huge.clone(),
+                        value: huge.clone(),
+                    })
+                    .collect(),
+            }),
+            source: None,
+            verdict: None,
+            detail: Some(huge.clone()),
+        };
+        let handed = from_wire_outcome(outcome);
+        let a = handed.annotation.expect("an annotation");
+        let mut total = handed.subject.len() + handed.detail.map_or(0, |d| d.len());
+        total += a.subject.len() + a.content.len() + a.reason.len();
+        total += a.producer.annotator.len() + a.producer.model.len() + a.producer.rubric.len();
+        total += a.labels.iter().map(|l| l.name.len()).sum::<usize>();
+        total += a
+            .extensions
+            .iter()
+            .map(|f| f.name.len() + f.value.len())
+            .sum::<usize>();
+        assert!(total <= 64 * 1024, "{total} bytes handed on");
     }
 
     /// A daemon that accepts and never answers.
