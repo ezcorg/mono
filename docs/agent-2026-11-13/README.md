@@ -95,6 +95,7 @@ coarse at the threshold ("Unfinished" below has the rest).
 | `1f9e688f`, `9a60ea89`, `f0c47e3e`, `37908f15`, `0e14a31e` | the eleventh review, the plugin's side: a response is read and asked about only when the user or YouTube's own page made the request (`sec-fetch-site` `same-origin` or `none`, or a cross-site top-level navigation), in the manifest's scope and again in the guest; no header, no filtering; at most 256 fresh items asked a minute; the plugin times itself from the start of `handle`, relays a body unparsed after five seconds of download and waits for annotations only within what is left of the event's ten; shelves count toward the item cap; `log-removals` (`ids` by default: no titles or reasons in the log); what is stored and who can read it, and a title steering its neighbours' labels, said in the README and youtube.md | host review 11 (m73), findings 1, 2 (the plugin's half), 3 (documented), 7 and the privacy note | `src/scripts/check-ytfilter.sh` (50, 15, 1); `src/scripts/check-witmproxy.sh` (`plugins/ytfilter_tests.rs`: another site's `<img>` of a search untouched and unasked, a cross-site navigation filtered, the cap, a body dribbled over seven seconds whole); live: `live/run.sh cross-site` | landed; Opus-built; tests failing first where the builder's report says so |
 | `e1bf3c1d`, `a1a32e35` | the eleventh review, finding 2, the host's half: `--timeout-ms` bounds a plugin's `handle`; the body relay a content plugin leaves behind is bounded by the body's progress (cut when no chunk has moved for `timeout-ms`, and after ten minutes in any case), with the epoch deadline re-armed to match, so a download longer than the timeout reaches the client and a relay that moves nothing is still cut | host review 11 (m73), finding 2: "fail open, never closed, on the plugin's own time" | `src/scripts/check-witmproxy.sh` (a 1.6 s dribbled body under a 500 ms timeout arrives whole; `stall-body` and `spin-body` in the adversarial component are cut) | landed; Opus-built; test failing first. Not changed: the response is built after the relay ends, so a slow body behind a rewriting plugin arrives late and whole, not streamed (SESSION.md) |
 | `b8a87945`, `d8752643`, `b878d007` | witmproxy's tests start no daemon with a provider from the shell: a test's child daemon inherits no `ICANHAZ_*_API_KEY`, `_BASE_URL` or `_MODELS`, and the embedded one reads none, unless `ICANHAZ_REAL_MODEL_TESTS=1` | three builders' hand-run tests reached the real model on this machine, where the key is exported in agent shells | `src/scripts/check-witmproxy.sh` (`a_test_daemon_inherits_no_provider_settings` in `plugins/modes_tests.rs`) | landed; test failing first. icanhaz-host's own tests still read the shell's key (SESSION.md) |
+| `fabaac03`, `c1e195d5`, `6b937871`, `8eb2e2ec` | the provider's day counter and witmproxy's plugin row are single writes: a read-then-write transaction lost, at once and without the busy timeout, to a writer that committed in between, so every settle beside a persisted grant's counters left the day figure at the sum of the reservations (after a restart a `state.day_tokens` budget ran out early: closed, not open), and a plugin install could fail with `database is locked` while the grant mirror saved | found by the live run with the daemon's logging on; the same error had been failing load-sensitive tests in the gates | `src/scripts/check-icanhaz.sh` (`a_counter_add_racing_other_writers_always_lands`, the day read back after a settle); `src/scripts/check-witmproxy.sh` (`a_plugin_written_beside_the_mirrors_saves_is_never_locked_out`: 155 of 160 writes refused before) | landed; Opus-built; tests failing first; a first fix (`BEGIN IMMEDIATE`) withdrawn when its gate showed a revoke waiting five seconds behind a starved future (the commit message has it) |
 
 ## The cut taken
 
@@ -407,6 +408,17 @@ SESSION.md with more detail.
 - **The plugin's decision cache is never pruned** (plugin storage has no
   listing); past witmproxy's 4,096 keys it stops remembering and asks
   icanhaz, which answers from its own store without a model call.
+- **A slow body behind a rewriting plugin arrives whole at the end**, not
+  streamed: the host builds the response after the plugin's relay ends.
+  Since the last review a download longer than the plugin's timeout is
+  no longer lost, but the browser's first byte still waits for the last.
+- **The owned state's writes and the mirror's saves** keep their
+  transactions as they were; they open with a write and tested safe
+  beside other writers, but the class (a transaction that reads, awaits,
+  then writes) is guarded by tests in two places, not by construction.
+- **One model reply the daemon could not use** left a search unfiltered
+  for ten minutes in a live session (youtube.md); the annotator does not
+  log what a reply looked like, so the cause is not known.
 - **Mobile YouTube is proven on fixtures only**; the live run was desktop,
   logged out, search and watch-next. Logged out, the home feed is empty.
 - **Thumbnails are not judged**: the annotator sees text only (title,
@@ -425,9 +437,10 @@ SESSION.md with more detail.
 - **`witm plugin add` before the proxy's first start** makes a database
   the proxy refuses to open; a running proxy wants a login first
   (SESSION.md, the live run).
-- **Load-sensitive tests**, each named in SESSION.md: one
-  (`a_restarted_witmproxy_reconciles…`, `database is locked`) failed
-  twice in full gates and passed on the rerun.
+- **Load-sensitive tests**, each named in SESSION.md. Those that failed
+  with `database is locked` are explained and fixed (the last row of the
+  commits table); the ones on a five-second deadline under two builders
+  at once (the tray's revoke) remain.
 - The browser client's test suite was not updated for component
   visibility (the daemon's side is tested).
 

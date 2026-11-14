@@ -328,10 +328,12 @@ Three checks in the default mode, with the daemon's logging on:
 
 And one defect, found because the daemon was logging: every model call's
 settle ended with `could not persist token spend … database is locked`.
-The provider's day figure was never written while a persisted grant's
-counters were, so a `state.day_tokens` budget was forgotten whenever the
-daemon restarted (under an owned daemon: whenever the proxy did). Fixed
-after this run; inference.md, "Found by the live run".
+The settle's correction of the provider's day figure was never written
+while a persisted grant's counters were, so the stored day stayed at
+the sum of the reservations (several times the real spend) and, after
+a restart of the daemon, a `state.day_tokens` budget would run out
+early: closed, not open. Fixed after this run (`8eb2e2ec`); inference.md,
+"Found by the live run".
 
 **What it cost.** The default-mode run: six model calls for the two
 surfaces, each loaded twice: 27,040 tokens settled against 63,614
