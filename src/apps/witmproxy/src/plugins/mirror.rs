@@ -264,6 +264,10 @@ struct State {
     /// The component digest of each installed plugin, by subject: what a
     /// saved grant is bound to (second host review, 8).
     components: HashMap<String, String>,
+    /// Live grants held for a (subject, kind) that a newer grant for the
+    /// same replaced (second host review, 10): enforced nothing here, and
+    /// released at the daemon by the feed.
+    superseded: HashSet<String>,
 }
 
 /// The scope witmproxy asks the daemon for, for one capability: the
@@ -654,6 +658,57 @@ impl Mirror {
                 st.entries.insert(token.to_string(), entry);
             }
         }
+        self.supersede_locked(st, token);
+    }
+
+    /// Of the live grants for the same (subject, kind) as `token`, only the
+    /// newest is in force: the others are taken out of force here and
+    /// marked for release (second host review, 10). One release that failed
+    /// after a replacement was approved, or two installs racing, would
+    /// otherwise leave two, and revoking the newer would hand over to the
+    /// older.
+    fn supersede_locked(&self, st: &mut State, token: &str) {
+        let Some((subject, kind)) = st
+            .entries
+            .get(token)
+            .and_then(|e| e.held.as_ref())
+            .and_then(|h| Some((h.subject.clone()?, h.kind?)))
+        else {
+            st.superseded.remove(token);
+            return;
+        };
+        let mut same: Vec<(u64, String)> = st
+            .entries
+            .iter()
+            .filter_map(|(t, e)| e.held.as_ref().map(|h| (t, e.revision, h)))
+            .filter(|(_, _, h)| h.is(&subject, &kind))
+            .map(|(t, r, _)| (r, t.clone()))
+            .collect();
+        same.sort();
+        let Some((_, newest)) = same.pop() else {
+            return;
+        };
+        st.superseded.remove(&newest);
+        for (_, older) in same {
+            if let Some(held) = st.entries.get_mut(&older).and_then(|e| e.held.as_mut()) {
+                let was = std::mem::replace(&mut held.enforced, Enforced::Nothing);
+                self.unenforce(&older, &was);
+            }
+            if st.superseded.insert(older.clone()) {
+                info!(plugin = %subject, %kind, token = %older, "an older grant for the same capability is superseded; releasing it");
+            }
+        }
+    }
+
+    /// The tokens superseded by a newer grant for the same capability and
+    /// not yet released at the daemon.
+    pub fn superseded(&self) -> Vec<String> {
+        let st = self.state();
+        st.superseded
+            .iter()
+            .filter(|t| st.entries.get(*t).is_some_and(|e| e.held.is_some()))
+            .cloned()
+            .collect()
     }
 
     /// Put `held` in force as the meet of its proposal and the daemon's
@@ -926,11 +981,15 @@ impl Mirror {
 
     fn reenforce(&self, st: &mut State, subject: &str) {
         let State {
-            entries, proposals, ..
+            entries,
+            proposals,
+            superseded,
+            ..
         } = st;
         for (token, entry) in entries.iter_mut() {
             if let Some(held) = entry.held.as_mut()
                 && held.subject.as_deref() == Some(subject)
+                && !superseded.contains(token)
             {
                 self.enforce(proposals, token, held, &Compiled::new());
             }
@@ -1575,6 +1634,17 @@ async fn follow_from(
         mirror.lease.answered();
         if changed {
             mirror.bump();
+        }
+        // What a newer grant superseded is released (second host review,
+        // 10); one that fails is tried again next round.
+        for token in mirror.superseded() {
+            match icanhaz.release(&token).await {
+                Ok(Ok(_)) => mirror.released(&token),
+                Ok(Err(denied)) => {
+                    debug!(%token, why = %denied_text(&denied), "a superseded grant's release was refused")
+                }
+                Err(err) => debug!(%token, "a superseded grant's release failed: {err:#}"),
+            }
         }
         // Each round (at most the poll's wait apart), so the saved copy's
         // counters and the time of the last answer stay close to the live.

@@ -730,3 +730,33 @@ async fn a_saved_grant_is_bound_to_its_component() {
         assert_eq!(again.enforces(PLUGIN, &storage), served, "{digest}");
     }
 }
+
+/// Second host review, 10. As found, two live grants for one (subject,
+/// kind) (a release that failed after an approved replacement, two
+/// installs racing) both stayed in force: revoking the newer left the older
+/// admitting. Now adopting the newer stops enforcing the older here, and
+/// the feed retries its release.
+#[test]
+fn an_older_grant_for_the_same_capability_is_superseded() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("old", PLUGIN, &storage, "true", "true", 1));
+    apply(&m, held("new", PLUGIN, &storage, "true", "true", 2));
+    assert!(m.enforces(PLUGIN, &storage));
+    assert!(
+        m.superseded().contains(&"old".to_string()),
+        "to be released"
+    );
+    assert!(m.apply("new", 3, HeldState::Revoked));
+    assert!(
+        matches!(
+            store_key(&m, PLUGIN, "a"),
+            Err(CapabilityError::Unavailable)
+        ),
+        "the older one does not take over"
+    );
+    // Re-proposing (a reload) does not bring it back either.
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    assert!(!m.enforces(PLUGIN, &storage));
+}
