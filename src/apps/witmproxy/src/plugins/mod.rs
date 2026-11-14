@@ -102,6 +102,21 @@ impl WitmPlugin {
         format!("{}@{fingerprint}", self.id())
     }
 
+    /// Refuse a namespace or name with `@` or `:` (second host review, 6):
+    /// the subject is `<id>@<fingerprint>`, so a name ending in
+    /// `@<someone's fingerprint>` would make a subject that begins with
+    /// theirs, and `:` separates the application from the subject in a
+    /// principal's id.
+    pub fn check_id(&self) -> Result<()> {
+        for (what, part) in [("namespace", &self.namespace), ("name", &self.name)] {
+            anyhow::ensure!(
+                !part.contains('@') && !part.contains(':'),
+                "a plugin's {what} has no `@` or `:`: `{part}`"
+            );
+        }
+        Ok(())
+    }
+
     /// The SHA-256 of the component's bytes, in hex: which component a held
     /// grant was decided for.
     pub fn component_digest(&self) -> String {

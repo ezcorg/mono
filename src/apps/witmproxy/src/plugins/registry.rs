@@ -685,7 +685,9 @@ impl PluginRegistry {
             );
         }
 
-        let plugin = WitmPlugin::from(guest_result)
+        let plugin = WitmPlugin::from(guest_result);
+        plugin.check_id().context("check the plugin's id")?;
+        let plugin = plugin
             .with_component(component, component_bytes)
             .compile_scopes(self.env, &self.grants, self.authority())
             .context("compile the plugin's scopes")?;
@@ -729,11 +731,28 @@ impl PluginRegistry {
     /// held there and mirrored here), else everything as proposed. Call
     /// before [`PluginRegistry::register_plugin`].
     pub async fn consent_for(&self, plugin: &mut WitmPlugin) -> Result<()> {
+        plugin.check_id().context("check the plugin's id")?;
         match (&self.icanhaz, &self.mirror) {
             (Some(icanhaz), Some(mirror)) => {
                 // What may be kept without asking (F1): only what this very
                 // publisher's installed plugin holds.
                 let subject = plugin.subject();
+                // witmproxy's words first, then the plugin's (second host
+                // review, 6): who publishes it, and whether it replaces an
+                // installed plugin of another publisher.
+                let fingerprint = subject.rsplit('@').next().unwrap_or_default().to_string();
+                let replaces = match self.plugins().get(&plugin.id()) {
+                    Some(installed) if installed.subject() != subject => format!(
+                        "; replaces {}, different publisher (was {})",
+                        plugin.id(),
+                        installed.subject().rsplit('@').next().unwrap_or_default()
+                    ),
+                    _ => String::new(),
+                };
+                let reason = format!(
+                    "publisher key {fingerprint}{replaces}; the plugin says: {}",
+                    plugin.description
+                );
                 let reuse = match self.plugins().get(&plugin.id()) {
                     Some(installed) if installed.subject() == subject => {
                         if installed.component_digest() == plugin.component_digest() {
@@ -745,13 +764,7 @@ impl PluginRegistry {
                     _ => crate::plugins::icanhaz::Reuse::Never,
                 };
                 let decided = icanhaz
-                    .decide(
-                        mirror,
-                        &subject,
-                        reuse,
-                        &plugin.description,
-                        &mut plugin.capabilities,
-                    )
+                    .decide(mirror, &subject, reuse, &reason, &mut plugin.capabilities)
                     .await
                     .with_context(|| format!("decide {}'s capabilities at icanhaz", plugin.id()));
                 mirror.save().await;
