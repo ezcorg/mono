@@ -730,6 +730,9 @@ async fn serve_ws_mux<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     use icanhaz_client::wire::{self, Delivery, Link, Side};
+    let mut ws = ws;
+    *ws.limits_mut() = wrpc_websockets::tokio_websockets::Limits::default()
+        .max_payload_len(Some(wire::MAX_MESSAGE));
     let (sink, mut stream) = ws.split();
     let (link, outbound) = Link::new(Side::Daemon, socket_limits());
     // A small share until a session is proved on the socket (item 2).

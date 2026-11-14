@@ -598,6 +598,9 @@ impl MuxClient {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
+        let mut ws = ws;
+        *ws.limits_mut() =
+            tokio_websockets::Limits::default().max_payload_len(Some(wire::MAX_MESSAGE));
         let (sink, mut stream) = ws.split();
         let (link, outbound) = Link::new(Side::Client, wire::Limits::default());
         let shared = Arc::new(Shared {

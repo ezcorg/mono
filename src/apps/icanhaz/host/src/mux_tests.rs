@@ -484,3 +484,21 @@ async fn a_full_function_does_not_hold_up_the_others() {
     assert_eq!(reply.0 .0, "hi");
     drop(sockets);
 }
+
+/// Host review of provided, item 8: a WebSocket message could be 64 MiB
+/// (tokio-websockets' default); it is now at most `wire::MAX_MESSAGE`.
+#[tokio::test]
+async fn a_message_past_the_cap_closes_the_socket() {
+    let srv = Arc::new(MuxServer::default());
+    let addr = mux_daemon(srv).await;
+    let mut ws = raw_socket(addr).await;
+    let big = vec![0u8; icanhaz_client::wire::MAX_MESSAGE + 1024];
+    let _ = ws.send(frame(1, 0, &big)).await;
+    let next = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .expect("closed promptly");
+    assert!(
+        matches!(next, None | Some(Err(_))) || next.is_some_and(|m| m.is_ok_and(|m| m.is_close())),
+        "the socket is closed"
+    );
+}

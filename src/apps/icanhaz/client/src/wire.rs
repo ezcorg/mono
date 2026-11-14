@@ -77,6 +77,16 @@ pub const MAX_CHUNK: usize = 64 * 1024;
 /// The bytes of a frame's header.
 const HEADER: usize = 5;
 
+/// The largest WebSocket message either end accepts (host review of
+/// provided, item 8; tokio-websockets would take 64 MiB). Our writers send
+/// at most [`MAX_CHUNK`] a frame; a call's parameters are at most 8 MiB.
+pub const MAX_MESSAGE: usize = (8 << 20) + 1024;
+
+/// Control frames (`end`, `reset`) one socket may have queued and not yet
+/// written: they take no lane budget, so past this the peer is not reading
+/// and the socket is given up (host review of provided, item 8).
+pub const MAX_CONTROL_QUEUED: usize = 4096;
+
 /// Which end of the socket this is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -142,7 +152,27 @@ impl Default for Limits {
 pub struct Out {
     pub msg: Message,
     _permit: Option<OwnedSemaphorePermit>,
+    _control: Option<ControlSlot>,
 }
+
+/// A queued control frame's place in [`MAX_CONTROL_QUEUED`], given back
+/// when the writer is done with it.
+struct ControlSlot(Arc<AtomicUsize>);
+
+impl Drop for ControlSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// What a data frame costs against a stream's backlog: its bytes, and at
+/// least [`MIN_CHARGE`], so empty frames are not free to queue (item 8).
+fn charge(len: usize) -> usize {
+    len.max(MIN_CHARGE)
+}
+
+/// The least a data frame is charged.
+const MIN_CHARGE: usize = 64;
 
 /// The writer's ends of the two lanes ([`Link::new`]).
 pub struct Outbound {
@@ -217,6 +247,9 @@ pub struct Link {
     limits: Limits,
     /// The streams the peer may open now ([`Link::set_stream_cap`]).
     stream_cap: AtomicUsize,
+    /// Control frames queued and not yet written ([`MAX_CONTROL_QUEUED`]).
+    control_queued: Arc<AtomicUsize>,
+    control_overflow: std::sync::atomic::AtomicBool,
     table: Mutex<Table>,
     client_lane: Lane,
     daemon_lane: Lane,
@@ -296,6 +329,8 @@ impl Link {
                 budget: Arc::new(Semaphore::new(budget)),
             },
             stream_cap: AtomicUsize::new(limits.max_streams),
+            control_queued: Arc::new(AtomicUsize::new(0)),
+            control_overflow: std::sync::atomic::AtomicBool::new(false),
             limits,
         });
         (link, Outbound { client, daemon })
@@ -317,12 +352,28 @@ impl Link {
     /// Queue a frame outside any stream's budget (`end`, `reset`, a ping).
     /// Frames of one stream stay in order: each id has one lane.
     fn control(&self, id: u32, msg: Message) {
-        let _ = self.lane(id).tx.send(Out { msg, _permit: None });
+        if self.control_queued.fetch_add(1, Ordering::AcqRel) >= MAX_CONTROL_QUEUED {
+            // The peer is not reading what this side answers: the socket
+            // is given up at the next frame it sends (`deliver`).
+            self.control_overflow.store(true, Ordering::Release);
+        }
+        let _ = self.lane(id).tx.send(Out {
+            msg,
+            _permit: None,
+            _control: Some(ControlSlot(Arc::clone(&self.control_queued))),
+        });
     }
 
     /// Queue a message that belongs to no stream (a ping) on the client lane.
     pub fn send_raw(&self, msg: Message) -> bool {
-        self.client_lane.tx.send(Out { msg, _permit: None }).is_ok()
+        self.client_lane
+            .tx
+            .send(Out {
+                msg,
+                _permit: None,
+                _control: None,
+            })
+            .is_ok()
     }
 
     /// Streams open on this socket (in either direction, until both ended).
@@ -444,6 +495,11 @@ impl Link {
         let id = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
         let kind = payload[4];
         let body = payload.slice(HEADER..);
+        if self.control_overflow.load(Ordering::Acquire) {
+            return Delivery::Violation(format!(
+                "more than {MAX_CONTROL_QUEUED} answers queued: the peer does not read"
+            ));
+        }
         let mut table = lock(&self.table);
         if table.closed {
             return Delivery::Done;
@@ -467,7 +523,8 @@ impl Link {
                         // Nobody reads this stream any more.
                         return Delivery::Done;
                     };
-                    let queued = entry.backlog.fetch_add(body.len(), Ordering::AcqRel) + body.len();
+                    let cost = charge(body.len());
+                    let queued = entry.backlog.fetch_add(cost, Ordering::AcqRel) + cost;
                     if queued > self.limits.stream_backlog {
                         tracing::debug!(id, queued, "stream reset: its reader does not keep up");
                         drop(table);
@@ -524,12 +581,26 @@ impl Link {
         }
         let (entry, rx) = Self::entry();
         let shared = self.take_shared();
-        entry.backlog.store(body.len(), Ordering::Release);
+        entry.backlog.store(charge(body.len()), Ordering::Release);
         if let Some(feed) = &entry.feed {
             let _ = feed.send(Ok(body.clone()));
         }
         let stream = self.halves(id, &entry, rx);
         table.streams.insert(id, entry);
+        // The opening frame counts too (item 8): past the backlog at once,
+        // the stream is refused.
+        if charge(body.len()) > self.limits.stream_backlog {
+            if !shared {
+                // Counted for the moment it exists; `reset` gives it back.
+                if let Some((count, _)) = &self.limits.shared {
+                    count.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            drop(table);
+            tracing::debug!(id, "stream refused: its first frame is past the backlog");
+            stream.reset();
+            return Delivery::Done;
+        }
         if !shared {
             // Counted as ours for the moment it exists, then refused.
             if let Some((count, _)) = &self.limits.shared {
@@ -763,6 +834,7 @@ impl AsyncWrite for StreamTx {
         let out = Out {
             msg: frame(this.id, DATA, &buf[..n]),
             _permit: Some(permit),
+            _control: None,
         };
         if this.link.lane(this.id).tx.send(out).is_err() || this.link.is_closed() {
             return Poll::Ready(Err(io::Error::new(
@@ -832,7 +904,8 @@ impl AsyncRead for StreamRx {
                 Poll::Ready(Some(Ok(chunk))) => {
                     // Taken off the backlog as it leaves the queue: what one
                     // `current` holds is at most one frame.
-                    this.backlog.fetch_sub(chunk.len(), Ordering::AcqRel);
+                    this.backlog
+                        .fetch_sub(charge(chunk.len()), Ordering::AcqRel);
                     this.current = chunk;
                 }
             }
@@ -1079,5 +1152,90 @@ mod late_terminal_tests {
             );
         }
         assert!(!client.is_closed());
+    }
+}
+
+/// Host review of provided, item 8: what a peer can make one socket hold.
+#[cfg(test)]
+mod backlog_tests {
+    use super::*;
+
+    fn data(id: u32, body: &[u8]) -> Bytes {
+        let mut f = id.to_le_bytes().to_vec();
+        f.push(DATA);
+        f.extend_from_slice(body);
+        Bytes::from(f)
+    }
+
+    /// The first frame of a stream counts against its backlog like any
+    /// other: one opening frame past the budget is a reset, not a buffer.
+    #[tokio::test]
+    async fn a_first_frame_past_the_backlog_is_reset() {
+        let (daemon, _out) = Link::new(
+            Side::Daemon,
+            Limits {
+                stream_backlog: 500,
+                ..Limits::default()
+            },
+        );
+        assert!(
+            matches!(daemon.deliver(data(1, &[0u8; 600])), Delivery::Done),
+            "refused (reset), not opened"
+        );
+        assert_eq!(daemon.live(), 0);
+    }
+
+    /// Empty data frames cost nothing to send but a slot in the queue to
+    /// hold: each is charged a minimum.
+    #[tokio::test]
+    async fn empty_frames_are_charged_and_reset_past_the_backlog() {
+        let (daemon, _out) = Link::new(
+            Side::Daemon,
+            Limits {
+                stream_backlog: 64 * 1024,
+                ..Limits::default()
+            },
+        );
+        let Delivery::Opened { stream, .. } = daemon.deliver(data(1, b"x")) else {
+            panic!("opened");
+        };
+        let token = stream.reset_token();
+        for _ in 0..100_000 {
+            daemon.deliver(data(1, &[]));
+            if token.is_cancelled() {
+                break;
+            }
+        }
+        assert!(token.is_cancelled(), "a flood of empty frames is reset");
+    }
+
+    /// Control frames (ends and resets this side answers with) take no lane
+    /// budget, so a peer that never reads could grow the queue with them:
+    /// past a bound the socket is closed.
+    #[tokio::test]
+    async fn queued_control_frames_are_bounded() {
+        let (daemon, _out) = Link::new(Side::Daemon, Limits::default());
+        let mut closed = false;
+        for id in 1..=(MAX_CONTROL_QUEUED as u32 + 10) {
+            // Opened and reset by the peer: answered with a reset.
+            match daemon.deliver(data(id, b"x")) {
+                Delivery::Opened { stream, .. } => drop(stream),
+                Delivery::Violation(_) => {
+                    closed = true;
+                    break;
+                }
+                Delivery::Done => {}
+            }
+            let mut reset = id.to_le_bytes().to_vec();
+            reset.push(RESET);
+            if let Delivery::Violation(_) = daemon.deliver(Bytes::from(reset)) {
+                closed = true;
+                break;
+            }
+        }
+        assert!(
+            closed,
+            "the socket is given up once its control queue is full"
+        );
     }
 }
