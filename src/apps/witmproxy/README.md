@@ -155,8 +155,10 @@ For `embedded` and `child`:
 - `--plugins-icanhaz-dir` holds the daemon's data (default
   `<instance root>/icanhaz`, made `0700`);
 - `--plugins-icanhaz-bind` names a loopback TCP port where the `icanhaz`
-  command line reaches it (default: none). A child is always reachable,
-  by its own user only, on the Unix socket `<dir>/icanhazd.sock` (`0600`):
+  command line reaches it (default: none), with a local program's rights
+  only. A child is always reachable, by its own user only, on the Unix
+  socket `<dir>/icanhazd.sock` (`0600`), the operator's connection (the
+  daemon checks the peer's uid; the client checks the socket's owner):
   `icanhaz … --daemon unix:<dir>/icanhazd.sock`. Where there are no Unix
   sockets (Windows), a child listens on a free loopback port instead;
 - `--plugins-icanhaz-consent` is how it decides: `auto` (default) approves
