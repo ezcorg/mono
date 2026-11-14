@@ -2133,3 +2133,14 @@ found while building it:
   `a_saved_copy_is_its_daemons_and_ages`, `annotate_through_a_child_daemon`,
   and on the base commit `a_short_lease_fails_closed_and_a_returning_daemon_reconciles`),
   a different one each time; each passes alone.
+
+Served fix round (the host's review of the plugin's side), found while fixing:
+
+- The component router refuses a revoked token or an out-of-scope call by
+  failing the invocation, so a client cannot tell a clause's refusal (and
+  its sentence) from any other failure without asking what it holds.
+  Answering with the function's own error (`error.denied(sentence)` for
+  annotate) would let witmproxy say `capability(denied(…))`.
+- The test component's name is folded into constants by the compiler
+  unless read through `black_box`; the twin plugin depends on it being
+  read from the one patched literal.

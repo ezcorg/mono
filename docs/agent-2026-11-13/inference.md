@@ -462,3 +462,73 @@ first and failed.
   said errors were mapped "by where the error came from, never by its
   text": they are mapped by origin first, then by the gate's tagged words
   (above), which is a reading of text, held to an exact list.
+
+## Host review (the plugin's side)
+
+The host reviewed `73cae156`, `2fbd9d00` and the tray (`b556d621`):
+sound on tokens, keys, budgets, admission and classification; ten
+findings, one commit each on `served-fix`, a test first for each fix
+(it failed before the fix, except as noted).
+
+1. **Concurrent calls.** Per plugin at most `MAX_CALLS` (8) inference
+   calls and 8 synchronous annotate calls at once; past it a call is
+   refused at once, `failed("busy: …")`, not queued. Every plugin's calls
+   together hold at most `MAX_SERVED_STREAMS` (512) of the daemon's 1,024
+   streams per socket, so the grant feed, the settings polls and the
+   releases always have the other half: headroom rather than a
+   connection of the feed's own, because the feed must ride the session it
+   follows (`applications.*` binds per socket, and a new socket is what
+   makes it reconcile). Test: twelve calls from one plugin, eight reach
+   the model, four are refused; the twin plugin is answered and a
+   revocation reaches the mirror within a second meanwhile.
+2. **Annotator refusals.** A failed annotate invocation is asked about:
+   the mirror, then `held()`. A grant (or the inference grant lent to
+   it) that is not held is `capability(unavailable)`; one still held was
+   refused for another reason, which the daemon's answer does not name,
+   so it is `failed`; only no answer is `unreachable` (and only then is
+   the session forgotten). Telling a clause's refusal apart needs the
+   router to answer the call with the function's own error
+   (`error.denied(sentence)`) instead of failing the invocation. The
+   mirror hands an annotator out only while every grant lent to it is
+   held. Tests: a resource held past the annotate grant's revocation
+   reads `unavailable`; revoking only the lent grant makes the provider
+   return `none`.
+3. **A deadline releasing a shared session.** A session is shared by the
+   slot and every call on it; the slot letting go marks it stale, and it
+   is released when the last call ends. A deadline no longer forgets the
+   session at all; only a transport failure does. Test: a call past its
+   deadline beside another in flight on the same session; the second
+   completes and no second session is opened.
+4. **The deadline exceeded after a stream.** `why_ended` and `forget`
+   run under the call's `until`. Unit test against a daemon that never
+   answers.
+5. **Host details and tokens.** A plugin is told fixed sentences
+   (`icanhaz is unreachable`, `… did not answer within the deadline`);
+   the detail goes to the host's log at debug. Tokens are logged by
+   `mirror::fingerprint` (the first 16 hex of their SHA-256). Tests: a
+   capturing subscriber sees the supersede line with the fingerprint and
+   no token; a plugin's `unreachable` names no address or socket.
+6. **Documentation.** `annotate.md` ("Hostile parties") and the README:
+   the annotator is a budget-bounded model through `reason`, content can
+   steer its own stored labels, `shared-store` serves one sharer's steered
+   answer to every other; `reason` is untrusted text.
+7. **Budgets between plugins.** Two plugins with `state.tokens < 1000`
+   each; the one spends out and is denied, the twin is not; the daemon's
+   counters show every call charged to the caller's own grant. No fix
+   (nothing was wrong); the test would fail on a shared token by its
+   `assert_ne!` and the counters.
+8. **What a hostile daemon can make witmproxy hold.** The text backlog
+   is bounded in bytes (256 KiB) as well as deltas; a delta past 64 KiB,
+   or a chunk past one frame's worth, is `failed` before it is kept; each
+   field of an outcome handed to a plugin is cut (subjects 2 KiB, names
+   256 bytes, reason and detail 1 KiB, 16 labels, 16 extensions), and
+   `models()` to 256 names. `held()` is not handed to a plugin and is
+   left to the transport's bound. The tests for this item were written
+   with the fix (the new channel type was needed for them to compile).
+9. **Kind paths in the tray.** `valid_kind_path` takes the subject's
+   character set, `[A-Za-z0-9@/_.:+-]` (all a WIT path needs), and the
+   Grants tab renders the kind in `<bdi>`.
+10. **Conventions.** `.context()` on the `?`s named (the client's
+   `release_handle`, `decide_annotator`'s, and `served.rs`'s resource,
+   stream, future and both drops); the tray's commands `expect` their
+   locks: sixteen `unwrap()`s outside tests, not four, all of them.
