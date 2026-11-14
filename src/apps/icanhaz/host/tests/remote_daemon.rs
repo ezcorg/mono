@@ -36,9 +36,23 @@ struct Daemon {
     locator: String,
 }
 
-/// Start `icanhazd` in `dir` with iroh on, knowing `notes` by `key`, with
-/// consent `consent`; read its locator over its Unix socket.
+/// Start `icanhazd` in `dir` with iroh on, knowing `notes` by `key` (and
+/// `others` by theirs), all allowed to bind over iroh, with consent
+/// `consent`; read its locator over its Unix socket.
 async fn start(dir: &Path, key: &ezcap::Keypair, consent: &str) -> Daemon {
+    start_knowing(dir, key, &[], consent).await
+}
+
+async fn start_knowing(
+    dir: &Path,
+    key: &ezcap::Keypair,
+    others: &[(&str, &ezcap::Keypair)],
+    consent: &str,
+) -> Daemon {
+    let mut spec = format!("notes={},remote", key.public());
+    for (name, key) in others {
+        spec.push_str(&format!(",{name}={},remote", key.public()));
+    }
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_icanhazd"));
     cmd.env("ICANHAZ_DATA_DIR", dir)
         .env("ICANHAZ_WS_BIND", "none")
@@ -49,10 +63,7 @@ async fn start(dir: &Path, key: &ezcap::Keypair, consent: &str) -> Daemon {
         .env("ICANHAZ_DB_KEY", DB_KEY)
         // Marked `remote`: an application may bind over iroh only when the
         // operator said so (host review of the iroh stream, item 2).
-        .env(
-            "ICANHAZ_APPLICATION",
-            format!("notes={},remote", key.public()),
-        )
+        .env("ICANHAZ_APPLICATION", spec)
         .env("HOME", dir)
         .env(
             "ICANHAZ_CAPABILITIES_DIR",
@@ -123,8 +134,11 @@ async fn held(client: &IrohClient) -> bool {
 async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("a key");
+    // A second application, `other`, under its own key: the stranger below
+    // has a name of its own, so a `hello` gets it a pending handshake.
+    let other = ezcap::Keypair::generate().expect("a key");
     // Consent `deny`: anything that reached a prompt would be `user-rejected`.
-    let daemon = start(dir.path(), &key, "deny").await;
+    let daemon = start_knowing(dir.path(), &key, &[("other", &other)], "deny").await;
 
     // The session binds, and `held()` answers.
     let notes = client(&daemon.locator, &key, Some("notes")).await;
@@ -134,7 +148,6 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     assert!(held(&notes).await, "an application there");
 
     // A second peer, another key: a peer's rights only.
-    let other = ezcap::Keypair::generate().expect("a key");
     let stranger = client(&daemon.locator, &other, None).await;
     assert!(!held(&stranger).await, "no session, no holdings");
     let declared = Client::call(
@@ -158,45 +171,46 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
         declared.is_err(),
         "configuration refuses a peer: {declared:?}"
     );
-    // Its `hello` is answered (the handshake is open), its `prove` for
-    // `notes` with its own key is refused.
-    let own = ezcap::PublicKey::from_bytes(
-        *bind_endpoint(&other, None)
-            .await
-            .expect("an endpoint")
-            .id()
-            .as_bytes(),
-    );
-    let pin = locator_identity(&daemon.locator).unwrap();
-    let err = icanhaz_client::session::session(
-        &stranger,
-        (),
-        "notes",
-        &other,
-        &pin,
-        &Channel::iroh(&own, &pin),
+    let pin = locator_identity(&daemon.locator).expect("a locator");
+    let own = other.public();
+    // Host review of the iroh stream, item 8: each new check, on its own.
+    //
+    // The peer is not the key it signs with. As first written the stranger
+    // signed with its own key (refused at the signature, whatever the
+    // peer); here it signs with the application's own key, on its own
+    // connection, over its own channel: only "the peer must be the
+    // application's key" can refuse it, and since item 6 that is checked
+    // at `hello` (a peer is answered only for the application it is), with
+    // `prove` checking it again.
+    let nonce_a = [6u8; 32];
+    let asked = Client::call(
+        DEADLINE,
+        apps::hello(&stranger, (), "notes", &Bytes::copy_from_slice(&nonce_a)),
     )
     .await
-    .expect_err("another key");
-    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    .expect("reachable");
+    assert!(
+        matches!(asked, Err(icanhaz_client::broker::Denied::NotAuthorized)),
+        "not `notes`'s key: refused at `hello`: {asked:?}"
+    );
     assert!(!held(&stranger).await);
-
-    // A proof captured on one connection does not bind another: the
-    // application's own signature, for its own `hello`, sent on the
-    // stranger's connection.
-    let nonce_a = [6u8; 32];
-    let probe = client(&daemon.locator, &key, None).await;
+    // A proof made for another connection's channel. As first written the
+    // replay went to a connection whose pending `hello` was used up (it
+    // failed as `revoked`); here the stranger holds a pending `hello` of
+    // its own (as `other`, its own name and key) and presents a proof right
+    // in every respect but the channel: `iroh:<notes>><daemon>`, not its
+    // own. Only the channel binding can refuse it.
     let hello = Client::call(
         DEADLINE,
-        apps::hello(&probe, (), "notes", &Bytes::copy_from_slice(&nonce_a)),
+        apps::hello(&stranger, (), "other", &Bytes::copy_from_slice(&nonce_a)),
     )
     .await
     .expect("reachable")
-    .expect("answered");
-    let captured = key.sign_message(
+    .expect("answered: its own name, its own key");
+    let elsewhere = other.sign_message(
         PROVE_DOMAIN,
         &[
-            b"notes",
+            b"other",
             hello.nonce.as_ref(),
             &nonce_a,
             Channel::iroh(&key.public(), &pin).as_bytes(),
@@ -204,12 +218,27 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     );
     let replayed = Client::call(
         DEADLINE,
-        apps::prove(&stranger, (), &Bytes::copy_from_slice(&captured)),
+        apps::prove(&stranger, (), &Bytes::copy_from_slice(&elsewhere)),
     )
     .await
     .expect("reachable");
-    assert!(replayed.is_err(), "the replay binds nobody: {replayed:?}");
+    assert!(
+        replayed.is_err(),
+        "another channel's proof binds nobody: {replayed:?}"
+    );
     assert!(!held(&stranger).await);
+    // The same, over its own channel, binds: it was the channel.
+    icanhaz_client::session::session(
+        &stranger,
+        (),
+        "other",
+        &other,
+        &pin,
+        &Channel::iroh(&own, &pin),
+    )
+    .await
+    .expect("its own session binds");
+    assert!(held(&stranger).await);
 
     // An unapproved peer's `register` raises no prompt (consent `deny`
     // would have answered `user-rejected`): it is refused before consent.
@@ -237,7 +266,7 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     // A wrong node id at the daemon's address is never connected to: QUIC
     // proves the remote holds the key dialled.
     let elsewhere = ezcap::Keypair::generate().expect("a key").public();
-    let (_, query) = daemon.locator.split_once('?').unwrap();
+    let (_, query) = daemon.locator.split_once('?').expect("direct addresses");
     let wrong = client(&format!("iroh:{elsewhere}?{query}"), &key, Some("notes")).await;
     let err = Client::call(DEADLINE, wrong.establish())
         .await
