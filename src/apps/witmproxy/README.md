@@ -254,12 +254,17 @@ socket, with no listener at witmproxy. The plugin is the storage grant's pin
 (`<namespace>/<name>@<publisher>`), never an argument, so a grant reaches
 one plugin's storage, under that plugin's own quotas. The owned daemon's
 `auto` consent refuses these requests (they are not witmproxy's own): use
-`surface`, or the tray's daemon. Over iroh nothing is served yet. From the
+`surface`, or the tray's daemon. Over iroh nothing is served yet. Removing
+a plugin (or replacing it by another publisher's) revokes every grant other
+programs hold on its storage. One caveat: any change under `wit/` changes
+witmproxy's declaration, and after such an upgrade every grant other
+programs hold on these interfaces stops working until asked for again
+(`provided.md`, "Limits of this design"). From the
 command line:
 
 ```sh
 icanhaz witmproxy plugins --daemon unix:<dir>/icanhazd.sock          # one JSON line each, with its `subject`
-icanhaz witmproxy storage keys --plugin <subject> seen/ --daemon …   # one key per line
+icanhaz witmproxy storage keys --plugin <subject> seen/ --daemon …   # one key a line, as a JSON string
 icanhaz witmproxy storage get  --plugin <subject> seen/a --daemon …  # the value's bytes
 ```
 

@@ -124,7 +124,12 @@ repository root), not here.
   caller, which the daemon does not hand out, and a JSON-to-WIT encoder);
   plugin storage that survives a witmproxy restart (it is in memory, and a
   caller reads it empty after one); enabling and disabling plugins, with a
-  scope of their own.
+  scope of their own. First of these: **`witmproxy:host` as a declaration
+  of its own**. Its grants name witmproxy's one declaration digest, which
+  covers the plugin world too, so any change under witmproxy's `wit/`
+  stops every held storage grant after an upgrade. A served interface in a
+  declaration of its own needs the daemon to keep more than one current
+  declaration per application.
 
 ## Small and known
 

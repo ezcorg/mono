@@ -597,8 +597,9 @@ the subject of an installed plugin (`<namespace>/<name>@<fingerprint>`),
 else an error result, never an empty store. Storage calls go through the
 plugin's own `LocalStorageClient` (the one its resource uses), its quotas
 refreshed from the plugin's effective limits as for an event; a `set` over
-quota is an error result (the plugin's own `set` hides that from the
-plugin; a caller holding a human's grant is told). `keys` is new to the
+quota is an error result, as the plugin's own `set` is `denied("local
+storage quota exceeded")`, and the breach is recorded under the plugin's
+subject (fix round, item 5). `keys` is new to the
 storage client (sorted, under the read lock only for the copy). A value or
 key list near the daemon's 4 MiB reply cap is refused with a reason rather
 than dropped by the daemon. Each call stops when the daemon resets its
@@ -623,7 +624,7 @@ The tests use the test-only `test-yes`.
 `icanhaz witmproxy plugins`, from stubs generated from witmproxy's own WIT.
 Each asks for a grant of the one function (`…plugin-storage@0.1.0.get`,
 pinned to the plugin; `--allow` adds a clause), calls through the daemon,
-prints the result (a value's bytes as stored; keys one per line; plugins one
+prints the result (a value's bytes as stored; keys one JSON string a line; plugins one
 JSON line each, with the `subject` to pin), and revokes the grant. Specific
 rather than `icanhaz provided call <interface> <function> [json…]`: a
 generic caller needs the served interface's WIT at the client (the daemon
@@ -688,8 +689,9 @@ and each finishes within a budget linear in its input.
 - **A hostile local client:** with a grant the human gave (consent shows
   witmproxy, the kind and the plugin's subject), it can read, write, delete
   and list that one plugin's storage within the grant's clause, including
-  filling the plugin's quota (the plugin's writes then fail quietly, as
-  they do when it fills its quota itself) and writing values the plugin
+  filling the plugin's quota (the plugin's own writes are then denied,
+  "local storage quota exceeded", as when it fills its quota itself) and
+  writing values the plugin
   will believe; with a `plugins` grant, learn which plugins are installed,
   their publishers, versions and held capability kinds. Without a grant:
   nothing (refused at the daemon's gate, nothing forwarded); it cannot name
@@ -700,4 +702,60 @@ and each finishes within a budget linear in its input.
   the human can do what a local client can, from another machine; an
   anonymous remote caller is refused at its first frame, as before.
   witmproxy itself serves nothing over iroh.
+
+### Limits of this design, said plainly
+
+- **A change under `wit/` stops every held storage grant.** The daemon
+  forwards a call only when the grant's declaration digest is the one
+  served now (the gate's "stricter than designed" point, above), and
+  witmproxy's one declaration covers the plugin world as well as
+  `witmproxy:host`. So any edit under `wit/` (a plugin-ABI bump, a doc
+  comment) changes the digest, and after the upgrade every grant another
+  program holds on these interfaces fails at its next call, as
+  "unreachable" to the caller, until it is asked for again. The fix is to
+  declare `witmproxy:host` as a declaration of its own, whose digest moves
+  only with `host.wit`; that needs the daemon to keep more than one current
+  declaration per application (today a declare makes its digest *the*
+  current one, and a route serves only while its digest is current). Not
+  built this round (`next.md`).
+- **Two proxies against one daemon** (two witmproxy instances registered as
+  the same application, or a second one started by hand on the same data):
+  the route follows whichever declared last, so calls reach that process
+  only, and storage is per process (in memory), so a caller sees that
+  process's plugins' storage and none of the other's. When the last
+  declarer's socket closes, calls fail until the other reconnects and
+  declares again (it does so on its next socket only). One-off commands do
+  not declare `serve` for exactly this reason.
+- **A grant the command line did not give back** (the command killed
+  between asking and revoking): the request path takes no lifetime, so it
+  lives for the broker's default (ten minutes for a local program) or what
+  the human chose at consent; the tray lists and revokes it.
+
+## Code critique (witmproxy's side)
+
+A fresh reviewer read `cf06b88c`: no way around the pin or out of a
+plugin's storage. Ten findings, fixed on `wip/provided-w-fix`; the tests
+marked so failed before their fix.
+
+| # | finding | change |
+|---|---|---|
+| 1 | Another program's storage grant survived its plugin's removal and reached a reinstall under the same key; a removal racing `installed_storage` could re-create the cleared storage. | New `applications.revoke-pinned(pin)`: an application revokes every grant of its own `provided` kinds pinned to a value, whoever holds it (broker test: another application reaches none of them; nothing else is touched). witmproxy calls it on removal and on replacement by another publisher (whose old storage is cleared too). The plugin is looked up under the storage map's lock. Tests (failed first): remove with a call held in the handler (it finds no plugin), reinstall, the old grant refused, a fresh one reads empty storage; the race forced on another thread. |
+| 2 | Any change under `wit/` silently stops every held storage grant (one digest for the plugin world and `witmproxy:host`). | Said plainly above, in the README and `next.md`; the fix (a declaration of its own) needs several current declarations per application at the daemon: not this round. |
+| 3 | The default consent's refusal was untested. | A child with witmproxy's default consent refuses an outside request for both interfaces (`not-authorized`); the CLI says it asks no human and names `--plugins-icanhaz-consent surface` (failed first: the CLI's sentence). |
+| 4 | Refusal checks could not tell refused from not connected. | Every refusal in the tests is followed by an admitted call on a `plugins` grant (`refused`); the provider-gone case keeps the bare check (`unanswered`). This strengthened passing tests; none failed. |
+| 5 | Docs said the plugin's own `set` hides quota refusals; breaches were recorded as `<unknown>`. | Texts corrected (here twice, `wasm/mod.rs`, `provided.rs`); a persistent storage's breach recorder is named by the plugin's subject. |
+| 6 | The CLI printed keys raw (newlines, terminal escapes). | One JSON string a line (failed first). |
+| 7 | The plugin list had no size bound. | Manifest strings cut to 1 KiB with `…`, and the whole checked against the reply cap (failed first: a 5 MiB version made the list unreachable). |
+| 8 | A plugin holding no storage capability could have storage filled through this route. | Refused unless the plugin holds the local-storage capability now (failed first: the noop plugin's `set` succeeded). The body's "another plugin" is now noshorts, which holds one. |
+| 9 | CLI calls without a deadline, a `?` without context. | Consent bounded at 130 s, revocation at 10 s, each call at 15 s, every `?` with context; a grant left by a killed command, above. |
+| 10 | Two proxies against one daemon, undocumented. | Above. |
+
+Also added, from the reviewer's missing tests: a write over a plugin's
+quota through this route; `get` and `keys` past the reply size (an error
+with a reason, the route up); a pin removed before and during a call;
+iroh declaring without `serve` (the daemon then grants nothing of
+`witmproxy:host`); `start_for_command` reusing a child (serving nothing,
+the proxy still served). Not added: the reuse branch for embedded, which
+serves no socket a command could find, so a command beside an embedded
+daemon is refused by the data directory's lock, not reused.
 

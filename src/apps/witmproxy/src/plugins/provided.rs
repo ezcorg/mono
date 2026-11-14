@@ -78,6 +78,22 @@ pub fn served() -> Vec<ServedWire> {
 /// reason the caller can read. The margin covers the result's framing.
 const MAX_REPLY: usize = 4 * 1024 * 1024 - 64 * 1024;
 
+/// The longest manifest string `plugins.installed` passes on.
+const MAX_FIELD: usize = 1024;
+
+/// `text`, cut to at most [`MAX_FIELD`] bytes at a character boundary and
+/// marked with `…` when cut.
+fn bounded(text: String) -> String {
+    if text.len() <= MAX_FIELD {
+        return text;
+    }
+    let mut end = MAX_FIELD - '…'.len_utf8();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
 // ==============================================================================
 // Serving
 // ==============================================================================
@@ -254,9 +270,7 @@ impl Handlers {
             // pin-required); this is the same rule, held here too.
             return Err("the grant names no plugin".to_string());
         };
-        self.registry()?
-            .installed_storage(&pin)
-            .ok_or_else(|| format!("no installed plugin is `{pin}`"))
+        self.registry()?.installed_storage(&pin)
     }
 }
 
@@ -295,9 +309,8 @@ impl plugin_storage::Handler<Forwarded> for Handlers {
         self.run(&cx, "plugin-storage.set", async {
             let storage = self.storage(&grant)?;
             // The plugin's own quotas, as for its own `set`: a refusal is
-            // recorded as the plugin's breach and said to the caller (who,
-            // unlike the plugin, is not probing the host's headroom: it
-            // holds a grant the human gave).
+            // recorded as a breach under the plugin's subject and said to
+            // the caller, as the plugin's own `set` says it to the plugin.
             if storage.set(key, value.to_vec()).await {
                 Ok(())
             } else {
@@ -351,13 +364,17 @@ impl plugins::Handler<Forwarded> for Handlers {
             // daemon admitted the call.
             context(&grant)?;
             let registry = self.registry()?;
+            // A manifest's strings are the plugin's to choose: each is cut
+            // to `MAX_FIELD` bytes, so one plugin cannot make the list too
+            // large to carry (the daemon would drop it, for every caller).
+            // The capability kinds are witmproxy's own paths.
             let mut list: Vec<plugins::Plugin> = registry
                 .plugins()
                 .values()
                 .map(|plugin| plugins::Plugin {
-                    id: plugin.id(),
+                    id: bounded(plugin.id()),
                     publisher: plugin.publisher_fingerprint(),
-                    version: plugin.version.clone(),
+                    version: bounded(plugin.version.clone()),
                     enabled: plugin.enabled,
                     capabilities: plugin
                         .capabilities
@@ -368,6 +385,23 @@ impl plugins::Handler<Forwarded> for Handlers {
                 })
                 .collect();
             list.sort_by(|a, b| a.id.cmp(&b.id));
+            // And the whole, as for `keys`: past what a call carries, said.
+            let bytes: usize = list
+                .iter()
+                .map(|p| {
+                    p.id.len()
+                        + p.publisher.len()
+                        + p.version.len()
+                        + p.capabilities.iter().map(|c| c.len() + 5).sum::<usize>()
+                        + 32
+                })
+                .sum();
+            if bytes > MAX_REPLY {
+                return Err(format!(
+                    "{} plugins, more than a call can carry",
+                    list.len()
+                ));
+            }
             Ok(list)
         })
         .await

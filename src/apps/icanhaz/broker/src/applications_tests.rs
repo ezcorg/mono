@@ -3359,3 +3359,84 @@ fn a_kind_path_is_an_identifier() {
         assert!(!valid_kind_path(bad), "{bad:?}");
     }
 }
+
+/// witmproxy review of provided, item 1: a provider withdraws a pin (a
+/// plugin removed) and every grant of its `provided` kinds pinned to it
+/// goes, whoever holds it. Another application cannot do it to these
+/// grants, and nothing else is touched: other pins, other applications'
+/// kinds, grants of other kinds.
+#[tokio::test]
+async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    let (beta, _) = d.app("beta").await;
+    client::declare(&beta, (), &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let ask = |kind: CapabilityKind| {
+        let broker = d.broker.clone();
+        async move {
+            broker
+                .request(ReqCtx::default(), kind, "r".into(), None)
+                .await
+                .unwrap()
+                .expect("granted")
+                .token
+        }
+    };
+    // Another program's grants: pinned to `p` (the plugin going), and to
+    // `q`; beta's own kind pinned to `p`.
+    let outside_p = ask(provided("witmproxy", STORAGE, Some("p"))).await;
+    let outside_p_get = ask(provided("witmproxy", &format!("{STORAGE}.get"), Some("p"))).await;
+    let outside_q = ask(provided("witmproxy", STORAGE, Some("q"))).await;
+    let unpinned = ask(provided("witmproxy", PLUGINS, None)).await;
+    let mut betas_want = kv_want("beta");
+    if let CapabilityKind::Provided(p) = &mut betas_want {
+        p.pinned = Some("p".into());
+    }
+    let betas = client::request_for(&beta, (), "p", &betas_want, &scope("true"), "r")
+        .await
+        .unwrap()
+        .unwrap()
+        .token;
+    let store = Arc::clone(&d.grants);
+    let live = |t: &str| {
+        let grants = store.lock().unwrap();
+        grants.provided_grant(t).is_ok() || grants.held_grant(t).is_some()
+    };
+
+    // beta names witmproxy's pin: its own kinds only, so nothing of
+    // witmproxy's goes; its own grant pinned to `p` does.
+    assert!(matches!(
+        client::revoke_pinned(&beta, (), "p").await.unwrap(),
+        Ok(1)
+    ));
+    assert!(!live(&betas));
+    assert!(live(&outside_p) && live(&outside_p_get));
+    // A local program with no session cannot call it at all.
+    let stranger = d.local().await;
+    assert!(client::revoke_pinned(&stranger, (), "p")
+        .await
+        .unwrap()
+        .is_err());
+    assert!(live(&outside_p));
+
+    // witmproxy withdraws `p`: both of the other program's grants pinned
+    // to it go; `q` and the unpinned one stay.
+    assert!(matches!(
+        client::revoke_pinned(&s, (), "p").await.unwrap(),
+        Ok(2)
+    ));
+    assert!(!live(&outside_p) && !live(&outside_p_get));
+    assert!(live(&outside_q) && live(&unpinned));
+    assert!(matches!(
+        client::revoke_pinned(&s, (), "p").await.unwrap(),
+        Ok(0)
+    ));
+}

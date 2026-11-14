@@ -32,7 +32,7 @@ use crate::plugins::icanhaz_daemon::APPLICATION;
 use crate::plugins::provided::{PLUGIN_STORAGE, PLUGINS};
 use crate::test_utils::{
     Protocol, create_ca_and_config, create_client, create_db, create_html_server, noop_plugin_path,
-    test_component_path,
+    noshorts_plugin_path, test_component_path,
 };
 
 mod caller {
@@ -73,11 +73,52 @@ async fn grant(
     .map_err(|d| format!("{d:?}"))
 }
 
-fn refused<T: std::fmt::Debug>(call: Result<T, CallError>, what: &str) {
+/// The call ended with no reply: refused at the daemon's gate, or not
+/// forwarded at all. Alone this cannot tell the two apart (review item 4),
+/// so [`refused`] follows it with an admitted call.
+fn unanswered<T: std::fmt::Debug>(call: Result<T, CallError>, what: &str) {
     assert!(
         matches!(call, Err(CallError::Unreachable(_))),
         "{what}: refused at the daemon, nothing forwarded: {call:?}"
     );
+}
+
+/// [`unanswered`], and then an admitted call on `up` (a `plugins` grant)
+/// served: the route is up, so the call before was refused, not lost.
+async fn refused<T: std::fmt::Debug>(
+    call: Result<T, CallError>,
+    what: &str,
+    stranger: &Client,
+    up: &str,
+) {
+    unanswered(call, what);
+    let served = Client::call(CALL, plugins::installed(stranger, (), up)).await;
+    assert!(
+        matches!(served, Ok(Ok(_))),
+        "{what}: the route is up after the refusal: {served:?}"
+    );
+}
+
+/// `plugin` installed with its capabilities granted as proposed, after
+/// `edit` (tests: a quota, a huge manifest string).
+async fn install_edited(
+    registry: &crate::PluginRegistry,
+    path: &str,
+    edit: impl FnOnce(&mut crate::plugins::WitmPlugin),
+) -> String {
+    let bytes = std::fs::read(path).expect("plugin built");
+    let mut plugin = registry
+        .plugin_from_component(bytes)
+        .await
+        .expect("a plugin");
+    registry
+        .consent_for(&mut plugin)
+        .await
+        .expect("the daemon decides");
+    edit(&mut plugin);
+    let id = plugin.id();
+    registry.register_plugin(plugin).await.expect("registered");
+    id
 }
 
 /// The proof body, in each mode with a daemon that forwards (not iroh).
@@ -92,6 +133,9 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
         .stranger
         .clone()
         .expect("a socket a local program can use");
+    let up = grant(&stranger, PLUGINS, None, "true")
+        .await
+        .expect("granted");
 
     // The plugin writes `seen/a` through its own storage, as it runs.
     let id = install(&registry, &test_component_path().expect("built"), true).await;
@@ -150,11 +194,19 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
         assert_eq!(deleted, was);
     }
 
-    // A grant pinned to another plugin reads that plugin's storage, empty
-    // here, never this one's.
-    let noop = install(&registry, &noop_plugin_path().expect("built"), false).await;
-    let noop_subject = registry.plugins().get(&noop).expect("installed").subject();
-    let other = grant(&stranger, PLUGIN_STORAGE, Some(&noop_subject), "true")
+    // A grant pinned to another plugin reads that plugin's storage, never
+    // this one's; and that plugin's quota holds through this route (two
+    // keys here).
+    let noshorts = install_edited(&registry, &noshorts_plugin_path().expect("built"), |p| {
+        p.limits.max_local_storage_keys = Some(2);
+    })
+    .await;
+    let noshorts_subject = registry
+        .plugins()
+        .get(&noshorts)
+        .expect("installed")
+        .subject();
+    let other = grant(&stranger, PLUGIN_STORAGE, Some(&noshorts_subject), "true")
         .await
         .expect("granted");
     let got = Client::call(CALL, plugin_storage::get(&stranger, (), &other, "seen/a"))
@@ -162,11 +214,40 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
         .expect("forwarded")
         .expect("served");
     assert_eq!(got, None, "another plugin's storage");
+    for (key, fits) in [("k1", true), ("k2", true), ("k3", false)] {
+        let set = Client::call(
+            CALL,
+            plugin_storage::set(&stranger, (), &other, key, &value),
+        )
+        .await
+        .expect("forwarded");
+        assert_eq!(set.is_ok(), fits, "{key}: {set:?}");
+        if !fits {
+            assert!(matches!(&set, Err(why) if why.contains("quota")), "{set:?}");
+        }
+    }
     let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &other, ""))
         .await
         .expect("forwarded")
         .expect("served");
-    assert!(keys.is_empty(), "{keys:?}");
+    assert_eq!(keys, ["k1", "k2"]);
+
+    // A plugin that holds no storage capability has no storage to reach
+    // (review item 8): every call on it is an error, nothing is written.
+    let noop = install(&registry, &noop_plugin_path().expect("built"), false).await;
+    let noop_subject = registry.plugins().get(&noop).expect("installed").subject();
+    let bare = grant(&stranger, PLUGIN_STORAGE, Some(&noop_subject), "true")
+        .await
+        .expect("granted");
+    let set = Client::call(CALL, plugin_storage::set(&stranger, (), &bare, "k", &value))
+        .await
+        .expect("forwarded");
+    assert!(
+        matches!(&set, Err(why) if why.contains("storage capability")),
+        "{set:?}"
+    );
+    let noop_plugin = registry.plugins().get(&noop).expect("installed").clone();
+    assert_eq!(registry.storage_for_test(&noop_plugin).get("k").await, None);
     // The same id under another publisher's key is another subject, and
     // names no installed plugin: an error, not an empty store.
     let impostor = format!("{id}@{}", "0".repeat(32));
@@ -217,7 +298,10 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     refused(
         Client::call(CALL, plugin_storage::get(&stranger, (), &forged, "seen/a")).await,
         "a forged call context",
-    );
+        &stranger,
+        &up,
+    )
+    .await;
 
     // A grant with no pin is refused before any consent.
     let unpinned = grant(&stranger, PLUGIN_STORAGE, None, "true").await;
@@ -240,11 +324,17 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     refused(
         Client::call(CALL, plugin_storage::get(&stranger, (), &seen, "other")).await,
         "outside the clause",
-    );
+        &stranger,
+        &up,
+    )
+    .await;
     refused(
         Client::call(CALL, plugin_storage::keys(&stranger, (), &seen, "seen/")).await,
         "a grant of `get` is not one of `keys`",
-    );
+        &stranger,
+        &up,
+    )
+    .await;
 
     // The installed plugins: id, publisher, version, what each holds.
     let list = grant(&stranger, PLUGINS, None, "true")
@@ -270,11 +360,43 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
         mine.capabilities
     );
     assert!(installed.iter().any(|p| p.id == noop));
+
+    // Replies over what a call carries are refused with a reason, not
+    // dropped at the daemon (so: an error result, and the route up).
+    let own = registry.storage_for_test(&plugin);
+    assert!(own.set("big".into(), vec![7; 4 * 1024 * 1024]).await);
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "big"))
+        .await
+        .expect("forwarded");
+    assert!(
+        matches!(&got, Err(why) if why.contains("more than a call")),
+        "{got:?}"
+    );
+    own.delete("big").await;
+    for i in 0..4000 {
+        assert!(
+            own.set(format!("long/{i:04}/{}", "x".repeat(1100)), vec![])
+                .await
+        );
+    }
+    let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &storage, "long/"))
+        .await
+        .expect("forwarded");
+    assert!(
+        matches!(&keys, Err(why) if why.contains("more than a call")),
+        "{keys:?}"
+    );
+    for key in own.keys("long/").await {
+        own.delete(&key).await;
+    }
     // Read-only: a `plugins` grant is no storage grant.
     refused(
         Client::call(CALL, plugin_storage::get(&stranger, (), &list, "seen/a")).await,
         "a plugins grant on storage",
-    );
+        &stranger,
+        &up,
+    )
+    .await;
 
     // Revoked at the daemon: the next call is refused.
     Client::call(
@@ -286,7 +408,10 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     refused(
         Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "seen/a")).await,
         "a revoked grant",
-    );
+        &stranger,
+        &up,
+    )
+    .await;
 
     feed.abort();
     target.shutdown().await;
@@ -413,7 +538,7 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
     };
     mux.close().await;
     let (got, took) = call.await.expect("the call's task");
-    refused(got, "a call whose provider went");
+    unanswered(got, "a call whose provider went");
     assert!(
         took < Duration::from_secs(10),
         "within the daemon's deadline: {took:?}"
@@ -441,6 +566,15 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
         .icanhaz;
     let (registry, mut proxy, feed) = witmproxy_over(&second, db, &ca, config).await;
     second.serve(&registry);
+    // As `witm run` does: the daemon's word on what the plugins hold, before
+    // anything is served from it (until then a plugin holds no storage
+    // capability here, and its storage is not served).
+    assert!(
+        registry
+            .await_first_reconcile(Duration::from_secs(10))
+            .await,
+        "reconciled"
+    );
     let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "k"))
         .await
         .expect("served again")
@@ -569,9 +703,18 @@ async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
     let (ok, out, err) = run(&["storage", "get", "--plugin", &subject, "seen/cli"]).await;
     assert!(ok, "{err}");
     assert_eq!(out, "1");
+    // A key the plugin wrote with a newline and a terminal escape in it is
+    // printed escaped, one JSON string a line (review item 6).
+    let plugin = registry.plugins().get(&id).expect("installed").clone();
+    assert!(
+        registry
+            .storage_for_test(&plugin)
+            .set("seen/\n\u{1b}[31mred".into(), vec![])
+            .await
+    );
     let (ok, out, err) = run(&["storage", "keys", "--plugin", &subject, "seen/"]).await;
     assert!(ok, "{err}");
-    assert_eq!(out, "seen/cli\n");
+    assert_eq!(out, "\"seen/\\n\\u001b[31mred\"\n\"seen/cli\"\n");
     let (ok, out, err) = run(&["plugins"]).await;
     assert!(ok, "{err}");
     assert!(out.contains(&format!("\"subject\":\"{subject}\"")), "{out}");
@@ -592,4 +735,247 @@ async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
     target.shutdown().await;
     proxy.shutdown().await;
     (under.stop)().await;
+}
+
+// ==============================================================================
+// The review of witmproxy's side
+// ==============================================================================
+
+/// Item 1: another program's storage grant pinned to a plugin goes with
+/// the plugin. Removed (with a call held in its handler at that moment),
+/// then installed again under the same key: the old grant is refused at
+/// the daemon, and the held call found no plugin. A fresh grant (asked
+/// again, the human deciding again) reads the new, empty storage.
+#[tokio::test]
+async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let under = under_remote().await;
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db, &ca, config).await;
+    under.icanhaz.serve(&registry);
+    let stranger = under.stranger.clone().expect("a local socket");
+    let up = grant(&stranger, PLUGINS, None, "true")
+        .await
+        .expect("granted");
+    let path = test_component_path().expect("built");
+    let id = install(&registry, &path, true).await;
+    let plugin = registry.plugins().get(&id).expect("installed").clone();
+    let subject = plugin.subject();
+    let old = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
+        .await
+        .expect("granted");
+    let value = bytes::Bytes::from_static(b"before");
+    Client::call(CALL, plugin_storage::set(&stranger, (), &old, "k", &value))
+        .await
+        .expect("forwarded")
+        .expect("written");
+
+    // A call held in witmproxy's handler while the plugin is removed.
+    let serving = Arc::clone(under.icanhaz.provided().expect("serving"));
+    let stall = serving.stall().await;
+    let held = tokio::spawn({
+        let (stranger, old) = (stranger.clone(), old.clone());
+        async move { Client::call(CALL, plugin_storage::get(&stranger, (), &old, "k")).await }
+    });
+    let t = Instant::now();
+    while serving.stalled() == 0 {
+        assert!(t.elapsed() < CALL, "the call never reached witmproxy");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    registry
+        .remove_plugin(&plugin.name, Some(&plugin.namespace))
+        .await
+        .expect("removed");
+    drop(stall);
+    let during = held.await.expect("the call's task");
+    assert!(
+        matches!(&during, Ok(Err(why)) if why.contains("no installed plugin")),
+        "removed during the call: {during:?}"
+    );
+
+    // Installed again, same component, same key: the old grant is gone.
+    let again = install(&registry, &path, true).await;
+    assert_eq!(
+        registry.plugins().get(&again).expect("installed").subject(),
+        subject
+    );
+    refused(
+        Client::call(CALL, plugin_storage::get(&stranger, (), &old, "k")).await,
+        "the removed plugin's grant on its reinstall",
+        &stranger,
+        &up,
+    )
+    .await;
+    let fresh = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
+        .await
+        .expect("asked again");
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &fresh, "k"))
+        .await
+        .expect("forwarded")
+        .expect("served");
+    assert_eq!(got, None, "the reinstall starts empty");
+    feed.abort();
+    proxy.shutdown().await;
+    (under.stop)().await;
+}
+
+/// Item 3: an owned daemon with witmproxy's default consent (`auto`)
+/// refuses another program's request for these interfaces, and the
+/// command line says what to do about it.
+#[tokio::test]
+async fn the_default_consent_refuses_other_programs_and_the_cli_says_why() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let options = crate::config::IcanhazOptions {
+        mode: Some("child".to_string()),
+        bin: Some(super::modes_tests::icanhazd()),
+        ..Default::default()
+    };
+    let running = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .expect("icanhazd starts")
+        .expect("not off");
+    let daemon = running.daemon.expect("a child");
+    let unix = super::modes_tests::unix_of(daemon.ready());
+    let stranger = Client::mux(&unix).expect("url");
+    let subject = format!("ns/p@{}", "0".repeat(32));
+    for kind in [PLUGIN_STORAGE, PLUGINS] {
+        let pinned = (kind == PLUGIN_STORAGE).then_some(subject.as_str());
+        let refused = grant(&stranger, kind, pinned, "true").await;
+        assert_eq!(refused, Err("Denied::NotAuthorized".to_string()), "{kind}");
+    }
+    let out = tokio::process::Command::new(icanhaz_cli())
+        .args(["witmproxy", "storage", "get", "--plugin", &subject, "k"])
+        .args(["--daemon", &unix])
+        .env("HOME", "/nonexistent")
+        .output()
+        .await
+        .expect("run icanhaz");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        err.contains("asks no human") && err.contains("--plugins-icanhaz-consent surface"),
+        "{err}"
+    );
+    daemon.stop().await;
+}
+
+/// Item 7: a manifest's strings are bounded in the plugin list, so one
+/// plugin cannot make the list unreachable for every caller.
+#[tokio::test]
+async fn a_huge_manifest_string_does_not_make_the_plugin_list_unreachable() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let under = under_remote().await;
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db, &ca, config).await;
+    under.icanhaz.serve(&registry);
+    let stranger = under.stranger.clone().expect("a local socket");
+    let id = install_edited(&registry, &noop_plugin_path().expect("built"), |p| {
+        p.version = "9".repeat(5 * 1024 * 1024);
+    })
+    .await;
+    let list = grant(&stranger, PLUGINS, None, "true")
+        .await
+        .expect("granted");
+    let installed = Client::call(CALL, plugins::installed(&stranger, (), &list))
+        .await
+        .expect("forwarded, not dropped at the daemon")
+        .expect("served");
+    let listed = installed.iter().find(|p| p.id == id).expect("listed");
+    assert!(listed.version.len() <= 1024, "{}", listed.version.len());
+    assert!(listed.version.ends_with('…'));
+    feed.abort();
+    proxy.shutdown().await;
+    (under.stop)().await;
+}
+
+/// The `icanhaz` binary beside `icanhazd`.
+fn icanhaz_cli() -> std::path::PathBuf {
+    let bin = super::modes_tests::icanhazd().with_file_name("icanhaz");
+    assert!(
+        bin.is_file(),
+        "{} is missing: `cargo build -p icanhaz-host --bin icanhaz`",
+        bin.display()
+    );
+    bin
+}
+
+/// Over iroh the daemon forwards nothing on a remote application's
+/// connection, so witmproxy serves nothing there and declares its kinds
+/// without `serve`: the daemon then has no `witmproxy:host` to grant.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn over_iroh_witmproxy_declares_without_serving() {
+    let under = super::modes_tests::under_iroh().await;
+    assert!(
+        under.icanhaz.provided().is_none(),
+        "nothing served over iroh"
+    );
+    under
+        .icanhaz
+        .declare_kinds()
+        .await
+        .expect("the kinds are declared");
+    let stranger = under.stranger.clone().expect("the daemon's own socket");
+    let subject = format!("ns/p@{}", "0".repeat(32));
+    let refused = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true").await;
+    assert!(
+        matches!(&refused, Err(why) if why.contains("not served")),
+        "{refused:?}"
+    );
+    (under.stop)().await;
+}
+
+/// `witm plugin add` beside a proxy whose child daemon answers on its data
+/// directory's socket: the command reuses that daemon, serves nothing, and
+/// the proxy stays the one served.
+#[tokio::test]
+async fn a_command_beside_a_child_reuses_it_and_serves_nothing() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let root = tempfile::tempdir().expect("tempdir");
+    let options = crate::config::IcanhazOptions {
+        mode: Some("child".to_string()),
+        bin: Some(super::modes_tests::icanhazd()),
+        consent: Some("test-yes".to_string()),
+        ..Default::default()
+    };
+    let running = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .expect("icanhazd starts")
+        .expect("not off");
+    let daemon = running.daemon.expect("a child");
+    let stranger = Client::mux(&super::modes_tests::unix_of(daemon.ready())).expect("url");
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&running.icanhaz, db, &ca, config).await;
+    running.icanhaz.serve(&registry);
+    let up = grant(&stranger, PLUGINS, None, "true")
+        .await
+        .expect("granted");
+
+    let command = icanhaz::start_for_command(&options, root.path())
+        .await
+        .expect("the running daemon is reused")
+        .expect("not off");
+    assert!(command.daemon.is_none(), "no second daemon over the store");
+    assert!(
+        command.icanhaz.provided().is_none(),
+        "a command serves nothing"
+    );
+    command
+        .icanhaz
+        .declare_kinds()
+        .await
+        .expect("declared, as `decide` does");
+    let Client::Mux(mux) = command.icanhaz.client() else {
+        panic!("a socket")
+    };
+    mux.close().await;
+    drop(command);
+    let served = Client::call(CALL, plugins::installed(&stranger, (), &up)).await;
+    assert!(matches!(served, Ok(Ok(_))), "still the proxy's: {served:?}");
+    feed.abort();
+    proxy.shutdown().await;
+    daemon.stop().await;
 }

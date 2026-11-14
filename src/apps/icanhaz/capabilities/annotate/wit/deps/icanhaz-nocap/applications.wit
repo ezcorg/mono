@@ -101,6 +101,13 @@ interface applications {
   release: func(token: string) -> result<bool, denied>;
   /// Everything held for a subject: a plugin removed.
   release-subject: func(subject: string) -> result<u32, denied>;
+  /// Revoke every grant of one of this application's `provided` kinds
+  /// pinned to `pin`, whoever holds it (another program's included): the
+  /// thing pinned is gone (a plugin removed, or replaced by another
+  /// publisher's), and a later one under the same name must be asked for
+  /// again. Touches no other application's kinds and no other kind of
+  /// grant. The number revoked.
+  revoke-pinned: func(pin: string) -> result<u32, denied>;
   held: func() -> result<holdings, denied>;
 
   record cursor { epoch: string, revision: u64 }

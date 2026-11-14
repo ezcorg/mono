@@ -1115,6 +1115,34 @@ impl Icanhaz {
         .with_context(|| format!("release {subject}'s grants at icanhaz"))
     }
 
+    /// Revoke every grant of witmproxy's own `provided` kinds pinned to
+    /// `subject`, whoever holds it (`applications.revoke-pinned`): the
+    /// plugin is gone (removed, or replaced by another publisher's), and a
+    /// later plugin of that subject is asked about again by whoever wants
+    /// its storage. Best effort, logged: a daemon that does not answer
+    /// keeps those grants, which then reach no storage (no installed plugin
+    /// is that subject) until the plugin is installed again, and the tray
+    /// can revoke them.
+    pub async fn withdraw_pin(&self, subject: &str) {
+        match Client::call(
+            CONTROL_DEADLINE,
+            apps::revoke_pinned(&self.client, (), subject),
+        )
+        .await
+        {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => info!("revoked {n} grants other programs held on {subject}"),
+            Ok(Err(denied)) => warn!(
+                "icanhaz refused to revoke the grants pinned to {subject}: {}",
+                denied_text(&denied)
+            ),
+            Err(err) => warn!(
+                "could not revoke the grants pinned to {subject} at icanhaz: {err:#}; they reach \
+                 nothing until it is installed again"
+            ),
+        }
+    }
+
     /// Everything witmproxy holds, with the feed's cursor read with it.
     pub async fn held(&self) -> Result<Holdings> {
         Client::call(CONTROL_DEADLINE, apps::held(&self.client, ()))

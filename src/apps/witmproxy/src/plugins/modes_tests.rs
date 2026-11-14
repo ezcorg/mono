@@ -323,7 +323,7 @@ pub(super) async fn under_remote() -> Under {
 /// id is the pin. The tray's stand-in is a second session of witmproxy's
 /// on the daemon's Unix socket.
 #[cfg(feature = "remote")]
-async fn under_iroh() -> Under {
+pub(super) async fn under_iroh() -> Under {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     std::fs::create_dir_all(&root).expect("mkdir");

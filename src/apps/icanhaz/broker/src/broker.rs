@@ -1349,6 +1349,21 @@ impl GrantStore<CapabilityKind> {
     pub fn shared() -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self::default()))
     }
+
+    /// Every live grant of a `provided` kind of `app` pinned to `pin`,
+    /// whoever holds it (`applications.revoke-pinned`): what the provider
+    /// revokes when the thing pinned (a plugin) goes, so a later thing of
+    /// the same name inherits no caller.
+    pub fn tokens_pinned(&self, app: &str, pin: &str) -> Vec<String> {
+        self.grants
+            .iter()
+            .filter(|(_, g)| {
+                matches!(&g.kind, CapabilityKind::Provided(p)
+                    if p.app == app && p.pinned.as_deref() == Some(pin))
+            })
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
     /// Validate a token is a live **filesystem** grant and return the path
     /// prefixes it negotiated (its `fs-request` roots) — the caveats the membrane
     /// jails to. Unknown/expired ⇒ the matching denial; wrong kind ⇒ not-authorized.

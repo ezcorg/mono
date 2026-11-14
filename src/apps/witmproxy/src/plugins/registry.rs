@@ -91,6 +91,10 @@ pub struct PluginRegistry {
     /// [`TENANT_POLICY_TTL`] so an event costs no queries. An absent policy
     /// (a tenant the database does not know, or has disabled) is cached too.
     tenant_policies: Mutex<HashMap<String, CachedTenantPolicy>>,
+    /// Run by [`PluginRegistry::installed_storage`] between finding the
+    /// plugin and taking its storage (tests: a removal forced there).
+    #[cfg(test)]
+    pub(crate) storage_race: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 /// How long a tenant's plugin policy is reused before the database is read
@@ -189,6 +193,8 @@ impl PluginRegistry {
             instance_pre_resolutions: AtomicUsize::new(0),
             breaches: Mutex::new(HashMap::new()),
             tenant_policies: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            storage_race: Mutex::new(None),
         })
     }
 
@@ -286,22 +292,59 @@ impl PluginRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         map.entry(subject.to_string())
-            .or_insert_with(LocalStorageClient::new)
+            .or_insert_with(|| Self::new_storage(subject))
             .clone()
     }
 
     /// The storage of the installed plugin whose subject is `subject`, its
     /// quotas refreshed from that plugin's limits as an event's are: what
     /// `witmproxy:host/plugin-storage` serves (see
-    /// [`crate::plugins::provided`]). `None` when no installed plugin is
-    /// that subject, so a grant pinned to a plugin since removed (or never
-    /// installed) reaches no storage, not even an empty one.
-    pub(crate) fn installed_storage(&self, subject: &str) -> Option<LocalStorageClient> {
+    /// [`crate::plugins::provided`]). An error, and no storage, when no
+    /// installed plugin is that subject (a grant pinned to a plugin since
+    /// removed, or never installed, reaches nothing, not even an empty
+    /// store) or when the plugin holds no local-storage capability (it has
+    /// no storage of its own to read, and none is made for a caller to
+    /// fill).
+    ///
+    /// The plugin is looked up while the storage map is locked: a removal
+    /// takes the plugin out of the map first and then clears its storage
+    /// under this lock, so either this call finds no plugin, or the storage
+    /// it hands out is cleared right after (never re-created after the
+    /// clear, to greet a reinstall with what a caller wrote meanwhile).
+    pub(crate) fn installed_storage(&self, subject: &str) -> Result<LocalStorageClient, String> {
+        let mut map = Self::lock_cache(&self.local_storage);
         let plugins = self.plugins();
-        let plugin = plugins.values().find(|p| p.subject() == subject)?;
-        let storage = self.local_storage_for(subject);
+        let plugin = plugins
+            .values()
+            .find(|p| p.subject() == subject)
+            .ok_or_else(|| format!("no installed plugin is `{subject}`"))?;
+        let holds_storage = plugin.capabilities.iter().any(|cap| {
+            cap.inner.kind
+                == crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind::LocalStorage
+                && self.capability_status(plugin, cap).0
+        });
+        if !holds_storage {
+            return Err(format!(
+                "`{subject}` holds no storage capability: it has no storage to serve"
+            ));
+        }
+        #[cfg(test)]
+        if let Some(race) = Self::lock_cache(&self.storage_race).as_ref() {
+            race();
+        }
+        let storage = map
+            .entry(subject.to_string())
+            .or_insert_with(|| Self::new_storage(subject))
+            .clone();
+        drop(map);
         storage.update_limits(&self.limits_for(&plugin.limits));
-        Some(storage)
+        Ok(storage)
+    }
+
+    /// A plugin's persistent storage, its quota breaches recorded under its
+    /// subject.
+    fn new_storage(subject: &str) -> LocalStorageClient {
+        LocalStorageClient::with_limits(&ResolvedLimits::DEFAULTS, BreachRecorder::new(subject))
     }
 
     /// Forget a removed plugin's storage: a later install starts empty.
@@ -937,8 +980,21 @@ impl PluginRegistry {
             return Err(e);
         }
         let plugin_id = plugin.id();
+        let subject = plugin.subject();
         // Add it to the registry, revoking the grants of the plugin it replaces.
-        self.replace_plugin(&plugin_id, Some(plugin));
+        let replaced = self.replace_plugin(&plugin_id, Some(plugin));
+        // Replaced by another publisher's plugin under the same id: the old
+        // subject is gone. Its storage goes, and so does every grant other
+        // programs hold on it (`witmproxy:host/plugin-storage` pinned to
+        // it): nobody asked about this publisher's plugin. (The same
+        // publisher's upgrade keeps both: it is the same subject.)
+        if let Some(old) = replaced.filter(|old| old.subject() != subject) {
+            let old_subject = old.subject();
+            self.clear_storage(&old_subject);
+            if let Some(icanhaz) = &self.icanhaz {
+                icanhaz.withdraw_pin(&old_subject).await;
+            }
+        }
         // The saved copy binds its grants to the component now installed
         // (second host review, 8): saved again with it.
         if let Some(mirror) = &self.mirror {
@@ -1121,6 +1177,7 @@ impl PluginRegistry {
                     ),
                     Err(err) => warn!("could not release {plugin_id}'s grants at icanhaz: {err:#}"),
                 }
+                icanhaz.withdraw_pin(plugin_id).await;
             }
         }
         // Withdraw its settings form from the tray app. The saved values stay
@@ -2634,5 +2691,53 @@ mod tests {
             Configured::NoSuchPlugin
         );
         Ok(())
+    }
+
+    /// Review of provided, item 1: a removal that lands between
+    /// `installed_storage` finding the plugin and taking its storage must
+    /// not leave a storage behind for the removed subject (a reinstall
+    /// would start with what a caller wrote meanwhile). The removal is
+    /// forced into that gap, on another thread.
+    #[tokio::test]
+    async fn a_removal_racing_a_served_storage_call_leaves_no_storage_behind() {
+        let (registry, _dir) = create_plugin_registry().await.expect("registry");
+        let registry = Arc::new(registry);
+        let bytes = std::fs::read(test_component_path().expect("built")).expect("read");
+        let mut plugin = registry
+            .plugin_from_component(bytes)
+            .await
+            .expect("a plugin");
+        registry
+            .consent_for(&mut plugin)
+            .await
+            .expect("granted as proposed");
+        let (id, subject) = (plugin.id(), plugin.subject());
+        registry.register_plugin(plugin).await.expect("registered");
+        let removal: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+        *registry.storage_race.lock().expect("test lock") = Some(Box::new({
+            let (registry, removal) = (Arc::clone(&registry), Arc::clone(&removal));
+            let (id, subject) = (id.clone(), subject.clone());
+            move || {
+                let (registry, id, subject) = (Arc::clone(&registry), id.clone(), subject.clone());
+                // The in-memory half of `remove_plugin`, in its order.
+                *removal.lock().expect("test lock") = Some(std::thread::spawn(move || {
+                    registry.replace_plugin(&id, None);
+                    registry.clear_storage(&subject);
+                }));
+                // Long enough for the removal to finish unless it waits.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }));
+        let storage = registry.installed_storage(&subject);
+        if let Some(thread) = removal.lock().expect("test lock").take() {
+            thread.join().expect("the removal");
+        }
+        drop(storage);
+        *registry.storage_race.lock().expect("test lock") = None;
+        assert!(registry.plugins().get(&id).is_none(), "removed");
+        assert!(
+            !PluginRegistry::lock_cache(&registry.local_storage).contains_key(&subject),
+            "the removed subject's storage is gone"
+        );
     }
 }

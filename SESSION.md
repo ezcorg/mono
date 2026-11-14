@@ -2106,11 +2106,6 @@ building it:
 `provided`, witmproxy's side (`witmproxy:host` served through the daemon),
 found while building it:
 
-- Plugin storage breaches are recorded under the plugin id `<unknown>`:
-  `PluginRegistry::local_storage_for` makes each persistent client with
-  `LocalStorageClient::new()`, whose breach recorder is
-  `BreachRecorder::new("<unknown>")`, for a plugin's own writes and for
-  `plugin-storage.set` alike.
 - Plugin storage is in memory only: a restarted witmproxy serves every
   plugin's storage empty (the restart test says so). A caller of
   `plugin-storage` cannot tell "never written" from "lost on restart".
@@ -2182,3 +2177,30 @@ The ytfilter plugin, found while building it:
   failed once; with `--skip ytfilter` the suite passed twice. Load
   flakiness in the daemon tests, made likelier by one more daemon test;
   the full `check-witmproxy.sh` then passed.
+
+### Mission 6, the live run (found on the way)
+
+- `witm plugin add` before the proxy's first `witm run` creates a database
+  (keyed from `witmproxy.key`) that `witm run` then refuses to open ("exists
+  but no password was provided"); and a running proxy refuses `plugin add`
+  until `witm auth login`. A fresh install has to start the proxy once,
+  stop it, add, and start again, or log in with the password printed at
+  first start. One of the two paths should work without the dance.
+- `witm run` prints the generated admin password in a box on stdout: under
+  a service manager that is the journal.
+- A headless daemon has no command that lists grants or what they have
+  spent (`state.tokens`, `state.day_tokens`): only the tray does. The debug
+  log line per settled call is the only other way to see spend.
+- `icanhaz capability configure … kind=anthropic` fails ("not a valid value
+  for `kind`"): a select field needs `kind:select=anthropic`. The CLI could
+  coerce text to the declared type of the field.
+- `modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
+  failed a second time in a full gate with `database is locked` at
+  `register_plugin` (the `embedded` pass this time); passed on the rerun.
+- The dev shell's `CHROMIUM_BIN` names a Chromium that does not start on
+  this image (an alsa built against a newer glibc); Playwright's own with
+  `/work/bin/pw-chromium`'s library path does.
+- YouTube composes a feed afresh on each load: of 20 search results, four
+  or five differ between two loads a minute apart with no proxy involved,
+  so "what the plugin removed" can only be read from the plugin's own
+  record, not from a before/after difference.

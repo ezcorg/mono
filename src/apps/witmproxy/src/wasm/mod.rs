@@ -752,10 +752,11 @@ impl LocalStorageClient {
 
     /// Set a key-value pair in the store (async).
     ///
-    /// Returns `false` when the write was refused for exceeding a quota. The
-    /// WIT signature returns nothing, so a refusal is invisible to the guest by
-    /// design -- a plugin must not be able to probe the host's remaining
-    /// headroom -- but it is recorded and logged for the operator.
+    /// Returns `false` when the write was refused for exceeding a quota; the
+    /// refusal is recorded as a breach for the operator. Both callers say so
+    /// to whoever wrote: the plugin's own `set` answers `denied("local
+    /// storage quota exceeded")`, and `witmproxy:host/plugin-storage.set` an
+    /// error result.
     pub async fn set(&self, key: String, value: Vec<u8>) -> bool {
         let max_bytes = self.max_bytes.load(Ordering::Relaxed);
         let max_keys = self.max_keys.load(Ordering::Relaxed);

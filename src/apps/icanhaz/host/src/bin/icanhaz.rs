@@ -155,7 +155,7 @@ enum StorageOp {
         plugin: String,
         key: String,
     },
-    /// Print every key under `prefix`, one per line.
+    /// Print every key under `prefix`, one JSON string a line (a key may hold newlines or escapes).
     Keys {
         #[arg(long)]
         plugin: String,
@@ -213,63 +213,48 @@ async fn witmproxy(args: WitmproxyArgs) -> anyhow::Result<()> {
     let grant = provided_grant(&client, &kind, pinned, &args.allow, &reason)
         .await
         .with_context(|| format!("obtain a grant of {kind}"))?;
-    // A refusal at the daemon's gate and a witmproxy that is not connected
-    // look the same to a caller today (the call ends with no reply); the
-    // daemon's log says which.
-    let unforwarded = |e: anyhow::Error| {
-        e.context(
-            "the daemon did not forward the call (refused at its gate, or witmproxy is not \
-             connected: its log says which)",
-        )
-    };
-    async fn within<T>(what: impl std::future::Future<Output = T>) -> anyhow::Result<T> {
-        tokio::time::timeout(WITMPROXY_CALL, what)
-            .await
-            .map_err(|_| anyhow::anyhow!("no answer within {WITMPROXY_CALL:?}"))
-    }
     let outcome: anyhow::Result<()> = async {
         let mut out = std::io::stdout().lock();
         match &args.cmd {
             WitmproxyCmd::Storage { op } => match op {
                 StorageOp::Get { key, .. } => {
-                    match within(plugin_storage::get(&client, (), &grant, key))
-                        .await?
-                        .map_err(unforwarded)?
+                    match forwarded("get", plugin_storage::get(&client, (), &grant, key))
+                        .await
+                        .context("read the value")?
                     {
-                        Ok(Some(value)) => out.write_all(&value).context("write the value")?,
-                        Ok(None) => bail!("no value at `{key}`"),
-                        Err(why) => bail!("witmproxy: {why}"),
+                        Some(value) => out.write_all(&value).context("write the value")?,
+                        None => bail!("no value at `{key}`"),
                     }
                 }
                 StorageOp::Set { key, value, .. } => {
                     let value = bytes::Bytes::from(value.clone().into_bytes());
-                    within(plugin_storage::set(&client, (), &grant, key, &value))
-                        .await?
-                        .map_err(unforwarded)?
-                        .map_err(|why| anyhow::anyhow!("witmproxy: {why}"))?;
+                    forwarded("set", plugin_storage::set(&client, (), &grant, key, &value))
+                        .await
+                        .context("write the value")?;
                 }
                 StorageOp::Delete { key, .. } => {
-                    let was = within(plugin_storage::delete(&client, (), &grant, key))
-                        .await?
-                        .map_err(unforwarded)?
-                        .map_err(|why| anyhow::anyhow!("witmproxy: {why}"))?;
+                    let was = forwarded("delete", plugin_storage::delete(&client, (), &grant, key))
+                        .await
+                        .context("delete the key")?;
                     writeln!(out, "{was}").context("write the answer")?;
                 }
                 StorageOp::Keys { prefix, .. } => {
-                    let keys = within(plugin_storage::keys(&client, (), &grant, prefix))
-                        .await?
-                        .map_err(unforwarded)?
-                        .map_err(|why| anyhow::anyhow!("witmproxy: {why}"))?;
+                    let keys = forwarded("keys", plugin_storage::keys(&client, (), &grant, prefix))
+                        .await
+                        .context("list the keys")?;
+                    // A key is whatever the plugin wrote: newlines, terminal
+                    // escapes. One JSON string a line, so none reaches the
+                    // terminal raw or splits a line.
                     for key in keys {
-                        writeln!(out, "{key}").context("write a key")?;
+                        let line = serde_json::to_string(&key).context("encode a key")?;
+                        writeln!(out, "{line}").context("write a key")?;
                     }
                 }
             },
             WitmproxyCmd::Plugins => {
-                let installed = within(plugins::installed(&client, (), &grant))
-                    .await?
-                    .map_err(unforwarded)?
-                    .map_err(|why| anyhow::anyhow!("witmproxy: {why}"))?;
+                let installed = forwarded("installed", plugins::installed(&client, (), &grant))
+                    .await
+                    .context("list the plugins")?;
                 for p in installed {
                     let line = serde_json::json!({
                         "id": p.id,
@@ -290,6 +275,35 @@ async fn witmproxy(args: WitmproxyArgs) -> anyhow::Result<()> {
     release(&client, &grant).await;
     outcome
 }
+
+/// One call forwarded to witmproxy, bounded by [`WITMPROXY_CALL`]: its
+/// answer, or why there is none. A refusal at the daemon's gate and a
+/// witmproxy that is not connected look the same to a caller today (the
+/// call ends with no reply); the daemon's log says which.
+async fn forwarded<T>(
+    function: &str,
+    call: impl std::future::Future<Output = anyhow::Result<Result<T, String>>>,
+) -> anyhow::Result<T> {
+    let reply = tokio::time::timeout(WITMPROXY_CALL, call)
+        .await
+        .map_err(|_| anyhow::anyhow!("no answer within {WITMPROXY_CALL:?}"))
+        .with_context(|| format!("wait for witmproxy's `{function}`"))?;
+    let answer = reply.context(
+        "the daemon did not forward the call (refused at its gate, or witmproxy is not \
+         connected: its log says which)",
+    )?;
+    answer
+        .map_err(|why| anyhow::anyhow!("{why}"))
+        .with_context(|| format!("witmproxy answered `{function}` with an error"))
+}
+
+/// How long consent may take: past the broker's own two minutes for a human
+/// at the approval surface, so its refusal is what a human who walked away
+/// produces.
+const CONSENT_CALL: std::time::Duration = std::time::Duration::from_secs(130);
+
+/// How long giving a grant back may take.
+const RELEASE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Ask the daemon for a `provided` grant of `kind` (an interface or one of
 /// its functions) at witmproxy, pinned to `pinned`, under `allow`: consent
@@ -313,11 +327,23 @@ async fn provided_grant(
         when: "true".to_string(),
         allow: allow.to_string(),
     };
-    match broker_client::request_scoped(client, (), &want, &scope, reason, None)
-        .await
-        .context("ask the daemon for the grant")?
-    {
+    let asked = tokio::time::timeout(
+        CONSENT_CALL,
+        broker_client::request_scoped(client, (), &want, &scope, reason, None),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("no answer within {CONSENT_CALL:?}"))
+    .context("wait for the daemon's consent")?;
+    match asked.context("ask the daemon for the grant")? {
         Ok(grant) => Ok(grant.token),
+        // The consent of a daemon witmproxy owns, by default, approves
+        // witmproxy's own plugins only and asks nobody about the rest.
+        Err(icanhaz_host::broker::bindings::icanhaz::nocap::types::Denied::NotAuthorized) => bail!(
+            "the daemon did not grant {kind}: it asks no human about other programs' requests \
+             (witmproxy's default consent, `auto`, approves its own plugins only). Run \
+             witmproxy with `--plugins-icanhaz-consent surface` so a human is asked, or reach \
+             a daemon whose consent asks (the tray's)"
+        ),
         Err(denied) => bail!(
             "the daemon did not grant {kind}: {}",
             icanhaz_host::broker::denied_text(&denied)
@@ -654,9 +680,25 @@ async fn set_visibility_always(
 }
 
 /// Give a one-use grant back. A failure only leaves it to lapse on its own.
+///
+/// Bounded: a daemon that does not answer leaves the grant to lapse. A
+/// command killed before it gets here leaves it too: the request path
+/// takes no lifetime, so it lives for the broker's default (ten minutes)
+/// or what the human chose at consent, and the tray can revoke it.
 async fn release(client: &icanhaz_host::ws_client::MuxClient, grant: &str) {
-    if let Err(e) = icanhaz_host::broker::client::revoke(client, (), grant).await {
-        tracing::warn!(error = %e, "the grant was not revoked; it lapses on its own");
+    match tokio::time::timeout(
+        RELEASE_CALL,
+        icanhaz_host::broker::client::revoke(client, (), grant),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "the grant was not revoked; it lapses on its own")
+        }
+        Err(_) => {
+            tracing::warn!("the daemon did not answer the revocation; the grant lapses on its own")
+        }
     }
 }
 

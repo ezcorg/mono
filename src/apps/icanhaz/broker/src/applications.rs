@@ -2165,6 +2165,31 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(durable(flush).await.map(|()| count))
     }
 
+    async fn revoke_pinned(&self, cx: C, pin: String) -> anyhow::Result<Result<u32, Denied>> {
+        let (app, _) = match self.session(&cx) {
+            Ok(session) => session,
+            Err(denied) => return Ok(Err(denied)),
+        };
+        // The session's own application only: its kinds are the ones it
+        // declared (a `provided` kind names its application), so another
+        // application cannot reach these grants through this call.
+        let (count, flush) = {
+            let mut grants = self.store();
+            let mark = grants.write_mark();
+            let mut count = 0u32;
+            for token in grants.tokens_pinned(&app, &pin) {
+                if grants.revoke(&token) {
+                    count += 1;
+                }
+            }
+            (count, grants.writes_since(mark))
+        };
+        if count > 0 {
+            tracing::info!(%app, %pin, count, "grants pinned to a withdrawn pin revoked");
+        }
+        Ok(durable(flush).await.map(|()| count))
+    }
+
     async fn held(&self, cx: C) -> anyhow::Result<Result<Holdings, Denied>> {
         let (app, _) = match self.session(&cx) {
             Ok(session) => session,
