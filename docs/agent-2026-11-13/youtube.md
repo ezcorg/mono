@@ -223,7 +223,8 @@ nothing else new (`--ignore-certificate-errors-spki-list`).
 **What happened.** The search page was loaded cold: the plugin had no
 answers, waited its 1.5 s, and let the page through
 ([before](shots/youtube-search-before.jpg)) while the annotation went on
-behind it (three model calls, 16 s). Reloaded a minute later, the feed
+behind it (three model calls, the last answer 31 s after the page).
+Reloaded a minute later, the feed
 came back without six items ([after](shots/youtube-search-after.jpg)),
 and the plugin's page said which and why
 ([review](shots/youtube-review.png)):
@@ -240,9 +241,10 @@ and the plugin's page said which and why
 None of the six was on the page after the reload
 (`shown_after_although_removed` is empty in the record); the two
 sponsored results and everything else were untouched. The watch page of
-a conference talk was loaded the same way: two model calls, 21
-recommendations (talks and lectures), nothing judged not worth it,
-nothing removed. No request failed at the proxy.
+a conference talk was loaded the same way: 21 recommendations (talks
+and lectures), nothing judged not worth it, nothing removed. Each
+reload brought a few results the first load had not, and one more model
+call for them. No request failed at the proxy.
 
 **A policy edit, live.** With everything still running, the policy was
 changed at the daemon to `not-worth-it: clickbait >= 950` and the search
@@ -252,11 +254,11 @@ back on the page at the first load
 decided from the stored labels. (The model was called again in that
 pass, for results the earlier loads had not contained.)
 
-**What it cost.** Five model calls for the two surfaces: 24,185 tokens
-settled against 56,246 reserved at admission (the daemon's debug line
-per call); ten calls and 41,966 tokens with the policy pass. At
-claude-haiku-5-5's output price for every token, which overstates it,
-0.021 USD.
+**What it cost.** Six model calls for the two surfaces, each loaded
+twice: 28,097 tokens settled against 65,017 reserved at admission (the
+daemon's debug line per call); ten calls and 41,966 tokens with the
+policy pass. At claude-haiku-5-5's output price for every token, which
+overstates it, 0.021 USD.
 
 **What the run found.**
 

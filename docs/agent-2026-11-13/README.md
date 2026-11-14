@@ -160,7 +160,7 @@ its output count includes thinking tokens.
 | 11-14 09:57 | through witmproxy and a child daemon (`inference::a_real_model_through_the_proxy`): one completion from a plugin ("Blue") and three items annotated with verdicts, 4.8 s; the grant scoped `state.day_tokens < 200000 && state.tokens < 30000` | 28 (completion); the annotate call's usage is not printed by the test: about 900 by the five-item run's proportions | 5 (completion); about 700 | about 0.0005 | 0.002 |
 | 11-14 14:30 to 14:46 | the live run's first attempts (a search page annotated before the proxy's header bug stopped the reloads; then one full run of two surfaces): not measured, the daemon did not yet log usage; by the later runs' size about 33,000 tokens | | | at most 0.017 | 0.02 |
 | 11-14 15:06 | the live run from clean state, six calls (the first with usage logged) | 27,392 in and out together | | at most 0.014 | 0.03 |
-| 11-14 15:31 | the recorded live run on the final code, five calls; then the policy-edit pass, five more | 41,966 in and out together | | at most 0.021 | 0.06 |
+| 11-14 15:31 | the recorded live run on the final code, six calls; then the policy-edit pass, four more | 41,966 in and out together | | at most 0.021 | 0.06 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
