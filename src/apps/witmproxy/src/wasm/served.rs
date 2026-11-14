@@ -1345,10 +1345,13 @@ fn resource<T, R: Clone + 'static>(
     accessor: &Accessor<T, WitmProxy>,
     self_: &Resource<R>,
 ) -> wasmtime::Result<R> {
-    Ok(accessor.with(|mut access| {
-        let state: &mut WitmProxyCtxView = &mut access.get();
-        state.table.get(self_).cloned()
-    })?)
+    use wasmtime::error::Context as _;
+    accessor
+        .with(|mut access| {
+            let state: &mut WitmProxyCtxView = &mut access.get();
+            state.table.get(self_).cloned()
+        })
+        .context("find the plugin's resource")
 }
 
 impl<T> HostInferenceClientWithStore<T> for WitmProxy {
@@ -1395,8 +1398,11 @@ impl<T> HostInferenceClientWithStore<T> for WitmProxy {
         };
         accessor.with(|mut access| {
             let store = &mut access.as_context_mut();
-            let reader = StreamReader::new(&mut *store, BodyStreamProducer::new(body))?;
-            let future = FutureReader::new(&mut *store, ended)?;
+            use wasmtime::error::Context as _;
+            let reader = StreamReader::new(&mut *store, BodyStreamProducer::new(body))
+                .context("make the completion's text stream")?;
+            let future =
+                FutureReader::new(&mut *store, ended).context("make the completion's ending")?;
             Ok(Ok((reader, future)))
         })
     }
@@ -1413,10 +1419,13 @@ impl<T> HostInferenceClientWithStore<T> for WitmProxy {
         accessor: &Accessor<T, Self>,
         rep: Resource<InferenceClient>,
     ) -> wasmtime::Result<()> {
-        accessor.with(|mut access| {
-            let state: &mut WitmProxyCtxView = &mut access.get();
-            state.table.delete(rep)
-        })?;
+        use wasmtime::error::Context as _;
+        accessor
+            .with(|mut access| {
+                let state: &mut WitmProxyCtxView = &mut access.get();
+                state.table.delete(rep)
+            })
+            .context("drop the plugin's resource")?;
         Ok(())
     }
 }
@@ -1436,10 +1445,13 @@ impl<T> HostAnnotatorClientWithStore<T> for WitmProxy {
         accessor: &Accessor<T, Self>,
         rep: Resource<AnnotatorClient>,
     ) -> wasmtime::Result<()> {
-        accessor.with(|mut access| {
-            let state: &mut WitmProxyCtxView = &mut access.get();
-            state.table.delete(rep)
-        })?;
+        use wasmtime::error::Context as _;
+        accessor
+            .with(|mut access| {
+                let state: &mut WitmProxyCtxView = &mut access.get();
+                state.table.delete(rep)
+            })
+            .context("drop the plugin's resource")?;
         Ok(())
     }
 }

@@ -10,6 +10,10 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+/// Why a lock of the tray's shared state is not poisoned: nothing that
+/// holds one panics (the broker's helpers `expect` the same).
+const LOCK: &str = "nothing panics while holding the tray's shared state";
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager as _, State};
 
@@ -383,7 +387,7 @@ pub struct GrantDto {
 /// rows (and close a "narrow" field mid-edit).
 #[tauri::command]
 pub fn list_grants(grants: State<'_, Arc<Mutex<GrantStore>>>) -> Vec<GrantDto> {
-    list_grants_in(&grants.lock().unwrap())
+    list_grants_in(&grants.lock().expect(LOCK))
 }
 
 fn list_grants_in(grants: &GrantStore) -> Vec<GrantDto> {
@@ -455,7 +459,7 @@ pub fn check_grant_narrowing(
     id: String,
     narrowing: NarrowingDto,
 ) -> Result<ScopeText, String> {
-    check_grant_narrowing_in(&grants.lock().unwrap(), &id, narrowing)
+    check_grant_narrowing_in(&grants.lock().expect(LOCK), &id, narrowing)
 }
 
 fn check_grant_narrowing_in(
@@ -499,7 +503,7 @@ async fn narrow_grant_in(
 ) -> Result<ScopeText, String> {
     // The same check the window ran while the human typed, again: the
     // window's answer is advice, this one is the gate.
-    check_grant_narrowing_in(&grants.lock().unwrap(), id, narrowing.clone())?;
+    check_grant_narrowing_in(&grants.lock().expect(LOCK), id, narrowing.clone())?;
     let Some(extra) = narrowing.into_narrowing() else {
         return Err("nothing to narrow by".to_string());
     };
@@ -508,7 +512,7 @@ async fn narrow_grant_in(
         .map_err(|d| icanhaz_host::broker::denied_text(&d))?;
     let (_, scope, _, _) = grants
         .lock()
-        .unwrap()
+        .expect(LOCK)
         .inspect(id)
         .map_err(|_| "that grant is no longer live".to_string())?;
     Ok(ScopeText::of(&scope))
@@ -627,7 +631,7 @@ pub struct SiteView {
 pub fn list_pairings(pairings: State<'_, Arc<Mutex<Pairings>>>) -> Vec<SiteView> {
     pairings
         .lock()
-        .unwrap()
+        .expect(LOCK)
         .list()
         .into_iter()
         .map(|(origin, kinds)| SiteView { origin, kinds })
@@ -637,13 +641,13 @@ pub fn list_pairings(pairings: State<'_, Arc<Mutex<Pairings>>>) -> Vec<SiteView>
 /// Forget all durable trust for a site (the "Sites" section's Forget button).
 #[tauri::command]
 pub fn forget_pairing(pairings: State<'_, Arc<Mutex<Pairings>>>, origin: String) {
-    pairings.lock().unwrap().revoke_origin(&origin);
+    pairings.lock().expect(LOCK).revoke_origin(&origin);
 }
 
 /// The approved-hosts allowlist (origins allowed to initiate requests).
 #[tauri::command]
 pub fn list_hosts(hosts: State<'_, Arc<Mutex<Hosts>>>) -> Vec<String> {
-    hosts.lock().unwrap().list()
+    hosts.lock().expect(LOCK).list()
 }
 
 /// Origins that have requested while unapproved — surfaced (no notification was sent)
@@ -652,7 +656,7 @@ pub fn list_hosts(hosts: State<'_, Arc<Mutex<Hosts>>>) -> Vec<String> {
 pub fn list_unknown_hosts(hosts: State<'_, Arc<Mutex<Hosts>>>) -> Vec<SiteView> {
     hosts
         .lock()
-        .unwrap()
+        .expect(LOCK)
         .list_unknown()
         .into_iter()
         .map(|(origin, kinds)| SiteView { origin, kinds })
@@ -661,12 +665,12 @@ pub fn list_unknown_hosts(hosts: State<'_, Arc<Mutex<Hosts>>>) -> Vec<SiteView> 
 
 #[tauri::command]
 pub fn add_host(hosts: State<'_, Arc<Mutex<Hosts>>>, origin: String) {
-    hosts.lock().unwrap().add(origin.trim());
+    hosts.lock().expect(LOCK).add(origin.trim());
 }
 
 #[tauri::command]
 pub fn remove_host(hosts: State<'_, Arc<Mutex<Hosts>>>, origin: String) {
-    hosts.lock().unwrap().remove(&origin);
+    hosts.lock().expect(LOCK).remove(&origin);
 }
 
 // ---- in-app error surface --------------------------------------------------
@@ -700,7 +704,7 @@ impl AppErrors {
     pub fn push(&self, message: impl Into<String>) {
         let message = message.into();
         eprintln!("icanhaz: {message}");
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.lock().expect(LOCK);
         let id = inner.next_id;
         inner.next_id += 1;
         inner.entries.push_back(ErrorEntry { id, message });
@@ -712,12 +716,19 @@ impl AppErrors {
 
 #[tauri::command]
 pub fn list_errors(errors: State<'_, AppErrors>) -> Vec<ErrorEntry> {
-    errors.0.lock().unwrap().entries.iter().cloned().collect()
+    errors
+        .0
+        .lock()
+        .expect(LOCK)
+        .entries
+        .iter()
+        .cloned()
+        .collect()
 }
 
 #[tauri::command]
 pub fn dismiss_error(errors: State<'_, AppErrors>, id: u64) {
-    errors.0.lock().unwrap().entries.retain(|e| e.id != id);
+    errors.0.lock().expect(LOCK).entries.retain(|e| e.id != id);
 }
 
 // ---- settings --------------------------------------------------------------
@@ -870,13 +881,13 @@ pub async fn remove_configuration(
 /// Forget every remembered site (durable pairings).
 #[tauri::command]
 pub fn clear_pairings(pairings: State<'_, Arc<Mutex<Pairings>>>) {
-    pairings.lock().unwrap().clear();
+    pairings.lock().expect(LOCK).clear();
 }
 
 /// Remove every approved host.
 #[tauri::command]
 pub fn clear_hosts(hosts: State<'_, Arc<Mutex<Hosts>>>) {
-    hosts.lock().unwrap().clear();
+    hosts.lock().expect(LOCK).clear();
 }
 
 /// Resolve a parked request. `allow=false` denies; otherwise approve with the optional
@@ -933,7 +944,7 @@ pub fn check_narrowing(
     // A foreign kind has no environment here: the asking host type-checks
     // the scope when it enforces it; only the sentences can be shown.
     if let Some(kind) = req.want.native() {
-        grants.lock().unwrap().check_scope(kind, &scope)?;
+        grants.lock().expect(LOCK).check_scope(kind, &scope)?;
     }
     Ok(ScopeText::of(&scope))
 }

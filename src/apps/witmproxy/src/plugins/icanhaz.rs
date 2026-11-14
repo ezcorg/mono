@@ -1491,7 +1491,8 @@ impl Icanhaz {
             .decide_one(mirror, subject, reuse, installed, one, |token| {
                 mirror.delegated_of(token).as_deref() == Some(std::slice::from_ref(&lent))
             })
-            .await?;
+            .await
+            .context("decide the annotator's component grant")?;
         // The plugin now lends its own model: a grant held only to be lent
         // is spent by nothing.
         if granted

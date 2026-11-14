@@ -284,6 +284,7 @@ pub const RESOURCES_INSTANCE: &str = "icanhaz:nocap/resources@0.1.0";
 /// connection closes (wRPC carries no drop of its own). Returns whether a
 /// live handle was released; only the connection that minted it can.
 pub async fn release_handle(client: &Client, handle: Bytes) -> anyhow::Result<bool> {
+    use anyhow::Context as _;
     use wrpc_transport::InvokeExt as _;
     let no_paths: [&[Option<usize>]; 0] = [];
     let ((released,), _) = client
@@ -294,7 +295,8 @@ pub async fn release_handle(client: &Client, handle: Bytes) -> anyhow::Result<bo
             (handle,),
             no_paths,
         )
-        .await?;
+        .await
+        .context("invoke resources.drop")?;
     Ok(released)
 }
 
