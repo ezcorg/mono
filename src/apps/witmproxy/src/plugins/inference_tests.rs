@@ -32,14 +32,6 @@ use crate::plugins::capabilities::Capability as PluginCapability;
 use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability as WitCapability;
 
-/// The consent a child runs with in the tests that configure it over its
-/// socket: yes to everything. Under the default `auto` the child approves
-/// its owner's plugins (`inference` and the annotator included: the
-/// maintainer's decision, m70), but not the operator's `configuration`
-/// grants these tests set the stand-in backend and the rubric with; an
-/// embedded daemon is configured in-process and runs the default.
-const YES: &str = "test-yes";
-
 /// `fut`, or a failure naming `what` after ten seconds: a state the test
 /// waits on that never comes fails the test rather than hanging it.
 async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
@@ -740,7 +732,7 @@ async fn inference_through_the_proxy(under: Under, mode: &str) {
 
 #[tokio::test]
 async fn inference_through_a_child_daemon() {
-    inference_through_the_proxy(under_child_consenting(Some(YES)).await, "child").await;
+    inference_through_the_proxy(under_child().await, "child").await;
 }
 
 #[tokio::test]
@@ -1010,7 +1002,7 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
 
 #[tokio::test]
 async fn annotate_through_a_child_daemon() {
-    annotate_through_the_proxy(under_child_consenting(Some(YES)).await, "child").await;
+    annotate_through_the_proxy(under_child().await, "child").await;
 }
 
 #[tokio::test]
@@ -1104,7 +1096,7 @@ async fn a_real_model_through_the_proxy() {
     }
     const MODEL: &str = "claude-haiku-5-5";
     const REAL_BUDGET: &str = "state.day_tokens < 200000 && state.tokens < 30000";
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     // The rubric's model is the real one; no rules, so the model decides.
     #[allow(irrefutable_let_patterns)] // without `embedded`, `Wire` is all there is
     if let Configure::Wire(operator) = &under.configure {
@@ -1201,7 +1193,7 @@ const STORED_ALLOWANCE: Duration = Duration::from_secs(2);
 #[tokio::test]
 async fn a_stalled_daemon_costs_each_call_one_deadline_at_most() {
     const DEADLINE: Duration = Duration::from_secs(3);
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let stand_in = stand_in().await;
     configure(
         &under.configure,
@@ -1301,7 +1293,7 @@ async fn a_stalled_daemon_costs_each_call_one_deadline_at_most() {
 /// daemon's own call on it has ended).
 #[tokio::test]
 async fn removal_while_annotating_ends_the_work_and_releases_the_sessions() {
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let mut stand_in = stand_in().await;
     configure_with(
         &under.configure,
@@ -1368,23 +1360,17 @@ async fn removal_while_annotating_ends_the_work_and_releases_the_sessions() {
 
 /// The maintainer's decision (m70): in a daemon witmproxy owns, the install
 /// is the consent. Under the default `auto` consent a plugin that asks for
-/// `inference` and the annotator gets both, and calls them. The child has
-/// `echo` from witmproxy's environment (`ICANHAZ_ECHO`, which it passes on
-/// as a provider's settings); the embedded daemon is configured as its
-/// tray would, in-process.
+/// `inference` and the annotator gets both, and calls them. The child is
+/// configured by its operator on its own socket (m70, b), the embedded
+/// daemon as its tray would, in-process.
 async fn an_owned_daemon_grants_both(under: Under, mode: &str) {
     let stand_in = stand_in().await;
-    if matches!(&under.configure, Configure::Wire(_)) {
-        // The operator's configuration grant is not the owner's: refused
-        // under `auto`; the provider comes from the environment instead.
-    } else {
-        configure(
-            &under.configure,
-            &stand_in.base_url,
-            "clickbait: you won't believe",
-        )
-        .await;
-    }
+    configure(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+    )
+    .await;
     let p = proxied(&under.icanhaz).await;
     install_asking(
         &p.registry,
@@ -1406,27 +1392,17 @@ async fn an_owned_daemon_grants_both(under: Under, mode: &str) {
     .await;
     let model = said(&h, "x-witm-inference");
     assert!(model.ends_with(": hello owned"), "{mode}: {model}");
-    let labels = said(&h, "x-witm-annotations");
-    if matches!(&under.configure, Configure::Wire(_)) {
-        // The default rubric names a model no backend serves here: the
-        // annotator answers, its model call fails.
-        assert!(labels.starts_with("failed,"), "{mode}: {labels}");
-    } else {
-        assert_eq!(
-            labels, "annotated,model,not-worth-it,clickbait=1000",
-            "{mode}"
-        );
-    }
+    assert_eq!(
+        said(&h, "x-witm-annotations"),
+        "annotated,model,not-worth-it,clickbait=1000",
+        "{mode}"
+    );
     (under.stop)().await;
 }
 
 #[tokio::test]
 async fn an_owned_child_grants_a_plugins_model_and_annotator() {
-    an_owned_daemon_grants_both(
-        under_child_with(None, &[("ICANHAZ_ECHO", "1")]).await,
-        "child",
-    )
-    .await;
+    an_owned_daemon_grants_both(under_child().await, "child").await;
 }
 
 #[cfg(feature = "embedded")]
@@ -1477,7 +1453,7 @@ async fn an_owned_daemon_with_no_provider_spends_nothing() {
 /// in flight, nor is answered from it.
 #[tokio::test]
 async fn two_plugins_do_not_share_work_in_flight() {
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let mut stand_in = stand_in().await;
     configure_with(
         &under.configure,
@@ -1578,7 +1554,7 @@ const TWIN: &str = "wasm-test-twinplugn";
 /// reaches the mirror.
 #[tokio::test]
 async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let mut stand_in = stand_in().await;
     configure(&under.configure, &stand_in.base_url, "").await;
     let icanhaz = under
@@ -1673,7 +1649,7 @@ async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
 /// annotator out.
 #[tokio::test]
 async fn an_annotator_revoked_reads_as_unavailable_and_its_lent_budget_with_it() {
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let stand_in = stand_in().await;
     configure(
         &under.configure,
@@ -1759,7 +1735,7 @@ async fn an_annotator_revoked_reads_as_unavailable_and_its_lent_budget_with_it()
 #[tokio::test]
 async fn a_call_past_its_deadline_leaves_the_session_to_the_others() {
     const DEADLINE: Duration = Duration::from_secs(3);
-    let under = under_child_consenting(Some(YES)).await;
+    let under = under_child().await;
     let mut stand_in = stand_in().await;
     configure_with(&under.configure, &stand_in.base_url, "", "heldecho").await;
     let icanhaz = under.icanhaz.clone().with_inference_timeout(DEADLINE);
@@ -1912,5 +1888,78 @@ async fn two_plugins_spend_two_budgets() {
     assert!(r.starts_with("ok "), "the twin's budget is its own: {r}");
     assert_eq!(spent(&b), 210);
     assert_eq!(spent(&a), 210 * calls);
+    (under.stop)().await;
+}
+
+/// The operator's decision (m70, b), end to end under `child` with the
+/// default consent: the operator configures the owned daemon with the
+/// `icanhaz` command line on the child's own socket (`<dir>/icanhazd.sock`),
+/// a backend (so a key can be given this way too, kept in the daemon's
+/// store) and the rubric, and the next annotate verdict follows the policy
+/// set.
+#[tokio::test]
+async fn the_operator_configures_an_owned_child_with_the_command_line() {
+    let under = under_child_with(None, &[]).await;
+    let socket = under
+        ._dir
+        .path()
+        .join("icanhaz")
+        .join(crate::plugins::icanhaz_daemon::CHILD_SOCKET);
+    let cli = icanhazd().with_file_name("icanhaz");
+    let configure = |args: &[&str]| {
+        let out = std::process::Command::new(&cli)
+            .arg("capability")
+            .arg("configure")
+            .args(args)
+            .arg("--daemon")
+            .arg(format!("unix:{}", socket.display()))
+            // Never a provider of this shell's.
+            .env_remove("ICANHAZ_ANTHROPIC_API_KEY")
+            .env_remove("ICANHAZ_WS")
+            .output()
+            .expect("icanhaz runs");
+        assert!(
+            out.status.success(),
+            "icanhaz capability configure {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    configure(&["inference", "local", "kind:select=echo", "models=echo"]);
+    configure(&[
+        "annotate",
+        "default",
+        "model=echo",
+        "rules=clickbait: you won't believe",
+        "policy=worth-it: clickbait >= 700",
+    ]);
+    let p = proxied(&under.icanhaz).await;
+    install_asking(
+        &p.registry,
+        vec![
+            wanted_capability(CapabilityKind::Inference, "state.tokens < 30000"),
+            wanted_capability(CapabilityKind::Annotator, "true"),
+        ],
+    )
+    .await;
+    let h = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-infer", "configured"),
+            ("x-witm-max-tokens", "100"),
+            ("x-witm-annotate", CLICKBAIT),
+        ],
+    )
+    .await;
+    assert!(
+        said(&h, "x-witm-inference").ends_with(": configured"),
+        "{h:?}"
+    );
+    // The operator's policy, not the default (which calls clickbait not
+    // worth it).
+    assert_eq!(
+        said(&h, "x-witm-annotations"),
+        "annotated,model,worth-it,clickbait=1000"
+    );
     (under.stop)().await;
 }

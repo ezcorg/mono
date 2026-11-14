@@ -7,10 +7,10 @@
 //!
 //! Why here and not beside noshorts' tests in the plugin's crate: the
 //! daemon and the operator's hand on its rubric are this crate's test
-//! scaffolding (`modes_tests`), private to it. The child runs `test-yes`
-//! (a human saying yes to everything) only for the operator's
-//! `configuration` grants that set the rubric: under the default `auto`
-//! it approves the plugin's annotator itself (m70), and refuses those.
+//! scaffolding (`modes_tests`), private to it. The child runs its default
+//! `auto` consent: it approves the plugin's annotator (m70), and the
+//! operator's `configuration` grants on its own socket that set the rubric
+//! (m70, b).
 //!
 //! The rubric is rules only, under the `echo` model (no network, no model):
 //! the phrases below, found in the fixtures' titles, draft `clickbait` at
@@ -33,10 +33,6 @@ use witmproxy_plugin_ytfilter::feed::Feed;
 use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, content_scope, request_scope};
 
 use crate::test_utils::ytfilter_plugin_path;
-
-/// The consent the child daemon runs with: yes to everything, for the
-/// operator's `configuration` grants (see `inference_tests.rs`).
-const YES: &str = "test-yes";
 
 /// Phrases from the search fixtures' titles. "hip hop" picks a title with
 /// an `&` in it, which the review page must escape. "tankers" (one Short,
@@ -873,12 +869,12 @@ async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
 
 #[tokio::test]
 async fn the_fixtures_through_the_proxy_under_a_child_daemon() {
-    the_fixtures_through_the_proxy(under_child_consenting(Some(YES)).await, "child").await;
+    the_fixtures_through_the_proxy(under_child().await, "child").await;
 }
 
 #[tokio::test]
 async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
-    a_revoked_annotator_stops_the_filter(under_child_consenting(Some(YES)).await, "child").await;
+    a_revoked_annotator_stops_the_filter(under_child().await, "child").await;
 }
 
 // One mode only (the body takes any `Under`): under `embedded` as well it
