@@ -2078,6 +2078,8 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 }),
                 None,
                 false,
+                // `request-for` is an application's: never the operator's.
+                false,
             )
             .await;
         let issued = match issued {

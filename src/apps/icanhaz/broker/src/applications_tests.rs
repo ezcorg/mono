@@ -3529,3 +3529,88 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
         .unwrap();
     assert!(beta.is_err(), "{beta:?}");
 }
+
+/// The operator's decision (m70, b): under `auto-for:<owner>`, a
+/// `configuration` request (read or write, any of the daemon's own
+/// declarations) from the operator's connection, the daemon's own `0600`
+/// Unix socket from its own uid (`ReqCtx::is_operator`, decided at accept by
+/// `serve::Locality`), is approved: whoever holds the operator's access may
+/// configure, as the tray's human could. From anyone else it is refused: an
+/// application session (the owner's included: a plugin host is not the
+/// operator), an anonymous loopback (`ws://`) caller, an iroh peer.
+#[tokio::test]
+async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
+    use crate::broker::ConfigurationRequest;
+    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let want = |capability: &str, write: bool| {
+        CapabilityKind::Configuration(ConfigurationRequest {
+            capability: capability.into(),
+            write,
+        })
+    };
+    let operator = d
+        .socket_with(ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(CHANNEL.to_string()),
+            operator: true,
+            ..Default::default()
+        })
+        .await;
+    for (capability, write) in [("annotate", true), ("inference", true), ("annotate", false)] {
+        let granted =
+            broker_client::request(&operator, (), &want(capability, write), "configure", None)
+                .await
+                .unwrap();
+        assert!(granted.is_ok(), "{capability} write={write}: {granted:?}");
+    }
+    // A loopback caller (`ws://`, or the socket from another uid): refused.
+    let loopback = d.local().await;
+    let refused = broker_client::request(&loopback, (), &want("annotate", true), "r", None)
+        .await
+        .unwrap();
+    assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
+    // An iroh peer: refused.
+    let peer = d
+        .socket_with(ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(CHANNEL.to_string()),
+            peer: Some(ezcap::Keypair::generate().unwrap().public()),
+            ..Default::default()
+        })
+        .await;
+    let refused = broker_client::request(&peer, (), &want("annotate", true), "r", None)
+        .await
+        .unwrap();
+    assert!(refused.is_err(), "{refused:?}");
+    // The owner's application session, even on the operator's socket:
+    // refused, by `broker.request` and by `request-for`.
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", key.public()).unwrap();
+    let conn = crate::next_connection();
+    let owner = d
+        .socket_with(ReqCtx {
+            conn: Some(conn),
+            channel: Some(CHANNEL.to_string()),
+            operator: true,
+            ..Default::default()
+        })
+        .await;
+    session(&owner, (), "witmproxy", &key, &d.identity(), CHANNEL)
+        .await
+        .expect("session");
+    let refused = broker_client::request(&owner, (), &want("annotate", true), "r", None)
+        .await
+        .unwrap();
+    assert!(refused.is_err(), "the owner's session: {refused:?}");
+    let refused = client::request_for(
+        &owner,
+        (),
+        "p",
+        &want("annotate", true),
+        &scope("true"),
+        "r",
+    )
+    .await
+    .unwrap();
+    assert!(refused.is_err(), "the owner's request-for: {refused:?}");
+}

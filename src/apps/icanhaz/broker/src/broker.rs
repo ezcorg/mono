@@ -194,6 +194,17 @@ pub enum Consent {
     ///   (`child`, `embedded`), the install is the consent; spending is gated
     ///   by the operator configuring a provider, not by a prompt.
     ///
+    /// - a `configuration` grant (read or write, any of the daemon's own
+    ///   declarations: the inference backends, the annotate rubric), asked
+    ///   for on the operator's connection: the daemon's own `0600` Unix
+    ///   socket from its own uid (`ReqCtx::is_operator`, decided at accept
+    ///   by `serve::Locality`, access round 3), anonymous, with no
+    ///   application session on it. The operator's decision (m70, b):
+    ///   whoever holds the operator's access may configure, as the tray's
+    ///   human could. Never loopback TCP, never iroh, never an application
+    ///   session (`owner`'s included: a plugin host is not the operator).
+    ///   In practice a `child` (an embedded daemon serves no socket).
+    ///
     /// Every other native kind (a process, a filesystem root, a terminal, a
     /// workspace, a watch, configuration, components, any other component
     /// interface) is refused, whoever asks, `owner` included: no plugin
@@ -221,7 +232,9 @@ impl Consent {
 
     /// `asker` is the application whose proved session made the request
     /// (`applications.request-for`), `None` for any other caller: what
-    /// `auto-for:<owner>` trusts, never the requester's name.
+    /// `auto-for:<owner>` trusts, never the requester's name. `operator`:
+    /// the request came on the operator's connection
+    /// ([`crate::AsOrigin::is_operator`]).
     pub async fn decide(
         &self,
         want: &Want,
@@ -229,6 +242,7 @@ impl Consent {
         reason: &str,
         requester: &str,
         asker: Option<&str>,
+        operator: bool,
     ) -> Decision {
         match self {
             Consent::AutoApprove => Decision::Approve {
@@ -243,6 +257,7 @@ impl Consent {
                 let approved = match want {
                     Want::Foreign { .. } => true,
                     Want::Native(CapabilityKind::Provided(p)) => p.app == *owner,
+                    Want::Native(CapabilityKind::Configuration(_)) => operator && asker.is_none(),
                     Want::Native(kind) => {
                         asker == Some(owner.as_str()) && owner_plugins_may_ask(kind)
                     }
@@ -4161,6 +4176,7 @@ impl BrokerProvider {
         application: Option<ForApplication>,
         anonymous_connection: Option<u64>,
         remote_session: bool,
+        operator: bool,
     ) -> Result<Issued, Denied> {
         // An anonymous caller's share, before anyone is asked (and again at
         // issue, under the lock, for requests racing each other).
@@ -4317,6 +4333,7 @@ impl BrokerProvider {
                 &reason,
                 &requester,
                 application.as_ref().map(|a| a.app.as_str()),
+                operator && application.is_none(),
             )
             .await
         {
@@ -4422,7 +4439,14 @@ impl BrokerProvider {
     pub(crate) async fn ask(&self, want: &Want, reason: &str, requester: &str) -> bool {
         matches!(
             self.consent
-                .decide(want, &EzScope::unrestricted(), reason, requester, None)
+                .decide(
+                    want,
+                    &EzScope::unrestricted(),
+                    reason,
+                    requester,
+                    None,
+                    false
+                )
                 .await,
             Decision::Approve { .. }
         )
@@ -4487,6 +4511,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 None,
                 anonymous_connection,
                 cx.peer().is_some() && cx.application().is_some(),
+                cx.is_operator(),
             )
             .await;
         Ok(issued.map(|i| GrantReply {
@@ -4576,7 +4601,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         };
         match self
             .consent
-            .decide(&want, &scope, &reason, &requester, None)
+            .decide(&want, &scope, &reason, &requester, None, false)
             .await
         {
             Decision::Deny(denied) => {
@@ -6046,7 +6071,7 @@ mod tests {
             async move {
                 matches!(
                     consent
-                        .decide(&want, &EzScope::unrestricted(), "r", "q", None)
+                        .decide(&want, &EzScope::unrestricted(), "r", "q", None, false)
                         .await,
                     Decision::Approve { .. }
                 )
