@@ -1124,11 +1124,13 @@ fn valid_kind_path(kind: &str) -> bool {
 
 /// Whether `pin` may be what a grant is pinned to: shown at consent and
 /// handed to the provider, so bounded like a subject.
+/// A pin is shown at consent beside the application and the kind, and
+/// names what the grant acts on at the provider (a plugin id): an
+/// identifier, by the subject's grammar, not text (host review of provided,
+/// item 11: a bidi override or a zero-width character made one plugin's id
+/// read as another's).
 fn valid_pin(pin: &str) -> Result<(), String> {
-    if pin.is_empty() || pin.len() > 128 || pin.chars().any(char::is_control) {
-        return Err("a pin is 1 to 128 bytes, no control characters".to_string());
-    }
-    Ok(())
+    valid_subject(pin).map_err(|e| e.replace("a subject", "a pin"))
 }
 
 fn resolve_wit(wit: &[u8]) -> Result<wit_parser::Resolve, Denied> {

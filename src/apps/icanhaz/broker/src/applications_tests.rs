@@ -2937,3 +2937,43 @@ fn the_daemons_and_its_standards_namespaces_are_not_application_names() {
     }
 }
 
+/// Host review of provided, item 11: a pin is shown at consent beside the
+/// application and the kind, so it is an identifier like a subject: a bidi
+/// override or a zero-width character made one plugin's id read as
+/// another's.
+#[tokio::test]
+async fn a_pin_is_an_identifier_not_text() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .expect("declared");
+    for pin in ["@ezco/\u{202e}stroh", "@ezco/no\u{200b}shorts", "a b"] {
+        let r = d
+            .broker
+            .request_scoped(
+                ReqCtx::default(),
+                provided("witmproxy", STORAGE, Some(pin)),
+                scope("true"),
+                "r".into(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(r.is_err(), "{pin:?} is refused as a pin: {r:?}");
+    }
+    let ok = d
+        .broker
+        .request_scoped(
+            ReqCtx::default(),
+            provided("witmproxy", STORAGE, Some("@ezco/noshorts")),
+            scope("true"),
+            "r".into(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(ok.is_ok(), "{ok:?}");
+}
