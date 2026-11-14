@@ -215,11 +215,12 @@ pub fn register_component_envs_for(
 //
 // The generated `serve` hands back, per function, a stream of futures that
 // own the invocation's context: nothing outside them can see which
-// invocation a future is. But the stream is in order and one to one (wRPC's
-// `serve_values` decodes each invocation's parameters in turn, and the
-// generated code maps each to one future), so a `Serve` in front of the
-// server that notes each invocation's reset token as the generated code
-// takes it knows, for each future that comes out, whose it is. A handler
+// invocation a future is. But the generated code maps each item of wRPC's
+// decoded stream (`serve_values`) to one future, in order, and the decoded
+// stream tells its server each item as it yields it
+// (`Serve::decoded_hook`), so a `Serve` in front of the server that notes
+// each invocation's reset token there knows, for each future that comes
+// out, whose it is. A handler
 // waiting a long time for nothing (the `changes` long-poll, a consent prompt)
 // is dropped when its caller resets the stream instead of running to its
 // own end.
@@ -327,19 +328,25 @@ where
             + 'static
             + use<'a, S>,
     > {
-        let queue = self.queue(instance, func);
-        let invocations = self
-            .inner
+        self.inner
             .serve(instance, func, paths)
             .await
-            .context("serve the function")?;
-        Ok(invocations.map(move |inv| {
-            let token = inv.as_ref().ok().and_then(|(cx, _, _)| cx.reset());
+            .context("serve the function")
+    }
+
+    /// Each invocation's token, in the order the decoded stream yields it,
+    /// which is the order the generated code makes their futures.
+    fn decoded_hook(
+        &self,
+        instance: &str,
+        func: &str,
+    ) -> Option<wrpc_transport::DecodedHook<Self::Context>> {
+        let queue = self.queue(instance, func);
+        Some(Arc::new(move |cx: Option<&S::Context>| {
             queue
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .push_back(token);
-            inv
+                .push_back(cx.and_then(AsOrigin::reset));
         }))
     }
 }
@@ -830,7 +837,14 @@ async fn serve_ws_mux<S>(
         let srv = Arc::clone(&srv);
         let wire::Stream { id, tx, rx } = stream;
         invocations.spawn(async move {
-            if let Err(err) = srv.accept(cx, tx, rx).await {
+            // The header within a deadline (item 3): a stream that never
+            // sends one is given up, its slot freed once it lingers out.
+            let accepted = tokio::time::timeout(
+                wrpc_transport::serve::PARAMS_DEADLINE,
+                srv.accept(cx, tx, rx),
+            )
+            .await;
+            if let Ok(Err(err)) = accepted {
                 tracing::error!(?err, id, "WS mux invocation failed");
             }
         });
@@ -1203,7 +1217,14 @@ pub async fn serve_local_all(
                 // Accept off the loop: reading the invocation's header waits
                 // on the client, and one slow client must not hold up the next.
                 invocations.spawn(async move {
-                    if let Err(err) = srv.accept(cx, tx, rx).await {
+                    // The header within a deadline (item 3): a stream that never
+                    // sends one is given up, its slot freed once it lingers out.
+                    let accepted = tokio::time::timeout(
+                        wrpc_transport::serve::PARAMS_DEADLINE,
+                        srv.accept(cx, tx, rx),
+                    )
+                    .await;
+                    if let Ok(Err(err)) = accepted {
                         tracing::error!(?err, "local invocation failed");
                     }
                 });

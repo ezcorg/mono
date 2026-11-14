@@ -359,3 +359,128 @@ async fn an_unproved_socket_has_a_small_share_of_streams() {
         "one more closes it"
     );
 }
+
+/// `f(x: string) -> string` served the way the generated code serves a
+/// function (`serve_values`), answering at once; returns when serving.
+async fn echo_function(srv: &Arc<MuxServer>, instance: &'static str, func: &'static str) {
+    use futures::TryStreamExt as _;
+    use wrpc_transport::ServeExt as _;
+    let invocations = srv
+        .serve_values::<(String,), (String,)>(instance, func, Arc::from([]))
+        .await
+        .expect("serve");
+    tokio::spawn(async move {
+        let mut invocations =
+            std::pin::pin!(invocations.map_ok(|(_cx, (x,), _rx, reply)| async move {
+                let _ = reply((x,)).await;
+            }));
+        while let Some(inv) = invocations.next().await {
+            if let Ok(fut) = inv {
+                tokio::spawn(fut);
+            }
+        }
+    });
+}
+
+/// The first frame of an invocation of `instance#func` whose parameters
+/// never come: the header, and nothing.
+fn stalled(id: u32, instance: &str, func: &str) -> tokio_websockets::Message {
+    frame(id, 0, &header(instance, func))
+}
+
+/// Host review of provided, item 3: wRPC decoded one invocation's
+/// parameters after another with no deadline, so a header and nothing more
+/// froze the function for everyone. Now another caller of the same
+/// function is answered meanwhile.
+#[tokio::test]
+async fn a_stalled_invocation_does_not_hold_up_its_function() {
+    let srv = Arc::new(MuxServer::default());
+    echo_function(&srv, "test:mux/echo@0.1.0", "echo").await;
+    let addr = mux_daemon(Arc::clone(&srv)).await;
+    let mut ws = raw_socket(addr).await;
+    ws.send(stalled(1, "test:mux/echo@0.1.0", "echo"))
+        .await
+        .expect("send");
+    let client = icanhaz_client::MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+    let paths: &[&[Option<usize>]] = &[];
+    let reply = icanhaz_client::Client::call(
+        Duration::from_secs(3),
+        client.invoke_values::<_, (String,), (String,), _>(
+            (),
+            "test:mux/echo@0.1.0",
+            "echo",
+            ("hi".to_string(),),
+            paths,
+        ),
+    )
+    .await
+    .expect("answered while another invocation stalls");
+    assert_eq!(reply.0 .0, "hi");
+    drop(ws);
+}
+
+/// Item 3, the other half: `accept` held the handlers' lock while it waited
+/// for room in a function's full channel, so stalled invocations of one
+/// function froze every other function on every socket. Now a full channel
+/// refuses the invocation and other functions are served.
+#[tokio::test]
+async fn a_full_function_does_not_hold_up_the_others() {
+    let srv = Arc::new(MuxServer::default());
+    // A function whose invocations are never taken at all.
+    let _never = srv
+        .serve("test:mux/full@0.1.0", "f", Arc::from([]))
+        .await
+        .expect("serve");
+    echo_function(&srv, "test:mux/echo@0.1.0", "echo").await;
+    let addr = mux_daemon(Arc::clone(&srv)).await;
+    // More invocations than its channel holds, over sockets within their
+    // share of streams.
+    let mut sockets = Vec::new();
+    for s in 0..20u32 {
+        let mut ws = raw_socket(addr).await;
+        for i in 1..=60u32 {
+            ws.feed(stalled(i, "test:mux/full@0.1.0", "f"))
+                .await
+                .expect("send");
+        }
+        // A ping behind them: its pong says the daemon read every frame
+        // before it (and spawned their accepts).
+        ws.send(tokio_websockets::Message::ping(Bytes::from_static(b"p")))
+            .await
+            .expect("ping");
+        sockets.push(ws);
+        let _ = s;
+    }
+    for ws in &mut sockets {
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(10), ws.next())
+                .await
+                .expect("the daemon reads the socket")
+                .expect("open")
+                .expect("a message");
+            if msg.is_pong() {
+                break;
+            }
+        }
+    }
+    // The accepts themselves run on tasks of their own: let them.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let client = icanhaz_client::MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+    let paths: &[&[Option<usize>]] = &[];
+    let reply = icanhaz_client::Client::call(
+        Duration::from_secs(5),
+        client.invoke_values::<_, (String,), (String,), _>(
+            (),
+            "test:mux/echo@0.1.0",
+            "echo",
+            ("hi".to_string(),),
+            paths,
+        ),
+    )
+    .await
+    .expect("another function is served");
+    assert_eq!(reply.0 .0, "hi");
+    drop(sockets);
+}

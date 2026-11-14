@@ -169,6 +169,10 @@ fn map_host_resources(
 /// are not counted; whoever consumes a stream bounds it.
 pub const MAX_CALL_PARAMS: usize = 8 << 20;
 
+/// How long routing a store-component call (reading its token or handle
+/// from the wire, composing its chain) may take.
+pub const ROUTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
 // ==============================================================================
 // Store limits
 // ==============================================================================
@@ -1638,7 +1642,10 @@ where
             let io_streams = Arc::clone(&io_streams);
             handlers.spawn(async move {
                 let mut invocations = pin!(invocations);
+                // The routing tasks, owned by this function's loop.
+                let mut routing = JoinSet::new();
                 while let Some(inv) = invocations.next().await {
+                    while routing.try_join_next().is_some() {}
                     let (cx, tx, rx) = match inv {
                         Ok(inv) => inv,
                         Err(err) => {
@@ -1647,29 +1654,51 @@ where
                         }
                     };
                     let conn = cx.connection();
-                    let res = serve_one(
-                        &router,
-                        &iface,
-                        &name,
-                        &param_names,
-                        &params_ty,
-                        &results_ty,
-                        &host_resources,
-                        &io_streams,
-                        conn,
-                        tx,
-                        rx,
-                    )
-                    .await;
-                    if let Err(err) = res {
-                        let chain: Vec<String> = err.chain().map(|e| e.to_string()).collect();
-                        #[cfg(test)]
-                        eprintln!("invocation {iface}#{name} refused: {}", chain.join(" <- "));
-                        tracing::warn!(
-                            iface = %iface, func = %name, conn,
-                            "invocation refused: {}", chain.join(" <- ")
-                        );
-                    }
+                    // Routed on a task of its own, within a deadline: routing
+                    // reads the call's first argument from the wire, and a
+                    // caller that sent a header and nothing more used to hold
+                    // up this function's every later call (host review of
+                    // provided, item 3; the route's critique 4).
+                    let (router, iface, name) =
+                        (Arc::clone(&router), Arc::clone(&iface), Arc::clone(&name));
+                    let (param_names, params_ty, results_ty) = (
+                        Arc::clone(&param_names),
+                        Arc::clone(&params_ty),
+                        Arc::clone(&results_ty),
+                    );
+                    let (host_resources, io_streams) =
+                        (Arc::clone(&host_resources), Arc::clone(&io_streams));
+                    routing.spawn(async move {
+                        let res = tokio::time::timeout(
+                            ROUTE_DEADLINE,
+                            serve_one(
+                                &router,
+                                &iface,
+                                &name,
+                                &param_names,
+                                &params_ty,
+                                &results_ty,
+                                &host_resources,
+                                &io_streams,
+                                conn,
+                                tx,
+                                rx,
+                            ),
+                        )
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!("not routed within {ROUTE_DEADLINE:?}"))
+                        });
+                        if let Err(err) = res {
+                            let chain: Vec<String> = err.chain().map(|e| e.to_string()).collect();
+                            #[cfg(test)]
+                            eprintln!("invocation {iface}#{name} refused: {}", chain.join(" <- "));
+                            tracing::warn!(
+                                iface = %iface, func = %name, conn,
+                                "invocation refused: {}", chain.join(" <- ")
+                            );
+                        }
+                    });
                 }
             });
         }
