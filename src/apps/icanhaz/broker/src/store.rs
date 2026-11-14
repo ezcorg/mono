@@ -276,6 +276,10 @@ impl Store {
         now: i64,
         quota: Quota,
     ) -> Result<std::result::Result<(), String>> {
+        // Deferred, and safe so: its first statement is a write (the expired
+        // rows' `DELETE`), which takes the write lock under the busy timeout
+        // before anything is read, so no stale read has to be upgraded
+        // (test `an_answer_written_beside_other_writers_is_stored`).
         let mut tx = self.db.pool.begin().await?;
         sqlx::query(
             "DELETE FROM owned_state WHERE owner = ? AND space = ? AND expires IS NOT NULL AND expires <= ?",
@@ -714,6 +718,64 @@ mod tests {
             failed
         );
         assert_eq!(store.state_counter("budget", "provider:day").await?, 48);
+        Ok(())
+    }
+
+    /// The owned state store's write (annotate's answers) racing other
+    /// writers: every answer lands. `owned_set` opens with a write (the
+    /// expired rows' `DELETE`), so its transaction holds the write lock
+    /// before it reads the quota, and the busy timeout applies.
+    #[tokio::test]
+    async fn an_answer_written_beside_other_writers_is_stored() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source).await?;
+        let quota = Quota {
+            bytes: 1 << 20,
+            keys: 1000,
+        };
+        let mut failed = Vec::new();
+        for round in 0..3 {
+            let mut tasks = tokio::task::JoinSet::new();
+            for i in 0..16 {
+                let answers = store.clone();
+                tasks.spawn(async move {
+                    let entries = vec![(format!("a/{round}/{i}"), b"labels".to_vec())];
+                    match answers
+                        .owned_set("annotate", "holder", &entries, None, 0, quota)
+                        .await
+                    {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(why)) => Err(anyhow::anyhow!("refused: {why}")),
+                        Err(e) => Err(e),
+                    }
+                    .context("answer")
+                });
+                let writer = store.clone();
+                tasks.spawn(async move {
+                    writer
+                        .state_set("grant", &format!("row-{round}-{i}"), b"counters")
+                        .await
+                        .context("set")
+                });
+            }
+            while let Some(done) = tasks.join_next().await {
+                if let Err(e) = done.expect("ran") {
+                    failed.push(format!("{e:#}"));
+                }
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} writes failed: {:?}",
+            failed.len(),
+            failed
+        );
+        let keys: Vec<String> = (0..3)
+            .flat_map(|r| (0..16).map(move |i| format!("a/{r}/{i}")))
+            .collect();
+        let stored = store.owned_get("annotate", "holder", &keys, 0).await?;
+        assert!(stored.iter().all(Option::is_some), "every answer stored");
         Ok(())
     }
 }
