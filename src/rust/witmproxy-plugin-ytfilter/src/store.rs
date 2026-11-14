@@ -34,6 +34,8 @@ pub const STATE_PREFIX: &str = "s/";
 pub const RUBRIC_KEY: &str = "s/rubric";
 /// The bounded list of the last removals ([`Removal`]s, newest first).
 pub const REMOVALS_KEY: &str = "s/removals";
+/// This minute's count of fresh asks ([`Asks`]).
+pub const ASKS_KEY: &str = "s/asks";
 /// How many removals the review page can show.
 pub const MAX_REMOVALS: usize = 200;
 
@@ -207,6 +209,53 @@ pub fn push_removals(list: &mut Vec<Removal>, fresh: Vec<Removal>) {
     *list = merged;
 }
 
+/// The cap on fresh asks (host review m73, finding 1): how many items not
+/// seen before were asked about in the current minute. A fixed window
+/// (the minute of the clock) rather than a sliding one: it lets through at
+/// most twice the cap across a minute's boundary, and needs one small
+/// record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asks {
+    /// Unix minutes.
+    pub minute: u64,
+    pub count: u32,
+    /// Whether this minute's "over the cap" line was logged.
+    pub warned: bool,
+}
+
+impl Asks {
+    /// How many of `fresh` items may be asked about at `now` (Unix seconds)
+    /// under `per_minute`, counted in; and whether to log, once a minute,
+    /// that some were not.
+    pub fn admit(&mut self, now: u64, fresh: usize, per_minute: u32) -> (usize, bool) {
+        let minute = now / 60;
+        if minute != self.minute {
+            *self = Asks {
+                minute,
+                count: 0,
+                warned: false,
+            };
+        }
+        let room = per_minute.saturating_sub(self.count);
+        let admitted = fresh.min(usize::try_from(room).unwrap_or(usize::MAX));
+        self.count = self
+            .count
+            .saturating_add(u32::try_from(admitted).unwrap_or(u32::MAX));
+        let warn = admitted < fresh && !self.warned;
+        self.warned |= warn;
+        (admitted, warn)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// Anything unreadable starts a fresh minute.
+    pub fn decode(bytes: &[u8]) -> Asks {
+        serde_json::from_slice(bytes).unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +291,27 @@ mod tests {
             surface: "search".to_string(),
             at,
         }
+    }
+
+    #[test]
+    fn fresh_asks_are_capped_per_minute_and_said_once() {
+        let mut asks = Asks::default();
+        let t = 1_794_659_640; // a minute's start
+        assert_eq!(asks.admit(t, 200, 256), (200, false));
+        assert_eq!(
+            asks.admit(t + 10, 100, 256),
+            (56, true),
+            "the 257th is not asked"
+        );
+        assert_eq!(asks.admit(t + 20, 5, 256), (0, false), "said once a minute");
+        assert_eq!(
+            asks.admit(t + 30, 0, 256),
+            (0, false),
+            "seen items cost nothing"
+        );
+        assert_eq!(asks.admit(t + 60, 5, 256), (5, false), "the next minute");
+        assert_eq!(Asks::decode(&asks.encode()), asks);
+        assert_eq!(Asks::decode(b"junk"), Asks::default());
     }
 
     #[test]

@@ -14,12 +14,13 @@ use wit_bindgen::StreamResult;
 
 use crate::feed::{Feed, Item, MAX_BODY_BYTES};
 use crate::filter::{
-    ANNOTATOR_BUDGET, Answer, Ask, Input, Outcome, Settings, apply, ask_for, content_scope,
-    distinct_items, log_line, match_answers, request_scope, serves_review, storage_scope,
-    surface_of,
+    ANNOTATOR_BUDGET, Answer, Ask, Input, Outcome, Settings, annotate_wait, apply, ask_for,
+    content_scope, distinct_items, log_line, match_answers, relay_unparsed, request_scope,
+    requested_by_user, serves_review, storage_scope, surface_of,
 };
 use crate::store::{
-    self, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, Verdict, decision_key, valid_rubric,
+    self, ASKS_KEY, Asks, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, Verdict, decision_key,
+    valid_rubric,
 };
 use crate::{review, text};
 
@@ -38,8 +39,8 @@ use exports::witmproxy::plugin::witm_plugin::{
 use wasi::http::types::{Fields, Method, Request, Response, Scheme};
 use witmproxy::plugin::capabilities::{
     AnnotationField, AnnotationItem, AnnotationOutcome, AnnotationStatus, AnnotationVerdict,
-    CapabilityKind, Content, ContextualResponse, Event, EventKind, LocalStorageClient, Logger,
-    RequestContext, ServiceError,
+    CapabilityKind, ClockClient, Content, ContextualResponse, Event, EventKind, LocalStorageClient,
+    Logger, RequestContext, ServiceError,
 };
 
 const PUBLIC_KEY_BYTES: &[u8] = include_bytes!("../key.public");
@@ -124,6 +125,20 @@ impl Guest for Component {
                 ),
             },
             InputSchema {
+                name: "fresh-asks-per-minute".to_string(),
+                input_type: InputType::Number,
+                optional: true,
+                default: Some(ActualInput::Number(f64::from(
+                    crate::filter::DEFAULT_FRESH_PER_MINUTE,
+                ))),
+                description: Some(format!(
+                    "At most this many videos not seen before are sent to the annotator a minute \
+                     (0 to {}); past it they are shown unfiltered. Bounds what a page looping \
+                     requests at YouTube could spend.",
+                    crate::filter::MAX_FRESH_PER_MINUTE
+                )),
+            },
+            InputSchema {
                 name: "deadline-ms".to_string(),
                 input_type: InputType::Number,
                 optional: true,
@@ -181,12 +196,54 @@ impl GuestPlugin for Instance {
         cap: CapabilityProvider,
     ) -> Result<Option<Event>, PluginError> {
         let log = Log::new(cap.logger().await);
+        let timer = Timer::start(&cap).await;
         let out = match ev {
             Event::Request(req) => self.on_request(req, &cap).await,
-            Event::InboundContent(content) => self.on_content(content, &cap, &log).await,
+            Event::InboundContent(content) => self.on_content(content, &cap, &log, &timer).await,
             other => other,
         };
         Ok(Some(out))
+    }
+}
+
+// ==============================================================================
+// The event's time
+// ==============================================================================
+
+/// The event's clock, from the start of `handle`: witmproxy's ten seconds
+/// count the body's download too (host review m73, finding 2). Without a
+/// clock grant nothing has elapsed, as far as the plugin can tell.
+struct Timer {
+    clock: Option<ClockClient>,
+    started: u64,
+}
+
+impl Timer {
+    async fn start(cap: &CapabilityProvider) -> Timer {
+        let clock = cap.clock().await;
+        let started = match &clock {
+            Some(c) => c.now_millis().await.unwrap_or_default(),
+            None => 0,
+        };
+        Timer { clock, started }
+    }
+
+    async fn elapsed_ms(&self) -> u64 {
+        match &self.clock {
+            Some(c) => c
+                .now_millis()
+                .await
+                .unwrap_or_default()
+                .saturating_sub(self.started),
+            None => 0,
+        }
+    }
+
+    async fn now_seconds(&self) -> u64 {
+        match &self.clock {
+            Some(c) => c.now_seconds().await.unwrap_or_default(),
+            None => 0,
+        }
     }
 }
 
@@ -253,41 +310,68 @@ fn service_error(e: &ServiceError) -> String {
 // ==============================================================================
 
 impl Instance {
-    async fn on_content(&self, content: Content, cap: &CapabilityProvider, log: &Log) -> Event {
+    async fn on_content(
+        &self,
+        content: Content,
+        cap: &CapabilityProvider,
+        log: &Log,
+        timer: &Timer,
+    ) -> Event {
         let ctx = content.request_context().await;
+        // Who asked (host review m73, finding 1): a response to a request
+        // another site made (a cross-site `fetch`, `<img>`, `<iframe>`), or
+        // one that does not say, is not ours to spend the user's budget
+        // on. Not read, not asked about, nothing stored. The scope says the
+        // same; it can be widened at the tray, so it is checked here too.
+        let header = |name: &str| {
+            ctx.headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .and_then(|(_, values)| values.first().cloned())
+        };
+        if !requested_by_user(header) {
+            return Event::InboundContent(content);
+        }
         let content_type = content.content_type().await;
         let surface = surface_of(&ctx.path);
         let (mut stream, content) = Content::consume_body(content).await;
 
-        // Buffer the body, up to the feed layer's cap. A larger body is not
+        // Buffer the body, up to the feed layer's cap and for at most
+        // `BUFFER_CUTOFF_MS` of the event. A larger or slower body is not
         // ours to parse: what was read goes out first, then the rest as it
-        // comes.
+        // comes. (A body that stalls between two chunks is only noticed at
+        // the next: the guest has no timer to race the read with.)
         let mut body: Vec<u8> = Vec::new();
-        let mut over_cap = false;
+        let mut cut = None;
         loop {
             let (status, chunk) = stream.read(Vec::with_capacity(64 * 1024)).await;
             match status {
                 StreamResult::Complete(n) => {
                     body.extend_from_slice(chunk.get(..n).unwrap_or_default());
                     if body.len() > MAX_BODY_BYTES {
-                        over_cap = true;
+                        cut = Some(format!("over {MAX_BODY_BYTES} bytes"));
+                        break;
+                    }
+                    let elapsed = timer.elapsed_ms().await;
+                    if relay_unparsed(elapsed) {
+                        cut = Some(format!("still arriving after {elapsed} ms"));
                         break;
                     }
                 }
                 StreamResult::Dropped | StreamResult::Cancelled => break,
             }
         }
-        if over_cap {
-            log.debug(format!(
-                "a {surface} response over {MAX_BODY_BYTES} bytes passed through"
-            ))
-            .await;
+        if let Some(why) = cut {
+            log.debug(format!("a {surface} response {why} passed through unread"))
+                .await;
             content.set_body(relay(body, Some(stream))).await;
             return Event::InboundContent(content);
         }
         drop(stream);
 
-        let out = self.filter(&content_type, surface, body, cap, log).await;
+        let out = self
+            .filter(&content_type, surface, body, cap, log, timer)
+            .await;
         content.set_body(relay(out, None)).await;
         Event::InboundContent(content)
     }
@@ -301,6 +385,7 @@ impl Instance {
         body: Vec<u8>,
         cap: &CapabilityProvider,
         log: &Log,
+        timer: &Timer,
     ) -> Vec<u8> {
         let mut feed = match Feed::parse(content_type, &body) {
             Ok(Some(feed)) => feed,
@@ -326,8 +411,8 @@ impl Instance {
         // reload is still free; and a policy edited at the tray reaches the
         // next load, which a verdict kept here would not (the rubric
         // version leaves the policy out by design). The plugin's own
-        // decisions are used only when icanhaz cannot be reached at all.
-        let mut decisions: HashMap<String, Decision> = HashMap::new();
+        // decisions are used only when icanhaz cannot be reached at all,
+        // and to tell a video seen before from a fresh one for the cap.
         let Some(annotator) = cap.annotator().await else {
             // Not granted, or revoked: the filter stops.
             log.once(
@@ -337,14 +422,91 @@ impl Instance {
             .await;
             return body;
         };
-        let asked: Vec<&Item> = wanted.iter().collect();
+        let mut remembered: HashMap<String, Decision> = HashMap::new();
+        if let Some(s) = &storage
+            && let Some(rubric) = get(s, RUBRIC_KEY, log)
+                .await
+                .and_then(|b| String::from_utf8(b).ok())
+                .filter(|v| valid_rubric(v))
+        {
+            for item in &wanted {
+                let Some(key) = decision_key(&rubric, &item.id) else {
+                    continue;
+                };
+                if let Some(d) = get(s, &key, log).await.and_then(|b| Decision::decode(&b)) {
+                    remembered.insert(item.id.clone(), d);
+                }
+            }
+        }
+
+        // The cap on fresh asks (m73, finding 1): items not seen before
+        // cost tokens, so at most `fresh-asks-per-minute` of them a minute
+        // are asked about; seen ones always are (icanhaz answers them from
+        // its store). Without storage the cap cannot be kept, and nothing
+        // fresh is asked.
+        let now = timer.now_seconds().await;
+        let fresh = wanted
+            .iter()
+            .filter(|item| !remembered.contains_key(&item.id))
+            .count();
+        let admitted = match &storage {
+            Some(s) => {
+                let mut asks = get(s, ASKS_KEY, log)
+                    .await
+                    .map(|b| Asks::decode(&b))
+                    .unwrap_or_default();
+                let (admitted, warn) = asks.admit(now, fresh, self.settings.fresh_per_minute);
+                if fresh > 0 {
+                    set(s, ASKS_KEY, asks.encode(), log).await;
+                }
+                if warn {
+                    log.once(
+                        "cap",
+                        format!(
+                            "{} fresh items a minute asked about already; the rest pass through unasked this minute",
+                            self.settings.fresh_per_minute
+                        ),
+                    )
+                    .await;
+                }
+                admitted
+            }
+            None => 0,
+        };
+        let mut fresh_left = admitted;
+        let asked: Vec<&Item> = wanted
+            .iter()
+            .filter(|item| {
+                if remembered.contains_key(&item.id) {
+                    return true;
+                }
+                let take = fresh_left > 0;
+                fresh_left = fresh_left.saturating_sub(1);
+                take
+            })
+            .collect();
+        if asked.is_empty() {
+            return body;
+        }
+
+        // The wait: the setting, or what is left of the event's ten
+        // seconds after the download, a margin and the call's own
+        // allowance (m73, finding 2).
+        let Some(wait) = annotate_wait(timer.elapsed_ms().await, self.settings.deadline_ms) else {
+            log.debug(format!(
+                "{surface}: no time left in the event to ask; passed through"
+            ))
+            .await;
+            return body;
+        };
         let items: Vec<AnnotationItem> = asked
             .iter()
             .map(|item| annotation_item(ask_for(item, surface)))
             .collect();
+        let mut decisions: HashMap<String, Decision> = HashMap::new();
         let mut kept: HashMap<&'static str, usize> = HashMap::new();
         let mut from = "icanhaz";
-        match annotator.annotate(items, self.settings.deadline_ms).await {
+        match annotator.annotate(items, wait).await {
             Err(ServiceError::Unreachable(why)) => {
                 // icanhaz is away: what was decided before still holds.
                 log.once(
@@ -356,22 +518,7 @@ impl Instance {
                 )
                 .await;
                 from = "storage";
-                if let Some(s) = &storage
-                    && let Some(rubric) = get(s, RUBRIC_KEY, log)
-                        .await
-                        .and_then(|b| String::from_utf8(b).ok())
-                        .filter(|v| valid_rubric(v))
-                {
-                    for item in &asked {
-                        let Some(key) = decision_key(&rubric, &item.id) else {
-                            continue;
-                        };
-                        if let Some(d) = get(s, &key, log).await.and_then(|b| Decision::decode(&b))
-                        {
-                            decisions.insert(item.id.clone(), d);
-                        }
-                    }
-                }
+                decisions = remembered;
             }
             Err(e) => {
                 // A refusal (the grant denied or revoked) or the provider's
@@ -439,11 +586,7 @@ impl Instance {
         ))
         .await;
 
-        // 3. Act on the verdicts, say what went, and keep it for review.
-        let now = match cap.clock().await {
-            Some(clock) => clock.now_seconds().await.unwrap_or_default(),
-            None => 0,
-        };
+        // Act on the verdicts, say what went, and keep it for review.
         let applied = apply(&mut feed, &decisions, self.settings.mode, surface, now);
         for removal in &applied.removals {
             if let Some(line) = log_line(removal, self.settings.log_removals) {

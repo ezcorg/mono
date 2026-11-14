@@ -32,7 +32,17 @@ pub struct Settings {
     pub deadline_ms: u32,
     /// What the log says of a removal.
     pub log_removals: LogRemovals,
+    /// At most this many items not seen before are asked about a minute
+    /// (`fresh-asks-per-minute`).
+    pub fresh_per_minute: u32,
 }
+
+/// A person's browsing: a search page and its continuations are 20 to 45
+/// items each, so 256 fresh items a minute is five or six pages of new
+/// results a minute. A page looping requests at the user's YouTube is held
+/// to that.
+pub const DEFAULT_FRESH_PER_MINUTE: u32 = 256;
+pub const MAX_FRESH_PER_MINUTE: u32 = 10_000;
 
 /// What one removal's log line carries (`log-removals`). A title and the
 /// model's reason say what the user was shown; the log is read by
@@ -61,6 +71,7 @@ impl Default for Settings {
             mode: Mode::Remove,
             deadline_ms: DEFAULT_DEADLINE_MS,
             log_removals: LogRemovals::Ids,
+            fresh_per_minute: DEFAULT_FRESH_PER_MINUTE,
         }
     }
 }
@@ -79,7 +90,7 @@ impl Settings {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "the wait is checked to be within 0..=MAX_DEADLINE_MS before the cast"
+        reason = "the wait and the cap are checked to be in range before the casts"
     )]
     pub fn from_inputs(inputs: &[(String, Input)]) -> Result<Settings, String> {
         let mut settings = Settings::default();
@@ -127,6 +138,23 @@ impl Settings {
                         }
                     }
                 }
+                ("fresh-asks-per-minute", value) => {
+                    let n = match value {
+                        Input::Number(n) => *n,
+                        Input::Text(t) => t.trim().parse::<f64>().map_err(|e| {
+                            format!(
+                                "fresh-asks-per-minute: `{}` is not a number ({e})",
+                                text::for_log(t, 40)
+                            )
+                        })?,
+                    };
+                    if !(0.0..=f64::from(MAX_FRESH_PER_MINUTE)).contains(&n) {
+                        return Err(format!(
+                            "fresh-asks-per-minute: {n} is not between 0 and {MAX_FRESH_PER_MINUTE}"
+                        ));
+                    }
+                    settings.fresh_per_minute = n as u32;
+                }
                 ("mode" | "log-removals", Input::Number(_)) => {
                     return Err(format!("{name}: a word, not a number"));
                 }
@@ -149,11 +177,44 @@ pub const REVIEW_PATH: &str = "/__witm/ytfilter/review";
 pub const HOSTS_CLAUSE: &str =
     "(request.host() == 'www.youtube.com' || request.host() == 'm.youtube.com')";
 
-/// `inbound-content`'s `when`: the hosts, and the paths and content types
-/// that carry feeds (`fixtures/REPORT.md`, "Request matching").
+/// Who asked, as the CEL clause of the content scope: the same condition
+/// as [`requested_by_user`], so a response nobody on YouTube asked for
+/// does not even wake the plugin (the guest checks it again: a scope can
+/// be widened at the tray).
+pub const USER_CLAUSE: &str = "('sec-fetch-site' in request.headers() && \
+     ('same-origin' in request.headers()['sec-fetch-site'] || \
+      'none' in request.headers()['sec-fetch-site'] || \
+      ('sec-fetch-mode' in request.headers() && 'navigate' in request.headers()['sec-fetch-mode'] && \
+       'sec-fetch-dest' in request.headers() && 'document' in request.headers()['sec-fetch-dest'])))";
+
+/// Whether the request a response answers was made by the user's own
+/// YouTube page or by the user (host review m73, finding 1): a
+/// `sec-fetch-site` of `same-origin` (YouTube's own scripts: the
+/// continuations) or `none` (typed, a bookmark), or a top-level navigation
+/// from another site (a link the user followed: `sec-fetch-mode:
+/// navigate`, `sec-fetch-dest: document`). Anything else, a cross-site
+/// `fetch`, `<img>`, `<iframe>` or `no-cors` request, could be any page
+/// spending the user's annotate budget, and is not asked about.
+///
+/// No `sec-fetch-site` at all (an old browser, a non-browser client): not
+/// asked about either. A client that does not say who is asking gets
+/// YouTube as it is; every browser of the last five years sends it.
+pub fn requested_by_user(header: impl Fn(&str) -> Option<String>) -> bool {
+    let is =
+        |name: &str, want: &str| header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(want));
+    is("sec-fetch-site", "same-origin")
+        || is("sec-fetch-site", "none")
+        || (header("sec-fetch-site").is_some()
+            && is("sec-fetch-mode", "navigate")
+            && is("sec-fetch-dest", "document"))
+}
+
+/// `inbound-content`'s `when`: the hosts, who asked ([`USER_CLAUSE`]), and
+/// the paths and content types that carry feeds (`fixtures/REPORT.md`,
+/// "Request matching").
 pub fn content_scope() -> String {
     format!(
-        "{HOSTS_CLAUSE} && \
+        "{HOSTS_CLAUSE} && {USER_CLAUSE} && \
          ((content.content_type().startsWith('text/html') && \
            (request.path() == '/' || request.path() == '/results' || request.path() == '/watch' || \
             request.path().startsWith('/@') || request.path().startsWith('/channel/') || \
@@ -194,6 +255,49 @@ pub fn surface_of(path: &str) -> &'static str {
         "/youtubei/v1/browse" => "browse",
         _ => "channel",
     }
+}
+
+// ==============================================================================
+// The event's time
+// ==============================================================================
+
+/// witmproxy's event timeout, which the plugin cannot read: its default.
+/// The whole event counts, the body's download included (host review m73,
+/// finding 2), and past it the page is lost (witmproxy fails closed).
+pub const EVENT_MS: u64 = 10_000;
+/// Left for the rewrite, the storage writes and the host's own work.
+pub const MARGIN_MS: u64 = 1_500;
+/// What an annotate call may take over its wait to read what is stored
+/// (witmproxy's `STORED_ALLOWANCE`).
+pub const STORED_ALLOWANCE_MS: u64 = 2_000;
+/// A body still arriving after this long is relayed unparsed.
+pub const BUFFER_CUTOFF_MS: u64 = 5_000;
+/// A wait shorter than this is not worth a call: the response passes
+/// through unasked.
+pub const FLOOR_MS: u64 = 100;
+
+/// Whether a body that has taken `elapsed_ms` of the event to buffer (and
+/// is not complete) should be relayed as it is, unparsed.
+pub fn relay_unparsed(elapsed_ms: u64) -> bool {
+    elapsed_ms > BUFFER_CUTOFF_MS
+}
+
+/// How long the annotate call may wait, `elapsed_ms` into the event: the
+/// setting, or what is left of the event after the margin and the call's
+/// own allowance, whichever is less; `None` when what is left is under
+/// [`FLOOR_MS`] (do not ask). Never more than the event allows, so the plugin's own time never
+/// loses the page.
+pub fn annotate_wait(elapsed_ms: u64, deadline_ms: u32) -> Option<u32> {
+    let left = EVENT_MS
+        .saturating_sub(MARGIN_MS)
+        .saturating_sub(STORED_ALLOWANCE_MS)
+        .saturating_sub(elapsed_ms);
+    // Under the floor nothing is asked, even for a setting of 0 (which
+    // waits for nothing but still takes the stored lookup's allowance).
+    if left < FLOOR_MS {
+        return None;
+    }
+    u32::try_from(left.min(u64::from(deadline_ms))).ok()
 }
 
 // ==============================================================================
@@ -701,6 +805,100 @@ mod tests {
         // nowhere else.
         assert!(request_scope().contains("'m.youtube.com'"));
         assert!(request_scope().contains("'www.youtube.com'"));
+    }
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs = pairs.to_vec();
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn only_what_the_user_or_their_youtube_page_asked_for_is_annotated() {
+        for asked in [
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("sec-fetch-mode", "cors"),
+                ("sec-fetch-dest", "empty"),
+            ][..],
+            &[
+                ("sec-fetch-site", "none"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", "document"),
+            ][..],
+            &[
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", "document"),
+            ][..],
+        ] {
+            assert!(requested_by_user(headers(asked)), "{asked:?}");
+        }
+        for not in [
+            &[][..],
+            &[
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", "document"),
+            ][..],
+            &[
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-mode", "no-cors"),
+                ("sec-fetch-dest", "image"),
+            ][..],
+            &[
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-mode", "cors"),
+                ("sec-fetch-dest", "empty"),
+            ][..],
+            &[
+                ("sec-fetch-site", "cross-site"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", "iframe"),
+            ][..],
+            &[
+                ("sec-fetch-site", "same-site"),
+                ("sec-fetch-mode", "cors"),
+                ("sec-fetch-dest", "empty"),
+            ][..],
+        ] {
+            assert!(!requested_by_user(headers(not)), "{not:?}");
+        }
+        assert!(content_scope().contains(USER_CLAUSE));
+    }
+
+    #[test]
+    fn the_wait_fits_in_what_is_left_of_the_event() {
+        // At the start: the setting, up to the most the event allows.
+        assert_eq!(annotate_wait(0, 1500), Some(1500));
+        assert_eq!(annotate_wait(0, MAX_DEADLINE_MS), Some(MAX_DEADLINE_MS));
+        assert_eq!(
+            annotate_wait(0, 0),
+            Some(0),
+            "a wait of 0 is the user's choice"
+        );
+        // Later: what is left after the margin and the stored allowance.
+        assert_eq!(annotate_wait(4_000, 6_000), Some(2_500));
+        assert_eq!(annotate_wait(6_400, 1_500), Some(100));
+        assert_eq!(annotate_wait(6_401, 1_500), None, "under the floor");
+        assert_eq!(
+            annotate_wait(6_401, 0),
+            None,
+            "a 0 wait still costs the allowance"
+        );
+        assert_eq!(annotate_wait(20_000, 1_500), None);
+        // Every answer leaves the margin.
+        for elapsed in (0..12_000).step_by(250) {
+            if let Some(wait) = annotate_wait(elapsed, MAX_DEADLINE_MS) {
+                assert!(elapsed + u64::from(wait) + STORED_ALLOWANCE_MS + MARGIN_MS <= EVENT_MS);
+            }
+        }
+        assert!(u64::from(MAX_DEADLINE_MS) + STORED_ALLOWANCE_MS + MARGIN_MS <= EVENT_MS);
+        assert!(!relay_unparsed(BUFFER_CUTOFF_MS));
+        assert!(relay_unparsed(BUFFER_CUTOFF_MS + 1));
     }
 
     #[test]
