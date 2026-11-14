@@ -2049,3 +2049,8 @@ Host review of the iroh stream (items 1 to 10), found while fixing:
   and the call deadline bound it.
 - The headless daemon's host list is still permissive while empty for
   ordinary peer requests; only registration needs approval by name.
+- `plugins::icanhaz::tests::a_saved_copy_is_its_daemons_and_ages` failed
+  once in a full `check-witmproxy.sh` run (`lease.holds()`): it ages the
+  copy 5 s under a 6 s lease and has one second for everything after, which
+  a loaded machine can exceed. It passes alone (three runs); not part of
+  this round.
