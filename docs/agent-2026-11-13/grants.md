@@ -611,3 +611,15 @@ add, remove and publish; requesting grants; starting a handshake). A local
 process can already write the files these act on, so refusing it would
 protect nothing; it cannot reach configuration, an application's grants or
 another principal's holdings.
+
+### The re-review of those two commits
+
+"Holds, with gaps; the designs are right." What was done:
+
+- **B1, float equality.** Tree equality compared doubles numerically, so
+  `-0.0 == 0.0`: a pairing approved for `k || 1.0 / -0.0 > 0.0` (the
+  second disjunct always false) covered `k || 1.0 / 0.0 > 0.0` (always
+  true). Literals now compare by identity (doubles by their bits). Every
+  double has one printed spelling, and no two doubles share one. The
+  property generator gained doubles, arithmetic and a signed-zero
+  mutation; it fails on the old equality.

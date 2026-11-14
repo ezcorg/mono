@@ -66,7 +66,12 @@ pub enum Expr {
 }
 
 /// A literal, one variant per CEL type that has a literal syntax.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Equality is identity of the literal, not numeric equality: two doubles
+/// are equal when their bits are (see the `PartialEq` impl). Every
+/// decision this module takes on trees (containment, "already canonical")
+/// goes through it.
+#[derive(Debug, Clone)]
 pub enum Lit {
     Null,
     Bool(bool),
@@ -75,6 +80,30 @@ pub enum Lit {
     Double(f64),
     String(String),
     Bytes(Vec<u8>),
+}
+
+/// Doubles compare by their bits. Numeric equality (`f64`'s `==`, which a
+/// derive would use) says `-0.0 == 0.0`, and the host review found that
+/// enough to get consent bypassed: `1.0 / -0.0 > 0.0` is always false and
+/// `1.0 / 0.0 > 0.0` always true, yet the two trees compared equal, so a
+/// pairing approved for one covered the other. By bits, two literals are
+/// equal exactly when they print the same: the printer gives every double
+/// one spelling (Rust's shortest round-trip form, `-0.0` included), no two
+/// doubles share one, and the parser refuses infinities and cannot produce
+/// a NaN (no literal spells one; arithmetic is not folded).
+impl PartialEq for Lit {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Lit::Null, Lit::Null) => true,
+            (Lit::Bool(a), Lit::Bool(b)) => a == b,
+            (Lit::Int(a), Lit::Int(b)) => a == b,
+            (Lit::Uint(a), Lit::Uint(b)) => a == b,
+            (Lit::Double(a), Lit::Double(b)) => a.to_bits() == b.to_bits(),
+            (Lit::String(a), Lit::String(b)) => a == b,
+            (Lit::Bytes(a), Lit::Bytes(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1200,6 +1229,29 @@ mod tests {
         }
         let deep = format!("{}x{}", "(".repeat(200), ")".repeat(200));
         assert!(canonical(&deep).is_err());
+    }
+
+    /// Second host review, B1: doubles are compared by value bits, so
+    /// `-0.0` is not `0.0` to containment, and every double prints one
+    /// spelling no other value shares.
+    #[test]
+    fn negative_zero_is_not_zero() {
+        let p = |s: &str| parse(s).expect("parses");
+        let approved = p("k || 1.0 / -0.0 > 0.0");
+        let wider = p("k || 1.0 / 0.0 > 0.0");
+        assert!(!contains(&approved, &wider));
+        assert!(!contains(&wider, &approved));
+        assert!(contains(&approved, &p("k || 1.0 / -0.0 > 0.0")));
+        for (a, b) in [
+            ("0.0", "-0.0"),
+            ("1e308", "1e307"),
+            ("0.1", "0.10000000000000002"),
+        ] {
+            assert_ne!(canon(a), canon(b), "{a} and {b} are different doubles");
+            assert_eq!(canon(&canon(a)), canon(a));
+        }
+        assert_eq!(canon("-0.0"), "-0.0");
+        assert_eq!(canon("1e300"), "1e300");
     }
 
     #[test]

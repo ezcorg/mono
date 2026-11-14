@@ -537,6 +537,11 @@ enum Clause {
     MethodIs(bool),
     CallsBelow(u8),
     Bool(bool),
+    /// `1.0 / d > e` over doubles where signed zeros and infinities decide:
+    /// the host review's B1 (`-0.0` compared equal to `0.0`).
+    DoubleCmp(u8, u8),
+    /// Arithmetic over a counter: `state.calls * a - b < c`.
+    Arith(u8, u8, u8),
     Not(Box<Clause>),
     And(Box<Clause>, Box<Clause>),
     Or(Box<Clause>, Box<Clause>),
@@ -544,6 +549,15 @@ enum Clause {
 }
 
 const KEYS: [&str; 3] = ["a", "ab", "b"];
+
+const DOUBLES: [&str; 4] = ["0.0", "-0.0", "1.5", "-1.5"];
+
+fn double(d: u8) -> &'static str {
+    DOUBLES
+        .get(usize::from(d) % DOUBLES.len())
+        .copied()
+        .unwrap_or("0.0")
+}
 
 fn key(k: u8) -> &'static str {
     KEYS.get(usize::from(k) % KEYS.len())
@@ -565,6 +579,8 @@ impl Clause {
             }
             Clause::CallsBelow(n) => format!("state.calls < {}", n % 3),
             Clause::Bool(b) => b.to_string(),
+            Clause::DoubleCmp(d, e) => format!("1.0 / {} > {}", double(*d), double(*e)),
+            Clause::Arith(a, b, c) => format!("state.calls * {} - {} < {}", a % 3, b % 3, c % 3),
             Clause::Not(c) => format!("!({})", c.text()),
             Clause::And(a, b) => format!("{} && {}", a.text(), b.text()),
             Clause::Or(a, b) => format!("{} || {}", a.text(), b.text()),
@@ -589,7 +605,9 @@ impl Rng {
 
     fn clause(&mut self, depth: u8) -> Clause {
         if depth == 0 || self.below(3) == 0 {
-            return match self.below(5) {
+            return match self.below(7) {
+                5 => Clause::DoubleCmp(self.below(4), self.below(4)),
+                6 => Clause::Arith(self.below(3), self.below(3), self.below(3)),
                 0 => Clause::KeyIs(self.below(3)),
                 1 => Clause::KeyStarts(self.below(3)),
                 2 => Clause::MethodIs(self.below(2) == 0),
@@ -631,6 +649,15 @@ fn covered_children_admit_nothing_more(
         Scope::allow(format!("{} || {}", parent.text(), extra.text())),
         Scope::allow(other.text()),
         parent_scope.clone(),
+        // The parent with each signed zero flipped: a different literal
+        // that a numeric comparison calls equal (B1).
+        Scope::allow(
+            parent
+                .text()
+                .replace("-0.0", "NEG")
+                .replace("0.0", "-0.0")
+                .replace("NEG", "0.0"),
+        ),
     ];
     for child in candidates {
         if !parent_scope.contains(&child) {

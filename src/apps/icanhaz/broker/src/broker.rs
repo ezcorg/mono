@@ -4304,6 +4304,64 @@ mod tests {
             .is_err());
     }
 
+    /// Second host review, B1: `-0.0 == 0.0` as doubles, so tree equality
+    /// said a re-request with `1.0 / 0.0 > 0.0` (always true) was the
+    /// approved `1.0 / -0.0 > 0.0` (always false), and the pairing skipped
+    /// consent for a scope that admits everything. It must prompt (denied
+    /// here).
+    #[tokio::test]
+    async fn a_negative_zero_does_not_ride_a_pairing() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let pairings = Pairings::shared();
+        let origin = crate::ReqCtx {
+            origin: Some("https://notes.example.com".to_string()),
+            ..Default::default()
+        };
+        let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
+        let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
+        let approved = r#"call.method == "x" || 1.0 / -0.0 > 0.0"#;
+        let secret = approver
+            .request_scoped(
+                origin.clone(),
+                terminal_want(),
+                wire_scope(approved),
+                "scoped".to_string(),
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("granted")
+            .pairing
+            .expect("a pairing secret");
+        let res = denier
+            .request_scoped(
+                origin.clone(),
+                terminal_want(),
+                wire_scope(r#"call.method == "x" || 1.0 / 0.0 > 0.0"#),
+                "again".to_string(),
+                Some(secret.clone()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            res.is_err(),
+            "`1.0 / 0.0` rode the pairing for `1.0 / -0.0`"
+        );
+        // The approved scope itself still rides it.
+        let same = denier
+            .request_scoped(
+                origin.clone(),
+                terminal_want(),
+                wire_scope(approved),
+                "same".to_string(),
+                Some(secret),
+            )
+            .await
+            .unwrap();
+        assert!(same.is_ok(), "{same:?}");
+    }
+
     /// Host review, item 1: a paired origin re-requests its approved scope
     /// with a `//` comment that CEL reads as `((approved) && true) || …`.
     /// Containment over the text saw "approved, and a closed clause" and
