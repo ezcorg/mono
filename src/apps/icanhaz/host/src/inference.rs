@@ -17,8 +17,10 @@
 //! `state.tokens < limit`. So admission and a reservation happen under one
 //! hold of the grant store's lock: the call's ceiling (`max-tokens`, else
 //! [`DEFAULT_MAX_TOKENS`], plus an input estimate on the high side) is charged
-//! to the grant's lineage and to the provider's day before the next call is
-//! admitted. The usage frame corrects both to the real figure. A stream that
+//! to the grant's lineage and to the provider's day, the clause is evaluated
+//! with that charge counted (so one call cannot reserve past the limit
+//! either), and a refused call's charge is rolled back, all before the next
+//! call is admitted. The usage frame corrects both to the real figure. A stream that
 //! ends any other way (the caller gone, the grant revoked, a provider error
 //! after output, no usage frame) keeps the reservation as its charge, so
 //! dropping a stream never spends less than finishing it. The provider's day
@@ -69,11 +71,18 @@ impl InferenceProvider {
 
     /// Admit a completion on a local grant and reserve its budget, under one
     /// hold of the grant store's lock, so no other call is admitted on the
-    /// budget this one is about to spend. `state.day_tokens` is first set to
-    /// the provider's figure on the whole lineage (it is the provider's, not
-    /// a sum of the lineage's use); the reservation is then charged to the
-    /// grant's `tokens` (which the membrane carries to every ancestor) and to
-    /// the provider's day. The caller persists the day's change.
+    /// budget this one is about to spend.
+    ///
+    /// The reservation is charged *first* and the clause evaluated after:
+    /// `state.tokens < N` means "with this call's reservation, still under
+    /// N", on every instance of the lineage (the membrane carries the charge
+    /// to each ancestor and evaluates each one's clause against its own
+    /// counters), and `state.day_tokens` likewise counts it on the
+    /// provider's day. Evaluating before the charge let one call at N-1
+    /// reserve any amount. A refused call is rolled back, so it leaves no
+    /// charge. `state.day_tokens` is set, not charged, on the whole lineage:
+    /// it is the provider's figure, not a sum of the lineage's use. The
+    /// caller persists the day's change.
     fn admit_and_reserve(
         &self,
         token: &str,
@@ -86,17 +95,20 @@ impl InferenceProvider {
             .store
             .lock()
             .expect("the grant store lock is not poisoned: no holder panics while holding it");
-        grants.set_counter(token, "day_tokens", self.providers.day_spent(provider, day));
-        grants
-            .admit(token, call)
-            .map_err(|d| format!("inference denied: {}", denied_text(&d)))?;
+        let spent = self.providers.day_spent(provider, day);
         grants.charge(token, "tokens", reservation.total());
-        if let Some(spent) = self
-            .providers
-            .add_day_spent(provider, day, reservation.total())
-        {
+        grants.set_counter(
+            token,
+            "day_tokens",
+            spent.saturating_add(reservation.total()),
+        );
+        if let Err(denied) = grants.admit(token, call) {
+            grants.charge(token, "tokens", -reservation.total());
             grants.set_counter(token, "day_tokens", spent);
+            return Err(format!("inference denied: {}", denied_text(&denied)));
         }
+        self.providers
+            .add_day_spent(provider, day, reservation.total());
         Ok(Hold {
             grants: self.store.clone(),
             providers: self.providers.clone(),
@@ -430,6 +442,13 @@ impl Reservation {
     }
 }
 
+/// What `request` reserves at admission, for a test that sizes a budget by
+/// it.
+#[cfg(test)]
+pub(crate) fn reservation_for(request: &ClientRequest) -> i64 {
+    Reservation::of(request).total()
+}
+
 /// A completion's reservation, charged to its grant's lineage and its
 /// provider's day, until the stream settles it.
 struct Hold {
@@ -690,19 +709,77 @@ mod tests {
     // all admitted, reserved and in flight before any of them settles: the
     // concurrent case, deterministically.
 
+    /// Host review A3: a budget bounds one call's spend too. The clause is
+    /// evaluated with the call's own reservation already counted, on every
+    /// instance of the lineage and for the day, and a refused call leaves no
+    /// charge behind.
+    #[tokio::test]
+    async fn a_clause_sees_the_calls_own_reservation() {
+        let grants = GrantStore::shared();
+        let providers = echo();
+        let (complete, _) =
+            InferenceProvider::new(grants.clone(), providers.clone()).native_for_grants();
+
+        // 0 spent, but this one call would reserve 14: not under 10.
+        let small = inference_grant(&grants, "state.tokens < 10");
+        let refused = complete(small.clone(), request(HELLO, 10))
+            .await
+            .err()
+            .expect("one call's reservation is over the budget");
+        assert!(refused.contains("out of scope"), "{refused}");
+        assert_eq!(counter(&grants, &small, "tokens"), 0, "rolled back");
+        assert_eq!(counter(&grants, &small, "calls"), 0, "not admitted");
+
+        // A huge `max-tokens` at a budget's edge is refused, not admitted.
+        let edge = inference_grant(&grants, "state.tokens < 30");
+        let held = complete(edge.clone(), request(HELLO, 10))
+            .await
+            .expect("14 < 30");
+        let refused = complete(edge.clone(), request(HELLO, 100_000))
+            .await
+            .err()
+            .expect("14 + 100,004 is over");
+        assert!(refused.contains("out of scope"), "{refused}");
+        assert_eq!(counter(&grants, &edge, "tokens"), HELLO_RESERVED);
+        drain(held).await;
+
+        // The day: the reservation is counted there too, and rolled back.
+        let day = inference_grant(&grants, "state.day_tokens < 10");
+        let before = providers.day_spent("echo", today());
+        assert!(complete(day.clone(), request(HELLO, 10)).await.is_err());
+        assert_eq!(providers.day_spent("echo", today()), before);
+
+        // The lineage: a child with no clause of its own is refused by its
+        // parent's, counting the child's reservation.
+        let parent = inference_grant(&grants, "state.tokens < 18");
+        let child = grants
+            .lock()
+            .unwrap()
+            .narrow_grant(&parent, ezcap::Narrowing::allow("true"))
+            .expect("narrowed");
+        let first = complete(child.clone(), request(HELLO, 1))
+            .await
+            .expect("5 < 18");
+        // 5 + 14 is not under 18.
+        assert!(complete(child.clone(), request(HELLO, 10)).await.is_err());
+        assert_eq!(counter(&grants, &parent, "tokens"), 5);
+        drain(first).await;
+    }
+
     /// A budget each call would pass alone: with every call in flight at
     /// once, only as many are admitted as their reservations fit, and after
     /// the usage frames the counters hold the real total.
     #[tokio::test]
     async fn concurrent_completions_are_admitted_only_as_far_as_their_reservations_go() {
         let grants = GrantStore::shared();
-        let token = inference_grant(&grants, "state.tokens < 30");
+        let token = inference_grant(&grants, "state.tokens < 43");
         let (complete, _) = InferenceProvider::new(grants.clone(), echo()).native_for_grants();
 
         let calls = (0..5).map(|_| complete(token.clone(), request(HELLO, 10)));
         let results = futures::future::join_all(calls).await;
 
-        // 0, 14 and 28 are under 30; the fourth sees 42.
+        // With its own reservation counted, each sees 14, 28, 42 (under 43),
+        // then 56.
         let (admitted, refused): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
         assert_eq!(admitted.len(), 3);
         for refusal in refused {
@@ -724,8 +801,8 @@ mod tests {
     async fn the_day_budget_is_the_providers_across_grants() {
         let grants = GrantStore::shared();
         let providers = echo();
-        let first = inference_grant(&grants, "state.day_tokens < 10");
-        let second = inference_grant(&grants, "state.day_tokens < 10");
+        let first = inference_grant(&grants, "state.day_tokens < 20");
+        let second = inference_grant(&grants, "state.day_tokens < 20");
         let (complete, _) =
             InferenceProvider::new(grants.clone(), providers.clone()).native_for_grants();
 
@@ -915,7 +992,7 @@ mod tests {
     #[tokio::test]
     async fn a_narrowed_childs_call_reserves_against_its_parent() {
         let grants = GrantStore::shared();
-        let parent = inference_grant(&grants, "state.tokens < 30");
+        let parent = inference_grant(&grants, "state.tokens < 43");
         let (complete, _) = InferenceProvider::new(grants.clone(), echo()).native_for_grants();
         let first = complete(parent.clone(), request(HELLO, 10))
             .await
@@ -928,16 +1005,16 @@ mod tests {
 
         let second = complete(child.clone(), request(HELLO, 10))
             .await
-            .expect("14 < 30");
+            .expect("28 < 43 on the parent");
         let third = complete(child.clone(), request(HELLO, 10))
             .await
-            .expect("28 < 30");
+            .expect("42 < 43 on the parent");
         assert_eq!(counter(&grants, &parent, "tokens"), 3 * HELLO_RESERVED);
         assert_eq!(counter(&grants, &child, "tokens"), 2 * HELLO_RESERVED);
         let refused = complete(child.clone(), request(HELLO, 10))
             .await
             .err()
-            .expect("the parent's 42 is over its budget");
+            .expect("the parent's 56 is over its budget, the child's 42 is not");
         assert!(refused.contains("out of scope"), "{refused}");
 
         for stream in [first, second, third] {

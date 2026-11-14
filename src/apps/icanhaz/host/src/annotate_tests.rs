@@ -641,21 +641,68 @@ async fn criteria_edits_start_fresh_and_private_edits_do_not() {
     );
 }
 
+/// A hook that records what each completion reserves at admission.
+fn recording_reservations(
+    into: Arc<std::sync::Mutex<Vec<i64>>>,
+) -> impl FnOnce(crate::raw::NativeComplete) -> crate::raw::NativeComplete {
+    move |inner| {
+        Arc::new(move |grant, request: crate::raw::ClientRequest| {
+            into.lock()
+                .unwrap()
+                .push(crate::inference::reservation_for(&request));
+            inner(grant, request)
+        })
+    }
+}
+
 /// A budget clause on the inference grant: once spent, a batch's items are
 /// `denied` with the gate's sentence, and stored hits in the same call
 /// still come back.
+///
+/// The clause counts each call's own reservation (host review A3), so the
+/// budget is sized from what the calls reserve: a first, unbounded run
+/// records the two calls' reservations; under a budget of the second's, the
+/// first call fits and the second (the spend so far plus its reservation)
+/// does not.
 #[tokio::test]
 async fn a_spent_budget_denies_the_batch_per_item_while_hits_stand() {
+    let reserved = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probe = Harness::build(
+        vec![echo_provider()],
+        recording_reservations(reserved.clone()),
+        None,
+    )
+    .await;
+    probe.configure(&[("rules", text(RULES))]).await;
+    let unbounded = probe.inference(READER, "true");
+    let session = probe
+        .open(&probe.annotate_grant(READER, &unbounded, None))
+        .await;
+    probe
+        .annotate(&session, &feed()[..1], Mode::Complete)
+        .await
+        .unwrap();
+    probe
+        .annotate(&session, &feed(), Mode::Complete)
+        .await
+        .unwrap();
+    let (first_reserves, then_reserves) = {
+        let r = reserved.lock().unwrap();
+        assert_eq!(r.len(), 2, "one call per batch: {r:?}");
+        (r[0], r[1])
+    };
+    assert!(first_reserves < then_reserves);
+
     let h = Harness::new().await;
     h.configure(&[("rules", text(RULES))]).await;
-    let inference = h.inference(READER, "state.tokens < 20");
+    let inference = h.inference(READER, &format!("state.tokens < {then_reserves}"));
     let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
     let first = h
         .annotate(&session, &feed()[..1], Mode::Complete)
         .await
         .unwrap();
     assert_eq!(first[0].source, Some(Source::Model));
-    assert!(h.tokens(&inference) >= 20, "{}", h.tokens(&inference));
+    assert!(h.tokens(&inference) > 0);
 
     let mixed = h.annotate(&session, &feed(), Mode::Complete).await.unwrap();
     assert_eq!(mixed[0].status, Status::Annotated);

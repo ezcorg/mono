@@ -119,7 +119,10 @@ fn request(text: &str) -> ClientRequest {
             tool_call_id: None,
         }],
         tools: vec![],
-        max_tokens: 0,
+        // Small enough that the reservation (this plus the input estimate)
+        // fits the `state.tokens < 100` the certificate narrows with: the
+        // clause counts the call's own reservation.
+        max_tokens: 50,
         temperature: None,
         system: None,
     }

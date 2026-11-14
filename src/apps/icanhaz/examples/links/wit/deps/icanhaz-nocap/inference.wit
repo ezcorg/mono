@@ -26,11 +26,15 @@ package icanhaz:nocap@0.1.0;
 /// figure. A stream that ends without one (the caller dropped it, the grant
 /// was revoked, the provider failed after output, or the provider reported
 /// no usage) keeps the reservation as its charge; a provider error before
-/// any output gives back the output part. A clause such as
-/// `state.tokens < 50000` therefore admits a call while the grant's spent
-/// and reserved tokens are under 50,000; a call admitted at 49,999 takes the
-/// total past it by its own reservation at most (when the provider keeps to
-/// `max-tokens`).
+/// any output gives back the output part.
+///
+/// The clause is evaluated with the call's own reservation already counted,
+/// on the grant, on every grant it was narrowed from, and on the day: a
+/// clause such as `state.tokens < 50000` admits a call only if what is spent,
+/// what calls in flight reserved, and what this call reserves stay under
+/// 50,000. So no one call, however large its `max-tokens` or prompt, takes
+/// a budget past its limit (when the provider keeps to `max-tokens`). A
+/// refused call is charged nothing.
 ///
 /// For a grant held at another host (a proxy), that host reserves and
 /// settles; the local counters only record the usage it reports.
