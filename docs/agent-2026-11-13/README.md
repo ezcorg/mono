@@ -27,11 +27,11 @@ coarse at the threshold ("Unfinished" below has the rest).
 | stream | state | note |
 |---|---|---|
 | `modes`: witmproxy reaches icanhaz in-process, as a child, by socket, or over iroh | landed, the remote daemon over iroh included | [modes.md](modes.md) |
-| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | landed: both halves, five review rounds, the tray's window | [grants.md](grants.md) |
-| `inference`: icanhaz inference for witmproxy plugins | landed: daemon budgets, the plugin side, its critique's fixes; real model verified through the proxy | [inference.md](inference.md) |
+| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | landed: both halves, five review rounds, the tray's window; no command-line list or revoke for a headless or owned daemon (Unfinished) | [grants.md](grants.md) |
+| `inference`: icanhaz inference for witmproxy plugins | landed: daemon budgets, the plugin side, its critique's fixes; owned daemons approve what their owner's plugins ask (m70); the day figure's lost write fixed; real model verified through the proxy | [inference.md](inference.md) |
 | `annotate`: a labelling capability icanhaz provides | landed, daemon side and through witmproxy | [annotate.md](annotate.md) |
-| `youtube`: the plugin | landed: the plugin, its critique's fixes, the live run in Chromium on the real site with the real model | [youtube.md](youtube.md) |
-| `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes | [provided.md](provided.md) |
+| `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
+| `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
 
 ## What the branch contains
 
