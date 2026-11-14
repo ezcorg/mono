@@ -162,6 +162,44 @@ struct Held {
     enforced: Enforced,
 }
 
+/// What admission reads (host review F9): for each (subject, kind path),
+/// the one grant in force, immutable and swapped whole on every change, so
+/// a plugin's event match and resource build take no lock and scan
+/// nothing. `arc-swap` rather than a `RwLock` or a `watch`: reads are on
+/// every event of every plugin and writes are rare, and an `ArcSwap` load
+/// is a few atomic operations with no lock for a writer to hold up.
+#[derive(Default)]
+struct Snapshot {
+    slots: HashMap<(String, String), Slot>,
+}
+
+struct Slot {
+    token: String,
+    expires: Option<Instant>,
+    what: SlotKind,
+}
+
+enum SlotKind {
+    Provider,
+    Event(Program<'static>),
+}
+
+impl Slot {
+    fn live(&self, now: Instant) -> bool {
+        self.expires.is_none_or(|at| at > now)
+    }
+}
+
+/// The most tokens the mirror keeps, held and revoked together (F9): a
+/// daemon that sends more is hostile or broken; past it the oldest
+/// tombstones go first, and a new grant beyond it is not adopted (fail
+/// closed, with a warning). Far above any real install's few hundred.
+pub const MAX_ENTRIES: usize = 8192;
+
+/// Programs compiled before the mirror's lock is taken (F9), by the `when`
+/// text they were compiled from.
+type Compiled = HashMap<String, Program<'static>>;
+
 /// What a held grant admits here.
 enum Enforced {
     /// Nothing: no plugin proposes it, or it does not meet what one did.
@@ -289,6 +327,9 @@ pub struct Mirror {
     reconciles: AtomicU64,
     /// Why the mirror is closed (see [`Lease::closed`]), when it is.
     closed_why: Mutex<Option<String>>,
+    /// What admission reads, republished under the state's lock after
+    /// every change (see [`Snapshot`]).
+    published: arc_swap::ArcSwap<Snapshot>,
 }
 
 impl std::fmt::Debug for Mirror {
@@ -312,6 +353,7 @@ impl Mirror {
             changed: tokio::sync::watch::channel(0).0,
             reconciles: AtomicU64::new(0),
             closed_why: Mutex::new(None),
+            published: arc_swap::ArcSwap::from_pointee(Snapshot::default()),
         })
     }
 
@@ -327,6 +369,17 @@ impl Mirror {
                 poisoned.into_inner()
             }
         }
+    }
+
+    /// Whether a panic poisoned the state's lock (an atomic load): the
+    /// readers, which take no lock, check it, so the snapshot of a mirror
+    /// that may be half-changed is not trusted either.
+    fn poisoned(&self) -> bool {
+        if self.state.is_poisoned() {
+            self.close("a panic while the mirror was being changed");
+            return true;
+        }
+        false
     }
 
     /// Stop trusting the mirror, whatever the lease, until a reconcile.
@@ -358,8 +411,49 @@ impl Mirror {
         self.lease.closed.store(false, Ordering::Release);
     }
 
+    /// After a change: republish what admission reads, then tell whoever
+    /// waits. The snapshot is built and stored under the state's lock, so
+    /// two changes racing cannot store an older one over a newer.
     fn bump(&self) {
+        {
+            let st = self.state();
+            self.published.store(Arc::new(Self::snapshot_of(&st)));
+        }
         self.changed.send_modify(|n| *n += 1);
+    }
+
+    fn snapshot_of(st: &State) -> Snapshot {
+        let mut slots: HashMap<(String, String), (u64, Slot)> = HashMap::new();
+        for (token, entry) in &st.entries {
+            let Some(held) = &entry.held else { continue };
+            let (Some(subject), Some(kind)) = (&held.subject, &held.kind) else {
+                continue;
+            };
+            let what = match &held.enforced {
+                Enforced::Nothing => continue,
+                Enforced::Provider => SlotKind::Provider,
+                Enforced::Event(program) => SlotKind::Event(program.clone()),
+            };
+            let key = (subject.clone(), kind_path(kind));
+            // The most recent of several, as `best` chooses.
+            if slots.get(&key).is_some_and(|(r, _)| *r >= entry.revision) {
+                continue;
+            }
+            slots.insert(
+                key,
+                (
+                    entry.revision,
+                    Slot {
+                        token: token.clone(),
+                        expires: held.expires,
+                        what,
+                    },
+                ),
+            );
+        }
+        Snapshot {
+            slots: slots.into_iter().map(|(k, (_, slot))| (k, slot)).collect(),
+        }
     }
 
     /// The lease every daemon-held grant admits under.
@@ -399,6 +493,17 @@ impl Mirror {
     }
 
     fn apply_locked(&self, st: &mut State, token: &str, revision: u64, state: HeldState) -> bool {
+        self.apply_compiled(st, token, revision, state, &Compiled::new())
+    }
+
+    fn apply_compiled(
+        &self,
+        st: &mut State,
+        token: &str,
+        revision: u64,
+        state: HeldState,
+        compiled: &Compiled,
+    ) -> bool {
         match st.entries.get(token) {
             // Revoked is final.
             Some(entry) if entry.held.is_none() => return false,
@@ -406,7 +511,7 @@ impl Mirror {
             Some(entry) if entry.revision >= revision => return false,
             _ => {}
         }
-        self.put_locked(st, token, revision, state);
+        self.put_locked(st, token, revision, state, compiled);
         true
     }
 
@@ -415,7 +520,36 @@ impl Mirror {
     /// [`Mirror::apply_locked`] does once a state is newer. The entry is
     /// changed where it stands, never taken out and put back, so a panic
     /// half-way loses no tombstone.
-    fn put_locked(&self, st: &mut State, token: &str, revision: u64, state: HeldState) {
+    fn put_locked(
+        &self,
+        st: &mut State,
+        token: &str,
+        revision: u64,
+        state: HeldState,
+        compiled: &Compiled,
+    ) {
+        // A bounded table (F9): a new token past the cap makes room from
+        // the oldest tombstones, and is not adopted if there is none.
+        if !st.entries.contains_key(token) && st.entries.len() >= MAX_ENTRIES {
+            let oldest = st
+                .entries
+                .iter()
+                .filter(|(_, e)| e.held.is_none())
+                .min_by_key(|(_, e)| e.since)
+                .map(|(t, _)| t.clone());
+            match oldest {
+                Some(oldest) => {
+                    st.entries.remove(&oldest);
+                }
+                None => {
+                    warn!(
+                        token,
+                        "the mirror holds {MAX_ENTRIES} grants already; not adopting another"
+                    );
+                    return;
+                }
+            }
+        }
         // What is in force now, taken out of the entry (which then enforces
         // nothing, so a panic below fails closed).
         let previous = st
@@ -437,7 +571,7 @@ impl Mirror {
                     // a provider copy keeps its counters.
                     held.enforced = previous;
                 }
-                self.enforce(&st.proposals, token, &mut held);
+                self.enforce(&st.proposals, token, &mut held, compiled);
                 Some(held)
             }
         };
@@ -461,8 +595,9 @@ impl Mirror {
         proposals: &HashMap<(String, String), ezcap::Scope>,
         token: &str,
         held: &mut Held,
+        compiled: &Compiled,
     ) {
-        let target = self.target(proposals, held);
+        let target = self.target(proposals, held, compiled);
         let was_provider = matches!(held.enforced, Enforced::Provider);
         held.enforced = match target {
             Ok(Target::Provider(kind, subject, scope)) => {
@@ -526,6 +661,7 @@ impl Mirror {
         &self,
         proposals: &HashMap<(String, String), ezcap::Scope>,
         held: &Held,
+        compiled: &Compiled,
     ) -> Result<Target, String> {
         let (Some(subject), Some(kind)) = (&held.subject, &held.kind) else {
             return Err("not a plugin capability witmproxy asked for".to_string());
@@ -543,13 +679,14 @@ impl Mirror {
             .meet(&held.daemon)
             .map_err(|e| format!("the scopes do not meet: {e}"))?;
         match kind {
-            CapabilityKind::HandleEvent(_) => {
-                self.env.compile(&met.when).map(Target::Event).map_err(|e| {
-                    format!(
-                        "its `when` does not compile against witmproxy's event environment: {e}"
-                    )
-                })
+            CapabilityKind::HandleEvent(_) => match compiled.get(&met.when) {
+                Some(program) => Ok(program.clone()),
+                None => self.env.compile(&met.when),
             }
+            .map(Target::Event)
+            .map_err(|e| {
+                format!("its `when` does not compile against witmproxy's event environment: {e}")
+            }),
             _ => Ok(Target::Provider(
                 *kind,
                 subject.clone(),
@@ -561,12 +698,42 @@ impl Mirror {
         }
     }
 
+    /// Compile, before the mirror's lock is taken (F9), every event `when`
+    /// these grants would be enforced at: the meet with what is proposed
+    /// now. Whatever changes in between is compiled under the lock as
+    /// before, so this only moves work, never decides anything.
+    fn precompile<'g>(&self, grants: impl Iterator<Item = &'g HeldGrant>) -> Compiled {
+        let proposals = self.state().proposals.clone();
+        let mut compiled = Compiled::new();
+        for grant in grants {
+            let held = Held::of(grant);
+            let (Some(subject), Some(kind @ CapabilityKind::HandleEvent(_))) =
+                (&held.subject, &held.kind)
+            else {
+                continue;
+            };
+            let Some(proposed) = proposals.get(&(subject.clone(), kind_path(kind))) else {
+                continue;
+            };
+            let Ok(met) = proposed.meet(&held.daemon) else {
+                continue;
+            };
+            if !compiled.contains_key(&met.when)
+                && let Ok(program) = self.env.compile(&met.when)
+            {
+                compiled.insert(met.when, program);
+            }
+        }
+        compiled
+    }
+
     /// Replace everything with `holdings`, as one change: the daemon's word
     /// on what witmproxy holds, read at its cursor. Tombstones from before
     /// go (the snapshot accounts for every revocation before it); every
     /// grant held here that the daemon does not hold is revoked, leaving a
     /// tombstone. Called by the feed with the reconcile gate held.
     fn reconcile_locked(&self, holdings: Holdings) {
+        let compiled = self.precompile(holdings.grants.iter());
         {
             let mut st = self.state();
             // Tombstones outlive a reconcile (F4), up to their age.
@@ -578,7 +745,13 @@ impl Mirror {
             // what it says after this is compared with what it said here.
             for grant in holdings.grants {
                 let (token, revision) = (grant.token.clone(), grant.revision);
-                self.put_locked(&mut st, &token, revision, HeldState::Current(grant));
+                self.put_locked(
+                    &mut st,
+                    &token,
+                    revision,
+                    HeldState::Current(grant),
+                    &compiled,
+                );
             }
             let gone: Vec<String> = st
                 .entries
@@ -649,7 +822,7 @@ impl Mirror {
             if let Some(held) = entry.held.as_mut()
                 && held.subject.as_deref() == Some(subject)
             {
-                self.enforce(proposals, token, held);
+                self.enforce(proposals, token, held, &Compiled::new());
             }
         }
     }
@@ -733,16 +906,17 @@ impl Mirror {
         kind: &CapabilityKind,
         caller: &str,
     ) -> Admission {
-        let st = self.state();
-        match Self::best(&st, subject, kind) {
-            Some((token, held)) if matches!(held.enforced, Enforced::Provider) => {
-                Admission::mirrored(
-                    Arc::clone(&self.grants),
-                    token.to_string(),
-                    caller,
-                    Arc::clone(&self.lease),
-                )
-            }
+        if self.poisoned() {
+            return Admission::Denied;
+        }
+        let snapshot = self.published.load();
+        match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
+            Some(slot) if matches!(slot.what, SlotKind::Provider) => Admission::mirrored(
+                Arc::clone(&self.grants),
+                slot.token.clone(),
+                caller,
+                Arc::clone(&self.lease),
+            ),
             _ => Admission::Denied,
         }
     }
@@ -754,15 +928,16 @@ impl Mirror {
         if !self.lease.holds() {
             return false;
         }
-        let program = {
-            let st = self.state();
-            match Self::best(&st, subject, kind) {
-                Some((_, held)) => match &held.enforced {
-                    Enforced::Event(program) => program.clone(),
-                    _ => return false,
-                },
-                None => return false,
-            }
+        if self.poisoned() {
+            return false;
+        }
+        let snapshot = self.published.load();
+        let program = match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
+            Some(slot) if slot.live(Instant::now()) => match &slot.what {
+                SlotKind::Event(program) => program,
+                SlotKind::Provider => return false,
+            },
+            _ => return false,
         };
         let Some(activation) = event.bind_cel_activation(Activation::new()) else {
             return false;
@@ -909,12 +1084,21 @@ async fn follow_from(
             debug!("icanhaz grant feed: the lease lapsed; reconciling");
             return applied;
         }
+        let compiled = mirror.precompile(batch.changes.iter().filter_map(|c| match &c.state {
+            HeldState::Current(grant) => Some(grant),
+            HeldState::Revoked => None,
+        }));
         let mut changed = false;
         {
             let mut st = mirror.state();
             for change in batch.changes {
-                changed |=
-                    mirror.apply_locked(&mut st, &change.token, change.revision, change.state);
+                changed |= mirror.apply_compiled(
+                    &mut st,
+                    &change.token,
+                    change.revision,
+                    change.state,
+                    &compiled,
+                );
             }
         }
         cursor = batch.cursor;
