@@ -165,6 +165,16 @@ async fn start(dir: &Path, key: &ezcap::Keypair) -> Daemon {
 
 /// `kvapp` on an authenticated session serving `kv`, its interface declared.
 async fn provider(d: &Daemon, key: &ezcap::Keypair, state: Kv) -> MuxClient {
+    provider_at(&d.url, d.identity, key, state).await
+}
+
+/// [`provider`] for the daemon at `url` with `identity`.
+async fn provider_at(
+    url: &str,
+    identity: ezcap::PublicKey,
+    key: &ezcap::Keypair,
+    state: Kv,
+) -> MuxClient {
     let srv = Arc::new(ProvidedServer::default());
     let invocations = kv_provider::serve(srv.as_ref(), state)
         .await
@@ -181,12 +191,9 @@ async fn provider(d: &Daemon, key: &ezcap::Keypair, state: Kv) -> MuxClient {
             }
         }
     });
-    let mux = MuxClient::authenticated(
-        &d.url,
-        Session::new("kvapp", key.clone(), FixedPin(d.identity)),
-    )
-    .expect("url")
-    .serving(srv);
+    let mux = MuxClient::authenticated(url, Session::new("kvapp", key.clone(), FixedPin(identity)))
+        .expect("url")
+        .serving(srv);
     let mut resolve = wit_parser::Resolve::default();
     let pkg = resolve
         .push_str("kv.wit", include_str!("../fixtures/kvapp/kv.wit"))
@@ -294,5 +301,180 @@ async fn a_second_process_uses_what_an_application_serves_through_icanhazd() {
     assert!(
         took < Duration::from_secs(5),
         "failed when the provider went: {took:?}"
+    );
+}
+
+// ==============================================================================
+// The provider in a process of its own
+// ==============================================================================
+//
+// Host review of provided: the provider, the caller and the daemon each in a
+// process of its own. The provider is this test binary run again, with the
+// daemon's address in its environment, running only
+// `provider_process` (which does nothing unless it is so started); the
+// caller is the test's own process; the daemon is `icanhazd`.
+
+const PROVIDER_ENV: &str = "ICANHAZ_TEST_KV_PROVIDER";
+
+/// The provider's process: serves `kv` as `kvapp` at the daemon its
+/// environment names, says so on stdout, and runs until killed.
+#[tokio::test]
+async fn provider_process() {
+    let Ok(spec) = std::env::var(PROVIDER_ENV) else {
+        // Not started as the provider: nothing to do.
+        return;
+    };
+    let mut parts = spec.split(' ');
+    let (url, identity, seed) = (
+        parts.next().expect("url"),
+        parts.next().expect("identity"),
+        parts.next().expect("seed"),
+    );
+    let seed: Vec<u8> = (0..seed.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&seed[i..i + 2], 16).expect("hex"))
+        .collect();
+    let key = ezcap::Keypair::from_bytes(&seed.try_into().expect("32 bytes"));
+    let _mux = provider_at(
+        url,
+        identity.parse().expect("identity"),
+        &key,
+        Kv::default(),
+    )
+    .await;
+    println!("KV_PROVIDER_READY");
+    futures::future::pending::<()>().await;
+}
+
+/// Start the provider's process against `d` as `key`.
+async fn provider_child(d: &Daemon, key: &ezcap::Keypair) -> tokio::process::Child {
+    let seed: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let mut child = tokio::process::Command::new(std::env::current_exe().expect("this binary"))
+        .args([
+            "--exact",
+            "provider_process",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PROVIDER_ENV, format!("{} {} {seed}", d.url, d.identity))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("the provider starts");
+    let stdout = child.stdout.take().expect("piped");
+    let mut lines = BufReader::new(stdout).lines();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while let Some(line) = lines.next_line().await.expect("read") {
+            if line.contains("KV_PROVIDER_READY") {
+                return;
+            }
+        }
+        panic!("the provider exited before it was ready");
+    })
+    .await
+    .expect("the provider is ready");
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    child
+}
+
+/// Three processes: the deadline, the 65th call and the refusals, and the
+/// provider killed mid-call (its process, not its socket).
+#[tokio::test]
+async fn daemon_provider_and_caller_in_processes_of_their_own() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key).await;
+    let mut child = provider_child(&d, &key).await;
+    let caller = Client::from(MuxClient::connect(&d.url).await.expect("connect"));
+
+    // Served across processes.
+    let writer = grant(&caller, KV, "plugin-a", "true").await;
+    Client::call(CALL, kv::set(&caller, (), &writer, "seen/a", "1"))
+        .await
+        .expect("forwarded")
+        .expect("set");
+    assert_eq!(
+        Client::call(CALL, kv::get(&caller, (), &writer, "seen/a"))
+            .await
+            .expect("forwarded")
+            .expect("get")
+            .as_deref(),
+        Some("1")
+    );
+
+    // Refusals: no pin where one is required, a version-less kind.
+    for (kind, pinned) in [(KV, None), ("kvapp:store/kv", Some("p"))] {
+        let want = CapabilityKind::Provided(ProvidedRequest {
+            kind: kind.to_string(),
+            app: "kvapp".to_string(),
+            pinned: pinned.map(str::to_string),
+            declaration: None,
+        });
+        let scope = icanhaz_host::broker::bindings::ezco::ezcap::types::Scope {
+            when: "true".to_string(),
+            allow: "true".to_string(),
+        };
+        let r = broker::request_scoped(&caller, (), &want, &scope, "t", None)
+            .await
+            .expect("invoke");
+        assert!(r.is_err(), "{kind} {pinned:?} is refused: {r:?}");
+    }
+    let not_a_grant = Client::call(CALL, kv::get(&caller, (), "nope", "k")).await;
+    assert!(matches!(not_a_grant, Err(CallError::Unreachable(_))));
+
+    // The deadline: a call the provider never answers fails at the
+    // daemon's 10 s.
+    let started = Instant::now();
+    let r = Client::call(CALL, kv::stall(&caller, (), &writer)).await;
+    assert!(matches!(r, Err(CallError::Unreachable(_))), "{r:?}");
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(9) && took < Duration::from_secs(15),
+        "at the deadline: {took:?}"
+    );
+
+    // The 65th: 64 stalls over four grants and four sockets, then one more.
+    let mut tokens = Vec::new();
+    for g in 0..4 {
+        tokens.push(grant(&caller, KV, &format!("s{g}"), "true").await);
+    }
+    let callers: Vec<Client> = (0..4)
+        .map(|_| Client::from(MuxClient::lazy(&d.url).expect("url")))
+        .collect();
+    let mut stalls = Vec::new();
+    for i in 0..64 {
+        let c = callers[i % 4].clone();
+        let t = tokens[i % 4].clone();
+        stalls.push(tokio::spawn(async move {
+            Client::call(CALL, kv::stall(&c, (), &t)).await
+        }));
+    }
+    // Every stall is at the provider once the 65th is refused at once; the
+    // stalls were sent first, so poll for that state.
+    let refused_at_once = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let started = Instant::now();
+            let r = Client::call(Duration::from_secs(2), kv::get(&caller, (), &writer, "k")).await;
+            if r.is_err() && started.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(refused_at_once.is_ok(), "the 65th call is refused at once");
+
+    // Killed mid-call: the provider's process goes; the stalls fail at once.
+    let started = Instant::now();
+    child.kill().await.expect("kill the provider");
+    for s in stalls {
+        let r = s.await.expect("task");
+        assert!(matches!(r, Err(CallError::Unreachable(_))), "{r:?}");
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "at once: {:?}",
+        started.elapsed()
     );
 }
