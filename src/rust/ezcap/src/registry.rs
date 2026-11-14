@@ -66,6 +66,16 @@ impl Membranes {
         Ok(())
     }
 
+    /// Forget the environment for `tag` and every instance minted under it.
+    /// Returns whether there was one.
+    pub fn remove(&self, tag: &str) -> bool {
+        self.by_tag
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(tag)
+            .is_some()
+    }
+
     fn with<T>(&self, tag: &str, f: impl FnOnce(&mut Membrane) -> T) -> Result<T, RegistryError> {
         let mut by_tag = self.by_tag.lock().unwrap_or_else(|e| e.into_inner());
         let membrane = by_tag
@@ -119,8 +129,41 @@ impl Membranes {
             .map_err(RegistryError::from)
     }
 
+    /// Mint a child of `parent` with `scope` as given (a restored lineage).
+    /// See [`Membrane::mint_child`].
+    pub fn mint_child(
+        &self,
+        tag: &str,
+        parent: &InstanceId,
+        scope: &Scope,
+    ) -> Result<InstanceId, RegistryError> {
+        self.with(tag, |m| m.mint_child(parent, scope))?
+            .map_err(RegistryError::from)
+    }
+
+    /// Tighten `id` in place: its scope conjoined with `extra` and
+    /// recompiled, counters and children kept. See [`Membrane::rescope`].
+    pub fn rescope(
+        &self,
+        tag: &str,
+        id: &InstanceId,
+        extra: &Narrowing,
+    ) -> Result<Scope, RegistryError> {
+        self.with(tag, |m| m.rescope(id, extra))?
+            .map_err(RegistryError::from)
+    }
+
+    /// The scope an instance enforces on its own (its ancestors' scopes are
+    /// enforced too); `None` for an unknown tag or instance.
+    pub fn scope(&self, tag: &str, id: &InstanceId) -> Option<Scope> {
+        self.with(tag, |m| m.get(id).map(|i| i.scope.clone()))
+            .ok()
+            .flatten()
+    }
+
     /// Admit one call. An unknown tag or instance is `unavailable`; a call
-    /// outside `allow` is `denied(sentences)`.
+    /// outside the instance's `allow` or any ancestor's is
+    /// `denied(sentences)`.
     pub fn admit(&self, tag: &str, id: &InstanceId, call: &Call) -> Result<(), CapabilityError> {
         self.with(tag, |m| m.admit(id, call))
             .unwrap_or(Err(CapabilityError::Unavailable))
@@ -139,7 +182,8 @@ impl Membranes {
             .flatten()
     }
 
-    /// Advance a host-defined counter after a call.
+    /// Advance a host-defined counter after a call, on the instance and its
+    /// ancestors.
     pub fn charge(&self, tag: &str, id: &InstanceId, counter: &str, amount: i64) {
         let _ = self.with(tag, |m| m.charge(id, counter, amount));
     }

@@ -64,6 +64,15 @@ impl PublicKey {
         PublicKey(bytes)
     }
 
+    /// Whether `signature` is this key's over `domain ‖ parts…` (see
+    /// [`Keypair::sign_message`]). Anything but 64 bytes is not.
+    pub fn verify_message(&self, domain: &[u8], parts: &[&[u8]], signature: &[u8]) -> bool {
+        match <[u8; 64]>::try_from(signature) {
+            Ok(sig) => Sig(sig).verify(self, domain, parts),
+            Err(_) => false,
+        }
+    }
+
     fn verifying(&self) -> Result<VerifyingKey, CertError> {
         VerifyingKey::from_bytes(&self.0)
             .map_err(|e| CertError::Encoding(format!("bad public key: {e}")))
@@ -133,6 +142,14 @@ impl Keypair {
 
     pub fn public(&self) -> PublicKey {
         PublicKey(self.0.verifying_key().to_bytes())
+    }
+
+    /// Sign `domain ‖ parts…` for a protocol of the caller's own (a session
+    /// handshake). The domain separates it from every other use of the key:
+    /// a signature made here never verifies as a certificate link, and the
+    /// reverse. Returns the 64-byte Ed25519 signature.
+    pub fn sign_message(&self, domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
+        self.sign(domain, parts).0
     }
 
     fn sign(&self, domain: &[u8], parts: &[&[u8]]) -> Sig {
@@ -446,6 +463,32 @@ mod tests {
             Keypair::generate().unwrap(),
             Keypair::generate().unwrap(),
         )
+    }
+
+    #[test]
+    fn a_message_signature_verifies_only_for_its_key_domain_and_parts() {
+        let (a, b, _) = keys();
+        let sig = a.sign_message(b"dom-v1", &[b"name", b"nonce"]);
+        assert!(
+            a.public()
+                .verify_message(b"dom-v1", &[b"name", b"nonce"], &sig)
+        );
+        assert!(
+            !b.public()
+                .verify_message(b"dom-v1", &[b"name", b"nonce"], &sig)
+        );
+        assert!(
+            !a.public()
+                .verify_message(b"dom-v2", &[b"name", b"nonce"], &sig)
+        );
+        assert!(
+            !a.public()
+                .verify_message(b"dom-v1", &[b"name", b"other"], &sig)
+        );
+        assert!(
+            !a.public()
+                .verify_message(b"dom-v1", &[b"name", b"nonce"], &sig[..63])
+        );
     }
 
     #[test]

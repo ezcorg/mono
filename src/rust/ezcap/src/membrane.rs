@@ -4,10 +4,17 @@
 //! One [`Membrane`] serves one capability kind: it holds the compiled CEL
 //! environment for that kind and a table of instances. Minting compiles a
 //! scope; narrowing mints a child whose scope is the parent's conjoined with
-//! the extra clause (the only way scopes change); admission binds a
-//! [`Call`] and evaluates `allow`. A `false`, an evaluation error, or an
-//! unbound variable all deny, so scopes fail closed. Counters live on the
-//! instance and are updated only after an admitted call.
+//! the extra clause; rescoping conjoins in place. Admission binds a [`Call`]
+//! and evaluates `allow`. A `false`, an evaluation error, or an unbound
+//! variable all deny, so scopes fail closed.
+//!
+//! Budgets belong to a lineage. Each instance keeps its own counters, and
+//! admitting a call on an instance evaluates its own `allow` against its own
+//! counters *and* every ancestor's `allow` against that ancestor's counters;
+//! an admitted call (and a [`Membrane::charge`]) advances the instance and
+//! every ancestor. So a child's narrower budget counts its own use, the
+//! parent's counts everyone's, and narrowing (even with nothing) never hands
+//! back a fresh budget.
 
 use crate::bind::{BindError, Val, bind};
 use crate::env::{
@@ -217,6 +224,82 @@ impl Membrane {
         self.insert(parent_scope.narrowed(extra), Some(parent.clone()))
     }
 
+    /// Tighten an instance where it stands: its scope becomes
+    /// `scope && extra`, recompiled, with its id, its counters and its
+    /// children kept. Descendants are bound by the new clause because
+    /// admission walks ancestors; their own scope text is not rewritten here
+    /// (a host that displays it conjoins it itself). The clause checks are
+    /// [`Membrane::narrow`]'s, for the same reason: each clause must compile
+    /// on its own before it is glued on. A revoked instance is refused as
+    /// unknown. Returns the new scope.
+    pub fn rescope(&mut self, id: &InstanceId, extra: &Narrowing) -> Result<Scope, MembraneError> {
+        let scope = self
+            .instances
+            .get(id)
+            .filter(|inst| !inst.revoked)
+            .ok_or_else(|| MembraneError::NoInstance(id.0.clone()))?
+            .scope
+            .narrowed(extra);
+        self.check_clause("when", extra.when.as_deref())?;
+        self.check_clause("allow", extra.allow.as_deref())?;
+        let (when, allow) = self.compile(&scope)?;
+        let inst = self
+            .instances
+            .get_mut(id)
+            .ok_or_else(|| MembraneError::NoInstance(id.0.clone()))?;
+        inst.scope = scope.clone();
+        inst.when = when;
+        inst.allow = allow;
+        Ok(scope)
+    }
+
+    /// The instance and its ancestors, nearest first. `None` when the
+    /// instance or any ancestor is unknown or revoked: a lineage with a gap
+    /// admits nothing. (Revocation cascades, so a revoked ancestor normally
+    /// means a revoked instance too; this does not rely on it.)
+    fn lineage(&self, id: &InstanceId) -> Option<Vec<&Instance>> {
+        let mut chain = Vec::new();
+        let mut cur = Some(id);
+        while let Some(at) = cur {
+            let inst = self.instances.get(at).filter(|i| !i.revoked)?;
+            chain.push(inst);
+            cur = inst.parent.as_ref();
+        }
+        Some(chain)
+    }
+
+    /// The ids of an instance and its ancestors, for advancing counters.
+    fn lineage_ids(&self, id: &InstanceId) -> Vec<InstanceId> {
+        let mut ids = Vec::new();
+        let mut cur = Some(id.clone());
+        while let Some(at) = cur {
+            let Some(inst) = self.instances.get(&at) else {
+                break;
+            };
+            cur = inst.parent.clone();
+            ids.push(at);
+        }
+        ids
+    }
+
+    /// Mint a child of `parent` with `scope` as it stands, not conjoined:
+    /// what a host restoring a persisted lineage does, holding each child's
+    /// scope text but not the clauses that produced it. Nothing is widened
+    /// by taking the text as given, since admitting on the child evaluates
+    /// the parent's clause too (and the parent's parent's); the child's own
+    /// text only ever narrows further. A revoked or unknown parent is
+    /// refused, as for [`Membrane::narrow`].
+    pub fn mint_child(
+        &mut self,
+        parent: &InstanceId,
+        scope: &Scope,
+    ) -> Result<InstanceId, MembraneError> {
+        if !self.instances.get(parent).is_some_and(|inst| !inst.revoked) {
+            return Err(MembraneError::NoInstance(parent.0.clone()));
+        }
+        self.insert(scope.clone(), Some(parent.clone()))
+    }
+
     /// Compile one clause of a narrowing standalone. An empty clause adds
     /// nothing and is fine.
     fn check_clause(&self, field: &'static str, clause: Option<&str>) -> Result<(), MembraneError> {
@@ -295,47 +378,53 @@ impl Membrane {
         id: &InstanceId,
         bind_event: impl FnOnce(Activation<'static>) -> Result<Activation<'static>, cel_cxx::Error>,
     ) -> bool {
-        let Some(inst) = self.instances.get(id) else {
+        // Every `when` in the lineage must hold, so an ancestor rescoped in
+        // place constrains the children narrowed from it.
+        let Some(chain) = self.lineage(id) else {
             return false;
         };
-        if inst.revoked {
-            return false;
-        }
         let Ok(act) = bind_event(Activation::new()) else {
             return false;
         };
-        matches!(inst.when.evaluate(&act), Ok(Value::Bool(true)))
+        chain
+            .iter()
+            .all(|inst| matches!(inst.when.evaluate(&act), Ok(Value::Bool(true))))
     }
 
-    /// Evaluate `allow` for a call. On admission the instance's `calls` and
-    /// `bytes` counters advance. On denial the error carries the scope
-    /// rendered as sentences.
+    /// Evaluate `allow` for a call on the instance and on every ancestor,
+    /// each against its own counters. On admission `calls` and `bytes`
+    /// advance on all of them. On denial the error carries, rendered as
+    /// sentences, the scope of the nearest instance that refused.
     pub fn admit(&mut self, id: &InstanceId, call: &Call) -> Result<(), CapabilityError> {
-        let Some(inst) = self.instances.get(id) else {
+        let Some(chain) = self.lineage(id) else {
             return Err(CapabilityError::Unavailable);
         };
-        if inst.revoked {
-            return Err(CapabilityError::Unavailable);
+        for inst in &chain {
+            let admitted = match self.activation(inst, call) {
+                Ok(act) => matches!(inst.allow.evaluate(&act), Ok(Value::Bool(true))),
+                Err(_) => false,
+            };
+            if !admitted {
+                return Err(CapabilityError::Denied(render_line(&inst.scope.allow)));
+            }
         }
-        let admitted = match self.activation(inst, call) {
-            Ok(act) => matches!(inst.allow.evaluate(&act), Ok(Value::Bool(true))),
-            Err(_) => false,
-        };
-        if !admitted {
-            return Err(CapabilityError::Denied(render_line(&inst.scope.allow)));
-        }
-        if let Some(inst) = self.instances.get_mut(id) {
-            *inst.counters.entry("calls".to_string()).or_insert(0) += 1;
-            *inst.counters.entry("bytes".to_string()).or_insert(0) += call.bytes;
+        for at in self.lineage_ids(id) {
+            if let Some(inst) = self.instances.get_mut(&at) {
+                *inst.counters.entry("calls".to_string()).or_insert(0) += 1;
+                *inst.counters.entry("bytes".to_string()).or_insert(0) += call.bytes;
+            }
         }
         Ok(())
     }
 
     /// Advance a host-defined counter after a call (e.g. tokens actually
-    /// consumed).
+    /// consumed), on the instance and every ancestor: what a child spends
+    /// comes out of its parent's budget too.
     pub fn charge(&mut self, id: &InstanceId, counter: &str, amount: i64) {
-        if let Some(inst) = self.instances.get_mut(id) {
-            *inst.counters.entry(counter.to_string()).or_insert(0) += amount;
+        for at in self.lineage_ids(id) {
+            if let Some(inst) = self.instances.get_mut(&at) {
+                *inst.counters.entry(counter.to_string()).or_insert(0) += amount;
+            }
         }
     }
 
@@ -390,5 +479,62 @@ impl Membrane {
 
     fn decl(&self, name: &str) -> Option<&Decl> {
         self.env_model.decls.iter().find(|d| d.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn membrane() -> Membrane {
+        let mut resolve = wit_parser::Resolve::default();
+        resolve
+            .push_str(
+                "kv.wit",
+                "package example:kv@0.1.0;\ninterface store { get: func(key: string) -> option<string>; }\n",
+            )
+            .expect("test WIT parses");
+        let env = CallEnv::for_kind(&resolve, &Kind::new("example:kv/store"))
+            .expect("test interface has an environment");
+        Membrane::new(env, &[]).expect("membrane builds")
+    }
+
+    /// Revocation cascades, so an instance under a revoked ancestor is
+    /// normally revoked itself. Admission does not rely on that: with only
+    /// the ancestor's flag set, the lineage walk still refuses.
+    #[test]
+    fn the_lineage_walk_refuses_under_a_revoked_ancestor_on_its_own() {
+        let mut m = membrane();
+        let root = m
+            .mint(&Capability::new("example:kv/store", Scope::unrestricted()))
+            .expect("minted");
+        let child = m.mint_child(&root, &Scope::unrestricted()).expect("child");
+        let call = Call::new("get").arg("key", "k");
+        assert!(m.admit(&child, &call).is_ok());
+        if let Some(inst) = m.instances.get_mut(&root) {
+            inst.revoked = true;
+        }
+        assert!(m.instances.get(&child).is_some_and(|i| !i.revoked));
+        assert_eq!(m.admit(&child, &call), Err(CapabilityError::Unavailable));
+        assert!(!m.admit_event(&child, Ok));
+    }
+
+    #[test]
+    fn a_child_minted_with_its_own_text_is_still_bound_by_its_parent() {
+        let mut m = membrane();
+        let root = m
+            .mint(&Capability::new(
+                "example:kv/store",
+                Scope::allow("state.calls < 2"),
+            ))
+            .expect("minted");
+        // The child's text alone admits anything; the parent's budget holds.
+        let child = m.mint_child(&root, &Scope::unrestricted()).expect("child");
+        let call = Call::new("get").arg("key", "k");
+        assert!(m.admit(&child, &call).is_ok());
+        assert!(m.admit(&child, &call).is_ok());
+        assert!(m.admit(&child, &call).is_err());
+        m.revoke(&root);
+        assert!(m.mint_child(&root, &Scope::unrestricted()).is_err());
     }
 }

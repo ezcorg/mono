@@ -340,6 +340,18 @@ pub fn resolve_component(bytes: &[u8]) -> Result<Resolve, String> {
     }
 }
 
+/// A binary-encoded WIT package (what `wasm-tools component wit --wasm`
+/// writes), resolved with its dependencies: what a host uses to build
+/// environments for interfaces another program declares to it.
+pub fn resolve_package(bytes: &[u8]) -> Result<Resolve, String> {
+    match wit_parser::decoding::decode(bytes).map_err(|e| format!("{e:#}"))? {
+        wit_parser::decoding::DecodedWasm::WitPackage(resolve, _) => Ok(resolve),
+        wit_parser::decoding::DecodedWasm::Component(..) => {
+            Err("a component, not a WIT package".to_string())
+        }
+    }
+}
+
 /// Find an interface by `ns:pkg`, name and optional version.
 pub fn find_interface(
     resolve: &Resolve,

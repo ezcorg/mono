@@ -292,3 +292,146 @@ fn kind_mismatch_is_refused_at_mint() {
     );
     assert!(m.mint(&other).is_err());
 }
+
+// Budgets belong to a lineage: a child narrowed from a budgeted parent
+// spends the parent's budget, so narrowing never mints a fresh one.
+
+fn narrow(m: &mut Membrane, parent: &ezcap::InstanceId, extra: &Narrowing) -> ezcap::InstanceId {
+    match m.narrow(parent, extra) {
+        Ok(id) => id,
+        Err(e) => panic!("narrow: {e}"),
+    }
+}
+
+#[test]
+fn a_child_cannot_outspend_its_parents_budget() {
+    let mut m = local_storage();
+    let parent = mint(&mut m, "state.calls < 3");
+    // The child's own budget is wider than what the parent has left.
+    let child = narrow(&mut m, &parent, &Narrowing::allow("state.calls < 10"));
+    let call = Call::new("get").arg("key", "k");
+    assert!(m.admit(&parent, &call).is_ok());
+    assert!(m.admit(&child, &call).is_ok());
+    assert!(m.admit(&child, &call).is_ok());
+    // Three calls across the lineage: the parent's budget is spent for both.
+    assert!(matches!(
+        m.admit(&child, &call),
+        Err(CapabilityError::Denied(_))
+    ));
+    assert!(m.admit(&parent, &call).is_err());
+    // Each instance counted what it saw: the parent everyone's, the child its own.
+    assert_eq!(m.get(&parent).map(|i| i.counter("calls")), Some(3));
+    assert_eq!(m.get(&child).map(|i| i.counter("calls")), Some(2));
+
+    // Host charges flow up the lineage the same way.
+    let parent = mint(&mut m, "state.tokens < 10");
+    let child = narrow(&mut m, &parent, &Narrowing::default());
+    assert!(m.admit(&child, &call).is_ok());
+    m.charge(&child, "tokens", 10);
+    assert!(
+        m.admit(&parent, &call).is_err(),
+        "the child's spend is the parent's"
+    );
+}
+
+#[test]
+fn narrowing_with_nothing_does_not_reset_a_budget() {
+    let mut m = local_storage();
+    let parent = mint(&mut m, "state.calls < 2");
+    let call = Call::new("get").arg("key", "k");
+    assert!(m.admit(&parent, &call).is_ok());
+    assert!(m.admit(&parent, &call).is_ok());
+    assert!(m.admit(&parent, &call).is_err());
+    // The child's own text is the parent's; its counters start at zero, but
+    // the parent's clause still runs against the parent's counters.
+    let child = narrow(&mut m, &parent, &Narrowing::default());
+    assert!(matches!(
+        m.admit(&child, &call),
+        Err(CapabilityError::Denied(_))
+    ));
+}
+
+#[test]
+fn rescope_keeps_counters_and_binds_existing_descendants() {
+    let mut m = local_storage();
+    let parent = mint(&mut m, "state.calls < 5");
+    let child = narrow(&mut m, &parent, &Narrowing::default());
+    let seen = Call::new("get").arg("key", "seen/a");
+    let other = Call::new("get").arg("key", "other/a");
+    assert!(m.admit(&parent, &other).is_ok());
+    assert!(m.admit(&child, &other).is_ok());
+
+    let scope = match m.rescope(
+        &parent,
+        &Narrowing::allow(r#"call.args.key.startsWith("seen/")"#),
+    ) {
+        Ok(s) => s,
+        Err(e) => panic!("rescope: {e}"),
+    };
+    assert_eq!(
+        scope.allow,
+        r#"(state.calls < 5) && (call.args.key.startsWith("seen/"))"#
+    );
+    // Same id, counters untouched.
+    assert_eq!(m.get(&parent).map(|i| i.counter("calls")), Some(2));
+    assert_eq!(m.get(&parent).map(|i| i.scope.clone()), Some(scope.clone()));
+    // The new clause binds the instance and the child narrowed before it.
+    assert!(m.admit(&parent, &other).is_err());
+    assert!(m.admit(&child, &other).is_err());
+    assert!(m.admit(&child, &seen).is_ok());
+    // The budget carried over: two before, one now, two more and it is spent.
+    assert!(m.admit(&parent, &seen).is_ok());
+    assert!(m.admit(&parent, &seen).is_ok());
+    assert!(m.admit(&child, &seen).is_err());
+
+    // `when` too: an event no longer runs on the child once the parent's
+    // `when` is false.
+    let p = mint(&mut m, "true");
+    let c = narrow(&mut m, &p, &Narrowing::default());
+    assert!(m.admit_event(&c, Ok));
+    if let Err(e) = m.rescope(&p, &Narrowing::when("false")) {
+        panic!("rescope: {e}");
+    }
+    assert!(!m.admit_event(&c, Ok));
+    assert!(!m.admit_event(&p, Ok));
+}
+
+#[test]
+fn rescope_checks_clauses_like_narrow_and_refuses_the_revoked() {
+    let mut m = local_storage();
+    let id = mint(&mut m, r#"call.args.key.startsWith("seen/")"#);
+    for escape in ["true) || (true", "(true", "call.args.ttl > 0"] {
+        assert!(
+            m.rescope(&id, &Narrowing::allow(escape)).is_err(),
+            "`{escape}` must not rescope"
+        );
+    }
+    // A refused rescope leaves the scope as it was.
+    assert_eq!(
+        m.get(&id).map(|i| i.scope.allow.clone()).as_deref(),
+        Some(r#"call.args.key.startsWith("seen/")"#)
+    );
+    m.revoke(&id);
+    assert!(m.rescope(&id, &Narrowing::allow("true")).is_err());
+}
+
+/// Through the public API revocation cascades, so this exercises the
+/// cascade; the lineage walk's own refusal (an ancestor revoked, the
+/// instance not) is `membrane::tests::the_lineage_walk_refuses_under_a_revoked_ancestor_on_its_own`.
+#[test]
+fn a_revoked_ancestor_still_denies() {
+    let mut m = local_storage();
+    let parent = mint(&mut m, "true");
+    let child = narrow(&mut m, &parent, &Narrowing::default());
+    let grandchild = narrow(&mut m, &child, &Narrowing::default());
+    let call = Call::new("get").arg("key", "k");
+    assert!(m.admit(&grandchild, &call).is_ok());
+    m.revoke(&child);
+    assert_eq!(
+        m.admit(&grandchild, &call),
+        Err(CapabilityError::Unavailable)
+    );
+    assert!(!m.admit_event(&grandchild, Ok));
+    // The parent of what was revoked is untouched.
+    assert!(m.admit(&parent, &call).is_ok());
+}
