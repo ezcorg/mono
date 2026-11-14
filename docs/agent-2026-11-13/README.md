@@ -53,6 +53,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `126989d1` | a component is private unless its operator shares it: `components.all`/`get` answer pages, peers and applications only for shared components (a private one is indistinguishable from not found); the CLI (`capability add --visibility`, `capability visibility`) and the tray set it, over the wire only under a `configuration({components, write})` grant; components already published stay shared, the rest become private | the maintainer's decision after host review C4 (m54, m55) | the same script; in the tray, a component's page has "visible to" ([screenshot](shots/tray-component-visibility.png)) | landed. The browser client's suite (`web/`, not a gate here, not edited) lists and reads components from a page in two tests, which now see less: they need updating |
 | `bc330851` | a grant can be narrowed at most eight times below its root and a principal holds at most 4,096 live grants; each operation hears of its own failed write and only its own (`broker.revoke` included); a subject is a plugin-id-shaped string | host review m49/5, 6, 9, 10 | `src/scripts/check-icanhaz.sh` | landed; tests failing first |
 | `1ef79ddb` | witmproxy holds its plugins' grants at icanhaz (`request-for`), mirrors them for in-process admission (`plugins/mirror.rs`), follows the change feed; the lease flag (default 0); event kinds as opaque grants | decision 2, witmproxy's side | `src/scripts/check-witmproxy.sh`: `grants_e2e` runs one body in `embedded`, `child` and `ws://`: a plugin called in a loop while its storage grant is narrowed (next out-of-scope call denied with the sentence), revoked (unavailable), its event grant revoked (not run); daemon stopped under both lease settings; restarted and reconciled; a wiped store fails closed | landed; Opus-built; adversarial suite unchanged and passing; a revocation reaches the plugin in 13 to 20 ms |
+| `080a62af`, `cce322d3` | a reservation is an upper bound on what a call can be billed (a token a byte of everything sent, fixed overheads, request caps); a stream that ends early pays the larger of the estimate and what the provider reported, and the provider's request is dropped | host review E1, E2 | `cargo test … --lib inference::tests` (a stand-in Anthropic server on loopback) | landed; tests failing first |
+| `58287035` … `87856951` (six commits) | operator rights only in-process or on the daemon's `0600` Unix socket from its own uid; a loopback TCP caller is "a local program" with a page's surface; the CLI uses the socket by default; an `Origin` from another machine is refused; the registry serves only published shared components; `components.published` is filtered; a socket that keeps being refused is closed; the visibility migration runs once | host review E3, E5 to E8, E11, E12 | `src/scripts/check-icanhaz.sh` (real-daemon tests, one as another uid) | landed; tests failing first; gated on main |
 
 ## The cut taken
 
@@ -178,14 +180,17 @@ stream. No feature work on the lead until 1 and 2 landed.
 | C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | interim `3336e477`, then component visibility `126989d1` (m54 to m56) | landed |
 | C5 | re-review: "local" means no origin and no peer key, not loopback | `28d2cfed` | landed |
 | C6 | re-review: page and peer refusals tested only at handler level | `5b2fc4be`: both against a real `icanhazd` | landed |
-| E3, E8 | review 4 (m62): any loopback TCP peer is the operator; Unix-socket peers unchecked | decided by the operator: operator rights only in-process and on the `0600` Unix socket with the peer's uid checked; a loopback TCP caller gets a page's surface; the CLI uses the socket | building (access round 3) |
-| E5 | review 4: an `Origin` header skips the non-loopback refusal | the same round | building |
-| E6 | review 4: the registry serves any stored component by digest | the same round | building |
-| E7 | review 4: `components.published` ignores the caller | the same round | building |
-| E11, E12 | review 4: refused invocation ids grow without bound; a one-shot visibility migration; conventions | the same round | building |
+| E3, E8 | review 4 (m62): any loopback TCP peer is the operator; Unix-socket peers unchecked | decided by the operator: operator rights only in-process and on the `0600` Unix socket with the peer's uid checked; a loopback TCP caller gets a page's surface; the CLI uses the socket | `58287035`: landed |
+| E5 | review 4: an `Origin` header skips the non-loopback refusal | `68fe450a` | landed |
+| E6 | review 4: the registry serves any stored component by digest | `f12ed068` | landed |
+| E7 | review 4: `components.published` ignores the caller | `33d9ade8` | landed |
+| E11, E12 | review 4: refused invocation ids grow without bound; a one-shot visibility migration; conventions | `f9735c29`, `87856951` | landed |
 | E1 | review 4: a reservation undercounts input | `080a62af`: a token a byte of everything sent plus fixed overheads; requests capped at 1,024 messages and 1 MiB | landed |
 | E2 | review 4: a stream ending before its usage frame is under-charged | `cce322d3`: settles at the larger of the estimate and what the provider reported; the provider's request is dropped when the caller goes | landed |
 | E4, E9, E10 | review 4: the pending-hello table is global; the identity file's owner is not checked; `Channel::tcp` does not canonicalise addresses | trust builder, with the iroh stream | queued |
+| F1 | review 5 (m64): consent is tied to an id the plugin picks: another publisher's plugin under an installed id inherits its grants and storage | grants builder, first | building |
+| F2 to F6 | review 5: the feed task can die silently; a reconcile does not reset revisions; a late reply can bring back a revoked grant; a refused upgrade costs the installed version its grant; the CLI's fallback runs without a reconciled mirror | the same round | building |
+| F7 to F14 | review 5: feed backoff; start-up before the first reconcile (decided: persist the mirror in witmproxy's database); the mirror's hot path; budgets only in the copy; unclaimed write outcomes; anonymous holder quota; tests; conventions | the same round | building |
 
 ## Unfinished
 
