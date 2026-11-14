@@ -79,8 +79,18 @@ witm run --plugins-icanhaz child
 ```
 
 (`icanhazd` is found beside `witm`, else on `PATH`; `--plugins-icanhaz-bin`
-names it.) The alternative, a daemon you run yourself (the tray app, which
-asks you, or a headless `icanhazd`), lets you choose the rubric:
+names it.) The owned install chooses its rubric (or gives the key) on the
+child's own socket while the proxy runs:
+
+```sh
+icanhaz capability configure annotate default policy='not-worth-it: clickbait >= 700' \
+  --daemon unix:<instance root>/icanhaz/icanhazd.sock
+# <instance root>: /var/lib/witmproxy (Linux), ~/.local/state/witmproxy
+# (Linux, --user), ~/.witmproxy (macOS); see witmproxy's README
+```
+
+The alternative, a daemon you run yourself (the tray app, which asks you,
+or a headless `icanhazd`):
 
 ```sh
 # The daemon (its data in ~/.icanhaz, its socket ~/.icanhaz/icanhazd.sock).

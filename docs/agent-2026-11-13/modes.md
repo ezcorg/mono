@@ -748,7 +748,8 @@ reachable only where its own address is.
 | Mode | Who decides a plugin's capabilities | `inference`, annotator |
 | --- | --- | --- |
 | `off` | witmproxy: everything as proposed | not offered |
-| `embedded`, `child` (`auto`, the default) | the install: what the manifest asks, approved for witmproxy's proved `request-for` | approved as the manifest asks; a model only with a provider in witm's environment |
+| `embedded`, `child` (`auto`, the default) | the install: what the manifest asks, approved for witmproxy's proved `request-for` | approved as the manifest asks; a model only with a provider (witm's environment; for `child` also `icanhaz capability configure inference …` on its socket) |
+| the operator's configuration of an owned daemon | `child`: the daemon's own `0600` socket from its uid, approved (m70 b); `embedded`: no socket, the default rubric | |
 | `embedded`, `child` with `--plugins-icanhaz-consent surface` | a human, on the loopback approval page | asked |
 | `unix:`, `ws://`, `iroh:` (a daemon somebody else runs) | its human (the tray) | asked |
 

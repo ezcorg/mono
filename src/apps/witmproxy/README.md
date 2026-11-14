@@ -246,11 +246,26 @@ embedded daemon reads in-process: `ICANHAZ_ANTHROPIC_API_KEY=…` (models
 `ICANHAZ_ANTHROPIC_MODELS`, default `claude-haiku-5-5`; an
 OpenAI-compatible server: `ICANHAZ_OPENAI_BASE_URL`, `…_API_KEY`,
 `…_MODELS`), e.g. in the service's environment file. The annotator then
-labels under the default rubric (model `claude-haiku-5-5`). `icanhaz
-capability configure inference … --daemon unix:<dir>/icanhazd.sock` does
-not work on an owned daemon: a `configuration` grant is not a plugin's,
-and `auto` refuses it (use `--plugins-icanhaz-consent surface`, or a
-daemon you run, to edit the rubric). The annotator's `reason` and labels are model output,
+labels under the default rubric (model `claude-haiku-5-5`). With `child`,
+the operator also configures the daemon on its own socket (`0600`, checked
+to be from the daemon's uid; by default
+`<instance root>/icanhaz/icanhazd.sock`, or
+`--plugins-icanhaz-dir`'s `icanhazd.sock`), while the proxy runs; it is kept
+in the daemon's store:
+
+```sh
+# <instance root>/icanhaz/icanhazd.sock: /var/lib/witmproxy/... (Linux),
+# ~/.local/state/witmproxy/... (Linux, --user), ~/.witmproxy/... (macOS)
+S=unix:/var/lib/witmproxy/icanhaz/icanhazd.sock
+icanhaz capability configure annotate default policy='not-worth-it: clickbait >= 700' --daemon $S
+icanhaz capability configure inference anthropic kind:select=anthropic \
+  base_url=https://api.anthropic.com api_key:secret="$KEY" models=claude-haiku-5-5 --daemon $S
+```
+
+`auto` approves a `configuration` grant only there: never on loopback TCP,
+over iroh, or for an application (witmproxy's own session included). An
+embedded daemon serves no socket, so its rubric is the default one: run
+`child`, or a daemon you run, for your own. The annotator's `reason` and labels are model output,
 steerable by the content judged (a page can write its own labels by prompt
 injection, and the answer is then served from the store for that content;
 with `shared-store` on, to every application): treat them as untrusted

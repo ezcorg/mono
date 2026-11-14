@@ -10,6 +10,12 @@ repository root), not here.
 
 ## Decided, not started
 
+- **Rubric values through witm's configuration** (option (c) of the
+  owned-daemon rubric question, m70): set at start from witm's config file
+  or environment, a convenience for an embedded daemon, which serves no
+  socket and so has only the default rubric. Until then: run `child` (its
+  operator configures it on its socket) or a standalone daemon.
+
 - **The MCP front.** `docs/mcp.md`. Deferred on purpose: the waiting model
   (consent, streams, sessions as pollable handles) wants more thought
   before code.

@@ -2223,12 +2223,9 @@ The ytfilter plugin, found while building it:
 
 Owned consent (`owned` stream), found while building:
 
-- An owned daemon's rubric cannot be edited: `auto` refuses the operator's
-  `configuration` grant (it is not what a plugin asks), and the rubric has
-  no environment variables, so the annotator runs the default rubric
-  (model `claude-haiku-5-5`). An `ICANHAZ_RUBRIC_*` set, or `auto`
-  approving the operator's (same-uid socket) configuration grants, would
-  give it one.
+- ~~An owned daemon's rubric cannot be edited~~: decided (m70 b), a
+  child's operator configures it on its own socket; embedded keeps the
+  default rubric (next.md has rubric values through witm's configuration).
 - While testing `an_owned_daemon_with_no_provider_spends_nothing` by hand
   (the first run, before `env -u ICANHAZ_ANTHROPIC_API_KEY`), the child
   inherited the real key from the shell and the annotator made a real

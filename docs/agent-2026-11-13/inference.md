@@ -558,11 +558,25 @@ run `witm plugin add`, reach the admin API with its credential, or write
   `ICANHAZ_OPENAI_*`): the child gets them by name (`allowed_in_child`
   already let them through; the daemon passes its environment to what its
   capabilities spawn, but an owned daemon grants no process), the embedded
-  daemon reads them in-process. `icanhaz capability configure … --daemon
-  unix:<dir>/icanhazd.sock` is refused by `auto`: a `configuration` grant is
-  not a plugin's (so the rubric of an owned daemon is the default one,
-  model `claude-haiku-5-5`; SESSION.md). Test:
+  daemon reads them in-process. Test:
   `an_owned_daemon_with_no_provider_spends_nothing` (the call fails at once).
+- **The operator configures a child** (the operator's decision, m70 b, from
+  the locality rule of access round 3): under `auto-for`, a
+  `configuration` request (read or write, any of the daemon's own
+  declarations) on the operator's connection, the daemon's own `0600` Unix
+  socket from its own uid (`ReqCtx::is_operator`, which `serve::Locality`
+  sets at accept), is approved: `decide` is told "the operator's
+  connection" as it is told the proved asker. So `icanhaz capability
+  configure annotate default policy=… --daemon unix:<dir>/icanhazd.sock`
+  sets the rubric, and `capability configure inference …` a backend and
+  its key (kept in the daemon's store). Refused: an application session
+  (witmproxy's included, even on that socket: a plugin host is not the
+  operator), a loopback `ws://` caller, an iroh peer (tested in
+  `an_owned_daemon_lets_its_operator_configure_and_nobody_else`). End to end:
+  `the_operator_configures_an_owned_child_with_the_command_line` (failed
+  first against the previous daemon: "obtain a configuration grant").
+  Embedded has no socket: its rubric is the default; next.md has rubric
+  values through witm's configuration as a later convenience.
 - **`witm plugin add`** (and an upgrade) prints one line per capability
   after it installs: granted, refused or not asked, with the canonical
   scope; the admin API's answer carries the same lines.
@@ -579,23 +593,23 @@ run `witm plugin add`, reach the admin API with its credential, or write
   standalone daemon is the human asked again by an explicit act (the file
   is there), and under an owned daemon is approved (there is no human to
   have refused).
-- **Tests moved off `test-yes`**: the embedded inference and annotate
-  proofs and the two-budgets test (configured in-process). `test-yes`
-  remains where the operator configures a child over its socket (the
-  child's inference and annotate proofs, the stalled-daemon,
-  flooding, revocation and isolation tests, `ytfilter_tests.rs`), since
-  those set a stand-in backend or a rubric with a `configuration` grant
-  `auto` refuses, and in `provided_tests.rs`, whose second client is an
-  outside requester. New: `an_owned_child_grants_a_plugins_model_and_annotator`,
+- **Tests moved off `test-yes`**: all of `inference_tests.rs` and
+  `ytfilter_tests.rs` run the default consent (the embedded ones
+  configured in-process, the child ones by the operator on its socket).
+  `test-yes` remains in `provided_tests.rs` only, whose second client is
+  an outside requester that needs a yes. New: `an_owned_child_grants_a_plugins_model_and_annotator`,
   `an_owned_embedded_daemon_grants_a_plugins_model_and_annotator`.
 
 ### Hostile parties, under the decision
 
-- **A hostile local process on the child's socket** (the operator's `0600`
-  socket from the same uid, or loopback with `--plugins-icanhaz-bind`):
-  nothing new. Its requests are not the owner's proved `request-for`, so a
-  native kind, `inference` included, is refused (tested: an anonymous
-  caller and another application, refused).
+- **A hostile local process.** Of another uid it cannot reach the child's
+  `0600` socket, and on loopback (`--plugins-icanhaz-bind`) it is "a local
+  program": every native kind, `configuration` included, is refused
+  (tested). Of the same uid it can configure the daemon (its backends and
+  key, the rubric) through the socket, as the operator: nothing it could
+  not already do, since it can read the daemon's store and witm's files
+  anyway. It still cannot ask for `inference` or a component (not the
+  owner's proved `request-for`).
 - **A hostile plugin** gets what its manifest asks, a model and an
   annotator under the manifest's own budget, with no human to narrow it:
   the operator's act of installing is the consent, and `witm plugin add`
