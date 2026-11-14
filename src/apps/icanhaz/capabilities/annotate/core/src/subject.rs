@@ -13,7 +13,7 @@ use url::Url;
 
 /// The canonicaliser's version: bump it whenever [`canonical_url`] would map
 /// some input differently.
-pub const CANONICALIZER_VERSION: &str = "c1";
+pub const CANONICALIZER_VERSION: &str = "c2";
 
 /// Query parameters that say where a link was shared from, not what it is.
 /// `utm_*` is matched by prefix.
@@ -96,10 +96,16 @@ fn youtube(url: &Url) -> Option<String> {
         "youtu.be" => segments.next().map(str::to_string),
         "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => {
             match segments.next() {
+                // The first `v` that is a video id, not merely the first `v`:
+                // the general rule sorts the query, so an address whose first
+                // `v` is junk would otherwise canonicalise to one whose first
+                // `v` is the id, and canonicalising twice would differ from
+                // once.
                 Some("watch") => url
                     .query_pairs()
-                    .find(|(name, _)| name == "v")
-                    .map(|(_, v)| v.into_owned()),
+                    .filter(|(name, _)| name == "v")
+                    .map(|(_, v)| v.into_owned())
+                    .find(|v| plausible_id(v)),
                 Some("shorts" | "embed" | "live" | "v") => segments.next().map(str::to_string),
                 _ => None,
             }
@@ -110,14 +116,17 @@ fn youtube(url: &Url) -> Option<String> {
         },
         _ => None,
     }?;
-    // A video id is a short run of URL-safe base64; anything else is not an
-    // address of a video, and is left to the general rule.
-    let plausible = !id.is_empty()
+    plausible_id(&id).then(|| format!("https://www.youtube.com/watch?v={id}"))
+}
+
+/// A video id is a short run of URL-safe base64; anything else is not an
+/// address of a video, and is left to the general rule.
+fn plausible_id(id: &str) -> bool {
+    !id.is_empty()
         && id.len() <= 64
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    plausible.then(|| format!("https://www.youtube.com/watch?v={id}"))
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[cfg(test)]
@@ -265,6 +274,15 @@ mod tests {
             }
             SomeUrl(url)
         }
+    }
+
+    /// Found by the property below: a junk first `v` and an id after it.
+    #[test]
+    fn a_junk_v_before_the_id_is_the_video() {
+        let raw = "https://m.youtube.com/watch/shorts?v=Z%9.b9&v=Xc-bb";
+        let once = canonical_url(raw).expect("a url");
+        assert_eq!(once, "https://www.youtube.com/watch?v=Xc-bb");
+        assert_eq!(canonical_url(&once).as_deref(), Some(once.as_str()));
     }
 
     #[test]
