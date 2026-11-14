@@ -69,7 +69,7 @@ pub enum Mode {
     Embedded,
     /// An `icanhazd` this process starts, connects to and stops.
     Child,
-    /// A daemon somebody else runs, at this `ws://` URL.
+    /// A daemon somebody else runs, at this `ws://` URL (or `unix:` socket).
     Remote(String),
 }
 
@@ -81,9 +81,12 @@ impl Mode {
             None | Some("") | Some("off") => Ok(Mode::Off),
             Some("embedded") => Ok(Mode::Embedded),
             Some("child") => Ok(Mode::Child),
-            Some(url) if url.starts_with("ws://") => Ok(Mode::Remote(url.to_string())),
+            Some(url) if url.starts_with("ws://") || url.starts_with("unix:") => {
+                Ok(Mode::Remote(url.to_string()))
+            }
             Some(other) => anyhow::bail!(
-                "--plugins-icanhaz `{other}`: expected off, embedded, child or a ws:// url"
+                "--plugins-icanhaz `{other}`: expected off, embedded, child, a ws:// url or a \
+                 unix: socket path"
             ),
         }
     }

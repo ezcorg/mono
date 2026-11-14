@@ -278,10 +278,15 @@ pub struct Session {
     keypair: ezcap::Keypair,
     pins: Arc<dyn PinStore>,
     /// `Some(reason)`: register at the daemon when nothing is pinned yet
-    /// (first contact) or when the pinned daemon does not know the name
-    /// (removed at the tray, or a fresh daemon the operator re-pinned to).
-    /// `None` (a child, which is told its owner at start): never.
+    /// (first contact). `None` (a child, which is told its owner at start):
+    /// never.
     register: Option<String>,
+    /// Also register when the pinned daemon does not know the name, once:
+    /// the operator just re-pinned (a fresh daemon, or one the application
+    /// was removed from at the tray). Otherwise a daemon that does not know
+    /// the name is refused with nothing more sent: until its identity is
+    /// proved, a registration would go to whoever answers the address.
+    reregister_once: AtomicBool,
     /// Appended to a refusal for a daemon whose identity is not the pinned
     /// one: how the operator re-pins, if they replaced it on purpose.
     /// `{identity}` is replaced by the identity the daemon answered as.
@@ -309,6 +314,7 @@ impl Session {
             keypair,
             pins: Arc::new(pins),
             register: None,
+            reregister_once: AtomicBool::new(false),
             repin_hint: None,
             registration_refused: AtomicBool::new(false),
         }
@@ -321,7 +327,16 @@ impl Session {
         self
     }
 
-    /// How to re-pin, for the refusal of a daemon with another identity.
+    /// The pin was just set by the operator: if the pinned daemon does not
+    /// know the name, register there (once), accepting the answer only from
+    /// the pinned identity. Needs [`Session::registering`].
+    pub fn reregistering_once(self) -> Self {
+        self.reregister_once.store(true, Ordering::Release);
+        self
+    }
+
+    /// How to re-pin, for the refusal of a daemon with another identity
+    /// (and of a pinned daemon that does not know the name).
     pub fn with_repin_hint(mut self, hint: &str) -> Self {
         self.repin_hint = Some(hint.to_string());
         self
@@ -372,20 +387,30 @@ impl Session {
         if first.is_ok() {
             return Ok(());
         }
-        // The pinned daemon does not know this name: register again, and
-        // accept the answer only from the pinned identity.
-        if self.register.is_none() {
-            return Err(refused(format!(
-                "the daemon does not know `{}` (it was not told at start)",
+        // The address does not know this name, and nothing has shown it is
+        // the pinned daemon: register again only when the operator just
+        // re-pinned, and accept the answer only from the pinned identity.
+        if self.register.is_none() || !self.reregister_once.load(Ordering::Acquire) {
+            let mut msg = format!(
+                "the daemon does not know `{}` (removed there, or another daemon at this \
+                 address); nothing more was sent to it",
                 self.name
-            )));
+            );
+            if let (Some(hint), Some(_)) = (&self.repin_hint, &self.register) {
+                msg.push_str(". ");
+                msg.push_str(&hint.replace("{identity}", &pinned.to_string()));
+            }
+            return Err(refused(msg));
         }
         let identity = self.register_at(client).await?;
         if identity != pinned {
             return Err(self.hinted(mismatch(&identity, &pinned)));
         }
         match handshake(client, (), &self.name, &self.keypair, &pinned).await? {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.reregister_once.store(false, Ordering::Release);
+                Ok(())
+            }
             Err(step) => Err(refused(format!(
                 "`{}` refused after registering: not-authorized",
                 step.0

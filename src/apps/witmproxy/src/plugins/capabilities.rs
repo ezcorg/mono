@@ -24,6 +24,33 @@ pub struct Capability {
 }
 
 impl Capability {
+    /// Would `scope` compile for this capability as
+    /// [`Self::compile_scope_expression`] compiles it, without issuing
+    /// anything: `when` against the event environment for an event kind,
+    /// `allow` against the kind's membrane for a provider kind.
+    pub fn check_scope(
+        &self,
+        env: &Env<'static>,
+        grants: &Grants,
+        scope: &ezcap::Scope,
+    ) -> Result<()> {
+        match grants::tag_of(&self.inner.kind) {
+            None => env
+                .compile(&scope.when)
+                .map(drop)
+                .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind)),
+            Some(_) => grants::lock(grants)
+                .check_scope(
+                    &PluginKind(self.inner.kind),
+                    &ezcap::Scope {
+                        when: "true".to_string(),
+                        allow: scope.allow.clone(),
+                    },
+                )
+                .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind)),
+        }
+    }
+
     /// Compile this capability's scope. Event kinds compile `when` against the
     /// event environment; provider kinds are issued as a grant to the plugin
     /// (an `installed-app` principal), which type-checks `allow` against the

@@ -471,8 +471,16 @@ impl PluginRegistry {
         let id = plugin.id();
         match &self.icanhaz {
             Some(icanhaz) => {
+                // An answered scope is granted only if it compiles here as
+                // registration will compile it.
+                let (env, grants) = (self.env, &self.grants);
                 icanhaz
-                    .decide(&id, &plugin.description, &mut plugin.capabilities)
+                    .decide(
+                        &id,
+                        &plugin.description,
+                        &mut plugin.capabilities,
+                        |cap, scope| cap.check_scope(env, grants, scope),
+                    )
                     .await
             }
             None => {
@@ -508,12 +516,11 @@ impl PluginRegistry {
         Ok(())
     }
 
-    /// The daemon plugin settings live at, if they live at one (see
-    /// [`crate::plugins::icanhaz::Icanhaz::settings_at_daemon`]).
+    /// The daemon plugin settings live at, if there is one: witmproxy is an
+    /// application at every daemon it uses, so its plugins' settings are
+    /// declared and kept there.
     fn settings_daemon(&self) -> Option<&crate::plugins::icanhaz::Icanhaz> {
-        self.icanhaz
-            .as_deref()
-            .filter(|icanhaz| icanhaz.settings_at_daemon())
+        self.icanhaz.as_deref()
     }
 
     fn lock_seen(

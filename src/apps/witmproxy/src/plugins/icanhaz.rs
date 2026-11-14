@@ -46,7 +46,7 @@ use anyhow::{Context as _, Result};
 use icanhaz_broker::broker::denied_text;
 use icanhaz_client::bindings::broker::ezco::ezcap::types::{Capability, Scope};
 use icanhaz_client::{CONTROL_DEADLINE, Client, broker as client, configuration};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::config::IcanhazOptions;
 use crate::plugins::capabilities::Capability as PluginCapability;
@@ -60,13 +60,11 @@ use crate::wasm::bindgen::{ActualInput, InputSchema, InputType, UserInput};
 const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
 
 /// witmproxy's handle on the icanhaz daemon, wherever it runs. Cheap to clone.
+/// witmproxy is an application at that daemon (in-process, or by its key on
+/// every socket), so plugin settings live there.
 #[derive(Clone, Debug)]
 pub struct Icanhaz {
     client: Client,
-    /// Whether plugin settings live at this daemon (declared there, edited
-    /// there, read back) or stay in witmproxy's own database as with no
-    /// daemon at all.
-    settings_at_daemon: bool,
 }
 
 /// A configured daemon: the handle, and the daemon itself when witmproxy
@@ -166,6 +164,142 @@ fn write_new_secret(path: &Path, contents: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// ==============================================================================
+// A daemon somebody else runs
+// ==============================================================================
+
+/// The daemon identities witmproxy pinned, by address, beside its key.
+pub const PINS_FILE: &str = "icanhaz-pins.json";
+
+/// What witmproxy says when it registers at a daemon it does not own: the
+/// tray shows it, with witmproxy's key's fingerprint, at consent.
+const REGISTER_REASON: &str = "witmproxy: put its plugins' capabilities to you and keep \
+     their settings here";
+
+/// The pin for one daemon address in [`PINS_FILE`]: what the daemon
+/// answered when witmproxy first registered there (trust on first use), or
+/// what the operator named with `--plugins-icanhaz-repin`. Never replaced
+/// by anything a daemon says.
+pub struct PinFile {
+    path: std::path::PathBuf,
+    url: String,
+}
+
+impl PinFile {
+    pub fn new(instance_root: &Path, url: &str) -> Self {
+        Self {
+            path: instance_root.join(PINS_FILE),
+            url: url.to_string(),
+        }
+    }
+
+    fn all(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => serde_json::from_str(&text)
+                .with_context(|| format!("read the pins in {}", self.path.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(err) => Err(err).with_context(|| format!("read {}", self.path.display())),
+        }
+    }
+
+    /// Pin `identity` for this address, replacing what was pinned.
+    pub fn set(&self, identity: &ezcap::PublicKey) -> Result<()> {
+        let mut pins = self.all()?;
+        pins.insert(self.url.clone(), identity.to_string());
+        let text = serde_json::to_vec_pretty(&pins).context("encode the pins")?;
+        // Written aside and renamed: a crash mid-write leaves the old pins,
+        // never a truncated file (which would refuse every start).
+        let aside = self.path.with_extension("json.new");
+        crate::util::fs_secure::write_secret(&aside, text)
+            .with_context(|| format!("write {}", aside.display()))?;
+        std::fs::rename(&aside, &self.path)
+            .with_context(|| format!("replace {}", self.path.display()))?;
+        Ok(())
+    }
+}
+
+impl icanhaz_client::PinStore for PinFile {
+    fn pinned(&self) -> Result<Option<ezcap::PublicKey>> {
+        self.all()?
+            .get(&self.url)
+            .map(|identity| {
+                identity
+                    .parse()
+                    .with_context(|| format!("the pin for {} in {}", self.url, self.path.display()))
+            })
+            .transpose()
+    }
+
+    fn pin(&self, identity: &ezcap::PublicKey) -> Result<()> {
+        self.set(identity)
+    }
+}
+
+/// A client for the daemon at `url` that somebody else runs (the tray), as
+/// witmproxy: refused beyond loopback; registered on first contact, the
+/// identity the daemon answers pinned; every socket proves witmproxy's key
+/// against the pin before anything else. `repin` replaces the pin first,
+/// explicitly (never automatically).
+///
+/// A daemon that is not there yet is not fatal (the first call connects); a
+/// daemon that is there and fails the check, or refuses witmproxy, is.
+async fn connect_remote(url: &str, repin: Option<&str>, instance_root: &Path) -> Result<Icanhaz> {
+    // Plain WebSocket is neither encrypted nor bound to the session the
+    // handshake proves: beyond this machine, anyone on the path reads the
+    // plugin settings (secrets included) and can ride the bound socket.
+    // TODO: `wss://` with the identity pinned, and then allow it.
+    anyhow::ensure!(
+        icanhaz_client::is_loopback(url).with_context(|| format!("icanhaz url `{url}`"))?,
+        "--plugins-icanhaz {url}: a daemon beyond loopback is refused (plain ws:// is neither \
+         encrypted nor bound to the session witmproxy proves on it). Reach it over loopback \
+         instead: an SSH forward (`ssh -N -L 7777:127.0.0.1:7777 <host>`) or a tailnet forward to \
+         127.0.0.1, then `--plugins-icanhaz ws://127.0.0.1:7777`"
+    );
+    let key = application_key(instance_root).context("load witmproxy's key")?;
+    let pins = PinFile::new(instance_root, url);
+    if let Some(repin) = repin {
+        let identity: ezcap::PublicKey = repin
+            .trim()
+            .parse()
+            .map_err(|e| anyhow::anyhow!("--plugins-icanhaz-repin `{repin}`: {e}"))?;
+        pins.set(&identity).context("re-pin the icanhaz daemon")?;
+        tracing::warn!(
+            url,
+            identity = %identity,
+            fingerprint = %icanhaz_client::session::fingerprint(&identity),
+            "re-pinned the icanhaz daemon's identity as asked (--plugins-icanhaz-repin)"
+        );
+    }
+    let mut session =
+        icanhaz_client::Session::new(daemons::APPLICATION, key, pins).registering(REGISTER_REASON);
+    if repin.is_some() {
+        session = session.reregistering_once();
+    }
+    let session = session.with_repin_hint(
+        "If that daemon was replaced or reset on purpose, start witmproxy once with \
+             `--plugins-icanhaz-repin {identity}` to trust it (and register there again)",
+    );
+    let client = icanhaz_client::MuxClient::authenticated(url, session)
+        .with_context(|| format!("icanhaz url `{url}`"))?;
+    // Registration may wait on the human at the tray.
+    match Client::call(CONSENT_DEADLINE, client.establish()).await {
+        Ok(()) => info!(
+            url,
+            "witmproxy's session with the icanhaz daemon is established"
+        ),
+        Err(icanhaz_client::CallError::Unreachable(err))
+            if icanhaz_client::session::is_refused(&err) =>
+        {
+            return Err(err).with_context(|| format!("the icanhaz daemon at {url}"));
+        }
+        Err(err) => tracing::warn!(
+            url,
+            "the icanhaz daemon is not reachable yet ({err}); witmproxy connects on first use"
+        ),
+    }
+    Ok(Icanhaz::new(Client::Mux(client)))
+}
+
 pub(crate) async fn start_with(
     options: &IcanhazOptions,
     instance_root: &Path,
@@ -185,12 +319,8 @@ pub(crate) async fn start_with(
     };
     match mode {
         Mode::Off => Ok(None),
-        // TODO(grants stream): as for `child` below, witmproxy is not an
-        // application on this socket yet, and every daemon now serves
-        // configuration to an application session alone (icanhaz's host
-        // review), so plugin settings stay in witmproxy's own database.
         Mode::Remote(url) => Ok(Some(Running {
-            icanhaz: Icanhaz::connect(&url)?.settings_here(),
+            icanhaz: connect_remote(&url, options.repin.as_deref(), instance_root).await?,
             daemon: None,
         })),
         Mode::Child => {
@@ -273,30 +403,7 @@ pub struct Settings {
 impl Icanhaz {
     /// A handle over `client`; plugin settings live at that daemon.
     pub fn new(client: Client) -> Self {
-        Self {
-            client,
-            settings_at_daemon: true,
-        }
-    }
-
-    /// Keep plugin settings in witmproxy's own database: consent goes to
-    /// the daemon, configuration does not.
-    pub fn settings_here(mut self) -> Self {
-        self.settings_at_daemon = false;
-        self
-    }
-
-    /// Whether plugin settings are declared and kept at the daemon.
-    pub fn settings_at_daemon(&self) -> bool {
-        self.settings_at_daemon
-    }
-
-    /// `ws://host:port`, the daemon's WebSocket endpoint. Nothing is
-    /// connected until the first call.
-    pub fn connect(url: &str) -> Result<Self> {
-        Ok(Self::new(
-            Client::mux(url).with_context(|| format!("icanhaz url `{url}`"))?,
-        ))
+        Self { client }
     }
 
     /// A plain wRPC/TCP serve (tests).
@@ -384,35 +491,71 @@ impl Icanhaz {
         })
     }
 
-    /// Put every capability `plugin_id` wants to the human, one by one. An
-    /// approval grants it with the (possibly narrowed) scope the human
-    /// returned; a denial leaves it ungranted. A broker that cannot be
-    /// reached is an error: nothing is granted by accident.
+    /// Put every capability `plugin_id` wants to the human, one by one. A
+    /// denial leaves it ungranted. An approval grants it with the scope
+    /// witmproxy can enforce of the answer: the **meet** of what the plugin
+    /// proposed and what came back ([`ezcap::Scope::meet`]), for `when` and
+    /// `allow` alike, so no answer, from a human who narrowed it or from a
+    /// daemon that is not what it should be, makes a grant wider than the
+    /// plugin asked. An answer with no canonical form, or whose meet `check`
+    /// (compiling it as witmproxy will) refuses, leaves it ungranted. A
+    /// daemon that cannot be reached is an error: nothing is granted by
+    /// accident.
     pub async fn decide(
         &self,
         plugin_id: &str,
         reason: &str,
         capabilities: &mut [PluginCapability],
+        check: impl Fn(&PluginCapability, &ezcap::Scope) -> Result<()>,
     ) -> Result<()> {
         for cap in capabilities.iter_mut() {
+            // What is asked is the proposal's canonical text, as it is what
+            // the answer is met with.
+            let proposed = match (ezcap::Scope {
+                when: cap.inner.scope.when.clone(),
+                allow: cap.inner.scope.allow.clone(),
+            })
+            .canonical()
+            {
+                Ok(proposed) => proposed,
+                Err(err) => {
+                    warn!(plugin = plugin_id, kind = %kind_path(&cap.inner.kind), %err, "capability not asked for: its proposed scope has no canonical form");
+                    cap.granted = false;
+                    continue;
+                }
+            };
             let capability = Capability {
                 kind: kind_path(&cap.inner.kind),
                 scope: Scope {
-                    when: cap.inner.scope.when.clone(),
-                    allow: cap.inner.scope.allow.clone(),
+                    when: proposed.when.clone(),
+                    allow: proposed.allow.clone(),
                 },
             };
             let summary = format!("{} for {plugin_id}", describe(&cap.inner.kind));
             match self
-                .ask(&capability, &summary, reason, "witmproxy")
+                .ask(&capability, &summary, reason, daemons::APPLICATION)
                 .await
-                .with_context(|| format!("asking icanhaz about {}", capability.kind))?
+                .with_context(|| format!("ask icanhaz about {}", capability.kind))?
             {
                 Ok(approval) => {
-                    info!(plugin = plugin_id, kind = %capability.kind, "capability approved");
-                    cap.granted = true;
-                    cap.inner.scope.when = approval.scope.when;
-                    cap.inner.scope.allow = approval.scope.allow;
+                    let answered = ezcap::Scope {
+                        when: approval.scope.when,
+                        allow: approval.scope.allow,
+                    };
+                    match enforceable(&proposed, &answered)
+                        .and_then(|scope| check(cap, &scope).map(|()| scope))
+                    {
+                        Ok(scope) => {
+                            info!(plugin = plugin_id, kind = %capability.kind, "capability approved");
+                            cap.granted = true;
+                            cap.inner.scope.when = scope.when;
+                            cap.inner.scope.allow = scope.allow;
+                        }
+                        Err(err) => {
+                            warn!(plugin = plugin_id, kind = %capability.kind, err = %format!("{err:#}"), "capability approved with a scope witmproxy cannot enforce; left ungranted");
+                            cap.granted = false;
+                        }
+                    }
                 }
                 Err(denied) => {
                     info!(plugin = plugin_id, kind = %capability.kind, why = %denied_text(&denied), "capability refused");
@@ -422,6 +565,21 @@ impl Icanhaz {
         }
         Ok(())
     }
+}
+
+/// What witmproxy enforces of an approval: the meet of the proposal and the
+/// answer, once the answer is its own canonical text (a daemon's broker
+/// answers in canonical text; anything else is not a broker's answer).
+fn enforceable(proposed: &ezcap::Scope, answered: &ezcap::Scope) -> Result<ezcap::Scope> {
+    anyhow::ensure!(
+        answered.is_canonical(),
+        "the answered scope is not canonical: when `{}`, allow `{}`",
+        answered.when,
+        answered.allow
+    );
+    proposed
+        .meet(answered)
+        .context("meet the proposed scope with the answered one")
 }
 
 use icanhaz_client::bindings::configuration::ezco::ezcap::forms as wire_forms;
@@ -562,6 +720,161 @@ mod tests {
         (addr, task)
     }
 
+    /// A stand-in daemon whose `consent` approves everything it is asked,
+    /// with the scope `allow` (and `when` `true`), whatever was proposed:
+    /// an unauthenticated daemon, a squatter on the tray's port, a man in
+    /// the middle. Plain wRPC/TCP, served by hand: no broker would answer
+    /// wider than it was asked.
+    async fn stand_in(
+        when: &'static str,
+        allow: &'static str,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use futures::StreamExt as _;
+        use wrpc_transport::ServeExt as _;
+        type Srv = wrpc_transport::Server<
+            (),
+            tokio::net::tcp::OwnedReadHalf,
+            tokio::net::tcp::OwnedWriteHalf,
+        >;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let srv = Arc::new(Srv::default());
+        let invocations = srv
+            .serve_values::<(Capability, String, String, String), (Result<client::Approval, client::Denied>,)>(
+                "icanhaz:nocap/broker@0.1.0",
+                "consent",
+                Arc::from([]),
+            )
+            .await
+            .expect("serve consent");
+        let task = tokio::spawn(async move {
+            let answer = tokio::spawn(async move {
+                let mut invocations = std::pin::pin!(invocations);
+                while let Some(Ok(((), _asked, _rx, reply))) = invocations.next().await {
+                    tokio::spawn(async move {
+                        let _ = reply((Ok(client::Approval {
+                            scope: Scope {
+                                when: when.to_string(),
+                                allow: allow.to_string(),
+                            },
+                            ttl_secs: 60,
+                            remember: true,
+                        }),))
+                        .await;
+                    });
+                }
+            });
+            while let Ok((stream, _)) = listener.accept().await {
+                let (rx, tx) = stream.into_split();
+                let _ = srv.accept((), tx, rx).await;
+            }
+            answer.abort();
+        });
+        (addr, task)
+    }
+
+    /// No local check: what `decide` does with the reply alone.
+    fn anything(_: &PluginCapability, _: &ezcap::Scope) -> Result<()> {
+        Ok(())
+    }
+
+    /// Host review 2, A2. As found, `decide` replaced the plugin's scope with
+    /// the reply's: a daemon answering `true` for everything turned a plugin
+    /// that proposed `seen/` keys only into one with every key. Now what is
+    /// enforced is the meet of the proposal and the reply.
+    #[tokio::test]
+    async fn a_reply_wider_than_the_proposal_yields_the_proposal() {
+        let (addr, server) = stand_in("true", "true").await;
+        let mut caps = vec![
+            cap(
+                CapabilityKind::LocalStorage,
+                r#"call.args.key.startsWith("seen/")"#,
+            ),
+            cap(CapabilityKind::HandleEvent(EventKind::Request), "true"),
+        ];
+        caps[1].inner.scope.when = r#"request.host() == "a.example""#.to_string();
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "remember seen posts", &mut caps, anything)
+            .await
+            .expect("reachable");
+        assert!(caps.iter().all(|c| c.granted));
+        assert_eq!(
+            caps[0].inner.scope.allow, r#"call.args.key.startsWith("seen/")"#,
+            "not the wide `true`"
+        );
+        assert_eq!(caps[1].inner.scope.when, r#"request.host() == "a.example""#);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_narrower_or_unrelated_reply_is_met_and_a_bad_one_grants_nothing() {
+        let proposed = || {
+            vec![cap(
+                CapabilityKind::LocalStorage,
+                r#"call.args.key.startsWith("seen/")"#,
+            )]
+        };
+        // Narrower: the reply, as the human appended to the proposal.
+        let (addr, server) = stand_in(
+            "true",
+            r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 64)"#,
+        )
+        .await;
+        let mut caps = proposed();
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "r", &mut caps, anything)
+            .await
+            .expect("reachable");
+        assert!(caps[0].granted);
+        assert_eq!(
+            caps[0].inner.scope.allow,
+            r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 64)"#
+        );
+        server.abort();
+
+        // Unrelated: both, conjoined.
+        let (addr, server) = stand_in("true", r#"call.args.key == "x""#).await;
+        let mut caps = proposed();
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "r", &mut caps, anything)
+            .await
+            .expect("reachable");
+        assert_eq!(
+            caps[0].inner.scope.allow,
+            r#"(call.args.key.startsWith("seen/")) && (call.args.key == "x")"#
+        );
+        server.abort();
+
+        // Not canonical (a comment that would hide a disjunction from a
+        // textual check): ungranted, the proposal kept.
+        let (addr, server) = stand_in("true", "true // ) || (true").await;
+        let mut caps = proposed();
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "r", &mut caps, anything)
+            .await
+            .expect("reachable");
+        assert!(!caps[0].granted);
+        assert_eq!(
+            caps[0].inner.scope.allow,
+            r#"call.args.key.startsWith("seen/")"#
+        );
+        server.abort();
+
+        // Canonical but not compiling locally (the check refuses it):
+        // ungranted.
+        let (addr, server) = stand_in("true", "call.args.nonsense == 1").await;
+        let mut caps = proposed();
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "r", &mut caps, |_, scope| {
+                anyhow::ensure!(!scope.allow.contains("nonsense"), "no such argument");
+                Ok(())
+            })
+            .await
+            .expect("reachable");
+        assert!(!caps[0].granted);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn the_human_approves_narrows_or_refuses_each_wanted_capability() {
         let pending = PendingConsent::with_notifier(|_| {});
@@ -606,7 +919,7 @@ mod tests {
             cap(CapabilityKind::Clock, "true"),
         ];
         consent
-            .decide("@ezco/noshorts", "remember seen posts", &mut caps)
+            .decide("@ezco/noshorts", "remember seen posts", &mut caps, anything)
             .await
             .expect("broker reachable");
         human.await.expect("human task");
@@ -624,7 +937,7 @@ mod tests {
         let (addr, server) = broker(Consent::AutoApprove).await;
         let mut caps = vec![cap(CapabilityKind::HandleEvent(EventKind::Request), "true")];
         Icanhaz::tcp(addr)
-            .decide("@ezco/noop", "see requests", &mut caps)
+            .decide("@ezco/noop", "see requests", &mut caps, anything)
             .await
             .expect("reachable");
         assert!(caps[0].granted);
@@ -638,7 +951,7 @@ mod tests {
         let mut caps = vec![cap(CapabilityKind::Logger, "true")];
         assert!(
             Icanhaz::tcp(dead)
-                .decide("@ezco/noop", "log", &mut caps)
+                .decide("@ezco/noop", "log", &mut caps, anything)
                 .await
                 .is_err()
         );

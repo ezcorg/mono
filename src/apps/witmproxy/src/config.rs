@@ -750,7 +750,8 @@ pub struct PluginConfig {
     /// capability granted as proposed. `embedded`: a daemon in this process
     /// (needs the `embedded` build feature). `child`: an `icanhazd` this
     /// process starts and stops. `ws://host:port`: a daemon someone else
-    /// runs (the tray app), connected on first use.
+    /// runs (the tray app), on loopback; witmproxy registers there once
+    /// (consent at the tray) and pins the identity the daemon answers.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
@@ -764,9 +765,10 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
     pub icanhaz_bin: Option<PathBuf>,
 
-    /// embedded, child: where other clients (the `icanhaz` command line)
-    /// reach the daemon; loopback only. Unset: embedded serves no listener
-    /// (`none`), a child `127.0.0.1:0` (a free port, logged at start).
+    /// embedded, child: a TCP port where other clients (the `icanhaz`
+    /// command line) reach the daemon; loopback only. Unset: none (a child
+    /// is reached over the Unix socket `<dir>/icanhazd.sock`, which the
+    /// command line takes as `--daemon unix:<path>`).
     #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
     pub icanhaz_bind: Option<String>,
 
@@ -775,6 +777,14 @@ pub struct PluginConfig {
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
+
+    /// ws://: trust the daemon at that address as this identity (its
+    /// base64url public key) from now on, replacing the identity witmproxy
+    /// pinned when it first registered there. For a daemon replaced on
+    /// purpose; witmproxy never re-pins by itself, and refuses a daemon
+    /// that answers as anyone but the pinned identity.
+    #[arg(long = "plugins-icanhaz-repin", env = "PLUGINS_ICANHAZ_REPIN")]
+    pub icanhaz_repin: Option<String>,
 
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
     #[arg(
@@ -1329,7 +1339,8 @@ pub struct PluginScopedConfig {
     /// capability granted as proposed. `embedded`: a daemon in this process
     /// (needs the `embedded` build feature). `child`: an `icanhazd` this
     /// process starts and stops. `ws://host:port`: a daemon someone else
-    /// runs (the tray app), connected on first use.
+    /// runs (the tray app), on loopback; witmproxy registers there once
+    /// (consent at the tray) and pins the identity the daemon answers.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
@@ -1343,9 +1354,10 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
     pub icanhaz_bin: Option<PathBuf>,
 
-    /// embedded, child: where other clients (the `icanhaz` command line)
-    /// reach the daemon; loopback only. Unset: embedded serves no listener
-    /// (`none`), a child `127.0.0.1:0` (a free port, logged at start).
+    /// embedded, child: a TCP port where other clients (the `icanhaz`
+    /// command line) reach the daemon; loopback only. Unset: none (a child
+    /// is reached over the Unix socket `<dir>/icanhazd.sock`, which the
+    /// command line takes as `--daemon unix:<path>`).
     #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
     pub icanhaz_bind: Option<String>,
 
@@ -1354,6 +1366,14 @@ pub struct PluginScopedConfig {
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
+
+    /// ws://: trust the daemon at that address as this identity (its
+    /// base64url public key) from now on, replacing the identity witmproxy
+    /// pinned when it first registered there. For a daemon replaced on
+    /// purpose; witmproxy never re-pins by itself, and refuses a daemon
+    /// that answers as anyone but the pinned identity.
+    #[arg(long = "plugins-icanhaz-repin", env = "PLUGINS_ICANHAZ_REPIN")]
+    pub icanhaz_repin: Option<String>,
 }
 
 impl PluginScopedConfig {
@@ -1371,6 +1391,7 @@ impl PluginScopedConfig {
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
+            repin: self.icanhaz_repin.clone(),
         }
     }
 }
@@ -1390,6 +1411,8 @@ pub struct IcanhazOptions {
     pub bind: Option<String>,
     /// `--plugins-icanhaz-consent`: how an owned daemon decides.
     pub consent: Option<String>,
+    /// `--plugins-icanhaz-repin`: the identity to pin for a `ws://` daemon.
+    pub repin: Option<String>,
 }
 
 impl PluginConfig {
@@ -1401,6 +1424,7 @@ impl PluginConfig {
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
+            repin: self.icanhaz_repin.clone(),
         }
     }
 }

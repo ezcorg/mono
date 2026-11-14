@@ -122,37 +122,64 @@ async fn under_child() -> Under {
     }
 }
 
-/// `ws://`: a daemon somebody else runs (here `icanhazd`), reached through
-/// `start`. Its configuration is for application sessions, which witmproxy
-/// is not on this socket yet, so plugin settings stay in witmproxy.
-async fn under_remote() -> Under {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let daemon = ChildDaemon::start_with(
+/// A daemon somebody else runs (here `icanhazd` on a loopback port), whose
+/// consent approves what it is asked: the human at the tray saying yes.
+async fn tray_daemon(dir: &std::path::Path) -> ChildDaemon {
+    ChildDaemon::start_with(
         &icanhazd(),
-        dir.path(),
+        dir,
         Some(ANY_LOOPBACK_PORT),
         ConsentMode::Auto,
         None,
-        &[("ICANHAZ_DB_KEY", DB_KEY.into())],
+        &[
+            ("ICANHAZ_DB_KEY", DB_KEY.into()),
+            ("ICANHAZ_CONSENT", "auto".into()),
+        ],
     )
     .await
-    .expect("icanhazd starts");
-    let url = ws_of(daemon.ready());
-    let options = IcanhazOptions {
-        mode: Some(url.clone()),
+    .expect("icanhazd starts")
+}
+
+fn remote(url: &str) -> IcanhazOptions {
+    IcanhazOptions {
+        mode: Some(url.to_string()),
         // Not an owned daemon: these are not read, so not refused.
         bind: Some("0.0.0.0:1".to_string()),
         consent: Some("whatever".to_string()),
         ..Default::default()
-    };
-    let running = icanhaz::start_with(&options, dir.path(), &overrides())
+    }
+}
+
+/// `ws://`: a daemon somebody else runs, reached through `start`, which
+/// registers witmproxy there (consent at the tray) and pins the identity it
+/// answers; witmproxy is then an application on its socket, so plugin
+/// settings live there.
+async fn under_remote() -> Under {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let daemon = tray_daemon(&dir.path().join("tray")).await;
+    let url = ws_of(daemon.ready());
+    let running = icanhaz::start_with(&remote(&url), &root, &overrides())
         .await
         .expect("a url is a mode")
         .expect("not off");
     assert!(running.daemon.is_none(), "witmproxy owns nothing here");
+    let pins = std::fs::read_to_string(root.join(icanhaz::PINS_FILE)).expect("pinned");
+    assert!(
+        pins.contains(&daemon.ready().identity.to_string()),
+        "the answered identity is pinned: {pins}"
+    );
+    let key = icanhaz::application_key(&root).expect("witmproxy's key");
+    let tray = Client::Mux(
+        MuxClient::authenticated(
+            &url,
+            Session::new(APPLICATION, key, FixedPin(daemon.ready().identity)),
+        )
+        .expect("url"),
+    );
     Under {
         icanhaz: running.icanhaz,
-        tray: Client::mux(&url).expect("url"),
+        tray,
         stranger: Some(Client::mux(&url).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
@@ -241,11 +268,9 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     install(&registry, &test_component_path().expect("built"), false).await;
     let id = install(&registry, &noshorts_plugin_path().expect("built"), true).await;
 
-    // Its settings are declared at the daemon, where they live, when
-    // witmproxy is an application there; a daemon witmproxy has no session
-    // with keeps them in witmproxy. Either way a local process on the same
-    // daemon reads and writes none of them.
-    let at_daemon = under.icanhaz.settings_at_daemon();
+    // Its settings are declared at the daemon, where they live: witmproxy
+    // is an application there. A local process on the same daemon reads
+    // and writes none of them.
     let prefix = icanhaz::owner_prefix(&id);
     let declared = Client::call(
         CONTROL_DEADLINE,
@@ -253,14 +278,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     )
     .await
     .expect("the tray reaches the daemon");
-    if at_daemon {
-        assert!(declared.is_ok(), "declared: {declared:?}");
-    } else {
-        assert!(
-            matches!(&declared, Err(e) if e.starts_with("not-authorized")),
-            "a stranger reads nothing: {declared:?}"
-        );
-    }
+    assert!(declared.is_ok(), "declared: {declared:?}");
     if let Some(stranger) = &under.stranger {
         let read = Client::call(
             CONTROL_DEADLINE,
@@ -305,11 +323,6 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
 
     // The human turns the CSS off at the daemon; the next poll applies it,
     // and the plugin's next event has it.
-    if !at_daemon {
-        stop_and_see_calls_fail(under, &registry, &id, &client, port, true).await;
-        target.shutdown().await;
-        return;
-    }
     let saved = Client::call(
         CONTROL_DEADLINE,
         configuration::configure(
@@ -332,7 +345,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
         "the setting changed at the daemon reached the plugin"
     );
 
-    stop_and_see_calls_fail(under, &registry, &id, &client, port, false).await;
+    stop_and_see_calls_fail(under, &registry, &id, &client, port).await;
     target.shutdown().await;
 }
 
@@ -344,7 +357,6 @@ async fn stop_and_see_calls_fail(
     id: &str,
     client: &reqwest::Client,
     port: u16,
-    css: bool,
 ) {
     (under.stop)().await;
     let t = Instant::now();
@@ -364,7 +376,10 @@ async fn stop_and_see_calls_fail(
         "failed promptly: {:?}",
         t.elapsed()
     );
-    assert_eq!(page(client, port).await.contains(CSS), css);
+    assert!(
+        !page(client, port).await.contains(CSS),
+        "the plugin kept the settings it had"
+    );
 }
 
 #[tokio::test]
@@ -694,6 +709,144 @@ fn the_binary_is_the_named_one_else_beside_witm_else_on_path() {
     assert_eq!(daemon_binary(Some(&named)), named);
     // The test binary has no `icanhazd` beside it.
     assert_eq!(daemon_binary(None), PathBuf::from("icanhazd"));
+}
+
+/// Host review 2, A2: a daemon answering as anyone but the identity
+/// witmproxy pinned for its address is refused at start, with how to
+/// re-pin, and nothing is asked of it or taken from it; so is a daemon at a
+/// pinned address that does not know witmproxy (nothing is registered
+/// there). The explicit re-pin trusts it.
+#[tokio::test]
+async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_repinned() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray = tray_daemon(&dir.path().join("tray")).await;
+    let url = ws_of(tray.ready());
+    let identity = tray.ready().identity;
+    // First contact: registered there, its identity pinned.
+    icanhaz::start_with(&remote(&url), &root, &overrides())
+        .await
+        .expect("first contact")
+        .expect("not off");
+    // The pin says another daemon is at this address.
+    let before = ezcap::Keypair::generate().expect("a key").public();
+    icanhaz::PinFile::new(&root, &url)
+        .set(&before)
+        .expect("pinned");
+    let err = icanhaz::start_with(&remote(&url), &root, &overrides())
+        .await
+        .err()
+        .expect("another identity is refused");
+    let text = format!("{err:#}");
+    assert!(icanhaz_client::session::is_refused(&err), "{text}");
+    assert!(
+        text.contains(&format!("--plugins-icanhaz-repin {identity}")),
+        "says how to re-pin to what it answered as: {text}"
+    );
+
+    // Nothing is adopted from it: a capability asked through a client
+    // pinned to the other identity is an error and stays ungranted.
+    let key = icanhaz::application_key(&root).expect("witmproxy's key");
+    let pinned_elsewhere = Icanhaz::new(Client::Mux(
+        MuxClient::authenticated(
+            &url,
+            Session::new(APPLICATION, key.clone(), FixedPin(before)),
+        )
+        .expect("url"),
+    ));
+    let mut caps = vec![crate::plugins::capabilities::Capability {
+        inner: crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability {
+            kind: CapabilityKind::Logger,
+            scope: crate::wasm::bindgen::ezco::ezcap::types::Scope {
+                when: "true".to_string(),
+                allow: "true".to_string(),
+            },
+        },
+        granted: false,
+        when: None,
+        token: None,
+    }];
+    assert!(
+        pinned_elsewhere
+            .decide("@ezco/noop", "log", &mut caps, |_, _| Ok(()))
+            .await
+            .is_err()
+    );
+    assert!(!caps[0].granted);
+
+    // The operator re-pins, explicitly.
+    let repinned = |identity: ezcap::PublicKey, url: &str| IcanhazOptions {
+        repin: Some(identity.to_string()),
+        ..remote(url)
+    };
+    let running = icanhaz::start_with(&repinned(identity, &url), &root, &overrides())
+        .await
+        .expect("trusted once re-pinned")
+        .expect("not off");
+    assert!(held(running.icanhaz.client()).await, "an application there");
+
+    // A fresh daemon at an address pinned to another identity does not know
+    // witmproxy: refused at `hello`, and nothing is registered there.
+    let fresh = tray_daemon(&dir.path().join("fresh")).await;
+    let fresh_url = ws_of(fresh.ready());
+    icanhaz::PinFile::new(&root, &fresh_url)
+        .set(&identity)
+        .expect("pinned");
+    let err = icanhaz::start_with(&remote(&fresh_url), &root, &overrides())
+        .await
+        .err()
+        .expect("refused");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    let hello = icanhaz_client::applications::hello(
+        &MuxClient::lazy(&fresh_url).expect("url"),
+        (),
+        APPLICATION,
+        &bytes::Bytes::from_static(&[7; 32]),
+    )
+    .await
+    .expect("invoke");
+    assert!(
+        matches!(hello, Err(icanhaz_client::broker::Denied::NotAuthorized)),
+        "witmproxy was not registered there: {hello:?}"
+    );
+    // Re-pinned to it: registered there once, and an application.
+    let running = icanhaz::start_with(
+        &repinned(fresh.ready().identity, &fresh_url),
+        &root,
+        &overrides(),
+    )
+    .await
+    .expect("trusted once re-pinned")
+    .expect("not off");
+    assert!(held(running.icanhaz.client()).await, "an application there");
+    fresh.stop().await;
+    tray.stop().await;
+}
+
+/// Host review 2, A2: plain `ws://` beyond loopback is refused at start,
+/// before anything is dialled, with the alternatives.
+#[tokio::test]
+async fn a_daemon_beyond_loopback_is_refused_at_start() {
+    let root = tempfile::tempdir().expect("tempdir");
+    for url in [
+        "ws://192.0.2.1:7777",
+        "ws://[2001:db8::1]:7777",
+        "ws://tray.example:7777",
+    ] {
+        let err = icanhaz::start_with(&remote(url), root.path(), &overrides())
+            .await
+            .err()
+            .expect("refused");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("beyond loopback") && text.contains("ssh"),
+            "{text}"
+        );
+    }
+    assert!(
+        !root.path().join(icanhaz::PINS_FILE).exists(),
+        "nothing pinned, nothing dialled"
+    );
 }
 
 #[tokio::test]

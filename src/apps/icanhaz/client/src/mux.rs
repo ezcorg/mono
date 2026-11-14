@@ -86,6 +86,10 @@ struct Inner {
     keepalive_ms: AtomicU64,
     /// How many sockets were opened, ever.
     opened: AtomicU64,
+    /// Told when a call has passed `conn`'s first `closed` check (the
+    /// close race's test forces its ordering with this).
+    #[cfg(test)]
+    checked: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 /// One open socket: where frames go out, and the state its tasks share.
@@ -240,6 +244,8 @@ impl MuxClient {
                 closed: AtomicBool::new(false),
                 keepalive_ms: AtomicU64::new(KEEPALIVE.as_millis() as u64),
                 opened: AtomicU64::new(0),
+                #[cfg(test)]
+                checked: Mutex::new(None),
             }),
         })
     }
@@ -321,7 +327,20 @@ impl MuxClient {
             "the daemon at {} is gone",
             self.inner.url
         );
+        #[cfg(test)]
+        if let Some(checked) = lock(&self.inner.checked).take() {
+            let _ = checked.send(());
+        }
         let mut slot = self.inner.conn.lock().await;
+        // Again, under the lock: `close` sets the flag before it waits for
+        // the slot, so a call that passed the check above while `close` ran
+        // sees it here, and does not redial an address whose daemon is
+        // known gone (host review 2, A2).
+        anyhow::ensure!(
+            !self.is_closed(),
+            "the daemon at {} is gone",
+            self.inner.url
+        );
         if let Some(conn) = slot.as_ref().filter(|c| c.is_open()) {
             return Ok(conn.clone());
         }
@@ -724,5 +743,43 @@ mod authority_tests {
         assert_eq!(authority_of("ws://[::1]").expect("valid"), "[::1]:80");
         assert!(authority_of("http://127.0.0.1:1").is_err());
         assert!(authority_of("ws:///nohost").is_err());
+    }
+}
+
+/// Host review 2, A2: the race between a call and [`MuxClient::close`]. As
+/// found, `conn()` checked `closed` before it took the slot lock; a call
+/// that passed the check, then waited on the lock while the watcher closed
+/// the client (the child had exited, its address free for anyone), went on
+/// to dial. The ordering is forced, not timed: the test holds the slot,
+/// waits until the call has passed the first check, closes, then lets go.
+#[cfg(test)]
+mod close_race_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_call_that_raced_close_never_dials() {
+        // Whoever took the freed address: accepts, never answers.
+        let squatter = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = squatter.local_addr().expect("addr");
+        let mux = MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+        let (passed, passed_rx) = tokio::sync::oneshot::channel();
+        *lock(&mux.inner.checked) = Some(passed);
+        let slot = mux.inner.conn.lock().await;
+        let call = tokio::spawn({
+            let mux = mux.clone();
+            async move { mux.conn().await.map(|_| ()) }
+        });
+        passed_rx.await.expect("the call passed the first check");
+        // What `close` does before it waits for the slot.
+        mux.inner.closed.store(true, Ordering::Release);
+        drop(slot);
+        let res = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the call ends (it would hang on the squatter)")
+            .expect("the call's task");
+        assert!(res.is_err(), "the closed client refused the call");
+        assert_eq!(mux.sockets_opened(), 0, "and dialled nothing");
     }
 }

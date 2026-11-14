@@ -99,6 +99,44 @@ impl Scope {
     }
 }
 
+impl Scope {
+    /// The scope that admits only what both admit: what an application
+    /// enforces when it proposed `self` and a decider (a daemon, a human)
+    /// answered `other`, so no answer can make a grant wider than what was
+    /// proposed, nor wider than what was answered.
+    ///
+    /// Both scopes pass the one entry first ([`Scope::canonical`]): a field
+    /// with no canonical form refuses the whole meet. Then, field by field,
+    /// over the parsed expressions ([`canon::contains`], [`canon::and`]):
+    /// when one field is contained in the other (the usual answer: the
+    /// proposal with the human's clauses appended, or the proposal as is),
+    /// the contained one is the result, so the text is the one consent
+    /// showed; otherwise their conjunction, `(self) && (other)`. The result
+    /// is canonical.
+    pub fn meet(&self, other: &Scope) -> Result<Scope, ScopeError> {
+        let mine = self.canonical()?;
+        let theirs = other.canonical()?;
+        Ok(Scope {
+            when: meet_field("when", &mine.when, &theirs.when)?,
+            allow: meet_field("allow", &mine.allow, &theirs.allow)?,
+        })
+    }
+}
+
+/// See [`Scope::meet`]: two canonical clauses' meet, as canonical text.
+fn meet_field(field: &'static str, mine: &str, theirs: &str) -> Result<String, ScopeError> {
+    let parse = |text: &str| canon::parse(text).map_err(|error| ScopeError { field, error });
+    let (mine, theirs) = (parse(mine)?, parse(theirs)?);
+    let met = if canon::contains(&mine, &theirs) {
+        theirs
+    } else if canon::contains(&theirs, &mine) {
+        mine
+    } else {
+        canon::and(mine, theirs)
+    };
+    Ok(met.to_string())
+}
+
 /// See [`Scope::contains`].
 fn clause_contains(base: &str, other: &str) -> bool {
     match (canon::parse(base), canon::parse(other)) {
@@ -336,6 +374,35 @@ pub enum CapabilityError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meet_is_never_wider_than_either_side() {
+        let scope = |when: &str, allow: &str| Scope {
+            when: when.to_string(),
+            allow: allow.to_string(),
+        };
+        let proposed = scope("true", r#"call.args.key.startsWith("seen/")"#);
+        // A wide answer leaves the proposal.
+        assert_eq!(
+            proposed.meet(&Scope::unrestricted()).expect("canonical"),
+            proposed.canonical().expect("canonical")
+        );
+        // A narrowing of the proposal is kept as it is.
+        let narrowed = proposed.narrowed(&Narrowing::allow("size(call.args.key) < 64"));
+        assert_eq!(proposed.meet(&narrowed).expect("canonical"), narrowed);
+        // An unrelated answer is conjoined, the proposal first.
+        let other = scope("request.host() == \"a.example\"", "call.args.key == \"x\"");
+        let met = proposed.meet(&other).expect("canonical");
+        assert_eq!(met.when, r#"request.host() == "a.example""#);
+        assert_eq!(
+            met.allow,
+            r#"(call.args.key.startsWith("seen/")) && (call.args.key == "x")"#
+        );
+        assert!(proposed.contains(&met) && met.is_canonical());
+        // An answer with no canonical form refuses the meet.
+        assert!(proposed.meet(&scope("true", "true // ) || (true")).is_err());
+        assert!(proposed.meet(&scope("true) || (true", "true")).is_err());
+    }
 
     #[test]
     fn kind_parses_paths() {

@@ -154,6 +154,7 @@ libc = "0.2"
 [dev-dependencies]
 tempfile = "3.8"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] }
+wrpc-transport = { path = "../../rust/wrpc/crates/transport", features = ["net"] }
 
 [features]
 default = ["otel"]
