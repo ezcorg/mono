@@ -2217,3 +2217,10 @@ The ytfilter plugin, found while building it:
   included, has a live provider. Tests should start their daemons with
   the variable removed unless they opt in; and a daemon might want an
   explicit switch, not an ambient variable, before it will spend.
+- The tray does not start in the flake's dev shell (`libayatana-appindicator3`
+  missing: a panic at launch); the review document's "The machine" has the
+  environment that works. `tauri dev` warns that `tauri` 2.10.3 and
+  `@tauri-apps/api` 2.11.1 (and the notification plugin, 2.3.3 and 2.4.0)
+  differ in minor version.
+- A default `icanhazd` opens its iroh endpoint on every address of the
+  machine; whether it contacts relays by default was not checked.

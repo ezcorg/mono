@@ -8,6 +8,9 @@
 #   src/apps/icanhaz/scripts/build-wasm.sh
 #   cargo build -p icanhaz-host -p witmproxy --bin icanhazd --bin icanhaz --bin witm
 #   make -C src/rust/witmproxy-plugin-ytfilter
+# and, for `drive`, Playwright where the markdown editor has it
+# (`src/typescript/markdown-editor/node_modules/playwright`: `pnpm install`
+# at the repository root) and a Chromium it can start (`LIVE_CHROMIUM`).
 #
 #   ICANHAZ_ANTHROPIC_API_KEY=... docs/agent-2026-11-13/live/run.sh up
 #   docs/agent-2026-11-13/live/run.sh drive "<search query>" <video id>

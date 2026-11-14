@@ -87,6 +87,7 @@ title, coarse at the threshold ("Unfinished" below has the rest).
 | `ba02bc6b` | the `provided` stream's critique: a storage grant goes with its plugin (`applications.revoke-pinned`, used on removal and on replacement by another publisher; the removal race closed); storage refused for a plugin that holds no storage capability; the plugin list bounded; the CLI prints keys as JSON strings, with deadlines, and says why a default-consent daemon refuses | the stream's one code critique (ten findings) | `src/scripts/check-witmproxy.sh` (`plugins/provided_tests.rs`), `src/scripts/check-icanhaz.sh` (broker `applications_tests.rs`) | landed; Opus-built; gated on the merged tree; one finding recorded, not fixed (W2) |
 | `84bca97e`, `a3dc7efc`, `70ebe6f1`, `7f17567f`, `26163f1a` | the YouTube plugin's critique: icanhaz decides the verdict on every response (the plugin's store only when the daemon is unreachable; a refusal stops the filter); the review page answers only a navigation the user made; outcomes matched by subject; the scans linear and a crafted feed bounded (2,000 items, 1 KiB a string, 16 labels); the documented wait the real one | the stream's one code critique (ten findings) | `src/scripts/check-ytfilter.sh`; `src/scripts/check-witmproxy.sh` (`plugins/ytfilter_tests.rs`: a policy edit both ways with no model call, the daemon stopped, the annotator revoked) | landed; Opus-built; tests failing first; gated on the merged tree |
 | `docs/agent-2026-11-13/live/` | the live run: scripts, the record, screenshots ([before](shots/youtube-search-before.jpg), [after](shots/youtube-search-after.jpg), [the review page](shots/youtube-review.png)) | the brief: "a live run in Chromium through witmproxy in this VM against the real site with the real model, recorded" | [youtube.md, "The live run"](youtube.md#the-live-run): `live/run.sh up`, `drive`, `down` (needs the provider key and the network) | done: six of a search's items removed with labels and reasons, none shown after the reload; a policy edit at the daemon brought them back |
+| `49543844` | a Unix socket is bound through a path no longer than its own (was 44 bytes longer, so a socket path over about 64 bytes could not be bound) | the final pass: `witm run --user --plugins-icanhaz child` under a long home directory could not start its daemon | `src/scripts/check-icanhaz.sh` (`a_socket_path_near_the_limit_binds`) | landed; test failing first; by the lead; gated |
 
 ## The cut taken
 
@@ -231,6 +232,17 @@ what the daemon and the tests counted, not what the provider billed.
   (`8a625245..ed8b83c6`): those commits are in `/work/handoff/wrpc.bundle`
   (`git -C src/rust/wrpc fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`,
   then `git submodule update src/rust/wrpc`).
+- The tray (`cd src/apps/icanhaz/app && pnpm tauri dev`) does not start in
+  the dev shell as it is: the binary panics loading
+  `libayatana-appindicator3`, and WebKit needs Mesa's EGL under Xvfb. What
+  worked on display `:1`, with store paths found by `ls /nix/store`:
+  `LD_LIBRARY_PATH` with the `libayatana-appindicator` and `libglvnd`
+  `lib` directories, `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1`, `LIBGL_ALWAYS_SOFTWARE=1` and
+  `__EGL_VENDOR_LIBRARY_FILENAMES` naming Mesa's
+  `share/glvnd/egl_vendor.d/50_mesa.json`. The library belongs in the
+  flake's shell. `tauri dev` also warns that the npm and Rust Tauri
+  packages differ in minor version, and carries on.
 - This VM's egress is a TLS-inspecting proxy (`HTTPS_PROXY`,
   `SSL_CERT_FILE`). The daemon's provider client honours both; the live
   run's proxy and browser were started with the proxy variables unset
@@ -310,6 +322,40 @@ stream. No feature work on the lead until 1 and 2 landed.
 | Y1, Y2 | the YouTube plugin's code critique: a policy change never reached a decided video; any page script could read the review page | `26163f1a` | landed; a service worker of the site still sees the page (Unfinished) |
 | Y3 to Y6 | quadratic script scan and shelf lists, memory on a crafted body (each loses the page: witmproxy fails closed), unbounded storage reads and a wait bound stated wrongly | `84bca97e`, `a3dc7efc`, `26163f1a` | landed |
 | Y7 to Y10 | outcomes matched by position; unbounded labels; a test fallback that could hide a broken deadline; small (HEAD, doc escapes, repeated JSON keys, `mark` on short titles) | `26163f1a`, `7f17567f`, `70ebe6f1` | landed; `mark` on short titles recorded as a limit |
+
+## The final pass
+
+A fresh Opus subagent, which built none of this, followed the "how to
+try it" column as written (no network, no model key, nothing edited)
+and reported what did not work. Its notes are not in the repository;
+this is what it found and what was done.
+
+Worked as written: `check-icanhaz.sh` (annotate-core 39, ezcap 27, broker
+132, client 26, host 169 tests, and 35 across the four integration
+suites), `check-witmproxy.sh` (394, 409 with `embedded`, 401 with
+`remote`), `check-ytfilter.sh` (46, 15, 1), `check-noshorts.sh` (30, 13);
+every single-test line but two; every link, path, flag and environment
+variable the column names; the benchmark, run once on a quiet machine,
+whose figures agree with the table above (a daemon-served call over
+WebSocket: 15,476 a second sequential and 83,831 at 32 in flight,
+against 15,218 and 82,154; forwarded to an application: 8,639 and
+63,730, against 8,905 and 63,539).
+
+| what did not work | what was done |
+|---|---|
+| The tray did not start: the dev shell lacks `libayatana-appindicator`, and the binary panics at launch. | Not a defect of the branch; the environment that works is in "The machine". With it the window came up on display `:1` (the lead ran it and looked). |
+| The annotate line returned `failed`: the rubric's default model is the real one, which an echo daemon does not serve. And typed literally in a shell that exports the key, it would have called the real model. | The line now sets `model=echo` first and removes the key from the daemon's environment; the ledger says what the ambient key means. |
+| `witm --plugins-icanhaz child`: no such flag without `run`. | Corrected in the row. |
+| Two test names in the column matched no test (they had been renamed before landing). | Corrected: `what_is_enforced_is_never_wider_than_what_the_plugin_proposed`, `grants_are_held_at_…`. |
+| The relay test credited to the wrong script; a path; `icanhaz config` in witmproxy's README; the RFC's status line still v10; the benchmark's cold build unannounced; `--plugins-icanhaz --help` not naming `unix:` and `iroh:`; `live/run.sh` not naming Playwright. | Each corrected where it stands. |
+| **A bug**: `witm run --user --plugins-icanhaz child` under a home directory of twenty characters or more could not start its daemon ("path must be shorter than SUN_LEN"). The socket was bound in a private directory whose name carried the socket's name, the process id and a nanosecond stamp: 44 bytes more than the socket's own path, against a limit of 108 (104 on macOS). | Fixed (the last code commit in the table): the private directory's name is nine bytes and the socket inside it one, so what a client can connect to the daemon can bind. A test at a 100-byte path failed first. The mode, the rename and the 0700 directory are as the fifth re-review left them. |
+
+Not tried by the pass, by its brief: anything needing the network or the
+key (the live run, the two opt-in real-model tests), and `icanhaz
+witmproxy …` against a running proxy (covered by `provided_tests.rs`).
+It also noted that a default `icanhazd` opens its iroh endpoint on the
+machine's addresses, as it did before this mission; whether a default
+daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
