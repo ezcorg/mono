@@ -1887,3 +1887,35 @@ async fn a_command_beside_a_running_child_uses_it() {
 /// proxy, under the daemons above.
 #[path = "inference_tests.rs"]
 mod inference;
+
+/// Second host review, 9. As found, the F6 fix did nothing in embedded
+/// mode (an embedded daemon serves no socket in its data directory), so a
+/// command beside a running proxy started a second embedded daemon over
+/// the same store. An embedded daemon now holds an exclusive lock on its
+/// data directory, and a second one is refused with what to do instead.
+#[cfg(feature = "embedded")]
+#[tokio::test]
+async fn a_second_embedded_daemon_on_one_store_is_refused() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let options = IcanhazOptions {
+        mode: Some("embedded".to_string()),
+        ..Default::default()
+    };
+    let running = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .expect("the daemon embeds")
+        .expect("not off");
+    let second = icanhaz::start_with(&options, root.path(), &overrides()).await;
+    let err = match second {
+        Ok(_) => panic!("a second embedded daemon on the same store"),
+        Err(err) => format!("{err:#}"),
+    };
+    assert!(err.contains("already"), "{err}");
+    running.daemon.expect("owned").stop().await;
+    // Once the first is gone, the directory is free again.
+    let again = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .expect("the lock went with the daemon")
+        .expect("not off");
+    again.daemon.expect("owned").stop().await;
+}

@@ -52,6 +52,9 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// transport (embedded), configured at a child, registered at a tray.
 pub const APPLICATION: &str = "witmproxy";
 
+/// The file an embedded daemon locks in its data directory.
+pub const EMBEDDED_LOCK: &str = "embedded.lock";
+
 /// The Unix domain socket a child serves, in its data directory.
 pub const CHILD_SOCKET: &str = "icanhazd.sock";
 
@@ -586,6 +589,9 @@ mod embedded {
         task: tokio_util::task::AbortOnDropHandle<anyhow::Result<()>>,
         client: icanhaz_client::LocalClient,
         ready: Ready,
+        /// The exclusive lock on the data directory, held for the daemon's
+        /// life (second host review, 9).
+        _lock: std::fs::File,
         /// The daemon's grant store and pairings: what a tray in this
         /// process lists, narrows and revokes through.
         grants: std::sync::Arc<std::sync::Mutex<GrantStore>>,
@@ -612,6 +618,32 @@ mod embedded {
         ) -> Result<Self> {
             crate::util::fs_secure::create_dir_secure(dir)
                 .with_context(|| format!("create the daemon's data directory {}", dir.display()))?;
+            // One daemon per store (second host review, 9): an embedded
+            // daemon serves no socket a command could reach it on, so one
+            // started beside a running proxy (`witm plugin add`) would be a
+            // second daemon over the same store. An exclusive lock on the
+            // directory, held while the daemon runs, refuses that instead,
+            // saying what to do. (Serving the operator socket instead would
+            // not help: witmproxy's key is not the embedded application's.)
+            let lock_path = dir.join(EMBEDDED_LOCK);
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)
+                .with_context(|| format!("open {}", lock_path.display()))?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(
+                    "an icanhaz daemon is already embedded over {} (a running witmproxy's): \
+                     use that proxy (its web API, which `witm plugin add` tries first), or \
+                     stop it first",
+                    dir.display()
+                ),
+                Err(std::fs::TryLockError::Error(err)) => {
+                    return Err(err).with_context(|| format!("lock {}", lock_path.display()));
+                }
+            }
             // TODO: ship the capability components with the binary. Until
             // then an embedded daemon finds them where `icanhazd` does, in
             // the source tree (or `$ICANHAZ_CAPABILITIES_DIR`).
@@ -678,6 +710,7 @@ mod embedded {
                 task,
                 client,
                 ready,
+                _lock: lock,
                 grants,
                 pairings,
                 #[cfg(test)]
