@@ -42,6 +42,8 @@ const CALL: Duration = Duration::from_secs(20);
 /// reset, counting how many are waiting.
 #[derive(Clone, Default)]
 struct Kv {
+    /// Say each stall on stdout (the provider in a process of its own).
+    announce: bool,
     data: Arc<Mutex<std::collections::HashMap<(String, String), String>>>,
     stalled: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -92,6 +94,10 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
     async fn stall(&self, cx: Forwarded, _grant: String) -> anyhow::Result<Result<(), String>> {
         self.stalled
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.announce {
+            // The provider's process tells its parent (the caller's).
+            println!("KV_STALLED");
+        }
         cx.reset().await;
         Ok(Err("reset".to_string()))
     }
@@ -335,19 +341,20 @@ async fn provider_process() {
         .map(|i| u8::from_str_radix(&seed[i..i + 2], 16).expect("hex"))
         .collect();
     let key = ezcap::Keypair::from_bytes(&seed.try_into().expect("32 bytes"));
-    let _mux = provider_at(
-        url,
-        identity.parse().expect("identity"),
-        &key,
-        Kv::default(),
-    )
-    .await;
+    let state = Kv {
+        announce: true,
+        ..Kv::default()
+    };
+    let _mux = provider_at(url, identity.parse().expect("identity"), &key, state).await;
     println!("KV_PROVIDER_READY");
     futures::future::pending::<()>().await;
 }
 
 /// Start the provider's process against `d` as `key`.
-async fn provider_child(d: &Daemon, key: &ezcap::Keypair) -> tokio::process::Child {
+async fn provider_child(
+    d: &Daemon,
+    key: &ezcap::Keypair,
+) -> (tokio::process::Child, Arc<std::sync::atomic::AtomicUsize>) {
     let seed: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     let mut child = tokio::process::Command::new(std::env::current_exe().expect("this binary"))
         .args([
@@ -375,8 +382,18 @@ async fn provider_child(d: &Daemon, key: &ezcap::Keypair) -> tokio::process::Chi
     })
     .await
     .expect("the provider is ready");
-    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-    child
+    let stalled = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    tokio::spawn({
+        let stalled = Arc::clone(&stalled);
+        async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.contains("KV_STALLED") {
+                    stalled.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+    });
+    (child, stalled)
 }
 
 /// Three processes: the deadline, the 65th call and the refusals, and the
@@ -386,7 +403,7 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key).await;
-    let mut child = provider_child(&d, &key).await;
+    let (mut child, stalled) = provider_child(&d, &key).await;
     let caller = Client::from(MuxClient::connect(&d.url).await.expect("connect"));
 
     // Served across processes.
@@ -426,6 +443,7 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
 
     // The deadline: a call the provider never answers fails at the
     // daemon's 10 s.
+    let before = stalled.load(std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     let r = Client::call(CALL, kv::stall(&caller, (), &writer)).await;
     assert!(matches!(r, Err(CallError::Unreachable(_))), "{r:?}");
@@ -451,19 +469,26 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
             Client::call(CALL, kv::stall(&c, (), &t)).await
         }));
     }
-    // Every stall is at the provider once the 65th is refused at once; the
-    // stalls were sent first, so poll for that state.
-    let refused_at_once = tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let started = Instant::now();
-            let r = Client::call(Duration::from_secs(2), kv::get(&caller, (), &writer, "k")).await;
-            if r.is_err() && started.elapsed() < Duration::from_secs(1) {
-                return;
-            }
+    // Every stall at the provider (its process says so for each), then one
+    // more call.
+    tokio::time::timeout(Duration::from_secs(9), async {
+        while stalled.load(std::sync::atomic::Ordering::SeqCst) < before + 1 + 64 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await;
-    assert!(refused_at_once.is_ok(), "the 65th call is refused at once");
+    .await
+    .expect("the stalls reached the provider's process");
+    let started = Instant::now();
+    let r = Client::call(Duration::from_secs(5), kv::get(&caller, (), &writer, "k")).await;
+    let refused_at_once = if r.is_err() && started.elapsed() < Duration::from_secs(2) {
+        Ok(())
+    } else {
+        Err(r)
+    };
+    assert!(
+        refused_at_once.is_ok(),
+        "the 65th call is refused at once: {refused_at_once:?}"
+    );
 
     // Killed mid-call: the provider's process goes; the stalls fail at once.
     let started = Instant::now();
