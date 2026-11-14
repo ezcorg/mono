@@ -211,9 +211,20 @@ here. The logger is witmproxy's own to grant and is never sent. Calls are
 still admitted in-process, from witmproxy's copy of what the daemon holds,
 which follows a change feed: a narrowing or a revocation at the tray reaches
 the plugin's next call in about 15 ms on loopback. A narrowing whose `when`
-does not compile here disables the capability. Reinstalling a plugin with
-the same manifest asks nothing again; removing it releases its grants
-there. With `off`, witmproxy's own store is authoritative, as before.
+does not compile here disables the capability. Grants and per-plugin
+storage belong to the plugin *and its publisher key* (the tray shows
+`<namespace>/<name>@<key fingerprint> (witmproxy)`): another publisher's
+plugin under the same name is asked about afresh and reads nothing of the
+installed one's. Reinstalling the same component, or an upgrade by the same
+key that asks for no more, asks nothing again; an upgrade that asks for
+more is asked about, and keeps what it had if refused. Plugins in
+`--plugin-dir` are decided the same way. Removing a plugin releases its
+grants there and clears its storage. With `off`, witmproxy's own store is authoritative, as before.
+
+witmproxy saves its copy in its database: a start with the daemon away
+serves from it (after waiting up to 3 s for the daemon, and saying so in the
+log), and the copy's budget counters survive the restart. The tray does not
+see a mirrored grant's usage.
 
 **While the daemon is away** (`--plugins-icanhaz-lease <seconds>`): by
 default (`0`) the copy is trusted for as long as the daemon is unreachable,

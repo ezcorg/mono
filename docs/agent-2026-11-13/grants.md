@@ -805,15 +805,19 @@ What differs from "In witmproxy" above, and why.
   and the manifest's `allow`; an event capability with the manifest's
   `when` and `allow: "true"` (each field is what that kind evaluates). The
   consent reason is the capability's description and the plugin's.
-- **A reinstall asks nothing again.** A capability the daemon already holds
-  for the plugin at a scope containing the proposal is kept (and, when the
-  proposal is narrower, narrowed there with `restrict`, so the tray shows
-  what is enforced); one held narrower is released and asked for again.
+- **A reinstall asks nothing again** (corrected after the host review,
+  F1 and F5 below). A grant held for the same subject (id *and* publisher
+  key) is kept without asking only for an installed plugin: for the same
+  component, or for an upgrade whose proposal the held scope contains (and,
+  when narrower, narrowed there with `restrict`, so the tray shows what is
+  enforced). Anything else is asked for first, and the grant it replaces is
+  released only once the new one is approved. (As first built, reuse was by
+  `namespace/name` alone and the old grant was released before asking.)
   witmproxy has no UI or API that edits a capability's scope beyond the
   sidecar file, which narrows the proposal before install, so that is the
   re-scoping path.
-- **The mirror binds by plugin and kind, not by a token on the
-  capability.** `Capability` and `WitmPlugin` keep their fields (the
+- **The mirror binds by subject and kind, not by a token on the
+  capability** (the subject is `<id>@<key fingerprint>` since F1). `Capability` and `WitmPlugin` keep their fields (the
   adversarial suite builds them literally and must stay unchanged), and a
   plugin loaded from witmproxy's database after a restart has no token to
   carry: the resource built for each event, and each event match, asks the
@@ -953,3 +957,80 @@ rows without the field cannot make a later start flip an explicitly private
 published component back to shared. The two `unwrap()`s the review named
 in `applications.rs` are `expect`s with their reason, and the `?`s in
 `bin/icanhaz.rs`, `components.rs` and `serve.rs` carry `.context()`.
+
+## Host review (witmproxy half)
+
+The host reviewed `1ef79ddb` and `bc330851`: "holds with gaps". Each item,
+with a test that failed before its fix unless said otherwise.
+
+- **F1. Consent was tied to an id the plugin picks.** Held grants were
+  reused by `namespace/name` from the manifest, which the self-signed key
+  does not bind: another publisher's plugin under an installed one's name
+  was kept with no consent, with its grants and its storage; `--plugin-dir`
+  loads were never decided. Now a plugin's grants and storage are keyed by
+  its subject, `<namespace>/<name>@<fingerprint>` (the first 16 bytes of
+  the SHA-256 of its publisher key, hex), so another publisher is another
+  subject at the daemon and at the tray; a held grant is kept without
+  asking only for an installed plugin of that subject, for the same
+  component digest or a contained upgrade; plugin-dir loads go through
+  `consent_for`; a removed plugin's storage is cleared. The mirror test
+  that let a newly proposed subject inherit what was held now says it does
+  so only for the same subject (a restart's load), not another key's.
+- **F2. The feed could die silently.** A large lifetime from the wire
+  panicked (`checked_add` now; the other wire numbers are only compared or
+  bounded locally). The feed runs under a supervisor that restarts it with
+  a backoff and closes the mirror meanwhile (daemon-held grants fail
+  closed, the log says why, the plugin API shows `held` per capability
+  with `granted` read from the mirror). A poisoned lock closes it too, and
+  entries are changed in place, never taken out and put back. The
+  supervisor's test drives a feed that panics.
+- **F3.** A reconcile's snapshot is authoritative for state and revision.
+- **F4.** Tombstones outlive reconciles for ten minutes: tokens are unique,
+  no reply arrives later than its request's deadline (130 s for consent),
+  and the age bounds what a revoking daemon makes the mirror keep.
+- **F5.** An upgrade asks first and releases the old grant only once the
+  new one is approved; a refused upgrade keeps the installed version's
+  grant, met with the new proposal. `discard_plugin`'s doc says what it
+  releases.
+- **F6.** `witm plugin add`'s fallback loads the installed plugins and
+  reconciles once before deciding. In `embedded` and `child` modes it first
+  tries the data directory's socket and, when the running proxy's daemon
+  answers there, connects to it as witmproxy (trusting the identity file
+  beside it) instead of starting a second daemon over the same store.
+  Chosen over talking to the running proxy because the fallback runs
+  exactly when the proxy's API did not answer.
+- **F7.** A feed round that applied no batch backs off. Tested by reading,
+  not by a test: the loop's only observable difference is time.
+- **F8** (the operator's decision). The mirror is saved in witmproxy's
+  database (`icanhaz_mirror`) after each reconcile, feed round and
+  install, and a start loads it after the plugins, through the same checks
+  as a reconcile (canonical scopes, the meet with the current proposal,
+  the subject), dropping what lapsed; with a lease, a copy older than it is
+  not trusted until a reconcile. The proxy waits up to 3 s for the first
+  reconcile and logs plainly when it starts from the copy. The test was
+  written with the change (nothing existed to fail before).
+- **F9.** Admission reads an immutable snapshot by (subject, kind) through
+  `arc-swap` (already in the lockfile; a load is a few atomics, and a
+  writer never holds a reader up), checking the lock's poison flag; the
+  feed compiles a batch's event `when`s before taking the lock; at most
+  8,192 tokens, the oldest tombstones making room and a new grant past the
+  bound not adopted. `perf_tests::admission_through_the_mirror_is_cheap`
+  (fifty plugins, five grants each, a thousand tombstones; an event match
+  and a provider admission, debug build): 63 µs before, 14 to 17 µs after.
+- **F10.** A mirrored grant's counters (`calls`, `bytes`) are saved with it
+  and restored at a start. **The tray shows nothing of a mirrored grant's
+  usage**: the counters live only in witmproxy's copy; reporting them to
+  the daemon would need a new `applications` call.
+- **F11** (broker). The writer drops landed outcomes that no open mark will
+  claim as it records each write, so unclaimed writes (`persist_counters`)
+  no longer accumulate; one still pending is kept, so a `flush` waits.
+- **F12** (broker). An anonymous caller (the operator's `local`, or "a
+  local program") holds at most 256 live grants per connection, checked
+  before consent and at issue, on the pairing path too: one process can no
+  longer fill the shared principal's 4,096.
+- **F13.** The delay is measured to the plugin's next call through the
+  proxy and asserted under a second (20 to 34 ms here in each mode); the
+  install race is driven through `decide`, with a reconcile in between;
+  tests added for a refused upgrade, the command's fallback, a command
+  beside a running child, and the same id under another key.
+- **F14.** `.context()` on every `?` named.
