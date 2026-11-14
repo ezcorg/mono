@@ -66,6 +66,10 @@ pub struct DaemonConfig {
     /// Where the iroh endpoint binds (`ICANHAZ_IROH_BIND`): one address, an
     /// interface or a fixed port; `None` binds any.
     pub iroh_bind: Option<SocketAddr>,
+    /// Cancelled to stop the daemon in order: its iroh endpoint is closed
+    /// first (so remote applications learn at once rather than at their
+    /// idle timeout), then [`run`] returns. `None`: it runs until dropped.
+    pub shutdown: Option<tokio_util::sync::CancellationToken>,
     /// Seed the demo tree under `root` (a file inside the jail, one outside,
     /// a small crate). The standalone daemon does, for the browser demo; an
     /// embedded one does not.
@@ -132,6 +136,7 @@ impl DaemonConfig {
             consent_label: String::new(),
             iroh: false,
             iroh_bind: None,
+            shutdown: None,
             seed_demo: false,
             banner: false,
             browsers: false,
@@ -1028,6 +1033,8 @@ pub async fn run(
             signal(),
         )));
     }
+    let iroh_to_close = iroh_ep.clone();
+    let shutdown = config.shutdown.clone();
     if let Some(ep) = iroh_ep {
         transports.push(Box::pin(serve_iroh_all(
             ep,
@@ -1081,6 +1088,28 @@ pub async fn run(
             Ok(())
         }));
     }
-    futures::future::try_join_all(transports).await?;
+    let served = futures::future::try_join_all(transports);
+    let Some(shutdown) = shutdown else {
+        served.await.context("serve the daemon's transports")?;
+        return Ok(());
+    };
+    tokio::select! {
+        res = served => {
+            res.context("serve the daemon's transports")?;
+        }
+        () = shutdown.cancelled() => {
+            // Close the iroh endpoint while the runtime still runs: each
+            // remote peer is told the connection is closed, instead of
+            // finding out at its idle timeout.
+            if let Some(ep) = iroh_to_close {
+                if tokio::time::timeout(std::time::Duration::from_secs(1), ep.close())
+                    .await
+                    .is_err()
+                {
+                    tracing::debug!("the iroh endpoint did not close within a second");
+                }
+            }
+        }
+    }
     Ok(())
 }

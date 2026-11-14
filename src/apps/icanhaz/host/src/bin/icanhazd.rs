@@ -197,6 +197,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    // Cancelled when the parent goes (stdin closed): the daemon closes its
+    // iroh endpoint before it exits, so remote applications learn at once.
+    let shutdown = tokio_util::sync::CancellationToken::new();
     let config = DaemonConfig {
         ws_bind,
         ws_unix,
@@ -213,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
         key: std::env::var("ICANHAZ_KEY").ok(),
         consent_label,
         iroh: flag("ICANHAZ_IROH", true),
+        shutdown: exit_with_parent.then(|| shutdown.clone()),
         iroh_bind: match std::env::var("ICANHAZ_IROH_BIND") {
             Ok(bind) => Some(bind.parse().context("invalid ICANHAZ_IROH_BIND")?),
             Err(_) => None,
@@ -283,10 +287,15 @@ async fn main() -> anyhow::Result<()> {
         while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
         let _ = gone_tx.send(());
     });
+    let mut daemon = std::pin::pin!(daemon);
     tokio::select! {
-        res = daemon => res,
+        res = &mut daemon => res,
         _ = gone_rx => {
             tracing::info!("stdin closed: the parent is gone, exiting");
+            // In order: the daemon closes its iroh endpoint, then returns
+            // (at most two seconds, then this process exits regardless).
+            shutdown.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut daemon).await;
             Ok(())
         }
     }

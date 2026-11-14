@@ -49,6 +49,18 @@ async fn start_knowing(
     others: &[(&str, &ezcap::Keypair)],
     consent: &str,
 ) -> Daemon {
+    start_with(dir, key, others, consent, false).await
+}
+
+/// [`start_knowing`]; with `with_parent`, the daemon exits when its stdin
+/// closes (`ICANHAZ_EXIT_WITH_PARENT`), and the test holds its stdin.
+async fn start_with(
+    dir: &Path,
+    key: &ezcap::Keypair,
+    others: &[(&str, &ezcap::Keypair)],
+    consent: &str,
+    with_parent: bool,
+) -> Daemon {
     let mut spec = format!("notes={},remote", key.public());
     for (name, key) in others {
         spec.push_str(&format!(",{name}={},remote", key.public()));
@@ -69,7 +81,15 @@ async fn start_knowing(
             "ICANHAZ_CAPABILITIES_DIR",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities"),
         )
-        .stdin(Stdio::null())
+        .env(
+            "ICANHAZ_EXIT_WITH_PARENT",
+            if with_parent { "1" } else { "0" },
+        )
+        .stdin(if with_parent {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -327,4 +347,40 @@ async fn a_refused_session_is_neither_counted_nor_redialled() {
         format!("{again}").contains("not dialled again"),
         "the next call fails without dialling: {again}"
     );
+}
+
+/// A daemon that stops (its parent gone: stdin closed) closes its iroh
+/// endpoint on the way out, so a remote application learns at once, not at
+/// its idle timeout (3 s).
+#[tokio::test]
+async fn a_daemon_that_stops_closes_its_iroh_connections_at_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("a key");
+    let mut daemon = start_with(dir.path(), &key, &[], "deny", true).await;
+    let notes = client(&daemon.locator, &key, Some("notes")).await;
+    assert!(held(&notes).await, "bound");
+    // A long-poll from the current cursor: it waits.
+    let cursor = Client::call(DEADLINE, apps::changes(&notes, (), None, 0))
+        .await
+        .expect("reachable")
+        .expect("a cursor")
+        .cursor;
+    let poll = tokio::spawn({
+        let notes = notes.clone();
+        async move { Client::call(DEADLINE, apps::changes(&notes, (), Some(cursor), 5_000)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let t = std::time::Instant::now();
+    drop(daemon.child.stdin.take());
+    let ended = poll.await.expect("the poll's task");
+    assert!(
+        matches!(ended, Err(CallError::Unreachable(_))),
+        "the poll ends unreachable: {ended:?}"
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(1_500),
+        "at once, not at the idle timeout: {:?}",
+        t.elapsed()
+    );
+    let _ = daemon.child.wait().await;
 }

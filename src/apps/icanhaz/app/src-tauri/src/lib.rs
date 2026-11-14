@@ -85,6 +85,7 @@ fn daemon_config() -> DaemonConfig {
         iroh: std::env::var("ICANHAZ_IROH")
             .map(|v| v != "0")
             .unwrap_or(true),
+        shutdown: None,
         iroh_bind: std::env::var("ICANHAZ_IROH_BIND")
             .ok()
             .map(|b| b.parse().expect("invalid ICANHAZ_IROH_BIND")),
