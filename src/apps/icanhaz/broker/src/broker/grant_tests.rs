@@ -762,3 +762,282 @@ async fn a_lineage_still_shares_its_budget_after_a_restart() {
     assert!(g.revoke(&parent));
     assert!(g.held_grant(&one).is_none() && g.held_grant(&two).is_none());
 }
+
+// ------------------------------------------------------------------------------
+// Host review, item 1: `//` comments at every store entry point
+// ------------------------------------------------------------------------------
+
+/// The reviewer's strings (see `ezcap/tests/membrane.rs`), over the kv kind.
+pub(crate) const APPROVED: &str = r#"call.args.key == "k""#;
+pub(crate) fn widening(approved: &str) -> String {
+    format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)")
+}
+pub(crate) const HIDDEN_BUDGET: &str = r#"call.args.key == "k" // && state.tokens < 1000"#;
+pub(crate) const TRAILING: &str = r#"call.args.key == "k" //"#;
+
+#[test]
+fn a_comment_is_refused_at_issue_narrow_rescope_and_certify() {
+    let mut store = declared_store();
+    let kv = provided("witmproxy", "d1", KV);
+    // Issue (what `request`, `request-scoped` and `request-for` reach).
+    for allow in [widening(APPROVED), HIDDEN_BUDGET.into(), TRAILING.into()] {
+        let issued = issue_app(
+            &mut store,
+            kv.clone(),
+            EzScope {
+                when: "true".into(),
+                allow: allow.clone(),
+            },
+            None,
+        );
+        // Refused, or (were it ever accepted) admitting nothing the approved
+        // scope denies.
+        if let Ok(token) = issued {
+            assert!(
+                store.admit(&token, get("other")).is_err(),
+                "`{allow}` widened"
+            );
+        }
+        assert!(
+            store
+                .check_scope(
+                    &kv,
+                    &EzScope {
+                        when: "true".into(),
+                        allow: allow.clone()
+                    }
+                )
+                .is_err(),
+            "check_scope `{allow}`"
+        );
+    }
+    let token = issue_app(&mut store, kv.clone(), EzScope::allow(APPROVED), None).expect("issued");
+    for clause in [HIDDEN_BUDGET, TRAILING] {
+        assert!(
+            matches!(
+                store.narrow_grant(&token, Narrowing::allow(clause)),
+                Err(Denied::InvalidScope(_))
+            ),
+            "narrow `{clause}`"
+        );
+        assert!(
+            matches!(
+                store.rescope(&token, &Narrowing::allow(clause)),
+                Err(Denied::InvalidScope(_))
+            ),
+            "rescope `{clause}`"
+        );
+        assert!(
+            matches!(
+                store.certify(
+                    &token,
+                    ezcap::Audience::Any,
+                    Duration::from_secs(60),
+                    Narrowing::allow(clause)
+                ),
+                Err(Denied::InvalidScope(_))
+            ),
+            "certify `{clause}`"
+        );
+    }
+    // The grant still admits what it did, and nothing was widened.
+    assert!(store.admit(&token, get("k")).is_ok());
+    assert!(store.admit(&token, get("other")).is_err());
+}
+
+#[test]
+fn a_comment_is_refused_on_an_opaque_grant() {
+    let mut store = GrantStore::default();
+    let event = "witmproxy:plugin/events.request";
+    store.add_opaque(&provided_env_key("witmproxy", "d1", event));
+    let approved = r#"request.host == "youtube.com""#;
+    for when in [
+        widening(approved),
+        format!("{approved} // && request.path != \"/x\""),
+        format!("{approved} //"),
+    ] {
+        let refused = issue_app(
+            &mut store,
+            provided("witmproxy", "d1", event),
+            EzScope {
+                when: when.clone(),
+                allow: "true".into(),
+            },
+            None,
+        );
+        assert!(matches!(refused, Err(Denied::InvalidScope(_))), "`{when}`");
+    }
+    let token = issue_app(
+        &mut store,
+        provided("witmproxy", "d1", event),
+        EzScope {
+            when: approved.into(),
+            allow: "true".into(),
+        },
+        None,
+    )
+    .expect("issued");
+    for clause in [
+        "request.path != \"/x\" // && false",
+        "request.path != \"/x\" //",
+    ] {
+        assert!(
+            store.rescope(&token, &Narrowing::when(clause)).is_err(),
+            "rescope `{clause}`"
+        );
+        assert!(
+            store.narrow_grant(&token, Narrowing::when(clause)).is_err(),
+            "narrow `{clause}`"
+        );
+    }
+}
+
+/// Host review, item 1 (amended): every store-level entry point a scope can
+/// come through, in one table, each handed a clause with a comment. Each
+/// must refuse it (the wire paths, the tray's and witmproxy's are tried in
+/// their own tests: `applications_tests`, `broker::tests::a_comment_does_
+/// not_ride_a_pairing`, witmproxy's `plugins::grants` tests).
+#[tokio::test]
+async fn no_entry_point_skips_the_canonical_scope() {
+    let kv = provided("witmproxy", "d1", KV);
+    let comment = HIDDEN_BUDGET;
+    let comment_scope = EzScope {
+        when: "true".into(),
+        allow: comment.into(),
+    };
+    type Entry = (
+        &'static str,
+        fn(&mut GrantStore, &str, &EzScope, &str) -> bool,
+    );
+    // Each entry returns whether the comment got through.
+    let entries: &[Entry] = &[
+        ("issue_for", |s, _, scope, _| {
+            issue_app(s, provided("witmproxy", "d1", KV), scope.clone(), None).is_ok()
+        }),
+        ("check_scope", |s, _, scope, _| {
+            s.check_scope(&provided("witmproxy", "d1", KV), scope)
+                .is_ok()
+        }),
+        ("rescope", |s, token, _, clause| {
+            s.rescope(token, &Narrowing::allow(clause)).is_ok()
+        }),
+        ("narrow_grant", |s, token, _, clause| {
+            s.narrow_grant(token, Narrowing::allow(clause)).is_ok()
+        }),
+        ("certify", |s, token, _, clause| {
+            s.certify(
+                token,
+                ezcap::Audience::Any,
+                Duration::from_secs(60),
+                Narrowing::allow(clause),
+            )
+            .is_ok()
+        }),
+        (
+            "redeem (a link carrying the comment)",
+            |s, token, _, clause| {
+                let sturdy = "sturdy-for-the-test".to_string();
+                s.sturdy.insert(sturdy.clone(), token.to_string());
+                let cert = ezcap::Certificate::issue(
+                    &s.identity,
+                    sturdy,
+                    ezcap::Audience::Any,
+                    unix_now() + 60,
+                    Narrowing::default(),
+                );
+                let holder_key = ezcap::Keypair::generate().expect("key");
+                let linked = cert.attenuate(
+                    &holder_key,
+                    Narrowing {
+                        when: None,
+                        allow: Some(clause.to_string()),
+                    },
+                );
+                s.redeem(
+                    &linked.encode(),
+                    &ezcap::Presented::default(),
+                    Holder::application("witmproxy", None),
+                )
+                .is_ok()
+            },
+        ),
+        ("pairing check", |_, _, scope, _| {
+            let mut pairings = Pairings {
+                by_secret: HashMap::new(),
+                persist: Persist::None,
+            };
+            let secret = pairings
+                .remember(
+                    None,
+                    "https://a.example",
+                    &provided("witmproxy", "d1", KV),
+                    &EzScope::allow(APPROVED),
+                )
+                .expect("a secret");
+            pairings.check(
+                &secret,
+                "https://a.example",
+                &provided("witmproxy", "d1", KV),
+                &EzScope {
+                    when: "true".into(),
+                    allow: widening(APPROVED),
+                },
+            ) || pairings.check(
+                &secret,
+                "https://a.example",
+                &provided("witmproxy", "d1", KV),
+                scope,
+            )
+        }),
+    ];
+    // The control: a clean narrower clause gets through every entry, so a
+    // refusal above is the comment's and not the test's.
+    let clean = r#"call.args.key != "z""#;
+    let clean_scope = EzScope::allow(APPROVED).narrowed(&Narrowing::allow(clean));
+    for (name, entry) in entries {
+        for (clause, scope, through) in [
+            (comment, &comment_scope, false),
+            (clean, &clean_scope, true),
+        ] {
+            let mut store = declared_store();
+            let token = issue_app(&mut store, kv.clone(), EzScope::allow(APPROVED), None)
+                .expect("the approved scope issues");
+            assert_eq!(
+                entry(&mut store, &token, scope, clause),
+                through,
+                "{name} with `{clause}`"
+            );
+        }
+    }
+
+    // Restore from disk: a persisted row with a comment is dropped.
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let row = DurableGrant {
+        kind: kind_to_json(&kv),
+        scope: comment_scope.clone(),
+        parent: None,
+        summary: String::new(),
+        expires_unix: unix_now() + 600,
+        principal: ("installed-app".into(), "witmproxy".into(), None),
+        sturdy: vec![],
+        via: vec![],
+        app: Some("witmproxy".into()),
+        subject: None,
+        revision: 0,
+    };
+    db.state_set(
+        "broker",
+        "grant:planted",
+        &serde_json::to_vec(&row).unwrap(),
+    )
+    .await
+    .unwrap();
+    let after = Arc::new(Mutex::new(declared_store()));
+    GrantStore::restore(&after, &db).await;
+    assert!(
+        after.lock().unwrap().held_grant("planted").is_none(),
+        "restore admitted a comment"
+    );
+    assert!(db.state_list("broker", "grant:").await.unwrap().is_empty());
+}

@@ -23,7 +23,7 @@ use crate::env::{
 };
 use crate::profile::render_line;
 use crate::shape::{Decl, Shape};
-use crate::types::{Capability, CapabilityError, Kind, Narrowing, Scope};
+use crate::types::{Capability, CapabilityError, Kind, Narrowing, Scope, ScopeError};
 use cel_cxx::{Activation, Env, Program, Value};
 use std::collections::HashMap;
 
@@ -107,6 +107,9 @@ pub enum MembraneError {
     NoInstance(String),
     #[error(transparent)]
     Bind(#[from] BindError),
+    /// The scope has no canonical form (see [`crate::canon`]).
+    #[error("scope refused: {0}")]
+    Scope(#[from] ScopeError),
 }
 
 /// The runtime for one capability kind.
@@ -167,10 +170,30 @@ impl Membrane {
         self.compile(scope).map(|_| ())
     }
 
+    /// Only canonical text is compiled: what cel-cpp evaluates is then the
+    /// text the consent prompt showed and the grant stores, whatever a
+    /// caller first wrote. A scope that is not already canonical is refused
+    /// rather than canonicalised here, so a host path that skipped
+    /// [`Scope::canonical`] (and would store or show the raw text) fails
+    /// closed instead of silently diverging from what is enforced.
     fn compile(
         &self,
         scope: &Scope,
     ) -> Result<(Program<'static>, Program<'static>), MembraneError> {
+        let canonical = scope.canonical()?;
+        for (field, given, want) in [
+            ("when", &scope.when, &canonical.when),
+            ("allow", &scope.allow, &canonical.allow),
+        ] {
+            if given != want {
+                return Err(MembraneError::Compile {
+                    field,
+                    message: format!(
+                        "not in canonical form (pass it through `Scope::canonical`: `{want}`)"
+                    ),
+                });
+            }
+        }
         let when = self
             .env
             .compile(&scope.when)
@@ -306,10 +329,15 @@ impl Membrane {
         let Some(clause) = clause.map(str::trim).filter(|c| !c.is_empty()) else {
             return Ok(());
         };
-        if !crate::types::clause_is_closed(clause) {
+        // A clause that parses is one expression, so conjoined in
+        // parentheses it stays inside them; and it must already be the
+        // canonical text, which is what the conjunction will store.
+        let canonical = crate::canon::canonical(clause)
+            .map_err(|error| MembraneError::Scope(ScopeError { field, error }))?;
+        if canonical != clause {
             return Err(MembraneError::Compile {
                 field,
-                message: "clause is not a closed expression".to_string(),
+                message: format!("not in canonical form (`{canonical}`)"),
             });
         }
         self.env

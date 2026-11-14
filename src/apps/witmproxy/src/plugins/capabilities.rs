@@ -37,6 +37,19 @@ impl Capability {
         grants: &Grants,
         plugin_id: &str,
     ) -> Result<()> {
+        // The scope entry (`ezcap::Scope::canonical`): the manifest's text is
+        // parsed and printed back in canonical form, which is what is
+        // compiled, issued and shown from here on; a clause with no canonical
+        // form (a `//` comment, the optional syntax, …) is refused here, at
+        // registration. See `ezcap::canon`.
+        let canonical = ezcap::Scope {
+            when: self.inner.scope.when.clone(),
+            allow: self.inner.scope.allow.clone(),
+        }
+        .canonical()
+        .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
+        self.inner.scope.when = canonical.when;
+        self.inner.scope.allow = canonical.allow;
         match grants::tag_of(&self.inner.kind) {
             None => {
                 self.when = Some(env.compile(&self.inner.scope.when)?);

@@ -435,3 +435,251 @@ fn a_revoked_ancestor_still_denies() {
     // The parent of what was revoked is untouched.
     assert!(m.admit(&parent, &call).is_ok());
 }
+
+// ------------------------------------------------------------------------------
+// Host review, item 1: CEL `//` comments against the scope checks
+// ------------------------------------------------------------------------------
+
+/// The reviewer's three strings. CEL's lexer skips `//` to the end of the
+/// line, so text the scope checks read as brackets and `&&` is not what the
+/// parser sees.
+mod comments {
+    /// Re-requested by a paired origin over an approved `allow`: read as
+    /// text it is "approved, and a closed clause"; CEL reads
+    /// `((approved) && true) || (true || true)`.
+    pub(super) fn widening(approved: &str) -> String {
+        format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)")
+    }
+    /// A budget the consent prompt would show and CEL never evaluates.
+    pub(super) const HIDDEN_BUDGET: &str = r#"call.args.key == "k" // && state.tokens < 1000"#;
+    /// Compiles on its own, and comments out whatever is conjoined after it.
+    pub(super) const TRAILING: &str = r#"call.args.key == "k" //"#;
+}
+
+#[test]
+fn a_comment_cannot_widen_containment() {
+    let approved = r#"call.args.key.startsWith("seen/")"#;
+    let base = Scope::allow(approved);
+    let attack = Scope {
+        when: "true".to_string(),
+        allow: comments::widening(approved),
+    };
+    assert!(
+        !base.contains(&attack),
+        "a comment-bearing re-request must not be covered by the approval"
+    );
+    // And it is not minted under any reading: refused (or, if it ever were
+    // accepted, it must not admit what the approved scope denies).
+    let mut m = local_storage();
+    if let Ok(id) = m.mint(&Capability::new(
+        "witmproxy:plugin/capabilities.local-storage-client",
+        attack,
+    )) {
+        let call = Call::new("get").arg("key", "other/a");
+        assert!(
+            m.admit(&id, &call).is_err(),
+            "the comment widened the scope"
+        );
+    }
+}
+
+#[test]
+fn a_comment_cannot_hide_a_clause_or_break_later_narrowing() {
+    let mut m = local_storage();
+    let parent = mint(&mut m, "true");
+    for clause in [comments::HIDDEN_BUDGET, comments::TRAILING] {
+        assert!(
+            m.narrow(&parent, &Narrowing::allow(clause)).is_err(),
+            "`{clause}` must not narrow"
+        );
+        assert!(
+            m.rescope(&parent, &Narrowing::allow(clause)).is_err(),
+            "`{clause}` must not rescope"
+        );
+        assert!(m.mint(&cap(clause)).is_err(), "`{clause}` must not mint");
+        assert!(
+            !Narrowing::allow(clause).is_closed(),
+            "`{clause}` is not closed"
+        );
+    }
+}
+
+#[test]
+fn a_double_slash_inside_a_string_literal_is_not_a_comment() {
+    let mut m = local_storage();
+    for literal in [
+        r#""seen//""#,
+        "'seen//'",
+        r#""""seen//""""#,
+        "'''seen//'''",
+        r#"r"seen//""#,
+        "R'seen//'",
+    ] {
+        let clause = format!("call.args.key == {literal}");
+        let id = mint(&mut m, &clause);
+        assert!(
+            m.admit(&id, &Call::new("get").arg("key", "seen//")).is_ok(),
+            "`{clause}` admits its own key"
+        );
+        assert!(Narrowing::allow(clause.as_str()).is_closed());
+    }
+}
+
+// ------------------------------------------------------------------------------
+// Containment is sound: a property over the real membrane
+// ------------------------------------------------------------------------------
+
+/// Small expression trees over the local-storage interface's variables.
+#[derive(Debug, Clone)]
+enum Clause {
+    KeyIs(u8),
+    KeyStarts(u8),
+    MethodIs(bool),
+    CallsBelow(u8),
+    Bool(bool),
+    Not(Box<Clause>),
+    And(Box<Clause>, Box<Clause>),
+    Or(Box<Clause>, Box<Clause>),
+    Cond(Box<Clause>, Box<Clause>, Box<Clause>),
+}
+
+const KEYS: [&str; 3] = ["a", "ab", "b"];
+
+fn key(k: u8) -> &'static str {
+    KEYS.get(usize::from(k) % KEYS.len())
+        .copied()
+        .unwrap_or("a")
+}
+
+impl Clause {
+    /// Written the way a person might: minimal parentheses, so precedence
+    /// does the grouping and the text is not already canonical.
+    fn text(&self) -> String {
+        match self {
+            Clause::KeyIs(k) => format!("call.args.key == '{}'", key(*k)),
+            Clause::KeyStarts(k) => {
+                format!("call.args.key.startsWith(\"{}\")", key(*k))
+            }
+            Clause::MethodIs(get) => {
+                format!("call.method == '{}'", if *get { "get" } else { "set" })
+            }
+            Clause::CallsBelow(n) => format!("state.calls < {}", n % 3),
+            Clause::Bool(b) => b.to_string(),
+            Clause::Not(c) => format!("!({})", c.text()),
+            Clause::And(a, b) => format!("{} && {}", a.text(), b.text()),
+            Clause::Or(a, b) => format!("{} || {}", a.text(), b.text()),
+            Clause::Cond(c, a, b) => format!("({}) ? ({}) : ({})", c.text(), a.text(), b.text()),
+        }
+    }
+}
+
+/// A deterministic xorshift generator: the property needs a spread of
+/// trees, not cryptographic randomness. (quickcheck is in the lockfile, but
+/// adding it to `ezcap` changes the feature resolution that cel-cxx-ffi is
+/// fingerprinted under, which rebuilds cel-cpp with Bazel from the network.)
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u8) -> u8 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        u8::try_from(self.0 % u64::from(n)).unwrap_or(0)
+    }
+
+    fn clause(&mut self, depth: u8) -> Clause {
+        if depth == 0 || self.below(3) == 0 {
+            return match self.below(5) {
+                0 => Clause::KeyIs(self.below(3)),
+                1 => Clause::KeyStarts(self.below(3)),
+                2 => Clause::MethodIs(self.below(2) == 0),
+                3 => Clause::CallsBelow(self.below(3)),
+                _ => Clause::Bool(self.below(2) == 0),
+            };
+        }
+        let d = depth - 1;
+        match self.below(4) {
+            0 => Clause::Not(Box::new(self.clause(d))),
+            1 => Clause::And(Box::new(self.clause(d)), Box::new(self.clause(d))),
+            2 => Clause::Or(Box::new(self.clause(d)), Box::new(self.clause(d))),
+            _ => Clause::Cond(
+                Box::new(self.clause(d)),
+                Box::new(self.clause(d)),
+                Box::new(self.clause(d)),
+            ),
+        }
+    }
+}
+
+/// For a parent and an extra clause: the children a requester might send
+/// for "covered by the approval": narrowed properly, glued on as text with
+/// no parentheses (which precedence may regroup), and unrelated. Whenever
+/// `contains` says a child is covered, every call the child admits, the
+/// parent admits too, both evaluated by cel-cpp over the canonical text.
+fn covered_children_admit_nothing_more(
+    parent: &Clause,
+    extra: &Clause,
+    other: &Clause,
+) -> Result<usize, String> {
+    let Ok(parent_scope) = Scope::allow(parent.text()).canonical() else {
+        return Ok(0); // not a scope anyone could be granted
+    };
+    let mut checked = 0;
+    let candidates = [
+        parent_scope.narrowed(&Narrowing::allow(extra.text())),
+        Scope::allow(format!("{} && {}", parent.text(), extra.text())),
+        Scope::allow(format!("{} || {}", parent.text(), extra.text())),
+        Scope::allow(other.text()),
+        parent_scope.clone(),
+    ];
+    for child in candidates {
+        if !parent_scope.contains(&child) {
+            continue;
+        }
+        checked += 1;
+        for method in ["get", "set"] {
+            for key in ["a", "ab", "abc", "b", ""] {
+                // Fresh instances per call, so both see the same counters.
+                let mut m = local_storage();
+                let (Ok(p), Ok(c)) = (
+                    m.mint(&Capability::new(
+                        "witmproxy:plugin/capabilities.local-storage-client",
+                        parent_scope.clone(),
+                    )),
+                    m.mint(&Capability::new(
+                        "witmproxy:plugin/capabilities.local-storage-client",
+                        child.clone(),
+                    )),
+                ) else {
+                    return Err(format!(
+                        "`{}` or `{}` did not mint",
+                        parent_scope.allow, child.allow
+                    ));
+                };
+                let call = || Call::new(method).arg("key", key);
+                if m.admit(&c, &call()).is_ok() && m.admit(&p, &call()).is_err() {
+                    return Err(format!(
+                        "`{}` is contained in `{}` but admits {method}({key:?})",
+                        child.allow, parent_scope.allow
+                    ));
+                }
+            }
+        }
+    }
+    Ok(checked)
+}
+
+#[test]
+fn containment_never_admits_what_the_parent_refuses() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut covered = 0;
+    for _ in 0..200 {
+        let (parent, extra, other) = (rng.clause(3), rng.clause(3), rng.clause(3));
+        match covered_children_admit_nothing_more(&parent, &extra, &other) {
+            Ok(n) => covered += n,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    // The generator must actually reach the interesting case often.
+    assert!(covered > 200, "only {covered} covered pairs were tried");
+}

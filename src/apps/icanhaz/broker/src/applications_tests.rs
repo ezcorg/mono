@@ -721,6 +721,53 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         .await
         .unwrap()
         .is_err());
+    // Host review, item 1: a `//` comment is refused on the wire paths too
+    // (`request-for` of an opaque kind and of a typed one, `restrict`).
+    let approved = r#"request.host == "youtube.com""#;
+    for when in [
+        format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)"),
+        format!("{approved} // && request.path != \"/x\""),
+        format!("{approved} //"),
+    ] {
+        let comment = ScopeWire {
+            when: when.clone(),
+            allow: "true".into(),
+        };
+        assert!(
+            client::request_for(&s, (), "p", &event, &comment, "r")
+                .await
+                .unwrap()
+                .is_err(),
+            "opaque `{when}`"
+        );
+    }
+    for allow in [
+        r#"call.args.key == "k" // && state.tokens < 1000"#,
+        r#"call.args.key == "k" //"#,
+    ] {
+        assert!(
+            client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope(allow), "r")
+                .await
+                .unwrap()
+                .is_err(),
+            "typed `{allow}`"
+        );
+        assert!(
+            client::restrict(
+                &s,
+                (),
+                &opaque.token,
+                &ScopeWire {
+                    when: allow.into(),
+                    allow: "true".into()
+                }
+            )
+            .await
+            .unwrap()
+            .is_err(),
+            "restrict `{allow}`"
+        );
+    }
 }
 
 // ------------------------------------------------------------------------------

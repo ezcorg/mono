@@ -620,25 +620,54 @@ fn is_unrestricted(scope: &EzScope) -> bool {
     scope.when.trim() == "true" && scope.allow.trim() == "true"
 }
 
-/// `ezco:ezcap/types.scope` off the wire.
-pub fn scope_from_wire(s: &ScopeWire) -> EzScope {
-    EzScope {
-        when: s.when.clone(),
-        allow: s.allow.clone(),
-    }
+// ==============================================================================
+// The scope entry
+// ==============================================================================
+//
+// Every scope the broker takes in passes through `canonical_scope` (or, for
+// an appended clause, `canonical_narrowing`) before it is shown at consent,
+// stored, remembered by a pairing, compared or compiled: the wire
+// conversions below return its result, and the store's own entry points
+// (`admission_for`, `check_scope`, `rescope`, `narrow_grant_as`, `certify`,
+// `restore_row`) call it themselves. What a caller wrote is never used past
+// it: see `ezcap::canon` for why the canonical text, printed from the
+// parse, is what is enforced. The membrane refuses any text that is not
+// already canonical, so a path that forgot the door fails closed.
+
+/// A scope in canonical form, or `invalid-scope` with the parser's reason.
+pub fn canonical_scope(scope: &EzScope) -> Result<EzScope, Denied> {
+    scope
+        .canonical()
+        .map_err(|e| Denied::InvalidScope(e.to_string()))
 }
 
-/// A `narrow` argument off the wire: a field of `"true"` (or empty) leaves
-/// that field of the parent's scope unchanged.
-fn narrowing_from_wire(s: &ScopeWire) -> Narrowing {
+/// [`canonical_scope`] for an appended clause.
+pub fn canonical_narrowing(extra: &Narrowing) -> Result<Narrowing, Denied> {
+    extra
+        .canonical()
+        .map_err(|e| Denied::InvalidScope(e.to_string()))
+}
+
+/// `ezco:ezcap/types.scope` off the wire, through [`canonical_scope`].
+pub fn scope_from_wire(s: &ScopeWire) -> Result<EzScope, Denied> {
+    canonical_scope(&EzScope {
+        when: s.when.clone(),
+        allow: s.allow.clone(),
+    })
+}
+
+/// A `narrow` argument off the wire, through [`canonical_narrowing`]: a
+/// field of `"true"` (or empty) leaves that field of the parent's scope
+/// unchanged.
+fn narrowing_from_wire(s: &ScopeWire) -> Result<Narrowing, Denied> {
     let opt = |v: &str| match v.trim() {
         "" | "true" => None,
         other => Some(other.to_string()),
     };
-    Narrowing {
+    canonical_narrowing(&Narrowing {
         when: opt(&s.when),
         allow: opt(&s.allow),
-    }
+    })
 }
 
 /// The caller a native handler binds for `caller.*` clauses: today only the
@@ -1148,14 +1177,14 @@ enum Admission {
     Unrestricted,
 }
 
-/// An opaque scope's only check: each field a closed expression, so it
-/// conjoins as one primary wherever the application compiles it.
+/// An opaque scope's only check here: each field in canonical form (it
+/// parsed, so it conjoins as one expression wherever the application
+/// compiles it, and the text the application compiles is the text that was
+/// shown). The application type-checks it.
 fn opaque_scope_ok(scope: &EzScope) -> Result<(), String> {
-    for (field, clause) in [("when", &scope.when), ("allow", &scope.allow)] {
-        let clause = clause.trim();
-        if clause.is_empty() || !ezcap::types::clause_is_closed(clause) {
-            return Err(format!("`{field}` is not a closed expression"));
-        }
+    let canonical = scope.canonical().map_err(|e| e.to_string())?;
+    if canonical != *scope {
+        return Err("the scope is not in canonical form".to_string());
     }
     Ok(())
 }
@@ -1229,6 +1258,15 @@ impl<K: GrantKind> GrantStore<K> {
     /// a declared kind with neither has lost its declaration; anything else
     /// with no environment takes only an unrestricted scope.
     fn admission_for(&self, kind: &K, scope: &EzScope) -> Result<Admission, Denied> {
+        // The entry: only a canonical scope is admitted, whatever the kind.
+        // The callers canonicalise (and summarise the canonical text); one
+        // that did not is refused, not quietly fixed, so what was shown and
+        // what is stored cannot differ.
+        if canonical_scope(scope)? != *scope {
+            return Err(Denied::InvalidScope(
+                "the scope is not in canonical form".to_string(),
+            ));
+        }
         let key = kind.env_key();
         if self.membranes.has(&key) {
             return self
@@ -1285,6 +1323,7 @@ impl<K: GrantKind> GrantStore<K> {
     /// error, is refused) without minting anything. For consent surfaces to
     /// validate a human's narrowing before it is applied.
     pub fn check_scope(&self, kind: &K, scope: &EzScope) -> Result<(), String> {
+        let scope = &scope.canonical().map_err(|e| e.to_string())?;
         let tag = kind.env_key();
         let tag = tag.as_str();
         if self.membranes.has(tag) {
@@ -1571,13 +1610,9 @@ impl<K: GrantKind> GrantStore<K> {
                 g.scope.clone(),
             )
         };
+        let extra = &canonical_narrowing(extra)?;
         if extra.is_empty() {
             return Ok(());
-        }
-        if !extra.is_closed() {
-            return Err(Denied::InvalidScope(
-                "a clause is not a closed expression".to_string(),
-            ));
         }
         let key = kind.env_key();
         let scope = match (&instance, opaque) {
@@ -1767,6 +1802,22 @@ impl<K: GrantKind> GrantStore<K> {
         now_unix: u64,
     ) -> Option<u64> {
         let kind = K::from_json(&row.kind)?;
+        // The scope entry, as for issuing: a persisted scope with no
+        // canonical form (written before the parser, with a comment, say) is
+        // dropped, never admitted. One that has a different canonical text
+        // is kept as that text, summarised again.
+        let mut row = row;
+        match row.scope.canonical() {
+            Ok(scope) if scope == row.scope => {}
+            Ok(scope) => {
+                row.summary = summarize_scoped(&kind, &scope);
+                row.scope = scope;
+            }
+            Err(err) => {
+                tracing::warn!(%err, token, "a persisted scope has no canonical form; dropped");
+                return None;
+            }
+        }
         // The same rules as issuing: a scope that no longer compiles, a
         // declared kind whose declaration is gone, and a restricted scope
         // with no environment are all dropped, never kept with nothing to
@@ -1980,6 +2031,7 @@ impl<K: GrantKind> GrantStore<K> {
         holder: Option<Holder>,
         until: Option<Instant>,
     ) -> Result<String, Denied> {
+        let extra = canonical_narrowing(&extra)?;
         let (kind, scope, instance, opaque, holder, expires, cancel, via, remote) = {
             let parent = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
             if parent.expires <= Instant::now() || parent.cancel.is_cancelled() {
@@ -2015,11 +2067,6 @@ impl<K: GrantKind> GrantStore<K> {
                     .map_err(|e| Denied::InvalidScope(e.to_string()))?,
             ),
             None if opaque => {
-                if !extra.is_closed() {
-                    return Err(Denied::InvalidScope(
-                        "a clause is not a closed expression".to_string(),
-                    ));
-                }
                 opaque_scope_ok(&scope).map_err(Denied::InvalidScope)?;
                 None
             }
@@ -2096,7 +2143,9 @@ impl<K: GrantKind> GrantStore<K> {
         };
         // The chain's clauses must compile against the kind now, so a holder
         // learns of a bad clause when sharing rather than the recipient when
-        // redeeming.
+        // redeeming; and the clause signed into the certificate is the
+        // canonical one.
+        let extra = canonical_narrowing(&extra)?;
         self.check_scope(&kind, &scope.narrowed(&extra))
             .map_err(Denied::InvalidScope)?;
         let ttl = ttl.min(remaining);
@@ -3172,7 +3221,7 @@ pub(crate) fn principal_label_of(cx: &impl AsOrigin) -> String {
 
 /// A narrowing off the wire (see `narrowing_from_wire`), for the other
 /// interfaces in this crate.
-pub(crate) fn narrowing_of_wire(s: &ScopeWire) -> Narrowing {
+pub(crate) fn narrowing_of_wire(s: &ScopeWire) -> Result<Narrowing, Denied> {
     narrowing_from_wire(s)
 }
 
@@ -3351,8 +3400,9 @@ impl BrokerProvider {
             } => {
                 // The human's added clauses conjoin onto the request's scope:
                 // append-only, so the surface can tighten but never widen.
+                // They enter through the same door as every scope.
                 let scope = match narrowing {
-                    Some(extra) => scope.narrowed(&extra),
+                    Some(extra) => scope.narrowed(&canonical_narrowing(&extra)?),
                     None => scope,
                 };
                 // The (possibly attenuated) grant the human actually approved —
@@ -3463,12 +3513,16 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         // The requesting principal comes from the transport, not the request body:
         // the browser-attested `Origin` (which page JS can't forge), never a value
         // the caller hands us. `None` ⇒ a non-browser / loopback peer.
+        let scope = match scope_from_wire(&scope) {
+            Ok(scope) => scope,
+            Err(denied) => return Ok(Err(denied)),
+        };
         let issued = self
             .consent_and_issue(
                 Holder::of(&cx),
                 cx.origin().map(str::to_string),
                 want,
-                scope_from_wire(&scope),
+                scope,
                 reason,
                 pairing,
                 None,
@@ -3496,7 +3550,10 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 Err(e) => return Ok(Err(Denied::Unsupported(format!("peer audience: {e}")))),
             },
         };
-        let extra = narrowing_from_wire(&extra);
+        let extra = match narrowing_from_wire(&extra) {
+            Ok(extra) => extra,
+            Err(denied) => return Ok(Err(denied)),
+        };
         Ok(self.store.lock().unwrap().certify(
             &token,
             audience,
@@ -3539,7 +3596,10 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 return Ok(Err(Denied::NotAuthorized));
             }
         }
-        let scope = scope_from_wire(&capability.scope);
+        let scope = match scope_from_wire(&capability.scope) {
+            Ok(scope) => scope,
+            Err(denied) => return Ok(Err(denied)),
+        };
         let want = Want::Foreign {
             kind: capability.kind.clone(),
             summary,
@@ -3564,8 +3624,9 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 remember,
                 ..
             } => {
-                let scope = match narrowing {
-                    Some(extra) => scope.narrowed(&extra),
+                let scope = match narrowing.as_ref().map(canonical_narrowing) {
+                    Some(Ok(extra)) => scope.narrowed(&extra),
+                    Some(Err(denied)) => return Ok(Err(denied)),
                     None => scope,
                 };
                 tracing::info!(%requester, kind = %capability.kind, %reason, "consent granted (foreign)");
@@ -3670,7 +3731,10 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         token: String,
         extra: ScopeWire,
     ) -> anyhow::Result<Result<GrantReply, Denied>> {
-        let extra = narrowing_from_wire(&extra);
+        let extra = match narrowing_from_wire(&extra) {
+            Ok(extra) => extra,
+            Err(denied) => return Ok(Err(denied)),
+        };
         let child = self.store.lock().unwrap().narrow_grant(&token, extra);
         Ok(child.map(|token| GrantReply {
             token,
@@ -4201,6 +4265,66 @@ mod tests {
             .await
             .unwrap()
             .is_err());
+    }
+
+    /// Host review, item 1: a paired origin re-requests its approved scope
+    /// with a `//` comment that CEL reads as `((approved) && true) || …`.
+    /// Containment over the text saw "approved, and a closed clause" and
+    /// skipped consent; it must prompt (denied here) or be refused.
+    #[tokio::test]
+    async fn a_comment_does_not_ride_a_pairing() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let pairings = Pairings::shared();
+        let origin = crate::ReqCtx {
+            origin: Some("https://notes.example.com".to_string()),
+            ..Default::default()
+        };
+        let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
+        let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
+        let approved = r#"call.method == "x""#;
+        let secret = approver
+            .request_scoped(
+                origin.clone(),
+                terminal_want(),
+                wire_scope(approved),
+                "scoped".to_string(),
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("granted")
+            .pairing
+            .expect("a pairing secret");
+        let widening = format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)");
+        for allow in [
+            widening.as_str(),
+            r#"call.method == "x" // && state.tokens < 1000"#,
+            r#"call.method == "x" //"#,
+        ] {
+            let res = denier
+                .request_scoped(
+                    origin.clone(),
+                    terminal_want(),
+                    wire_scope(allow),
+                    "again".to_string(),
+                    Some(secret.clone()),
+                )
+                .await
+                .unwrap();
+            assert!(res.is_err(), "`{allow}` rode the pairing past consent");
+        }
+        // The pairing's own check, directly.
+        let p = pairings.lock().unwrap();
+        assert!(!p.check(
+            &secret,
+            "https://notes.example.com",
+            &terminal_want(),
+            &EzScope {
+                when: "true".into(),
+                allow: widening.clone()
+            }
+        ));
     }
 
     #[test]

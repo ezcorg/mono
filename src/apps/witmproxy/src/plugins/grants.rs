@@ -180,6 +180,38 @@ mod tests {
         );
     }
 
+    /// Host review, item 1: the application side compiles only canonical
+    /// text, so a `//` comment in a manifest's `when` or `allow` is refused
+    /// at registration, and what is kept is the canonical text.
+    #[test]
+    fn a_manifest_scope_is_canonicalised_or_refused() {
+        let g = grants();
+        let env = cel_cxx::Env::builder().build().expect("env");
+        for allow in ["state.calls < 10 // && false", "state.calls < 10 //"] {
+            let mut c = cap(CapabilityKind::Clock, allow);
+            assert!(
+                c.compile_scope_expression(&env, &g, "@test/plugin")
+                    .is_err(),
+                "{allow:?}"
+            );
+            assert!(c.token.is_none());
+        }
+        let mut c = cap(CapabilityKind::Clock, "state.calls<10&&state.calls>=0");
+        c.compile_scope_expression(&env, &g, "@test/plugin")
+            .expect("compiles");
+        assert_eq!(
+            c.inner.scope.allow,
+            "(state.calls < 10) && (state.calls >= 0)"
+        );
+        let mut event = cap(CapabilityKind::HandleEvent(EventKind::Request), "true");
+        event.inner.scope.when = "true // && false".to_string();
+        assert!(
+            event
+                .compile_scope_expression(&env, &g, "@test/plugin")
+                .is_err()
+        );
+    }
+
     #[test]
     fn admission_denies_with_a_sentence_and_revocation_cascades() {
         let g = grants();

@@ -1132,6 +1132,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
                     .is_some_and(|g| g == generation)
             }
         };
+        let scope = match scope_from_wire(&scope) {
+            Ok(scope) => scope,
+            Err(denied) => return Ok(Err(denied)),
+        };
         let issued = self
             .inner
             .broker
@@ -1139,7 +1143,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 Holder::application(&app, Some(&subject)),
                 None,
                 want,
-                scope_from_wire(&scope),
+                scope,
                 reason,
                 None,
                 Some(ForApplication {
@@ -1176,7 +1180,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
-        let extra = crate::broker::narrowing_of_wire(&extra);
+        let extra = match crate::broker::narrowing_of_wire(&extra) {
+            Ok(extra) => extra,
+            Err(denied) => return Ok(Err(denied)),
+        };
         let (held, flush) = {
             let mut grants = self.grants().lock().unwrap();
             if grants.app_of(&token).as_deref() != Some(app.as_str()) {

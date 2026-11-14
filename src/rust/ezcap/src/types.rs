@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rust mirrors of `ezco:ezcap/types`.
 
+use crate::canon;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -13,6 +14,27 @@ pub struct Scope {
     pub allow: String,
 }
 
+/// Why a scope or a narrowing was refused at the canonical entry
+/// ([`Scope::canonical`], [`Narrowing::canonical`]): which field, and the
+/// parser's reason.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{field}` {error}")]
+pub struct ScopeError {
+    pub field: &'static str,
+    pub error: canon::ParseError,
+}
+
+/// The canonical text of one clause, or why it has none.
+fn canonical_field(field: &'static str, text: &str) -> Result<String, ScopeError> {
+    canon::canonical(text).map_err(|error| ScopeError { field, error })
+}
+
+/// `text`'s canonical form when it has one, else `text` as given (which
+/// every entry point then refuses): what the convenience constructors build.
+fn canonical_or_raw(text: String) -> String {
+    canon::canonical(&text).unwrap_or(text)
+}
+
 impl Scope {
     /// A scope that admits everything: a plain grant.
     pub fn unrestricted() -> Self {
@@ -23,17 +45,40 @@ impl Scope {
     }
 
     /// Scope with only a call clause (the common case for non-event
-    /// capabilities).
+    /// capabilities), in canonical form when it parses. A clause that does
+    /// not parse is kept as given, and refused wherever it is used.
     pub fn allow(expr: impl Into<String>) -> Self {
         Scope {
             when: "true".to_string(),
-            allow: expr.into(),
+            allow: canonical_or_raw(expr.into()),
         }
+    }
+
+    /// The entry every scope passes through before it is shown, stored,
+    /// compared or compiled: both fields parsed and printed back in the one
+    /// canonical form (see [`crate::canon`]). What a caller wrote is never
+    /// used past this point; anything without a canonical form (a comment,
+    /// an unbalanced bracket, the optional syntax, …) is refused here with
+    /// the reason.
+    pub fn canonical(&self) -> Result<Scope, ScopeError> {
+        Ok(Scope {
+            when: canonical_field("when", &self.when)?,
+            allow: canonical_field("allow", &self.allow)?,
+        })
+    }
+
+    /// Whether both fields are already their canonical text: what the
+    /// membrane requires of anything it compiles, so a path that skipped
+    /// [`Scope::canonical`] fails closed instead of compiling raw text.
+    pub fn is_canonical(&self) -> bool {
+        self.canonical().is_ok_and(|c| c == *self)
     }
 
     /// The scope a child instance gets when this one is narrowed: every field
     /// is conjoined with the extra clause. Appending is the *only* way a scope
-    /// changes, which is what makes containment syntactic.
+    /// changes, which is what makes containment structural. Over canonical
+    /// fields the result is canonical: `(parent) && (extra)` is how the
+    /// printer writes `And(parent, extra)`.
     pub fn narrowed(&self, extra: &Narrowing) -> Scope {
         Scope {
             when: conjoin(&self.when, extra.when.as_deref()),
@@ -42,45 +87,24 @@ impl Scope {
     }
 
     /// Whether `other` admits no more than this scope: field by field, the
-    /// same text, or this field with clauses conjoined onto it the way
-    /// [`Scope::narrowed`] conjoins them. Containment is syntactic, which
-    /// appending makes sound: `(left) && (right)` with both sides closed
-    /// expressions is one conjunction, so it admits a subset of what `left`
-    /// does whatever `right` says. An unrestricted field (`true`) contains
-    /// every field. Nothing is inferred about the expressions' meaning: a
-    /// clause rewritten to an equivalent text is not recognised as contained,
-    /// and needs a fresh decision.
+    /// same tree, or this field with clauses conjoined onto it the way
+    /// [`Scope::narrowed`] conjoins them, decided over the parsed
+    /// expressions ([`canon::contains`]), never over their text. An
+    /// unrestricted field (`true`) contains every field. A field that does
+    /// not parse is contained by nothing. Nothing is inferred about the
+    /// expressions' meaning: a clause rewritten to an equivalent one is not
+    /// recognised as contained, and needs a fresh decision.
     pub fn contains(&self, other: &Scope) -> bool {
         clause_contains(&self.when, &other.when) && clause_contains(&self.allow, &other.allow)
     }
 }
 
-/// See [`Scope::contains`]: `other` is `base`, or `(left) && (right)` with
-/// `left` contained in `base` and both sides closed.
+/// See [`Scope::contains`].
 fn clause_contains(base: &str, other: &str) -> bool {
-    let base = base.trim();
-    let other = other.trim();
-    if base == "true" || base == other {
-        return true;
+    match (canon::parse(base), canon::parse(other)) {
+        (Ok(base), Ok(other)) => canon::contains(&base, &other),
+        _ => false,
     }
-    let Some(inner) = other.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
-        return false;
-    };
-    // Every `) && (` is a candidate split; only one where both halves are
-    // closed is a top-level conjunction (a split inside a literal or a
-    // bracket leaves a half unbalanced or unterminated).
-    const AND: &str = ") && (";
-    let mut from = 0;
-    while let Some(pos) = inner[from..].find(AND) {
-        let at = from + pos;
-        let left = &inner[..at];
-        let right = &inner[at + AND.len()..];
-        if clause_is_closed(left) && clause_is_closed(right) && clause_contains(base, left) {
-            return true;
-        }
-        from = at + 1;
-    }
-    false
 }
 
 /// What a narrowing adds. `None` leaves that field as the parent's.
@@ -91,15 +115,17 @@ pub struct Narrowing {
 }
 
 impl Narrowing {
+    /// A call clause, canonical when it parses (see [`Scope::allow`]).
     pub fn allow(expr: impl Into<String>) -> Self {
         Narrowing {
             when: None,
-            allow: Some(expr.into()),
+            allow: Some(canonical_or_raw(expr.into())),
         }
     }
+    /// An event clause, canonical when it parses (see [`Scope::allow`]).
     pub fn when(expr: impl Into<String>) -> Self {
         Narrowing {
-            when: Some(expr.into()),
+            when: Some(canonical_or_raw(expr.into())),
             allow: None,
         }
     }
@@ -110,12 +136,28 @@ impl Narrowing {
             && self.allow.as_deref().is_none_or(|s| s.trim().is_empty())
     }
 
-    /// Whether every clause is a *closed* expression: one that `(clause)`
-    /// wraps as a single CEL primary, so conjoining it cannot reach outside
-    /// its own parentheses. See [`clause_is_closed`].
+    /// [`Scope::canonical`] for a narrowing: each clause parsed and printed
+    /// back, an empty one dropped. A clause that parses on its own is one
+    /// expression, so conjoined as `(parent) && (clause)` it stays inside
+    /// its parentheses.
+    pub fn canonical(&self) -> Result<Narrowing, ScopeError> {
+        let one = |field: &'static str, c: Option<&str>| -> Result<Option<String>, ScopeError> {
+            match c.map(str::trim).filter(|c| !c.is_empty()) {
+                None => Ok(None),
+                Some(c) => canonical_field(field, c).map(Some),
+            }
+        };
+        Ok(Narrowing {
+            when: one("when", self.when.as_deref())?,
+            allow: one("allow", self.allow.as_deref())?,
+        })
+    }
+
+    /// Whether every clause is a *closed* expression: one that parses on its
+    /// own, so conjoining it cannot reach outside its own parentheses. See
+    /// [`clause_is_closed`].
     pub fn is_closed(&self) -> bool {
-        self.when.as_deref().is_none_or(clause_is_closed)
-            && self.allow.as_deref().is_none_or(clause_is_closed)
+        self.canonical().is_ok()
     }
 
     /// Both narrowings, in order: what a chain of appended clauses adds up to.
@@ -138,86 +180,15 @@ impl Narrowing {
     }
 }
 
-/// Whether `expr` is a closed CEL expression at the token level: its `()`,
-/// `[]` and `{}` balance outside string literals. Conjunction is textual
-/// (`(base) && (extra)`), so an unbalanced `extra` such as `true) || (true`
-/// would otherwise escape its parentheses and widen the result. A closed
-/// clause wrapped in parentheses is one primary to the parser, whatever else
-/// is in it; a clause that is not closed is refused before it is conjoined.
-///
-/// String literals follow CEL's lexer: `"…"`, `'…'`, the triple-quoted forms,
-/// `r`/`R` raw prefixes (no escapes) and `b`/`B` bytes prefixes. CEL has no
-/// comment syntax, so nothing else can hide a bracket.
+/// Whether `expr` is a closed CEL expression: empty, or one that parses on
+/// its own (see [`crate::canon`]). Conjunction appends `(base) && (extra)`,
+/// so an `extra` such as `true) || (true` would escape its parentheses and
+/// widen the result; one that parses is a single expression, which a pair of
+/// parentheses keeps whole. This used to be a bracket count over the text,
+/// which a `//` comment defeated (CEL skips the rest of the line, brackets
+/// and all); the parser refuses comments outright.
 pub fn clause_is_closed(expr: &str) -> bool {
-    let chars: Vec<char> = expr.chars().collect();
-    let mut stack: Vec<char> = Vec::new();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        // A string literal, with up to two prefix letters (`r`, `b`, `rb`, `br`).
-        let mut j = i;
-        let mut raw = false;
-        while j - i < 2
-            && let Some(&p) = chars.get(j)
-            && matches!(p, 'r' | 'R' | 'b' | 'B')
-        {
-            raw |= matches!(p, 'r' | 'R');
-            j += 1;
-        }
-        // A prefix only counts when it is not the tail of an identifier.
-        let prefix_ok = j == i
-            || !chars
-                .get(i.wrapping_sub(1))
-                .is_some_and(|&p| is_ident_char(p));
-        if prefix_ok
-            && let Some(&quote) = chars.get(j)
-            && matches!(quote, '"' | '\'')
-        {
-            let triple = chars.get(j + 1) == Some(&quote) && chars.get(j + 2) == Some(&quote);
-            let mut k = if triple { j + 3 } else { j + 1 };
-            loop {
-                let Some(&ch) = chars.get(k) else {
-                    return false; // unterminated literal
-                };
-                if !raw && ch == '\\' {
-                    k += 2;
-                    continue;
-                }
-                if ch == quote {
-                    if !triple {
-                        k += 1;
-                        break;
-                    }
-                    if chars.get(k + 1) == Some(&quote) && chars.get(k + 2) == Some(&quote) {
-                        k += 3;
-                        break;
-                    }
-                }
-                k += 1;
-            }
-            i = k;
-            continue;
-        }
-        match c {
-            '(' | '[' | '{' => stack.push(c),
-            ')' | ']' | '}' => {
-                let want = match c {
-                    ')' => '(',
-                    ']' => '[',
-                    _ => '{',
-                };
-                if stack.pop() != Some(want) {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    stack.is_empty()
-}
-
-fn is_ident_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+    expr.trim().is_empty() || canon::parse(expr).is_ok()
 }
 
 fn conjoin(base: &str, extra: Option<&str>) -> String {
@@ -443,6 +414,42 @@ mod tests {
         assert!(Narrowing::default().is_closed());
     }
 
+    /// Host review, item 1: CEL skips `//` to the end of the line, so a
+    /// comment hides text the scope checks counted.
+    #[test]
+    fn comments_are_not_closed_and_widen_nothing() {
+        let approved = r#"call.args.key == "k""#;
+        let widening = format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)");
+        assert!(!Scope::allow(approved).contains(&Scope {
+            when: "true".into(),
+            allow: widening.clone(),
+        }));
+        for bad in [
+            widening.as_str(),
+            r#"x // && state.tokens < 1000"#,
+            "x //",
+            "x //\n",
+        ] {
+            assert!(!clause_is_closed(bad), "{bad:?} should not be closed");
+            assert!(!Narrowing::allow(bad).is_closed());
+        }
+        // `//` inside every literal form is text, not a comment.
+        for ok in [
+            r#"x == "a//b""#,
+            "x == 'a//b'",
+            r#"x == """a//b""""#,
+            "x == '''a//b'''",
+            r#"x == r"a//b""#,
+            "x == R'a//b'",
+            r#"x == b"a//b""#,
+            "x == br'a//b'",
+            r#"x == """a
+//b""""#,
+        ] {
+            assert!(clause_is_closed(ok), "{ok:?} should be closed");
+        }
+    }
+
     #[test]
     fn narrowing_appends_only() {
         let s = Scope::allow("a");
@@ -479,7 +486,9 @@ mod tests {
 
         // An unrelated clause, or an equivalent rewrite, is not recognised.
         assert!(!base.contains(&Scope::allow(r#"call.method == "read""#)));
-        assert!(!base.contains(&Scope::allow(r#"(call.args.path.startsWith("/a"))"#)));
+        assert!(!base.contains(&Scope::allow(r#"call.args.path.startsWith("/a") || false"#)));
+        // Redundant parentheses are the same tree, and print the same text.
+        assert!(base.contains(&Scope::allow(r#"(call.args.path.startsWith("/a"))"#)));
 
         // Text that only looks like a conjunction: the right side escapes its
         // parentheses and widens, so it is not contained.

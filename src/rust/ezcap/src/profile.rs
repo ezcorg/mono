@@ -44,10 +44,30 @@ impl fmt::Display for Sentence {
 
 /// Render a scope expression as one sentence per top-level conjunct.
 /// `"true"` renders as a single "always" sentence.
+///
+/// The conjuncts are the parsed expression's `And` nodes, each printed in
+/// canonical form (see [`crate::canon`]) before it is recognised, so a
+/// sentence describes the same tree that is compiled; splitting the text on
+/// `&&` was defeated by a `//` comment, which hides text from the parser
+/// that the split counted. An expression that does not parse is shown whole,
+/// as raw text: it is refused wherever it would be granted, and the prompt
+/// must not pretend to understand it. A conjunct whose canonical text has
+/// an escape in a literal is shown raw too: the recogniser's tokenizer
+/// does not read `\u…` escapes, and the sentence must not show a different
+/// string than the one enforced.
 pub fn render(expr: &str) -> Vec<Sentence> {
-    split_conjunction(expr)
+    let Ok(parsed) = crate::canon::parse(expr) else {
+        return vec![Sentence::raw(expr)];
+    };
+    crate::canon::conjuncts(&parsed)
         .into_iter()
-        .map(|atom| render_atom(atom).unwrap_or_else(|| Sentence::raw(atom)))
+        .map(|atom| {
+            let text = atom.to_string();
+            if text.contains('\\') {
+                return Sentence::raw(&text);
+            }
+            render_atom(&text).unwrap_or_else(|| Sentence::raw(&text))
+        })
         .collect()
 }
 
@@ -200,77 +220,6 @@ fn tokenize(src: &str) -> Option<Vec<Tok>> {
         }
     }
     Some(out)
-}
-
-// ---------------------------------------------------------------------------
-// Conjunction splitting (top-level `&&` only, respecting parens and strings)
-// ---------------------------------------------------------------------------
-
-fn split_conjunction(expr: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let bytes = expr.as_bytes();
-    let mut depth = 0i32;
-    let mut in_str: Option<u8> = None;
-    let mut start = 0;
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        match in_str {
-            Some(q) => {
-                if b == b'\\' {
-                    i += 1;
-                } else if b == q {
-                    in_str = None;
-                }
-            }
-            None => match b {
-                b'"' | b'\'' => in_str = Some(b),
-                b'(' | b'[' => depth += 1,
-                b')' | b']' => depth -= 1,
-                b'&' if depth == 0 && bytes.get(i + 1) == Some(&b'&') => {
-                    parts.push(expr[start..i].trim());
-                    i += 2;
-                    start = i;
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    parts.push(expr[start..].trim());
-    parts
-        .into_iter()
-        .map(strip_outer_parens)
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-fn strip_outer_parens(mut s: &str) -> &str {
-    loop {
-        let t = s.trim();
-        if t.starts_with('(') && t.ends_with(')') && balanced_outer(t) {
-            s = &t[1..t.len() - 1];
-        } else {
-            return t;
-        }
-    }
-}
-
-fn balanced_outer(t: &str) -> bool {
-    let mut depth = 0i32;
-    for (i, b) in t.bytes().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 && i != t.len() - 1 {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    depth == 0
 }
 
 // ---------------------------------------------------------------------------

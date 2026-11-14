@@ -381,12 +381,9 @@ fn check_grant_narrowing_in(
         .inspect(id)
         .map_err(|_| "that grant is no longer live".to_string())?;
     let scope = match narrowing.into_narrowing() {
-        Some(extra) => {
-            if !extra.is_closed() {
-                return Err("a clause is not a closed expression".to_string());
-            }
-            scope.narrowed(&extra)
-        }
+        // The scope entry: the preview shows the canonical text, which is
+        // what `narrow_grant` will store and enforce (see `ezcap::canon`).
+        Some(extra) => scope.narrowed(&extra.canonical().map_err(|e| e.to_string())?),
         None => scope,
     };
     grants.check_scope(&kind, &scope)?;
@@ -779,7 +776,9 @@ pub fn check_narrowing(
         return Err("that request is no longer pending".to_string());
     };
     let scope = match narrowing.into_narrowing() {
-        Some(extra) => req.scope.narrowed(&extra),
+        Some(extra) => req
+            .scope
+            .narrowed(&extra.canonical().map_err(|e| e.to_string())?),
         None => req.scope,
     };
     // A foreign kind has no environment here: the asking host type-checks

@@ -345,6 +345,27 @@ What each can do now that it could not before; the tests assert "nothing".
   environments only under its own name and digest (256 KiB, 64 kinds),
   and reads only its own change log.
 
+- **A requester writing scope text to mean something other than it
+  shows** (host review, item 1: a `//` comment that hides a bracket from
+  CEL). Every scope now enters through `Scope::canonical`: `ezcap::canon`
+  parses it and prints one canonical text back, and that text, never the
+  requester's, is what consent shows, the grant stores, a pairing
+  remembers, narrowing conjoins and cel-cpp compiles. Containment and the
+  consent sentences are decided over the parsed tree. The membrane refuses
+  text that is not already canonical, so a path that skips the entry fails
+  closed. What remains: containment is structural, not semantic, so a
+  request reworded into an equivalent expression (`a && b` for `b && a`,
+  `x != 1` for `!(x == 1)`) is a new consent, never a silent widening.
+  `ezcap::canon` is a second CEL parser beside cel-cpp's. A disagreement
+  between the two cannot make what is enforced differ from what was shown,
+  because only the canonical text is compiled. It can only make a scope
+  fail to compile, or be refused outright. The canonical text sticks to a
+  small, unambiguous subset of CEL for that reason: operators parenthesised
+  beyond precedence, double-quoted strings with every non-ASCII character
+  escaped, decimal numbers, no comments. Comments, the optional syntax,
+  message construction, leading-dot and escaped identifiers have no
+  canonical form and are refused.
+
 Not solved here: a process running as the same user can read witmproxy's
 key file, as it can already read the daemon's store. A plain `ws://`
 beyond loopback is authenticated but not encrypted or bound to the

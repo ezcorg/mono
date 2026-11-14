@@ -134,26 +134,32 @@ pub fn apply(plugin: &mut WitmPlugin, sidecar: &Sidecar) -> Result<()> {
                 anyhow!("{id} wants no capability named `{kind}`; it wants: {wanted}")
             })?;
         if let Some(when) = &narrowing.when {
-            cap.inner.scope.when = conjoin(&cap.inner.scope.when, when);
+            cap.inner.scope.when = conjoin(&cap.inner.scope.when, when)
+                .with_context(|| format!("narrowing `{kind}`'s `when`"))?;
         }
         if let Some(allow) = &narrowing.allow {
-            cap.inner.scope.allow = conjoin(&cap.inner.scope.allow, allow);
+            cap.inner.scope.allow = conjoin(&cap.inner.scope.allow, allow)
+                .with_context(|| format!("narrowing `{kind}`'s `allow`"))?;
         }
     }
     Ok(())
 }
 
-/// `base && extra`, as a CEL clause. A base of `true` contributes nothing
-/// and is dropped, so the common case reads as what the file said.
-fn conjoin(base: &str, extra: &str) -> String {
-    let (base, extra) = (base.trim(), extra.trim());
+/// `base && extra`, as a CEL clause in canonical form (see `ezcap::canon`).
+/// Each side is parsed on its own first, so an `extra` such as
+/// `true) || (true`, or one ending in a `//` comment, is refused rather
+/// than glued on to widen the manifest's clause. A base of `true`
+/// contributes nothing and is dropped, so the common case reads as what the
+/// file said.
+fn conjoin(base: &str, extra: &str) -> Result<String> {
+    let extra = extra.trim();
+    let base = if base.trim().is_empty() { "true" } else { base };
+    let base = ezcap::canon::parse(base).context("parsing the manifest's clause")?;
     if extra.is_empty() {
-        return base.to_string();
+        return Ok(base.to_string());
     }
-    if base.is_empty() || base == "true" {
-        return extra.to_string();
-    }
-    format!("({base}) && ({extra})")
+    let extra = ezcap::canon::parse(extra).context("parsing the file's clause")?;
+    Ok(ezcap::canon::and(base, extra).to_string())
 }
 
 fn declared(plugin: &WitmPlugin) -> String {
@@ -295,6 +301,24 @@ mod tests {
         assert!(apply(&mut p, &s).unwrap_err().to_string().contains("array"));
     }
 
+    /// A file's clause that would escape its parentheses, or comment out
+    /// what follows, is refused, not conjoined.
+    #[test]
+    fn a_clause_that_escapes_or_comments_is_refused() {
+        for bad in [
+            "true) || (true",
+            "request.host() == 'a' //",
+            "a // \n|| true",
+        ] {
+            let mut p = plugin();
+            let s = parse(&format!(
+                "[capabilities.handle_event_request]\nwhen = {bad:?}\n"
+            ))
+            .unwrap();
+            assert!(apply(&mut p, &s).is_err(), "{bad:?}");
+        }
+    }
+
     #[test]
     fn scopes_narrow_and_never_widen() {
         let mut p = plugin();
@@ -313,12 +337,12 @@ mod tests {
         // A manifest clause of `true` says nothing, so the file's reads alone.
         assert_eq!(
             capability(&p, "handle_event_connect").inner.scope.when,
-            "connect.host() in ['a.example']"
+            r#"connect.host() in ["a.example"]"#
         );
         // Anything else stays, conjoined: the file cannot remove it.
         assert_eq!(
             capability(&p, "handle_event_request").inner.scope.when,
-            "(request.path() != '/health') && (request.host() in ['a.example'])"
+            r#"(request.path() != "/health") && (request.host() in ["a.example"])"#
         );
         assert_eq!(
             capability(&p, "logger").inner.scope.allow,

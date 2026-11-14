@@ -1808,3 +1808,31 @@ Found by the `youtube` stream (feed layer):
   parser keeps spans); worth a line wherever dependency rules live.
 - noshorts's `.gitignore` lists `Cargo.lock`, which a workspace member
   never has.
+
+Found by the hardening round (host review, 2026-11-14):
+
+- cel-cxx exposes no AST: `cel_cxx_ffi::Ast` has only `IsChecked` and
+  `GetReturnType`, though the FFI already binds cel-cpp's `Expr` for
+  macro expanders. Deciding over cel-cpp's own parse would take a patched
+  cel-cxx-ffi (a `root_expr()` accessor and an `Expr` to
+  `cel_cxx::macros::Expr` conversion) and so a cel-cpp rebuild with Bazel.
+  `ezcap::canon` is a parser of its own instead; the canonical text makes
+  a differential harmless, but the second parser is still a thing to keep
+  in step with the CEL grammar.
+- Adding any dev-dependency to `ezcap` (tried: `quickcheck`, already in
+  the lockfile) changes the feature resolution cel-cxx-ffi is
+  fingerprinted under, and the next build tries to fetch Bazel from the
+  network and fails. The property test uses a hand-rolled xorshift.
+- `ezcap/tests/membrane.rs` is not run by `check-icanhaz.sh` (it runs
+  `--lib` only); the membrane's integration tests and the new
+  containment property test run only when asked for
+  (`cargo test ... --test membrane`).
+- The workspace denies `clippy::expect_used`; AGENTS.md prefers
+  `expect()` over `unwrap()`. Item 10 of the review asks for `expect`.
+- `Scope`'s fields are still `pub`: the canonical form is enforced at the
+  entry points and by the membrane (which refuses non-canonical text), not
+  by construction. Making `Scope` constructible only by parsing touches
+  ~50 struct literals across icanhaz, witmproxy and the plugins.
+- The profile's recogniser still tokenises canonical text (it does not
+  read `\u` escapes, so such a conjunct renders raw); rendering straight
+  from the `canon` AST would drop the second tokenizer.

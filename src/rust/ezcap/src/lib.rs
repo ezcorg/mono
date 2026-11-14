@@ -31,6 +31,7 @@
 #[cfg(feature = "runtime")]
 pub mod bind;
 pub mod build;
+pub mod canon;
 pub mod cert;
 pub mod env;
 #[cfg(feature = "runtime")]

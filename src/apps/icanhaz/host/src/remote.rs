@@ -135,11 +135,17 @@ impl RemoteBroker for Remotes {
                 Ok(d) => d,
                 Err(denied) => return Ok(Err(denied)),
             };
+            // The other broker's scope text enters here like any other:
+            // canonical, or refused.
+            let scope = match scope_from_wire(&detail.scope) {
+                Ok(scope) => scope,
+                Err(denied) => return Ok(Err(denied)),
+            };
             Ok(Ok((
                 token,
                 RemoteDetail {
                     kind: detail.kind,
-                    scope: scope_from_wire(&detail.scope),
+                    scope,
                     expires_in: std::time::Duration::from_secs(detail.expires_in_secs),
                     summary: detail.summary,
                 },
