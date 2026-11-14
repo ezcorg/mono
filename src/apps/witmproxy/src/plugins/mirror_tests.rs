@@ -685,3 +685,26 @@ fn a_served_grant_nothing_proposes_is_held_and_not_handed_out() {
     );
     assert_eq!(m.delegated_of("annotator"), Some(vec!["lent".to_string()]));
 }
+
+/// Second host review, 3, for the kinds the daemon serves: a refused
+/// `inference` (or `annotator`) capability is not proposed, so a grant
+/// still held for it (left over) is handed to no resource.
+#[test]
+fn a_refused_served_capability_is_handed_nothing_that_is_held() {
+    let m = mirror();
+    let mut refused = cap(CapabilityKind::Inference, "true", "true");
+    refused.granted = false;
+    m.set_proposals(PLUGIN, &[refused]);
+    assert!(apply(
+        &m,
+        served("t-left", Some(PLUGIN), inference_kind(), 1)
+    ));
+    assert_eq!(m.served_token(PLUGIN, &CapabilityKind::Inference), None);
+    m.set_proposals(PLUGIN, &[cap(CapabilityKind::Inference, "true", "true")]);
+    assert_eq!(
+        m.served_token(PLUGIN, &CapabilityKind::Inference)
+            .as_deref(),
+        Some("t-left"),
+        "granted, it is"
+    );
+}
