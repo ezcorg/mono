@@ -28,9 +28,16 @@ use crate::rubric::Rubric;
 pub const TEMPLATE_VERSION: &str = "t2";
 
 /// The output-token bound for a call of `n` items.
+///
+/// An answer line is about a hundred tokens, but the bound has to cover what
+/// the model spends before it answers too: current models think by default,
+/// and thinking is counted as output. The first real run used 64 + 96 per
+/// item; the model spent the whole of it on one line and its thinking, and
+/// four items of five came back with no answer. So: a floor for thinking,
+/// and room per item, capped where a full batch of 64 still fits.
 pub fn max_tokens(n: usize) -> u32 {
-    let wanted = 64usize.saturating_add(96usize.saturating_mul(n));
-    u32::try_from(wanted.min(4096)).unwrap_or(4096)
+    let wanted = 1024usize.saturating_add(256usize.saturating_mul(n));
+    u32::try_from(wanted.min(16_384)).unwrap_or(16_384)
 }
 
 /// The system prompt: the instructions (item text is data), the heuristics,
@@ -241,8 +248,9 @@ mod tests {
 
     #[test]
     fn max_tokens_grows_with_the_batch_and_is_capped() {
-        assert_eq!(max_tokens(1), 160);
-        assert_eq!(max_tokens(20), 1984);
-        assert_eq!(max_tokens(64), 4096);
+        assert_eq!(max_tokens(1), 1280);
+        assert_eq!(max_tokens(20), 6144);
+        assert_eq!(max_tokens(64), 16_384);
+        assert_eq!(max_tokens(usize::MAX), 16_384);
     }
 }

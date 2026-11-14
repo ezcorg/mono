@@ -28,6 +28,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `ab7afc25` | `grants`, `provided`, `annotate` revised after one critique each | each note ends with the findings and what changed; the largest: applications authenticate with keys both ways and no secret crosses the wire; budgets belong to a narrowing lineage; the user's goals never enter the prompt that makes shareable labels | read the "Critique" tables | written |
 | `1191d51c` | `ezcap`: a budget belongs to the lineage it was narrowed from; rescope in place | `broker.narrow(token, true)` reset `state.tokens`: any holder could refresh its own budget | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap --lib lineage` | landed; Opus-built, critiqued |
 | `9ea093ce` | icanhaz: an application registers by key, proves itself per connection, declares kinds by WIT, and holds its and its subjects' grants at the daemon, with a change feed and ordered persistence (`icanhaz:nocap/applications`, the `provided` kind) | decision 2: grants live at icanhaz | `src/scripts/check-icanhaz.sh`; the tests in `broker/src/applications_tests.rs` are the refusals, one by one | landed (daemon half); Opus-built; code critique found 4 security bugs, fixed |
+| `b2dcced0` | icanhaz: `annotate` (`icanhaz:annotate/annotate@0.1.0`), its core library, `icanhaz:nocap/state` and `settings` for store components, the rubric as declared configuration, `icanhaz annotate`, system TLS roots for the inference client | decision 8 | `src/scripts/check-icanhaz.sh`; with a daemon running (`ICANHAZ_ECHO=1 ICANHAZ_CONSENT=auto cargo run --bin icanhazd`): `cargo run --bin icanhaz -- annotate --url https://youtu.be/dQw4w9WgXcQ --title "You won't believe this"`; real model: `ICANHAZ_REAL_MODEL_TESTS=1 cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core --lib five_items_through_a_real_model -- --nocapture` with the key in the environment | landed (daemon side); Opus-built; code critique found 2 security bugs, fixed; real-model run recorded in the ledger |
 
 ## The cut taken
 
@@ -57,6 +58,8 @@ its output count includes thinking tokens.
 | date (UTC) | what ran | input tokens | output tokens | cost (USD) | running total |
 |---|---|---|---|---|---|
 | 11-13 23:58 | one `curl` to confirm the model id through the proxy | 18 | 4 | 0.000004 | 0.00 |
+| 11-14 00:41 | annotate's opt-in test, five made-up items, `claude-haiku-5-5` (one answer of five: the output bound was spent on thinking) | 1,220 | 544 | 0.0004 | 0.00 |
+| 11-14 00:42 | the same after raising the bound: five of five, an injected instruction ignored, 6.6 s | 1,220 | 1,038 | 0.0006 | 0.001 |
 
 ## The machine
 

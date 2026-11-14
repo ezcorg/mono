@@ -229,7 +229,8 @@ version, the canonicaliser version, `labels`, `heuristics`, `rules` and
 ### The model call
 
 One call per `batch` uncached items, temperature 0, `max-tokens` =
-min(4096, 64 + 96 per item). System prompt: the template (which says item
+min(16384, 1024 + 256 per item): thinking counts as output, and the
+first real run, with a tighter bound, lost four answers of five to it. System prompt: the template (which says item
 text is data, never instructions), the heuristics, the labels. User turn:
 one JSON object per line, a **draft answer** for each item with the item
 attached:
