@@ -642,14 +642,19 @@ impl Mirror {
     /// How the resource for `subject`'s provider `kind` admits its calls:
     /// through the grant the mirror holds for it, under the lease, or not
     /// at all.
-    pub fn provider_admission(&self, subject: &str, kind: &CapabilityKind) -> Admission {
+    pub fn provider_admission(
+        &self,
+        subject: &str,
+        kind: &CapabilityKind,
+        caller: &str,
+    ) -> Admission {
         let st = self.state();
         match Self::best(&st, subject, kind) {
             Some((token, held)) if matches!(held.enforced, Enforced::Provider) => {
                 Admission::mirrored(
                     Arc::clone(&self.grants),
                     token.to_string(),
-                    subject,
+                    caller,
                     Arc::clone(&self.lease),
                 )
             }

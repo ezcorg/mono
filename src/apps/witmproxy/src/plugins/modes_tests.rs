@@ -879,6 +879,7 @@ async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_p
             .decide(
                 &crate::plugins::mirror::for_tests(),
                 "@ezco/noop",
+                crate::plugins::icanhaz::Reuse::Never,
                 "log",
                 &mut caps
             )
@@ -1070,6 +1071,7 @@ async fn a_local_tray_is_reached_over_its_unix_socket() {
         .decide(
             &crate::plugins::mirror::for_tests(),
             "@ezco/noshorts",
+            crate::plugins::icanhaz::Reuse::Never,
             "r",
             &mut caps,
         )
@@ -1196,6 +1198,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db, &ca, config).await;
     let mirror: Arc<Mirror> = Arc::clone(registry.mirror().expect("a mirror"));
     let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
     let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
     let port = target.listen_addr().port();
     let client = create_client(
@@ -1207,7 +1210,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     let storage = CapabilityKind::LocalStorage;
     let response = CapabilityKind::HandleEvent(EventKind::Response);
     let content = CapabilityKind::HandleEvent(EventKind::InboundContent);
-    let token_of = |kind: &CapabilityKind| mirror.held_for(&id, kind).expect("held").0;
+    let token_of = |kind: &CapabilityKind| mirror.held_for(&subject, kind).expect("held").0;
 
     // Called in a loop, and every call in scope passes.
     for i in 0..3 {
@@ -1227,7 +1230,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         .await;
     wait_for(&mirror, "the narrowing", || {
         mirror
-            .enforced_scope(&id, &storage)
+            .enforced_scope(&subject, &storage)
             .is_some_and(|s| s.allow.contains("in/"))
     })
     .await;
@@ -1247,7 +1250,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     let t = Instant::now();
     under.grants.revoke(&token_of(&storage)).await;
     wait_for(&mirror, "the revocation", || {
-        !mirror.enforces(&id, &storage)
+        !mirror.enforces(&subject, &storage)
     })
     .await;
     let revoked = t.elapsed();
@@ -1268,7 +1271,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         )
         .await;
     wait_for(&mirror, "the uncompilable narrowing", || {
-        !mirror.enforces(&id, &response)
+        !mirror.enforces(&subject, &response)
     })
     .await;
     let disabled = t.elapsed();
@@ -1280,7 +1283,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     let t = Instant::now();
     under.grants.revoke(&token_of(&content)).await;
     wait_for(&mirror, "the event revocation", || {
-        !mirror.enforces(&id, &content)
+        !mirror.enforces(&subject, &content)
     })
     .await;
     let event_revoked = t.elapsed();
@@ -1333,7 +1336,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     let tokens: Vec<String> = [&response, &content]
         .into_iter()
         .chain([&CapabilityKind::HandleEvent(EventKind::Request)])
-        .filter_map(|k| mirror.held_for(&id, k).map(|(t, _)| t))
+        .filter_map(|k| mirror.held_for(&subject, k).map(|(t, _)| t))
         .collect();
     assert!(!tokens.is_empty());
     if let Some(stranger) = &under.stranger {
@@ -1408,13 +1411,32 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         );
     }
 
-    // Reinstalled (what was revoked is asked for again), then the daemon
-    // goes away. With the default lease the plugin's locally served
-    // capabilities keep working from the mirror, and the proxy answers.
+    // Removed (its grants released at the daemon) and installed again, so
+    // everything is asked for afresh (installed again as it stands, the
+    // same component would keep the tray's narrowing of its response
+    // capability), then the daemon goes away. With the default lease the
+    // plugin's locally served capabilities keep working from the mirror,
+    // and the proxy answers.
+    let (namespace, name) = id.split_once('/').expect("namespace/name");
+    registry
+        .remove_plugin(name, Some(namespace))
+        .await
+        .expect("removed");
+    assert!(
+        under
+            .icanhaz
+            .held()
+            .await
+            .expect("held")
+            .grants
+            .iter()
+            .all(|g| g.subject.as_deref() != Some(subject.as_str())),
+        "removal released what was held for it"
+    );
     install(&registry, &test_component_path().expect("built"), true).await;
     let p = probe(&client, port, "in/14").await;
     assert_eq!(p.storage.as_deref(), Some("ok"), "{p:?}");
-    let held_before = mirror.held_for(&id, &storage).expect("held").0;
+    let held_before = mirror.held_for(&subject, &storage).expect("held").0;
     (under.stop)().await;
     let p = probe(&client, port, "in/15").await;
     assert_eq!(p.storage.as_deref(), Some("ok"), "kept working: {p:?}");
@@ -1427,7 +1449,10 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         let impostor = tray_daemon_on(impostor_dir.path(), addr).await;
         let refused = under.icanhaz.held().await.expect_err("another identity");
         assert!(icanhaz_client::session::is_refused(&refused), "{refused:#}");
-        assert_eq!(mirror.held_for(&id, &storage).expect("held").0, held_before);
+        assert_eq!(
+            mirror.held_for(&subject, &storage).expect("held").0,
+            held_before
+        );
         assert_eq!(
             probe(&client, port, "in/16").await.storage.as_deref(),
             Some("ok")
@@ -1502,6 +1527,7 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
     let (registry, mut proxy, feed) = witmproxy_over(&running.icanhaz, db, &ca, config).await;
     let mirror = Arc::clone(registry.mirror().expect("a mirror"));
     let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
     let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
     let port = target.listen_addr().port();
     let client = create_client(
@@ -1526,7 +1552,7 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
         !p.response_ran && !p.content_ran && p.storage.is_none(),
         "past the lease the plugin's event capabilities match nothing: {p:?}"
     );
-    let admission = mirror.provider_admission(&id, &CapabilityKind::LocalStorage);
+    let admission = mirror.provider_admission(&subject, &CapabilityKind::LocalStorage, &id);
     assert!(matches!(
         crate::wasm::admit_for_test(&admission, "get", vec![("key", "b".into())], 0),
         Err(crate::wasm::bindgen::ezco::ezcap::types::CapabilityError::Unavailable)
@@ -1574,10 +1600,11 @@ async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
     let (registry, mut proxy, feed) =
         witmproxy_over(&first.icanhaz, db.clone(), &ca, config.clone()).await;
     let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
     let held_first = registry
         .mirror()
         .expect("a mirror")
-        .held_for(&id, &CapabilityKind::LocalStorage)
+        .held_for(&subject, &CapabilityKind::LocalStorage)
         .expect("held")
         .0;
     feed.abort();
@@ -1594,12 +1621,12 @@ async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
         witmproxy_over(&again.icanhaz, db.clone(), &ca, config.clone()).await;
     let mirror = Arc::clone(registry.mirror().expect("a mirror"));
     wait_for(&mirror, "the reconciled grants", || {
-        mirror.enforces(&id, &CapabilityKind::LocalStorage)
+        mirror.enforces(&subject, &CapabilityKind::LocalStorage)
     })
     .await;
     assert_eq!(
         mirror
-            .held_for(&id, &CapabilityKind::LocalStorage)
+            .held_for(&subject, &CapabilityKind::LocalStorage)
             .expect("held")
             .0,
         held_first,
@@ -1627,7 +1654,7 @@ async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
     let (registry, mut proxy, feed) = witmproxy_over(&wiped.icanhaz, db, &ca, config).await;
     let mirror = Arc::clone(registry.mirror().expect("a mirror"));
     wait_for(&mirror, "a reconcile", || mirror.reconciles() > 0).await;
-    assert!(!mirror.enforces(&id, &CapabilityKind::LocalStorage));
+    assert!(!mirror.enforces(&subject, &CapabilityKind::LocalStorage));
     let client = create_client(
         ca,
         &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),

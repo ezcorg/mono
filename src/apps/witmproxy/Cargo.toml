@@ -145,6 +145,7 @@ tempfile = { version = "3.8", optional = true }
 service-manager = "0.11.0"
 zeroize = "1"
 rpassword = "7"
+sha2 = "0.11.0"
 
 # SO_ORIGINAL_DST: where a connection the transparent proxy accepted was
 # really going, which only the kernel's conntrack knows.

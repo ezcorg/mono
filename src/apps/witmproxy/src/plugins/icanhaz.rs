@@ -738,30 +738,35 @@ impl Icanhaz {
         .context("follow witmproxy's grants")
     }
 
-    /// Get `plugin_id` what it wants, as far as the human at the daemon
-    /// approves, one capability at a time, and record what was decided in
-    /// each capability's `granted`.
+    /// Get the plugin `subject` names (its id and its publisher key, see
+    /// [`crate::plugins::WitmPlugin::subject`]) what it wants, as far as the
+    /// human at the daemon approves, one capability at a time, and record
+    /// what was decided in each capability's `granted`.
     ///
     /// - The logger is witmproxy's own to grant (decision 4): granted, and
     ///   never sent.
-    /// - A capability the daemon already holds for this plugin at a scope
-    ///   containing the proposal (a reinstall of the same manifest) is
-    ///   kept, with no second consent. One held narrower is released first
-    ///   and asked for again: anything wider is a new consent.
-    /// - Otherwise `request-for`; the reply goes through
-    ///   [`Mirror::apply_reply`] like any change, so a revocation the feed
-    ///   delivered first wins. What the mirror then enforces is the meet of
-    ///   the proposal and the daemon's scope, never wider than proposed.
+    /// - A grant the daemon already holds for the subject is kept without
+    ///   asking only as `reuse` allows (host review F1): for the very
+    ///   component installed again, or for an upgrade whose proposal the
+    ///   held scope contains (narrowed at the daemon to the proposal). A
+    ///   subject nothing installed has (a first install, grants left by a
+    ///   release that failed) is always asked.
+    /// - Otherwise `request-for`, and only once the new grant is approved
+    ///   is the one it replaces released (F5); a refused upgrade keeps what
+    ///   the installed version held, met with the new proposal. The reply
+    ///   goes through [`Mirror::apply_reply`] like any change, so a
+    ///   revocation the feed delivered first wins.
     /// - A refusal leaves the capability ungranted; a daemon that does not
     ///   answer is an error, and nothing is granted by accident.
     pub async fn decide(
         &self,
         mirror: &Mirror,
-        plugin_id: &str,
+        subject: &str,
+        reuse: Reuse,
         reason: &str,
         capabilities: &mut [PluginCapability],
     ) -> Result<()> {
-        mirror.set_proposals(plugin_id, capabilities);
+        mirror.set_proposals(subject, capabilities);
         self.declare_kinds()
             .await
             .context("declare the plugin kinds before asking")?;
@@ -774,82 +779,128 @@ impl Icanhaz {
                 }
                 Some(Ok(proposed)) => proposed,
                 Some(Err(err)) => {
-                    warn!(plugin = plugin_id, kind = %kind_path(&kind), %err, "capability not asked for: its proposed scope has no canonical form");
+                    warn!(plugin = subject, kind = %kind_path(&kind), %err, "capability not asked for: its proposed scope has no canonical form");
                     cap.granted = false;
                     continue;
                 }
             };
-            if let Some((token, held)) = mirror.held_for(plugin_id, &kind) {
-                if held.contains(&proposed) {
-                    // Proposed narrower than held now (a sidecar's clause,
-                    // an upgrade asking less): narrowed at the daemon too,
-                    // so what the tray shows is what is enforced.
-                    if held != proposed {
-                        let extra = ezcap::Scope {
-                            when: if held.when == proposed.when {
-                                "true".to_string()
-                            } else {
-                                proposed.when.clone()
-                            },
-                            allow: if held.allow == proposed.allow {
-                                "true".to_string()
-                            } else {
-                                proposed.allow.clone()
-                            },
-                        };
-                        match self.restrict(&token, &extra).await? {
-                            Ok(narrowed) => {
-                                mirror.apply_reply(narrowed).await;
-                            }
-                            Err(denied) => {
-                                warn!(plugin = plugin_id, kind = %kind_path(&kind), why = %denied_text(&denied), "could not narrow the held grant at icanhaz; the mirror enforces the proposal regardless")
-                            }
-                        }
+            let held = mirror.held_for(subject, &kind);
+            // Kept without asking (F1): only what an installed plugin of
+            // this very publisher holds, for the same component, or for an
+            // upgrade whose proposal it contains.
+            if let Some((token, held)) = &held {
+                let kept = match reuse {
+                    Reuse::SameComponent => true,
+                    Reuse::Upgrade => held.contains(&proposed),
+                    Reuse::Never => false,
+                };
+                if kept {
+                    if *held != proposed && held.contains(&proposed) {
+                        self.narrow_held(mirror, subject, &kind, token, held, &proposed)
+                            .await
+                            .context("narrow the held grant to the proposal")?;
                     }
-                    cap.granted = mirror.enforces(plugin_id, &kind);
-                    info!(plugin = plugin_id, kind = %kind_path(&kind), granted = cap.granted, "capability already held at icanhaz");
+                    cap.granted = mirror.enforces(subject, &kind);
+                    info!(plugin = subject, kind = %kind_path(&kind), granted = cap.granted, "capability already held at icanhaz");
                     continue;
                 }
-                // Held narrower than proposed now: asking for more is a new
-                // consent, once the old grant is gone.
-                match self
-                    .release(&token)
-                    .await
-                    .context("release the narrower grant")?
-                {
-                    Ok(_) => mirror.released(&token),
-                    Err(denied) => anyhow::bail!(
-                        "icanhaz refused to release {plugin_id}'s {}: {}",
-                        kind_path(&kind),
-                        denied_text(&denied)
-                    ),
-                }
             }
-            // What the human reads beside the kind and the scope: what it
-            // is, and what the plugin says it is for.
+            // Asked first; what was held is released only once the new one
+            // is approved (F5), so a refusal leaves the installed version
+            // what it had.
             let why = format!("{} ({reason})", describe(&kind));
             match self
-                .request_for(plugin_id, &kind, &proposed, &why)
+                .request_for(subject, &kind, &proposed, &why)
                 .await
                 .with_context(|| format!("ask icanhaz about {}", kind_path(&kind)))?
             {
-                Ok(held) => {
-                    mirror.apply_reply(held).await;
-                    cap.granted = mirror.enforces(plugin_id, &kind);
+                Ok(granted) => {
+                    let new = granted.token.clone();
+                    mirror.apply_reply(granted).await;
+                    cap.granted = mirror.enforces(subject, &kind);
                     if cap.granted {
-                        info!(plugin = plugin_id, kind = %kind_path(&kind), "capability approved and held at icanhaz");
+                        info!(plugin = subject, kind = %kind_path(&kind), "capability approved and held at icanhaz");
                     } else {
-                        warn!(plugin = plugin_id, kind = %kind_path(&kind), "capability approved with a scope witmproxy cannot enforce, or revoked already; left ungranted");
+                        warn!(plugin = subject, kind = %kind_path(&kind), "capability approved with a scope witmproxy cannot enforce, or revoked already; left ungranted");
+                    }
+                    if let Some((old, _)) = held
+                        && old != new
+                    {
+                        match self
+                            .release(&old)
+                            .await
+                            .context("release the grant the new one replaces")?
+                        {
+                            Ok(_) => mirror.released(&old),
+                            Err(denied) => {
+                                warn!(plugin = subject, kind = %kind_path(&kind), why = %denied_text(&denied), "icanhaz refused to release the replaced grant")
+                            }
+                        }
                     }
                 }
                 Err(denied) => {
-                    info!(plugin = plugin_id, kind = %kind_path(&kind), why = %denied_text(&denied), "capability refused");
-                    cap.granted = false;
+                    info!(plugin = subject, kind = %kind_path(&kind), why = %denied_text(&denied), "capability refused");
+                    cap.granted = held.is_some() && reuse != Reuse::Never && {
+                        // A refused upgrade keeps what the installed
+                        // version holds, enforced as the meet with the new
+                        // proposal (never wider than either).
+                        mirror.enforces(subject, &kind)
+                    };
                 }
             }
         }
         Ok(())
     }
+
+    /// Narrow a held grant to a proposal it contains, at the daemon, so the
+    /// tray shows what is enforced.
+    async fn narrow_held(
+        &self,
+        mirror: &Mirror,
+        subject: &str,
+        kind: &CapabilityKind,
+        token: &str,
+        held: &ezcap::Scope,
+        proposed: &ezcap::Scope,
+    ) -> Result<()> {
+        let extra = ezcap::Scope {
+            when: if held.when == proposed.when {
+                "true".to_string()
+            } else {
+                proposed.when.clone()
+            },
+            allow: if held.allow == proposed.allow {
+                "true".to_string()
+            } else {
+                proposed.allow.clone()
+            },
+        };
+        match self.restrict(token, &extra).await.context("restrict")? {
+            Ok(narrowed) => {
+                mirror.apply_reply(narrowed).await;
+            }
+            Err(denied) => {
+                warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "could not narrow the held grant at icanhaz; the mirror enforces the proposal regardless")
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Which grants already held for a subject an install may keep without
+/// asking (host review F1). The subject already names the publisher key,
+/// so these are all the same publisher's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reuse {
+    /// Nothing of this subject is installed (a first install, or grants
+    /// left behind by a release that did not reach the daemon): ask.
+    Never,
+    /// An installed plugin of this subject, another component: keep a held
+    /// grant whose scope contains the new proposal.
+    Upgrade,
+    /// The very component installed again: keep what is held, as the tray
+    /// may have narrowed it.
+    SameComponent,
 }
 
 /// The plugin world's WIT as a binary package with its dependencies,
@@ -1203,7 +1254,13 @@ mod tests {
         ];
         daemon
             .icanhaz
-            .decide(&mirror, "@ezco/noshorts", "remember seen posts", &mut caps)
+            .decide(
+                &mirror,
+                "@ezco/noshorts",
+                Reuse::Never,
+                "remember seen posts",
+                &mut caps,
+            )
             .await
             .expect("the daemon answers");
         let asked = human.await.expect("the human");
@@ -1240,7 +1297,7 @@ mod tests {
         let mut caps = vec![storage()];
         daemon
             .icanhaz
-            .decide(&mirror, "@ezco/noshorts", "r", &mut caps)
+            .decide(&mirror, "@ezco/noshorts", Reuse::Never, "r", &mut caps)
             .await
             .expect("answers");
         let first = mirror
@@ -1250,7 +1307,13 @@ mod tests {
         let mut again = vec![storage()];
         daemon
             .icanhaz
-            .decide(&mirror, "@ezco/noshorts", "r", &mut again)
+            .decide(
+                &mirror,
+                "@ezco/noshorts",
+                Reuse::SameComponent,
+                "r",
+                &mut again,
+            )
             .await
             .expect("answers");
         assert!(again[0].granted);
@@ -1270,7 +1333,13 @@ mod tests {
         )];
         daemon
             .icanhaz
-            .decide(&mirror, "@ezco/noshorts", "r", &mut narrower)
+            .decide(
+                &mirror,
+                "@ezco/noshorts",
+                Reuse::Upgrade,
+                "r",
+                &mut narrower,
+            )
             .await
             .expect("answers");
         assert!(narrower[0].granted);
@@ -1291,7 +1360,7 @@ mod tests {
         let mut wider = vec![cap(CapabilityKind::LocalStorage, "true", "true")];
         daemon
             .icanhaz
-            .decide(&mirror, "@ezco/noshorts", "r", &mut wider)
+            .decide(&mirror, "@ezco/noshorts", Reuse::Upgrade, "r", &mut wider)
             .await
             .expect("answers");
         let (second, _) = mirror
@@ -1310,7 +1379,7 @@ mod tests {
         let mut caps = vec![cap(CapabilityKind::LocalStorage, "true", "true")];
         assert!(
             Icanhaz::tcp(dead)
-                .decide(&mirror, "@ezco/noop", "store", &mut caps)
+                .decide(&mirror, "@ezco/noop", Reuse::Never, "store", &mut caps)
                 .await
                 .is_err()
         );
@@ -1338,6 +1407,162 @@ mod tests {
                 .all(|k| k.starts_with("witmproxy:plugin/capabilities.handle-event."))
         );
         assert!(ezcap::env::resolve_package(&declared.wit).is_ok());
+    }
+
+    // --------------------------------------------------------------------------
+    // Host review (witmproxy half), F1: consent is bound to the publisher
+    // --------------------------------------------------------------------------
+
+    /// A human at the daemon who approves everything and counts what they
+    /// were asked.
+    fn counting_human(pending: PendingConsent) -> Arc<std::sync::atomic::AtomicUsize> {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        tokio::spawn(async move {
+            loop {
+                for req in pending.list() {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    pending.resolve(
+                        &req.id,
+                        Some(Approval {
+                            grant: None,
+                            narrowing: None,
+                            via: Vec::new(),
+                            remember: false,
+                            ttl_secs: 60,
+                        }),
+                    );
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        asked
+    }
+
+    fn asked(n: &std::sync::atomic::AtomicUsize) -> usize {
+        n.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn registry_at(daemon: &InProcess) -> (crate::PluginRegistry, tempfile::TempDir) {
+        let (mut registry, dir) = crate::test_utils::create_plugin_registry()
+            .await
+            .expect("a registry");
+        registry.set_icanhaz(Some(daemon.icanhaz.clone()));
+        (registry, dir)
+    }
+
+    async fn test_component(registry: &crate::PluginRegistry) -> crate::plugins::WitmPlugin {
+        let bytes =
+            std::fs::read(crate::test_utils::test_component_path().expect("built")).expect("read");
+        registry
+            .plugin_from_component(bytes)
+            .await
+            .expect("a plugin")
+    }
+
+    /// F1. As found, held grants were reused by `namespace/name`, which the
+    /// guest's manifest chooses: another publisher's plugin under an
+    /// installed plugin's name was kept with no consent and got its grants
+    /// and its storage. Now the grant's subject carries the publisher key,
+    /// so the same name under another key is asked about afresh and reads
+    /// nothing the installed plugin stored.
+    #[tokio::test]
+    async fn the_same_id_under_another_key_is_asked_again_and_sees_no_storage() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let human = counting_human(pending);
+        let (registry, _dir) = registry_at(&daemon).await;
+        let mut installed = test_component(&registry).await;
+        registry.consent_for(&mut installed).await.expect("decided");
+        let first = asked(&human);
+        assert!(first > 0, "the first install asks");
+        let impostor_base = installed.clone();
+        registry
+            .register_plugin(installed)
+            .await
+            .expect("registered");
+        let id = impostor_base.id();
+        let plugin = registry.plugins().get(&id).cloned().expect("installed");
+        assert!(
+            registry
+                .storage_for_test(&plugin)
+                .set("seen/secret".to_string(), b"1".to_vec())
+                .await
+        );
+
+        // Another publisher's component, under the very same id.
+        let mut impostor = impostor_base;
+        impostor.publickey = vec![7; 32];
+        registry.consent_for(&mut impostor).await.expect("decided");
+        assert!(
+            asked(&human) > first,
+            "another key under the same id is asked about"
+        );
+        assert!(
+            registry
+                .storage_for_test(&impostor)
+                .get("seen/secret")
+                .await
+                .is_none(),
+            "and reads nothing the installed plugin stored"
+        );
+        daemon.task.abort();
+    }
+
+    /// F1: the same component installed again, or an upgrade signed by the
+    /// same key that asks for no more than is held, is not asked about; an
+    /// upgrade that asks for more is.
+    #[tokio::test]
+    async fn an_upgrade_by_the_same_key_within_scope_is_not_asked_again() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let human = counting_human(pending);
+        let (registry, _dir) = registry_at(&daemon).await;
+        let mut plugin = test_component(&registry).await;
+        registry.consent_for(&mut plugin).await.expect("decided");
+        let template = plugin.clone();
+        registry.register_plugin(plugin).await.expect("registered");
+        let after_install = asked(&human);
+
+        let mut again = template.clone();
+        registry.consent_for(&mut again).await.expect("decided");
+        assert_eq!(asked(&human), after_install, "the same component");
+
+        let mut upgrade = template.clone();
+        upgrade.component_bytes.push(0);
+        for cap in upgrade.capabilities.iter_mut() {
+            if cap.inner.kind == CapabilityKind::LocalStorage {
+                cap.inner.scope.allow = r#"call.args.key.startsWith("seen/")"#.to_string();
+            }
+        }
+        registry.consent_for(&mut upgrade).await.expect("decided");
+        assert_eq!(
+            asked(&human),
+            after_install,
+            "a narrower upgrade by the same key"
+        );
+        assert!(upgrade.capabilities.iter().all(|c| c.granted));
+        daemon.task.abort();
+    }
+
+    /// F1: a `.wasm` in `--plugin-dir` is decided like any install.
+    #[tokio::test]
+    async fn a_plugin_dir_load_is_asked_about() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let human = counting_human(pending);
+        let (registry, _dir) = registry_at(&daemon).await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::copy(
+            crate::test_utils::test_component_path().expect("built"),
+            dir.path().join("test.wasm"),
+        )
+        .expect("copied");
+        crate::cli::load_plugins_from_directory(&dir.path().to_path_buf(), Arc::new(registry))
+            .await
+            .expect("loaded");
+        assert!(asked(&human) > 0, "the plugin-dir load asked");
+        daemon.task.abort();
     }
 
     #[tokio::test]

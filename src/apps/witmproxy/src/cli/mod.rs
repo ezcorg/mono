@@ -1434,8 +1434,17 @@ async fn load_plugin_from_file(path: &PathBuf, registry: &Arc<PluginRegistry>) -
     if let Some(sidecar_path) = sidecar::apply_beside(&mut plugin, path)? {
         info!("Applied {:?} to {}", sidecar_path, plugin.id());
     }
+    // Decided like any install (host review F1): with a daemon, asked
+    // there; a file in the directory is not consent.
+    if let Err(e) = registry.consent_for(&mut plugin).await {
+        registry.discard_plugin(plugin).await;
+        return Err(e).context("decide the plugin's capabilities");
+    }
     let plugin_id = plugin.id();
-    registry.register_plugin(plugin).await?;
+    registry
+        .register_plugin(plugin)
+        .await
+        .context("register the plugin")?;
     Ok(plugin_id)
 }
 

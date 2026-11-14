@@ -73,7 +73,7 @@ fn apply(mirror: &Mirror, grant: HeldGrant) -> bool {
 
 /// Call `set(key)` on `subject`'s storage as the resource would.
 fn store_key(mirror: &Mirror, subject: &str, key: &str) -> Result<(), CapabilityError> {
-    let admission = mirror.provider_admission(subject, &CapabilityKind::LocalStorage);
+    let admission = mirror.provider_admission(subject, &CapabilityKind::LocalStorage, subject);
     crate::wasm::admit_for_test(
         &admission,
         "set",
@@ -286,7 +286,16 @@ fn a_reconcile_ungrants_what_the_daemon_dropped_and_leaves_unknown_plugins_alone
         m.held_for("@ezco/other", &storage).is_some(),
         "but it is kept"
     );
-    // Once the plugin is installed, what the daemon holds for it applies.
+    // Another publisher's plugin under the same id is another subject
+    // (host review F1: subjects carry the publisher key's fingerprint), and
+    // what is held for this one is nothing of its.
+    m.set_proposals("@ezco/other@another-key", &[cap(storage, "true", "true")]);
+    assert!(!m.enforces("@ezco/other@another-key", &storage));
+    assert!(!m.enforces("@ezco/other", &storage), "still not proposed");
+    // This publisher's plugin, loaded from witmproxy's database at a
+    // restart (it was decided when installed): what is held for it applies.
+    // A fresh install is decided first (`Icanhaz::decide`), which keeps a
+    // held grant only for the same component or a contained upgrade.
     m.set_proposals("@ezco/other", &[cap(storage, "true", "true")]);
     assert!(m.enforces("@ezco/other", &storage));
     // A reconcile drops tombstones older than its snapshot.
@@ -386,7 +395,7 @@ fn past_the_lease_nothing_daemon_held_admits() {
             .expect("the clock is past a minute"),
         answered_ms: AtomicU64::new(0),
     });
-    let admission = match m.provider_admission(PLUGIN, &storage) {
+    let admission = match m.provider_admission(PLUGIN, &storage, PLUGIN) {
         Admission::Mirrored {
             grants,
             token,

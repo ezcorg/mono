@@ -87,6 +87,27 @@ impl WitmPlugin {
         Self::make_id(&self.namespace, &self.name)
     }
 
+    /// Who the plugin is for its grants and its storage:
+    /// `<namespace>/<name>@<fingerprint>`, the fingerprint being the first
+    /// 16 bytes of the SHA-256 of its publisher key, in hex (host review
+    /// F1). The id alone is what the guest's manifest says; the key is what
+    /// signed the component. So another publisher's plugin under an
+    /// installed plugin's name is another subject at the daemon and at the
+    /// tray, holds none of its grants and reads none of its storage. Within
+    /// the daemon's subject grammar when the id is.
+    pub fn subject(&self) -> String {
+        use sha2::Digest as _;
+        let digest = sha2::Sha256::digest(&self.publickey);
+        format!("{}@{}", self.id(), hex::encode(&digest[..16]))
+    }
+
+    /// The SHA-256 of the component's bytes, in hex: which component a held
+    /// grant was decided for.
+    pub fn component_digest(&self) -> String {
+        use sha2::Digest as _;
+        hex::encode(sha2::Sha256::digest(&self.component_bytes))
+    }
+
     pub fn with_component(mut self, component: Component, component_bytes: Vec<u8>) -> Self {
         self.component = Some(component);
         self.component_bytes = component_bytes;
@@ -324,11 +345,11 @@ impl WitmPlugin {
             return self.matches_scope(event);
         };
         let kind = event.capability();
-        let id = self.id();
+        let subject = self.subject();
         self.capabilities
             .iter()
             .filter(|cap| cap.inner.kind == kind && cap.granted)
-            .any(|cap| mirror.event_admits(&id, &cap.inner.kind, event))
+            .any(|cap| mirror.event_admits(&subject, &cap.inner.kind, event))
     }
 
     /// Whether `event` falls within a granted event capability's scope,

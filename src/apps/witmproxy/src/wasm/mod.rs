@@ -247,7 +247,7 @@ impl CapabilityProvider {
         breaches: Arc<BreachRecorder>,
         grants: &Grants,
         plugin_id: &str,
-        mirror: Option<&crate::plugins::mirror::Mirror>,
+        mirror: Option<(&crate::plugins::mirror::Mirror, &str)>,
     ) -> Self {
         let mut provider = CapabilityProvider::new();
         for cap in capabilities {
@@ -255,8 +255,10 @@ impl CapabilityProvider {
                 continue;
             }
             let adm = match (grants::tag_of(&cap.inner.kind), &cap.token, mirror) {
-                (Some(_), _, Some(mirror)) if cap.inner.kind != CapabilityKind::Logger => {
-                    mirror.provider_admission(plugin_id, &cap.inner.kind)
+                (Some(_), _, Some((mirror, subject)))
+                    if cap.inner.kind != CapabilityKind::Logger =>
+                {
+                    mirror.provider_admission(subject, &cap.inner.kind, plugin_id)
                 }
                 (Some(_), Some(token), _) => {
                     Admission::new(Arc::clone(grants), token.clone(), plugin_id)

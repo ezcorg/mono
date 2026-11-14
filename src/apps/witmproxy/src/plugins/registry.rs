@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use cel_cxx::Env;
 use tracing::{debug, info, warn};
 use wasmtime::Store;
@@ -257,7 +257,16 @@ impl PluginRegistry {
         )
     }
 
-    fn local_storage_for(&self, plugin_id: &str) -> LocalStorageClient {
+    /// The storage client a plugin's resources get (tests).
+    #[cfg(test)]
+    pub(crate) fn storage_for_test(&self, plugin: &WitmPlugin) -> LocalStorageClient {
+        self.local_storage_for(&plugin.subject())
+    }
+
+    /// The persistent storage of the plugin `subject` names: keyed by its
+    /// id *and* its publisher key ([`WitmPlugin::subject`]), so another
+    /// publisher's plugin under the same id never reads it (host review F1).
+    fn local_storage_for(&self, subject: &str) -> LocalStorageClient {
         let mut map = match self.local_storage.lock() {
             Ok(map) => map,
             // This map is a plain cache with no cross-entry invariant, so a
@@ -265,9 +274,19 @@ impl PluginRegistry {
             // beats propagating a panic onto a live connection task.
             Err(poisoned) => poisoned.into_inner(),
         };
-        map.entry(plugin_id.to_string())
+        map.entry(subject.to_string())
             .or_insert_with(LocalStorageClient::new)
             .clone()
+    }
+
+    /// Forget a removed plugin's storage: a later install starts empty.
+    fn clear_storage(&self, subject: &str) {
+        let mut map = match self.local_storage.lock() {
+            Ok(map) => map,
+            // A plain cache, as in `local_storage_for`.
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        map.remove(subject);
     }
 
     /// A point-in-time snapshot of the plugin map. Cheap (one `Arc` clone);
@@ -299,7 +318,7 @@ impl PluginRegistry {
         // What it proposes is the other side of every meet the mirror makes
         // for its daemon-held grants.
         if let (Some(mirror), Some(plugin)) = (&self.mirror, &incoming) {
-            mirror.set_proposals(id, &plugin.capabilities);
+            mirror.set_proposals(&plugin.subject(), &plugin.capabilities);
         }
         let mut outgoing = None;
         self.mutate_plugins(|map| {
@@ -340,12 +359,12 @@ impl PluginRegistry {
         let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
             return;
         };
-        let id = plugin.id();
-        match self.plugins().get(&id) {
-            Some(installed) => mirror.set_proposals(&id, &installed.capabilities),
+        let (id, subject) = (plugin.id(), plugin.subject());
+        match self.plugins().get(&id).filter(|p| p.subject() == subject) {
+            Some(installed) => mirror.set_proposals(&subject, &installed.capabilities),
             None => {
-                mirror.forget_subject(&id);
-                match icanhaz.release_subject(&id).await {
+                mirror.forget_subject(&subject);
+                match icanhaz.release_subject(&subject).await {
                     Ok(Ok(n)) => debug!("released {n} grants of {id}, which was not installed"),
                     Ok(Err(denied)) => warn!(
                         "icanhaz refused to release {id}'s grants: {}",
@@ -546,12 +565,31 @@ impl PluginRegistry {
     /// held there and mirrored here), else everything as proposed. Call
     /// before [`PluginRegistry::register_plugin`].
     pub async fn consent_for(&self, plugin: &mut WitmPlugin) -> Result<()> {
-        let id = plugin.id();
         match (&self.icanhaz, &self.mirror) {
             (Some(icanhaz), Some(mirror)) => {
+                // What may be kept without asking (F1): only what this very
+                // publisher's installed plugin holds.
+                let subject = plugin.subject();
+                let reuse = match self.plugins().get(&plugin.id()) {
+                    Some(installed) if installed.subject() == subject => {
+                        if installed.component_digest() == plugin.component_digest() {
+                            crate::plugins::icanhaz::Reuse::SameComponent
+                        } else {
+                            crate::plugins::icanhaz::Reuse::Upgrade
+                        }
+                    }
+                    _ => crate::plugins::icanhaz::Reuse::Never,
+                };
                 icanhaz
-                    .decide(mirror, &id, &plugin.description, &mut plugin.capabilities)
+                    .decide(
+                        mirror,
+                        &subject,
+                        reuse,
+                        &plugin.description,
+                        &mut plugin.capabilities,
+                    )
                     .await
+                    .with_context(|| format!("decide {}'s capabilities at icanhaz", plugin.id()))
             }
             _ => {
                 plugin
@@ -829,9 +867,15 @@ impl PluginRegistry {
         // Build list of plugin IDs that were removed and remove from the
         // in-memory registry, revoking each one's grants.
         let mut removed_plugin_ids = Vec::new();
+        let mut removed_subjects = Vec::new();
         for (ns, n) in &deleted_plugins {
             let plugin_id = WitmPlugin::make_id(ns, n);
-            if self.replace_plugin(&plugin_id, None).is_some() {
+            if let Some(removed) = self.replace_plugin(&plugin_id, None) {
+                // Its storage goes with it (F1): a later install, by this
+                // publisher or another, starts empty.
+                let subject = removed.subject();
+                self.clear_storage(&subject);
+                removed_subjects.push(subject);
                 removed_plugin_ids.push(plugin_id);
             }
         }
@@ -848,7 +892,7 @@ impl PluginRegistry {
         // revocations follow). A daemon that does not answer leaves the
         // grants held there, enforcing nothing here, for the tray to revoke.
         if let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) {
-            for plugin_id in &removed_plugin_ids {
+            for plugin_id in &removed_subjects {
                 mirror.forget_subject(plugin_id);
                 match icanhaz.release_subject(plugin_id).await {
                     Ok(Ok(n)) => info!("released {n} grants of {plugin_id} at icanhaz"),
@@ -1475,7 +1519,8 @@ impl PluginRegistry {
 
             // Build the capability provider, handing the plugin its PERSISTENT
             // local-storage client so writes survive across events.
-            let storage = self.local_storage_for(&plugin_id);
+            let subject = plugin.subject();
+            let storage = self.local_storage_for(&subject);
             // Refresh the persistent client's quotas from this plugin's
             // currently-effective limits, so a configuration change applies on
             // the next event without discarding stored data.
@@ -1487,7 +1532,7 @@ impl PluginRegistry {
                 self.breaches_for(&plugin_id),
                 &self.grants,
                 plugin_id.as_str(),
-                self.mirror.as_deref(),
+                self.mirror.as_deref().map(|m| (m, subject.as_str())),
             );
             let cap_resource = store.data_mut().table.push(provider)?;
             // The tenant's values over the global ones; the global ones alone
