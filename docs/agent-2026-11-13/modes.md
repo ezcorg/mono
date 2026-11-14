@@ -468,6 +468,29 @@ the session, and a daemon on another machine cannot be used at all until
 above recommended such a forward; that advice no longer holds, and the
 start-up refusal now says so.
 
+## Review 5, the session code (E4, E9, E10)
+
+Each reproduced by a test that failed first.
+
+- **E4. The pending-hello table was one table for every transport**, capped
+  at 4,096 and filled before anyone was refused: a local program on
+  loopback TCP (or a remote peer) held every slot, and witmproxy's `hello`
+  on its private socket got `quota`. Now each live connection holds at most
+  its own entry (replaced by its next `hello`, gone with the connection or
+  after 10 s) and there is no table-wide cap: the table is bounded by the
+  live connections, each of which costs its holder far more than its entry.
+- **E9. The identity file was believed on its mode alone**, which proves
+  nothing to a reader running as root. Now the open file is checked
+  (`fstat`): a regular file, owned by the effective uid (or an owner named
+  through `read_identity_file_owned_by`), not group- or world-writable, in
+  a directory that is not either. witmproxy names no other owner, so a root
+  witmproxy needs `--plugins-icanhaz-pin`.
+- **E10. `Channel::tcp` wrote addresses as each end saw them**: a daemon on
+  `[::]` sees `[::ffff:127.0.0.1]` where the client writes `127.0.0.1`, and
+  the session was refused as a relay. Both ends now write each address
+  through `IpAddr::to_canonical`, in the one function that builds the
+  channel.
+
 ## A remote daemon, over iroh (design; decided by the maintainer 2026-11-14)
 
 Status: design, not built; its own stream after the witmproxy half of
@@ -543,3 +566,97 @@ another key gets peer rights only and its `prove` is refused; a proof
 captured on one connection does not bind another; a wrong node id is
 never connected to; an unapproved peer's `register` raises no prompt;
 the daemon stopped mid-call is `Unreachable`.
+
+### As built
+
+What differs from the design above, and why.
+
+- **The transport is not the mux.** `icanhaz_client::remote::IrohClient`
+  (feature `iroh`) carries each invocation on its own QUIC bi-stream
+  (`wrpc-transport-iroh`, what the daemon serves), under the same `Client`
+  type (`Client::Iroh`). The new `wire.rs` mux engine is for sockets, which
+  lack streams of their own; QUIC has them, and resets them. Connections are
+  made on first use and again after one ended, the session (`hello`/`prove`
+  over `Channel::iroh(application, daemon)`) running first on each while
+  the connection slot is held, as the mux does. Dialled without relays or
+  discovery, at the locator's addresses.
+- **Unreachable within the deadline.** QUIC does not notice a daemon that
+  went away without closing until its idle timeout. The client's endpoint
+  pings every second and drops a connection silent for 3 s; a dial gives up
+  after 3 s; and after a dial failed or a connection ended, calls fail at
+  once for 5 s (`REDIAL_AFTER`) instead of each waiting out another dial.
+  So a stopped daemon is `Unreachable` within about 3 s, every call after
+  the first at once. (The daemon closing its endpoint on shutdown would
+  shorten the first; not done.)
+- **Daemon-initiated streams are not served over iroh.** Serving them is
+  accepting bi-streams on the connection the client opened and handing
+  them to a `wrpc_transport::Server`, as `MuxClient::serving` does for a
+  socket; nothing needs it yet (no remote application provides an
+  interface), and witmproxy's mirror reads the change feed by long-poll.
+- **The daemon's accept path** is its own loop now (`host/src/iroh.rs`):
+  each stream's context reads the connection's application from the
+  daemon's `AppSessions` (set by `prove`), the channel is
+  `iroh:<peer>><own node id>` from what QUIC proved, and a connection that
+  ends forgets its session, its pending `hello` and its handles.
+- **`prove` over iroh binds only the application whose key the peer is.**
+  Beyond the design's channel check, the registered key must equal the peer
+  key QUIC proved: witmproxy's node key is its application key, so this
+  costs nothing and means a peer holding another key cannot be any
+  application whatever proof it carries.
+- **Registration from a peer needs approval by name.** The design says
+  "through the host allowlist"; a headless `icanhazd` keeps that list
+  permissive while it is empty, which would let any peer prompt. Here a
+  peer's `register` needs its id on the list explicitly (`Hosts::is_approved`);
+  otherwise it is recorded for review and refused with no prompt. And it
+  registers only the peer's own key.
+- **witmproxy**: `--plugins-icanhaz iroh:<node id>[?addr=…]` behind the
+  feature `remote` (= `icanhaz-client/iroh`); `embedded` turns `remote` on,
+  since it links iroh already. The recorded pin is keyed `iroh:<node id>`.
+  The mirror's reconcile-on-reconnect counts the iroh client's
+  connections as it counts the mux's sockets.
+- **The sweep** of every gate that said "an origin or a peer is never an
+  application", now "a peer is an application only on a connection that
+  proved it":
+  - `applications::handshake_conn`: a peer may run `hello`/`prove`, on the
+    channel `iroh:<its key>><this daemon>` only;
+  - `applications::prove`: and only as the application whose key it is;
+  - `applications::session` (every call past the handshake): a peer needs a
+    connection bound by `prove`, like any socket;
+  - `applications::register`: a peer only with its own key, only once
+    approved as a host;
+  - `configuration_serve::caller`: a peer is refused unless its context
+    carries an application (set only after `prove`);
+  - `broker::principal_of`: unchanged, an application already outranks the
+    peer key, and the application is set only after `prove`;
+  - `components::operator_only` and the locality rule: unchanged, an iroh
+    peer, application or not, is never local and never the operator.
+- **Binary cost** (this VM, the workspace's release profile, unstripped):
+  a release `witm` is 60,295,784 bytes, and 67,991,112 with
+  `--features remote` (+7.7 MB, +12.8%; the second build, over the first's
+  cache, took 314 s). Debug builds without debug info: 178,796,504 and
+  199,401,576 bytes. `embedded` already links iroh, so `remote` adds
+  nothing to it.
+
+**Hostile peer, as built.** An iroh peer that is not the application can
+dial the daemon (a public endpoint by design), say `hello` (answered:
+open handshake), and nothing more as an application: its `prove` fails
+without the application's key, and with it would still fail unless the peer
+key is that key; a proof captured from the application's connection names
+the application's node id and that connection's nonces, and binds nobody
+elsewhere. It cannot register a name for another key, and cannot register
+at all, or prompt, until the human approved it by name. Without a session it
+holds nothing, reads no configuration, and is never local. It cannot make
+witmproxy talk to it: witmproxy dials one node id and QUIC proves it, and a
+wrong node id is never connected to. An observer on the path sees two node
+ids and how much they exchange.
+
+**Proof, as built.** `host/tests/remote_daemon.rs`: `icanhazd` with iroh
+on, the client in the test process, loopback UDP, no relays: the session
+binds and `held()` answers; a second peer gets no holdings, no
+configuration, and its `prove` as `notes` is refused; a proof captured on
+one connection does not bind another; a wrong node id is never connected
+to; an unapproved peer's `register` is refused before consent (`deny`
+would have said `user-rejected`); the daemon killed mid-call is
+`Unreachable`. In witmproxy (`--features remote`): the modes test body and
+the grants test body over `iroh:`, and a pin that disagrees with the
+locator refusing to start.

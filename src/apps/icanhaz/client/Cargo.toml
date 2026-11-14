@@ -28,6 +28,14 @@ tokio-websockets = { version = "0.13", default-features = false, features = ["cl
 tracing = "0.1"
 wit-bindgen-wrpc = { version = "0.11.0", path = "../../../rust/wrpc/crates/wit-bindgen" }
 wrpc-transport = { version = "0.29.0", path = "../../../rust/wrpc/crates/transport", features = ["net"] }
+# A remote daemon over iroh (feature `iroh`): QUIC, the daemon's node id the
+# pin, this application's key its node key. Off by default: iroh is the
+# heaviest thing an application would link for icanhaz.
+iroh = { version = "1", optional = true }
+wrpc-transport-iroh = { path = "../../../rust/wrpc-transport-iroh", optional = true }
+
+[features]
+iroh = ["dep:iroh", "dep:wrpc-transport-iroh"]
 
 # Same stance as icanhaz-broker: the generated bindings trip these two.
 [lints.clippy]

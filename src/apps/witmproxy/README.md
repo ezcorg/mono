@@ -148,6 +148,7 @@ witm run --plugins-icanhaz off                  # the default: plugins get what 
 witm run --plugins-icanhaz embedded             # in this process (build with --features embedded)
 witm run --plugins-icanhaz child                # an icanhazd this witm starts and stops
 witm run --plugins-icanhaz ws://127.0.0.1:7777  # one somebody else runs (the tray app)
+witm run --plugins-icanhaz 'iroh:<node id>?addr=203.0.113.7:4433'  # one on another machine (build with --features remote)
 ```
 
 For `embedded` and `child`:
@@ -185,9 +186,9 @@ a daemon that fails gets nothing and is believed in nothing.
   open and nobody can relay; `ws://` on a loopback IP literal
   (`ws://127.0.0.1:7777`, `ws://[::1]:7777`) is the fallback. Host names
   (`localhost` included) and addresses beyond loopback are refused at start.
-  A daemon on another machine is not reachable for now: the handshake names
-  the connection it runs on, so a forward (`ssh -L`, a tailnet) is refused
-  like any relay, and plain `ws://` is not encrypted (`wss://` is a TODO).
+  A forward (`ssh -L`, a tailnet) is refused like any relay, since the
+  handshake names the connection it runs on; a daemon on another machine is
+  reached over iroh instead (below).
   witmproxy trusts one identity for it, known before it connects: the one
   you give (`--plugins-icanhaz-pin <identity>`; `icanhaz identity` prints it
   where the daemon runs), else the one it recorded once that daemon proved
@@ -236,6 +237,19 @@ event capabilities match nothing, while the proxy keeps answering. Either
 way, when the daemon is back witmproxy reconciles with everything it holds
 there before trusting anything new; a daemon whose store was wiped holds
 nothing, so nothing is granted.
+
+- A daemon on another machine: `--plugins-icanhaz iroh:<node id>[?addr=<ip:port>&…]`,
+  the locator the daemon prints (`broker.locator`), in a `witm` built with
+  `--features remote` (`embedded` includes it). QUIC encrypts and
+  authenticates the connection; the node id in the locator **is** the pin
+  (dialling it succeeds only against the holder of that key), and
+  `--plugins-icanhaz-pin` or a recorded pin, if present, must be the same
+  id. witmproxy's iroh node key is its application key, so the session
+  (`hello`/`prove`, signed over both node ids) binds only on that
+  connection. The daemon must know witmproxy: give it up front
+  (`ICANHAZ_APPLICATION=witmproxy=<public key>`), or approve witmproxy's node
+  id as a host in the tray first, after which it can register (with a
+  prompt). UDP must reach the daemon's address; relays are off.
 
 Plugin settings live at the daemon in every mode with one, where only
 witmproxy's own session reads and writes them: a local process on the same

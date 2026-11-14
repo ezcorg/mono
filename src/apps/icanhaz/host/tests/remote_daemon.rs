@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A remote daemon, over iroh (`docs/agent-2026-11-13/modes.md`, "A remote
+//! daemon, over iroh"), between two real processes: `icanhazd` with iroh on
+//! (its own data directory; no relays, so only the direct loopback address
+//! is dialled), and the client in this test process. The design's "Proof":
+//!
+//! - the session binds and `held()` answers;
+//! - a second peer with another key gets peer rights only, and its `prove`
+//!   is refused;
+//! - a proof captured on one connection does not bind another;
+//! - a wrong node id is never connected to;
+//! - an unapproved peer's `register` raises no prompt;
+//! - the daemon stopped mid-call is `Unreachable`.
+//!
+//! Needs the shipped capability components built
+//! (`src/apps/icanhaz/scripts/build-wasm.sh`), as the daemon serves them.
+#![allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use bytes::Bytes;
+use icanhaz_client::remote::{bind_endpoint, locator_identity, IrohClient};
+use icanhaz_client::session::{Channel, PROVE_DOMAIN};
+use icanhaz_client::{applications as apps, configuration, CallError, Client, FixedPin, Session};
+use icanhaz_host::broker::client as broker;
+use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+const DB_KEY: &str = "remote-daemon-test-key";
+const DEADLINE: Duration = Duration::from_secs(10);
+
+struct Daemon {
+    child: tokio::process::Child,
+    /// `iroh:<node id>?addr=127.0.0.1:<port>`.
+    locator: String,
+}
+
+/// Start `icanhazd` in `dir` with iroh on, knowing `notes` by `key`, with
+/// consent `consent`; read its locator over its Unix socket.
+async fn start(dir: &Path, key: &ezcap::Keypair, consent: &str) -> Daemon {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_icanhazd"));
+    cmd.env("ICANHAZ_DATA_DIR", dir)
+        .env("ICANHAZ_WS_BIND", "none")
+        .env("ICANHAZ_WT_BIND", "none")
+        .env("ICANHAZ_IROH", "1")
+        .env("ICANHAZ_BROWSERS", "0")
+        .env("ICANHAZ_CONSENT", consent)
+        .env("ICANHAZ_DB_KEY", DB_KEY)
+        .env("ICANHAZ_APPLICATION", format!("notes={}", key.public()))
+        .env("HOME", dir)
+        .env(
+            "ICANHAZ_CAPABILITIES_DIR",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities"),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().expect("icanhazd starts");
+    let stdout = child.stdout.take().expect("piped");
+    let mut lines = BufReader::new(stdout).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(120), async {
+        while let Some(line) = lines.next_line().await.expect("read stdout") {
+            if let Some(rest) = line.strip_prefix("ICANHAZ_READY ") {
+                return rest.to_string();
+            }
+        }
+        panic!("icanhazd exited before it was ready");
+    })
+    .await
+    .expect("icanhazd ready within two minutes");
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    let unix = ready
+        .split_whitespace()
+        .find(|e| e.starts_with("unix:"))
+        .expect("a unix: endpoint")
+        .to_string();
+    let operator = Client::mux(&unix).expect("url");
+    let locator = Client::call(DEADLINE, broker::locator(&operator, ()))
+        .await
+        .expect("the daemon's locator");
+    // Its direct addresses, made loopback: the test dials 127.0.0.1 only
+    // (no relays, no other interface).
+    let (id, query) = locator.split_once('?').expect("direct addresses");
+    let port = query
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("addr="))
+        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .find(std::net::SocketAddr::is_ipv4)
+        .expect("an IPv4 address")
+        .port();
+    Daemon {
+        child,
+        locator: format!("{id}?addr=127.0.0.1:{port}"),
+    }
+}
+
+async fn client(locator: &str, key: &ezcap::Keypair, session: Option<&str>) -> IrohClient {
+    let endpoint = bind_endpoint(key).await.expect("an endpoint");
+    let pin = locator_identity(locator).expect("a locator");
+    IrohClient::new(
+        endpoint,
+        locator,
+        session.map(|name| Session::new(name, key.clone(), FixedPin(pin))),
+    )
+    .expect("a client")
+}
+
+async fn held(client: &IrohClient) -> bool {
+    matches!(
+        Client::call(DEADLINE, apps::held(client, ())).await,
+        Ok(Ok(_))
+    )
+}
+
+#[tokio::test]
+async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("a key");
+    // Consent `deny`: anything that reached a prompt would be `user-rejected`.
+    let daemon = start(dir.path(), &key, "deny").await;
+
+    // The session binds, and `held()` answers.
+    let notes = client(&daemon.locator, &key, Some("notes")).await;
+    Client::call(DEADLINE, notes.establish())
+        .await
+        .expect("the session binds over iroh");
+    assert!(held(&notes).await, "an application there");
+
+    // A second peer, another key: a peer's rights only.
+    let other = ezcap::Keypair::generate().expect("a key");
+    let stranger = client(&daemon.locator, &other, None).await;
+    assert!(!held(&stranger).await, "no session, no holdings");
+    let declared = Client::call(
+        DEADLINE,
+        configuration::declare(
+            &stranger,
+            (),
+            &configuration::Declared {
+                capability: "notes:x".to_string(),
+                instance_noun: "configuration".to_string(),
+                owner_prefix: "notes/x/".to_string(),
+                single: true,
+                fields: Vec::new(),
+                description: None,
+            },
+        ),
+    )
+    .await
+    .expect("reachable");
+    assert!(
+        declared.is_err(),
+        "configuration refuses a peer: {declared:?}"
+    );
+    // Its `hello` is answered (the handshake is open), its `prove` for
+    // `notes` with its own key is refused.
+    let own = ezcap::PublicKey::from_bytes(*bind_endpoint(&other).await.unwrap().id().as_bytes());
+    let pin = locator_identity(&daemon.locator).unwrap();
+    let err = icanhaz_client::session::session(
+        &stranger,
+        (),
+        "notes",
+        &other,
+        &pin,
+        &Channel::iroh(&own, &pin),
+    )
+    .await
+    .expect_err("another key");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    assert!(!held(&stranger).await);
+
+    // A proof captured on one connection does not bind another: the
+    // application's own signature, for its own `hello`, sent on the
+    // stranger's connection.
+    let nonce_a = [6u8; 32];
+    let probe = client(&daemon.locator, &key, None).await;
+    let hello = Client::call(
+        DEADLINE,
+        apps::hello(&probe, (), "notes", &Bytes::copy_from_slice(&nonce_a)),
+    )
+    .await
+    .expect("reachable")
+    .expect("answered");
+    let captured = key.sign_message(
+        PROVE_DOMAIN,
+        &[
+            b"notes",
+            hello.nonce.as_ref(),
+            &nonce_a,
+            Channel::iroh(&key.public(), &pin).as_bytes(),
+        ],
+    );
+    let replayed = Client::call(
+        DEADLINE,
+        apps::prove(&stranger, (), &Bytes::copy_from_slice(&captured)),
+    )
+    .await
+    .expect("reachable");
+    assert!(replayed.is_err(), "the replay binds nobody: {replayed:?}");
+    assert!(!held(&stranger).await);
+
+    // An unapproved peer's `register` raises no prompt (consent `deny`
+    // would have answered `user-rejected`): it is refused before consent.
+    let registered = Client::call(
+        DEADLINE,
+        apps::register(
+            &stranger,
+            (),
+            "stranger",
+            &other.public().to_string(),
+            "let me in",
+            &Bytes::from_static(&[1; 32]),
+        ),
+    )
+    .await
+    .expect("reachable");
+    assert!(
+        matches!(
+            registered,
+            Err(icanhaz_client::broker::Denied::NotAuthorized)
+        ),
+        "refused before any prompt: {registered:?}"
+    );
+
+    // A wrong node id at the daemon's address is never connected to: QUIC
+    // proves the remote holds the key dialled.
+    let elsewhere = ezcap::Keypair::generate().expect("a key").public();
+    let (_, query) = daemon.locator.split_once('?').unwrap();
+    let wrong = client(&format!("iroh:{elsewhere}?{query}"), &key, Some("notes")).await;
+    let err = Client::call(DEADLINE, wrong.establish())
+        .await
+        .expect_err("not the daemon");
+    assert!(matches!(err, CallError::Unreachable(_)), "{err}");
+    assert_eq!(wrong.connections_opened(), 0, "no connection was made");
+
+    // The application still holds its session.
+    assert!(held(&notes).await);
+
+    // The daemon stops mid-call: an `Unreachable` result within the
+    // deadline (a long-poll is in flight).
+    let mut child = daemon.child;
+    let poll = tokio::spawn({
+        let notes = notes.clone();
+        async move { Client::call(DEADLINE, apps::changes(&notes, (), None, 5_000)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    child.kill().await.expect("kill");
+    let t = std::time::Instant::now();
+    let after = Client::call(Duration::from_secs(8), apps::held(&notes, ())).await;
+    assert!(
+        matches!(after, Err(CallError::Unreachable(_))),
+        "unreachable, not a deadline: {after:?}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(8));
+    let _ = poll.await;
+}

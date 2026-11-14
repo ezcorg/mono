@@ -77,7 +77,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 docker_credential = "1"
-icanhaz-client = { version = "0.0.0", path = "../client" }
+icanhaz-client = { version = "0.0.0", path = "../client", features = ["iroh"] }
 annotate-core = { version = "0.1.0", path = "../capabilities/annotate/core" }
 
 [dev-dependencies]

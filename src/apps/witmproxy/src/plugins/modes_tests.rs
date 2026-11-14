@@ -281,6 +281,82 @@ async fn under_remote() -> Under {
     }
 }
 
+/// `iroh:` (the `remote` feature): a daemon on another machine, here an
+/// `icanhazd` with iroh on, reached over loopback UDP at its direct address
+/// (no relays). It is told witmproxy's key up front
+/// (`ICANHAZ_APPLICATION`), the design's no-prompt path; the locator's node
+/// id is the pin. The tray's stand-in is a second session of witmproxy's
+/// on the daemon's Unix socket.
+#[cfg(feature = "remote")]
+async fn under_iroh() -> Under {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let key = icanhaz::application_key(&root).expect("witmproxy's key");
+    let daemon = ChildDaemon::start_with(
+        &icanhazd(),
+        &dir.path().join("tray"),
+        None,
+        ConsentMode::Auto,
+        None,
+        &[
+            ("ICANHAZ_DB_KEY", DB_KEY.into()),
+            ("ICANHAZ_CONSENT", "auto".into()),
+            ("ICANHAZ_IROH", "1".into()),
+            (
+                "ICANHAZ_APPLICATION",
+                format!("{APPLICATION}={}", key.public()).into(),
+            ),
+        ],
+    )
+    .await
+    .expect("icanhazd starts");
+    let unix = unix_of(daemon.ready());
+    let locator = Client::call(
+        CONTROL_DEADLINE,
+        icanhaz_client::broker::locator(&Client::mux(&unix).expect("url"), ()),
+    )
+    .await
+    .expect("the daemon's locator");
+    // Its direct address on loopback: nothing but 127.0.0.1 is dialled.
+    let (id, query) = locator.split_once('?').expect("direct addresses");
+    let port = query
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("addr="))
+        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .find(std::net::SocketAddr::is_ipv4)
+        .expect("an IPv4 address")
+        .port();
+    let locator = format!("{id}?addr=127.0.0.1:{port}");
+    let options = IcanhazOptions {
+        mode: Some(locator.clone()),
+        ..Default::default()
+    };
+    let running = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("the locator is a mode")
+        .expect("not off");
+    assert!(running.daemon.is_none(), "witmproxy owns nothing here");
+    let tray = || {
+        Client::Mux(
+            MuxClient::authenticated(
+                &unix,
+                Session::new(APPLICATION, key.clone(), FixedPin(daemon.ready().identity)),
+            )
+            .expect("url"),
+        )
+    };
+    Under {
+        icanhaz: running.icanhaz,
+        tray: tray(),
+        grants: TrayGrants::Wire(tray()),
+        stranger: Some(Client::mux(&unix).expect("url")),
+        ws: None,
+        stop: Box::new(move || Box::pin(daemon.stop())),
+        _dir: dir,
+    }
+}
+
 /// `embedded`, through `start`: no listener by default, so the stand-in
 /// for the tray is the embedder's own (in-memory) client.
 #[cfg(feature = "embedded")]
@@ -1527,6 +1603,38 @@ async fn grants_are_held_at_a_child_daemon() {
 #[tokio::test]
 async fn grants_are_held_at_a_daemon_somebody_else_runs() {
     the_daemon_holds_the_plugins_grants(under_remote().await, "ws://").await;
+}
+
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn under_a_daemon_on_another_machine_over_iroh() {
+    the_daemon_decides_configures_and_its_absence_is_an_error(under_iroh().await).await;
+}
+
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn grants_are_held_at_a_daemon_over_iroh() {
+    the_daemon_holds_the_plugins_grants(under_iroh().await, "iroh").await;
+}
+
+/// The locator's node id is the pin: a `--plugins-icanhaz-pin` naming
+/// another refuses to start, before anything is dialled.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn an_iroh_locator_and_a_pin_must_name_one_daemon() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let daemon = ezcap::Keypair::generate().expect("a key").public();
+    let other = ezcap::Keypair::generate().expect("a key").public();
+    let options = IcanhazOptions {
+        mode: Some(format!("iroh:{daemon}?addr=127.0.0.1:9")),
+        pin: Some(other.to_string()),
+        ..Default::default()
+    };
+    let err = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .err()
+        .expect("refused");
+    assert!(format!("{err:#}").contains("is not the node id"), "{err:#}");
 }
 
 #[cfg(feature = "embedded")]

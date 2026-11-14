@@ -163,8 +163,11 @@ icanhaz-broker = { path = "../icanhaz/broker", features = ["test-helpers"] }
 
 [features]
 default = ["otel"]
-# `--plugins-icanhaz embedded`: run the icanhaz daemon in this process.
-embedded = ["dep:icanhaz-host"]
+# `--plugins-icanhaz embedded`: run the icanhaz daemon in this process. It
+# links iroh already, so it brings `remote` along at no further cost.
+embedded = ["dep:icanhaz-host", "remote"]
+# `--plugins-icanhaz iroh:<node id>`: a daemon on another machine, over iroh.
+remote = ["icanhaz-client/iroh"]
 # Feature to expose test utilities for integration tests in other crates
 test-helpers = ["dep:tempfile"]
 # OpenTelemetry metrics, logs, and tracing

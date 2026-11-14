@@ -811,7 +811,9 @@ impl Cli {
                     true,
                 )?;
                 let update = resolved.config.update.clone();
-                Self::with_update_check(&update, resolved.run_foreground()).await
+                // Boxed: with every transport compiled in, the proxy's whole
+                // run is a future too large to hold on this one's stack frame.
+                Box::pin(Self::with_update_check(&update, resolved.run_foreground())).await
             }
             Command::Serve(args) => {
                 let instance = args.globals.instance();

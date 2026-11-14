@@ -69,6 +69,7 @@ fn serve(
             endpoint,
             Arc::clone(&srv),
             Arc::clone(&handles),
+            crate::AppSessions::new(),
         ));
         let b = crate::broker::bindings::serve(srv.as_ref(), broker)
             .await
@@ -418,7 +419,12 @@ async fn a_component_is_fetched_from_a_peer_by_hash() {
         let provider = crate::components::ComponentsProvider::new(Arc::clone(&store_r));
         tokio::spawn(async move {
             let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
-            let accept = tokio::spawn(accept_iroh::<()>(ep_r, Arc::clone(&srv), Handles::new()));
+            let accept = tokio::spawn(accept_iroh::<()>(
+                ep_r,
+                Arc::clone(&srv),
+                Handles::new(),
+                crate::AppSessions::new(),
+            ));
             let c = crate::components::bindings::serve(srv.as_ref(), provider)
                 .await
                 .expect("serve components");

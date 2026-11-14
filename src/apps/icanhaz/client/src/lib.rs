@@ -53,6 +53,9 @@ use wrpc_transport::Invoke;
 mod local;
 mod mux;
 mod provide;
+/// A daemon on another machine, over iroh (feature `iroh`).
+#[cfg(feature = "iroh")]
+pub mod remote;
 pub mod session;
 pub mod wire;
 
@@ -181,6 +184,9 @@ pub enum Client {
     Local(LocalClient),
     /// Plain wRPC over TCP (loopback test serves).
     Tcp(wrpc_transport::tcp::Client<SocketAddr>),
+    /// A daemon on another machine, over iroh (feature `iroh`).
+    #[cfg(feature = "iroh")]
+    Iroh(remote::IrohClient),
 }
 
 impl fmt::Debug for Client {
@@ -189,6 +195,8 @@ impl fmt::Debug for Client {
             Client::Mux(m) => f.debug_tuple("Mux").field(&m.url()).finish(),
             Client::Local(_) => f.write_str("Local"),
             Client::Tcp(t) => f.debug_tuple("Tcp").field(t).finish(),
+            #[cfg(feature = "iroh")]
+            Client::Iroh(i) => f.debug_tuple("Iroh").field(&i.locator()).finish(),
         }
     }
 }
@@ -256,6 +264,8 @@ impl Invoke for Client {
             Client::Mux(c) => c.invoke((), instance, func, params, paths).await,
             Client::Local(c) => c.invoke((), instance, func, params, paths).await,
             Client::Tcp(c) => c.invoke((), instance, func, params, paths).await,
+            #[cfg(feature = "iroh")]
+            Client::Iroh(c) => c.invoke((), instance, func, params, paths).await,
         }
     }
 }

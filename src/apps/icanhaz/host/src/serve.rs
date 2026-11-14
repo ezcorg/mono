@@ -1207,6 +1207,7 @@ pub async fn serve_iroh_all(
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
     provided: crate::provided_serve::ProvidedServe,
+    sessions: AppSessions,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
     // The accept loop waits for every handler to be registered, then says
@@ -1227,6 +1228,7 @@ pub async fn serve_iroh_all(
             endpoint,
             Arc::clone(&srv),
             Arc::clone(&capabilities.handles),
+            sessions,
         );
         async move {
             opened.await;

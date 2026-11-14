@@ -8,5 +8,7 @@ async fn main() -> Result<()> {
     // a client. An `Err` means one is already installed, which is as good.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = witmproxy::cli::Cli::parse_args();
-    cli.run().await
+    // Boxed: the CLI's future holds every mode's start-up, and on the stack
+    // it is larger than clippy's `large_futures` bound.
+    Box::pin(cli.run()).await
 }

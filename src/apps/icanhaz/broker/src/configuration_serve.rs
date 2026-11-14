@@ -89,16 +89,20 @@ impl ConfigurationProvider {
     }
 
     /// The gate's first half: who the transport proved the caller is, and
-    /// whether that is an application. A page (an origin) and an iroh peer
-    /// (a peer key) are refused outright, even when a connection was also
-    /// established as an application; a context with neither is an
-    /// application only if a handshake or the in-process transport said so.
+    /// whether that is an application. A page (an origin) is refused
+    /// outright, even when a connection was also established as an
+    /// application; an iroh peer is refused unless its connection proved an
+    /// application session; a context with neither is an application only
+    /// if a handshake or the in-process transport said so.
     /// "No origin" alone never means trusted: every local process has none.
     fn caller(cx: &impl AsOrigin) -> Result<&str, String> {
         if let Some(origin) = cx.origin() {
             return refuse(format!("configuration is not served to pages ({origin})"));
         }
-        if cx.peer().is_some() {
+        // A peer is an application only on a connection that proved it
+        // (the iroh transport sets the application after `prove`); without
+        // a session it is refused like anyone else.
+        if cx.peer().is_some() && cx.application().is_none() {
             return refuse("configuration is not served to peers");
         }
         match cx.application() {
@@ -868,15 +872,38 @@ mod tests {
                 .unwrap()
                 .is_err());
         }
-        // Even its own application, on a socket that also carries a peer key
-        // or an origin, is refused: those are never an application.
-        let peer = ezcap::Keypair::generate().expect("key").public();
-        let mixed = crate::ReqCtx {
-            peer: Some(peer),
+        // Its own application on a context that also carries an origin is
+        // refused: a page is never an application.
+        let page = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
             ..app("witmproxy")
         };
         assert!(provider
-            .configured(mixed, "witmproxy/@ezco/noshorts/".into())
+            .configured(page, "witmproxy/@ezco/noshorts/".into())
+            .await
+            .unwrap()
+            .is_err());
+        // An iroh peer is an application on a connection that proved it (the
+        // transport sets the application only after `prove`): it reaches its
+        // own declarations there, and nothing without the session.
+        let peer = ezcap::Keypair::generate().expect("key").public();
+        let remote = crate::ReqCtx {
+            peer: Some(peer),
+            remote: true,
+            ..app("witmproxy")
+        };
+        assert!(provider
+            .configured(remote, "witmproxy/@ezco/noshorts/".into())
+            .await
+            .unwrap()
+            .is_ok());
+        let unproved = crate::ReqCtx {
+            peer: Some(peer),
+            remote: true,
+            ..Default::default()
+        };
+        assert!(provider
+            .configured(unproved, "witmproxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_err());

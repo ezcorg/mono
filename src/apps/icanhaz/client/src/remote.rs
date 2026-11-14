@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A daemon on another machine, over iroh (feature `iroh`).
+//!
+//! The maintainer's decision (`docs/agent-2026-11-13/modes.md`, "A remote
+//! daemon, over iroh"): a remote daemon is reached over the iroh transport
+//! the daemon already serves, authenticated and encrypted by QUIC. Its
+//! **locator** (`iroh:<node id>[?addr=<ip:port>&…]`, what the daemon prints
+//! and `broker.locator` returns) names it, and the node id in it *is* the
+//! pin: dialling a node id succeeds only against the holder of that key, and
+//! a daemon's node id is its broker identity. Nothing is learned on first
+//! use.
+//!
+//! The application's endpoint uses its application key as its node key, so
+//! the peer key QUIC proves to the daemon is the application's key. Every
+//! connection runs the application handshake ([`Session`]) before anything
+//! else is sent on it, with the channel `iroh:<application>><daemon>`
+//! ([`Channel::iroh`]): both node ids QUIC proved on *that* connection, so
+//! a proof made on another binds nobody.
+//!
+//! Each invocation is one QUIC bi-stream (`wrpc-transport-iroh`), not the
+//! WebSocket mux: QUIC multiplexes streams itself, and resets them. Streams
+//! the daemon opens towards the application (a capability the application
+//! provides) are not served here yet; doing so is accepting bi-streams on
+//! the connection this client opened and handing them to a
+//! `wrpc_transport::Server`, which the mux's `serving` does for sockets.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use bytes::Bytes;
+use wrpc_transport::Invoke;
+
+use crate::session::{Channel, Session};
+
+/// The ALPN icanhaz serves wRPC under on iroh.
+pub const ALPN: &[u8] = b"icanhaz/0";
+
+/// How long a connection may take to be made (QUIC's own handshake
+/// timeout is far longer): past it the daemon is unreachable, and the call
+/// fails as such well within a control call's deadline.
+pub const CONNECT_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Parse a locator (`iroh:<identity>?addr=<ip:port>&addr=…`) into the
+/// address to dial.
+pub fn parse_locator(locator: &str) -> anyhow::Result<iroh::EndpointAddr> {
+    let (key, addrs) = split_locator(locator).context("read the locator")?;
+    let endpoint_id = iroh::EndpointId::from_bytes(key.as_bytes())
+        .with_context(|| format!("locator `{locator}`: the identity is not a valid key"))?;
+    Ok(iroh::EndpointAddr::from_parts(
+        endpoint_id,
+        addrs.into_iter().map(iroh::TransportAddr::Ip),
+    ))
+}
+
+/// The identity (the node id, which is the pin) a locator names.
+pub fn locator_identity(locator: &str) -> anyhow::Result<ezcap::PublicKey> {
+    Ok(split_locator(locator).context("read the locator")?.0)
+}
+
+fn split_locator(locator: &str) -> anyhow::Result<(ezcap::PublicKey, Vec<std::net::SocketAddr>)> {
+    let rest = locator
+        .strip_prefix("iroh:")
+        .with_context(|| format!("locator `{locator}` is not `iroh:…`"))?;
+    let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let key: ezcap::PublicKey = id
+        .parse()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("locator `{locator}`: read the identity"))?;
+    let mut addrs = Vec::new();
+    for kv in query.split('&').filter(|kv| !kv.is_empty()) {
+        let addr = kv
+            .strip_prefix("addr=")
+            .with_context(|| format!("locator `{locator}`: `{kv}` is not `addr=<ip:port>`"))?;
+        addrs.push(
+            addr.parse()
+                .with_context(|| format!("locator `{locator}`: `{addr}` is not an ip:port"))?,
+        );
+    }
+    Ok((key, addrs))
+}
+
+/// How often an idle connection is pinged, and how long the daemon may be
+/// silent before the connection is dead: a daemon that went away without
+/// closing (killed, a network gone) fails the calls on it within
+/// [`IDLE_TIMEOUT`], as an unreachable daemon, not at a caller's deadline.
+pub const KEEPALIVE: Duration = Duration::from_secs(1);
+/// See [`KEEPALIVE`].
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// After a dial failed, calls fail at once (unreachable) for this long
+/// rather than each waiting out another dial: a daemon that went away is a
+/// prompt error to every caller, as the socket transports make it.
+pub const REDIAL_AFTER: Duration = Duration::from_secs(5);
+
+/// An iroh endpoint whose node key is `keypair` (an application's key), for
+/// dialling daemons. No relays, no discovery: a daemon is dialled at the
+/// addresses its locator names.
+pub async fn bind_endpoint(keypair: &ezcap::Keypair) -> anyhow::Result<iroh::Endpoint> {
+    let transport = iroh::endpoint::QuicTransportConfig::builder()
+        .keep_alive_interval(KEEPALIVE)
+        .max_idle_timeout(Some(
+            IDLE_TIMEOUT
+                .try_into()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))
+                .context("express the idle timeout")?,
+        ))
+        .build();
+    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(iroh::SecretKey::from_bytes(&keypair.to_bytes()))
+        .transport_config(transport)
+        .bind()
+        .await
+        .context("bind an iroh endpoint")
+}
+
+/// A daemon reached over iroh, connected on first use (and again after the
+/// connection closed), every connection proving `session` first.
+#[derive(Clone)]
+pub struct IrohClient {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    endpoint: iroh::Endpoint,
+    locator: String,
+    addr: iroh::EndpointAddr,
+    daemon: ezcap::PublicKey,
+    session: Option<Arc<Session>>,
+    conn: tokio::sync::Mutex<Option<wrpc_transport_iroh::Client>>,
+    closed: AtomicBool,
+    opened: AtomicU64,
+    /// When the last dial failed, if it did and none succeeded since.
+    failed_at: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl std::fmt::Debug for IrohClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("IrohClient")
+            .field(&self.inner.locator)
+            .finish()
+    }
+}
+
+impl IrohClient {
+    /// A client for the daemon at `locator`, dialled from `endpoint`, as
+    /// `session`'s application on every connection (`None`: an anonymous
+    /// peer, with a peer's rights only). The session's pin must be the
+    /// locator's node id; the caller builds it so.
+    pub fn new(
+        endpoint: iroh::Endpoint,
+        locator: &str,
+        session: Option<Session>,
+    ) -> anyhow::Result<Self> {
+        let addr = parse_locator(locator).context("read the daemon's locator")?;
+        let daemon = locator_identity(locator).context("read the daemon's locator")?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                endpoint,
+                locator: locator.to_string(),
+                addr,
+                daemon,
+                session: session.map(Arc::new),
+                conn: tokio::sync::Mutex::new(None),
+                closed: AtomicBool::new(false),
+                opened: AtomicU64::new(0),
+                failed_at: std::sync::Mutex::new(None),
+            }),
+        })
+    }
+
+    /// The locator this client dials.
+    pub fn locator(&self) -> &str {
+        &self.inner.locator
+    }
+
+    /// The daemon's identity: the node id dialled, and the pin.
+    pub fn daemon(&self) -> ezcap::PublicKey {
+        self.inner.daemon
+    }
+
+    /// How many connections this client has made (a reconnect is one more).
+    pub fn connections_opened(&self) -> u64 {
+        self.inner.opened.load(Ordering::Relaxed)
+    }
+
+    /// Connect now (running the session's handshake), so a daemon that is
+    /// not there, or will not have this application, is an error here.
+    pub async fn establish(&self) -> anyhow::Result<()> {
+        self.conn().await.map(|_| ())
+    }
+
+    /// Stop using this daemon: the connection is closed, and every later
+    /// call fails at once.
+    pub async fn close(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+        if let Some(conn) = self.inner.conn.lock().await.take() {
+            conn.connection().close(0u32.into(), b"closed");
+        }
+    }
+
+    async fn conn(&self) -> anyhow::Result<wrpc_transport_iroh::Client> {
+        let locator = &self.inner.locator;
+        anyhow::ensure!(
+            !self.inner.closed.load(Ordering::Acquire),
+            "the daemon at {locator} is closed"
+        );
+        let mut slot = self.inner.conn.lock().await;
+        anyhow::ensure!(
+            !self.inner.closed.load(Ordering::Acquire),
+            "the daemon at {locator} is closed"
+        );
+        let failed = |at: &std::sync::Mutex<Option<std::time::Instant>>| {
+            *at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        };
+        if let Some(conn) = slot.take() {
+            match conn.connection().close_reason() {
+                None => {
+                    *slot = Some(conn.clone());
+                    return Ok(conn);
+                }
+                // The connection died (the daemon closed it, or went silent
+                // past the idle timeout): it is unreachable now, and is
+                // dialled again only after `REDIAL_AFTER`.
+                Some(reason) => {
+                    failed(&self.inner.failed_at);
+                    anyhow::bail!("the connection to {locator} ended: {reason}");
+                }
+            }
+        }
+        if let Some(at) = *self
+            .inner
+            .failed_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+        {
+            anyhow::ensure!(
+                at.elapsed() >= REDIAL_AFTER,
+                "the daemon at {locator} was unreachable {:?} ago; not dialled again yet",
+                at.elapsed()
+            );
+        }
+        // QUIC proves the remote holds the node id dialled: only the pinned
+        // daemon can complete this.
+        let connection = match tokio::time::timeout(
+            CONNECT_DEADLINE,
+            self.inner.endpoint.connect(self.inner.addr.clone(), ALPN),
+        )
+        .await
+        {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(e)) => {
+                failed(&self.inner.failed_at);
+                return Err(anyhow::anyhow!("{e}")).with_context(|| format!("dial {locator}"));
+            }
+            Err(_) => {
+                failed(&self.inner.failed_at);
+                anyhow::bail!("dial {locator}: no connection within {CONNECT_DEADLINE:?}");
+            }
+        };
+        *self
+            .inner
+            .failed_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.inner.opened.fetch_add(1, Ordering::Relaxed);
+        let client = wrpc_transport_iroh::Client::from(connection);
+        // The session first, on this connection, while the slot is held: no
+        // other call goes out on a connection that has not proved who is at
+        // each end.
+        if let Some(session) = &self.inner.session {
+            let own = ezcap::PublicKey::from_bytes(*self.inner.endpoint.id().as_bytes());
+            let channel = Channel::iroh(&own, &self.inner.daemon);
+            let established: std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
+            > = Box::pin(session.establish(&client, &channel));
+            if let Err(err) = established.await {
+                client.connection().close(0u32.into(), b"refused");
+                return Err(err.context(format!(
+                    "establish `{}`'s session with the daemon at {locator}",
+                    session.name()
+                )));
+            }
+        }
+        *slot = Some(client.clone());
+        Ok(client)
+    }
+}
+
+impl Invoke for IrohClient {
+    type Context = ();
+
+    async fn invoke<P>(
+        &self,
+        (): Self::Context,
+        instance: &str,
+        func: &str,
+        params: Bytes,
+        paths: impl AsRef<[P]> + Send,
+    ) -> anyhow::Result<(
+        wrpc_transport::frame::Outgoing,
+        wrpc_transport::frame::Incoming,
+    )>
+    where
+        P: AsRef<[Option<usize>]> + Send + Sync,
+    {
+        let conn = Box::pin(self.conn()).await.context("reach the daemon")?;
+        conn.invoke((), instance, func, params, paths).await
+    }
+}
+
+#[cfg(test)]
+mod locator_tests {
+    #[test]
+    fn a_locator_names_the_pin_and_where_to_dial() {
+        let key = ezcap::Keypair::generate().expect("a key").public();
+        let locator = format!("iroh:{key}?addr=127.0.0.1:7000&addr=[::1]:7000");
+        assert_eq!(super::locator_identity(&locator).expect("valid"), key);
+        let addr = super::parse_locator(&locator).expect("valid");
+        assert_eq!(addr.ip_addrs().count(), 2);
+        assert!(super::parse_locator(&format!("iroh:{key}?addr=nowhere")).is_err());
+        assert!(super::parse_locator("ws://127.0.0.1:1").is_err());
+        assert!(super::parse_locator("iroh:not-a-key").is_err());
+    }
+}

@@ -71,6 +71,9 @@ pub enum Mode {
     Child,
     /// A daemon somebody else runs, at this `ws://` URL (or `unix:` socket).
     Remote(String),
+    /// A daemon on another machine, at this iroh locator
+    /// (`iroh:<node id>[?addr=<ip:port>&…]`; the `remote` build feature).
+    Iroh(String),
 }
 
 impl Mode {
@@ -84,9 +87,10 @@ impl Mode {
             Some(url) if url.starts_with("ws://") || url.starts_with("unix:") => {
                 Ok(Mode::Remote(url.to_string()))
             }
+            Some(locator) if locator.starts_with("iroh:") => Ok(Mode::Iroh(locator.to_string())),
             Some(other) => anyhow::bail!(
-                "--plugins-icanhaz `{other}`: expected off, embedded, child, a ws:// url or a \
-                 unix: socket path"
+                "--plugins-icanhaz `{other}`: expected off, embedded, child, a ws:// url, a \
+                 unix: socket path or an iroh: locator"
             ),
         }
     }

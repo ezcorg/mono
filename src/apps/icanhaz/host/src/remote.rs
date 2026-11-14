@@ -34,24 +34,9 @@ pub fn locator_of(endpoint: &iroh::Endpoint, identity: &ezcap::PublicKey) -> Str
     }
 }
 
-/// Parse a locator into an iroh address.
-pub fn parse_locator(locator: &str) -> anyhow::Result<iroh::EndpointAddr> {
-    let rest = locator
-        .strip_prefix("iroh:")
-        .with_context(|| format!("locator `{locator}` is not `iroh:…`"))?;
-    let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let key: ezcap::PublicKey = id
-        .parse()
-        .with_context(|| format!("locator `{locator}`: bad identity"))?;
-    let endpoint_id = iroh::EndpointId::from_bytes(key.as_bytes())
-        .with_context(|| format!("locator `{locator}`: identity is not a valid key"))?;
-    let addrs = query
-        .split('&')
-        .filter_map(|kv| kv.strip_prefix("addr="))
-        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
-        .map(iroh::TransportAddr::Ip);
-    Ok(iroh::EndpointAddr::from_parts(endpoint_id, addrs))
-}
+/// Parse a locator into an iroh address (the client's parser: one
+/// grammar for both ends).
+pub use icanhaz_client::remote::parse_locator;
 
 /// Connections to other brokers, one per locator, made as this daemon.
 /// Cheap to clone; every clone shares the connections.

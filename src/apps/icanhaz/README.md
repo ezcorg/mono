@@ -224,6 +224,19 @@ binds nobody; `register` replies are signed too, over the name, the key and
 a nonce of the application's. The command line takes `--daemon
 unix:<path>` beside `ws://<ip>:<port>`; `ws://` takes IP literals only.
 
+An application on **another machine** reaches the daemon over iroh (with
+`icanhaz-client`'s `iroh` feature: `icanhaz_client::remote::IrohClient`,
+dialling the daemon's locator `iroh:<node id>?addr=…` from an endpoint
+whose node key is the application's key). The application handshake runs
+on that connection with the channel `iroh:<application>><daemon>`, both node
+ids QUIC proved, so a proof made on another connection binds nobody; the
+daemon reads the session per stream from the same `AppSessions` as its
+sockets. An iroh peer without a session keeps a peer's rights only (no
+holdings, no configuration, no `prove` under another key), may register
+only its own key, and only once the human approved it as a host (an
+unapproved attempt is recorded for review, with no prompt); an
+application over iroh is never local (nothing reserved to the operator).
+
 An application can also **serve** an interface through the daemon
 (`docs/agent-2026-11-13/provided.md`): it declares, in
 `applications.declare`'s `serve`, interfaces of the WIT namespace equal to

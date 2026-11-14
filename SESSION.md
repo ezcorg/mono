@@ -1998,3 +1998,19 @@ Found while building the grants stream's witmproxy half:
   proposes them) until the tray revokes them.
 - The quota of 4,096 live grants per principal is counted by a scan at
   every issue: fine at today's sizes, linear in the store.
+
+Review 5 (E4, E9, E10) and the remote daemon over iroh, found while building:
+
+- A daemon that exits does not close its iroh endpoint, so a remote
+  application learns of it only at its idle timeout (3 s); closing the
+  endpoint in `daemon::run`'s shutdown would make it immediate.
+- A headless `icanhazd`'s host list is permissive while empty, so any iroh
+  peer may raise ordinary consent prompts there (existing behaviour); only
+  application registration was made to need approval by name.
+- Daemon-initiated streams (a provided interface) are not served over
+  iroh: a remote application cannot provide an interface yet.
+- A root witmproxy cannot use a tray's `identity.pub` (E9: it is not
+  root's); there is no flag to name the expected owner, only
+  `--plugins-icanhaz-pin`.
+- Two iroh endpoints with one node key (two witmproxy processes sharing an
+  instance root) would both dial as the same peer; not tried.

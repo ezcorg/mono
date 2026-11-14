@@ -997,6 +997,7 @@ pub async fn run(
             capabilities.clone(),
             components_serve.clone(),
             provided.clone(),
+            config.app_sessions.clone(),
             signal(),
         )));
     }

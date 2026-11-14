@@ -115,6 +115,16 @@ impl Channel {
         format!("tcp:{}>{}", canonical(client), canonical(daemon))
     }
 
+    /// An iroh (QUIC) connection from the application's endpoint to the
+    /// daemon's, each named by its node id, which is its Ed25519 key: the
+    /// application's is its application key, the daemon's its broker
+    /// identity. QUIC proves both on the connection, so the daemon can check
+    /// the first against the peer it authenticated and the second against
+    /// its own key, and a proof made on another connection binds nobody.
+    pub fn iroh(application: &ezcap::PublicKey, daemon: &ezcap::PublicKey) -> String {
+        format!("iroh:{application}>{daemon}")
+    }
+
     /// A Unix domain socket at `path` (canonical, so both ends write the
     /// same text whatever spelling either was given).
     pub fn unix(path: &std::path::Path) -> String {

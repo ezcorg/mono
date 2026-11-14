@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Everything CI checks for witmproxy, runnable at home: formatting and clippy (LINT=0 skips the lint-only steps, which CI
-# runs on Linux alone), the signed test plugins, the library tests (with and without the `embedded` feature), the docs,
+# runs on Linux alone), the signed test plugins, the library tests (with and without the `embedded` and `remote` features), the docs,
 # and the binary.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,6 +11,7 @@ if [ "$LINT" = 1 ]; then
   cargo fmt --all --check
   cargo clippy --package witmproxy --all-targets -- -D warnings
   cargo clippy --package witmproxy --all-targets --features embedded -- -D warnings
+  cargo clippy --package witmproxy --all-targets --features remote -- -D warnings
 fi
 rm -rf target/wasm32-wasip2   # stale signed plugins would pass the tests for the wrong reasons
 make -C src/rust/witmproxy-plugin-noop
@@ -24,6 +25,8 @@ src/apps/icanhaz/scripts/build-wasm.sh
 cargo build --package icanhaz-host --bin icanhazd
 cargo test --package witmproxy --lib
 cargo test --package witmproxy --lib --features embedded
+# `remote` alone (`embedded` turns it on too): a daemon over iroh, `icanhazd` with iroh on.
+cargo test --package witmproxy --lib --features remote
 if [ "$LINT" = 1 ]; then
   cargo check --package witmproxy --no-default-features   # `otel` is on by default; nothing else exercises it off
   RUSTDOCFLAGS='-D warnings' cargo doc --package witmproxy --no-deps

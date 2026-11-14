@@ -1007,8 +1007,16 @@ impl Applications {
     /// A context with no connection id and an application name comes only
     /// from the in-process transport, which names its embedder directly
     /// (no socket, no handshake): it is checked for being registered only.
+    ///
+    /// An iroh peer is an application only on a connection that proved it:
+    /// its context carries the application (set by the transport from
+    /// [`AppSessions`] after `prove`) and a connection id, which must be
+    /// bound below like any socket's.
     fn session(&self, cx: &impl AsOrigin) -> Result<(String, u64), Denied> {
-        if cx.origin().is_some() || cx.peer().is_some() {
+        if cx.origin().is_some() {
+            return Err(Denied::NotAuthorized);
+        }
+        if cx.peer().is_some() && cx.connection().is_none() {
             return Err(Denied::NotAuthorized);
         }
         let app = Holder::of(cx).app.ok_or(Denied::NotAuthorized)?;
@@ -1073,16 +1081,30 @@ fn cursor_wire(c: crate::broker::Cursor) -> CursorWire {
     }
 }
 
-/// A handshake call's refusals: a page or a remote peer never binds, and a
-/// context with no connection, or whose transport does not name the
-/// connection (its channel), has nothing to bind: the handshake signs the
-/// channel, so a proof relayed from another socket binds nobody.
-fn handshake_conn(cx: &impl AsOrigin) -> Result<(u64, String), Denied> {
-    if cx.origin().is_some() || cx.peer().is_some() {
+/// A handshake call's refusals: a page never binds, and a context with no
+/// connection, or whose transport does not name the connection (its
+/// channel), has nothing to bind: the handshake signs the channel, so a
+/// proof relayed from another connection binds nobody.
+///
+/// An iroh peer may run the handshake (a remote daemon, the maintainer's
+/// decision; `modes.md`), on a channel that names exactly the two node ids
+/// QUIC proved: `iroh:<the peer's key>><this daemon's identity>`. The
+/// transport writes it from the connection, and it is checked here too, so
+/// a context that carries a peer key and any other channel binds nobody.
+fn handshake_conn(
+    cx: &impl AsOrigin,
+    identity: &ezcap::PublicKey,
+) -> Result<(u64, String), Denied> {
+    if cx.origin().is_some() {
         return Err(Denied::NotAuthorized);
     }
     let conn = cx.connection().ok_or(Denied::NotAuthorized)?;
     let channel = cx.channel().ok_or(Denied::NotAuthorized)?;
+    if let Some(peer) = cx.peer() {
+        if channel != icanhaz_client::session::Channel::iroh(peer, identity) {
+            return Err(Denied::NotAuthorized);
+        }
+    }
     Ok((conn, channel.to_string()))
 }
 
@@ -1327,7 +1349,8 @@ impl<C: AsOrigin + Send + Sync + 'static>
         name: String,
         nonce: Bytes,
     ) -> anyhow::Result<Result<DaemonHello, Denied>> {
-        let (conn, channel) = match handshake_conn(&cx) {
+        let own = self.store().identity();
+        let (conn, channel) = match handshake_conn(&cx, &own) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -1375,7 +1398,8 @@ impl<C: AsOrigin + Send + Sync + 'static>
     }
 
     async fn prove(&self, cx: C, signature: Bytes) -> anyhow::Result<Result<(), Denied>> {
-        let (conn, channel) = match handshake_conn(&cx) {
+        let own = self.store().identity();
+        let (conn, channel) = match handshake_conn(&cx, &own) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -1400,6 +1424,14 @@ impl<C: AsOrigin + Send + Sync + 'static>
         let Some((key, generation)) = registered else {
             return Ok(Err(Denied::NotAuthorized));
         };
+        // An iroh peer binds only as the application whose key it is: its
+        // node key is the application key (witmproxy's endpoint uses it), so
+        // a peer holding some other key cannot be any application, even one
+        // whose proof it somehow had.
+        if cx.peer().is_some_and(|peer| *peer != key) {
+            tracing::info!(app = %pending.name, conn, "application handshake refused: the peer is not the application's key");
+            return Ok(Err(Denied::NotAuthorized));
+        }
         // Over this socket's own channel: a proof the application made for
         // its socket, relayed onto this one, names another pair.
         if channel != pending.channel
@@ -1431,7 +1463,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         reason: String,
         nonce: Bytes,
     ) -> anyhow::Result<Result<Registration, Denied>> {
-        if cx.origin().is_some() || cx.peer().is_some() {
+        if cx.origin().is_some() {
             return Ok(Err(Denied::NotAuthorized));
         }
         let Ok(nonce) = <[u8; NONCE_LEN]>::try_from(nonce.as_ref()) else {
@@ -1446,6 +1478,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Ok(key) => key,
             Err(e) => return Ok(Err(Denied::Unsupported(format!("public key: {e}")))),
         };
+        // An iroh peer registers only its own key: the key QUIC proved is
+        // the one it would prove with, so it cannot register a name for
+        // anyone else.
+        if cx.peer().is_some_and(|peer| *peer != key) {
+            return Ok(Err(Denied::NotAuthorized));
+        }
         // Signed over the name, the key and the application's nonce: an
         // application that pinned this daemon's identity beforehand knows
         // the reply is this daemon's (re-review D1: a process on the
@@ -1473,6 +1511,16 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Some(r) if r.key == key => return Ok(Ok(identity)),
             Some(_) => return Ok(Err(Denied::NotAuthorized)),
             None => {}
+        }
+        // A peer the human has not approved as a host raises no prompt: its
+        // attempt is recorded for the review list, as any peer request is.
+        if cx.peer().is_some()
+            && !self.inner.broker.host_admits(
+                &crate::broker::principal_of(&cx),
+                "registering an application",
+            )
+        {
+            return Ok(Err(Denied::NotAuthorized));
         }
         let want = Want::Application {
             name: name.clone(),

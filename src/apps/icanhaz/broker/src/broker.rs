@@ -3519,6 +3519,12 @@ impl Hosts {
 
     /// May `origin` initiate requests? Strict ⇒ must be approved; else empty allowlist
     /// is permissive.
+    /// Whether the human approved `origin` by name: unlike
+    /// [`Hosts::is_allowed`], an empty list approves nobody.
+    pub fn is_approved(&self, origin: &str) -> bool {
+        self.allowed.contains(origin)
+    }
+
     pub fn is_allowed(&self, origin: &str) -> bool {
         if self.strict {
             self.allowed.contains(origin)
@@ -3610,6 +3616,32 @@ pub struct BrokerProvider {
 /// [`crate::applications::Applications::new`]: the registry holds the
 /// broker, so the broker cannot hold the registry, only this.
 pub type ServesHook = Arc<dyn Fn(&ProvidedRequest) -> Result<String, Denied> + Send + Sync>;
+
+impl BrokerProvider {
+    /// The host allowlist's gate, for a requester that is not a broker
+    /// request (an application registering over iroh): `true` when the
+    /// principal is not gated (the anonymous local peer, an application) or
+    /// the human approved it **by name** (an empty, permissive list approves
+    /// no one here: registering an application from another machine is
+    /// never a default); otherwise its attempt is recorded for the review
+    /// list, with `what` it asked for, and no prompt fires.
+    pub fn host_admits(&self, principal: &Principal, what: &str) -> bool {
+        if !matches!(
+            principal.kind,
+            PrincipalKind::WebOrigin | PrincipalKind::Peer
+        ) || is_anonymous(principal)
+        {
+            return true;
+        }
+        let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+        if hosts.is_approved(&principal.id) {
+            return true;
+        }
+        hosts.record_seen(&principal.id, what);
+        tracing::info!(requester = %principal.id, what, "request from an unapproved host: recorded, not prompted");
+        false
+    }
+}
 
 impl BrokerProvider {
     pub fn new(

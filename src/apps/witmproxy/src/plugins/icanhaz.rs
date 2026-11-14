@@ -239,6 +239,16 @@ impl PinFile {
         })
     }
 
+    /// The pins of `instance_root` under `address` as given (an iroh
+    /// daemon's `iroh:<node id>`, whose node id is the address).
+    pub fn keyed(instance_root: &Path, address: &str) -> Self {
+        Self {
+            path: instance_root.join(PINS_FILE),
+            address: address.to_string(),
+            identity: None,
+        }
+    }
+
     fn all(&self) -> Result<std::collections::BTreeMap<String, String>> {
         match std::fs::read_to_string(&self.path) {
             Ok(text) => serde_json::from_str(&text)
@@ -459,6 +469,75 @@ pub async fn start_for_command(
     start(options, instance_root).await
 }
 
+/// A client for the daemon on another machine at `locator`
+/// (`iroh:<node id>[?addr=…]`), over iroh, as witmproxy (the maintainer's
+/// decision; `modes.md`, "A remote daemon, over iroh").
+///
+/// The node id in the locator **is** the pin: dialling it succeeds only
+/// against the holder of that key. A `--plugins-icanhaz-pin`, or a pin
+/// recorded for that node id, must be the same id, or start is refused;
+/// nothing is learned on first use. witmproxy's iroh endpoint uses its
+/// application key as its node key, so the peer key QUIC proves to the
+/// daemon is the key witmproxy proves in `prove`. A daemon that is not
+/// there yet is not fatal (the first call connects); one that refuses
+/// witmproxy is.
+#[cfg(feature = "remote")]
+async fn connect_iroh(locator: &str, pin: Option<&str>, instance_root: &Path) -> Result<Icanhaz> {
+    let identity = icanhaz_client::remote::locator_identity(locator)
+        .with_context(|| format!("read --plugins-icanhaz `{locator}`"))?;
+    let address = format!("iroh:{identity}");
+    let pins = PinFile::keyed(instance_root, &address);
+    if let Some(pin) = pin {
+        let pin: ezcap::PublicKey = pin
+            .trim()
+            .parse()
+            .map_err(|e| anyhow::anyhow!("{e}"))
+            .with_context(|| format!("read --plugins-icanhaz-pin `{pin}`"))?;
+        anyhow::ensure!(
+            pin == identity,
+            "--plugins-icanhaz-pin {pin} is not the node id of {locator}: the locator's node \
+             id is the daemon's identity, and both must name the same daemon"
+        );
+    } else if let Some(recorded) = pins.recorded().context("read the recorded pin")? {
+        anyhow::ensure!(
+            recorded == identity,
+            "--plugins-icanhaz {locator}: witmproxy recorded {recorded} for this daemon, not \
+             the locator's node id; if the daemon was replaced on purpose, start once with \
+             `--plugins-icanhaz-pin {identity}`"
+        );
+    }
+    info!(
+        locator,
+        identity = %identity,
+        fingerprint = %icanhaz_client::session::fingerprint(&identity),
+        "trusting the icanhaz daemon over iroh as its node id"
+    );
+    let key = application_key(instance_root).context("load witmproxy's key")?;
+    let endpoint = icanhaz_client::remote::bind_endpoint(&key)
+        .await
+        .context("bind witmproxy's iroh endpoint")?;
+    let session = icanhaz_client::Session::new(daemons::APPLICATION, key, pins.trusting(identity))
+        .registering(REGISTER_REASON);
+    let client = icanhaz_client::remote::IrohClient::new(endpoint, locator, Some(session))
+        .with_context(|| format!("read --plugins-icanhaz `{locator}`"))?;
+    match Client::call(CONSENT_DEADLINE, client.establish()).await {
+        Ok(()) => info!(
+            locator,
+            "witmproxy's session with the icanhaz daemon is established over iroh"
+        ),
+        Err(icanhaz_client::CallError::Unreachable(err))
+            if icanhaz_client::session::is_refused(&err) =>
+        {
+            return Err(err).with_context(|| format!("the icanhaz daemon at {locator}"));
+        }
+        Err(err) => tracing::warn!(
+            locator,
+            "the icanhaz daemon is not reachable yet ({err}); witmproxy connects on first use"
+        ),
+    }
+    Ok(Icanhaz::new(Client::Iroh(client)))
+}
+
 pub(crate) async fn start_with(
     options: &IcanhazOptions,
     instance_root: &Path,
@@ -504,6 +583,18 @@ async fn start_mode(
             .context("connect to the icanhaz daemon")?,
             daemon: None,
         })),
+        #[cfg(feature = "remote")]
+        Mode::Iroh(locator) => Ok(Some(Running {
+            icanhaz: connect_iroh(&locator, options.pin.as_deref(), instance_root)
+                .await
+                .context("connect to the icanhaz daemon over iroh")?,
+            daemon: None,
+        })),
+        #[cfg(not(feature = "remote"))]
+        Mode::Iroh(locator) => anyhow::bail!(
+            "--plugins-icanhaz {locator}: this witm was built without the `remote` feature \
+             (rebuild with --features remote)"
+        ),
         Mode::Child => {
             // witmproxy itself connects over the child's Unix socket; a TCP
             // port is served only when the operator names one, for the
@@ -626,6 +717,8 @@ impl Icanhaz {
     pub fn sockets_opened(&self) -> Option<u64> {
         match &self.client {
             Client::Mux(mux) => Some(mux.sockets_opened()),
+            #[cfg(feature = "remote")]
+            Client::Iroh(iroh) => Some(iroh.connections_opened()),
             _ => None,
         }
     }
