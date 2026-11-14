@@ -797,6 +797,17 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
     pub icanhaz_lease: Option<u64>,
 
+    /// embedded, child, ws://, unix:: the most milliseconds one call a plugin
+    /// makes on a capability icanhaz serves (`inference`, `annotator`) may
+    /// take, a whole streamed completion included (default: 60000). Past it
+    /// the call is `unreachable`; the plugin's own event timeout usually
+    /// ends it first.
+    #[arg(
+        long = "plugins-inference-timeout-ms",
+        env = "PLUGINS_INFERENCE_TIMEOUT_MS"
+    )]
+    pub inference_timeout_ms: Option<u64>,
+
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
     #[arg(
         long = "timeout-ms",
@@ -1396,6 +1407,17 @@ pub struct PluginScopedConfig {
     /// their event capabilities do not match until icanhaz answers again.
     #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
     pub icanhaz_lease: Option<u64>,
+
+    /// embedded, child, ws://, unix:: the most milliseconds one call a plugin
+    /// makes on a capability icanhaz serves (`inference`, `annotator`) may
+    /// take, a whole streamed completion included (default: 60000). Past it
+    /// the call is `unreachable`; the plugin's own event timeout usually
+    /// ends it first.
+    #[arg(
+        long = "plugins-inference-timeout-ms",
+        env = "PLUGINS_INFERENCE_TIMEOUT_MS"
+    )]
+    pub inference_timeout_ms: Option<u64>,
 }
 
 impl PluginScopedConfig {
@@ -1415,6 +1437,7 @@ impl PluginScopedConfig {
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
             lease: self.icanhaz_lease,
+            inference_timeout_ms: self.inference_timeout_ms,
         }
     }
 }
@@ -1440,6 +1463,9 @@ pub struct IcanhazOptions {
     /// `--plugins-icanhaz-lease`: seconds the mirror is trusted after the
     /// daemon last answered; unset or `0` for as long as it is away.
     pub lease: Option<u64>,
+    /// `--plugins-inference-timeout-ms`: the bound on one call a plugin
+    /// makes on a capability icanhaz serves; unset for 60 000.
+    pub inference_timeout_ms: Option<u64>,
 }
 
 impl PluginConfig {
@@ -1453,6 +1479,7 @@ impl PluginConfig {
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
             lease: self.icanhaz_lease,
+            inference_timeout_ms: self.inference_timeout_ms,
         }
     }
 }

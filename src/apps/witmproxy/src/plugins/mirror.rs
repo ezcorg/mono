@@ -49,6 +49,13 @@
 //!
 //! The logger is not here: witmproxy grants it itself, in the store alone,
 //! and never sends it to the daemon (decision 4 of the mission).
+//!
+//! **Kinds the daemon serves** (`inference`, and `annotator` as a component
+//! grant for `icanhaz:annotate/annotate`) are recorded, not enforced: the
+//! daemon admits every call on them, so no scope is met or compiled here.
+//! The mirror only knows that the grant exists and when it is revoked, and
+//! hands its token to the plugin's resource ([`Mirror::served_token`]) so
+//! the provider stops handing the resource out once it is gone.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -68,6 +75,7 @@ use crate::plugins::icanhaz::{Icanhaz, kind_path};
 use crate::plugins::icanhaz_daemon::APPLICATION;
 use crate::wasm::Admission;
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::{CapabilityKind, EventKind};
+use icanhaz_client::ANNOTATE_INTERFACE;
 
 // ==============================================================================
 // The lease
@@ -188,6 +196,8 @@ struct Slot {
 enum SlotKind {
     Provider,
     Event(Program<'static>),
+    /// A kind the daemon serves: the token is all there is to hand out.
+    Served,
 }
 
 impl Slot {
@@ -216,6 +226,8 @@ enum Enforced {
     /// An event capability: its `when` compiled against the event
     /// environment.
     Event(Program<'static>),
+    /// A kind the daemon serves and admits itself: held, nothing to enforce.
+    Served,
 }
 
 #[derive(Default)]
@@ -254,22 +266,23 @@ fn kind_of_path(path: &str) -> Option<CapabilityKind> {
         EventKind::InboundContent,
         EventKind::Timer,
     ];
-    [
-        CapabilityKind::Annotator,
-        CapabilityKind::LocalStorage,
-        CapabilityKind::Clock,
-    ]
-    .into_iter()
-    .chain(events.into_iter().map(CapabilityKind::HandleEvent))
-    .find(|kind| kind_path(kind) == path)
+    // Not the annotator: since 0.0.9 it is a component grant the daemon
+    // serves, and a `provided` annotator grant left from before is not one
+    // witmproxy asks for (it enforces nothing, and a reinstall asks anew).
+    [CapabilityKind::LocalStorage, CapabilityKind::Clock]
+        .into_iter()
+        .chain(events.into_iter().map(CapabilityKind::HandleEvent))
+        .find(|kind| kind_path(kind) == path)
 }
 
 impl Held {
     fn of(grant: &HeldGrant) -> Self {
         // A plugin capability is a `provided` kind witmproxy declared,
-        // pinned to the very plugin it is held for. Anything else (a kind
-        // the daemon serves, another application's, a pin to another
-        // plugin) is not one witmproxy serves from here.
+        // pinned to the very plugin it is held for, or one of the two kinds
+        // the daemon serves, held for a plugin: `inference`, and a component
+        // grant for the annotate interface. Anything else (another
+        // application's kind, a pin to another plugin, another component) is
+        // not one witmproxy asked for.
         let kind = match &grant.kind {
             WireKind::Provided(p)
                 if p.app == APPLICATION
@@ -277,6 +290,12 @@ impl Held {
                     && p.pinned.as_deref() == grant.subject.as_deref() =>
             {
                 kind_of_path(&p.kind)
+            }
+            WireKind::Inference(_) if grant.subject.is_some() => Some(CapabilityKind::Inference),
+            WireKind::Component(c)
+                if grant.subject.is_some() && c.provides == ANNOTATE_INTERFACE =>
+            {
+                Some(CapabilityKind::Annotator)
             }
             _ => None,
         };
@@ -310,6 +329,7 @@ impl Held {
 enum Target {
     Provider(CapabilityKind, String, ezcap::Scope),
     Event(Program<'static>),
+    Served,
 }
 
 // ==============================================================================
@@ -443,6 +463,7 @@ impl Mirror {
                 Enforced::Nothing => continue,
                 Enforced::Provider => SlotKind::Provider,
                 Enforced::Event(program) => SlotKind::Event(program.clone()),
+                Enforced::Served => SlotKind::Served,
             };
             let key = (subject.clone(), kind_path(kind));
             // The most recent of several, as `best` chooses.
@@ -644,9 +665,18 @@ impl Mirror {
                 self.unenforce(token, &held.enforced);
                 Enforced::Event(program)
             }
+            Ok(Target::Served) => {
+                self.unenforce(token, &held.enforced);
+                Enforced::Served
+            }
             Err(why) => {
                 self.unenforce(token, &held.enforced);
                 match (&held.subject, &held.kind) {
+                    // An inference grant held only to be lent to the
+                    // plugin's annotator: nothing proposes it, as designed.
+                    (Some(subject), Some(kind)) if grants::served_by_daemon(kind) => {
+                        debug!(plugin = %subject, %kind, %why, "a grant the daemon serves is held, not handed out")
+                    }
                     (Some(subject), Some(kind)) => {
                         warn!(plugin = %subject, %kind, %why, "a capability held at icanhaz is disabled here")
                     }
@@ -679,6 +709,11 @@ impl Mirror {
         let Some(proposed) = proposals.get(&(subject.clone(), kind_path(kind))) else {
             return Err("no installed plugin proposes it".to_string());
         };
+        // The daemon admits every call on what it serves, against its own
+        // scope: there is nothing to meet here, only a plugin that asked.
+        if grants::served_by_daemon(kind) {
+            return Ok(Target::Served);
+        }
         if !held.daemon.is_canonical() {
             return Err(format!(
                 "the daemon's scope is not canonical: when `{}`, allow `{}`",
@@ -931,6 +966,37 @@ impl Mirror {
         }
     }
 
+    /// The token of the grant held for `subject`'s `kind` when the daemon
+    /// serves that kind (`inference`, `annotator`) and an installed plugin
+    /// of that subject asked for it: what the plugin's resource opens its
+    /// session with. `None` once it is revoked, lapsed or never held, so the
+    /// provider hands out nothing. The lease does not apply: the daemon
+    /// admits every call itself, so a stale copy cannot widen anything.
+    pub fn served_token(&self, subject: &str, kind: &CapabilityKind) -> Option<String> {
+        if self.poisoned() {
+            return None;
+        }
+        let snapshot = self.published.load();
+        match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
+            Some(slot) if matches!(slot.what, SlotKind::Served) && slot.live(Instant::now()) => {
+                Some(slot.token.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The grants a component grant held here was lent (`delegated`), as
+    /// the daemon last said: whether a held annotator still spends the
+    /// inference grant it should.
+    pub fn delegated_of(&self, token: &str) -> Option<Vec<String>> {
+        let st = self.state();
+        let held = st.entries.get(token)?.held.as_ref()?;
+        match &held.wire.kind {
+            WireKind::Component(c) => Some(c.delegated.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether `subject`'s event capability of `kind` admits `event`: the
     /// lease holds, a grant for it is in force, and its compiled `when`
     /// evaluates to `true` for the event.
@@ -945,7 +1011,7 @@ impl Mirror {
         let program = match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
             Some(slot) if slot.live(Instant::now()) => match &slot.what {
                 SlotKind::Event(program) => program,
-                SlotKind::Provider => return false,
+                SlotKind::Provider | SlotKind::Served => return false,
             },
             _ => return false,
         };

@@ -32,10 +32,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../../.git/refs");
 }
 
-/// Generate the `ezco:ezcap` CEL environments for the four provider resources
-/// from `./wit` and embed them, keyed by the capability-kind tag (`logger`,
-/// `annotator`, `local_storage`, `clock`). A scope clause is type-checked
-/// against these at registration time.
+/// Generate the `ezco:ezcap` CEL environments for the provider resources
+/// witmproxy serves from `./wit` and embed them, keyed by the capability-kind
+/// tag (`logger`, `local_storage`, `clock`). A scope clause is type-checked
+/// against these at registration time. `inference-client` and
+/// `annotator-client` have none: icanhaz serves them and admits their calls
+/// in its own inference environment.
 fn ezcap_envs() {
     let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default())
@@ -45,10 +47,6 @@ fn ezcap_envs() {
         &out,
         &[
             ("logger", &["witmproxy:plugin/capabilities.logger"]),
-            (
-                "annotator",
-                &["witmproxy:plugin/capabilities.annotator-client"],
-            ),
             (
                 "local_storage",
                 &["witmproxy:plugin/capabilities.local-storage-client"],

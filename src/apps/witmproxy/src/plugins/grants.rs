@@ -2,7 +2,7 @@
 //! Plugin capabilities are **icanhaz grants**: the registry embeds
 //! `icanhaz_broker::GrantStore` over the CEL environments `build.rs`
 //! generated from `wit/world.wit`, one membrane per provider capability kind
-//! (logger, annotator, local storage, clock). A plugin's granted provider
+//! witmproxy serves (logger, local storage, clock). A plugin's granted provider
 //! capability is issued as a grant when it is registered (which type-checks
 //! its `allow` clause), held by the plugin as an `installed-app` principal,
 //! and every resource method admits its call through that grant before doing
@@ -11,6 +11,9 @@
 //!
 //! Event capabilities (`handle-event`) are not grants: their `when` clause
 //! runs against the event environment in [`crate::plugins::WitmPlugin::can_handle`].
+//!
+//! `inference` and `annotator` are not here either: icanhaz serves them, and
+//! admits every call itself ([`served_by_daemon`], [`crate::wasm::served`]).
 
 use std::sync::{Arc, Mutex};
 
@@ -36,7 +39,6 @@ impl GrantKind for PluginKind {
     fn from_json(v: &serde_json::Value) -> Option<Self> {
         let kind = match v.get("kind")?.as_str()? {
             "logger" => CapabilityKind::Logger,
-            "annotator" => CapabilityKind::Annotator,
             "local_storage" => CapabilityKind::LocalStorage,
             "clock" => CapabilityKind::Clock,
             _ => return None,
@@ -75,15 +77,26 @@ pub fn principal(plugin_id: &str) -> Principal {
     }
 }
 
-/// The membrane tag for a provider capability kind; `None` for event kinds.
+/// The membrane tag for a provider capability kind witmproxy serves; `None`
+/// for event kinds and for the kinds icanhaz serves.
 pub fn tag_of(kind: &CapabilityKind) -> Option<&'static str> {
     match kind {
         CapabilityKind::Logger => Some("logger"),
-        CapabilityKind::Annotator => Some("annotator"),
         CapabilityKind::LocalStorage => Some("local_storage"),
         CapabilityKind::Clock => Some("clock"),
-        CapabilityKind::HandleEvent(_) => None,
+        CapabilityKind::Annotator | CapabilityKind::Inference | CapabilityKind::HandleEvent(_) => {
+            None
+        }
     }
+}
+
+/// Whether icanhaz serves `kind` (`inference`, `annotator`): the daemon
+/// holds the grant and admits every call against it, in its own
+/// environment for the kind, so witmproxy compiles nothing for it, mirrors
+/// no scope (only that the grant exists), and without a daemon does not
+/// offer it at all.
+pub fn served_by_daemon(kind: &CapabilityKind) -> bool {
+    matches!(kind, CapabilityKind::Inference | CapabilityKind::Annotator)
 }
 
 #[cfg(test)]
@@ -131,7 +144,6 @@ mod tests {
         let g = grants();
         for kind in [
             CapabilityKind::Logger,
-            CapabilityKind::Annotator,
             CapabilityKind::LocalStorage,
             CapabilityKind::Clock,
         ] {
@@ -141,6 +153,13 @@ mod tests {
             tag_of(&CapabilityKind::HandleEvent(EventKind::Request)),
             None
         );
+        // The kinds icanhaz serves have no membrane here: nothing of theirs
+        // is admitted in witmproxy.
+        for kind in [CapabilityKind::Annotator, CapabilityKind::Inference] {
+            assert_eq!(tag_of(&kind), None);
+            assert!(served_by_daemon(&kind));
+            assert!(issue(&g, kind, "state.calls < 1").is_err(), "{kind}");
+        }
     }
 
     #[test]

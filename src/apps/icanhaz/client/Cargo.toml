@@ -4,7 +4,7 @@ version = "0.0.0"
 license = "AGPL-3.0-only"
 edition = "2021"
 publish = false
-description = "What a native application embeds to use icanhaz without being a component: the daemon's wRPC transports (its multiplexed WebSocket, an in-memory pair, plain TCP) behind one client type, call deadlines, and the generated broker and configuration stubs."
+description = "What a native application embeds to use icanhaz without being a component: the daemon's wRPC transports (its multiplexed WebSocket, an in-memory pair, plain TCP) behind one client type, call deadlines, and the generated broker, configuration, inference and annotate stubs."
 
 [lib]
 path = "src/lib.rs"

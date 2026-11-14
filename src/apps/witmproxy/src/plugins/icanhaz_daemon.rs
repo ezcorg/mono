@@ -105,6 +105,11 @@ pub enum ConsentMode {
     Surface,
     /// Refuse everything.
     Deny,
+    /// Approve every question, as a human at the tray who says yes to all
+    /// (tests: `auto` refuses the kinds the daemon serves, `inference` and
+    /// a component grant, by design, and the operator's `configuration`).
+    #[cfg(test)]
+    Yes,
 }
 
 impl ConsentMode {
@@ -114,6 +119,8 @@ impl ConsentMode {
             None | Some("") | Some("auto") => Ok(ConsentMode::Auto),
             Some("surface") => Ok(ConsentMode::Surface),
             Some("deny") => Ok(ConsentMode::Deny),
+            #[cfg(test)]
+            Some("test-yes") => Ok(ConsentMode::Yes),
             Some(other) => {
                 anyhow::bail!("--plugins-icanhaz-consent `{other}`: expected auto, surface or deny")
             }
@@ -126,6 +133,8 @@ impl ConsentMode {
             ConsentMode::Auto => "auto-for:witmproxy",
             ConsentMode::Surface => "surface",
             ConsentMode::Deny => "deny",
+            #[cfg(test)]
+            ConsentMode::Yes => "auto",
         }
     }
 }
@@ -581,6 +590,13 @@ mod embedded {
         /// process lists, narrows and revokes through.
         grants: std::sync::Arc<std::sync::Mutex<GrantStore>>,
         pairings: std::sync::Arc<std::sync::Mutex<Pairings>>,
+        /// What the tray in this process configures through (tests): the
+        /// declared configuration and the inference providers it reloads.
+        #[cfg(test)]
+        configuration: (
+            std::sync::Arc<icanhaz_host::configuration::Registry>,
+            std::sync::Arc<icanhaz_host::providers::Providers>,
+        ),
     }
 
     impl EmbeddedDaemon {
@@ -619,6 +635,11 @@ mod embedded {
                 .await
                 .context("open the embedded daemon's store")?;
             let (grants, pairings) = (GrantStore::shared(), Pairings::shared());
+            #[cfg(test)]
+            let configuration = (
+                std::sync::Arc::clone(&services.registry),
+                std::sync::Arc::clone(&services.providers),
+            );
             let mut task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(daemon::run(
                 config,
                 std::sync::Arc::clone(&grants),
@@ -659,12 +680,26 @@ mod embedded {
                 ready,
                 grants,
                 pairings,
+                #[cfg(test)]
+                configuration,
             })
         }
 
         /// The daemon's grant store, as a tray in this process holds it.
         pub fn grants(&self) -> &std::sync::Arc<std::sync::Mutex<GrantStore>> {
             &self.grants
+        }
+
+        /// The declared configuration and the inference providers, as the
+        /// tray in this process edits them (tests).
+        #[cfg(test)]
+        pub fn configuration(
+            &self,
+        ) -> &(
+            std::sync::Arc<icanhaz_host::configuration::Registry>,
+            std::sync::Arc<icanhaz_host::providers::Providers>,
+        ) {
+            &self.configuration
         }
 
         /// The daemon's pairings, which the tray's narrow and revoke forget.
@@ -699,6 +734,11 @@ mod embedded {
                 "auto: witmproxy's plugins as proposed, nothing else".to_string(),
             ),
             ConsentMode::Deny => (Consent::AutoDeny, "deny".to_string()),
+            #[cfg(test)]
+            ConsentMode::Yes => (
+                Consent::AutoApprove,
+                "yes to everything (tests)".to_string(),
+            ),
             ConsentMode::Surface => {
                 use icanhaz_host::approve::{PendingConsent, open_approval_page, serve_approval};
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

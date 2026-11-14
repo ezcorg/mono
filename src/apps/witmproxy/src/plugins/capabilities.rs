@@ -48,6 +48,13 @@ impl Capability {
         grants: &Grants,
         scope: &ezcap::Scope,
     ) -> Result<()> {
+        if grants::served_by_daemon(&self.inner.kind) {
+            // The daemon type-checks it, in its environment for the kind.
+            return scope
+                .canonical()
+                .map(drop)
+                .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind));
+        }
         match grants::tag_of(&self.inner.kind) {
             None => env
                 .compile(&scope.when)
@@ -109,6 +116,18 @@ impl Capability {
         self.inner.scope.allow = canonical.allow;
         let held_elsewhere =
             authority == Authority::Daemon && self.inner.kind != CapabilityKind::Logger;
+        // `inference` and `annotator` are icanhaz's to admit: their `allow`
+        // is written in the daemon's inference environment, which is not
+        // witmproxy's to compile (it is type-checked there, at
+        // `request-for`). Nothing is issued here, with or without a daemon:
+        // without one, neither capability exists.
+        if grants::served_by_daemon(&self.inner.kind) {
+            if let Some(old) = self.token.take() {
+                grants::lock(grants).revoke(&old);
+            }
+            self.when = None;
+            return Ok(());
+        }
         match grants::tag_of(&self.inner.kind) {
             None if held_elsewhere => {
                 env.compile(&self.inner.scope.when)
@@ -171,6 +190,7 @@ impl std::fmt::Display for CapabilityKind {
             CapabilityKind::Logger => write!(f, "logger"),
             CapabilityKind::LocalStorage => write!(f, "local_storage"),
             CapabilityKind::Clock => write!(f, "clock"),
+            CapabilityKind::Inference => write!(f, "inference"),
             CapabilityKind::HandleEvent(event_kind) => {
                 write!(f, "handle_event_{event_kind}")
             }

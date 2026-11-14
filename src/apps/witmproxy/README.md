@@ -203,7 +203,7 @@ a daemon that fails gets nothing and is believed in nothing.
   never re-pins by itself.
 
 **Where grants live.** In every mode with a daemon, a plugin's local
-storage, clock and annotator capabilities and its event capabilities are
+storage and clock capabilities and its event capabilities are
 grants the daemon holds for witmproxy, one per capability, for the plugin
 (the tray shows `<plugin id> (witmproxy)`). witmproxy declares its plugin
 kinds there by WIT, so the daemon type-checks a narrowing as witmproxy would;
@@ -221,6 +221,20 @@ key that asks for no more, asks nothing again; an upgrade that asks for
 more is asked about, and keeps what it had if refused. Plugins in
 `--plugin-dir` are decided the same way. Removing a plugin releases its
 grants there and clears its storage. With `off`, witmproxy's own store is authoritative, as before.
+
+**What the daemon serves: `inference` and `annotator`.** A model and a
+labeller are not served by witmproxy at all: their grants are held at the
+daemon for the plugin (an `inference` grant; for the annotator a component
+grant on `icanhaz:annotate/annotate@0.1.0`, lent an inference grant), and
+the daemon admits every call itself, so their `allow` is written in the
+daemon's inference environment (`state.tokens < 30000`,
+`call.args.request.model == "claude-haiku-5-5"`) and holds however many
+calls are in flight. witmproxy holds the tokens and carries the calls,
+each bounded by `--plugins-inference-timeout-ms` (default 60000); the
+plugin never sees a key or a token. A revocation at the tray ends a
+completion in flight and the provider stops handing the resource out. With
+`off` neither exists. An owned daemon's `auto` consent refuses both (a
+human decides what spends money: use `surface`, or the tray's daemon).
 
 witmproxy saves its copy in its database: a start with the daemon away
 serves from it (after waiting up to 3 s for the daemon, and saying so in the
@@ -362,7 +376,67 @@ The witmproxy plugin WIT interface is automatically published to [GitHub Contain
 
 ```sh
 # Fetch the WIT interface for plugin development
-wkg get --format wit witmproxy:plugin@0.0.8 --output plugin.wit
+wkg get --format wit witmproxy:plugin@0.0.9 --output plugin.wit
+```
+
+What a plugin can ask for (`capability-kind` in `witmproxy:plugin@0.0.9`),
+and where its scope's `allow` is admitted:
+
+| Capability | Resource | Served by | `allow` is evaluated |
+| --- | --- | --- | --- |
+| `handle-event(…)` | (the plugin runs) | witmproxy | `when`, per event, over the event |
+| `logger` | `logger` | witmproxy | per call, in witmproxy (`call.args.message`) |
+| `local-storage` | `local-storage-client` | witmproxy | per call, in witmproxy (`call.args.key`) |
+| `clock` | `clock-client` | witmproxy | per call, in witmproxy |
+| `inference` | `inference-client` | icanhaz | per call, at the daemon (`state.tokens`, `state.day_tokens`, `call.args.request.model`) |
+| `annotator` | `annotator-client` | icanhaz | the budget of the inference grant lent to it, at the daemon |
+
+A model, under a budget the daemon enforces (the request asks for a bound
+on its output: left to the daemon, a call reserves its 4,096-token ceiling):
+
+```rust
+// manifest: Capability { kind: CapabilityKind::Inference,
+//     scope: Scope { when: "true".into(), allow: "state.tokens < 30000".into() } }
+if let Some(model) = cp.inference().await {
+    let request = CompletionRequest {
+        model: "claude-haiku-5-5".to_string(),
+        system: Some("Answer in one word.".to_string()),
+        messages: vec![Message { role: Role::User, content: "Colour of the sky?".to_string() }],
+        max_tokens: 64,
+        temperature: None,
+    };
+    match model.complete(request).await {
+        Ok(done) => { /* done.text, done.usage.output_tokens */ }
+        Err(ServiceError::Capability(CapabilityError::Denied(why))) => { /* over budget: `why` is the scope's sentence */ }
+        Err(ServiceError::Capability(CapabilityError::Unavailable)) => { /* revoked */ }
+        Err(ServiceError::Unreachable(_) | ServiceError::Failed(_)) => { /* carry on without it */ }
+    }
+}
+```
+
+`stream` returns the text as a `stream<u8>` and a future for the usage (or
+what went wrong). Labels for a feed, waiting at most 200 ms; what is not
+ready is `pending` and is annotated in the background, so the next load
+finds it stored:
+
+```rust
+// manifest: Capability { kind: CapabilityKind::Annotator,
+//     scope: Scope { when: "true".into(), allow: "state.tokens < 50000".into() } }
+// (`allow` is the budget of the inference grant asked for on the plugin's
+// behalf; a plugin that also asks for `inference` lends its own, and then
+// the annotator's `allow` must be `true`.)
+if let Some(annotator) = cp.annotator().await {
+    let items = vec![AnnotationItem {
+        subject: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+        medium: "video".to_string(),
+        metadata: vec![AnnotationField { name: "title".to_string(), value: title }],
+        context: vec![],
+        parts: vec![],
+    }];
+    for outcome in annotator.annotate(items, 200).await.unwrap_or_default() {
+        if outcome.verdict == Some(AnnotationVerdict::NotWorthIt) { /* hide it */ }
+    }
+}
 ```
 
 ###

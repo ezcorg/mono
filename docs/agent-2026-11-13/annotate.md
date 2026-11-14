@@ -603,3 +603,50 @@ A fresh reviewer read the diff; what changed.
   determinism instead (template `t2`). Thinking blocks emit no text. The
   default model is `claude-haiku-5-5`.
 - **CLI.** Revokes both grants before reporting either failure.
+
+## As built (through witmproxy)
+
+`annotator-client.annotate(items, wait-ms)` in
+`src/apps/witmproxy/src/wasm/served.rs`; the grants in `plugins/icanhaz.rs`
+(`decide_annotator`); see inference.md, "As built (the plugin's side)",
+for sessions, deadlines and errors, which the two share.
+
+- **The WIT** mirrors `icanhaz:annotate/types` field for field, the names
+  prefixed (`annotation-item`, `annotation-outcome`, `annotation-status`,
+  ...) since they share witmproxy's `capabilities` interface. `mode` and
+  `rubric` are not offered: the wait decides what is asked, and the rubric
+  is the user's, at the tray.
+- **The grant.** A component grant on `icanhaz:annotate/annotate@0.1.0`
+  (provider: the shipped default), asked with `allow: true`, lent the
+  plugin's inference grant, or one asked for on its behalf whose scope is
+  the annotator capability's `allow` (its budget, in the inference
+  environment). Held at the daemon, recorded by the mirror; the provider
+  stops handing the annotator out once it is revoked.
+- **The call.** `annotate(items, stored)` first (no model, no tokens). Its
+  `pending` outcomes are the misses. Each miss waits on the task already
+  annotating its canonical subject (the outcome's `subject`), or on the
+  one this call starts for the rest; the table is read and written under
+  one hold of its lock, so two calls cannot both start a subject, and the
+  same subject twice in a call is one item of the batch. The task is
+  `annotate(misses, complete)` on its own tokio task, bounded by the
+  deadline and not cancelled when the wait runs out; its result is
+  published on a `watch` every waiter reads, and the subjects leave the
+  table when it is done. The call waits `min(wait-ms, deadline)`; what is
+  not ready stays `pending`. A task that failed makes its items `failed`
+  (or `denied`, with the gate's sentence) for the callers that waited on
+  it.
+- **The figure.** At most **four** tasks in flight per plugin
+  (`MAX_ANNOTATE_TASKS`), each at most the component's 64 items: past
+  that a call answers from the store and leaves the rest `pending`.
+- **Errors.** `error.denied` is `capability(denied(…))`, `invalid` and
+  `failed` are `failed`; a daemon that does not answer is `unreachable`;
+  an outcome count that does not match the items is `failed`.
+- **Tests** (`plugins/inference_tests.rs`, in every mode), under `echo`
+  with the rule `clickbait: you won't believe` and the model `echo`: the
+  outcomes carry the rule's label and the policy's verdict
+  (`annotated, model, not-worth-it, clickbait=1000`; the other item
+  `undecided`); a second call is all `store`; `wait-ms` 0 on unseen items is
+  all `pending` and a later call finds them stored; two overlapping calls
+  for the same unseen items are both answered from one task; the lent
+  inference grant is held, lent and not handed to the plugin; a
+  revocation stops the provider handing the annotator out.

@@ -120,7 +120,42 @@ pub mod bindings {
             },
         });
     }
+
+    /// `inference.wit`'s `inference-client` world: an application that holds
+    /// an `inference` grant (for itself or for a subject) opens a session on
+    /// it and completes through the daemon's providers; the key never
+    /// leaves the daemon. Errors are the daemon's strings: an `Err` from
+    /// `open` or `complete` is the gate's, a kind-2 frame in the stream the
+    /// provider's.
+    pub mod inference {
+        wit_bindgen_wrpc::generate!({
+            world: "inference-client",
+            path: "../wit",
+        });
+    }
+
+    /// The shipped `annotate` capability's client world
+    /// (`icanhaz:annotate/annotate-client`): a session on a component grant
+    /// for `icanhaz:annotate/annotate@0.1.0`, which the daemon serves on
+    /// every transport like any store component.
+    pub mod annotate {
+        wit_bindgen_wrpc::generate!({
+            world: "icanhaz:annotate/annotate-client",
+            path: "../capabilities/annotate/wit",
+        });
+    }
 }
+
+/// The annotate client stub: `open`, then `session.annotate` and `rubric`.
+pub use bindings::annotate::icanhaz::annotate::annotate;
+/// The annotate records (`item`, `outcome`, `mode`, ...).
+pub use bindings::annotate::icanhaz::annotate::types as annotate_types;
+/// The inference client stub: `open`, then `session.complete` and `models`.
+pub use bindings::inference::icanhaz::nocap::inference;
+
+/// The interface the shipped annotate capability provides: what a
+/// `component` request names to be lent it.
+pub const ANNOTATE_INTERFACE: &str = "icanhaz:annotate/annotate@0.1.0";
 
 /// The applications client stub: `hello`, `prove`, `register`, `held`, ...
 pub use bindings::applications::icanhaz::nocap::applications;
@@ -229,6 +264,38 @@ impl Client {
             Err(_) => Err(CallError::Deadline(deadline)),
         }
     }
+}
+
+// ==============================================================================
+// Served handles
+// ==============================================================================
+
+/// A handle the daemon serves (an `inference` or `annotate` session, a
+/// file descriptor), as the generated stubs pass it: owned, or borrowed for
+/// one call.
+pub use wrpc_transport::{ResourceBorrow, ResourceOwn};
+
+/// The wRPC instance the daemon releases served handles on
+/// (`icanhaz:nocap/resources`, `nocap.wit`): not a component export, so no
+/// stub is generated for it.
+pub const RESOURCES_INSTANCE: &str = "icanhaz:nocap/resources@0.1.0";
+
+/// Release a handle the daemon serves, so it does not live until the
+/// connection closes (wRPC carries no drop of its own). Returns whether a
+/// live handle was released; only the connection that minted it can.
+pub async fn release_handle(client: &Client, handle: Bytes) -> anyhow::Result<bool> {
+    use wrpc_transport::InvokeExt as _;
+    let no_paths: [&[Option<usize>]; 0] = [];
+    let ((released,), _) = client
+        .invoke_values::<_, (Bytes,), (bool,), _>(
+            (),
+            RESOURCES_INSTANCE,
+            "drop",
+            (handle,),
+            no_paths,
+        )
+        .await?;
+    Ok(released)
 }
 
 impl From<MuxClient> for Client {

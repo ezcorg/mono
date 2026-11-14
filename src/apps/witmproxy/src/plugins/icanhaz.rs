@@ -56,9 +56,9 @@ use icanhaz_client::applications::{
 };
 use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope;
 use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
-    CapabilityKind as WireKind, Denied, ProvidedRequest,
+    CapabilityKind as WireKind, ComponentRequest, Denied, InferenceRequest, ProvidedRequest,
 };
-use icanhaz_client::{CONTROL_DEADLINE, Client, configuration};
+use icanhaz_client::{ANNOTATE_INTERFACE, CONTROL_DEADLINE, Client, configuration};
 use tracing::{info, warn};
 
 use crate::config::IcanhazOptions;
@@ -73,6 +73,12 @@ use crate::wasm::bindgen::{ActualInput, InputSchema, InputType, UserInput};
 /// refusal, not our deadline, is what a human who walked away produces.
 const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
 
+/// `--plugins-inference-timeout-ms` unset: a minute for one completion or
+/// one annotate call, streamed or not. The plugin's own event timeout (ten
+/// seconds by default) usually ends the wait first; the bound is what keeps
+/// a background annotation from waiting on a stalled daemon for ever.
+pub const DEFAULT_INFERENCE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// witmproxy's handle on the icanhaz daemon, wherever it runs. Cheap to clone.
 /// witmproxy is an application at that daemon (in-process, or by its key on
 /// every socket), so plugin grants and settings live there.
@@ -82,6 +88,9 @@ pub struct Icanhaz {
     /// `--plugins-icanhaz-lease`: how long the mirror is trusted after the
     /// daemon last answered (zero: for as long as it is away).
     lease: Duration,
+    /// `--plugins-inference-timeout-ms`: the bound on one call a plugin
+    /// makes on a capability the daemon serves (see [`crate::wasm::served`]).
+    inference_timeout: Duration,
     /// Run with a `request-for` reply's token before the reply is applied
     /// (tests: a revocation racing an install, driven through `decide`).
     #[cfg(test)]
@@ -544,11 +553,17 @@ pub(crate) async fn start_with(
     overrides: &StartOverrides,
 ) -> Result<Option<Running>> {
     let lease = Duration::from_secs(options.lease.unwrap_or(0));
+    let inference_timeout = options
+        .inference_timeout_ms
+        .map_or(DEFAULT_INFERENCE_TIMEOUT, Duration::from_millis);
     Ok(start_mode(options, instance_root, overrides)
         .await
         .context("bring up the configured mode")?
         .map(|running| Running {
-            icanhaz: running.icanhaz.with_lease(lease),
+            icanhaz: running
+                .icanhaz
+                .with_lease(lease)
+                .with_inference_timeout(inference_timeout),
             daemon: running.daemon,
         }))
 }
@@ -686,9 +701,22 @@ impl Icanhaz {
         Self {
             client,
             lease: Duration::ZERO,
+            inference_timeout: DEFAULT_INFERENCE_TIMEOUT,
             #[cfg(test)]
             reply_hook: None,
         }
+    }
+
+    /// The same handle, with calls on the capabilities the daemon serves
+    /// bounded by `timeout` (`--plugins-inference-timeout-ms`).
+    pub fn with_inference_timeout(mut self, timeout: Duration) -> Self {
+        self.inference_timeout = timeout;
+        self
+    }
+
+    /// The bound on one call a plugin makes on `inference` or `annotator`.
+    pub fn inference_timeout(&self) -> Duration {
+        self.inference_timeout
     }
 
     /// The same handle, running `hook` with each `request-for` reply's
@@ -815,7 +843,9 @@ impl Icanhaz {
 
     /// Ask for `kind` on `subject`'s behalf under `scope`: consent at the
     /// daemon, which may wait on a human. The daemon's refusal is the inner
-    /// `Err`; no answer at all is the outer.
+    /// `Err`; no answer at all is the outer. `kind` is asked for as one of
+    /// witmproxy's provided kinds pinned to the subject, or, for
+    /// `inference`, as the daemon's own kind.
     pub async fn request_for(
         &self,
         subject: &str,
@@ -823,22 +853,30 @@ impl Icanhaz {
         scope: &ezcap::Scope,
         reason: &str,
     ) -> Result<Result<HeldGrant, Denied>> {
-        let want = WireKind::Provided(ProvidedRequest {
-            kind: kind_path(kind),
-            app: daemons::APPLICATION.to_string(),
-            pinned: Some(subject.to_string()),
-            declaration: None,
-        });
+        self.request_wire(subject, &wanted(subject, kind), scope, reason)
+            .await
+            .with_context(|| format!("ask icanhaz for {} for {subject}", kind_path(kind)))
+    }
+
+    /// [`Icanhaz::request_for`] for any kind on the wire: a provided kind,
+    /// or one the daemon serves (`inference`, a component grant).
+    async fn request_wire(
+        &self,
+        subject: &str,
+        want: &WireKind,
+        scope: &ezcap::Scope,
+        reason: &str,
+    ) -> Result<Result<HeldGrant, Denied>> {
         let scope = Scope {
             when: scope.when.clone(),
             allow: scope.allow.clone(),
         };
         Client::call(
             CONSENT_DEADLINE,
-            apps::request_for(&self.client, (), subject, &want, &scope, reason),
+            apps::request_for(&self.client, (), subject, want, &scope, reason),
         )
         .await
-        .with_context(|| format!("ask icanhaz for {} for {subject}", kind_path(kind)))
+        .with_context(|| format!("ask icanhaz on {subject}'s behalf"))
     }
 
     /// Tighten a held grant in place (`applications.restrict`): what a
@@ -931,8 +969,14 @@ impl Icanhaz {
         self.declare_kinds()
             .await
             .context("declare the plugin kinds before asking")?;
-        for cap in capabilities.iter_mut() {
+        // The annotator last: it is lent an inference grant, decided first.
+        let mut annotator = None;
+        for (at, cap) in capabilities.iter_mut().enumerate() {
             let kind = cap.inner.kind;
+            if kind == CapabilityKind::Annotator {
+                annotator = Some(at);
+                continue;
+            }
             let proposed = match proposal_of(cap) {
                 None => {
                     cap.granted = true;
@@ -945,76 +989,219 @@ impl Icanhaz {
                     continue;
                 }
             };
-            let held = mirror.held_for(subject, &kind);
-            // Kept without asking (F1): only what an installed plugin of
-            // this very publisher holds, for the same component, or for an
-            // upgrade whose proposal it contains.
-            if let Some((token, held)) = &held {
-                let kept = match reuse {
-                    Reuse::SameComponent => true,
-                    Reuse::Upgrade => held.contains(&proposed),
-                    Reuse::Never => false,
-                };
-                if kept {
-                    if *held != proposed && held.contains(&proposed) {
-                        self.narrow_held(mirror, subject, &kind, token, held, &proposed)
-                            .await
-                            .context("narrow the held grant to the proposal")?;
-                    }
-                    cap.granted = mirror.enforces(subject, &kind);
-                    info!(plugin = subject, kind = %kind_path(&kind), granted = cap.granted, "capability already held at icanhaz");
-                    continue;
-                }
-            }
-            // Asked first; what was held is released only once the new one
-            // is approved (F5), so a refusal leaves the installed version
-            // what it had.
             let why = format!("{} ({reason})", describe(&kind));
-            match self
-                .request_for(subject, &kind, &proposed, &why)
+            let want = wanted(subject, &kind);
+            cap.granted = self
+                .decide_one(
+                    mirror,
+                    subject,
+                    reuse,
+                    &kind,
+                    &want,
+                    &proposed,
+                    &why,
+                    |_| true,
+                )
                 .await
-                .with_context(|| format!("ask icanhaz about {}", kind_path(&kind)))?
-            {
-                Ok(granted) => {
-                    let new = granted.token.clone();
-                    #[cfg(test)]
-                    if let Some(hook) = &self.reply_hook {
-                        (hook.0)(new.clone()).await;
-                    }
-                    mirror.apply_reply(granted).await;
-                    cap.granted = mirror.enforces(subject, &kind);
-                    if cap.granted {
-                        info!(plugin = subject, kind = %kind_path(&kind), "capability approved and held at icanhaz");
-                    } else {
-                        warn!(plugin = subject, kind = %kind_path(&kind), "capability approved with a scope witmproxy cannot enforce, or revoked already; left ungranted");
-                    }
-                    if let Some((old, _)) = held
-                        && old != new
-                    {
-                        match self
-                            .release(&old)
-                            .await
-                            .context("release the grant the new one replaces")?
-                        {
-                            Ok(_) => mirror.released(&old),
-                            Err(denied) => {
-                                warn!(plugin = subject, kind = %kind_path(&kind), why = %denied_text(&denied), "icanhaz refused to release the replaced grant")
-                            }
-                        }
-                    }
-                }
-                Err(denied) => {
-                    info!(plugin = subject, kind = %kind_path(&kind), why = %denied_text(&denied), "capability refused");
-                    cap.granted = held.is_some() && reuse != Reuse::Never && {
-                        // A refused upgrade keeps what the installed
-                        // version holds, enforced as the meet with the new
-                        // proposal (never wider than either).
-                        mirror.enforces(subject, &kind)
-                    };
-                }
+                .with_context(|| format!("decide {}", kind_path(&kind)))?;
+        }
+        if let Some(at) = annotator {
+            let granted = self
+                .decide_annotator(mirror, subject, reuse, reason, capabilities, at)
+                .await
+                .context("decide the annotator")?;
+            if let Some(cap) = capabilities.get_mut(at) {
+                cap.granted = granted;
             }
         }
         Ok(())
+    }
+
+    /// One wanted capability (`kind`, asked for as `want` under `proposed`):
+    /// kept if held and `reuse` allows it (and `keep` says the held grant
+    /// is still the right one), else asked for, with the grant it replaces
+    /// released only once the new one is approved. Returns whether the
+    /// capability is granted now.
+    #[allow(clippy::too_many_arguments)]
+    async fn decide_one(
+        &self,
+        mirror: &Mirror,
+        subject: &str,
+        reuse: Reuse,
+        kind: &CapabilityKind,
+        want: &WireKind,
+        proposed: &ezcap::Scope,
+        why: &str,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let held = mirror.held_for(subject, kind);
+        // Kept without asking (F1): only what an installed plugin of
+        // this very publisher holds, for the same component, or for an
+        // upgrade whose proposal it contains.
+        if let Some((token, held)) = &held {
+            let kept = keep(token)
+                && match reuse {
+                    Reuse::SameComponent => true,
+                    Reuse::Upgrade => held.contains(proposed),
+                    Reuse::Never => false,
+                };
+            if kept {
+                if held != proposed && held.contains(proposed) {
+                    self.narrow_held(mirror, subject, kind, token, held, proposed)
+                        .await
+                        .context("narrow the held grant to the proposal")?;
+                }
+                let granted = mirror.enforces(subject, kind);
+                info!(plugin = subject, kind = %kind_path(kind), granted, "capability already held at icanhaz");
+                return Ok(granted);
+            }
+        }
+        // Asked first; what was held is released only once the new one
+        // is approved (F5), so a refusal leaves the installed version
+        // what it had.
+        match self
+            .request_wire(subject, want, proposed, why)
+            .await
+            .with_context(|| format!("ask icanhaz about {}", kind_path(kind)))?
+        {
+            Ok(granted) => {
+                let new = granted.token.clone();
+                #[cfg(test)]
+                if let Some(hook) = &self.reply_hook {
+                    (hook.0)(new.clone()).await;
+                }
+                mirror.apply_reply(granted).await;
+                let enforced = mirror.enforces(subject, kind);
+                if enforced {
+                    info!(plugin = subject, kind = %kind_path(kind), "capability approved and held at icanhaz");
+                } else {
+                    warn!(plugin = subject, kind = %kind_path(kind), "capability approved with a scope witmproxy cannot enforce, or revoked already; left ungranted");
+                }
+                if let Some((old, _)) = held
+                    && old != new
+                {
+                    match self
+                        .release(&old)
+                        .await
+                        .context("release the grant the new one replaces")?
+                    {
+                        Ok(_) => mirror.released(&old),
+                        Err(denied) => {
+                            warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "icanhaz refused to release the replaced grant")
+                        }
+                    }
+                }
+                Ok(enforced)
+            }
+            Err(denied) => {
+                info!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "capability refused");
+                // A refused upgrade keeps what the installed version
+                // holds, enforced as the meet with the new proposal
+                // (never wider than either).
+                Ok(held.is_some() && reuse != Reuse::Never && mirror.enforces(subject, kind))
+            }
+        }
+    }
+
+    /// The annotator: a component grant for the shipped annotate interface,
+    /// lent the inference grant its model calls spend. That is the plugin's
+    /// own when it asks for `inference` too (and then the annotator's
+    /// `allow` must be `true`: the inference grant's scope is the budget);
+    /// otherwise an inference grant is asked for on the plugin's behalf,
+    /// with the annotator's `allow` as its scope, in the daemon's inference
+    /// environment (`state.tokens < 30000`). That grant is held for the
+    /// plugin like any other (the tray lists and revokes it) but never
+    /// handed to the plugin as a resource: it asked for no model. A held
+    /// annotator is kept only while it is lent the inference grant held now.
+    async fn decide_annotator(
+        &self,
+        mirror: &Mirror,
+        subject: &str,
+        reuse: Reuse,
+        reason: &str,
+        capabilities: &[PluginCapability],
+        at: usize,
+    ) -> Result<bool> {
+        let Some(cap) = capabilities.get(at) else {
+            return Ok(false);
+        };
+        let budget = match proposal_of(cap) {
+            Some(Ok(scope)) => scope,
+            _ => {
+                warn!(
+                    plugin = subject,
+                    "the annotator not asked for: its `allow` has no canonical form"
+                );
+                return Ok(false);
+            }
+        };
+        let own = capabilities
+            .iter()
+            .find(|c| c.inner.kind == CapabilityKind::Inference);
+        let inference = CapabilityKind::Inference;
+        match own {
+            Some(own) if !own.granted => {
+                info!(
+                    plugin = subject,
+                    "the annotator not asked for: the inference it would spend was not granted"
+                );
+                return Ok(false);
+            }
+            Some(_) if budget.allow != "true" => {
+                warn!(plugin = subject, allow = %budget.allow, "the annotator not asked for: with the plugin's own inference grant lent to it, its budget is that grant's scope, so its `allow` must be `true`");
+                return Ok(false);
+            }
+            Some(_) => {}
+            None => {
+                let why = format!("{} ({reason})", describe_lent());
+                let granted = self
+                    .decide_one(
+                        mirror,
+                        subject,
+                        reuse,
+                        &inference,
+                        &wanted(subject, &inference),
+                        &budget,
+                        &why,
+                        |_| true,
+                    )
+                    .await
+                    .context("decide the annotator's inference grant")?;
+                // Not enforced (the plugin proposes no `inference`), only
+                // held: what is lent is the token.
+                let _ = granted;
+            }
+        }
+        let Some((lent, _)) = mirror.held_for(subject, &inference) else {
+            info!(
+                plugin = subject,
+                "the annotator not asked for: no inference grant is held to lend it"
+            );
+            return Ok(false);
+        };
+        let want = WireKind::Component(ComponentRequest {
+            provides: ANNOTATE_INTERFACE.to_string(),
+            provider: None,
+            delegated: vec![lent.clone()],
+            source: None,
+        });
+        let proposed = ezcap::Scope {
+            when: "true".to_string(),
+            allow: "true".to_string(),
+        };
+        let annotator = CapabilityKind::Annotator;
+        let why = format!("{} ({reason})", describe(&annotator));
+        self.decide_one(
+            mirror,
+            subject,
+            reuse,
+            &annotator,
+            &want,
+            &proposed,
+            &why,
+            |token| mirror.delegated_of(token).as_deref() == Some(std::slice::from_ref(&lent)),
+        )
+        .await
     }
 
     /// Narrow a held grant to a proposal it contains, at the daemon, so the
@@ -1072,18 +1259,33 @@ pub enum Reuse {
 /// generated by `build.rs` from `./wit`.
 pub const PLUGIN_WIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plugin-wit.wasm"));
 
-/// The provider resources a plugin can be granted at the daemon, by kind
-/// path: every one but the logger, which witmproxy grants itself. Each gets
-/// an admission environment at the daemon, built from [`PLUGIN_WIT`].
+/// The provider resources witmproxy serves that a plugin can be granted at
+/// the daemon, by kind path: every one but the logger, which witmproxy
+/// grants itself, and the two the daemon serves (`inference`, `annotator`),
+/// which are asked for as the daemon's own kinds (`wanted`). Each gets an
+/// admission environment at the daemon, built from [`PLUGIN_WIT`].
 pub fn provider_kinds() -> Vec<String> {
-    [
-        CapabilityKind::LocalStorage,
-        CapabilityKind::Clock,
-        CapabilityKind::Annotator,
-    ]
-    .iter()
-    .map(kind_path)
-    .collect()
+    [CapabilityKind::LocalStorage, CapabilityKind::Clock]
+        .iter()
+        .map(kind_path)
+        .collect()
+}
+
+/// What witmproxy asks the daemon for, for `subject`'s capability `kind`:
+/// one of its provided kinds, pinned to the subject; `inference` itself
+/// (any model the scope allows: `models` is left empty and the scope's
+/// `call.args.request.model` says which); for the annotator, see
+/// `Icanhaz::decide_annotator`, which names the lent grant.
+fn wanted(subject: &str, kind: &CapabilityKind) -> WireKind {
+    match kind {
+        CapabilityKind::Inference => WireKind::Inference(InferenceRequest { models: Vec::new() }),
+        _ => WireKind::Provided(ProvidedRequest {
+            kind: kind_path(kind),
+            app: daemons::APPLICATION.to_string(),
+            pinned: Some(subject.to_string()),
+            declaration: None,
+        }),
+    }
 }
 
 /// The event kinds, by kind path: opaque at the daemon (their `when` runs
@@ -1193,6 +1395,7 @@ pub fn kind_path(kind: &CapabilityKind) -> String {
             "witmproxy:plugin/capabilities.local-storage-client".to_string()
         }
         CapabilityKind::Clock => "witmproxy:plugin/capabilities.clock-client".to_string(),
+        CapabilityKind::Inference => "witmproxy:plugin/capabilities.inference-client".to_string(),
         CapabilityKind::HandleEvent(event) => {
             format!("witmproxy:plugin/capabilities.handle-event.{event}")
         }
@@ -1202,11 +1405,18 @@ pub fn kind_path(kind: &CapabilityKind) -> String {
 fn describe(kind: &CapabilityKind) -> &'static str {
     match kind {
         CapabilityKind::Logger => "logging",
-        CapabilityKind::Annotator => "content annotation",
+        CapabilityKind::Annotator => "labelling content under your rubric",
         CapabilityKind::LocalStorage => "local storage",
         CapabilityKind::Clock => "the clock",
+        CapabilityKind::Inference => "a model",
         CapabilityKind::HandleEvent(_) => "handling proxy events",
     }
+}
+
+/// The reason shown for an inference grant asked for on a plugin's behalf,
+/// to be lent to its annotator.
+fn describe_lent() -> &'static str {
+    "the model calls its content labelling makes"
 }
 
 #[cfg(test)]
@@ -1332,10 +1542,6 @@ mod tests {
                     r#"call.args.key == "x""#,
                 ],
             ),
-            (
-                CapabilityKind::Annotator,
-                &["state.calls < 5", "call.args.nope == 1"],
-            ),
         ];
         let (mut accepted, mut refused) = (0, 0);
         for (kind, scopes) in cases {
@@ -1364,9 +1570,59 @@ mod tests {
             }
         }
         assert!(
-            accepted >= 6 && refused >= 5,
+            accepted >= 5 && refused >= 4,
             "{accepted} accepted, {refused} refused"
         );
+        daemon.task.abort();
+    }
+
+    /// A kind the daemon serves has no environment here: its scope is
+    /// type-checked there, in the daemon's inference environment, when it
+    /// is asked for.
+    #[tokio::test]
+    async fn the_daemon_type_checks_what_it_serves() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        let ask = |allow: &str| {
+            let icanhaz = daemon.icanhaz.clone();
+            let scope = ezcap::Scope::allow(allow);
+            async move {
+                icanhaz
+                    .request_wire(
+                        "@ezco/agreement",
+                        &wanted("@ezco/agreement", &CapabilityKind::Inference),
+                        &scope,
+                        "agreement",
+                    )
+                    .await
+                    .expect("the daemon answers")
+            }
+        };
+        for ok in [
+            "state.tokens < 30000",
+            "state.day_tokens < 200000 && state.tokens < 30000",
+            r#"call.args.request.model == "echo""#,
+        ] {
+            assert!(ask(ok).await.is_ok(), "{ok}");
+        }
+        for bad in ["call.args.key == \"x\"", "state.tokens < \"many\""] {
+            assert!(
+                matches!(ask(bad).await, Err(Denied::InvalidScope(_))),
+                "{bad}"
+            );
+        }
+        let local = grants::builtin().expect("the built-in environments");
+        for kind in [CapabilityKind::Inference, CapabilityKind::Annotator] {
+            assert!(
+                grants::tag_of(&kind).is_none(),
+                "{kind}: no environment here"
+            );
+            assert!(
+                local
+                    .check_scope(&PluginKind(kind), &ezcap::Scope::allow("state.tokens < 5"))
+                    .is_err(),
+                "{kind}"
+            );
+        }
         daemon.task.abort();
     }
 
@@ -1560,8 +1816,20 @@ mod tests {
             [
                 "witmproxy:plugin/capabilities.local-storage-client",
                 "witmproxy:plugin/capabilities.clock-client",
-                "witmproxy:plugin/capabilities.annotator-client",
             ]
+        );
+        // The kinds the daemon serves are asked for as its own.
+        assert!(
+            !declared
+                .kinds
+                .iter()
+                .any(|k| k.ends_with("annotator-client"))
+        );
+        assert!(
+            !declared
+                .kinds
+                .iter()
+                .any(|k| k.ends_with("inference-client"))
         );
         assert!(!declared.kinds.iter().any(|k| k.ends_with("logger")));
         assert_eq!(declared.opaque.len(), 5);

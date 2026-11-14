@@ -13084,8 +13084,9 @@ dependencies = [
 
 [[package]]
 name = "witmproxy"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
+ "annotate-core",
  "anyhow",
  "arc-swap",
  "argon2",

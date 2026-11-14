@@ -23,20 +23,21 @@ use wasmtime_wasi_http::WasiHttpCtx;
 use wasmtime_wasi_http::p3::bindings::http::types::ErrorCode;
 
 mod runtime;
+pub mod served;
 
 use crate::events::content::InboundContent;
 use crate::plugins::capabilities::Capability;
 use crate::plugins::grants::{self, Grants};
 use crate::plugins::limits::{BreachRecorder, LimitKind, ResolvedLimits};
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
-    CapabilityKind, HostAnnotatorClient, HostAnnotatorClientWithStore, HostCapabilityProvider,
-    HostCapabilityProviderWithStore, HostClockClient, HostClockClientWithStore, HostContent,
-    HostContentWithStore, HostLocalStorageClient, HostLocalStorageClientWithStore, HostLogger,
-    HostLoggerWithStore,
+    CapabilityKind, HostCapabilityProvider, HostCapabilityProviderWithStore, HostClockClient,
+    HostClockClientWithStore, HostContent, HostContentWithStore, HostLocalStorageClient,
+    HostLocalStorageClientWithStore, HostLogger, HostLoggerWithStore,
 };
 use bindgen::ezco::ezcap::types::CapabilityError;
 use icanhaz_broker::broker::bindings::icanhaz::nocap::types::Denied;
 pub use runtime::Runtime;
+pub use served::{AnnotatorClient, InferenceClient, Served};
 
 pub mod bindgen;
 
@@ -170,6 +171,7 @@ pub struct CapabilityProvider {
     annotator: Option<AnnotatorClient>,
     local_storage: Option<LocalStorageClient>,
     clock: Option<ClockClient>,
+    inference: Option<InferenceClient>,
 }
 
 impl CapabilityProvider {
@@ -202,6 +204,12 @@ impl CapabilityProvider {
         self
     }
 
+    /// Set the inference capability
+    pub fn with_inference(mut self, inference: InferenceClient) -> Self {
+        self.inference = Some(inference);
+        self
+    }
+
     /// Returns a clone of the logger if granted
     pub fn logger(&self) -> Option<Logger> {
         self.logger.clone()
@@ -220,6 +228,11 @@ impl CapabilityProvider {
     /// Returns a clone of the clock client if granted
     pub fn clock(&self) -> Option<ClockClient> {
         self.clock.clone()
+    }
+
+    /// Returns a clone of the inference client if granted
+    pub fn inference(&self) -> Option<InferenceClient> {
+        self.inference.clone()
     }
 }
 
@@ -240,6 +253,14 @@ impl CapabilityProvider {
     /// was never compiled into the store) still gets its resource, and that
     /// resource refuses every call as `Unavailable`; it is never admitted
     /// unchecked.
+    ///
+    /// `served` is the plugin's side of the capabilities icanhaz serves
+    /// (`inference`, `annotator`; see [`served`]): their resources are
+    /// handed out only with a daemon, and only while the mirror holds a
+    /// live grant of that kind for the plugin's subject, whose token the
+    /// resource then carries. Otherwise the provider returns `none`, as for
+    /// any ungranted capability.
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         capabilities: &[Capability],
         local_storage: Option<LocalStorageClient>,
@@ -248,10 +269,25 @@ impl CapabilityProvider {
         grants: &Grants,
         plugin_id: &str,
         mirror: Option<(&crate::plugins::mirror::Mirror, &str)>,
+        served: Option<&Arc<Served>>,
     ) -> Self {
         let mut provider = CapabilityProvider::new();
         for cap in capabilities {
             if !cap.granted {
+                continue;
+            }
+            if grants::served_by_daemon(&cap.inner.kind) {
+                let token = mirror
+                    .and_then(|(mirror, subject)| mirror.served_token(subject, &cap.inner.kind));
+                if let (Some(served), Some(token)) = (served, token) {
+                    let served = Arc::clone(served);
+                    provider = match cap.inner.kind {
+                        CapabilityKind::Inference => {
+                            provider.with_inference(InferenceClient::new(served, token))
+                        }
+                        _ => provider.with_annotator(AnnotatorClient::new(served, token)),
+                    };
+                }
                 continue;
             }
             let adm = match (grants::tag_of(&cap.inner.kind), &cap.token, mirror) {
@@ -273,8 +309,8 @@ impl CapabilityProvider {
                         Logger::with_limits(limits, Arc::clone(&breaches)).with_admission(adm),
                     );
                 }
-                CapabilityKind::Annotator => {
-                    provider = provider.with_annotator(AnnotatorClient::new().with_admission(adm));
+                CapabilityKind::Annotator | CapabilityKind::Inference => {
+                    // Handed out above, from the mirror, or not at all.
                 }
                 CapabilityKind::LocalStorage => {
                     if let Some(client) = local_storage.clone() {
@@ -291,24 +327,6 @@ impl CapabilityProvider {
         }
         provider
     }
-}
-
-#[derive(Clone, Default)]
-pub struct AnnotatorClient {
-    admission: Admission,
-}
-
-impl AnnotatorClient {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_admission(mut self, admission: Admission) -> Self {
-        self.admission = admission;
-        self
-    }
-
-    pub fn annotate(&self, _content: &InboundContent) {}
 }
 
 /// Custom StreamProducer for body streaming
@@ -1255,41 +1273,6 @@ impl<T> HostLocalStorageClientWithStore<T> for WitmProxy {
     }
 }
 
-impl<T> HostAnnotatorClientWithStore<T> for WitmProxy {
-    async fn annotate(
-        accessor: &Accessor<T, Self>,
-        self_: Resource<AnnotatorClient>,
-        content: Resource<InboundContent>,
-    ) -> wasmtime::Result<Result<(), CapabilityError>> {
-        let res = accessor.with(|mut access| {
-            let state: &mut WitmProxyCtxView = &mut access.get();
-            let annotator = state.table.get(&self_)?;
-            let content = state.table.get(&content)?;
-            Ok::<_, wasmtime::component::ResourceTableError>(
-                match admit(&annotator.admission, "annotate", Vec::new(), 0) {
-                    Ok(()) => {
-                        annotator.annotate(content);
-                        Ok(())
-                    }
-                    Err(denied) => Err(denied),
-                },
-            )
-        })?;
-        Ok(res)
-    }
-
-    async fn drop(
-        accessor: &Accessor<T, Self>,
-        rep: Resource<AnnotatorClient>,
-    ) -> wasmtime::Result<()> {
-        accessor.with(|mut access| {
-            let state: &mut WitmProxyCtxView = &mut access.get();
-            state.table.delete(rep)
-        })?;
-        Ok(())
-    }
-}
-
 /// One log level's host method: admit through the logger's scope, then log.
 macro_rules! logger_level {
     ($name:ident) => {
@@ -1428,6 +1411,25 @@ impl<T> HostCapabilityProviderWithStore<T> for WitmProxy {
             .unwrap_or(None))
     }
 
+    async fn inference(
+        accessor: &Accessor<T, Self>,
+        cap: Resource<CapabilityProvider>,
+    ) -> wasmtime::Result<Option<Resource<InferenceClient>>> {
+        Ok(accessor
+            .with(|mut access| {
+                let state: &mut WitmProxyCtxView = &mut access.get();
+                let provider = state.table.get(&cap)?;
+                match provider.inference() {
+                    Some(client) => Ok::<
+                        Option<Resource<InferenceClient>>,
+                        wasmtime::component::ResourceTableError,
+                    >(Some(state.table.push(client)?)),
+                    None => Ok(None),
+                }
+            })
+            .unwrap_or(None))
+    }
+
     async fn clock(
         accessor: &Accessor<T, Self>,
         cap: Resource<CapabilityProvider>,
@@ -1466,7 +1468,6 @@ impl bindgen::witmproxy::plugin::capabilities::Host for WitmProxyCtxView<'_> {}
 impl HostContent for WitmProxyCtxView<'_> {}
 impl HostCapabilityProvider for WitmProxyCtxView<'_> {}
 impl HostLocalStorageClient for WitmProxyCtxView<'_> {}
-impl HostAnnotatorClient for WitmProxyCtxView<'_> {}
 impl HostLogger for WitmProxyCtxView<'_> {}
 impl HostClockClient for WitmProxyCtxView<'_> {}
 
@@ -1515,8 +1516,7 @@ mod admission_tests {
         let kind = match tag {
             "logger" => CapabilityKind::Logger,
             "local_storage" => CapabilityKind::LocalStorage,
-            "clock" => CapabilityKind::Clock,
-            _ => CapabilityKind::Annotator,
+            _ => CapabilityKind::Clock,
         };
         let token = grants::lock(&grants)
             .issue_scoped(
@@ -1558,10 +1558,6 @@ mod admission_tests {
             LocalStorageClient::new().admitted("get", "k", None),
             Err(CapabilityError::Unavailable)
         ));
-        assert!(matches!(
-            admit(&AnnotatorClient::new().admission, "annotate", Vec::new(), 0),
-            Err(CapabilityError::Unavailable)
-        ));
         assert!(
             Logger::new()
                 .with_admission(Admission::Unchecked)
@@ -1594,7 +1590,9 @@ mod admission_tests {
             cap(CapabilityKind::Logger),
             cap(CapabilityKind::Clock),
             cap(CapabilityKind::LocalStorage),
+            // icanhaz's to serve: without a daemon, not handed out at all.
             cap(CapabilityKind::Annotator),
+            cap(CapabilityKind::Inference),
         ];
         let build = |caps: &[Capability]| {
             CapabilityProvider::build(
@@ -1604,6 +1602,7 @@ mod admission_tests {
                 BreachRecorder::new("ezco/test"),
                 &grants,
                 "ezco/test",
+                None,
                 None,
             )
         };
@@ -1623,15 +1622,7 @@ mod admission_tests {
                 .admitted("get", "k", None),
             Err(CapabilityError::Unavailable)
         ));
-        assert!(matches!(
-            admit(
-                &provider.annotator().expect("granted").admission,
-                "annotate",
-                Vec::new(),
-                0
-            ),
-            Err(CapabilityError::Unavailable)
-        ));
+        assert!(provider.annotator().is_none() && provider.inference().is_none());
 
         // Once the scopes are compiled into the store, the same capabilities admit.
         let env = cel_cxx::Env::builder().build().expect("env");

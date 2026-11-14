@@ -1,6 +1,6 @@
 [package]
 name = "witmproxy"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 authors = ["Theodore Brockman <iam@theo.lol>"]
 description = "A WASM-in-the-middle proxy"
@@ -147,6 +147,9 @@ zeroize = "1"
 rpassword = "7"
 sha2 = "0.11.0"
 arc-swap = "1.9"
+# The inference gate's own words (`annotate_core::refusal`): how a refusal
+# by the daemon is told from a failure, by where it came from.
+annotate-core = { version = "0.1.0", path = "../icanhaz/capabilities/annotate/core" }
 
 # SO_ORIGINAL_DST: where a connection the transparent proxy accepted was
 # really going, which only the kernel's conntrack knows.

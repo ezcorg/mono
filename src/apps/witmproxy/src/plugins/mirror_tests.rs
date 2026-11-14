@@ -561,3 +561,127 @@ async fn a_feed_that_panics_is_restarted_and_fails_closed_meanwhile() {
     assert!(runs.load(Ordering::SeqCst) >= 2);
     supervised.abort();
 }
+
+// ------------------------------------------------------------------------------
+// Kinds the daemon serves (`inference`, `annotator`)
+// ------------------------------------------------------------------------------
+
+fn served(token: &str, subject: Option<&str>, kind: WireKind, revision: u64) -> HeldGrant {
+    HeldGrant {
+        token: token.to_string(),
+        subject: subject.map(str::to_string),
+        kind,
+        scope: WireScope {
+            when: "true".to_string(),
+            allow: "state.tokens < 1000".to_string(),
+        },
+        expires_in_secs: None,
+        summary: String::new(),
+        revision,
+    }
+}
+
+fn inference_kind() -> WireKind {
+    WireKind::Inference(
+        icanhaz_client::bindings::broker::icanhaz::nocap::types::InferenceRequest {
+            models: vec![],
+        },
+    )
+}
+
+fn annotate_kind(provides: &str, lent: &str) -> WireKind {
+    WireKind::Component(
+        icanhaz_client::bindings::broker::icanhaz::nocap::types::ComponentRequest {
+            provides: provides.to_string(),
+            provider: None,
+            delegated: vec![lent.to_string()],
+            source: None,
+        },
+    )
+}
+
+/// Recorded, not enforced: the token is handed to the resource of the
+/// plugin it is held for, which asked for it, and to no other; nothing is
+/// adopted into the store; a revocation takes it away.
+#[test]
+fn a_served_grant_is_handed_only_to_the_plugin_it_is_held_for() {
+    let m = mirror();
+    let other = "@ezco/other";
+    m.set_proposals(
+        PLUGIN,
+        &[cap(
+            CapabilityKind::Inference,
+            "true",
+            "state.tokens < 1000",
+        )],
+    );
+    m.set_proposals(other, &[cap(CapabilityKind::Inference, "true", "true")]);
+    assert!(apply(
+        &m,
+        served("t-inf", Some(PLUGIN), inference_kind(), 1)
+    ));
+    let inference = CapabilityKind::Inference;
+    assert_eq!(m.served_token(PLUGIN, &inference).as_deref(), Some("t-inf"));
+    // Another plugin, proposing the same kind, is handed nothing of it.
+    assert_eq!(m.served_token(other, &inference), None);
+    // Nothing of it is admitted here: no copy in the store.
+    assert!(matches!(
+        m.provider_admission(PLUGIN, &inference, PLUGIN),
+        Admission::Denied
+    ));
+    assert!(grants::lock(&m.grants).counter("t-inf", "calls").is_none());
+    // Revoked at the daemon: gone.
+    assert!(m.apply("t-inf", 2, HeldState::Revoked));
+    assert_eq!(m.served_token(PLUGIN, &inference), None);
+}
+
+/// Held for nobody, for a plugin that does not propose the kind (the
+/// inference grant lent to an annotator), or a component grant for another
+/// interface: recorded, never handed out.
+#[test]
+fn a_served_grant_nothing_proposes_is_held_and_not_handed_out() {
+    let m = mirror();
+    m.set_proposals(
+        PLUGIN,
+        &[cap(
+            CapabilityKind::Annotator,
+            "true",
+            "state.tokens < 1000",
+        )],
+    );
+    apply(&m, served("lent", Some(PLUGIN), inference_kind(), 1));
+    apply(&m, served("own", None, inference_kind(), 2));
+    apply(
+        &m,
+        served(
+            "elsewhere",
+            Some(PLUGIN),
+            annotate_kind("example:other/annotate@0.1.0", "lent"),
+            3,
+        ),
+    );
+    assert_eq!(m.served_token(PLUGIN, &CapabilityKind::Inference), None);
+    assert_eq!(
+        m.held_for(PLUGIN, &CapabilityKind::Inference)
+            .map(|(t, _)| t)
+            .as_deref(),
+        Some("lent"),
+        "held, to be lent"
+    );
+    assert_eq!(m.served_token(PLUGIN, &CapabilityKind::Annotator), None);
+    apply(
+        &m,
+        served(
+            "annotator",
+            Some(PLUGIN),
+            annotate_kind(icanhaz_client::ANNOTATE_INTERFACE, "lent"),
+            4,
+        ),
+    );
+    assert_eq!(
+        m.served_token(PLUGIN, &CapabilityKind::Annotator)
+            .as_deref(),
+        Some("annotator")
+    );
+    assert_eq!(m.delegated_of("annotator"), Some(vec!["lent".to_string()]));
+}

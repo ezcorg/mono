@@ -73,6 +73,10 @@ pub struct PluginRegistry {
     /// across events (a fresh `Store` is created per event for isolation).
     /// Guarded by a `Mutex` for lazy get-or-create behind a shared `&self`.
     local_storage: Mutex<HashMap<String, LocalStorageClient>>,
+    /// With a daemon, each plugin's side of the capabilities icanhaz serves
+    /// (its `inference` and `annotate` sessions, its annotation work in
+    /// flight), by subject, so they outlive an event.
+    served: Mutex<HashMap<String, Arc<crate::wasm::Served>>>,
     /// Cached, pre-resolved `InstancePre` per plugin id. Import resolution /
     /// type-checking is the expensive part of instantiation; caching it means a
     /// plugin's second and subsequent events don't re-pay that cost.
@@ -180,6 +184,7 @@ impl PluginRegistry {
             mirror: None,
             settings_seen: Mutex::new(HashMap::new()),
             local_storage: Mutex::new(HashMap::new()),
+            served: Mutex::new(HashMap::new()),
             instance_pre_cache: Mutex::new(HashMap::new()),
             instance_pre_resolutions: AtomicUsize::new(0),
             breaches: Mutex::new(HashMap::new()),
@@ -286,6 +291,7 @@ impl PluginRegistry {
     }
 
     /// Forget a removed plugin's storage: a later install starts empty.
+    /// Its sessions at the daemon go too (released there, best effort).
     fn clear_storage(&self, subject: &str) {
         let mut map = match self.local_storage.lock() {
             Ok(map) => map,
@@ -293,6 +299,20 @@ impl PluginRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         map.remove(subject);
+        if let Some(served) = Self::lock_cache(&self.served).remove(subject) {
+            tokio::spawn(async move { served.close().await });
+        }
+    }
+
+    /// The plugin `subject` names' side of the capabilities icanhaz serves,
+    /// created on first use; `None` without a daemon, where neither exists.
+    pub fn served_for(&self, subject: &str) -> Option<Arc<crate::wasm::Served>> {
+        let icanhaz = self.icanhaz.as_deref()?;
+        Some(Arc::clone(
+            Self::lock_cache(&self.served)
+                .entry(subject.to_string())
+                .or_insert_with(|| crate::wasm::Served::new(icanhaz.clone())),
+        ))
     }
 
     /// A point-in-time snapshot of the plugin map. Cheap (one `Arc` clone);
@@ -710,10 +730,11 @@ impl PluginRegistry {
                 decided
             }
             _ => {
-                plugin
-                    .capabilities
-                    .iter_mut()
-                    .for_each(|cap| cap.granted = true);
+                // Without a daemon nothing serves `inference` or `annotator`:
+                // they are not granted, and the provider returns `none`.
+                plugin.capabilities.iter_mut().for_each(|cap| {
+                    cap.granted = !crate::plugins::grants::served_by_daemon(&cap.inner.kind)
+                });
                 Ok(())
             }
         }
@@ -1655,6 +1676,7 @@ impl PluginRegistry {
                 &self.grants,
                 plugin_id.as_str(),
                 self.mirror.as_deref().map(|m| (m, subject.as_str())),
+                self.served_for(&subject).as_ref(),
             );
             let cap_resource = store.data_mut().table.push(provider)?;
             // The tenant's values over the global ones; the global ones alone

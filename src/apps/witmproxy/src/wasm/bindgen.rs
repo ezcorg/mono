@@ -3,9 +3,8 @@ pub use crate::events::content::InboundContent;
 pub use crate::wasm::bindgen::exports::witmproxy::plugin::witm_plugin::{
     ActualInput, ConfigureError, Event, InputSchema, InputType, PluginManifest, UserInput,
 };
-pub use crate::wasm::{
-    AnnotatorClient, CapabilityProvider, ClockClient, LocalStorageClient, Logger,
-};
+pub use crate::wasm::served::{AnnotatorClient, InferenceClient};
+pub use crate::wasm::{CapabilityProvider, ClockClient, LocalStorageClient, Logger};
 
 wasmtime::component::bindgen!({
     world: "witmproxy:plugin/plugin",
@@ -17,6 +16,7 @@ wasmtime::component::bindgen!({
     with: {
         "witmproxy:plugin/capabilities.capability-provider": CapabilityProvider,
         "witmproxy:plugin/capabilities.annotator-client": AnnotatorClient,
+        "witmproxy:plugin/capabilities.inference-client": InferenceClient,
         "witmproxy:plugin/capabilities.local-storage-client": LocalStorageClient,
         "witmproxy:plugin/capabilities.logger": Logger,
         "witmproxy:plugin/capabilities.clock-client": ClockClient,
@@ -220,6 +220,9 @@ impl Serialize for witmproxy::plugin::capabilities::CapabilityKind {
             witmproxy::plugin::capabilities::CapabilityKind::Clock => {
                 serializer.serialize_str("clock")
             }
+            witmproxy::plugin::capabilities::CapabilityKind::Inference => {
+                serializer.serialize_str("inference")
+            }
         }
     }
 }
@@ -252,6 +255,7 @@ impl<'de> Deserialize<'de> for witmproxy::plugin::capabilities::CapabilityKind {
                         Ok(witmproxy::plugin::capabilities::CapabilityKind::LocalStorage)
                     }
                     "clock" => Ok(witmproxy::plugin::capabilities::CapabilityKind::Clock),
+                    "inference" => Ok(witmproxy::plugin::capabilities::CapabilityKind::Inference),
 
                     // New flat snake_case event handlers
                     "handle_event_connect" => Ok(
@@ -287,6 +291,7 @@ impl<'de> Deserialize<'de> for witmproxy::plugin::capabilities::CapabilityKind {
                             "annotator",
                             "local_storage",
                             "clock",
+                            "inference",
                             "handle_event_connect",
                             "handle_event_request",
                             "handle_event_response",
@@ -309,6 +314,7 @@ impl<'de> Deserialize<'de> for witmproxy::plugin::capabilities::CapabilityKind {
                         "annotator",
                         "local_storage",
                         "clock",
+                        "inference",
                         "handle_event_connect",
                         "handle_event_request",
                         "handle_event_response",
@@ -446,6 +452,10 @@ impl PartialEq for witmproxy::plugin::capabilities::CapabilityKind {
             (
                 witmproxy::plugin::capabilities::CapabilityKind::Clock,
                 witmproxy::plugin::capabilities::CapabilityKind::Clock,
+            ) => true,
+            (
+                witmproxy::plugin::capabilities::CapabilityKind::Inference,
+                witmproxy::plugin::capabilities::CapabilityKind::Inference,
             ) => true,
             _ => false,
         }

@@ -46,7 +46,24 @@ struct Under {
     /// put another one there.
     ws: Option<std::net::SocketAddr>,
     stop: Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>,
+    /// How the operator configures this daemon (its inference backends,
+    /// the annotate rubric), as the tray or `icanhaz config` would.
+    configure: Configure,
     _dir: tempfile::TempDir,
+}
+
+/// The operator's hand on a daemon's own configuration: over the daemon's
+/// Unix socket from this uid (what `icanhaz config` does: a `configuration`
+/// grant, then `configuration-editor.set`), or, for an embedded daemon, the
+/// tray's in-process registry.
+#[derive(Clone)]
+pub(crate) enum Configure {
+    Wire(Client),
+    #[cfg(feature = "embedded")]
+    InProcess(
+        Arc<icanhaz_host::configuration::Registry>,
+        Arc<icanhaz_host::providers::Providers>,
+    ),
 }
 
 /// The tray's narrow and revoke, at the daemon. An embedded daemon's grant
@@ -165,10 +182,16 @@ fn as_witmproxy(root: &std::path::Path, ready: &crate::plugins::icanhaz_daemon::
 /// `child`, through `start`: the binary named, the data directory the
 /// default (`<instance root>/icanhaz`), no TCP port.
 async fn under_child() -> Under {
+    under_child_consenting(None).await
+}
+
+/// [`under_child`], its consent `consent` (`--plugins-icanhaz-consent`).
+async fn under_child_consenting(consent: Option<&str>) -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
         mode: Some("child".to_string()),
         bin: Some(icanhazd()),
+        consent: consent.map(str::to_string),
         ..Default::default()
     };
     let running = icanhaz::start_with(&options, root.path(), &overrides())
@@ -187,6 +210,7 @@ async fn under_child() -> Under {
         grants: TrayGrants::Wire(as_witmproxy(root.path(), daemon.ready())),
         stranger: Some(Client::mux(&unix_of(daemon.ready())).expect("url")),
         ws: None,
+        configure: Configure::Wire(Client::mux(&unix_of(daemon.ready())).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
     }
@@ -276,6 +300,7 @@ async fn under_remote() -> Under {
                 .parse()
                 .expect("an address"),
         ),
+        configure: Configure::Wire(Client::mux(&unix_of(daemon.ready())).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -352,6 +377,7 @@ async fn under_iroh() -> Under {
         grants: TrayGrants::Wire(tray()),
         stranger: Some(Client::mux(&unix).expect("url")),
         ws: None,
+        configure: Configure::Wire(Client::mux(&unix).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -361,9 +387,16 @@ async fn under_iroh() -> Under {
 /// for the tray is the embedder's own (in-memory) client.
 #[cfg(feature = "embedded")]
 async fn under_embedded() -> Under {
+    under_embedded_consenting(None).await
+}
+
+/// [`under_embedded`], its consent `consent` (`--plugins-icanhaz-consent`).
+#[cfg(feature = "embedded")]
+async fn under_embedded_consenting(consent: Option<&str>) -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
         mode: Some("embedded".to_string()),
+        consent: consent.map(str::to_string),
         ..Default::default()
     };
     let running = icanhaz::start_with(&options, root.path(), &overrides())
@@ -379,11 +412,14 @@ async fn under_embedded() -> Under {
         Arc::clone(embedded.grants()),
         Arc::clone(embedded.pairings()),
     );
+    let (registry, providers) = embedded.configuration();
+    let configure = Configure::InProcess(Arc::clone(registry), Arc::clone(providers));
     Under {
         tray: running.icanhaz.client().clone(),
         grants,
         stranger: None,
         ws: None,
+        configure,
         icanhaz: running.icanhaz,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
@@ -1844,3 +1880,8 @@ async fn a_command_beside_a_running_child_uses_it() {
     );
     running.daemon.expect("owned").stop().await;
 }
+
+/// The capabilities icanhaz serves (`inference`, `annotator`), through the
+/// proxy, under the daemons above.
+#[path = "inference_tests.rs"]
+mod inference;

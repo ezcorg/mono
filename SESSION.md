@@ -2014,3 +2014,28 @@ Review 5 (E4, E9, E10) and the remote daemon over iroh, found while building:
   `--plugins-icanhaz-pin`.
 - Two iroh endpoints with one node key (two witmproxy processes sharing an
   instance root) would both dial as the same peer; not tried.
+
+Inference and annotate through witmproxy (the `inference-w` stream), found while building:
+
+- An embedded daemon stopped mid-stream leaves a completion's stream
+  neither ended nor failed: the tasks writing the reply outlive the
+  aborted daemon task, holding the in-memory duplex open. A plugin's call
+  then ends only at `--plugins-inference-timeout-ms`. Ending every
+  invocation's tasks with the daemon (or closing the local listener's
+  duplexes) would make it immediate, as it is for a child.
+- A daemon that ends a completion on revocation (`session::grant_scoped`,
+  `take_until`) ends it at once, without an ending frame: a client cannot
+  tell a revocation from a broken stream except by asking. witmproxy asks
+  (`applications.held`); a kind-2 frame `inference denied: Revoked` before
+  the end would say it.
+- `auto-for:<owner>` (witmproxy's default `auto` consent for a child or
+  embedded daemon) refuses `inference` and component grants by design, so
+  under it a plugin's `inference` and `annotator` are never granted; they
+  need `surface` (a human), or a daemon somebody else runs. Whether an
+  owned daemon should approve its owner's `request-for` of `inference`
+  under a stated budget is the maintainer's call.
+- `modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
+  failed once in a full `check-witmproxy.sh` run (the `--features remote`
+  pass) with `database is locked` at `register_plugin`; it passed in the
+  other two passes and three times alone. A SQLite busy timeout on the
+  test database, or one connection, would rule it out.

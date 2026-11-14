@@ -1,6 +1,6 @@
 # `inference`: icanhaz inference for witmproxy plugins
 
-Status: design; not started (waits on `grants`).
+Status: built (daemon budgets; the plugin's side through witmproxy, 0.0.9).
 
 ## Problem
 
@@ -132,6 +132,25 @@ real-model test is the first thing that needs it.)
   counters persist and a paired re-request continues them); cannot name a model outside
   its scope; cannot learn the key (it never leaves the daemon); cannot
   hold the proxy (deadline; its event timeout).
+- **A hostile plugin, through witmproxy** (verified by the plugin's side,
+  "As built (the plugin's side)" below): it cannot name another plugin's
+  session, token or subject. Its resource is built by the registry for
+  that installed plugin alone, from the token the mirror holds for its
+  subject (`Mirror::served_token`), over that subject's sessions; nothing
+  the plugin passes names any of them, and the token never crosses into the
+  guest (`mirror_tests::a_served_grant_is_handed_only_to_the_plugin_it_is_held_for`).
+  An inference grant asked for only to be lent to its annotator is held
+  for it and never handed out as a model
+  (`a_served_grant_nothing_proposes_is_held_and_not_handed_out`, and the
+  annotate test through the proxy). It cannot hold the proxy: every call
+  to the daemon, a whole streamed completion included, is bounded by
+  `--plugins-inference-timeout-ms`, and its event timeout ends the wait
+  first; a background annotation is bounded by the same deadline, and at
+  most four run per plugin. It cannot spend past its grant: the daemon
+  admits every call, concurrent ones included (the test through the
+  proxy: five calls at once under `state.tokens < 2000`, three admitted,
+  two refused with the gate's sentence). It cannot offer the model tools:
+  the request it can build has none.
 - **A hostile local client / remote peer**: nothing new; the inference
   capability and its consent are as before.
 - **A hostile model reply** reaches the plugin as text. What the plugin
@@ -293,3 +312,106 @@ not an upper bound on spend". Both fixed test first.
   a token a byte plus framing, reports 50,000 input at `message_start`
   and keeps thinking until its client goes, or fails after
   `message_start`.
+
+## As built (the plugin's side)
+
+In `witmproxy:plugin@0.0.9` (`src/apps/witmproxy/wit/world.wit`), the
+resources in `src/apps/witmproxy/src/wasm/served.rs`, the registration in
+`plugins/icanhaz.rs` (`decide`), the record of what is held in
+`plugins/mirror.rs`, the wRPC stubs in `icanhaz-client`
+(`icanhaz_client::inference`, `::annotate`, both newly generated there).
+
+- **The WIT** is as designed, plus a doc comment on `inference-client`
+  naming the environment `allow` is written in. `capability-kind.inference`
+  is appended (existing discriminants keep their values).
+- **Daemon-served, not mirrored.** `inference` and `annotator` have no
+  membrane in witmproxy (`build.rs` generates none; `grants::tag_of` is
+  `None` for them; `grants::served_by_daemon` says so). Registration
+  compiles nothing for them; the daemon type-checks the scope at
+  `request-for`. The mirror records the grant (`Enforced::Served`) when an
+  installed plugin of that subject proposes the kind, and hands out its
+  token (`served_token`) until it is revoked or lapses; the lease does not
+  apply (the daemon admits every call). The annotator is no longer one of
+  witmproxy's declared `provided` kinds, and a `provided` annotator grant
+  left from 0.0.8 is not recognised (it enforces nothing; a reinstall asks
+  anew).
+- **Registration.** `request-for(subject, inference{models: []}, {when:
+  true, allow: <manifest allow>}, reason)`. The annotator is decided last:
+  `component{provides: "icanhaz:annotate/annotate@0.1.0", provider: none,
+  delegated: [<inference token>]}` with `allow: true`. When the plugin
+  also asks for `inference`, its own grant is lent, and the annotator's
+  `allow` must be `true` (that grant's scope is the budget; another clause
+  would mean nothing, so the annotator is refused with a warning). When it
+  does not, an inference grant is asked for on its behalf **with the
+  annotator capability's `allow` as its scope** (that is how the manifest
+  expresses the annotator's budget), held for the plugin, listed and
+  revocable at the tray, and never handed to the plugin as a model. A held
+  annotator is kept on a reinstall only while it is lent the inference
+  grant held now (`Mirror::delegated_of`); a re-asked inference grant
+  re-asks the annotator. `request-for`'s reuse, narrowing and
+  release-after-approval rules (F1, F5) apply to both.
+- **Off.** Neither is granted (`consent_for`), and the provider returns
+  `none`.
+- **Sessions.** Per plugin subject a `Served` (owned by the registry,
+  dropped and its sessions released when the plugin is removed): one
+  `inference.open(token)` and one `annotate.open(token)` session, opened
+  on first use, reopened when the token changed, when the client's socket
+  count moved (a reconnect; a session lives on the socket that opened it)
+  or after a call failed in transport. A replaced session is released at
+  the daemon (`icanhaz-client`'s new `release_handle`, the
+  `icanhaz:nocap/resources.drop` op), best effort.
+- **Deadline.** `--plugins-inference-timeout-ms` (both config structs,
+  default 60,000) bounds the open, the call, and the whole stream, through
+  `Client::call` and a deadline on the relay.
+- **The stream.** A relay task decodes the frames: kind 0 to a bounded
+  channel (64 deltas), kind 1 resolves the usage, kind 2 is `failed`, kind
+  3 (a tool call; none are offered) is ignored. A frame claiming more than
+  1 MiB is `failed`. `complete` collects the text (at most 4 MiB);
+  `stream` hands the channel to the guest as a `stream<u8>` through the
+  producer content bodies use, and the ending as a `future`. The caller
+  going away (the guest dropping the stream, or its call cancelled) is
+  watched for itself and drops the daemon's stream, which ends the
+  provider's request there.
+- **Errors, by origin.** No answer: `unreachable`. An `Err` from `open`:
+  the gate's refusal when in its words, else `capability(unavailable)`. An
+  `Err` from `complete`/`models`: in the gate's words
+  (`annotate_core::refusal`'s `inference denied: ` and `out of scope: `),
+  `out of scope: <s>` is `capability(denied(s))`, a model or quota the
+  grant does not cover is `denied`, a revoked, unknown or missing grant
+  `unavailable`; anything else `failed`. Kind 2: `failed`.
+- **Differs: a stream ended by revocation.** The daemon ends a revoked
+  grant's stream at once with no ending frame (`take_until`), so the end
+  alone does not say why. A stream that ends with neither its usage nor an
+  error frame is followed by `applications.held()`: a token the daemon no
+  longer holds was revoked (`capability(unavailable)`); one it holds, or
+  no answer, is `unreachable`. One control call, on that path only.
+- **Differs: consent.** An owned daemon's `auto` consent
+  (`auto-for:witmproxy`) refuses `inference` and component grants by its
+  design ("a human decides those"), so under the default a plugin's
+  `inference` and `annotator` are not granted; `surface`, or a daemon
+  somebody else runs, grants them. The tests run owned daemons with a
+  test-only `test-yes` consent (a human saying yes to all). Whether an
+  owned daemon should approve its owner's `request-for` of inference under
+  a stated budget is left to the maintainer (SESSION.md).
+- **Tests** (`plugins/inference_tests.rs`, a child module of
+  `modes_tests`, in every mode: `child`, `ws://`, `embedded`, `iroh:`).
+  The daemon is configured as its operator would (a `configuration` grant
+  over its Unix socket, `configuration-editor.set`; for `embedded` the
+  tray's in-process registry) with `echo` and a stand-in Anthropic backend
+  on loopback that holds a completion open until released. Through the
+  proxy: a completion and a stream against `echo`; five concurrent calls
+  under `state.tokens < 2000` that would each pass alone, three admitted
+  and two `denied(…)`; calls spent past the limit `denied(…)`; the grant
+  revoked at the daemon mid-stream (the stream ends where it was, the
+  future is `unavailable`, the provider then hands out `none`); the daemon
+  stopped mid-call (`unreachable`, and the next request through the proxy
+  answered in a few milliseconds). `off` grants neither. The relay's frame
+  handling, the deadline and the error classification have unit tests in
+  `served.rs`. The opt-in real-model test,
+  `a_real_model_through_the_proxy`, runs only with
+  `ICANHAZ_REAL_MODEL_TESTS=1` (a child daemon whose Anthropic backend
+  comes from the environment, `claude-haiku-5-5`, the grant scoped
+  `state.day_tokens < 200000 && state.tokens < 30000`).
+- **An embedded daemon stopped mid-stream** leaves the stream open (the
+  tasks writing it outlive the daemon task): the call ends at the
+  deadline, as `unreachable`. Recorded in SESSION.md.
