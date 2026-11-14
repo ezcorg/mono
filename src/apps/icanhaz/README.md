@@ -251,7 +251,9 @@ grant (its clause sees `call.args.*` as for any kind), and forwards admitted
 calls over the application's own connection, the token replaced by an
 `icanhaz_client::CallContext`. A failed or refused call ends without a
 reply at the caller. Limits: a 128-byte token, 1 MiB of parameters, a 4 MiB
-reply, 64 calls in flight per application, 10 s per call. The multiplexed
+reply, 64 calls in flight per application and 16 per grant, 10 s per call,
+names in a served interface at most 64 bytes and its signatures at most
+4,096 type nodes. A scope constrains a call's arguments, never its result. The multiplexed
 socket's framing, both ways, is `icanhaz_client::wire` (data, end and a
 reset frame; client ids in the low half, the daemon's in the high half).
 

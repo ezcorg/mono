@@ -446,3 +446,71 @@ closed. Every invocation's `ReqCtx` carries the accept's `remote` and
 `operator`, and now `reset`. An anonymous caller over loopback TCP is a
 local program (`peer`/`loopback`), not the operator: the provider's call
 context names it so.
+
+## Host review
+
+The host reviewed the daemon side (`07f600e1`) and its wRPC commit: the
+gate and the forward sound, twelve findings. Each verified, tested first
+(each test failed before its fix), one commit per finding, on
+`wip/provided-fix`.
+
+**What a scope constrains.** A clause sees a call's *arguments*
+(`call.args.*`), never its result: the daemon checks that a reply decodes
+as the result type and relays it as the provider sent it. A grant on
+`get` lets the provider answer anything it likes for an admitted key.
+
+1. **Types expanded exponentially** (`ed2ec8e6`). A node budget of 4,096
+   per signature at `declare` and in the decoder (a named type expanded at
+   every use is counted at every use; within the budget the type stays a
+   tree, so no memoised DAG was needed); a list's least element size cached
+   per type for the decode; a decode's work at most 64 visits per input
+   byte.
+2. **The daemon-wide stream cap could be hoarded** (`9db1adb0`). 64
+   streams per socket until a session is proved on it, then 1,024; a stream
+   the daemon answered and whose client never ends it is forgotten after
+   30 s (`Link::expire`).
+3. **One stalled invocation froze every function** (`12ddceb9`, wRPC
+   `3e3b7283`). wRPC decodes each invocation's parameters on its own, at
+   most 1,024 at once per function, each within 10 s, and a full queue
+   refuses rather than waits with the handlers' lock held; the mux and the
+   in-memory transport give a header 10 s; store-component calls are routed
+   on a task each within 10 s. The control plane's reset bookkeeping now
+   hears each decoded invocation through `Serve::decoded_hook`, since items
+   leave in the order they finish.
+4. **Duplicate map keys** (`dff87d12`). A call whose bound maps carry a key
+   twice is refused before admission, on the forwarded route and in the
+   store-component router. Not in `ezcap`'s binding itself: witmproxy binds
+   request headers there, where a repeated header is ordinary HTTP.
+5. **A reset racing an end killed the provider's socket** (`0f270f97`). An
+   end or reset for a daemon-range id the client no longer knows is done.
+6. **Values over 16 MiB** (`426aacb2`, wRPC `ca31bfd1`):
+   writes are split at the frame limit.
+7. **Memory before admission** (`f44cbc86`). The provider's slot is taken
+   right after the gate, before the parameters are read; names in a served
+   interface are at most 64 bytes (what binding can multiply); a reply is
+   checked to decode without building its tree. Case names stay copied into
+   bound values (CEL binds strings); the 64-byte cap bounds the factor.
+8. **The backlog did not cap memory** (`feee59f4`). The opening frame
+   counts, a WebSocket message is at most 8 MiB at both ends, a data frame
+   costs at least 64 bytes, and past 4,096 queued answers the socket goes.
+9. **One holder could take all 64 slots** (`bafbc268`). 16 per grant, and
+   the slot is given back once the provider has answered (the "release"
+   half is not separately tested).
+10. **Namespace squatting** (`79d20ad8`, `7fbff261`). `icanhaz`, `wasi` and
+    `ezco` are reserved; a served hook returns a result, and a declare
+    whose functions cannot be registered fails (its route dropped).
+11. **Pins** (`f7a0ef1a`) follow the subject grammar.
+12. **Calls reset while a provider reconnects** (`88256719`). The socket
+    is proved as soon as its session is established, before its declare.
+
+Conventions: the hooks' locks `expect` with a reason (`7fbff261`);
+`.context()` on the router's propagations (`022cc5dc`).
+
+Tests asked for: `tests/provided_daemon.rs` now runs the daemon, the
+provider (this test binary run again) and the caller in processes of their
+own (served, refusals, the deadline, the 65th call, the provider's process
+killed mid-call) (`db0140de`). **Not done:** the decoder against the
+`wit-bindgen-wrpc` stubs a provider runs, larger generated values and
+arbitrary-byte fuzzing (the oracle is still wrpc-wasmtime's codec); the
+benchmark was not re-measured (its rows, above, say they were taken under
+load; the "forwarded small beats store small" row is not to be believed).
