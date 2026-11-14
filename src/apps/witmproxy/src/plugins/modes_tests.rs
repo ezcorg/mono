@@ -56,6 +56,7 @@ struct Under {
 /// session of witmproxy's (`applications.restrict`) and the bearer's
 /// `broker.revoke`, both acting at the daemon, whose feed then tells the
 /// witmproxy under test as it would tell it of the tray's.
+#[derive(Clone)]
 enum TrayGrants {
     Wire(Client),
     #[cfg(feature = "embedded")]
@@ -1148,6 +1149,29 @@ async fn probe(client: &reqwest::Client, port: u16, key: &str) -> Probe {
     }
 }
 
+/// Call the plugin through the proxy, again and again, until a call shows
+/// `done`; returns the time from `since` (the change at the daemon) to that
+/// call. Each call is a request through the proxy, so this measures what a
+/// plugin's caller sees, not the mirror's own notification.
+async fn seen_by_the_plugin(
+    client: &reqwest::Client,
+    port: u16,
+    key: &str,
+    since: Instant,
+    done: impl Fn(&Probe) -> bool,
+) -> Duration {
+    loop {
+        let p = probe(client, port, key).await;
+        if done(&p) {
+            return since.elapsed();
+        }
+        assert!(
+            since.elapsed() < Duration::from_secs(10),
+            "the plugin never saw it: {p:?}"
+        );
+    }
+}
+
 /// Wait (at most ten seconds) until `done` holds of the mirror, waking on
 /// each change it makes: no sleeps.
 async fn wait_for(mirror: &crate::plugins::mirror::Mirror, what: &str, done: impl Fn() -> bool) {
@@ -1228,13 +1252,12 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
             ezcap::Narrowing::allow(r#"call.args.key.startsWith("in/")"#),
         )
         .await;
-    wait_for(&mirror, "the narrowing", || {
-        mirror
-            .enforced_scope(&subject, &storage)
-            .is_some_and(|s| s.allow.contains("in/"))
+    let narrowed = seen_by_the_plugin(&client, port, "out/1", t, |p| {
+        p.storage
+            .as_deref()
+            .is_some_and(|s| s.starts_with("denied: "))
     })
     .await;
-    let narrowed = t.elapsed();
     let p = probe(&client, port, "out/1").await;
     let denied = p.storage.expect("the plugin ran");
     assert!(
@@ -1249,11 +1272,10 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     // Revoked at the daemon.
     let t = Instant::now();
     under.grants.revoke(&token_of(&storage)).await;
-    wait_for(&mirror, "the revocation", || {
-        !mirror.enforces(&subject, &storage)
+    let revoked = seen_by_the_plugin(&client, port, "in/10", t, |p| {
+        p.storage.as_deref() == Some("unavailable")
     })
     .await;
-    let revoked = t.elapsed();
     assert_eq!(
         probe(&client, port, "in/10").await.storage.as_deref(),
         Some("unavailable")
@@ -1270,11 +1292,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
             ezcap::Narrowing::when("nonsense.x == 1"),
         )
         .await;
-    wait_for(&mirror, "the uncompilable narrowing", || {
-        !mirror.enforces(&subject, &response)
-    })
-    .await;
-    let disabled = t.elapsed();
+    let disabled = seen_by_the_plugin(&client, port, "in/11", t, |p| !p.response_ran).await;
     let p = probe(&client, port, "in/11").await;
     assert!(!p.response_ran && p.storage.is_none(), "{p:?}");
 
@@ -1282,52 +1300,72 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     assert!(probe(&client, port, "in/12").await.content_ran);
     let t = Instant::now();
     under.grants.revoke(&token_of(&content)).await;
-    wait_for(&mirror, "the event revocation", || {
-        !mirror.enforces(&subject, &content)
-    })
-    .await;
-    let event_revoked = t.elapsed();
+    let event_revoked = seen_by_the_plugin(&client, port, "in/13", t, |p| !p.content_ran).await;
     assert!(!probe(&client, port, "in/13").await.content_ran);
 
     println!(
-        "revocation delay at the daemon to the mirror ({mode}): narrowed {narrowed:?}, \
-         revoked {revoked:?}, `when` disabled {disabled:?}, event revoked {event_revoked:?}"
+        "delay from the change at the daemon to the plugin's next call seeing it ({mode}): \
+         narrowed {narrowed:?}, revoked {revoked:?}, `when` disabled {disabled:?}, \
+         event revoked {event_revoked:?}"
     );
+    // A bound that holds on a loaded machine: each figure is the tray's
+    // call, the feed's wake and one or more calls through the proxy.
     for delay in [narrowed, revoked, disabled, event_revoked] {
-        assert!(delay < Duration::from_secs(2), "{delay:?}");
+        assert!(delay < Duration::from_secs(1), "{delay:?}");
     }
 
-    // A revocation racing an install: the feed delivers it before the
-    // `request-for` reply is applied (the daemon half's after-issue hook,
-    // at the other end), and the reply then mirrors nothing.
-    let racer = "@ezco/racer";
-    mirror.set_proposals(
-        racer,
-        &[crate::plugins::capabilities::Capability {
-            inner: crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability {
-                kind: storage,
-                scope: crate::wasm::bindgen::ezco::ezcap::types::Scope {
-                    when: "true".to_string(),
-                    allow: "true".to_string(),
-                },
+    // A revocation racing an install, through `decide`: the tray revokes
+    // the grant between `request-for`'s reply and its being applied (the
+    // daemon half's after-issue hook, at the other end), the feed delivers
+    // the revocation, and a reconcile runs in between, before the reply is
+    // applied. It then mirrors nothing, and the capability is ungranted.
+    let racer = "@ezco/racer@key";
+    let hook = {
+        let (tray, mirror, icanhaz) = (
+            under.grants.clone(),
+            Arc::clone(&mirror),
+            under.icanhaz.clone(),
+        );
+        crate::plugins::icanhaz::ReplyHook(Arc::new(move |token: String| {
+            let (tray, mirror, icanhaz) = (tray.clone(), Arc::clone(&mirror), icanhaz.clone());
+            Box::pin(async move {
+                tray.revoke(&token).await;
+                wait_for(&mirror, "the racing revocation", || {
+                    mirror.is_revoked(&token)
+                })
+                .await;
+                crate::plugins::mirror::reconcile_once(&mirror, &icanhaz)
+                    .await
+                    .expect("a reconcile in between");
+            })
+        }))
+    };
+    let mut racing = vec![crate::plugins::capabilities::Capability {
+        inner: crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability {
+            kind: storage,
+            scope: crate::wasm::bindgen::ezco::ezcap::types::Scope {
+                when: "true".to_string(),
+                allow: "true".to_string(),
             },
-            granted: true,
-            when: None,
-            token: None,
-        }],
-    );
-    let reply = under
+        },
+        granted: false,
+        when: None,
+        token: None,
+    }];
+    under
         .icanhaz
-        .request_for(racer, &storage, &ezcap::Scope::unrestricted(), "race")
+        .clone()
+        .with_reply_hook(hook)
+        .decide(
+            &mirror,
+            racer,
+            crate::plugins::icanhaz::Reuse::Never,
+            "race",
+            &mut racing,
+        )
         .await
-        .expect("answers")
-        .expect("approved");
-    under.grants.revoke(&reply.token).await;
-    wait_for(&mirror, "the racing revocation", || {
-        mirror.is_revoked(&reply.token)
-    })
-    .await;
-    mirror.apply_reply(reply).await;
+        .expect("answers");
+    assert!(!racing[0].granted, "ungranted");
     assert!(!mirror.enforces(racer, &storage), "not mirrored");
 
     // A local process without witmproxy's key: past the handshake every

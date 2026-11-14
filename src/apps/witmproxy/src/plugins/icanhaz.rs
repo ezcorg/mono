@@ -45,6 +45,8 @@
 //! on the proxy's path.
 
 use std::path::Path;
+#[cfg(test)]
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -80,6 +82,24 @@ pub struct Icanhaz {
     /// `--plugins-icanhaz-lease`: how long the mirror is trusted after the
     /// daemon last answered (zero: for as long as it is away).
     lease: Duration,
+    /// Run with a `request-for` reply's token before the reply is applied
+    /// (tests: a revocation racing an install, driven through `decide`).
+    #[cfg(test)]
+    reply_hook: Option<ReplyHook>,
+}
+
+/// See [`Icanhaz::with_reply_hook`].
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct ReplyHook(
+    pub(crate) Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, ()> + Send + Sync>,
+);
+
+#[cfg(test)]
+impl std::fmt::Debug for ReplyHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReplyHook")
+    }
 }
 
 /// A configured daemon: the handle, and the daemon itself when witmproxy
@@ -575,7 +595,17 @@ impl Icanhaz {
         Self {
             client,
             lease: Duration::ZERO,
+            #[cfg(test)]
+            reply_hook: None,
         }
+    }
+
+    /// The same handle, running `hook` with each `request-for` reply's
+    /// token before the reply is applied (tests).
+    #[cfg(test)]
+    pub(crate) fn with_reply_hook(mut self, hook: ReplyHook) -> Self {
+        self.reply_hook = Some(hook);
+        self
     }
 
     /// The same handle, with the mirror trusted for `lease` after the
@@ -854,6 +884,10 @@ impl Icanhaz {
             {
                 Ok(granted) => {
                     let new = granted.token.clone();
+                    #[cfg(test)]
+                    if let Some(hook) = &self.reply_hook {
+                        (hook.0)(new.clone()).await;
+                    }
                     mirror.apply_reply(granted).await;
                     cap.granted = mirror.enforces(subject, &kind);
                     if cap.granted {
