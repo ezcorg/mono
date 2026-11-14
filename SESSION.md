@@ -2296,3 +2296,9 @@ Store busy (`store-busy`), found while fixing:
   live run's race in-process (it passes on the old code too): the
   persistence writer's write and the day's are not concurrent enough there.
   The store-level test is the one that fails first.
+- `check-icanhaz.sh` (store-busy final gate, 20:24Z): the broker's lib
+  test binary died with SIGSEGV *after* printing `136 passed; 0 failed`,
+  i.e. at process exit; four reruns of the same suite were clean. Likely
+  teardown order (sqlx's SQLite worker threads still running while the
+  process's statics, SQLCipher's crypto among them, are destroyed); not
+  investigated.
