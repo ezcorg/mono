@@ -85,9 +85,9 @@ fn big() -> Vec<u8> {
 
 /// How long a `slow:` body takes to arrive: past the plugin's 5 s cutoff
 /// for buffering, within witmproxy's ten seconds an event. (A body slower
-/// than the event loses the page whatever the plugin does: witmproxy waits
-/// for the plugin's relay of the rest inside the same ten seconds;
-/// SESSION.md.)
+/// than that is relayed too: witmproxy bounds the relay by the body's
+/// progress, not by the event's timeout; `adversarial_tests.rs`,
+/// `a_body_arriving_past_the_timeout_is_relayed_whole`.)
 const DRIBBLE: Duration = Duration::from_millis(7_000);
 const DRIBBLE_CHUNKS: u32 = 14;
 

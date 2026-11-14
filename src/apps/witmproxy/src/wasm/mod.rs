@@ -36,7 +36,7 @@ use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
 };
 use bindgen::ezco::ezcap::types::CapabilityError;
 use icanhaz_broker::broker::bindings::icanhaz::nocap::types::Denied;
-pub use runtime::Runtime;
+pub use runtime::{Runtime, epoch_ticks};
 pub use served::{AnnotatorClient, InferenceClient, Served};
 
 pub mod bindgen;
@@ -352,6 +352,8 @@ pub struct BodyStreamProducer {
     body: UnsyncBoxBody<Bytes, ErrorCode>,
     /// Where an upstream failure is recorded, if anywhere.
     failed: Option<crate::events::content::UpstreamFailure>,
+    /// Stamped with each chunk handed to the guest, if anything is.
+    progress: Option<BodyProgress>,
     /// Remainder of a frame larger than the guest's read capacity.
     ///
     /// Held here rather than in wasmtime's host buffer. The previous code
@@ -376,6 +378,19 @@ impl BodyStreamProducer {
             body,
             pending: None,
             failed: None,
+            progress: None,
+        }
+    }
+
+    /// The same producer, stamping `progress` with each chunk it hands over.
+    pub fn stamping(mut self, progress: BodyProgress) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    fn moved(&self) {
+        if let Some(progress) = &self.progress {
+            progress.stamp();
         }
     }
 
@@ -402,6 +417,7 @@ impl BodyStreamProducer {
         cap: usize,
     ) {
         let n = data.len().min(cap);
+        self.moved();
         if data.len() > n {
             self.pending = Some(data.split_off(n));
         }
@@ -453,6 +469,7 @@ where
                     return Poll::Ready(Ok(StreamResult::Completed));
                 }
                 None => {
+                    self.moved();
                     dst.set_buffer(pending);
                     return Poll::Ready(Ok(StreamResult::Completed));
                 }
@@ -477,6 +494,7 @@ where
                                 self.emit(store, dst, data_frame, cap.into());
                             } else {
                                 // No capacity info, just buffer it
+                                self.moved();
                                 dst.set_buffer(data_frame);
                             }
                             return Poll::Ready(Ok(StreamResult::Completed));
@@ -944,7 +962,46 @@ impl WitmProxyCtxBuilder {
             breaches: self
                 .breaches
                 .unwrap_or_else(|| BreachRecorder::new("<unknown>")),
+            progress: BodyProgress::default(),
         }
+    }
+}
+
+/// When a content body last moved through this store: a chunk read from the
+/// upstream body by the guest, or written by the guest to the body it set.
+/// Shared by the store's body streams and read by the event runner, which
+/// bounds the work a guest leaves running after `handle` by this, not by the
+/// plugin's own timeout (host review 11, finding 2: a slow upstream is not
+/// the plugin's time).
+#[derive(Clone, Debug)]
+pub struct BodyProgress(Arc<AtomicU64>);
+
+impl Default for BodyProgress {
+    fn default() -> Self {
+        let progress = Self(Arc::new(AtomicU64::new(0)));
+        progress.stamp();
+        progress
+    }
+}
+
+impl BodyProgress {
+    /// Milliseconds since a fixed instant of this process.
+    fn now_ms() -> u64 {
+        static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let base = BASE.get_or_init(std::time::Instant::now);
+        u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The body moved now.
+    pub fn stamp(&self) {
+        self.0.store(Self::now_ms(), Ordering::Relaxed);
+    }
+
+    /// How long since it last moved.
+    pub fn idle(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            Self::now_ms().saturating_sub(self.0.load(Ordering::Relaxed)),
+        )
     }
 }
 
@@ -956,6 +1013,8 @@ pub struct WitmProxyCtx {
     pub limits: ResolvedLimits,
     /// Breach recorder for the same plugin.
     pub breaches: Arc<BreachRecorder>,
+    /// When a content body last moved through this store.
+    pub progress: BodyProgress,
 }
 
 impl WitmProxyCtx {
@@ -985,6 +1044,11 @@ impl<'a> WitmProxyCtxView<'a> {
     /// Breach recorder for the plugin owning this store.
     pub fn breaches(&self) -> Arc<BreachRecorder> {
         Arc::clone(&self.ctx.breaches)
+    }
+
+    /// When a content body last moved through this store.
+    pub fn progress(&self) -> BodyProgress {
+        self.ctx.progress.clone()
     }
 }
 
@@ -1092,12 +1156,12 @@ impl<T> HostContentWithStore<T> for WitmProxy {
         wasmtime::component::StreamReader<u8>,
         wasmtime::component::Resource<InboundContent>,
     )> {
-        let (body, remainder) = accessor.with(|mut access| {
+        let (body, remainder, progress) = accessor.with(|mut access| {
             let state: &mut WitmProxyCtxView = &mut access.get();
             // Take ownership of the whole content, not just its body.
             let mut content = state.table.delete(this)?;
             let body = content.body().unwrap_or(None);
-            Ok::<_, wasmtime::component::ResourceTableError>((body, content))
+            Ok::<_, wasmtime::component::ResourceTableError>((body, content, state.progress()))
         })?;
 
         let body = body.ok_or_else(|| {
@@ -1119,7 +1183,9 @@ impl<T> HostContentWithStore<T> for WitmProxy {
                 let store = &mut access.as_context_mut();
                 StreamReader::new(
                     store,
-                    BodyStreamProducer::new(body).recording_failure(failure),
+                    BodyStreamProducer::new(body)
+                        .recording_failure(failure)
+                        .stamping(progress),
                 )?
             };
             Ok::<_, wasmtime::Error>((reader, handle))
@@ -1162,6 +1228,8 @@ impl<T> HostContentWithStore<T> for WitmProxy {
             /// `0` means unbounded.
             max_bytes: u64,
             breaches: Arc<BreachRecorder>,
+            /// Stamped with each chunk forwarded.
+            progress: BodyProgress,
             /// Set once the cap trips, so the breach is reported exactly once
             /// even if the consumer is polled again.
             tripped: bool,
@@ -1218,6 +1286,7 @@ impl<T> HostContentWithStore<T> for WitmProxy {
                                 Ok(()) => {
                                     src.mark_read(n);
                                     self.written = projected;
+                                    self.progress.stamp();
                                     Poll::Ready(Ok(StreamResult::Completed))
                                 }
                                 Err(..) => {
@@ -1247,9 +1316,13 @@ impl<T> HostContentWithStore<T> for WitmProxy {
         // plugin's effective body cap.
         let poll_sender = PollSender::new(tx);
         accessor.with(|mut access| {
-            let (max_bytes, breaches) = {
+            let (max_bytes, breaches, progress) = {
                 let state: &mut WitmProxyCtxView = &mut access.get();
-                (state.limits().max_response_body_bytes, state.breaches())
+                (
+                    state.limits().max_response_body_bytes,
+                    state.breaches(),
+                    state.progress(),
+                )
             };
             let _ = content.pipe(
                 &mut access,
@@ -1258,6 +1331,7 @@ impl<T> HostContentWithStore<T> for WitmProxy {
                     written: 0,
                     max_bytes,
                     breaches,
+                    progress,
                     tripped: false,
                 },
             );

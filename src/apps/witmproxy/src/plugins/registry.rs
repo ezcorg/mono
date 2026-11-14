@@ -110,6 +110,12 @@ pub struct PluginRegistry {
     pub(crate) storage_race: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
+/// The most a content plugin's body relay may run after its handler
+/// returned, however steadily the body moves: ten minutes. Not the upstream
+/// client's read timeout (300 s), which is an idle bound like the relay's
+/// own, not a total.
+pub const RELAY_CAP: Duration = Duration::from_secs(600);
+
 /// How long a tenant's plugin policy is reused before the database is read
 /// again. Short enough that an edit at the management API is live within a
 /// couple of seconds; the handlers that make such edits also drop the entry
@@ -1301,33 +1307,58 @@ impl PluginRegistry {
         // second bound covering time spent in host calls.
         self.runtime.apply_call_limits(&mut store, limits)?;
         let timeout_ms = limits.timeout_ms;
+        // When a content body last moved through this store (see the relay
+        // phase below).
+        let progress = store.data().witmproxy_ctx.progress.clone();
 
         let guest = store.run_concurrent(async move |store| {
-            // Create the plugin resource with the user-supplied configuration.
-            let plugin_resource = match plugin_instance
-                .witmproxy_plugin_witm_plugin()
-                .plugin()
-                .call_create(store, config)
-                .await?
-            {
-                Ok(resource) => resource,
-                Err(e) => {
-                    // A configure error is a plugin-level failure: surface it as
-                    // an error so the caller fails open. (Previously this
-                    // silently returned None and aborted the whole request.)
-                    return Err(anyhow::anyhow!(
-                        "plugin create returned configure error: {e:?}"
-                    ));
-                }
+            let started = Instant::now();
+            // ------------------------------------------------------------
+            // The plugin's own time: `create` and `handle`, within
+            // `timeout_ms`, for every event kind.
+            // ------------------------------------------------------------
+            let handle = async move {
+                // Create the plugin resource with the user-supplied configuration.
+                let plugin_resource = match plugin_instance
+                    .witmproxy_plugin_witm_plugin()
+                    .plugin()
+                    .call_create(store, config)
+                    .await?
+                {
+                    Ok(resource) => resource,
+                    Err(e) => {
+                        // A configure error is a plugin-level failure: surface
+                        // it as an error so the caller fails open. (Previously
+                        // this silently returned None and aborted the whole
+                        // request.)
+                        return Err(anyhow::anyhow!(
+                            "plugin create returned configure error: {e:?}"
+                        ));
+                    }
+                };
+
+                // Handle the event using the plugin resource.
+                let result = plugin_instance
+                    .witmproxy_plugin_witm_plugin()
+                    .plugin()
+                    .call_handle(store, plugin_resource, event_data, cap_resource)
+                    .await?;
+                Ok::<GuestReturn, anyhow::Error>(result)
+            };
+            let result = if timeout_ms > 0 {
+                tokio::time::timeout(Duration::from_millis(timeout_ms), handle)
+                    .await
+                    .map_err(|_elapsed| {
+                        anyhow::anyhow!("plugin execution exceeded timeout of {timeout_ms}ms")
+                    })??
+            } else {
+                handle.await?
             };
 
-            // Handle the event using the plugin resource.
-            let result = plugin_instance
-                .witmproxy_plugin_witm_plugin()
-                .plugin()
-                .call_handle(store, plugin_resource, event_data, cap_resource)
-                .await?;
-
+            // ------------------------------------------------------------
+            // What the guest left running
+            // ------------------------------------------------------------
+            //
             // A plugin may leave background work running after `handle`
             // returns -- the canonical case is spawning a task that streams a
             // rewritten body. Returning here ends the `run_concurrent` event
@@ -1350,27 +1381,72 @@ impl PluginRegistry {
             // cannot finish here: waiting for it would block until the
             // timeout. The proxy keeps the store running while the client
             // consumes such a body instead.
-            if matches!(kind, EventKind::InboundContent | EventKind::Timer) {
-                future::poll_fn(|cx| store.poll_no_interesting_tasks(cx)).await;
+            let tasks = future::poll_fn(|cx| store.poll_no_interesting_tasks(cx));
+            match kind {
+                // A content event's background work is a body's relay, and a
+                // body arrives at the upstream's pace, not the plugin's (host
+                // review 11, finding 2): the relay is bounded by the body's
+                // progress. It ends when the tasks do; it is cut when no
+                // chunk has moved (read by the guest from the upstream, or
+                // written by it to the body it set) for `timeout_ms`, and in
+                // any case after `RELAY_CAP`. A task that spins or idles
+                // without moving the body is still cut `timeout_ms` after its
+                // last chunk, which is the denial-of-service bound
+                // `--timeout-ms` documents. The epoch deadline follows the
+                // same rule (it is what stops a task that never yields).
+                EventKind::InboundContent if timeout_ms > 0 => {
+                    let idle_bound = Duration::from_millis(timeout_ms);
+                    let cap_at = Instant::now() + RELAY_CAP;
+                    // `handle` returning counts as movement: the relay's idle
+                    // clock starts here.
+                    progress.stamp();
+                    let mut tasks = std::pin::pin!(tasks);
+                    loop {
+                        let idle = progress.idle();
+                        if idle >= idle_bound {
+                            anyhow::bail!(
+                                "plugin's body relay moved nothing for {timeout_ms}ms after \
+                                 its handler returned"
+                            );
+                        }
+                        let now = Instant::now();
+                        if now >= cap_at {
+                            anyhow::bail!("plugin's body relay ran past {RELAY_CAP:?}");
+                        }
+                        let left = (idle_bound - idle).min(cap_at - now);
+                        store.with(|mut access| {
+                            use wasmtime::AsContextMut as _;
+                            access
+                                .as_context_mut()
+                                .set_epoch_deadline(crate::wasm::epoch_ticks(left))
+                        });
+                        if tokio::time::timeout(left, tasks.as_mut()).await.is_ok() {
+                            break;
+                        }
+                    }
+                }
+                // A timer's work is the plugin's own time: within what is
+                // left of `timeout_ms`, as before.
+                EventKind::Timer if timeout_ms > 0 => {
+                    let left = Duration::from_millis(timeout_ms).saturating_sub(started.elapsed());
+                    tokio::time::timeout(left, tasks)
+                        .await
+                        .map_err(|_elapsed| {
+                            anyhow::anyhow!("plugin execution exceeded timeout of {timeout_ms}ms")
+                        })?;
+                }
+                EventKind::InboundContent | EventKind::Timer => tasks.await,
+                _ => {}
             }
 
             Ok::<GuestReturn, anyhow::Error>(result)
         });
 
-        // Enforce the wall-clock timeout (`0` == no timeout).
-        let outcome: Result<GuestReturn> = if timeout_ms > 0 {
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), guest).await {
-                Ok(Ok(inner)) => inner,
-                Ok(Err(e)) => Err(e.into()),
-                Err(_elapsed) => Err(anyhow::anyhow!(
-                    "plugin execution exceeded timeout of {timeout_ms}ms"
-                )),
-            }
-        } else {
-            match guest.await {
-                Ok(inner) => inner,
-                Err(e) => Err(e.into()),
-            }
+        // Each phase is bounded inside (`0` == no timeout); the guest's own
+        // errors and traps come out here.
+        let outcome: Result<GuestReturn> = match guest.await {
+            Ok(inner) => inner,
+            Err(e) => Err(e.into()),
         };
 
         match outcome {

@@ -101,10 +101,11 @@ arriving after 5 s is relayed unparsed (what was read, then the rest);
 otherwise the call waits `min(deadline-ms, 10,000 − 1,500 margin − 2,000
 stored-lookup allowance − elapsed)`, and is not made when that is under
 100 ms. A page is so held at most the download, plus that wait, plus the
-call's two-second allowance, plus the rewrite, within the ten seconds. What
-the plugin cannot help: a download that itself takes more than the ten
-seconds (witmproxy counts the plugin's relay of the rest inside the same
-timeout; SESSION.md). Errors in locating
+call's two-second allowance, plus the rewrite, within the ten seconds. Since
+the host's half of finding 2, the relay of the rest is not counted in the
+ten seconds: witmproxy cuts it only when no body chunk has moved for ten
+seconds, or after ten minutes (`registry.rs`, `RELAY_CAP`), so a download
+longer than ten seconds reaches the browser whole, when it ends. Errors in locating
 or re-encoding (YouTube changed something) pass the original bytes
 through and log once per kind.
 
@@ -579,11 +580,10 @@ One round, ten findings (`m6-youtube-fix.md`), each with a test:
 - **The event's time** (finding 2): `filter::annotate_wait`,
   `relay_unparsed` (pure, tested over the edges) and a `Timer` in the
   guest from the start of `handle`. Test: a body dribbled over 7 s comes
-  back whole. A body slower than ten seconds still loses the page: the
-  host waits for the guest's relay inside the event's timeout
-  (`registry.rs`, `poll_no_interesting_tasks`), so that part needs the
-  host (a way to hand back the rest of the original stream, or a timeout
-  on `handle` alone).
+  back whole. The host's half followed (`wip/m73-host`): the event's
+  timeout bounds `handle` alone, and a content plugin's relay after it is
+  bounded by the body's progress (cut after ten seconds with no chunk
+  moved, or ten minutes in all).
 - **Finding 3** documented (above, and the README); the re-judge is in
   `src/apps/icanhaz/docs/next.md`.
 - **Finding 7**: shelves count toward `MAX_ITEMS` with the items.

@@ -23,6 +23,13 @@ const EPOCH_TICK_MS: u64 = 10;
 /// unbounded for every practical purpose.
 const EPOCH_DEADLINE_UNBOUNDED: u64 = u64::MAX / 2;
 
+/// The epoch ticks that make up `d`, at least one: a deadline set with
+/// this traps a guest that has not yielded by then.
+pub fn epoch_ticks(d: std::time::Duration) -> u64 {
+    let ms = u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    ms.div_ceil(EPOCH_TICK_MS).max(1)
+}
+
 /// Drives `Engine::increment_epoch` on a background thread so that epoch-based
 /// deadlines actually fire.
 ///

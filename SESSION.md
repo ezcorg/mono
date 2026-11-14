@@ -2247,14 +2247,18 @@ Host review 11 (m73), witmproxy's side, found on the way:
 
 The ytfilter plugin after host review m73, found on the way:
 
-- witmproxy waits for an `inbound-content` plugin's background tasks
-  inside the event's timeout (`registry.rs`, `poll_no_interesting_tasks`
-  within `timeout_ms`), so a plugin that relays a body it began to read
-  holds the event until the body ends: a download longer than ten seconds
-  loses the page (fail closed) even when the plugin gives up on it at
-  five. The plugin cannot hand the rest of the original stream back. A
-  host fix: a `set-body` that takes a prefix and the original stream, or a
-  timeout on `handle` alone with the relay bounded separately.
+- ~~witmproxy waits for an `inbound-content` plugin's background tasks
+  inside the event's timeout, so a download longer than ten seconds loses
+  the page~~ (fixed on `wip/m73-host`: the relay is bounded by the body's
+  progress, not by `timeout_ms`).
+- A content plugin's response reaches the client only when its relay has
+  ended: the runner waits for the plugin's tasks before the proxy builds
+  the response, so a slow body behind a rewriting plugin is buffered whole
+  (up to `max_response_body_bytes`) and the browser sees its first byte at
+  the end. Streaming it needs the store handed on before the tasks end
+  (the proxy already drives one in the background for a `wasi:http`
+  body), and a chain of content plugins makes that more than a runner
+  change.
 - The guest has no timer (no `wasi:clocks` import in the plugin world), so
   a body that stalls between two chunks is only noticed at the next one.
 - The annotator does not log how many lines of a model's reply it could

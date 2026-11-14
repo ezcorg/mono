@@ -834,6 +834,11 @@ pub struct PluginConfig {
     pub inference_timeout_ms: Option<u64>,
 
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
+    ///
+    /// It bounds the plugin's own time: its `handle` for any event (and a
+    /// timer's leftover work). A content plugin's body relay after `handle`
+    /// returned goes at the upstream's pace instead: it is cut when no body
+    /// chunk has moved for this long, and after ten minutes in any case.
     #[arg(
         long = "timeout-ms",
         env = "PLUGINS_TIMEOUT_MS",

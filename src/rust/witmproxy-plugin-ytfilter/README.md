@@ -227,14 +227,16 @@ on icanhaz's list (`src/apps/icanhaz/docs/next.md`).
   `--max-event-recovery-buffer-bytes`, default 16 MiB, of a body). That
   setting is global: per-plugin limits exist in witmproxy's store
   (`LimitOverrides.recovery`) but no command sets them yet.
-- witmproxy's ten seconds an event include the body's download. The
-  plugin keeps its own time from the event's start: a body still
-  arriving after 5 s is relayed unread, and the annotate call waits
-  `deadline-ms` or what is left of the ten seconds (after 1.5 s of margin
-  and the call's own two-second allowance), whichever is less, and is not
-  made at all under 100 ms. A body that takes more than ten seconds to
-  arrive still loses the page: witmproxy counts the plugin's relay of it
-  inside the same timeout.
+- witmproxy's ten seconds an event are the plugin's `handle`, and the
+  body's download until `handle` returns. The plugin keeps its own time
+  from the event's start: a body still arriving after 5 s is relayed
+  unread, and the annotate call waits `deadline-ms` or what is left of the
+  ten seconds (after 1.5 s of margin and the call's own two-second
+  allowance), whichever is less, and is not made at all under 100 ms. The
+  relay of the rest goes at the upstream's pace: witmproxy cuts it only
+  when no chunk has moved for ten seconds (or after ten minutes), so a
+  slow download is no longer lost. The page reaches the browser when the
+  relay ends.
 - At most 64 items are asked about per response (one annotate call's
   worth); the rest pass through, on every load. YouTube's responses hold
   20 to 45.

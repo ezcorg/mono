@@ -557,6 +557,7 @@ A not-entirely-accurate but pretty LLM-generated diagram:
 1. **Certificate Trust**: Installing the root certificate allows the proxy to decrypt all HTTPS traffic.
 2. **Plugin capabilities**: Plugins only have the permissions you give them, but you are responsible for verifying those permissions are restricted appropriately.
     * Plugin execution can be limited using [CEL expressions](#todo): a `when` clause restricts which events a plugin runs for, and an `allow` clause restricts every call it makes on a granted capability (which storage keys, how many log lines). While plugins come with their own recommended defaults, users always have the ability to restrict them as they see fit.
+    * Plugins run under limits (`witm run --help`): fuel, memory, and `--timeout-ms` (default 10 s), which bounds a plugin's own time, its `handle` for any event. A content plugin that relays a body after `handle` returned is bounded by the body instead: cut when nothing has moved for `--timeout-ms`, and after ten minutes in any case, so a slow download behind such a plugin is not lost. The relayed body reaches the client once the relay ends (witmproxy hands the response over when the plugin's work is done).
     * Plugins may request [host capabilities](#todo), which you are responsible to decide whether or not to provide. `future work:` While `witmproxy` provides default implementations of capabilities we expect to be useful to plugin authors, as a user you may replace the implementation of capabilities granted to plugins.
 
 ## Supporting the project

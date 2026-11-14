@@ -211,8 +211,10 @@ impl GuestPlugin for Instance {
 // ==============================================================================
 
 /// The event's clock, from the start of `handle`: witmproxy's ten seconds
-/// count the body's download too (host review m73, finding 2). Without a
-/// clock grant nothing has elapsed, as far as the plugin can tell.
+/// bound `handle`, and so whatever of the body's download happens before
+/// it returns (host review m73, finding 2; the relay after it is bounded
+/// by the body's progress instead). Without a clock grant nothing has
+/// elapsed, as far as the plugin can tell.
 struct Timer {
     clock: Option<ClockClient>,
     started: u64,
