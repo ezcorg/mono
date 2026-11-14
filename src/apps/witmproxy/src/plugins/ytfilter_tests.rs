@@ -24,13 +24,14 @@
 
 use super::*;
 
+use http_body_util::BodyExt as _;
 use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
     CapabilityKind as WireKind, ConfigurationRequest,
 };
 use icanhaz_client::bindings::configuration::icanhaz::nocap::configuration_editor;
 use tokio_rustls::TlsAcceptor;
 use witmproxy_plugin_ytfilter::feed::Feed;
-use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, content_scope, request_scope};
+use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, USER_CLAUSE, content_scope, request_scope};
 
 use crate::test_utils::ytfilter_plugin_path;
 
@@ -82,6 +83,45 @@ fn big() -> Vec<u8> {
     page
 }
 
+/// How long a `slow:` body takes to arrive: past the plugin's 5 s cutoff
+/// for buffering, within witmproxy's ten seconds an event. (A body slower
+/// than the event loses the page whatever the plugin does: witmproxy waits
+/// for the plugin's relay of the rest inside the same ten seconds;
+/// SESSION.md.)
+const DRIBBLE: Duration = Duration::from_millis(7_000);
+const DRIBBLE_CHUNKS: u32 = 14;
+
+/// `body` in [`DRIBBLE_CHUNKS`] pieces, one every `DRIBBLE / DRIBBLE_CHUNKS`.
+fn dribble(body: Vec<u8>) -> http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error> {
+    use futures::StreamExt as _;
+    let size = body.len().div_ceil(DRIBBLE_CHUNKS as usize).max(1);
+    let pieces: Vec<bytes::Bytes> = body
+        .chunks(size)
+        .map(bytes::Bytes::copy_from_slice)
+        .collect();
+    let stream = futures::stream::iter(pieces).then(|piece| async move {
+        tokio::time::sleep(DRIBBLE / DRIBBLE_CHUNKS).await;
+        Ok::<_, hyper::Error>(hyper::body::Frame::data(piece))
+    });
+    http_body_util::BodyExt::boxed(http_body_util::StreamBody::new(stream))
+}
+
+/// Five items whose titles a rule matches, for the cap on fresh asks.
+fn capped() -> Vec<u8> {
+    let items: Vec<String> = (0..5)
+        .map(|n| {
+            format!(
+                r#"{{"videoWithContextRenderer":{{"videoId":"capped{n:05}","headline":{{"runs":[{{"text":"Dull {n}"}}]}}}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"onResponseReceivedEndpoints":[{{"appendContinuationItemsAction":{{"targetId":"watch-next-feed","continuationItems":[{}]}}}}]}}"#,
+        items.join(",")
+    )
+    .into_bytes()
+}
+
 /// The bytes the stand-in serves for `name`, if it serves it.
 fn served(name: &str) -> Option<Vec<u8>> {
     match name {
@@ -89,6 +129,7 @@ fn served(name: &str) -> Option<Vec<u8>> {
         "warm-up.json" => Some(WARM_UP.as_bytes().to_vec()),
         "many.json" => Some(many()),
         "big.html" => Some(big()),
+        "capped.json" => Some(capped()),
         _ => {
             let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../rust/witmproxy-plugin-ytfilter/fixtures")
@@ -158,19 +199,33 @@ async fn stand_in_youtube(ca: &crate::CertificateAuthority) -> crate::test_utils
                     // A HEAD gets no body: witmproxy resets the stream of a
                     // HEAD whose upstream answer carries one (SESSION.md).
                     let head = req.method() == hyper::Method::HEAD;
-                    let response =
-                        match served(&name).filter(|_| !head) {
-                            Some(body) => hyper::Response::builder()
-                                .header("content-type", content_type_of(&name))
-                                .body(http_body_util::Full::new(bytes::Bytes::from(body))),
-                            None => hyper::Response::builder().status(404).body(
-                                http_body_util::Full::new(bytes::Bytes::from(if head {
-                                    ""
-                                } else {
-                                    "not found"
-                                })),
+                    // `slow:<name>`: the fixture dribbled out over
+                    // `DRIBBLE` (m73, finding 2).
+                    let (slow, name) = match name.strip_prefix("slow:") {
+                        Some(rest) => (true, rest.to_string()),
+                        None => (false, name),
+                    };
+                    let response = match served(&name).filter(|_| !head) {
+                        Some(body) if slow => hyper::Response::builder()
+                            .header("content-type", content_type_of(&name))
+                            .body(dribble(body)),
+                        Some(body) => hyper::Response::builder()
+                            .header("content-type", content_type_of(&name))
+                            .body(
+                                http_body_util::Full::new(bytes::Bytes::from(body))
+                                    .map_err(|never| match never {})
+                                    .boxed(),
                             ),
-                        };
+                        None => hyper::Response::builder().status(404).body(
+                            http_body_util::Full::new(bytes::Bytes::from(if head {
+                                ""
+                            } else {
+                                "not found"
+                            }))
+                            .map_err(|never| match never {})
+                            .boxed(),
+                        ),
+                    };
                     Ok::<_, hyper::Error>(response.expect("a response"))
                 });
                 let _ =
@@ -293,12 +348,42 @@ async fn set_plugin(under: &Under, registry: &PluginRegistry, subject: &str, mod
     registry.poll_settings().await;
 }
 
+/// The human sets `fresh-asks-per-minute` at the tray, `deadline-ms` at
+/// 6000.
+async fn set_cap(under: &Under, registry: &PluginRegistry, subject: &str, n: f64) {
+    let number = |name: &str, n: f64| UserInput {
+        name: name.to_string(),
+        value: ActualInput::Number(n),
+    };
+    let saved = Client::call(
+        CONTROL_DEADLINE,
+        configuration::configure(
+            &under.tray,
+            (),
+            &icanhaz::capability_name(subject),
+            "",
+            &[
+                number("fresh-asks-per-minute", n),
+                number("deadline-ms", 6000.0),
+            ],
+        ),
+    )
+    .await
+    .expect("the tray reaches the daemon");
+    assert!(saved.is_ok(), "saved: {saved:?}");
+    registry.poll_settings().await;
+}
+
 /// The stand-in's host, as `request.host()` reads it (with its port).
 const LOOPBACK: &str = "request.host().startsWith('127.0.0.1:')";
 
 /// Install the shipped plugin, its host clause swapped for the stand-in's;
 /// every capability it asks for must be granted. Its subject.
-async fn install_ytfilter(registry: &PluginRegistry, max_keys: Option<u64>) -> String {
+async fn install_ytfilter(
+    registry: &PluginRegistry,
+    max_keys: Option<u64>,
+    widened: bool,
+) -> String {
     let bytes = std::fs::read(ytfilter_plugin_path().expect("built")).expect("plugin built");
     let mut plugin = registry
         .plugin_from_component(bytes)
@@ -316,6 +401,12 @@ async fn install_ytfilter(registry: &PluginRegistry, max_keys: Option<u64>) -> S
             CapabilityKind::HandleEvent(EventKind::InboundContent) => {
                 assert!(when.contains("www.youtube.com"), "{when}");
                 *when = content_scope().replace(HOSTS_CLAUSE, LOOPBACK);
+                // A scope widened at the tray past who asked: the guest's
+                // own check is then what stands.
+                if widened {
+                    *when = when.replace(&format!("{USER_CLAUSE} && "), "");
+                    assert!(!when.contains("sec-fetch"), "{when}");
+                }
             }
             CapabilityKind::HandleEvent(EventKind::Request) => {
                 assert!(when.contains("/__witm/ytfilter/review"), "{when}");
@@ -345,24 +436,67 @@ async fn install_ytfilter(registry: &PluginRegistry, max_keys: Option<u64>) -> S
 // Reading what came back
 // ==============================================================================
 
+/// What the user's own YouTube page sends for a continuation.
+const SAME_ORIGIN: &[(&str, &str)] = &[
+    ("sec-fetch-site", "same-origin"),
+    ("sec-fetch-mode", "cors"),
+    ("sec-fetch-dest", "empty"),
+];
+/// Another site's `<img src="https://www.youtube.com/results?…">`.
+const CROSS_SITE_IMAGE: &[(&str, &str)] = &[
+    ("sec-fetch-site", "cross-site"),
+    ("sec-fetch-mode", "no-cors"),
+    ("sec-fetch-dest", "image"),
+];
+/// A link the user followed from another site.
+const CROSS_SITE_NAVIGATION: &[(&str, &str)] = &[
+    ("sec-fetch-site", "cross-site"),
+    ("sec-fetch-mode", "navigate"),
+    ("sec-fetch-dest", "document"),
+];
+
 /// Each request names its fixture; the path is the one YouTube serves it
 /// at, so the plugin's scope and its idea of the surface see the real one.
+/// It says who asks as a browser would: a page is a navigation the user
+/// made, a continuation the YouTube page's own request.
 async fn fetch(client: &reqwest::Client, port: u16, name: &str) -> Vec<u8> {
+    let who = if name.ends_with(".html") {
+        NAVIGATION
+    } else {
+        SAME_ORIGIN
+    };
+    fetch_as(client, port, name, who).await
+}
+
+/// [`fetch`], saying `who` asks.
+async fn fetch_as(
+    client: &reqwest::Client,
+    port: u16,
+    name: &str,
+    who: &[(&str, &str)],
+) -> Vec<u8> {
     let base = format!("https://127.0.0.1:{port}");
-    let request = match name {
+    let plain = name.strip_prefix("slow:").unwrap_or(name);
+    let request = match plain {
         n if n.ends_with(".html") => client.get(format!("{base}/results?search_query=x")),
-        n if n.contains("watch-next") || n == "hostile.json" || n == "warm-up.json" => client
-            .post(format!("{base}/youtubei/v1/next?prettyPrint=false"))
-            .body("{}"),
+        n if n.contains("watch-next")
+            || n == "hostile.json"
+            || n == "warm-up.json"
+            || n == "capped.json" =>
+        {
+            client
+                .post(format!("{base}/youtubei/v1/next?prettyPrint=false"))
+                .body("{}")
+        }
         _ => client
             .post(format!("{base}/youtubei/v1/search?prettyPrint=false"))
             .body("{}"),
     };
-    let resp = request
-        .header("x-fixture", name)
-        .send()
-        .await
-        .expect("the proxy answers");
+    let mut request = request.header("x-fixture", name);
+    for (header, value) in who {
+        request = request.header(*header, *value);
+    }
+    let resp = request.send().await.expect("the proxy answers");
     assert!(resp.status().is_success(), "{name}: {}", resp.status());
     resp.bytes().await.expect("a body").to_vec()
 }
@@ -450,7 +584,7 @@ struct Setup {
     served: Arc<crate::wasm::Served>,
 }
 
-async fn set_up(under: &Under, max_keys: Option<u64>) -> Setup {
+async fn set_up(under: &Under, max_keys: Option<u64>, widened: bool) -> Setup {
     let _ = rustls::crypto::ring::default_provider().install_default();
     configure_rubric(&under.configure, POLICY).await;
     let (ca, config) = create_ca_and_config().await;
@@ -468,7 +602,7 @@ async fn set_up(under: &Under, max_keys: Option<u64>) -> Setup {
         Protocol::Http2,
     )
     .await;
-    let subject = install_ytfilter(&registry, max_keys).await;
+    let subject = install_ytfilter(&registry, max_keys, widened).await;
     set_plugin(under, &registry, &subject, "remove", 6000.0).await;
 
     // The daemon's first annotate call instantiates its component and opens
@@ -582,7 +716,7 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
             .with_test_writer()
             .finish(),
     );
-    let t = set_up(&under, None).await;
+    let t = set_up(&under, None, false).await;
     let (served, registry, subject) = (&t.served, &t.registry, &t.subject);
     let fallbacks = Fallbacks::default();
 
@@ -609,6 +743,25 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
     assert_eq!(again, body, "the same page, filtered the same");
     assert_eq!(served.annotate_calls(), calls + 1, "asked");
     assert_eq!(served.annotate_tasks_started(), tasks, "no model call");
+
+    // Who asks (m73, finding 1). Another site's `<img>` of the same search
+    // page, and a client that does not say: YouTube as it is, nothing
+    // asked. A link the user followed from another site: filtered.
+    let calls = served.annotate_calls();
+    let image = fetch_as(&t.client, t.port, DESKTOP_HTML, CROSS_SITE_IMAGE).await;
+    assert!(
+        image == fixture(DESKTOP_HTML),
+        "a cross-site image: untouched"
+    );
+    let unsaid = fetch_as(&t.client, t.port, DESKTOP_HTML, &[]).await;
+    assert!(
+        unsaid == fixture(DESKTOP_HTML),
+        "no sec-fetch-site: untouched"
+    );
+    assert_eq!(served.annotate_calls(), calls, "neither was asked about");
+    let followed = fetch_as(&t.client, t.port, DESKTOP_HTML, CROSS_SITE_NAVIGATION).await;
+    assert_eq!(followed, body, "a cross-site navigation: filtered");
+    assert_eq!(served.annotate_calls(), calls + 1);
 
     // A JSON continuation: one Short of it was decided on the page.
     let body = fallbacks.filtered(&t, mode, DESKTOP_JSON).await;
@@ -819,7 +972,7 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
             .with_writer(move || Captured(Arc::clone(&sink)))
             .finish(),
     );
-    let t = set_up(&under, Some(1)).await;
+    let t = set_up(&under, Some(1), false).await;
     let fallbacks = Fallbacks::default();
     let body = fallbacks.filtered(&t, mode, DESKTOP_JSON).await;
     assert_filtered(
@@ -860,6 +1013,67 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
     t.youtube.shutdown().await;
 }
 
+/// The rest of host review m73's findings 1 and 2, on a plugin whose
+/// content scope was widened past who asks (so the guest's own check is
+/// what stands): another site's request is still not asked about; at most
+/// `fresh-asks-per-minute` fresh items a minute are, while seen ones still
+/// are; a body still arriving after five seconds is relayed whole, unread.
+async fn who_asks_the_cap_and_the_events_time(under: Under, mode: &str) {
+    // The cap counts by the clock's minute: the steps below must fall in
+    // one, so they start early in it.
+    let into_minute = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs()
+        % 60;
+    if into_minute > 30 {
+        tokio::time::sleep(Duration::from_secs(61 - into_minute)).await;
+    }
+    let t = set_up(&under, None, true).await;
+    let served = &t.served;
+
+    // A widened scope: the guest still refuses another site's request.
+    let calls = served.annotate_calls();
+    let image = fetch_as(&t.client, t.port, DESKTOP_JSON, CROSS_SITE_IMAGE).await;
+    assert!(
+        image == fixture(DESKTOP_JSON),
+        "{mode}: a cross-site image: untouched"
+    );
+    assert_eq!(served.annotate_calls(), calls, "{mode}: not asked about");
+
+    // The cap at five a minute; the warm-up was one. Of five fresh items
+    // four are asked about and go, the fifth is not and stays; again, the
+    // four seen are asked (and answered from icanhaz's store) and the fifth
+    // still is not.
+    set_cap(&under, &t.registry, &t.subject, 5.0).await;
+    let ids_of = |body: &[u8]| ids("capped.json", body);
+    let first = fetch(&t.client, t.port, "capped.json").await;
+    assert_eq!(
+        ids_of(&first),
+        vec!["capped00004"],
+        "{mode}: the sixth fresh item not asked"
+    );
+    let again = fetch(&t.client, t.port, "capped.json").await;
+    assert_eq!(
+        ids_of(&again),
+        vec!["capped00004"],
+        "{mode}: the seen ones still answered"
+    );
+
+    // A body that takes 7 s to arrive, `deadline-ms` at 6000: the plugin
+    // stops buffering at five and relays the rest unread, rather than
+    // spend the event's last seconds parsing and waiting on annotate.
+    let started = Instant::now();
+    let slow = fetch(&t.client, t.port, &format!("slow:{DESKTOP_JSON}")).await;
+    assert!(
+        slow == fixture(DESKTOP_JSON),
+        "{mode}: the whole page, untouched"
+    );
+    assert!(started.elapsed() >= DRIBBLE, "it did dribble");
+    (under.stop)().await;
+    t.youtube.shutdown().await;
+}
+
 /// `fut`, or a failure naming `what` after ten seconds.
 async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
     tokio::time::timeout(Duration::from_secs(10), fut)
@@ -870,6 +1084,11 @@ async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
 #[tokio::test]
 async fn the_fixtures_through_the_proxy_under_a_child_daemon() {
     the_fixtures_through_the_proxy(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn who_asks_the_cap_and_the_events_time_under_a_child_daemon() {
+    who_asks_the_cap_and_the_events_time(under_child().await, "child").await;
 }
 
 #[tokio::test]
