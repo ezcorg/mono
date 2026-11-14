@@ -230,6 +230,19 @@ pub fn http_client() -> reqwest::Client {
     }
 }
 
+/// Set by [`ignore_provider_environment`].
+static IGNORE_PROVIDER_ENVIRONMENT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// From now on in this process, read no provider from the environment
+/// (`ICANHAZ_*_API_KEY`, `_BASE_URL`, `_MODELS`; `ICANHAZ_ECHO` still
+/// counts). For an embedder's tests, which must not hand a daemon in their
+/// process the key of the shell they run in. Off unless called: a daemon's
+/// behaviour does not change.
+pub fn ignore_provider_environment() {
+    IGNORE_PROVIDER_ENVIRONMENT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The configured providers, an HTTP client, and what each provider has
 /// spent today.
 pub struct Providers {
@@ -475,6 +488,15 @@ impl Providers {
     /// Providers described by `ICANHAZ_*` environment variables.
     pub fn from_env() -> Vec<ProviderConfig> {
         let mut out = Vec::new();
+        if IGNORE_PROVIDER_ENVIRONMENT.load(std::sync::atomic::Ordering::Relaxed) {
+            // An embedder's tests asked for none (see
+            // `ignore_provider_environment`); the echo provider is not a
+            // provider anyone pays for, and stays.
+            if std::env::var("ICANHAZ_ECHO").is_ok_and(|v| v == "1" || v == "true") {
+                out.push(Self::echo());
+            }
+            return out;
+        }
         let list = |var: &str, default: &str| -> Vec<String> {
             std::env::var(var)
                 .unwrap_or_else(|_| default.to_string())
@@ -506,16 +528,20 @@ impl Providers {
             });
         }
         if std::env::var("ICANHAZ_ECHO").is_ok_and(|v| v == "1" || v == "true") {
-            out.push(ProviderConfig {
-                name: "echo".to_string(),
-                kind: ProviderKind::Echo,
-                base_url: String::new(),
-                api_key: String::new(),
-                models: vec!["echo".to_string()],
-                max_output: DEFAULT_MAX_OUTPUT,
-            });
+            out.push(Self::echo());
         }
         out
+    }
+
+    fn echo() -> ProviderConfig {
+        ProviderConfig {
+            name: "echo".to_string(),
+            kind: ProviderKind::Echo,
+            base_url: String::new(),
+            api_key: String::new(),
+            models: vec!["echo".to_string()],
+            max_output: DEFAULT_MAX_OUTPUT,
+        }
     }
 
     pub fn store(&self) -> Option<&Store> {

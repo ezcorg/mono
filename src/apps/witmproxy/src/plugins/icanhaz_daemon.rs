@@ -276,10 +276,31 @@ fn allowed_in_child(name: &str) -> bool {
         return true;
     }
     // An inference provider's settings: `ICANHAZ_<PROVIDER>_API_KEY`, ...
+    is_provider_setting(name)
+}
+
+/// Whether `name` is an inference provider's setting
+/// (`ICANHAZ_<PROVIDER>_API_KEY`, `_BASE_URL`, `_MODELS`).
+fn is_provider_setting(name: &str) -> bool {
     name.starts_with("ICANHAZ_")
         && ["_API_KEY", "_BASE_URL", "_MODELS"]
             .iter()
             .any(|suffix| name.ends_with(suffix))
+}
+
+/// What a child inherits of this process's environment (then filtered by
+/// [`child_environment`]). In witmproxy's own tests, never the provider
+/// settings of the shell they run in (where a real key may be exported):
+/// a test names any provider it wants in the child's `extra` environment,
+/// and only `ICANHAZ_REAL_MODEL_TESTS=1` lets the shell's through.
+fn inherited() -> Vec<(OsString, OsString)> {
+    let vars = std::env::vars_os();
+    #[cfg(test)]
+    let vars = {
+        let real = std::env::var("ICANHAZ_REAL_MODEL_TESTS").as_deref() == Ok("1");
+        vars.filter(move |(name, _)| real || !name.to_str().is_some_and(is_provider_setting))
+    };
+    vars.collect()
 }
 
 /// The child's environment, from the parent's.
@@ -367,7 +388,7 @@ impl ChildDaemon {
         let (unix, tcp): (Option<PathBuf>, _) = (None, tcp.or(Some(ANY_LOOPBACK_PORT)));
         let mut cmd = tokio::process::Command::new(bin);
         cmd.env_clear()
-            .envs(child_environment(std::env::vars_os()))
+            .envs(child_environment(inherited()))
             .env("ICANHAZ_DATA_DIR", dir)
             .env(
                 "ICANHAZ_WS_BIND",
@@ -676,6 +697,13 @@ mod embedded {
                 .unwrap_or_else(|| {
                     Path::new(env!("CARGO_MANIFEST_DIR")).join("../icanhaz/capabilities")
                 });
+            // In witmproxy's own tests, the daemon in this process reads no
+            // provider settings from the environment either (see
+            // `inherited`).
+            #[cfg(test)]
+            if std::env::var("ICANHAZ_REAL_MODEL_TESTS").as_deref() != Ok("1") {
+                icanhaz_host::providers::ignore_provider_environment();
+            }
             let (client, listener) = icanhaz_client::local_pair();
             let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
             let mut config = DaemonConfig::embedded(dir, capabilities);

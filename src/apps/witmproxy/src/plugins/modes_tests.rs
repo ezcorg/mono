@@ -2031,7 +2031,10 @@ async fn a_test_daemon_inherits_no_provider_settings() {
         return;
     }
     // In the probe: the key is in this process's environment.
-    assert_eq!(std::env::var("ICANHAZ_ANTHROPIC_API_KEY").as_deref(), Ok(STAND_IN));
+    assert_eq!(
+        std::env::var("ICANHAZ_ANTHROPIC_API_KEY").as_deref(),
+        Ok(STAND_IN)
+    );
     let under = under_child().await;
     let pid = under.pid.expect("a child");
     let environ = std::fs::read(format!("/proc/{pid}/environ")).expect("the child's environment");
@@ -2048,7 +2051,10 @@ async fn a_test_daemon_inherits_no_provider_settings() {
             panic!("an embedded daemon")
         };
         assert!(
-            !providers.models().iter().any(|(provider, _)| provider == "anthropic"),
+            !providers
+                .models()
+                .iter()
+                .any(|(provider, _)| provider == "anthropic"),
             "the embedded daemon read the provider settings: {:?}",
             providers.models()
         );
