@@ -192,3 +192,12 @@ stream. No feature work on the lead until 1 and 2 landed.
 4. *Answered (m56).* The anonymous principal is local only on a Unix
    socket or a loopback peer address; any other anonymous caller is
    refused.
+5. Remote daemons. The brief's first decision includes connecting to a
+   remote daemon. After the trust fixes, `ws://` takes loopback IP
+   literals only and the handshake is bound to the connection's address
+   pair, so an SSH or tailnet forward is refused like any other relay,
+   and plain `ws://` beyond loopback is refused outright. A daemon on
+   another machine therefore waits for `wss://` with the identity pinned
+   (the handshake would then bind to the TLS channel). Is that the right
+   order, or is a forward to a pinned daemon wanted before then (it
+   would need the binding to name the forward explicitly)?
