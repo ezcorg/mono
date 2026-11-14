@@ -664,4 +664,56 @@ mod tests {
         assert_eq!(store.owned_sweep(now + 1).await?, 1);
         Ok(())
     }
+
+    /// Found by the live run: a counter add (`state_add`, the provider's day
+    /// at every settle) read the counter in a deferred transaction and then
+    /// wrote it; when another connection committed in between (the grant's
+    /// counters, written by the persistence writer at the same settle), the
+    /// write could not upgrade the stale read and failed at once with
+    /// `database is locked`, busy timeout or not. Many adds racing many
+    /// other writes: every add lands, and the counter is their sum.
+    #[tokio::test]
+    async fn a_counter_add_racing_other_writers_always_lands() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source).await?;
+        // Three rounds of sixteen adds racing sixteen other writes: few
+        // enough that none waits past the busy timeout on this machine's
+        // encrypted, rollback-journalled store (a write takes some 50 ms),
+        // enough that the old deferred add lost (two runs in three).
+        let mut failed = Vec::new();
+        for round in 0..3 {
+            let mut tasks = tokio::task::JoinSet::new();
+            for i in 0..16 {
+                let adder = store.clone();
+                tasks.spawn(async move {
+                    adder
+                        .state_add("budget", "provider:day", 1)
+                        .await
+                        .map(drop)
+                        .context("add")
+                });
+                let writer = store.clone();
+                tasks.spawn(async move {
+                    writer
+                        .state_set("grant", &format!("row-{round}-{i}"), b"counters")
+                        .await
+                        .context("set")
+                });
+            }
+            while let Some(done) = tasks.join_next().await {
+                if let Err(e) = done.expect("ran") {
+                    failed.push(format!("{e:#}"));
+                }
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} writes failed: {:?}",
+            failed.len(),
+            failed
+        );
+        assert_eq!(store.state_counter("budget", "provider:day").await?, 48);
+        Ok(())
+    }
 }

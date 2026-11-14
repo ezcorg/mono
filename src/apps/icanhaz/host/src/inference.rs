@@ -1341,6 +1341,64 @@ mod tests {
         assert_eq!(counter(&after, &token, "tokens"), HELLO_REAL);
     }
 
+    /// Found by the live run: at a settle, the grant's counters (written by
+    /// the persistence writer) and the provider's day (`state_add`) were
+    /// written at the same moment, and the day's write lost every time
+    /// (`database is locked`): after a restart `state.day_tokens` started
+    /// short. A persisted grant under a narrowed child, several calls: the
+    /// provider's day in the store is what was spent, read back from the
+    /// store.
+    #[tokio::test]
+    async fn the_providers_day_is_in_the_store_after_a_settle() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store opens");
+        let grants = GrantStore::shared();
+        GrantStore::restore(&grants, &db).await;
+        let parent = grants
+            .lock()
+            .unwrap()
+            .issue_for(
+                CapabilityKind::Inference(InferenceRequest { models: vec![] }),
+                ezcap::Scope::allow("state.day_tokens < 1000000"),
+                "inference (echo)".to_string(),
+                GrantStore::<CapabilityKind>::FOREVER,
+                crate::broker::Holder::application("witmproxy", Some("@ezco/p@0")),
+                Vec::new(),
+            )
+            .expect("issued");
+        let child = grants
+            .lock()
+            .unwrap()
+            .narrow_grant(&parent, ezcap::Narrowing::default())
+            .expect("narrowed");
+        let providers = Arc::new(Providers::new(vec![echo_config()], Some(db.clone())));
+        let (complete, _) =
+            InferenceProvider::new(grants.clone(), Arc::clone(&providers)).native_for_grants();
+        let calls = 8;
+        for token in [&parent, &child].iter().cycle().take(calls) {
+            drain(
+                complete((*token).clone(), request(HELLO, 10))
+                    .await
+                    .expect("admitted"),
+            )
+            .await;
+        }
+        GrantStore::flushed(&grants)
+            .await
+            .expect("the store takes writes");
+        let stored = Providers::day_tokens(&db, "echo", today())
+            .await
+            .expect("the day reads");
+        assert_eq!(
+            stored,
+            HELLO_REAL * calls as i64,
+            "the day's spend, as stored"
+        );
+    }
+
     /// m49/3: a parent with `state.day_tokens < N` and the day just under N;
     /// several children narrowed from it. Narrowing alone denies nothing
     /// and moves no counter; the first call on each child is admitted only
