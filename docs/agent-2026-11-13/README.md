@@ -73,6 +73,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `9f0bb3d0` | witmproxy accepts upstream HTTP/2 response headers up to 256 KiB (was hyper's 16 KiB) | found by the live run: YouTube's first search rendered and every reload was a 502 | `cargo test -p witmproxy --lib -- a_response_with_headers_over` | landed; test failing first; by the lead |
 | `900b7470` | the daemon logs a call's settled token figure at debug level (`RUST_LOG=icanhaz_host::inference=debug`) | a headless daemon had no way to say what a call cost; the ledger needed it | start `icanhazd` with that variable and make a call | landed; by the lead |
 | `ba02bc6b` | the `provided` stream's critique: a storage grant goes with its plugin (`applications.revoke-pinned`, used on removal and on replacement by another publisher; the removal race closed); storage refused for a plugin that holds no storage capability; the plugin list bounded; the CLI prints keys as JSON strings, with deadlines, and says why a default-consent daemon refuses | the stream's one code critique (ten findings) | `src/scripts/check-witmproxy.sh` (`plugins/provided_tests.rs`), `src/scripts/check-icanhaz.sh` (broker `applications_tests.rs`) | landed; Opus-built; gated on the merged tree; one finding recorded, not fixed (W2) |
+| `84bca97e`, `a3dc7efc`, `70ebe6f1`, `7f17567f`, `26163f1a` | the YouTube plugin's critique: icanhaz decides the verdict on every response (the plugin's store only when the daemon is unreachable; a refusal stops the filter); the review page answers only a navigation the user made; outcomes matched by subject; the scans linear and a crafted feed bounded (2,000 items, 1 KiB a string, 16 labels); the documented wait the real one | the stream's one code critique (ten findings) | `src/scripts/check-ytfilter.sh`; `src/scripts/check-witmproxy.sh` (`plugins/ytfilter_tests.rs`: a policy edit both ways with no model call, the daemon stopped, the annotator revoked) | landed; Opus-built; tests failing first; gated on the merged tree |
+| `docs/agent-2026-11-13/live/` | the live run: scripts, the record, screenshots ([before](shots/youtube-search-before.jpg), [after](shots/youtube-search-after.jpg), [the review page](shots/youtube-review.png)) | the brief: "a live run in Chromium through witmproxy in this VM against the real site with the real model, recorded" | [youtube.md, "The live run"](youtube.md#the-live-run): `live/run.sh up`, `drive`, `down` (needs the provider key and the network) | done: six of a search's items removed with labels and reasons, none shown after the reload; a policy edit at the daemon brought them back |
 
 ## The cut taken
 
@@ -156,6 +158,15 @@ its output count includes thinking tokens.
 | 11-14 00:41 | annotate's opt-in test, five made-up items, `claude-haiku-5-5` (one answer of five: the output bound was spent on thinking) | 1,220 | 544 | 0.0004 | 0.00 |
 | 11-14 00:42 | the same after raising the bound: five of five, an injected instruction ignored, 6.6 s | 1,220 | 1,038 | 0.0006 | 0.001 |
 | 11-14 09:57 | through witmproxy and a child daemon (`inference::a_real_model_through_the_proxy`): one completion from a plugin ("Blue") and three items annotated with verdicts, 4.8 s; the grant scoped `state.day_tokens < 200000 && state.tokens < 30000` | 28 (completion); the annotate call's usage is not printed by the test: about 900 by the five-item run's proportions | 5 (completion); about 700 | about 0.0005 | 0.002 |
+| 11-14 14:30 to 14:46 | the live run's first attempts (a search page annotated before the proxy's header bug stopped the reloads; then one full run of two surfaces): not measured, the daemon did not yet log usage; by the later runs' size about 33,000 tokens | | | at most 0.017 | 0.02 |
+| 11-14 15:06 | the live run from clean state, six calls (the first with usage logged) | 27,392 in and out together | | at most 0.014 | 0.03 |
+| 11-14 15:31 | the recorded live run on the final code, five calls; then the policy-edit pass, five more | 41,966 in and out together | | at most 0.021 | 0.06 |
+
+The live runs' figures are the daemon's settled totals (input and output
+together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
+token were output: an upper bound. **Total for the mission: at most 0.06
+USD of the 30.** Every real-model grant carried a `state.day_tokens`
+clause (the plugin's annotator: `state.day_tokens < 500000`).
 
 ## The machine
 
@@ -260,6 +271,9 @@ stream. No feature work on the lead until 1 and 2 landed.
 | W1 | the `provided` stream's code critique (witmproxy's side): another program's storage grant survived the removal of the plugin it names and reached a reinstall under the same key | `ba02bc6b`: `applications.revoke-pinned(pin)`; witmproxy calls it on removal and on replacement by another publisher; the lookup under the storage lock | landed |
 | W2 | a change under witmproxy's `wit/` stops every held storage grant (one declaration digest for the plugin world and `witmproxy:host`) | recorded in provided.md, the README and next.md: the fix needs several current declarations per application at the daemon | open |
 | W3 to W10 | the default consent's refusal untested; refusal not told from not-connected in tests; quota texts; raw keys in the CLI; an unbounded plugin list; storage of a plugin without the capability; CLI calls without deadlines; two proxies on one daemon | `ba02bc6b` (W10 documented) | landed |
+| Y1, Y2 | the YouTube plugin's code critique: a policy change never reached a decided video; any page script could read the review page | `26163f1a` | landed; a service worker of the site still sees the page (Unfinished) |
+| Y3 to Y6 | quadratic script scan and shelf lists, memory on a crafted body (each loses the page: witmproxy fails closed), unbounded storage reads and a wait bound stated wrongly | `84bca97e`, `a3dc7efc`, `26163f1a` | landed |
+| Y7 to Y10 | outcomes matched by position; unbounded labels; a test fallback that could hide a broken deadline; small (HEAD, doc escapes, repeated JSON keys, `mark` on short titles) | `26163f1a`, `7f17567f`, `70ebe6f1` | landed; `mark` on short titles recorded as a limit |
 
 ## Unfinished
 

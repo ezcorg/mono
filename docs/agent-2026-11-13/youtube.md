@@ -194,6 +194,101 @@ take effect "within ten minutes"; for 2, the page answers only a
 navigation the user made, with the rest (a service worker; the proxy's
 own origin) written down as unfinished.
 
+## The live run
+
+Chromium, driven through witmproxy in this VM, on the real site, logged
+out, with `claude-haiku-5-5` behind icanhaz's `inference` (2026-11-14,
+15:31Z to 15:35Z, the branch at `26163f1a`). The scripts are
+[`live/run.sh`](live/run.sh) and [`live/drive.js`](live/drive.js); the
+record they wrote is [`live/record.json`](live/record.json).
+
+```sh
+# after build-wasm.sh, cargo build of icanhazd, icanhaz and witm, and the plugin's make
+ICANHAZ_ANTHROPIC_API_KEY=… docs/agent-2026-11-13/live/run.sh up
+docs/agent-2026-11-13/live/run.sh drive "how to be productive" 6avJHaC3C2U
+docs/agent-2026-11-13/live/run.sh down
+```
+
+**What ran.** `icanhazd` (headless, `ICANHAZ_CONSENT=auto`, a home of its
+own) with the provider configured as a secret setting and the rubric's
+shipped labels and heuristics; the policy, private to the daemon:
+`not-worth-it` when `clickbait`, `low-effort` or `addictive` is 700 or
+more. `witm run --plugins-icanhaz unix:<socket>` with the plugin added;
+its grants were asked for and held at the daemon (seven: connect,
+inbound-content, request, local-storage, clock, the annotator, and the
+inference grant lent to the annotator under
+`state.day_tokens < 500000`). The browser trusted the proxy's root and
+nothing else new (`--ignore-certificate-errors-spki-list`).
+
+**What happened.** The search page was loaded cold: the plugin had no
+answers, waited its 1.5 s, and let the page through
+([before](shots/youtube-search-before.jpg)) while the annotation went on
+behind it (three model calls, 16 s). Reloaded a minute later, the feed
+came back without six items ([after](shots/youtube-search-after.jpg)),
+and the plugin's page said which and why
+([review](shots/youtube-review.png)):
+
+| removed | labels (of 1000) | the annotator's reason |
+|---|---|---|
+| How to Be So Productive it Feels ILLEGAL (Dan Martell) | clickbait 750, addictive 500 | 'Feels ILLEGAL' is an exaggerated hook, and the runtime and newsletter/book promos suggest it is built to hold attention, though the topic is practical. |
+| #1 Productivity Hack (a Short) | clickbait 700, low-effort 600, addictive 500 | The title withholds the actual hack and relies on a curiosity gap to drive the click. |
+| The Secret to High Productivity (a Short) | clickbait 700 | Promises a hidden answer, a classic curiosity hook that likely delivers something generic. |
+| How to Make 24 Hours ➡️ 48 Hours #studytips … (a Short) | clickbait 700 | An impossible-sounding promise that likely overstates a few study tips. |
+| How to Be So Productive It Feels ILLEGAL (No Motivation Needed) (simple, actually) | clickbait 800, addictive 550 | Reuses the same exaggerated hook as a shorter video: repackaged material leaning on curiosity. |
+| How to be so productive it feels illegal (Nischa) | clickbait 800 | Reuses the hook with a vague description; short and thin. The description does hint at a real point, but the title oversells it. |
+
+None of the six was on the page after the reload
+(`shown_after_although_removed` is empty in the record); the two
+sponsored results and everything else were untouched. The watch page of
+a conference talk was loaded the same way: two model calls, 21
+recommendations (talks and lectures), nothing judged not worth it,
+nothing removed. No request failed at the proxy.
+
+**A policy edit, live.** With everything still running, the policy was
+changed at the daemon to `not-worth-it: clickbait >= 950` and the search
+loaded again: the five of the six that YouTube offered again were all
+back on the page at the first load
+([`live/record-after-policy-edit.json`](live/record-after-policy-edit.json)),
+decided from the stored labels. (The model was called again in that
+pass, for results the earlier loads had not contained.)
+
+**What it cost.** Five model calls for the two surfaces: 24,185 tokens
+settled against 56,246 reserved at admission (the daemon's debug line
+per call); ten calls and 41,966 tokens with the policy pass. At
+claude-haiku-5-5's output price for every token, which overstates it,
+0.021 USD.
+
+**What the run found.**
+
+- *The proxy.* On the first attempt the first search rendered and every
+  reload, the watch page and the service worker script were 502s:
+  YouTube's response headers pass 16 KiB, the HTTP/2 client's default
+  limit, on all but the barest load. Fixed in witmproxy (`9f0bb3d0`,
+  with a test that failed first); nothing to do with the plugin, and it
+  would have broken YouTube under noshorts too.
+- *The install.* The README's commands failed twice as first written (a
+  select field written as text; `witm plugin add` before the proxy's
+  first start). Corrected there; the underlying oddities are in
+  SESSION.md.
+- *A before/after difference proves nothing by itself.* Of some 35
+  results, 7 were not offered again a minute later with no proxy
+  involved. The script therefore settles the page against the plugin's
+  own list: what it says it removed must be absent, and is.
+- *The model is not a ruler.* Across three runs of the same search the
+  same day, Dan Martell's video scored under the threshold twice and 750
+  once; an earlier run removed a Gamers Nexus video from watch-next
+  (clickbait 700, for a title with "Greed & Corruption" in it), which a
+  person who knows the channel would not call clickbait. A threshold at
+  700 over scores the model gives in fifties is coarse, the annotator
+  sees no thumbnail, and it judges the title more than the video. The
+  review page is how a user finds such a call, the policy is how they
+  move the line, and neither makes the judgement good: that is the
+  rubric's work, and personal fit's (not built).
+- *Not exercised live:* the tray (consent was `auto`; listing, narrowing
+  and revoking are shown by the tray's tests and screenshots, and "the
+  annotator revoked at the daemon, the next response untouched" by the
+  plugin's end-to-end test); mobile; a logged-in home feed.
+
 ## As built (feed)
 
 `src/rust/witmproxy-plugin-ytfilter`, module `feed` (no run-time
