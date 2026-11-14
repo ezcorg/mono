@@ -1010,16 +1010,20 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
             .map_err(|e| format!("{e:#}")))
     }
 
-    async fn published(&self, _cx: C) -> anyhow::Result<Vec<PublishedWire>> {
-        Ok(match &self.registry {
-            Some(registry) => registry
-                .published()
-                .await
-                .into_iter()
-                .map(published_to_wire)
-                .collect(),
-            None => Vec::new(),
-        })
+    async fn published(&self, cx: C) -> anyhow::Result<Vec<PublishedWire>> {
+        let Some(registry) = &self.registry else {
+            return Ok(Vec::new());
+        };
+        // Filtered by the rule `all` follows (access round 3, E7): a tag
+        // names its component's hash, so listing a private component's
+        // tags would reveal it to whoever may not see the component.
+        let mut shown = Vec::new();
+        for p in registry.published().await {
+            if self.shown_to(&cx, &p.hash).await {
+                shown.push(published_to_wire(p));
+            }
+        }
+        Ok(shown)
     }
 }
 
@@ -1541,6 +1545,54 @@ mod tests {
             .expect("and makes it private again");
         check(false).await;
         assert!(listed(provider.all(operator).await.unwrap()));
+    }
+
+    /// Access round 3, E7: `published` lists a publication only to whoever
+    /// may see its component (the rule `all` follows): a page, a peer, an
+    /// application and a loopback program see the shared ones' tags; the
+    /// operator sees every tag.
+    #[tokio::test]
+    async fn published_lists_only_what_the_caller_may_see() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let (_dir, store, provider, _grants, hash) = visible_store().await;
+        let index = crate::registry::RegistryIndex::new(Arc::clone(&store), None);
+        let provider = provider.with_registry(Arc::clone(&index));
+        index
+            .publish(&hash, "acme/private:v1")
+            .await
+            .expect("published");
+        let shared = store
+            .add(
+                &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/oracle.wasm"))
+                    .expect("oracle fixture"),
+                None,
+            )
+            .await
+            .expect("added");
+        store
+            .set_visibility(&shared.hash, Visibility::Shared)
+            .await
+            .unwrap();
+        index
+            .publish(&shared.hash, "acme/shared:v1")
+            .await
+            .expect("published");
+        let tags = |list: Vec<PublishedWire>| {
+            let mut tags: Vec<String> = list.into_iter().map(|p| p.reference).collect();
+            tags.sort();
+            tags
+        };
+        for (who, cx) in callers() {
+            assert_eq!(
+                tags(provider.published(cx).await.unwrap()),
+                vec!["acme/shared:v1".to_string()],
+                "{who}"
+            );
+        }
+        assert_eq!(
+            tags(provider.published(crate::ReqCtx::operator()).await.unwrap()),
+            vec!["acme/private:v1".to_string(), "acme/shared:v1".to_string()]
+        );
     }
 
     /// Only the operator sets visibility, and only with a `components`

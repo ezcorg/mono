@@ -934,3 +934,9 @@ was also served after its tag was gone. Now the registry serves only
 the config and layer each references. Publishing still changes no
 visibility, so a published private component is not pulled until it is
 shared.
+
+**E7, `components.published` ignored the caller.** It listed every
+publication's reference, digest and hash, private components' included, to
+pages, peers and applications. It is now filtered by the rule `all`
+follows (`shown_to`): the operator sees every tag, anyone else only those
+of shared components.
