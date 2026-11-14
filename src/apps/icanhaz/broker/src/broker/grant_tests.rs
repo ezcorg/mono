@@ -971,7 +971,10 @@ async fn no_entry_point_skips_the_canonical_scope() {
                     None,
                     "https://a.example",
                     &provided("witmproxy", "d1", KV),
-                    &EzScope::allow(APPROVED),
+                    // The control's scope: a pairing covers only the very
+                    // text it approved (second host review, B1).
+                    &EzScope::allow(APPROVED)
+                        .narrowed(&Narrowing::allow(r#"call.args.key != "z""#)),
                 )
                 .expect("a secret");
             pairings.check(

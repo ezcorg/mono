@@ -623,6 +623,19 @@ another principal's holdings.
   double has one printed spelling, and no two doubles share one. The
   property generator gained doubles, arithmetic and a signed-zero
   mutation; it fails on the old equality.
+  The maintainer then took containment out of consent altogether. A
+  re-request skips consent only when its scope's canonical text is
+  byte-identical to an approved scope's (`Approved::covers`). An
+  application or an origin that asks for *less* than it was approved for
+  gets a prompt, by design: whether consent may be skipped rests on
+  equality with what a person was shown, never on a proof about meaning.
+  Narrowing a grant already held needs no consent, because the daemon
+  builds it itself as `(held) && (extra)`; the property test still holds
+  narrowing to "the child never admits what the parent refuses".
+  Containment is left deciding only what is safe to get wrong: which
+  approvals to forget when a grant is revoked or narrowed (`relates`),
+  and witmproxy's `Scope::meet`, which conjoins whenever neither side
+  contains the other.
 - **B2, stack overflow on long chains.** The parser's loops (member
   access, left-associative operators) built trees without counting their
   depth, and the recursive walks over those trees overflowed the stack:

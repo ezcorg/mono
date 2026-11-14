@@ -2639,8 +2639,9 @@ async fn restore_json<T: serde::de::DeserializeOwned + Serialize + Default>(
 /// (its canonical parameters: the program resolved to an absolute path, the
 /// roots and rights, the interface with its provider hash and source) together
 /// with the approved scope — and a later request is covered only when its want
-/// is that capability and its scope is the approved one or a narrowing of it
-/// ([`ezcap::Scope::contains`]). So an origin paired for
+/// is that capability and its scope's canonical text is the approved one's,
+/// byte for byte (see `Approved::covers`; a narrower scope prompts, by
+/// design). So an origin paired for
 /// `process(/usr/bin/rust-analyzer --stdio)` still prompts for
 /// `process(/bin/rm …)`, and one paired for a scoped grant prompts for a wider
 /// one. The secret is stored by the browser in **origin-partitioned** storage
@@ -2673,9 +2674,29 @@ struct Approved {
 }
 
 impl Approved {
-    /// Whether a request for `want` under `scope` is covered by this approval.
+    /// Whether a request for `want` under `scope` is covered by this
+    /// approval: the same want, and the scope's canonical text
+    /// byte-identical to the approved scope's. Nothing else skips consent,
+    /// not even a scope provably narrower: the maintainer's decision after
+    /// the second host review, which found a consent bypass in deciding
+    /// containment (B1, `-0.0` equal to `0.0`). A decision that a person's
+    /// consent may be skipped rests on equality of what they were shown,
+    /// never on a proof about meaning. (Narrowing a *held* grant needs no
+    /// consent anyway: the daemon builds it as `(held) && (extra)`.)
     fn covers(&self, want: &serde_json::Value, scope: &EzScope) -> bool {
-        self.want == *want && self.scope.contains(scope)
+        self.want == *want
+            && matches!(
+                (self.scope.canonical(), scope.canonical()),
+                (Ok(approved), Ok(asked)) if approved == asked
+            )
+    }
+
+    /// Whether forgetting this approval is due when a grant for `want`
+    /// under `scope` is revoked or narrowed: it covers it, or its scope
+    /// contains it. Forgetting more trust than strictly needed is safe, so
+    /// containment may decide here; it never decides to skip consent.
+    fn relates(&self, want: &serde_json::Value, scope: &EzScope) -> bool {
+        self.covers(want, scope) || (self.want == *want && self.scope.contains(scope))
     }
 }
 
@@ -2798,7 +2819,7 @@ impl Pairings {
     pub fn revoke_capability(&mut self, origin: &str, want: &serde_json::Value, scope: &EzScope) {
         self.by_secret.retain(|_, p| {
             if p.origin == origin {
-                p.approved.retain(|a| !a.covers(want, scope));
+                p.approved.retain(|a| !a.relates(want, scope));
                 !p.approved.is_empty()
             } else {
                 true
@@ -4218,11 +4239,11 @@ mod tests {
             .is_err());
     }
 
-    /// A pairing covers the approved scope and its narrowings: a request with
-    /// the approved scope, or that scope with a clause appended, skips; a wider
-    /// or unrelated scope prompts.
+    /// A pairing covers the approved scope's canonical text and nothing
+    /// else: the approved scope (however spelled) skips; a narrower, a
+    /// wider or an unrelated scope prompts.
     #[tokio::test]
-    async fn pairing_covers_the_approved_scope_and_narrower_ones() {
+    async fn pairing_covers_the_approved_scope_and_nothing_else() {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
@@ -4262,20 +4283,37 @@ mod tests {
             .await
             .unwrap()
             .expect("the approved scope skips consent");
-        // A narrowing of it skips.
-        let narrower =
-            EzScope::allow(approved).narrowed(&Narrowing::allow(r#"call.method != "y""#));
+        // So does the same scope spelled otherwise: it is compared as
+        // canonical text, which is the same.
         denier
             .request_scoped(
                 origin.clone(),
                 terminal_want(),
-                wire_scope(&narrower.allow),
-                "narrower".to_string(),
+                wire_scope("(call.method=='x')"),
+                "respelled".to_string(),
                 Some(secret.clone()),
             )
             .await
             .unwrap()
-            .expect("a narrower scope skips consent");
+            .expect("the same canonical text skips consent");
+        // A narrowing of it prompts (denied here), by design: only the
+        // approved text rides a pairing (second host review, B1).
+        let narrower =
+            EzScope::allow(approved).narrowed(&Narrowing::allow(r#"call.method != "y""#));
+        assert!(
+            denier
+                .request_scoped(
+                    origin.clone(),
+                    terminal_want(),
+                    wire_scope(&narrower.allow),
+                    "narrower".to_string(),
+                    Some(secret.clone()),
+                )
+                .await
+                .unwrap()
+                .is_err(),
+            "a narrower scope prompts"
+        );
         // Wider (unrestricted) prompts: denied here.
         assert!(
             denier
@@ -4344,7 +4382,7 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    /// Second host review, B1: `-0.0 == 0.0` as doubles, so tree equality
+    /// Second host review, B1 (as amended): `-0.0 == 0.0` as doubles, so tree equality
     /// said a re-request with `1.0 / 0.0 > 0.0` (always true) was the
     /// approved `1.0 / -0.0 > 0.0` (always false), and the pairing skipped
     /// consent for a scope that admits everything. It must prompt (denied
@@ -4395,11 +4433,24 @@ mod tests {
                 terminal_want(),
                 wire_scope(approved),
                 "same".to_string(),
-                Some(secret),
+                Some(secret.clone()),
             )
             .await
             .unwrap();
         assert!(same.is_ok(), "{same:?}");
+        // A provably narrower re-request prompts too: no consent decision
+        // rests on containment.
+        let narrower = denier
+            .request_scoped(
+                origin.clone(),
+                terminal_want(),
+                wire_scope(&format!(r#"({approved}) && (call.method != "y")"#)),
+                "narrower".to_string(),
+                Some(secret.clone()),
+            )
+            .await
+            .unwrap();
+        assert!(narrower.is_err(), "a narrower scope rode the pairing");
     }
 
     /// Host review, item 1: a paired origin re-requests its approved scope
