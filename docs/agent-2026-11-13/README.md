@@ -166,6 +166,28 @@ its output count includes thinking tokens.
   `/work/bin/bazel-sh` (a wrapper that sets a `PATH` when there is none)
   named by `BAZEL_SH` in `/root/.cargo/config.toml`'s `[env]`. Worth
   putting in the image or the flake's dev shell.
+- How the gates were run here, from the repository root:
+  `dev bash -c 'PATH=/root/.cargo/bin:$PATH; src/scripts/check-icanhaz.sh'`
+  (and `check-witmproxy.sh`, `check-ytfilter.sh`, `check-noshorts.sh`).
+  `dev` enters the flake's shell; `wasmsign2`, which the plugin Makefiles
+  use, was installed with `cargo install` into `/root/.cargo/bin` and is
+  not in the flake. A full `check-icanhaz.sh` takes about ten minutes,
+  `check-witmproxy.sh` about eight (three feature sets).
+- `src/apps/icanhaz/scripts/build-wasm.sh` (which `check-icanhaz.sh` runs)
+  rewrites `src/apps/icanhaz/host/fixtures/*.wasm` with bytes that differ
+  from the committed ones by build paths only:
+  `git checkout -- src/apps/icanhaz/host/fixtures/*.wasm` afterwards.
+- The icanhaz crates build together (`-p icanhaz-host -p icanhaz-broker …`
+  or a script); building one alone picks different features for `cel-cxx`
+  and rebuilds cel-cpp for twenty minutes.
+- The vendored wRPC submodule (`src/rust/wrpc`) moved by this branch
+  (`8a625245..ed8b83c6`): those commits are in `/work/handoff/wrpc.bundle`
+  (`git -C src/rust/wrpc fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`,
+  then `git submodule update src/rust/wrpc`).
+- This VM's egress is a TLS-inspecting proxy (`HTTPS_PROXY`,
+  `SSL_CERT_FILE`). The daemon's provider client honours both; the live
+  run's proxy and browser were started with the proxy variables unset
+  and reach YouTube directly.
 
 ## The host reviews, and where each finding went
 
