@@ -75,6 +75,9 @@ struct Inner {
     dial: Dial,
     /// Run on every socket before anything else is sent on it.
     session: Option<Arc<Session>>,
+    /// An `Origin` header to present in the WebSocket handshake, as a
+    /// browser page does ([`MuxClient::as_page`]).
+    origin: Option<String>,
     /// The open socket, if any. A `tokio` mutex because opening one awaits;
     /// concurrent first calls queue behind a single connect rather than each
     /// opening a socket of their own.
@@ -250,6 +253,18 @@ impl MuxClient {
         Self::build(url, Some(Arc::new(session)))
     }
 
+    /// A client that presents `origin` in every WebSocket handshake, as a
+    /// browser page's does: what a test of what a page may do dials with.
+    /// (A program has no reason to claim an origin; the daemon treats one
+    /// as a page whatever else the socket is.)
+    pub fn as_page(url: &str, origin: &str) -> anyhow::Result<Self> {
+        let mut client = Self::build(url, None)?;
+        if let Some(inner) = Arc::get_mut(&mut client.inner) {
+            inner.origin = Some(origin.to_string());
+        }
+        Ok(client)
+    }
+
     fn build(url: &str, session: Option<Arc<Session>>) -> anyhow::Result<Self> {
         let (dial, uri) = dial_of(url).context("read the daemon's address")?;
         // Validate the whole URL now, not on the first call.
@@ -261,6 +276,7 @@ impl MuxClient {
                 url: url.to_string(),
                 dial,
                 session,
+                origin: None,
                 conn: tokio::sync::Mutex::new(None),
                 next_id: AtomicU32::new(1),
                 closed: AtomicBool::new(false),
@@ -438,9 +454,18 @@ impl MuxClient {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let url = &self.inner.url;
-        let (ws, _response) = ClientBuilder::new()
+        let mut builder = ClientBuilder::new()
             .uri(uri)
-            .with_context(|| format!("parse the daemon url `{url}`"))?
+            .with_context(|| format!("parse the daemon url `{url}`"))?;
+        if let Some(origin) = &self.inner.origin {
+            builder = builder
+                .add_header(
+                    http::header::ORIGIN,
+                    http::HeaderValue::from_str(origin).context("read the origin as a header")?,
+                )
+                .context("add the origin header")?;
+        }
+        let (ws, _response) = builder
             .connect_on(stream)
             .await
             .with_context(|| format!("open the WebSocket to {url}"))?;

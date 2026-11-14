@@ -693,3 +693,20 @@ another principal's holdings.
   - With no install gate set, `add` and `fetch` were open to pages and
     peers. They are now this machine's only. The daemon always sets a
     gate; the risk was an embedder that does not.
+- **C3, legacy rows.** A declaration stored before the declaring
+  application was recorded (`application: None`) was adopted by whoever
+  declared under its name next, values and all. It is now dropped, with
+  its values and a log line, and the new declaration starts empty. Anyone
+  could have planted such a row before the gate existed. An application
+  re-declaring its own pre-gate settings loses them once.
+- **C6, tests against the real daemon.** A page (an `Origin` in the
+  WebSocket handshake, on a daemon that lets browsers in, so that the
+  gate refuses it and not the handshake) and an iroh peer (dialled at the
+  daemon's own locator; iroh runs in a test process here) are refused
+  read and write, on the daemon's declarations and on an application's.
+  This is `host/tests/configuration_daemon.rs`, which `check-icanhaz.sh`
+  runs together with `ezcap`'s membrane tests (the property test is now
+  gated).
+- **Style.** The CLI's `?`s carry `.context()`.
+- **C5** ("local" means no origin and no peer key, not loopback) is
+  recorded for the maintainer, with the one-line fix, in SESSION.md.

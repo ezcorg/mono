@@ -103,7 +103,7 @@ async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
         }
         None => Vec::new(),
     };
-    let client = ws(&args.daemon).await?;
+    let client = ws(&args.daemon).await.context("reach the daemon")?;
     let lines = run(
         &client,
         &Run {
@@ -381,7 +381,7 @@ async fn main() -> anyhow::Result<()> {
             build,
             builder,
         } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             if icanhaz_host::fetch::ComponentSource::is_source(&wasm) {
                 icanhaz_host::fetch::ComponentSource::parse(&wasm)?;
                 match components_client::fetch(&client, (), &wasm).await? {
@@ -432,8 +432,10 @@ async fn main() -> anyhow::Result<()> {
                     value,
                 });
             }
-            let client = ws(&daemon).await?;
-            let grant = configuration_grant(&client, &capability, true).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
+            let grant = configuration_grant(&client, &capability, true)
+                .await
+                .context("obtain a configuration grant")?;
             let res = editor_client::set(&client, (), &grant, &instance, &inputs)
                 .await
                 .context("calling configuration-editor.set");
@@ -448,8 +450,10 @@ async fn main() -> anyhow::Result<()> {
             instance,
             daemon,
         } => {
-            let client = ws(&daemon).await?;
-            let grant = configuration_grant(&client, &capability, true).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
+            let grant = configuration_grant(&client, &capability, true)
+                .await
+                .context("obtain a configuration grant")?;
             let res = editor_client::remove(&client, (), &grant, &instance)
                 .await
                 .context("calling configuration-editor.remove");
@@ -461,8 +465,10 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Settings { capability, daemon } => {
-            let client = ws(&daemon).await?;
-            let grant = configuration_grant(&client, &capability, false).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
+            let grant = configuration_grant(&client, &capability, false)
+                .await
+                .context("obtain a configuration grant")?;
             let res = editor_client::get(&client, (), &grant)
                 .await
                 .context("calling configuration-editor.get");
@@ -482,14 +488,14 @@ async fn main() -> anyhow::Result<()> {
             reference,
             daemon,
         } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             match components_client::publish(&client, (), &hash, &reference).await? {
                 Ok(p) => println!("{}\t{}", p.reference, p.digest),
                 Err(e) => bail!("{e}"),
             }
         }
         Capability::Unpublish { reference, daemon } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             match components_client::unpublish(&client, (), &reference).await? {
                 Ok(true) => println!("unpublished {reference}"),
                 Ok(false) => println!("{reference} was not published"),
@@ -497,13 +503,13 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Published { daemon } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             for p in components_client::published(&client, ()).await? {
                 println!("{}\t{}\t{}", p.reference, p.digest, p.hash);
             }
         }
         Capability::List { daemon, json } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             let list = components_client::all(&client, ()).await?;
             for c in list {
                 let info = components::ComponentInfo {
@@ -525,7 +531,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Get { hash, out, daemon } => {
-            let client = ws(&daemon).await?;
+            let client = ws(&daemon).await.context("reach the daemon")?;
             match components_client::get(&client, (), &hash).await? {
                 Ok(bytes) => {
                     std::fs::write(&out, &bytes)?;

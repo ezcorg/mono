@@ -533,6 +533,19 @@ impl Registry {
             .await
     }
 
+    /// Forget `declared` and every instance stored under its prefix.
+    pub async fn drop_declaration(&self, declared: &Declared) -> Result<()> {
+        let store = self.writable()?;
+        for owner in store.owners(&declared.owner_prefix).await? {
+            store.clear_configuration(&owner).await?;
+        }
+        store
+            .state_delete(OWNER, &format!("declared:{}", declared.capability))
+            .await?;
+        self.bump(&declared.owner_prefix).await;
+        Ok(())
+    }
+
     pub async fn undeclare(&self, capability: &str) -> Result<bool> {
         let store = self.writable()?;
         store

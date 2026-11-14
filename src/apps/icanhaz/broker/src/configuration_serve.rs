@@ -246,11 +246,31 @@ impl<C: AsOrigin + Send + Sync + 'static>
             )));
         }
         if let Some(existing) = self.registry.find(&declared.capability).await {
-            if existing.application.as_deref().is_some_and(|a| a != app) {
-                return Ok(refuse(format!(
-                    "`{}` is another application's",
-                    declared.capability
-                )));
+            match existing.application.as_deref() {
+                Some(owner) if owner != app => {
+                    return Ok(refuse(format!(
+                        "`{}` is another application's",
+                        declared.capability
+                    )));
+                }
+                Some(_) => {}
+                // Stored before the declaring application was recorded: no
+                // one's. Anyone could have made it (and filled in its values)
+                // before the gate existed, so it is not adopted: it and its
+                // values are dropped, and this declaration starts empty
+                // (second host review, C3). An application re-declaring its
+                // own pre-gate settings loses them once; the user sets them
+                // again.
+                None => {
+                    tracing::warn!(
+                        capability = %declared.capability,
+                        %app,
+                        "a declaration with no recorded application is dropped, its values with it"
+                    );
+                    if let Err(e) = self.registry.drop_declaration(&existing).await {
+                        return Ok(Err(e.to_string()));
+                    }
+                }
             }
         }
         declared.application = Some(app.clone());
@@ -860,6 +880,61 @@ mod tests {
             .await
             .unwrap()
             .is_err());
+    }
+
+    /// Second host review, C3: a declaration stored before the declaring
+    /// application was recorded (`application: None`) is no one's. It is
+    /// not handed, values and all, to whoever declares under its name next
+    /// (an anonymous process could have planted it, and its values, before
+    /// the gate existed): it is dropped, its values with it, and the new
+    /// declaration starts empty.
+    #[tokio::test]
+    async fn a_legacy_declaration_is_dropped_not_adopted() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_in(&dir).await;
+        let mut legacy = declared_from_wire(declared(
+            "witmproxy:@ezco/noshorts",
+            "witmproxy/@ezco/noshorts/",
+        ));
+        legacy.application = None;
+        registry
+            .declare(&legacy)
+            .await
+            .expect("a row from before the gate");
+        registry
+            .configure(
+                "witmproxy:@ezco/noshorts",
+                "",
+                &[UserInput {
+                    name: "css".into(),
+                    value: Value::Str("planted".into()),
+                }],
+            )
+            .await
+            .unwrap();
+        let provider = ConfigurationProvider::new(Arc::clone(&registry));
+        provider
+            .declare(
+                app("witmproxy"),
+                declared("witmproxy:@ezco/noshorts", "witmproxy/@ezco/noshorts/"),
+            )
+            .await
+            .unwrap()
+            .expect("the application declares its own name");
+        let read = provider
+            .configured(app("witmproxy"), "witmproxy/@ezco/noshorts/".into())
+            .await
+            .unwrap()
+            .expect("its own now");
+        assert!(
+            !format!("{read:?}").contains("planted"),
+            "the legacy values were adopted: {read:?}"
+        );
+        let d = registry
+            .find("witmproxy:@ezco/noshorts")
+            .await
+            .expect("declared");
+        assert_eq!(d.application.as_deref(), Some("witmproxy"));
     }
 
     fn grant(store: &Arc<std::sync::Mutex<GrantStore>>, capability: &str, write: bool) -> String {

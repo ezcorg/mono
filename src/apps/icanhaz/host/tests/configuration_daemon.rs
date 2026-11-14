@@ -13,9 +13,10 @@
 //! - the command line configures through a grant it asks for, and reads
 //!   back with the private values left out.
 //!
-//! An iroh peer is refused by the same gate before anything is read
-//! (`configuration_serve`'s tests try a peer context; the daemon serves
-//! iroh only when told to, and prints no endpoint address to dial).
+//! And (second host review, C6) a page, a WebSocket whose handshake
+//! carries `Origin` on a daemon that lets browsers in, and an iroh peer,
+//! dialled at the locator the daemon gives, are refused read and write,
+//! however they hold a grant.
 //!
 //! Needs the shipped capability components built
 //! (`src/apps/icanhaz/scripts/build-wasm.sh`), as the daemon serves them.
@@ -45,6 +46,15 @@ struct Daemon {
 
 /// Start `icanhazd` in `dir`, knowing `applications` by their keys.
 async fn start(dir: &Path, applications: &[(&str, &ezcap::Keypair)]) -> Daemon {
+    start_with(dir, applications, &[]).await
+}
+
+/// [`start`], with `extra` set in the daemon's environment last.
+async fn start_with(
+    dir: &Path,
+    applications: &[(&str, &ezcap::Keypair)],
+    extra: &[(&str, &str)],
+) -> Daemon {
     let spec = applications
         .iter()
         .map(|(name, key)| format!("{name}={}", key.public()))
@@ -71,6 +81,9 @@ async fn start(dir: &Path, applications: &[(&str, &ezcap::Keypair)]) -> Daemon {
         .kill_on_drop(true);
     if !spec.is_empty() {
         cmd.env("ICANHAZ_APPLICATION", spec);
+    }
+    for (name, value) in extra {
+        cmd.env(name, value);
     }
     let mut child = cmd.spawn().expect("icanhazd starts");
     let stdout = child.stdout.take().expect("piped");
@@ -306,6 +319,133 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
     }
     // Nor does an application session reach the daemon's own.
     assert!(configuration::configured(&a, (), "annotate/")
+        .await
+        .unwrap()
+        .is_err());
+
+    daemon.child.kill().await.expect("stop icanhazd");
+}
+
+/// Second host review, C6: a page (an `Origin` in the WebSocket handshake,
+/// on a daemon that lets browsers in, so the gate and not the handshake
+/// refuses it) and an iroh peer (dialled at the daemon's own locator) are
+/// each refused read and write, on the daemon's own declarations and on an
+/// application's. A configuration grant a page or a peer obtained (consent
+/// `auto` hands them out) does not open the application interface either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let alpha = ezcap::Keypair::generate().expect("key");
+    let mut daemon = start_with(
+        dir.path(),
+        &[("alpha", &alpha)],
+        &[("ICANHAZ_BROWSERS", "1"), ("ICANHAZ_IROH", "1")],
+    )
+    .await;
+    // An application's declaration, for the second half.
+    let a = connect(&daemon).await;
+    icanhaz_host::applications::session(&a, (), "alpha", &alpha, &daemon.identity)
+        .await
+        .expect("alpha's session");
+    let declared = Declared {
+        capability: "alpha:settings".to_string(),
+        instance_noun: "configuration".to_string(),
+        owner_prefix: "alpha/settings/".to_string(),
+        single: true,
+        fields: vec![InputSchema {
+            name: "css".to_string(),
+            input_type: InputType::Str,
+            optional: true,
+            default: None,
+            description: None,
+        }],
+        description: None,
+    };
+    configuration::declare(&a, (), &declared)
+        .await
+        .unwrap()
+        .expect("alpha declares");
+
+    // The page.
+    let page = MuxClient::as_page(&daemon.url, "https://evil.example").expect("url");
+    let read = configuration::configured(&page, (), "annotate/")
+        .await
+        .expect("the page is served");
+    assert!(matches!(&read, Err(e) if e.contains("pages")), "{read:?}");
+    for (capability, prefix) in [
+        ("annotate", "annotate/"),
+        ("alpha:settings", "alpha/settings/"),
+    ] {
+        assert!(configuration::configured(&page, (), prefix)
+            .await
+            .unwrap()
+            .is_err());
+        assert!(
+            configuration::configure(&page, (), capability, "default", &[text("css", "x")])
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(configuration::unconfigure(&page, (), capability, "default")
+            .await
+            .unwrap()
+            .is_err());
+    }
+    assert!(configuration::declare(&page, (), &declared)
+        .await
+        .unwrap()
+        .is_err());
+    // A grant the page holds (consent `auto` hands it one) opens only the
+    // editor it names, never the application interface.
+    let _held = grant(&page, "annotate", true).await;
+    assert!(
+        configuration::configure(&page, (), "annotate", "default", &[text("model", "x")])
+            .await
+            .unwrap()
+            .is_err()
+    );
+
+    // The peer, dialled where the daemon says it is.
+    let locator = broker::locator(&connect(&daemon).await, ())
+        .await
+        .expect("locator");
+    let addr = icanhaz_host::remote::parse_locator(&locator).expect("a locator");
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .bind()
+        .await
+        .expect("bind a peer endpoint");
+    let conn = tokio::time::timeout(
+        Duration::from_secs(30),
+        ep.connect(addr, icanhaz_host::iroh::IROH_ALPN),
+    )
+    .await
+    .expect("dialled in time")
+    .expect("the daemon accepts the peer");
+    let peer = wrpc_transport_iroh::Client::from(conn);
+    let read = configuration::configured(&peer, (), "annotate/")
+        .await
+        .expect("the peer is served");
+    assert!(matches!(&read, Err(e) if e.contains("peers")), "{read:?}");
+    for (capability, prefix) in [
+        ("annotate", "annotate/"),
+        ("alpha:settings", "alpha/settings/"),
+    ] {
+        assert!(configuration::configured(&peer, (), prefix)
+            .await
+            .unwrap()
+            .is_err());
+        assert!(
+            configuration::configure(&peer, (), capability, "default", &[text("css", "x")])
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(configuration::unconfigure(&peer, (), capability, "default")
+            .await
+            .unwrap()
+            .is_err());
+    }
+    assert!(configuration::declare(&peer, (), &declared)
         .await
         .unwrap()
         .is_err());

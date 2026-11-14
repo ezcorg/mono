@@ -1885,3 +1885,12 @@ Found by the second hardening round (host re-review, 2026-11-14):
   `components.all`. Since C4 a page sees only published components, so
   those assertions need the component published first (or to check
   through the daemon's own listing). Not run here: it needs a browser.
+- C5 (recorded for the maintainer; not changed): "anonymous local" is
+  decided as "no origin and no peer key", not "loopback". A WebSocket
+  listener bound to a non-loopback address (`ICANHAZ_WS_BIND=0.0.0.0:…`)
+  therefore treats every LAN caller without an `Origin` as local. A
+  one-line fix: in `serve.rs`'s WebSocket accept loop, refuse (close)
+  a socket whose peer address is not loopback, has no `Origin`, and has
+  not bound an application session, unless an explicit
+  `ICANHAZ_REMOTE_LOCAL=1` says otherwise. The check: the accepted
+  stream's `peer_addr().ip().is_loopback()`.
