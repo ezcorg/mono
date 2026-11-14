@@ -43,6 +43,12 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `7468ee5d` | no blind first use: witmproxy's pin comes from `--plugins-icanhaz-pin`, a pin it recorded after a daemon proved it, or the local daemon's `identity.pub` (`icanhaz identity` prints it); the `register` reply is signed; with no pin source connect mode refuses to start | host re-review D1: whoever held the tray's port at first contact was pinned for good | `src/scripts/check-witmproxy.sh` (the squatter test runs a second real `icanhazd`) | landed; reproduced first; awaiting host re-review |
 | `deb975d9` | `ws://` takes IP literals only; `hello` and `prove` sign the connection they travel on (`ReqCtx.channel`), so a relayed proof binds nobody; every daemon with a data directory serves `icanhazd.sock` (`0600`, bound in a `0700` directory and renamed into place) | host re-review D2: `localhost` plus an unbound handshake allowed a relay | the same script (the relay test) | landed; reproduced first; awaiting host re-review. **Cost**: an SSH or tailnet forward is refused like any relay, so a daemon on another machine waits for `wss://` |
 | `957c47a7` | a hello flood cannot cost a session (refuse when full, expire, retry once); the signed-zero pair as a witmproxy test; the meet's soundness stated correctly | host re-review D3, D4, D7, D8 | the same scripts | landed |
+| `9d216c52` | a budget clause counts the call's own reservation (charge, evaluate, roll back on denial) | host review A3: at N-1 a call of any size was admitted | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core -p icanhaz-client --lib inference::tests` | landed; test failing first |
+| `cee809cf` | `max_tokens` is clamped to the backend's `max_output` (default 16,384); a stream that ends without a usage figure pays the input estimate plus what was generated | host review A4: the requester sized the reservation and a dropped stream kept all of it on the provider's day | the same | landed; test failing first |
+| `33a82970` | thinking and tool-call JSON count as output generated | host review A7 | the same | landed |
+| `1927fdca` | a persisted grant's counters survive a restart | host review A5 | the same | landed; test failing first |
+| `9b927dff` | a paired re-request continues the approval's budget (one account per remembered approval) | host re-review B4 | broker tests | landed; test failing first |
+| `0d2c45ef` | tests: budgets along a lineage with `day_tokens`, across a day change, and under thirty parallel annotate calls; a proxy grant's `day_tokens` is per day | m49/3's missing test and the smaller accounting items | the same | landed |
 
 ## The cut taken
 
@@ -136,9 +142,9 @@ stream. No feature work on the lead until 1 and 2 landed.
 |---|---|---|---|
 | m49/1 | CEL comments defeat textual scope checks | `28aef870` | landed |
 | m49/2 | configuration unauthenticated | `4e44b00b` | landed |
-| m49/3 | lineage charging corrupts ancestors' `day_tokens` | `2d1a2956` (set absolutely along the lineage); the lineage-with-day test still to add | fixed; test owed |
+| m49/3 | lineage charging corrupts ancestors' `day_tokens` | `2d1a2956` (set absolutely along the lineage); the test in `0d2c45ef` | landed |
 | m49/4 | admission precedes charging | `2d1a2956` (reserve, settle) | landed; see A3 |
-| m49/5 | no depth limit on narrowing chains | hardening round, resumed after A1 to A5 | queued |
+| m49/5 | no depth limit on narrowing chains | the `grants` stream's witmproxy half (its brief carries 5, 6, 9, 10) | building |
 | m49/6 | a failed write reported to the wrong caller; revoke never flushes | the same round (work in progress saved) | queued |
 | m49/7 | size limits only in the guest | the same round, with `provided`'s caps | queued |
 | m49/8 | pending-hello table evicts the oldest | the same round | queued |
@@ -146,11 +152,11 @@ stream. No feature work on the lead until 1 and 2 landed.
 | m49/10 | conventions in `applications.rs` | the same round | queued |
 | A1 | any local process can register as "witmproxy" at a child daemon | `cba0eb01` | landed |
 | A2 | witmproxy adopts whatever scope a daemon returns; daemon not authenticated in `ws://` mode | `9c4e22ac` | landed |
-| A3 | one call's spend is not bounded by the budget | inference builder, after A1 and A2 | queued |
-| A4 | the requester sizes the reservation; a dropped stream keeps it on the provider's day | the same | queued |
-| A5 | a grant's counters are not persisted | the same | queued |
+| A3 | one call's spend is not bounded by the budget | `9d216c52` | landed |
+| A4 | the requester sizes the reservation; a dropped stream keeps it on the provider's day | `cee809cf` | landed |
+| A5 | a grant's counters are not persisted | `1927fdca` | landed |
 | A6 | the mux has no cancel frame | with `provided` (which specifies a reset frame for the same mux) | queued |
-| A7 | thinking tokens not counted as produced on error | with A3 to A5 | queued |
+| A7 | thinking tokens not counted as produced on error | `33a82970` | landed |
 | A8 | ytfilter removes a mixed shelf whole | the `youtube` stream | queued |
 | A9 | conventions | A1/A2 builder for its files; inference builder for the rest | queued |
 | A10 | the benchmark's subscriber is the best case | said beside the numbers in this document | done |
@@ -161,7 +167,7 @@ stream. No feature work on the lead until 1 and 2 landed.
 | B1 | re-review: float equality (`-0.0 == 0.0`) lets a paired origin skip consent for an always-true scope | `c28e7d64`, and by the maintainer's decision `a4a49ba5`: a pairing skips consent only for byte-identical canonical text; containment decides nothing at consent | landed |
 | B2 | re-review: left-associative chains overflow the stack; any page can abort the daemon | `5ce4aa72` (4 KiB per clause, depth counted) | landed |
 | B3 | re-review: canonical text is not a fixed point past about 63 nested parentheses | `a23ce04a` | landed |
-| B4 | re-review: a paired re-request gets a fresh budget | with A3 to A5 | queued |
+| B4 | re-review: a paired re-request gets a fresh budget | `9b927dff` | landed |
 | C1 | re-review: an `inference` write grant can point `base_url` at its own server and receive the stored key | `6b685be9`: changing a destination clears the instance's secrets; the consent text says what the grant allows | landed |
 | C2 | re-review: `ICANHAZ_CONSENT=auto` approves configuration grants, peers included | `9c031b8e`: documented, no code change (the maintainer's decision: `auto` is for tests and trusted networks) | done |
 | C3 | re-review: legacy rows with no recorded application are adopted (the impostor itself was A1) | `5b2fc4be` | landed |
