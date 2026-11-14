@@ -384,7 +384,12 @@ pub struct Served {
 
 /// Called with each interface a `declare` serves, and awaited before it
 /// replies ([`Applications::on_served`]).
-pub type ServedHook = Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
+///
+/// A hook that fails (the daemon could not serve the interface's functions)
+/// fails the `declare`, and the route it would have taken is dropped (host
+/// review of provided, item 10).
+pub type ServedHook =
+    Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 impl State {
     fn current(&self, app: &str) -> Option<&Declared> {
@@ -892,7 +897,11 @@ impl Applications {
     /// stands; a caller right after cannot race it. Hooks accumulate, and run
     /// one after another in the order they were added.
     pub fn on_served(&self, hook: ServedHook) {
-        self.inner.served_hooks.lock().unwrap().push(hook);
+        self.inner
+            .served_hooks
+            .lock()
+            .expect("the hooks are a plain list: a panic cannot leave it torn")
+            .push(hook);
     }
 
     /// The current provider of `interface` (`ns:pkg/iface@x.y.z` exactly):
@@ -1829,11 +1838,31 @@ impl<C: AsOrigin + Send + Sync + 'static>
             _ => Vec::new(),
         };
         if !routed.is_empty() {
-            let hooks = self.inner.served_hooks.lock().unwrap().clone();
+            let hooks = self
+                .inner
+                .served_hooks
+                .lock()
+                .expect("the hooks are a plain list: a panic cannot leave it torn")
+                .clone();
             for served in routed {
                 tracing::info!(%app, interface = %served.interface, conn = ?served.conn, "serving");
                 for hook in &hooks {
-                    hook(served.clone()).await;
+                    if let Err(why) = hook(served.clone()).await {
+                        // Not served after all: the route goes (if it is
+                        // still this session's), and the declare fails.
+                        let mut state = self.state();
+                        if state
+                            .routes
+                            .get(&served.interface)
+                            .is_some_and(|r| r.served().conn == served.conn)
+                        {
+                            state.routes.remove(&served.interface);
+                        }
+                        return Ok(Err(Denied::Unsupported(format!(
+                            "`{}` cannot be served: {why}",
+                            served.interface
+                        ))));
+                    }
                 }
             }
         }

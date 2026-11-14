@@ -217,6 +217,17 @@ async fn start(dir: &Path, key: &ezcap::Keypair, local_app: &str) -> Daemon {
 
 /// [`start`] on the WebSocket address `bind`.
 async fn start_at(dir: &Path, key: &ezcap::Keypair, local_app: &str, bind: &str) -> Daemon {
+    start_with(dir, key, local_app, bind, &[]).await
+}
+
+/// [`start_at`], with `components` in the store before the daemon starts.
+async fn start_with(
+    dir: &Path,
+    key: &ezcap::Keypair,
+    local_app: &str,
+    bind: &str,
+    components: &[&[u8]],
+) -> Daemon {
     let capabilities = Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities");
     let mut config = DaemonConfig::embedded(dir, capabilities);
     let (local, listener) = local_pair();
@@ -234,6 +245,13 @@ async fn start_at(dir: &Path, key: &ezcap::Keypair, local_app: &str, bind: &str)
     let services = Services::open_in(dir, Some(&source))
         .await
         .expect("open the data directory");
+    for bytes in components {
+        services
+            .components
+            .add(bytes, None)
+            .await
+            .expect("add a component");
+    }
     let apps = Arc::clone(&services.applications);
     let task = tokio::spawn(daemon::run(
         config,
@@ -915,6 +933,7 @@ async fn a_call_forwarded_while_the_provider_declares_is_served() {
             Box::pin(async move {
                 entered.notify_one();
                 release.notified().await;
+                Ok(())
             })
         })
     });
@@ -944,5 +963,43 @@ async fn a_call_forwarded_while_the_provider_declares_is_served() {
         matches!(r, Ok(Ok(None))),
         "the call forwarded to the declaring session is served: {r:?}"
     );
+    d.stop().await;
+}
+
+/// Host review of provided, item 10: a dispatcher that could not be
+/// registered (the function is already served on the transport: here a
+/// store component's interface, in the namespace of an application of the
+/// same name) was only logged, and `declare` succeeded. It now fails.
+#[tokio::test]
+async fn a_declare_whose_functions_cannot_be_served_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let greeter = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/greeter.wasm"
+    ))
+    .expect("the greeter fixture");
+    let d = start_with(dir.path(), &key, "example", "127.0.0.1:0", &[&greeter]).await;
+    let wit = "package example:greeter@0.1.0;\ninterface greeter {\n  \
+               greet: func(grant: string, name: string) -> result<string, string>;\n}\n";
+    let mut resolve = wit_parser::Resolve::default();
+    let pkg = resolve.push_str("g.wit", wit).expect("parses");
+    let local = Client::from(d.local.clone());
+    let r = apps_client::declare(
+        &local,
+        (),
+        &apps_client::Declaration {
+            wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
+            kinds: vec![],
+            opaque: vec![],
+            serve: vec![apps_client::Served {
+                interface: "example:greeter/greeter@0.1.0".to_string(),
+                pin_required: false,
+            }],
+        },
+    )
+    .await
+    .expect("invoke");
+    assert!(r.is_err(), "a declare the daemon cannot serve fails: {r:?}");
     d.stop().await;
 }

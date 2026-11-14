@@ -3664,7 +3664,10 @@ impl BrokerProvider {
     /// Answer which `provided` kinds are served ([`ServesHook`]); the last
     /// call wins.
     pub fn set_serves(&self, hook: ServesHook) {
-        *self.serves.lock().unwrap() = Some(hook);
+        *self
+            .serves
+            .lock()
+            .expect("the serves hook is one slot: a panic cannot leave it torn") = Some(hook);
     }
 
     /// Reach other brokers over the daemon's peer transport (`redeem-at`).
@@ -3994,7 +3997,11 @@ impl BrokerProvider {
         // not serve, an opaque one, another application's) is refused here,
         // before any prompt, as it always was.
         if let (CapabilityKind::Provided(p), None) = (&mut want, &application) {
-            let serves = self.serves.lock().unwrap().clone();
+            let serves = self
+                .serves
+                .lock()
+                .expect("the serves hook is one slot: a panic cannot leave it torn")
+                .clone();
             let Some(serves) = serves else {
                 return Err(Denied::Unsupported(
                     "a provided kind is asked for by the application that provides it".to_string(),

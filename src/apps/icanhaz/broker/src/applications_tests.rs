@@ -2563,6 +2563,7 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
             Box::pin(async move {
                 tokio::task::yield_now().await;
                 seen.lock().unwrap().push((s.interface.clone(), s.conn));
+                Ok(())
             })
         }
     }));

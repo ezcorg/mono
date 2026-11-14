@@ -143,7 +143,8 @@ struct Route {
 
 /// Registers one served interface's functions on one transport's server,
 /// those it has not registered yet.
-type Sink = Arc<dyn Fn(String, Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>;
+type Sink =
+    Arc<dyn Fn(String, Vec<String>) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 /// What serves the interfaces applications provide, shared by every
 /// transport.
@@ -195,14 +196,17 @@ impl ProvidedServe {
         let hook = {
             // Weak: the hook lives in `apps`, which this holds.
             let weak = Arc::downgrade(&this.inner);
-            Arc::new(move |served: Served| -> BoxFuture<'static, ()> {
-                let weak = weak.clone();
-                Box::pin(async move {
-                    if let Some(inner) = weak.upgrade() {
-                        ProvidedServe { inner }.declared(served).await;
-                    }
-                })
-            })
+            Arc::new(
+                move |served: Served| -> BoxFuture<'static, Result<(), String>> {
+                    let weak = weak.clone();
+                    Box::pin(async move {
+                        match weak.upgrade() {
+                            Some(inner) => ProvidedServe { inner }.declared(served).await,
+                            None => Err("the daemon is stopping".to_string()),
+                        }
+                    })
+                },
+            )
         };
         apps.on_served(hook);
         this
@@ -251,10 +255,12 @@ impl ProvidedServe {
                                 ));
                             }
                             Err(err) => {
-                                tracing::warn!(?err, %instance, %func, "a served function was not registered")
+                                tracing::warn!(?err, %instance, %func, "a served function was not registered");
+                                return Err(format!("`{instance}#{func}` is served by something else on this daemon"));
                             }
                         }
                     }
+                    Ok(())
                 })
             })
         };
@@ -263,21 +269,17 @@ impl ProvidedServe {
             .map(|(i, f)| (i.clone(), f.clone()))
             .collect();
         for (instance, funcs) in known {
-            sink(instance, funcs).await;
+            if let Err(why) = sink(instance, funcs).await {
+                tracing::warn!("a transport does not serve an application's interface: {why}");
+            }
         }
         lock(&self.inner.sinks).push(sink);
     }
 
     /// `served` was declared: remember its signatures and register its
     /// functions on every transport.
-    async fn declared(&self, served: Served) {
-        let route = match route_of(served) {
-            Ok(route) => route,
-            Err(err) => {
-                tracing::warn!(error = %err, "a served interface has no route");
-                return;
-            }
-        };
+    async fn declared(&self, served: Served) -> Result<(), String> {
+        let route = route_of(served).map_err(|err| format!("{err:#}"))?;
         let instance = route.served.interface.clone();
         let mut funcs: Vec<String> = route.funcs.keys().cloned().collect();
         funcs.sort();
@@ -296,9 +298,10 @@ impl ProvidedServe {
         }
         let sinks: Vec<Sink> = lock(&self.inner.sinks).clone();
         for sink in sinks {
-            sink(instance.clone(), funcs.clone()).await;
+            sink(instance.clone(), funcs.clone()).await?;
         }
         tracing::info!(interface = %instance, ?funcs, "serving an application's interface");
+        Ok(())
     }
 
     /// The current route for `interface`, its signatures parsed once per
