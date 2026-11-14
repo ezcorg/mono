@@ -6,6 +6,34 @@ package icanhaz:nocap@0.1.0;
 /// key. Backends are configured on the host (OpenAI-compatible HTTP, which
 /// covers Ollama, LM Studio, OpenRouter and vLLM; and Anthropic's Messages
 /// API); which one serves a request is decided by the model name.
+///
+/// Budgets are the grant's `allow` clause, evaluated before every completion
+/// with two counters bound:
+///
+/// - `state.tokens`: this grant's own spend, input and output, including
+///   everything spent through grants narrowed from it (narrowing never hands
+///   back a fresh budget: a child's spend is its parent's too).
+/// - `state.day_tokens`: the provider's total for the day (UTC), across
+///   every grant that used it, whoever holds them: "this key spends at most
+///   N today". Kept by the host and persisted, so it holds across restarts.
+///
+/// A completion is charged a **reservation** at admission, to both counters
+/// and before any other call is admitted: its `max-tokens` (or the host's
+/// default ceiling, 4,096, when `0`) plus an estimate of its input (the
+/// request's text in bytes over 3, on the high side). So concurrent calls
+/// cannot all pass a nearly spent budget: each sees the reservations of
+/// those already in flight. The usage frame corrects the charge to the real
+/// figure. A stream that ends without one (the caller dropped it, the grant
+/// was revoked, the provider failed after output, or the provider reported
+/// no usage) keeps the reservation as its charge; a provider error before
+/// any output gives back the output part. A clause such as
+/// `state.tokens < 50000` therefore admits a call while the grant's spent
+/// and reserved tokens are under 50,000; a call admitted at 49,999 takes the
+/// total past it by its own reservation at most (when the provider keeps to
+/// `max-tokens`).
+///
+/// For a grant held at another host (a proxy), that host reserves and
+/// settles; the local counters only record the usage it reports.
 interface inference {
   /// A tool the model may call. The host only relays: the caller runs the
   /// tool with whatever capabilities *it* holds and answers with a `tool`
@@ -41,8 +69,11 @@ interface inference {
     messages: list<message>,
     /// Tools the model may call this turn (empty = none).
     tools: list<tool>,
-    /// Upper bound on generated tokens; `0` means the provider's default. Also
-    /// the pre-check a budget clause sees as `call.args.request.max-tokens`.
+    /// Upper bound on generated tokens; `0` means the host's default ceiling
+    /// (4,096), which the provider is then sent. The output part of the
+    /// call's reservation, and what a budget clause sees as
+    /// `call.args.request.max-tokens` (the ceiling when `0`, so a clause
+    /// bounding it cannot be passed by leaving it to the host).
     max-tokens: u32,
     temperature: option<f32>,
     /// An optional system prompt (sent as the provider's system field).
@@ -62,8 +93,10 @@ interface inference {
     /// Stream a completion. Frames on the returned byte stream are
     /// `[kind: u8] [len: u32 BE] [payload]`: kind `0` is a UTF-8 text delta,
     /// kind `1` is the final usage record as JSON
-    /// `{"input_tokens": n, "output_tokens": n}` (the amount charged to the
-    /// grant's `state.tokens`), kind `2` is an error message and ends the
+    /// `{"input_tokens": n, "output_tokens": n}` (what the reservation is
+    /// settled to on `state.tokens` and `state.day_tokens`; all zero means
+    /// the provider reported none, and the reservation stands), kind `2` is
+    /// an error message and ends the
     /// stream, kind `3` is a `tool-call` as JSON `{"id", "name", "arguments"}`
     /// (the model stopped to call a tool; the usage frame still follows).
     complete: async func(request: completion-request) -> result<stream<u8>, string>;

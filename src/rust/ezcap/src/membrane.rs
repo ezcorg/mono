@@ -428,6 +428,20 @@ impl Membrane {
         }
     }
 
+    /// Set a host-defined counter to `value` on the instance and every
+    /// ancestor: for a figure the host keeps itself and every instance in
+    /// the lineage must see the same (an inference provider's spend today,
+    /// which is no one grant's). [`Membrane::charge`] would shift each
+    /// ancestor by the child's difference, which is wrong for a figure
+    /// that is not a sum of the lineage's own use.
+    pub fn set_counter(&mut self, id: &InstanceId, counter: &str, value: i64) {
+        for at in self.lineage_ids(id) {
+            if let Some(inst) = self.instances.get_mut(&at) {
+                inst.counters.insert(counter.to_string(), value);
+            }
+        }
+    }
+
     fn activation(
         &self,
         inst: &Instance,

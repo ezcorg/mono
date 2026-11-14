@@ -2242,6 +2242,18 @@ impl<K: GrantKind> GrantStore<K> {
         }
     }
 
+    /// Set a host-kept counter (`day_tokens`, a provider's spend today) on a
+    /// grant's instance and its ancestors, so the next `allow` evaluation on
+    /// any of them sees that figure rather than a sum of their own use.
+    pub fn set_counter(&mut self, token: &str, counter: &str, value: i64) {
+        if let Some(grant) = self.grants.get(token) {
+            if let Some(id) = &grant.instance {
+                self.membranes
+                    .set_counter(&grant.kind.env_key(), id, counter, value);
+            }
+        }
+    }
+
     /// A counter's current value on a grant's instance.
     pub fn counter(&self, token: &str, counter: &str) -> Option<i64> {
         let grant = self.grants.get(token)?;

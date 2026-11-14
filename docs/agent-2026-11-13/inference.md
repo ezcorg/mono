@@ -147,3 +147,50 @@ real-model test is the first thing that needs it.)
 ## Critique
 
 (the code critique, when built)
+
+## As built (daemon budgets)
+
+In `host/src/inference.rs`, with a ledger in `host/src/providers.rs` and a
+counter setter in `ezcap` (`Membrane::set_counter`) and the broker
+(`GrantStore::set_counter`).
+
+- **Reserve, then settle.** `admit_and_reserve` takes the grant store's
+  lock once: it sets `state.day_tokens` to the provider's figure, admits,
+  charges the reservation to `tokens` (the membrane carries it to every
+  ancestor) and to the provider's day. Reservation: `max-tokens`, or
+  `DEFAULT_MAX_TOKENS` (4,096) for `0`, plus the request's bytes over 3
+  rounded up (system prompt, turns, tool calls, and tool definitions,
+  which are input too). `Hold::settle` corrects both counters on the
+  usage frame, before the frame is passed on.
+- **The provider's day lives in memory.** `Providers` keeps
+  `(provider, day) -> tokens`, loaded from the store's
+  `budget:<provider>:<day>` row once per day (`load_day`, before the lock)
+  and advanced by every reservation and settlement, each also written to
+  the store as an increment. Admission cannot wait on the database under
+  the lock, and the old read-then-admit (`sync_day_tokens`) let two grants
+  pass on the same remaining day. A store that cannot be read refuses the
+  call. `day_tokens` is *set* on the lineage, not charged: the old delta
+  charge shifted each ancestor by the child's difference.
+- **What stands.** A dropped caller (seen at the next frame, after which
+  the provider's stream is dropped unread), a revoked grant, a stream with
+  no usage frame, a provider error after output: the reservation is the
+  charge. A provider error before any output refunds the output part.
+- **Differs from the design.** A usage frame of zero tokens (the OpenAI
+  path's stand-in when a server does not report usage) settles nothing:
+  the reservation stands, where it used to charge zero. A request with
+  `max-tokens` `0` is *sent* the 4,096 ceiling (Anthropic's own fallback
+  was 1,024; OpenAI-compatible servers got none), so a dropped stream
+  cannot run past its reservation unseen; and the clause binds
+  `call.args.request.max_tokens` as 4,096 too, so `max_tokens <= N`
+  cannot be passed with `0`.
+- **Remote grants.** Unchanged: the issuer reserves and settles; the local
+  proxy is admitted and charged the reported usage after the fact. Its
+  local counters record that, and `day_tokens` there is the same sum, not
+  a provider's day.
+- **Tests** (`inference::tests`, `echo`, no network): concurrent calls past
+  a budget each would pass alone; the counter is the real total after the
+  usage frames; the day budget across two grants; `max-tokens` 0 and the
+  clause on it; the input estimate; a dropped stream, no usage, a zero
+  usage, provider errors before and after output; a narrowed child
+  reserving against its parent. Annotate's exact `state.tokens`
+  assertions pass unchanged.

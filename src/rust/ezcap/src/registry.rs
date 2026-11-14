@@ -188,6 +188,11 @@ impl Membranes {
         let _ = self.with(tag, |m| m.charge(id, counter, amount));
     }
 
+    /// Set a host-defined counter on the instance and its ancestors.
+    pub fn set_counter(&self, tag: &str, id: &InstanceId, counter: &str, value: i64) {
+        let _ = self.with(tag, |m| m.set_counter(id, counter, value));
+    }
+
     /// Revoke an instance and everything narrowed from it.
     pub fn revoke(&self, tag: &str, id: &InstanceId) {
         let _ = self.with(tag, |m| m.revoke(id));

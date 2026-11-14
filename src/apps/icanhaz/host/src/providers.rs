@@ -17,7 +17,8 @@
 //! `ICANHAZ_OPENAI_BASE_URL` and `ICANHAZ_OPENAI_MODELS`, `ICANHAZ_ECHO=1`);
 //! environment entries let a headless daemon serve inference with no store.
 
-use std::sync::RwLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, RwLock};
 
 use futures::Stream;
 use serde::{Deserialize, Serialize};
@@ -206,11 +207,21 @@ pub fn http_client() -> reqwest::Client {
     }
 }
 
-/// The configured providers and an HTTP client.
+/// The configured providers, an HTTP client, and what each provider has
+/// spent today.
 pub struct Providers {
     configs: RwLock<Vec<ProviderConfig>>,
     http: reqwest::Client,
     store: Option<Store>,
+    /// Tokens spent (and reserved) through each provider, by `(name, day)`:
+    /// the figure `state.day_tokens` is set to before every admission.
+    /// Kept here, in memory, because admission needs it under the grant
+    /// store's lock, which cannot wait on the database; the store's
+    /// `budget:<provider>:<day>` row is its durable copy, read once per
+    /// provider and day ([`Providers::load_day`]) and advanced by every
+    /// change after. This daemon is the only writer of those rows, so the
+    /// copy here cannot fall behind them.
+    day: Mutex<HashMap<(String, i64), i64>>,
 }
 
 impl Providers {
@@ -219,6 +230,7 @@ impl Providers {
             configs: RwLock::new(configs),
             http: http_client(),
             store,
+            day: Mutex::new(HashMap::new()),
         }
     }
 
@@ -355,6 +367,54 @@ impl Providers {
                 tokens,
             )
             .await
+    }
+
+    /// Bring `provider`'s spend on `day` into memory from the store, once
+    /// (a daemon without a store starts every day at zero). Days before
+    /// yesterday are dropped on the way: nothing admits against them, and a
+    /// completion still settling against one only reaches the store.
+    ///
+    /// Fails when the store cannot be read: a budget that cannot be known
+    /// does not admit.
+    pub async fn load_day(&self, provider: &str, day: i64) -> anyhow::Result<()> {
+        let key = (provider.to_string(), day);
+        if self.ledger().contains_key(&key) {
+            return Ok(());
+        }
+        let total = match &self.store {
+            Some(store) => Self::day_tokens(store, provider, day).await?,
+            None => 0,
+        };
+        let mut ledger = self.ledger();
+        ledger.retain(|(_, d), _| *d >= day - 1);
+        // Another call may have loaded it meanwhile and already reserved
+        // against it: its figure is the newer one.
+        ledger.entry(key).or_insert(total);
+        Ok(())
+    }
+
+    /// `provider`'s spend on `day` as this daemon knows it (zero when not
+    /// loaded).
+    pub fn day_spent(&self, provider: &str, day: i64) -> i64 {
+        self.ledger()
+            .get(&(provider.to_string(), day))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Add `tokens` (negative to give back) to `provider`'s spend on `day`
+    /// in memory; the new figure, or `None` when that day is no longer
+    /// held. The caller persists the same change with
+    /// [`Providers::add_day_tokens`].
+    pub fn add_day_spent(&self, provider: &str, day: i64, tokens: i64) -> Option<i64> {
+        let mut ledger = self.ledger();
+        let spent = ledger.get_mut(&(provider.to_string(), day))?;
+        *spent += tokens;
+        Some(*spent)
+    }
+
+    fn ledger(&self) -> std::sync::MutexGuard<'_, HashMap<(String, i64), i64>> {
+        self.day.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The state owner for everything the inference capability persists.
@@ -718,8 +778,10 @@ mod openai {
             let _ = tx.send(Frame::ToolCall(call));
         }
         if !saw_usage {
-            // A server without `stream_options` support: charge nothing rather
-            // than guess, but still terminate the stream properly.
+            // A server without `stream_options` support: report nothing rather
+            // than guess, but still terminate the stream properly. (A usage
+            // of zero settles nothing: the call's reservation stands as its
+            // charge, see `inference::Hold::settle`.)
             let _ = tx.send(Frame::Usage {
                 input_tokens: 0,
                 output_tokens: 0,

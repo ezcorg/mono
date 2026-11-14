@@ -1732,6 +1732,26 @@ Found by the `annotate` stream (daemon side):
   spaces of callers who call again: the `holder` rows of a principal that
   never returns stay until the quota or a later cleanup (none yet).
 
+Found by the `inference` stream (daemon budgets):
+
+- A clause narrowed locally onto a *proxy* inference grant (one held at
+  another broker) is admitted but not reserved: the local counters advance
+  only on the usage frames the issuer reports, so concurrent calls through
+  the proxy can each pass that local clause. The issuer's own reservation
+  bounds the total; the local narrowing does not (`inference.rs`,
+  `complete_remote`).
+- A failed write of the provider's day total (`Hold::persist`) is logged
+  and dropped: the in-memory figure has it, but a restart the same day
+  reads the store's figure short by it.
+- The `echo` backend ignores `max-tokens`, so its reported output can
+  exceed a reservation (settlement then charges more than was reserved).
+  Harmless for tests; a real provider keeps to the bound.
+- `gate-inference.admit` (`raw.rs`, `admit_under`) admits on an inference
+  grant without a reservation and advances `state.calls`; the shipped
+  inference component does not call it (only `validate`), but a component
+  that called it before `providers.complete` would count each call twice.
+- `host/src/lib.rs` has a doubled `#[cfg(test)]` before `mod remote_tests`.
+
 Found by the `youtube` stream (feed layer):
 
 - `REPORT.md` (capture) lost its backslashes in two places: desktop writes
