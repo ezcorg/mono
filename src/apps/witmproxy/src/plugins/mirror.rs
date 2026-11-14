@@ -359,6 +359,10 @@ pub struct Mirror {
     published: arc_swap::ArcSwap<Snapshot>,
     /// Where the copy is saved (witmproxy's database; F8), once set.
     saved_in: Mutex<Option<crate::db::Db>>,
+    /// Held from before a save's snapshot until its commit, so saves land
+    /// in the order their snapshots were taken and an older one never
+    /// commits over a newer (second host review, 5).
+    saving: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Mirror {
@@ -384,6 +388,7 @@ impl Mirror {
             closed_why: Mutex::new(None),
             published: arc_swap::ArcSwap::from_pointee(Snapshot::default()),
             saved_in: Mutex::new(None),
+            saving: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1086,6 +1091,7 @@ impl Mirror {
         else {
             return;
         };
+        let _saving = self.saving.lock().await;
         if let Err(err) = self.save_to(&db).await {
             warn!("could not save witmproxy's copy of its icanhaz grants: {err:#}");
         }

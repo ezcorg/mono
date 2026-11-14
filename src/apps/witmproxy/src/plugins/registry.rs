@@ -453,6 +453,11 @@ impl PluginRegistry {
         self.load_plugins()
             .await
             .context("load the installed plugins")?;
+        // The saved copy too, before anything is saved over it: its
+        // budgets' counters are the running proxy's (second host review, 5).
+        self.load_saved_grants()
+            .await
+            .context("load the saved copy of the grants")?;
         if let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) {
             crate::plugins::mirror::reconcile_once(mirror, icanhaz)
                 .await
