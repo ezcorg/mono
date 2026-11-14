@@ -9,6 +9,18 @@ and addictive items from YouTube feed responses, deciding with an
 `annotate` capability icanhaz provides on top of its `inference`
 capability, with every grant involved visible and revocable at icanhaz.
 
+**Where it got to:** there. All six streams landed with their critiques'
+fix rounds, and the plugin ran in Chromium against the real site with a
+real model: [youtube.md, "The live run"](youtube.md#the-live-run)
+([before](shots/youtube-search-before.jpg),
+[after](shots/youtube-search-after.jpg),
+[what it removed and why](shots/youtube-review.png)). Three things to
+know before trusting that sentence: the live run used a headless daemon
+that approves everything, so the tray's part was not in the same session;
+with the default flags a daemon witmproxy owns refuses the plugin's
+model (question 6); and the judgement is a small model's reading of a
+title, coarse at the threshold ("Unfinished" below has the rest).
+
 ## State
 
 | stream | state | note |
