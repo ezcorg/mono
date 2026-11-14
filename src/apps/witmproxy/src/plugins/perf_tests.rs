@@ -139,3 +139,88 @@ async fn reregistration_drops_the_cached_resolution() {
         "the upserted component must be resolved afresh"
     );
 }
+
+/// The admission path of a daemon-held grant (host review F9): what every
+/// plugin pays on every event (an event capability's match) and on every
+/// resource built (a provider's admission), through the mirror, with a
+/// table the size of a busy install (fifty plugins, five grants each, and
+/// a thousand tombstones). Prints the figure; asserts a generous bound.
+#[tokio::test]
+async fn admission_through_the_mirror_is_cheap() {
+    use crate::plugins::capabilities::Capability;
+    use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
+        Capability as WitCapability, CapabilityKind, EventKind,
+    };
+    use icanhaz_client::applications::{HeldGrant, State};
+    use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope as WireScope;
+    use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
+        CapabilityKind as WireKind, ProvidedRequest,
+    };
+    let mirror = crate::plugins::mirror::for_tests();
+    let kinds = [
+        CapabilityKind::LocalStorage,
+        CapabilityKind::Clock,
+        CapabilityKind::HandleEvent(EventKind::Request),
+        CapabilityKind::HandleEvent(EventKind::Response),
+        CapabilityKind::HandleEvent(EventKind::Connect),
+    ];
+    let mut revision = 0;
+    for p in 0..50 {
+        let subject = format!("@bench/p{p}@key");
+        let caps: Vec<Capability> = kinds
+            .iter()
+            .map(|kind| Capability {
+                inner: WitCapability {
+                    kind: *kind,
+                    scope: ScopeWire {
+                        when: r#"request.host() != "nope.example""#.to_string(),
+                        allow: "true".to_string(),
+                    },
+                },
+                granted: true,
+                when: None,
+                token: None,
+            })
+            .collect();
+        mirror.set_proposals(&subject, &caps);
+        for kind in &kinds {
+            revision += 1;
+            let token = format!("t{revision}");
+            let grant = HeldGrant {
+                token: token.clone(),
+                subject: Some(subject.clone()),
+                kind: WireKind::Provided(ProvidedRequest {
+                    kind: crate::plugins::icanhaz::kind_path(kind),
+                    app: "witmproxy".to_string(),
+                    pinned: Some(subject.clone()),
+                    declaration: None,
+                }),
+                scope: WireScope {
+                    when: "true".to_string(),
+                    allow: "true".to_string(),
+                },
+                expires_in_secs: None,
+                summary: String::new(),
+                revision,
+            };
+            mirror.apply(&token, revision, State::Current(grant));
+        }
+    }
+    for t in 0..1000 {
+        mirror.apply(&format!("gone{t}"), 1, State::Revoked);
+    }
+    let subject = "@bench/p25@key";
+    let request = CapabilityKind::HandleEvent(EventKind::Request);
+    let event = make_request_event();
+    const N: u32 = 20_000;
+    let t = Instant::now();
+    for _ in 0..N {
+        assert!(mirror.event_admits(subject, &request, &*event));
+        let admission = mirror.provider_admission(subject, &CapabilityKind::LocalStorage, subject);
+        assert!(matches!(admission, crate::wasm::Admission::Mirrored { .. }));
+    }
+    let per = t.elapsed() / N;
+    eprintln!("admission through the mirror: {per:?} per event match and provider admission");
+    assert!(per < Duration::from_millis(1), "{per:?}");
+}
