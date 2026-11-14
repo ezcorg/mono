@@ -2978,3 +2978,25 @@ async fn a_pin_is_an_identifier_not_text() {
         .unwrap();
     assert!(ok.is_ok(), "{ok:?}");
 }
+
+/// Host review of provided, item 7: the decoder binds a case's name for
+/// every value of it, so a 200 KB case name turned each one-byte
+/// discriminant of a list into 200 KB. Names in a served interface are short.
+#[tokio::test]
+async fn a_served_interface_has_short_names() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    let long = "c".repeat(200);
+    let wit = format!(
+        "package witmproxy:names@0.1.0;\ninterface names {{\n  enum e {{ {long} }}\n  \
+         f: func(grant: string, x: list<e>) -> result<_, string>;\n}}\n"
+    );
+    let r = client::declare(
+        &s,
+        (),
+        &serving(&wit, &[("witmproxy:names/names@0.1.0", false)]),
+    )
+    .await
+    .unwrap();
+    refused_because(r, "a name longer than").expect("refused");
+}

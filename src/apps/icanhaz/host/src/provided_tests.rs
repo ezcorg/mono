@@ -1003,3 +1003,83 @@ async fn a_declare_whose_functions_cannot_be_served_fails() {
     assert!(r.is_err(), "a declare the daemon cannot serve fails: {r:?}");
     d.stop().await;
 }
+
+/// Host review of provided, item 7: a call's parameters (up to 1 MiB) were
+/// read and decoded before it took a slot among the provider's 64, so the
+/// calls past the cap cost their memory first. With the provider full, a
+/// call whose parameters never come is refused at once, not when its
+/// parameters' deadline passes.
+#[tokio::test]
+async fn past_the_provider_cap_no_parameters_are_read() {
+    use futures::SinkExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let kv_state = Kv::default();
+    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    let max = crate::provided_serve::MAX_IN_FLIGHT;
+    let callers: Vec<Client> = (0..4)
+        .map(|_| Client::from(MuxClient::lazy(&d.ws_url()).expect("url")))
+        .collect();
+    let mut stalls = Vec::new();
+    for i in 0..max {
+        let caller = callers[i % callers.len()].clone();
+        let token = token.clone();
+        stalls.push(tokio::spawn(async move {
+            Client::call(CALL, kv::stall(&caller, (), &token)).await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while kv_state.stalled.load(Ordering::SeqCst) < max {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("every call reached the provider");
+    // `set(grant, …)`: the header and the token, then silence.
+    let addr = d.ready.ws.expect("ws");
+    let tcp = tokio::net::TcpStream::connect(addr).await.expect("dial");
+    let (mut ws, _) = tokio_websockets::ClientBuilder::new()
+        .uri(&d.ws_url())
+        .expect("uri")
+        .connect_on(tcp)
+        .await
+        .expect("upgrade");
+    let mut frame = 1u32.to_le_bytes().to_vec();
+    frame.extend_from_slice(&[0, 0]);
+    for name in [KV, "set"] {
+        frame.push(u8::try_from(name.len()).expect("short"));
+        frame.extend_from_slice(name.as_bytes());
+    }
+    let mut params = vec![u8::try_from(token.len()).expect("a short token")];
+    params.extend_from_slice(token.as_bytes());
+    // One root frame: path 0, its length, the token (and no key or value).
+    frame.push(0);
+    frame.push(u8::try_from(params.len()).expect("short"));
+    frame.extend_from_slice(&params);
+    ws.send(tokio_websockets::Message::binary(bytes::Bytes::from(frame)))
+        .await
+        .expect("send");
+    let started = Instant::now();
+    let ended = tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(Ok(msg)) = futures::StreamExt::next(&mut ws).await {
+            let p = msg.into_payload();
+            if p.len() >= 5 && p[..4] == 1u32.to_le_bytes() && (p[4] == 1 || p[4] == 2) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        ended.is_ok(),
+        "refused at once, not after the parameters' deadline ({:?})",
+        started.elapsed()
+    );
+    provider.close().await;
+    for s in stalls {
+        let _ = s.await;
+    }
+    d.stop().await;
+}

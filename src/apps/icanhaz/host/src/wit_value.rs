@@ -337,6 +337,18 @@ pub fn decode_value(ty: &Ty, input: &[u8]) -> Result<(Value, usize), DecodeError
     Ok((value, r.pos))
 }
 
+/// Check that `input` begins with values of `tys`, as [`decode_values`]
+/// would decode them, without building them: the bytes consumed. A reply
+/// the daemon only relays is checked so, at no more memory than its bytes.
+pub fn check_values(tys: &[&Ty], input: &[u8]) -> Result<usize, DecodeError> {
+    let mut r = Reader::new(input);
+    r.check_only = true;
+    for ty in tys {
+        r.value(ty, 0)?;
+    }
+    Ok(r.pos)
+}
+
 /// Decode a parameter list in order; returns the values and the bytes
 /// consumed. The caller refuses trailing bytes (consumed `<` input length).
 pub fn decode_values(tys: &[&Ty], input: &[u8]) -> Result<(Vec<Value>, usize), DecodeError> {
@@ -351,6 +363,9 @@ pub fn decode_values(tys: &[&Ty], input: &[u8]) -> Result<(Vec<Value>, usize), D
 struct Reader<'a> {
     input: &'a [u8],
     pos: usize,
+    /// Check only: every value is read and checked as in a decode, and none
+    /// is kept (what [`check_values`] does).
+    check_only: bool,
     /// What is left of [`MAX_ZERO_SIZED_ELEMENTS`] for this decode.
     zero_sized_budget: usize,
     /// What is left of the visits this decode may make (see
@@ -366,6 +381,7 @@ impl<'a> Reader<'a> {
         Reader {
             input,
             pos: 0,
+            check_only: false,
             zero_sized_budget: MAX_ZERO_SIZED_ELEMENTS,
             work: input
                 .len()
@@ -542,9 +558,25 @@ impl<'a> Reader<'a> {
                 let bytes = self.take(n)?;
                 let s = core::str::from_utf8(bytes)
                     .map_err(|e| invalid(format!("invalid UTF-8 in string: {e}")))?;
-                Value::String(s.to_owned())
+                if self.check_only {
+                    Value::Bool(false)
+                } else {
+                    Value::String(s.to_owned())
+                }
             }
             Ty::List(elem) => self.list(elem, next)?,
+            Ty::Record(fields) if self.check_only => {
+                for (_, ty) in fields {
+                    self.value(ty, next)?;
+                }
+                Value::Bool(false)
+            }
+            Ty::Tuple(tys) if self.check_only => {
+                for ty in tys {
+                    self.value(ty, next)?;
+                }
+                Value::Bool(false)
+            }
             Ty::Record(fields) => Value::Record(
                 fields
                     .iter()
@@ -609,7 +641,12 @@ impl<'a> Reader<'a> {
     fn list(&mut self, elem: &Ty, depth: usize) -> Result<Value, DecodeError> {
         let n = self.len()?;
         if *elem == Ty::U8 {
-            return Ok(Value::Bytes(self.take(n)?.to_vec()));
+            let bytes = self.take(n)?;
+            return Ok(if self.check_only {
+                Value::Bool(false)
+            } else {
+                Value::Bytes(bytes.to_vec())
+            });
         }
         let min = match self.min_sizes.get(&(elem as *const Ty)) {
             Some(min) => *min,
@@ -639,6 +676,12 @@ impl<'a> Reader<'a> {
                     return Err(DecodeError::Incomplete);
                 }
             }
+        }
+        if self.check_only {
+            for _ in 0..n {
+                self.value(elem, depth)?;
+            }
+            return Ok(Value::Bool(false));
         }
         let mut items = Vec::with_capacity(n);
         for _ in 0..n {

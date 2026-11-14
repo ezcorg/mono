@@ -395,6 +395,12 @@ impl ProvidedServe {
             .cloned()
             .with_context(|| format!("{instance} declares no function {func}"))?;
         let grant = self.gate(&route, func, &token).context("gate the grant")?;
+        // A slot among the provider's calls before anything more is read
+        // (host review of provided, item 7): a call past the cap costs no
+        // parameters' worth of memory.
+        let permit = self
+            .permit(&route.served.app)
+            .context("take a slot among the provider's calls")?;
 
         // Then the rest of the parameters, decoded by the declared WIT.
         let tys: Vec<&Ty> = sig.params.iter().skip(1).map(|(_, t)| t).collect();
@@ -435,10 +441,7 @@ impl ProvidedServe {
             }
         };
 
-        // The provider's own connection, at most `MAX_IN_FLIGHT` at once.
-        let permit = self
-            .permit(&route.served.app)
-            .context("take a slot among the provider's calls")?;
+        // The provider's own connection (the slot was taken above).
         let context = CallContext {
             v: CallContext::VERSION,
             pinned: grant.request.pinned.clone(),
@@ -731,9 +734,11 @@ async fn read_reply(
         );
     }
     let tys: Vec<&Ty> = result.into_iter().collect();
-    match wit_value::decode_values(&tys, &reply) {
-        Ok((_, used)) if used == reply.len() => Ok(reply),
-        Ok((_, used)) => anyhow::bail!("{} bytes past the reply", reply.len() - used),
+    // Checked, not built: the value is never used here, and a 4 MiB reply
+    // of one-byte elements is a large tree (item 7).
+    match wit_value::check_values(&tys, &reply) {
+        Ok(used) if used == reply.len() => Ok(reply),
+        Ok(used) => anyhow::bail!("{} bytes past the reply", reply.len() - used),
         Err(DecodeError::Incomplete) => anyhow::bail!("the provider's reply ended early"),
         Err(DecodeError::Invalid(why)) => {
             anyhow::bail!("the provider's reply does not decode: {why}")

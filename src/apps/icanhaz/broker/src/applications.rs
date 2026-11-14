@@ -96,6 +96,9 @@ const MAX_TYPE_DEPTH: usize = 32;
 /// The most type nodes a served function's signature may expand to; the
 /// daemon's decoder holds the same figure (`wit_value::MAX_TYPE_NODES`).
 const MAX_TYPE_NODES: usize = 4096;
+/// The longest name (function, parameter, field, case, flag) in a served
+/// interface.
+const MAX_IDENT: usize = 64;
 
 /// The longest a `changes` long-poll waits.
 pub const MAX_WAIT_MS: u32 = 30_000;
@@ -1248,6 +1251,9 @@ fn check_served(
         let mut functions = Vec::new();
         for (name, func) in &iface.functions {
             let refuse_fn = |why: &str| refuse(interface, &format!("`{name}`: {why}"));
+            if name.len() > MAX_IDENT || func.params.iter().any(|p| p.name.len() > MAX_IDENT) {
+                return Err(refuse_fn(&format!("a name longer than {MAX_IDENT} bytes")));
+            }
             if func.kind != wit_parser::FunctionKind::Freestanding {
                 return Err(refuse_fn("only flat, synchronous functions are served"));
             }
@@ -1331,6 +1337,20 @@ fn value_only(
     let Some(def) = resolve.types.get(id) else {
         return Err("a type the WIT does not define".to_string());
     };
+    // Names are at most `MAX_IDENT` bytes (item 7): the decoder binds a
+    // case's name for every value of it, so a long one multiplied a
+    // one-byte discriminant into its length.
+    let short = |names: Vec<&String>| names.iter().all(|n| n.len() <= MAX_IDENT);
+    let short = match &def.kind {
+        TypeDefKind::Record(r) => short(r.fields.iter().map(|f| &f.name).collect()),
+        TypeDefKind::Variant(v) => short(v.cases.iter().map(|c| &c.name).collect()),
+        TypeDefKind::Enum(e) => short(e.cases.iter().map(|c| &c.name).collect()),
+        TypeDefKind::Flags(f) => short(f.flags.iter().map(|f| &f.name).collect()),
+        _ => true,
+    };
+    if !short {
+        return Err(format!("a name longer than {MAX_IDENT} bytes"));
+    }
     let budget = std::cell::RefCell::new(budget);
     let inner = |ty: &Type| value_only(resolve, ty, depth + 1, &mut budget.borrow_mut());
     match &def.kind {
