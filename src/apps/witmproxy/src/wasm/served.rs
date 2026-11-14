@@ -306,8 +306,25 @@ fn left(until: Instant) -> Duration {
 }
 
 /// No answer from the daemon, as the plugin sees it.
+///
+/// A fixed sentence (host review, 5): the transport's own text names the
+/// daemon's address, its socket's path or its iroh locator, which a plugin
+/// could copy into its traffic. The detail goes to the host's log.
 fn unreachable(err: CallError) -> ServiceError {
-    ServiceError::Unreachable(err.to_string())
+    tracing::debug!(%err, "a plugin's call on icanhaz got no answer");
+    ServiceError::Unreachable(
+        match err {
+            CallError::Unreachable(_) => "icanhaz is unreachable",
+            CallError::Deadline(_) => "icanhaz did not answer within the deadline",
+        }
+        .to_string(),
+    )
+}
+
+/// `held` failed: the same, for the plugin.
+fn held_failed(err: &anyhow::Error) -> ServiceError {
+    tracing::debug!(error = %format!("{err:#}"), "icanhaz did not say what it holds");
+    ServiceError::Unreachable("icanhaz is unreachable".to_string())
 }
 
 /// The deadline passed before the daemon answered.
@@ -557,7 +574,7 @@ impl Served {
                     ServiceError::Failed("icanhaz refused the annotate call".to_string())
                 }
             }
-            Ok(Err(err)) => ServiceError::Unreachable(format!("{err:#}")),
+            Ok(Err(err)) => held_failed(&err),
             Err(_elapsed) => too_late("why it refused"),
         }
     }
@@ -575,7 +592,7 @@ impl Served {
             Ok(Ok(_)) => ServiceError::Unreachable(
                 "the completion ended before icanhaz said how it went".to_string(),
             ),
-            Ok(Err(err)) => ServiceError::Unreachable(format!("{err:#}")),
+            Ok(Err(err)) => held_failed(&err),
             Err(_elapsed) => too_late("how the completion ended"),
         }
     }
@@ -1520,6 +1537,24 @@ mod tests {
             ended,
             Some(Err(ServiceError::Capability(CapabilityError::Unavailable)))
         ));
+    }
+
+    /// Host review, 5: what a plugin is told of a daemon that is away
+    /// names no address, socket or locator; the detail is the host's log's.
+    #[test]
+    fn a_plugin_is_told_nothing_of_where_the_daemon_is() {
+        let detail = "connecting to ws://127.0.0.1:7777 (unix:/run/user/0/icanhazd.sock): refused";
+        for told in [
+            unreachable(CallError::Unreachable(anyhow::anyhow!(detail))),
+            unreachable(CallError::Deadline(Duration::from_secs(60))),
+        ] {
+            let ServiceError::Unreachable(text) = told else {
+                panic!("unreachable")
+            };
+            for leak in ["127.0.0.1", "icanhazd.sock", "ws://", "unix:"] {
+                assert!(!text.contains(leak), "{text}");
+            }
+        }
     }
 
     /// A daemon that accepts and never answers.

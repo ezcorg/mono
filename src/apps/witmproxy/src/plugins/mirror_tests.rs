@@ -779,3 +779,47 @@ fn an_older_grant_for_the_same_capability_is_superseded() {
     m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
     assert!(!m.enforces(PLUGIN, &storage));
 }
+
+/// Host review, 5: no log line carries a bearer token; a token is named by
+/// its fingerprint (the first 16 hex of its SHA-256).
+#[test]
+fn no_log_line_carries_a_token() {
+    use std::io::Write as _;
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("lock").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let (older, newer) = ("secret-token-older-0001", "secret-token-newer-0002");
+    tracing::subscriber::with_default(subscriber, || {
+        let m = mirror();
+        let storage = CapabilityKind::LocalStorage;
+        m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+        // A newer grant for the same capability supersedes the older.
+        apply(&m, held(older, PLUGIN, &storage, "true", "true", 1));
+        apply(&m, held(newer, PLUGIN, &storage, "true", "true", 2));
+        assert_eq!(m.superseded(), vec![older.to_string()]);
+    });
+    let _ = captured.clone().flush();
+    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
+    assert!(logged.contains("superseded"), "the line is there: {logged}");
+    for token in [older, newer] {
+        assert!(!logged.contains(token), "a token in the log: {logged}");
+    }
+    assert!(
+        logged.contains(&crate::plugins::mirror::fingerprint(older)),
+        "{logged}"
+    );
+}

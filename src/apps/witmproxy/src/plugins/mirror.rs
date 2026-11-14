@@ -231,6 +231,15 @@ impl Slot {
     }
 }
 
+/// How a bearer token is named in the log: the first 16 hex of its
+/// SHA-256, enough to tell grants apart and useless as the token (host
+/// review, 5).
+pub fn fingerprint(token: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(token.as_bytes());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 /// The most tokens the mirror keeps, held and revoked together (F9): a
 /// daemon that sends more is hostile or broken; past it the oldest
 /// tombstones go first, and a new grant beyond it is not adopted (fail
@@ -636,7 +645,7 @@ impl Mirror {
                 }
                 None => {
                     warn!(
-                        token,
+                        token = %fingerprint(token),
                         "the mirror holds {MAX_ENTRIES} grants already; not adopting another"
                     );
                     return;
@@ -724,7 +733,7 @@ impl Mirror {
                 self.unenforce(&older, &was);
             }
             if st.superseded.insert(older.clone()) {
-                info!(plugin = %subject, %kind, token = %older, "an older grant for the same capability is superseded; releasing it");
+                info!(plugin = %subject, %kind, token = %fingerprint(&older), "an older grant for the same capability is superseded; releasing it");
             }
         }
     }
@@ -1528,18 +1537,18 @@ impl Mirror {
                     continue;
                 };
                 let Ok(saved) = serde_json::from_str::<SavedGrant>(&saved) else {
-                    warn!(%token, "a saved grant does not decode; dropped");
+                    warn!(token = %fingerprint(&token), "a saved grant does not decode; dropped");
                     continue;
                 };
                 // Saved for another component than the one installed now
                 // (or for none): not this one's (second host review, 8).
                 let installed = saved.subject.as_ref().and_then(|s| st.components.get(s));
                 if saved.subject.is_some() && saved.component.as_ref() != installed {
-                    debug!(%token, "a saved grant was for another component; not served from the copy");
+                    debug!(token = %fingerprint(&token), "a saved grant was for another component; not served from the copy");
                     continue;
                 }
                 let Some(kind) = WireKind::from_json(&saved.kind) else {
-                    warn!(%token, "a saved grant's kind does not decode; dropped");
+                    warn!(token = %fingerprint(&token), "a saved grant's kind does not decode; dropped");
                     continue;
                 };
                 let expires_in_secs = match saved.expires_unix {
@@ -1803,9 +1812,11 @@ async fn follow_from(
             match icanhaz.release(&token).await {
                 Ok(Ok(_)) => mirror.released(&token),
                 Ok(Err(denied)) => {
-                    debug!(%token, why = %denied_text(&denied), "a superseded grant's release was refused")
+                    debug!(token = %fingerprint(&token), why = %denied_text(&denied), "a superseded grant's release was refused")
                 }
-                Err(err) => debug!(%token, "a superseded grant's release failed: {err:#}"),
+                Err(err) => {
+                    debug!(token = %fingerprint(&token), "a superseded grant's release failed: {err:#}")
+                }
             }
         }
         // Each round (at most the poll's wait apart), so the saved copy's
