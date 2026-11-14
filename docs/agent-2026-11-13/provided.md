@@ -483,7 +483,7 @@ as the result type and relays it as the provider sent it. A grant on
    request headers there, where a repeated header is ordinary HTTP.
 5. **A reset racing an end killed the provider's socket** (`0f270f97`). An
    end or reset for a daemon-range id the client no longer knows is done.
-6. **Values over 16 MiB** (`426aacb2`, wRPC `ca31bfd1`):
+6. **Values over 16 MiB** (`426aacb2`, wRPC `ca31bfd1`; the round's wRPC range is `8a625245..ed8b83c6`):
    writes are split at the frame limit.
 7. **Memory before admission** (`f44cbc86`). The provider's slot is taken
    right after the gate, before the parameters are read; names in a served
