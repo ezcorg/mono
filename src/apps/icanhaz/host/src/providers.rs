@@ -447,6 +447,12 @@ impl Providers {
         Some(*spent)
     }
 
+    /// Every `(name, day)` this daemon holds and its spend, for a test.
+    #[cfg(test)]
+    pub fn ledger_entries(&self) -> Vec<((String, i64), i64)> {
+        self.ledger().iter().map(|(k, v)| (k.clone(), *v)).collect()
+    }
+
     fn ledger(&self) -> std::sync::MutexGuard<'_, HashMap<(String, i64), i64>> {
         self.day.lock().unwrap_or_else(|e| e.into_inner())
     }

@@ -210,7 +210,7 @@ impl InferenceProvider {
             let me = me.clone();
             Box::pin(async move {
                 let (token, allowed) = {
-                    let g = me.store.lock().unwrap();
+                    let g = me.store.lock().expect(POISON);
                     let token = g.delegated_for(&token, "inference").ok_or_else(|| {
                         "inference denied: no inference grant for this call".to_string()
                     })?;
@@ -238,20 +238,32 @@ impl InferenceProvider {
                             i64::from(effective_max_tokens(request.max_tokens, max_output)),
                         )
                 };
-                let remote = me.store.lock().unwrap().remote_of(&token);
+                let remote = me.store.lock().expect(POISON).remote_of(&token);
                 if let Some(remote) = remote {
                     // No local backend: the issuer clamps to its own; the
                     // local clause sees the default ceiling's clamp.
                     let admit = admit_under(DEFAULT_MAX_OUTPUT);
                     // The issuing daemon reserves and settles the budget;
-                    // here only the proxy grant's own clause is admitted
-                    // (see `complete_remote` for its counters).
-                    me.store
-                        .lock()
-                        .unwrap()
-                        .admit(&token, admit)
-                        .map_err(|d| format!("inference denied: {}", denied_text(&d)))?;
-                    return me.complete_remote(&token, remote, request).await;
+                    // here only the proxy grant's own clause is admitted,
+                    // with `state.day_tokens` set to today's spend through
+                    // proxies to that peer (see `complete_remote`).
+                    let peer = peer_ledger(&remote.locator);
+                    let day = today();
+                    me.providers.load_day(&peer, day).await.map_err(|e| {
+                        format!("inference: today's spend through {peer} cannot be read: {e:#}")
+                    })?;
+                    {
+                        let mut grants = me.store.lock().expect(POISON);
+                        grants.set_counter(
+                            &token,
+                            "day_tokens",
+                            me.providers.day_spent(&peer, day),
+                        );
+                        grants
+                            .admit(&token, admit)
+                            .map_err(|d| format!("inference denied: {}", denied_text(&d)))?;
+                    }
+                    return me.complete_remote(&token, remote, request, peer, day).await;
                 }
                 let provider = me.providers.resolve(&request.model).ok_or_else(|| {
                     format!(
@@ -290,7 +302,7 @@ impl InferenceProvider {
             let me = me.clone();
             Box::pin(async move {
                 let (token, allowed) = {
-                    let g = me.store.lock().unwrap();
+                    let g = me.store.lock().expect(POISON);
                     let token = g.delegated_for(&token, "inference").ok_or_else(|| {
                         "inference denied: no inference grant for this call".to_string()
                     })?;
@@ -299,7 +311,7 @@ impl InferenceProvider {
                         .map_err(|d| format!("inference denied: {d:?}"))?;
                     (token, allowed)
                 };
-                let remote = me.store.lock().unwrap().remote_of(&token);
+                let remote = me.store.lock().expect(POISON).remote_of(&token);
                 if let Some(remote) = remote {
                     return me.models_remote(remote).await;
                 }
@@ -324,18 +336,23 @@ impl InferenceProvider {
     /// The issuing daemon is the one that accounts: it reserves at admission
     /// and settles on the usage frame, against the grant it issued and its
     /// own provider's day. Here nothing is reserved, so nothing is charged
-    /// twice. On a proxy grant the local counters are only a record of what
-    /// the issuer reported for calls through this proxy (and what was
-    /// narrowed from it here): `state.tokens` is that sum, and
-    /// `state.day_tokens` is the same sum, not any provider's total for the
-    /// day (no local provider is involved). A clause narrowed onto a proxy
-    /// here sees them after each usage frame, so concurrent calls through
-    /// it are bounded by the issuer's reservation, not by that clause.
+    /// twice. On a proxy grant the local counters are a record of what the
+    /// issuer reported for calls through this proxy (and what was narrowed
+    /// from it here): `state.tokens` is that sum; `state.day_tokens` is
+    /// today's spend through this daemon's proxies to that peer (`peer`,
+    /// a ledger entry beside the providers' days, persisted and reset each
+    /// day like theirs). No local provider is involved, so it is not a
+    /// provider's total: the peer's own clause holds that. A clause narrowed
+    /// onto a proxy here sees them after each usage frame, so concurrent
+    /// calls through it are bounded by the issuer's reservation, not by that
+    /// clause.
     async fn complete_remote(
         &self,
         grant: &str,
         remote: crate::broker::Remote,
         request: crate::raw::ClientRequest,
+        peer: String,
+        day: i64,
     ) -> Result<crate::session::ByteStream, String> {
         let Some(remotes) = &self.remotes else {
             return Err("inference: no peer transport for a remote grant".to_string());
@@ -363,22 +380,33 @@ impl InferenceProvider {
         let upstream = res?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         let grants = self.store.clone();
+        let providers = self.providers.clone();
         let token = grant.to_string();
         tokio::spawn(async move {
             let mut upstream = upstream;
             let mut decoder = FrameDecoder::default();
             while let Some(chunk) = upstream.next().await {
                 for tokens in decoder.usage_in(&chunk) {
-                    let mut g = grants.lock().unwrap();
-                    g.charge(&token, "tokens", tokens);
-                    g.charge(&token, "day_tokens", tokens);
+                    {
+                        let mut g = grants.lock().expect(POISON);
+                        g.charge(&token, "tokens", tokens);
+                        if let Some(spent) = providers.add_day_spent(&peer, day, tokens) {
+                            g.set_counter(&token, "day_tokens", spent);
+                        }
+                        g.persist_counters(&token);
+                    }
+                    if let Some(store) = providers.store() {
+                        if let Err(e) = Providers::add_day_tokens(store, &peer, day, tokens).await {
+                            tracing::warn!(error = %e, %peer, "could not persist token spend");
+                        }
+                    }
                 }
                 if tx.send(chunk).is_err() {
                     break;
                 }
             }
         });
-        let revocation = self.store.lock().unwrap().revocation(grant);
+        let revocation = self.store.lock().expect(POISON).revocation(grant);
         Ok(crate::session::grant_scoped(
             Box::pin(UnboundedReceiverStream::new(rx)),
             revocation,
@@ -417,6 +445,15 @@ impl InferenceProvider {
 // ==============================================================================
 // Reservations
 // ==============================================================================
+
+/// Why the grant store's lock is never poisoned.
+const POISON: &str = "the grant store lock is not poisoned: no holder panics while holding it";
+
+/// The ledger entry (beside the providers' days) for spend through proxies
+/// to the peer at `locator`.
+fn peer_ledger(locator: &str) -> String {
+    format!("peer:{locator}")
+}
 
 /// The output a completion is reserved at, and bounded by, when its request
 /// leaves `max-tokens` to the provider (`0`).
@@ -1166,6 +1203,59 @@ mod tests {
         let after = GrantStore::shared();
         GrantStore::restore(&after, &db).await;
         assert_eq!(counter(&after, &token, "tokens"), HELLO_REAL);
+    }
+
+    /// m49/3: a parent with `state.day_tokens < N` and the day just under N;
+    /// several children narrowed from it. Narrowing alone denies nothing
+    /// and moves no counter; the first call on each child is admitted only
+    /// while the day (with its reservation) stays under N, so none pushes
+    /// the parent over; after the UTC day changes, parent and children see
+    /// the new day's figure.
+    #[tokio::test]
+    async fn children_of_a_day_budget_see_the_providers_day_and_its_change() {
+        let grants = GrantStore::shared();
+        let me = InferenceProvider::new(grants.clone(), echo());
+        let day = today();
+        me.providers.load_day("echo", day).await.expect("no store");
+        me.providers.add_day_spent("echo", day, 980);
+        let parent = inference_grant(&grants, "state.day_tokens < 1000");
+        let children: Vec<String> = (0..3)
+            .map(|_| {
+                grants
+                    .lock()
+                    .unwrap()
+                    .narrow_grant(&parent, ezcap::Narrowing::default())
+                    .expect("narrowing denies nothing")
+            })
+            .collect();
+        assert_eq!(counter(&grants, &parent, "day_tokens"), 0, "nothing moved");
+        let call = |token: &str, day: i64| {
+            me.admit_and_reserve(
+                token,
+                "echo",
+                day,
+                AdmitCall::new("complete"),
+                Reservation::of(&request(HELLO, 10), DEFAULT_MAX_OUTPUT),
+            )
+        };
+
+        // 980 + 14 is under 1000; the second child's 994 + 14 is not.
+        let first = call(&children[0], day).expect("994 < 1000");
+        assert!(call(&children[1], day).is_err());
+        assert!(call(&children[2], day).is_err());
+        assert_eq!(me.providers.day_spent("echo", day), 994);
+        assert!(counter(&grants, &parent, "day_tokens") < 1000);
+        drop(first);
+
+        // The next UTC day starts from its own figure, on every instance.
+        let next = day + 1;
+        me.providers.load_day("echo", next).await.expect("no store");
+        let _second = call(&children[1], next).expect("a new day");
+        assert_eq!(counter(&grants, &parent, "day_tokens"), 14);
+        assert_eq!(counter(&grants, &children[1], "day_tokens"), 14);
+        let _third = call(&children[2], next).expect("28 < 1000");
+        assert_eq!(counter(&grants, &parent, "day_tokens"), 28);
+        assert_eq!(counter(&grants, &children[2], "day_tokens"), 28);
     }
 
     /// A narrowed child's calls are reserved against its parent's budget

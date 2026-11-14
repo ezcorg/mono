@@ -1912,3 +1912,20 @@ Re-review of A1/A2 (D1 to D8), found while fixing:
 - `icanhazd` and the tray now both serve `~/.icanhaz/icanhazd.sock` by
   default: running both at once fails the second at bind (it already
   failed on the TCP port).
+
+Found by the token accounting round (host review A3-A7, B4, 2026-11-14):
+
+- A grant's counters reach its durable row only when an inference
+  completion settles; other capabilities' `state.calls` and
+  `state.bytes` persist only when the row happens to be rewritten
+  (issue, rescope, an inference settlement), and a call in flight when
+  the daemon stops is not counted at all.
+- An approval's budget (`broker/account:<digest>`) outlives the pairing:
+  forgetting a pairing does not drop it, so approving the very same
+  scope again later continues from the old counters. No sweep removes
+  accounts either.
+- `max_output` is one figure per backend; a backend serving models with
+  different output limits clamps them all to it.
+- `Providers::load_day` drops every ledger entry older than yesterday,
+  providers' and peers' alike; a completion still settling against one
+  then only reaches the store.

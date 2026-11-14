@@ -42,7 +42,9 @@ package icanhaz:nocap@0.1.0;
 /// refused call is charged nothing.
 ///
 /// For a grant held at another host (a proxy), that host reserves and
-/// settles; the local counters only record the usage it reports.
+/// settles; the local counters only record the usage it reports:
+/// `state.tokens` its sum, and `state.day_tokens` today's spend through
+/// this host's proxies to that peer (no local provider is involved).
 interface inference {
   /// A tool the model may call. The host only relays: the caller runs the
   /// tool with whatever capabilities *it* holds and answers with a `tool`

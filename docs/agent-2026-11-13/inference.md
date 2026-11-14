@@ -92,7 +92,9 @@ it:
   `tokens` and `day_tokens`; when the usage frame arrives the charge is
   corrected to the real figure.
 - **A dropped stream is charged.** If the caller goes away before the
-  usage frame, the reservation stands.
+  usage frame, it is charged the input estimate and the output generated
+  until then (corrected by the host review, A4: keeping the whole
+  reservation let a dropper pin the provider's day).
 - **Lineage** (from `grants`): a narrowed grant shares its parent's
   budget; narrowing does not reset it.
 - `state.day_tokens` is the provider-wide total for the day ("this key
@@ -124,7 +126,10 @@ real-model test is the first thing that needs it.)
 ## Hostile parties
 
 - **A hostile plugin** can spend up to its grant's budget and no more
-  (reservation closes the concurrency hole); cannot name a model outside
+  (reservation closes the concurrency hole, and since the host review's A3
+  the clause counts the call's own reservation, so one large call cannot
+  pass it either; `max-tokens` is clamped to the backend's `max_output`;
+  counters persist and a paired re-request continues them); cannot name a model outside
   its scope; cannot learn the key (it never leaves the daemon); cannot
   hold the proxy (deadline; its event timeout).
 - **A hostile local client / remote peer**: nothing new; the inference
@@ -171,10 +176,12 @@ counter setter in `ezcap` (`Membrane::set_counter`) and the broker
   pass on the same remaining day. A store that cannot be read refuses the
   call. `day_tokens` is *set* on the lineage, not charged: the old delta
   charge shifted each ancestor by the child's difference.
-- **What stands.** A dropped caller (seen at the next frame, after which
-  the provider's stream is dropped unread), a revoked grant, a stream with
-  no usage frame, a provider error after output: the reservation is the
-  charge. A provider error before any output refunds the output part.
+- **What stands.** (Superseded by the host review, A4 and A7, below: every
+  ending without a usage figure is now charged the input estimate and the
+  output generated so far.) As first built: a dropped caller, a revoked
+  grant, a stream with no usage frame, a provider error after output kept
+  the reservation as the charge; a provider error before any output
+  refunded the output part.
 - **Differs from the design.** A usage frame of zero tokens (the OpenAI
   path's stand-in when a server does not report usage) settles nothing:
   the reservation stands, where it used to charge zero. A request with
@@ -189,8 +196,62 @@ counter setter in `ezcap` (`Membrane::set_counter`) and the broker
   a provider's day.
 - **Tests** (`inference::tests`, `echo`, no network): concurrent calls past
   a budget each would pass alone; the counter is the real total after the
-  usage frames; the day budget across two grants; `max-tokens` 0 and the
+  usage frames (admission counted the in-flight reservations, but not, until
+  A3, the call's own); the day budget across two grants; `max-tokens` 0 and the
   clause on it; the input estimate; a dropped stream, no usage, a zero
   usage, provider errors before and after output; a narrowed child
   reserving against its parent. Annotate's exact `state.tokens`
   assertions pass unchanged.
+
+## Host review (token accounting)
+
+The host's review found the reserve/settle mechanics sound and five
+things in the accounting wrong. Each was fixed with a test that failed
+first.
+
+- **A3 (high): one call was not bounded by the budget.** `admit` ran
+  before the reservation was charged, so at N-1 a call with any
+  `max_tokens` or prompt was admitted. Now `admit_and_reserve` charges the
+  reservation to the lineage's `tokens` and sets the day with it, then
+  evaluates, and rolls both back on denial, under the one lock:
+  `state.tokens < N` means "after this call's reservation, still under N"
+  on every instance and for the day. `call.reservation` is not bound
+  (`state.*` already includes it; a new call variable needs the generated
+  environment to declare it). The annotate budget test now sizes its
+  budget from recorded reservations; the remote test bounds `max_tokens`
+  to fit its `state.tokens < 100`.
+- **A4 (medium): the requester sized the reservation, and a drop kept
+  it.** `max_tokens` is clamped to the backend's `max_output` (a new
+  optional field of the backend declaration, default 16,384), and the
+  clamped value is reserved, bound for the clause and sent. Every ending
+  without a usage figure (drop, revocation, provider error, no or zero
+  usage) settles to the input estimate plus generated output (bytes over
+  3, at most the output reserved). Differs: the ceiling is per backend,
+  not per model (TODO), and the estimate applies to all such endings, not
+  only drops.
+- **A5 (medium): counters were not persisted.** A durable grant row now
+  carries its instance's own counters; restore puts them back on that
+  instance only, under the restored lineage. Rows are written at
+  settlement (for the charged grant and each persisted ancestor), one
+  write per row per completion. A call in flight when the daemon stops
+  is not counted.
+- **A7 (low): thinking did not count as progress.** The Anthropic and
+  OpenAI-compatible parsers count output no frame carries (thinking,
+  reasoning fields, tool-call names and JSON as they stream) into a
+  counter shared with the hold; no wire frame was added.
+- **B4: a paired re-request got a fresh budget.** A remembered approval
+  `(origin, want, canonical scope)` now has an account: a membrane
+  instance no token names, under which every grant issued for the
+  approval is minted (the first consented one included), so its counters
+  are the approval's while the grants live and after. Accounts persist as
+  `broker/account:<digest>` and are restored before grants. Differs:
+  persisted in the grant store, not with the pairing; an account outlives
+  a forgotten pairing (TODO).
+- **Also.** The lineage-with-`day_tokens` case (children of a nearly
+  spent day budget, narrowing denying nothing, a UTC day change) and 30
+  parallel annotate calls under a small budget have tests. Proxy grants'
+  `state.day_tokens` now means today's spend through this daemon's
+  proxies to that peer (a `peer:<locator>` ledger entry beside the
+  providers' days, reset daily), not a lifetime sum. The `unwrap()`s on
+  the grant store's lock in `inference.rs` are `expect`s.
+

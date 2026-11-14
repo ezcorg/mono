@@ -370,7 +370,11 @@ they are inference's to fix and annotate's to rely on:
   nearly spent budget. Fix: reserve `max-tokens` at admission, settle on
   the usage frame.
 - A stream dropped before its usage frame is never charged. Fix: the
-  reservation stands when no usage arrives.
+  reservation stands when no usage arrives. (As built after the host
+  review: it is charged the input estimate and the output generated so
+  far, since a standing reservation let a dropper pin the provider's day;
+  and the clause counts the call's own reservation, so a budget bounds a
+  single call too. See inference.md, "Host review (token accounting)".)
 
 ## Not precluded: sharing
 

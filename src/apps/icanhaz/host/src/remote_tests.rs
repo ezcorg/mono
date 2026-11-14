@@ -205,9 +205,9 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
         let broker_l =
             BrokerProvider::new(store_l.clone(), Consent::AutoApprove, Pairings::shared())
                 .with_remote(Arc::new(remotes.clone()));
-        let inference_l =
-            InferenceProvider::new(store_l.clone(), Arc::new(Providers::new(vec![], None)))
-                .with_remotes(remotes.clone());
+        let providers_l = Arc::new(Providers::new(vec![], None));
+        let inference_l = InferenceProvider::new(store_l.clone(), providers_l.clone())
+            .with_remotes(remotes.clone());
         let process_l = ProcessProvider::new(store_l.clone()).with_remotes(remotes);
         // What L's shipped components would call: the raw layer's natives.
         let (complete_l, models_l) = inference_l.native_for_grants();
@@ -292,6 +292,20 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
         // Usage is charged at both ends: R's source grant and L's proxy.
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(store_l.lock().unwrap().counter(&proxied, "tokens"), Some(4));
+        // The proxy's `state.day_tokens` is today's spend through proxies
+        // to that peer, kept beside the providers' days (and reset with
+        // them), not a lifetime sum.
+        assert_eq!(
+            store_l.lock().unwrap().counter(&proxied, "day_tokens"),
+            Some(4)
+        );
+        let peer_day: i64 = providers_l
+            .ledger_entries()
+            .into_iter()
+            .filter(|((name, _), _)| name.starts_with("peer:"))
+            .map(|(_, spent)| spent)
+            .sum();
+        assert_eq!(peer_day, 4);
         // R charged the grant it issued to L (the source's child), so its own
         // budget clauses see the spend too.
         let r_children: i64 = {

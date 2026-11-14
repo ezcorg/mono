@@ -1920,3 +1920,67 @@ async fn a_rubric_change_rotates_the_provider_space() {
         "the previous version's provider-space rows are gone"
     );
 }
+
+/// Thirty parallel annotate calls, each of a fresh item, under a budget a
+/// few of them fit: every call reserves before the next is admitted (host
+/// review A3's rule counts its own reservation), so together they do not
+/// overspend it, and the ones refused say so per item.
+///
+/// The budget is sized from a probe call of one fresh item (another holder,
+/// another grant): its reservation plus five calls' real cost.
+#[tokio::test]
+async fn parallel_calls_do_not_overspend_a_small_budget() {
+    let reserved = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let h = Harness::build(
+        vec![echo_provider()],
+        recording_reservations(reserved.clone()),
+        None,
+    )
+    .await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let fresh = |prefix: &str, i: usize| {
+        video(
+            &format!("{prefix}{i:05}"),
+            &format!("Fresh video {i}"),
+            "Nothing seen yet.",
+        )
+    };
+
+    let probe_grant = h.inference(MAIL, "true");
+    let probe = h.open(&h.annotate_grant(MAIL, &probe_grant, None)).await;
+    h.annotate(&probe, &[fresh("qqqqqq", 0)], Mode::Complete)
+        .await
+        .unwrap();
+    let one_reserves = reserved.lock().unwrap()[0];
+    let one_costs = h.tokens(&probe_grant);
+    assert!(one_costs > 0);
+    let budget = one_reserves + 5 * one_costs;
+
+    let inference = h.inference(READER, &format!("state.tokens < {budget}"));
+    let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
+    let items: Vec<Item> = (0..30).map(|i| fresh("pppppp", i)).collect();
+    let calls = items
+        .iter()
+        .map(|item| h.annotate(&session, std::slice::from_ref(item), Mode::Complete));
+    let outcomes: Vec<Outcome> = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .flat_map(|r| r.expect("the call answers"))
+        .collect();
+    let annotated = outcomes
+        .iter()
+        .filter(|o| o.status == Status::Annotated)
+        .count();
+    let denied = outcomes
+        .iter()
+        .filter(|o| o.status == Status::Denied)
+        .count();
+    assert!(annotated >= 1, "{outcomes:?}");
+    assert!(denied >= 1, "the budget fits only a few");
+    assert_eq!(annotated + denied, 30);
+    assert!(
+        h.tokens(&inference) < budget,
+        "spent {} of {budget}",
+        h.tokens(&inference)
+    );
+}
