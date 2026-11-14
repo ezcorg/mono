@@ -32,10 +32,12 @@ use crate::plugins::capabilities::Capability as PluginCapability;
 use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability as WitCapability;
 
-/// The consent an owned daemon runs with here: yes to everything. `auto`
-/// (witmproxy's default) refuses `inference` and component grants, which a
-/// human decides (`surface`); this stands in for the human saying yes, as
-/// the `ws://` and `iroh:` daemons' own `auto` does.
+/// The consent a child runs with in the tests that configure it over its
+/// socket: yes to everything. Under the default `auto` the child approves
+/// its owner's plugins (`inference` and the annotator included: the
+/// maintainer's decision, m70), but not the operator's `configuration`
+/// grants these tests set the stand-in backend and the rubric with; an
+/// embedded daemon is configured in-process and runs the default.
 const YES: &str = "test-yes";
 
 /// `fut`, or a failure naming `what` after ten seconds: a state the test
@@ -749,7 +751,7 @@ async fn inference_through_a_daemon_somebody_else_runs() {
 #[cfg(feature = "embedded")]
 #[tokio::test]
 async fn inference_through_an_embedded_daemon() {
-    inference_through_the_proxy(under_embedded_consenting(Some(YES)).await, "embedded").await;
+    inference_through_the_proxy(under_embedded().await, "embedded").await;
 }
 
 #[cfg(feature = "remote")]
@@ -1024,7 +1026,7 @@ async fn annotate_through_a_daemon_somebody_else_runs() {
 #[cfg(feature = "embedded")]
 #[tokio::test(flavor = "multi_thread")]
 async fn annotate_through_an_embedded_daemon() {
-    annotate_through_the_proxy(under_embedded_consenting(Some(YES)).await, "embedded").await;
+    annotate_through_the_proxy(under_embedded().await, "embedded").await;
 }
 
 #[cfg(feature = "remote")]
@@ -1364,52 +1366,110 @@ async fn removal_while_annotating_ends_the_work_and_releases_the_sessions() {
     (under.stop)().await;
 }
 
-/// The default `auto` consent of a daemon witmproxy owns refuses the kinds
-/// the daemon serves (a human decides what spends money): a plugin asking
-/// for them under `child` or `embedded` gets `none` for both.
-async fn auto_consent_grants_neither(under: Under, mode: &str) {
+/// The maintainer's decision (m70): in a daemon witmproxy owns, the install
+/// is the consent. Under the default `auto` consent a plugin that asks for
+/// `inference` and the annotator gets both, and calls them. The child has
+/// `echo` from witmproxy's environment (`ICANHAZ_ECHO`, which it passes on
+/// as a provider's settings); the embedded daemon is configured as its
+/// tray would, in-process.
+async fn an_owned_daemon_grants_both(under: Under, mode: &str) {
     let stand_in = stand_in().await;
-    let _ = &stand_in;
-    let p = proxied(&under.icanhaz).await;
-    let bytes = std::fs::read(test_component_path().expect("built")).expect("plugin built");
-    let mut plugin = p
-        .registry
-        .plugin_from_component(bytes)
-        .await
-        .expect("a plugin");
-    plugin.capabilities.extend([
-        wanted_capability(CapabilityKind::Inference, "state.tokens < 1000"),
-        wanted_capability(CapabilityKind::Annotator, "true"),
-    ]);
-    p.registry.consent_for(&mut plugin).await.expect("decided");
-    for cap in &plugin.capabilities {
-        let served = crate::plugins::grants::served_by_daemon(&cap.inner.kind);
-        assert_eq!(cap.granted, !served, "{mode}: {}", cap.inner.kind);
+    if matches!(&under.configure, Configure::Wire(_)) {
+        // The operator's configuration grant is not the owner's: refused
+        // under `auto`; the provider comes from the environment instead.
+    } else {
+        configure(
+            &under.configure,
+            &stand_in.base_url,
+            "clickbait: you won't believe",
+        )
+        .await;
     }
-    p.registry
-        .register_plugin(plugin)
-        .await
-        .expect("registered");
+    let p = proxied(&under.icanhaz).await;
+    install_asking(
+        &p.registry,
+        vec![
+            wanted_capability(CapabilityKind::Inference, "state.tokens < 30000"),
+            wanted_capability(CapabilityKind::Annotator, "true"),
+        ],
+    )
+    .await;
     let h = ask(
         &p.client,
         p.port,
-        &[("x-witm-infer", "x"), ("x-witm-annotate", CLICKBAIT)],
+        &[
+            ("x-witm-infer", "hello owned"),
+            ("x-witm-max-tokens", "100"),
+            ("x-witm-annotate", CLICKBAIT),
+        ],
     )
     .await;
-    assert_eq!(said(&h, "x-witm-inference"), "none", "{mode}");
-    assert_eq!(said(&h, "x-witm-annotations"), "none", "{mode}");
+    let model = said(&h, "x-witm-inference");
+    assert!(model.ends_with(": hello owned"), "{mode}: {model}");
+    let labels = said(&h, "x-witm-annotations");
+    if matches!(&under.configure, Configure::Wire(_)) {
+        // The default rubric names a model no backend serves here: the
+        // annotator answers, its model call fails.
+        assert!(labels.starts_with("failed,"), "{mode}: {labels}");
+    } else {
+        assert_eq!(
+            labels, "annotated,model,not-worth-it,clickbait=1000",
+            "{mode}"
+        );
+    }
     (under.stop)().await;
 }
 
 #[tokio::test]
-async fn auto_consent_under_a_child_grants_neither() {
-    auto_consent_grants_neither(under_child().await, "child").await;
+async fn an_owned_child_grants_a_plugins_model_and_annotator() {
+    an_owned_daemon_grants_both(
+        under_child_with(None, &[("ICANHAZ_ECHO", "1")]).await,
+        "child",
+    )
+    .await;
 }
 
 #[cfg(feature = "embedded")]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owned_embedded_daemon_grants_a_plugins_model_and_annotator() {
+    an_owned_daemon_grants_both(under_embedded().await, "embedded").await;
+}
+
+/// No key, no model (m70, 2): spending stays gated by the operator
+/// configuring a provider. An owned daemon with none grants the plugin its
+/// model and annotator, and every call fails at once as a result: a
+/// `service-error`, no hang.
 #[tokio::test]
-async fn auto_consent_under_an_embedded_daemon_grants_neither() {
-    auto_consent_grants_neither(under_embedded().await, "embedded").await;
+async fn an_owned_daemon_with_no_provider_spends_nothing() {
+    let under = under_child_with(None, &[]).await;
+    let p = proxied(&under.icanhaz).await;
+    install_asking(
+        &p.registry,
+        vec![
+            wanted_capability(CapabilityKind::Inference, "state.tokens < 30000"),
+            wanted_capability(CapabilityKind::Annotator, "true"),
+        ],
+    )
+    .await;
+    let t = Instant::now();
+    let h = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-infer", "x"),
+            ("x-witm-max-tokens", "10"),
+            ("x-witm-annotate", CLICKBAIT),
+        ],
+    )
+    .await;
+    assert_eq!(
+        said(&h, "x-witm-inference"),
+        "failed: inference: no configured provider serves `echo`"
+    );
+    let labels = said(&h, "x-witm-annotations");
+    assert!(labels.starts_with("failed,"), "{labels}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    (under.stop)().await;
 }
 
 /// Two plugins (the test component and its twin, another id, the same
@@ -1778,7 +1838,7 @@ async fn a_call_past_its_deadline_leaves_the_session_to_the_others() {
 #[cfg(feature = "embedded")]
 #[tokio::test(flavor = "multi_thread")]
 async fn two_plugins_spend_two_budgets() {
-    let under = under_embedded_consenting(Some(YES)).await;
+    let under = under_embedded().await;
     let stand_in = stand_in().await;
     configure(&under.configure, &stand_in.base_url, "").await;
     let TrayGrants::Store(daemon_grants, _) = under.grants.clone() else {

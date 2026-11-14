@@ -153,6 +153,7 @@ const DB_KEY: &str = "modes-tests-key";
 pub(super) fn overrides() -> StartOverrides {
     StartOverrides {
         db_key: Some(DB_KEY.to_string()),
+        child_env: Vec::new(),
     }
 }
 
@@ -190,6 +191,12 @@ async fn under_child() -> Under {
 
 /// [`under_child`], its consent `consent` (`--plugins-icanhaz-consent`).
 pub(super) async fn under_child_consenting(consent: Option<&str>) -> Under {
+    under_child_with(consent, &[]).await
+}
+
+/// [`under_child_consenting`], the child also given `env` (as if witmproxy
+/// ran with it: a provider's variables).
+pub(super) async fn under_child_with(consent: Option<&str>, env: &[(&str, &str)]) -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
         mode: Some("child".to_string()),
@@ -197,7 +204,14 @@ pub(super) async fn under_child_consenting(consent: Option<&str>) -> Under {
         consent: consent.map(str::to_string),
         ..Default::default()
     };
-    let running = icanhaz::start_with(&options, root.path(), &overrides())
+    let overrides = StartOverrides {
+        child_env: env
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect(),
+        ..overrides()
+    };
+    let running = icanhaz::start_with(&options, root.path(), &overrides)
         .await
         .expect("icanhazd starts")
         .expect("not off");

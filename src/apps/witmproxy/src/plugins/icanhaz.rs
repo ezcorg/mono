@@ -133,6 +133,9 @@ pub struct Running {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StartOverrides {
     pub(crate) db_key: Option<String>,
+    /// Variables a child gets beside what it inherits (tests: a provider
+    /// the operator would have set in witmproxy's environment).
+    pub(crate) child_env: Vec<(String, String)>,
 }
 
 /// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
@@ -716,6 +719,12 @@ async fn start_mode(
                 .db_key
                 .iter()
                 .map(|key| ("ICANHAZ_DB_KEY", key.into()))
+                .chain(
+                    overrides
+                        .child_env
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.into())),
+                )
                 .collect();
             let serving = serving().await?;
             let child = daemons::ChildDaemon::start_serving(

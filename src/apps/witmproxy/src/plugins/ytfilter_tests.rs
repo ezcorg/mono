@@ -6,10 +6,11 @@
 //! (`docs/agent-2026-11-13/youtube.md`, "Proof").
 //!
 //! Why here and not beside noshorts' tests in the plugin's crate: the
-//! daemon, its consent that approves an annotator grant (`test-yes`, a
-//! human saying yes; `auto` refuses it by design) and the operator's hand on
-//! its rubric are this crate's test scaffolding (`modes_tests`), private to
-//! it.
+//! daemon and the operator's hand on its rubric are this crate's test
+//! scaffolding (`modes_tests`), private to it. The child runs `test-yes`
+//! (a human saying yes to everything) only for the operator's
+//! `configuration` grants that set the rubric: under the default `auto`
+//! it approves the plugin's annotator itself (m70), and refuses those.
 //!
 //! The rubric is rules only, under the `echo` model (no network, no model):
 //! the phrases below, found in the fixtures' titles, draft `clickbait` at
@@ -33,8 +34,8 @@ use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, content_scope, request_sco
 
 use crate::test_utils::ytfilter_plugin_path;
 
-/// The consent the child daemon runs with: yes to everything (see
-/// `inference_tests.rs`).
+/// The consent the child daemon runs with: yes to everything, for the
+/// operator's `configuration` grants (see `inference_tests.rs`).
 const YES: &str = "test-yes";
 
 /// Phrases from the search fixtures' titles. "hip hop" picks a title with
