@@ -607,16 +607,25 @@ pub fn twin_component_path() -> Result<String> {
     memoized(&PATH, || {
         let component = build_component("wasm-test-component", "wasm_test_component")?;
         let mut bytes = std::fs::read(&component)?;
-        // The manifest's name is followed by its version and description.
-        let needle = b"wasm-test-component0.0.1A test plugin";
-        let at = bytes
-            .windows(needle.len())
-            .position(|w| w == needle)
-            .ok_or_else(|| {
-                anyhow::anyhow!("the test component's manifest name is not where expected")
-            })?;
+        // The plugin's name is one literal (`NAME`), used by its manifest
+        // and its `x-witm-only` check: the one occurrence that is neither
+        // its source path (`…/src`) nor its HTML marker (`… plugin`).
+        let name = b"wasm-test-component";
+        let at: Vec<usize> = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter(|(_, w)| w == name)
+            .map(|(i, _)| i)
+            .filter(|&i| {
+                let next = bytes.get(i + name.len()).copied();
+                next != Some(b'/') && next != Some(b'`')
+            })
+            .collect();
+        let [at] = at[..] else {
+            anyhow::bail!("the test component's name is not one literal: {at:?}");
+        };
         bytes
-            .get_mut(at..at + "wasm-test-component".len())
+            .get_mut(at..at + name.len())
             .ok_or_else(|| anyhow::anyhow!("in range"))?
             .copy_from_slice(b"wasm-test-twinplugn");
         let twin = component.with_file_name("wasm_test_component_twin.wasm");

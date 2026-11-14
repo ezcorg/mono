@@ -1455,3 +1455,124 @@ async fn two_plugins_do_not_share_work_in_flight() {
     within(b.idle(), "the twin's work").await;
     (under.stop)().await;
 }
+
+// ==============================================================================
+// The host's review of the plugin's side
+// ==============================================================================
+
+/// Install the twin of the test component (another id, the same key),
+/// asking also for `extra`; its subject.
+async fn install_twin(registry: &PluginRegistry, extra: Vec<PluginCapability>) -> String {
+    let bytes =
+        std::fs::read(crate::test_utils::twin_component_path().expect("built")).expect("read");
+    let mut twin = registry
+        .plugin_from_component(bytes)
+        .await
+        .expect("the twin");
+    twin.capabilities.extend(extra);
+    registry.consent_for(&mut twin).await.expect("decided");
+    assert!(
+        twin.capabilities.iter().all(|c| c.granted),
+        "the twin granted"
+    );
+    let subject = twin.subject();
+    registry.register_plugin(twin).await.expect("registered");
+    subject
+}
+
+const ONE: &str = "wasm-test-component";
+const TWIN: &str = "wasm-test-twinplugn";
+
+/// Host review, 1: a plugin flooding the daemon with calls gets its share
+/// (`MAX_CALLS` at once) and the rest are refused at once, not queued; the
+/// other plugin's call is answered meanwhile, and a revocation still
+/// reaches the mirror.
+#[tokio::test]
+async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
+    let under = under_child_consenting(Some(YES)).await;
+    let mut stand_in = stand_in().await;
+    configure(&under.configure, &stand_in.base_url, "").await;
+    let icanhaz = under
+        .icanhaz
+        .clone()
+        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+    let p = proxied(&icanhaz).await;
+    install_asking(
+        &p.registry,
+        vec![wanted_capability(CapabilityKind::Inference, "true")],
+    )
+    .await;
+    let twin = install_twin(
+        &p.registry,
+        vec![wanted_capability(CapabilityKind::Inference, "true")],
+    )
+    .await;
+    // Twelve held calls from the one plugin at once.
+    let flood = [
+        ("x-witm-only", ONE),
+        ("x-witm-infer", "held"),
+        ("x-witm-model", "held"),
+        ("x-witm-max-tokens", "10"),
+    ];
+    let mut calls: futures::stream::FuturesUnordered<_> = (0..12)
+        .map(|_| {
+            let (client, port) = (p.client.clone(), p.port);
+            tokio::spawn(async move { said(&ask(&client, port, &flood).await, "x-witm-inference") })
+        })
+        .collect();
+    use futures::StreamExt as _;
+    let (mut admitted, mut refused) = (0, Vec::new());
+    while admitted + refused.len() < 12 {
+        tokio::select! {
+            Some(_) = stand_in.arrivals.recv() => admitted += 1,
+            Some(done) = calls.next() => refused.push(done.expect("ran")),
+        }
+    }
+    assert_eq!(
+        admitted,
+        crate::wasm::served::MAX_CALLS,
+        "its share at once: {refused:?}"
+    );
+    for r in &refused {
+        assert!(
+            r.starts_with("failed: busy"),
+            "refused at once, not queued: {r}"
+        );
+    }
+    // The other plugin is answered meanwhile.
+    let t = Instant::now();
+    let other = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-only", TWIN),
+            ("x-witm-infer", "still here"),
+            ("x-witm-max-tokens", "10"),
+        ],
+    )
+    .await;
+    assert!(
+        said(&other, "x-witm-inference").ends_with(": still here"),
+        "{other:?}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    // And a revocation reaches the mirror.
+    let token = p
+        .mirror
+        .served_token(&twin, &CapabilityKind::Inference)
+        .expect("held");
+    let t = Instant::now();
+    under.grants.revoke(&token).await;
+    wait_for(&p.mirror, "the revocation", || {
+        p.mirror
+            .served_token(&twin, &CapabilityKind::Inference)
+            .is_none()
+    })
+    .await;
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    stand_in.release.send_replace(true);
+    while let Some(done) = calls.next().await {
+        assert!(done.expect("ran").starts_with("ok "));
+    }
+    (under.stop)().await;
+}

@@ -18,8 +18,15 @@ wit_bindgen::generate!({
 });
 
 use crate::ezco::ezcap::types::Scope;
+use crate::wasi::http::types::Fields;
 
 const PUBLIC_KEY_BYTES: &[u8] = include_bytes!("../key.public");
+
+/// The plugin's name, one literal: the tests' twin of this plugin is this
+/// component with these bytes patched, so the twin knows its own name too
+/// (read through `black_box`, so the comparison reads the patched bytes
+/// rather than constants the compiler folded in).
+const NAME: &str = "wasm-test-component";
 
 struct Component;
 
@@ -28,7 +35,7 @@ impl Guest for Component {
 
     async fn manifest() -> PluginManifest {
         PluginManifest {
-            name: "wasm-test-component".to_string(),
+            name: NAME.to_string(),
             namespace: "ezco".to_string(),
             author: "theo".to_string(),
             version: "0.0.1".to_string(),
@@ -123,36 +130,12 @@ impl GuestPlugin for PluginInstance {
                 let headers = old_headers.clone();
                 let val = "res".as_bytes().to_vec();
                 headers.set("witmproxy", &[val]).unwrap();
-                if let Some(key) = probe_key(&request.headers) {
-                    let outcome = probe_storage(&cp, key).await;
-                    headers
-                        .set("x-witm-storage", &[outcome.into_bytes()])
-                        .unwrap();
+                // `x-witm-only: <name>`: only that plugin runs the probes.
+                let mine = header(&request.headers, "x-witm-only")
+                    .is_none_or(|n| n == std::hint::black_box(NAME));
+                if mine {
+                    probes(&cp, &request.headers, &headers).await;
                 }
-                // The capabilities icanhaz serves, for the inference tests:
-                // each reports how its call went in a response header.
-                if let Some(prompt) = header(&request.headers, "x-witm-infer") {
-                    let outcome = probe_complete(&cp, &request.headers, prompt).await;
-                    headers
-                        .set("x-witm-inference", &[outcome.into_bytes()])
-                        .unwrap();
-                }
-                if let Some(prompt) = header(&request.headers, "x-witm-infer-stream") {
-                    let (text, outcome) = probe_stream(&cp, &request.headers, prompt).await;
-                    headers
-                        .set("x-witm-stream-text", &[text.into_bytes()])
-                        .unwrap();
-                    headers
-                        .set("x-witm-inference", &[outcome.into_bytes()])
-                        .unwrap();
-                }
-                if let Some(items) = header(&request.headers, "x-witm-annotate") {
-                    let outcome = probe_annotate(&cp, &request.headers, items).await;
-                    headers
-                        .set("x-witm-annotations", &[outcome.into_bytes()])
-                        .unwrap();
-                }
-
                 let (_, result_rx) = wit_future::new(|| Ok(()));
                 let (body, trailers) = Response::consume_body(response, result_rx);
                 let (new_res, _) = Response::new(headers, Some(body), trailers);
@@ -185,6 +168,33 @@ impl GuestPlugin for PluginInstance {
             }
             Event::Timer(ctx) => Ok(Some(Event::Timer(ctx))),
         }
+    }
+}
+
+/// The storage and served-capability probes a request asks for, each
+/// reported in a header of the response `out`.
+async fn probes(cp: &CapabilityProvider, headers: &[(String, Vec<String>)], out: &Fields) {
+    if let Some(key) = probe_key(headers) {
+        let outcome = probe_storage(cp, key).await;
+        out.set("x-witm-storage", &[outcome.into_bytes()]).unwrap();
+    }
+    // The capabilities icanhaz serves, for the inference tests:
+    // each reports how its call went in a response header.
+    if let Some(prompt) = header(headers, "x-witm-infer") {
+        let outcome = probe_complete(cp, headers, prompt).await;
+        out.set("x-witm-inference", &[outcome.into_bytes()])
+            .unwrap();
+    }
+    if let Some(prompt) = header(headers, "x-witm-infer-stream") {
+        let (text, outcome) = probe_stream(cp, headers, prompt).await;
+        out.set("x-witm-stream-text", &[text.into_bytes()]).unwrap();
+        out.set("x-witm-inference", &[outcome.into_bytes()])
+            .unwrap();
+    }
+    if let Some(items) = header(headers, "x-witm-annotate") {
+        let outcome = probe_annotate(cp, headers, items).await;
+        out.set("x-witm-annotations", &[outcome.into_bytes()])
+            .unwrap();
     }
 }
 

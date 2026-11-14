@@ -97,6 +97,59 @@ use crate::plugins::icanhaz::Icanhaz;
 /// without one plugin holding many of the daemon's model calls.
 pub const MAX_ANNOTATE_TASKS: usize = 4;
 
+/// The most inference calls one plugin may have in flight at once, and the
+/// most synchronous annotate calls (stored lookups). Past it a call is
+/// refused at once (`failed("busy: …")`), not queued: a plugin's event has
+/// a few seconds, and a queue would only hold its share of the daemon's
+/// socket longer. Eight is more than a page's worth of calls at once.
+pub const MAX_CALLS: usize = 8;
+
+/// The most of the daemon's streams all plugins' calls together may hold
+/// at once (host review, 1). The daemon caps one socket at 1,024 streams
+/// (`MAX_STREAMS_PER_SOCKET`), and witmproxy's grant feed, its settings
+/// polls and its session releases ride the same socket as every plugin's
+/// calls: half of it is reserved for them, so no number of plugins can
+/// starve the feed of a stream. Reserved headroom rather than a
+/// connection of the feed's own: the feed must see the same session
+/// (`applications.*` binds per socket, and a reconnect is what makes it
+/// reconcile), and a second socket per daemon would be a second session to
+/// prove and keep. Each plugin holds at most `2 × MAX_CALLS +
+/// MAX_ANNOTATE_TASKS` of these, so twenty-five plugins at their share fit.
+pub const MAX_SERVED_STREAMS: usize = 512;
+
+/// The process's share of the daemon's streams for plugins' calls.
+fn served_streams() -> &'static Arc<Semaphore> {
+    static STREAMS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
+    STREAMS.get_or_init(|| Arc::new(Semaphore::new(MAX_SERVED_STREAMS)))
+}
+
+/// A call's right to run: one of its plugin's `MAX_CALLS` of its kind, and
+/// one of the process's `MAX_SERVED_STREAMS`, held until the call (for a
+/// stream: the relay) ends.
+struct Permit {
+    _plugin: tokio::sync::OwnedSemaphorePermit,
+    _stream: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// Take a permit from `plugin` and the shared streams at once, or refuse.
+fn permit(plugin: &Arc<Semaphore>, what: &str) -> Result<Permit, ServiceError> {
+    let busy = || {
+        ServiceError::Failed(format!(
+            "busy: this plugin has {MAX_CALLS} {what} in flight at icanhaz; try again when one ends"
+        ))
+    };
+    let plugin = Arc::clone(plugin)
+        .try_acquire_owned()
+        .map_err(|_none| busy())?;
+    let stream = Arc::clone(served_streams())
+        .try_acquire_owned()
+        .map_err(|_none| busy())?;
+    Ok(Permit {
+        _plugin: plugin,
+        _stream: stream,
+    })
+}
+
 /// How much longer than `wait-ms` the stored lookup of an `annotate` call
 /// may take: two seconds, for one control call that reads the store and
 /// asks no model. A daemon slower than that is `unreachable` for the call
@@ -167,6 +220,10 @@ pub struct Served {
     /// Items being annotated now, with the task's result to wait on.
     in_flight: Mutex<HashMap<Key, Waiter>>,
     tasks: Arc<Semaphore>,
+    /// The plugin's inference calls in flight (`MAX_CALLS`).
+    calls: Arc<Semaphore>,
+    /// The plugin's synchronous annotate calls in flight (`MAX_CALLS`).
+    lookups: Arc<Semaphore>,
     /// Fired when the plugin is removed or replaced: nothing opens a session
     /// after it, and every call and task in flight ends.
     closed: CancellationToken,
@@ -213,6 +270,8 @@ impl Served {
             annotate: tokio::sync::Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
             tasks: Arc::new(Semaphore::new(MAX_ANNOTATE_TASKS)),
+            calls: Arc::new(Semaphore::new(MAX_CALLS)),
+            lookups: Arc::new(Semaphore::new(MAX_CALLS)),
             closed: CancellationToken::new(),
             started: AtomicU64::new(0),
             released: watch::channel(0).0,
@@ -475,6 +534,7 @@ impl InferenceClient {
     async fn start(&self, request: wit::CompletionRequest) -> Result<Started, ServiceError> {
         check_request(&request)?;
         let served = &self.served;
+        let permit = permit(&served.calls, "inference calls")?;
         let until = Instant::now() + served.deadline();
         let handle = served.session(Which::Inference, &self.token, until).await?;
         let request = to_wire_request(request);
@@ -514,6 +574,8 @@ impl InferenceClient {
         let (done_tx, done_rx) = oneshot::channel();
         let (served, token) = (Arc::clone(&self.served), self.token.clone());
         tokio::spawn(async move {
+            // The call's share is held until its stream ends.
+            let _permit = permit;
             let ended = relay(frames, &text_tx, until, &served.closed).await;
             // The daemon's stream is dropped by now (it was moved into the
             // relay): its transport goes too.
@@ -557,6 +619,7 @@ impl InferenceClient {
 
     async fn models(&self) -> Result<Vec<String>, ServiceError> {
         let served = &self.served;
+        let _permit = permit(&served.calls, "inference calls")?;
         let until = Instant::now() + served.deadline();
         let handle = served.session(Which::Inference, &self.token, until).await?;
         let borrowed = ResourceBorrow::from(handle);
@@ -794,6 +857,7 @@ impl AnnotatorClient {
         wait_ms: u32,
     ) -> Result<Vec<wit::AnnotationOutcome>, ServiceError> {
         let served = &self.served;
+        let _permit = permit(&served.lookups, "annotate calls")?;
         let start = Instant::now();
         let deadline = served.deadline();
         let wait = Duration::from_millis(u64::from(wait_ms)).min(deadline);
@@ -843,6 +907,7 @@ impl AnnotatorClient {
             if !fresh.is_empty()
                 && !served.closed.is_cancelled()
                 && let Ok(permit) = Arc::clone(&served.tasks).try_acquire_owned()
+                && let Ok(stream) = Arc::clone(served_streams()).try_acquire_owned()
             {
                 let (tx, rx) = watch::channel(None);
                 // One item per key: the same item twice is one piece of work.
@@ -865,7 +930,7 @@ impl AnnotatorClient {
                 // finds the result stored. Bounded by its own deadline, and
                 // ended (its daemon call dropped) when the plugin is gone.
                 tokio::spawn(async move {
-                    let _permit = permit;
+                    let _permit = (permit, stream);
                     let until = Instant::now() + served.deadline();
                     let done = tokio::select! {
                         done = Self::call(&served, &token, &batch, at::Mode::Complete, until) => done,
