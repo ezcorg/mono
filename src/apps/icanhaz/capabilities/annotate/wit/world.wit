@@ -1,0 +1,14 @@
+package ezco:annotate@0.1.0;
+
+/// labels content under public criteria and gives the user's verdict over them
+world capability {
+  import icanhaz:nocap/inference@0.1.0;
+  import icanhaz:nocap/state@0.1.0;
+  import icanhaz:nocap/settings@0.1.0;
+  // Exported beside `annotate`, not left an implicit import: a component
+  // may import capability interfaces only, and an imported `types` would
+  // be refused as a library (it carries no functions; its records are what
+  // `annotate` speaks).
+  export icanhaz:annotate/types@0.1.0;
+  export icanhaz:annotate/annotate@0.1.0;
+}

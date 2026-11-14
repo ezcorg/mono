@@ -1,0 +1,20 @@
+[package]
+name = "annotate-capability"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+edition = "2024"
+publish = false
+description = "The shipped `icanhaz:annotate/annotate` capability: labels content under public criteria and gives the user's verdict over them. A thin component over `annotate-core`."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+annotate-core = { version = "0.1.0", path = "core" }
+getrandom = "0.3"
+wit-bindgen = "0.54"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

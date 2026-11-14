@@ -16,7 +16,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | building | [modes.md](modes.md) |
 | `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | daemon half landed (critiqued, fixed); witmproxy half waits on `modes` | [grants.md](grants.md) |
 | `inference`: icanhaz inference for witmproxy plugins | not started | |
-| `annotate`: a labelling capability icanhaz provides | design critiqued and revised | [annotate.md](annotate.md) |
+| `annotate`: a labelling capability icanhaz provides | daemon side landed (critiqued, fixed); through witmproxy with `inference` | [annotate.md](annotate.md) |
 | `youtube`: the plugin | fixtures being captured | |
 | `provided`: capabilities an application registers | design critiqued and revised | [provided.md](provided.md) |
 

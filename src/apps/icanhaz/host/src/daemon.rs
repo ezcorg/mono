@@ -188,6 +188,7 @@ impl Services {
             Providers::declared(),
             crate::fetch::Credentials::declared(),
             crate::registry::RegistryAccess::declared(),
+            crate::annotate::declared(),
         ]
     }
 
@@ -424,6 +425,18 @@ pub async fn run(
     // The raw host layer every shipped component imports: the gate over the
     // grant store, and the providers' native implementations.
     let (inference_complete, inference_models) = inference.native_for_grants();
+    // Component state and settings (`icanhaz:nocap/state`, `settings`): rows
+    // in the store, owners resolved from grants, expired rows swept daily.
+    let owned_state = store.clone().map(|db| {
+        Arc::new(crate::owned_state::OwnedState::new(
+            db,
+            Arc::clone(&services.components),
+            Some(Arc::clone(&services.registry)),
+        ))
+    });
+    if let Some(owned) = &owned_state {
+        owned.spawn_sweeper();
+    }
     let raw = Arc::new(crate::raw::Raw {
         grants: grants.clone(),
         spawn: Some(process.native_for_grants()),
@@ -433,6 +446,7 @@ pub async fn run(
         open_root: Some(workspace.native_open_root()),
         complete: Some(inference_complete),
         models: Some(inference_models),
+        state: owned_state,
     });
     // The shipped capability components: registered in the store (so a chain
     // or a novel component can be composed with them by hash) and served.
@@ -468,6 +482,25 @@ pub async fn run(
             Err(e) => {
                 tracing::warn!(error = %e, path = %path.display(), capability = %name, "shipped capability not readable")
             }
+        }
+    }
+    // The shipped components that provide a novel interface (annotate):
+    // stored like any component and served through the store's routers, but
+    // recorded as shipped under their name (the owner of their state and
+    // settings) and as their interface's default provider.
+    let annotate_path = crate::annotate::component_path(&config.capabilities_dir);
+    match std::fs::read(&annotate_path) {
+        Ok(bytes) => match services.components.add(&bytes, None).await {
+            Ok(info) => {
+                services
+                    .components
+                    .register_shipped_provider(crate::annotate::NAME, &info);
+                tracing::info!(hash = %info.hash, "annotate registered in the component store");
+            }
+            Err(e) => tracing::warn!(error = %e, "the annotate component did not validate"),
+        },
+        Err(e) => {
+            tracing::warn!(error = %e, path = %annotate_path.display(), "the annotate component is not readable")
         }
     }
     // A grant provided through a chain (`via`, chosen at consent) is acquired

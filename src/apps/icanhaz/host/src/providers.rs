@@ -178,6 +178,34 @@ impl Frame {
     }
 }
 
+/// The HTTP client backends are reached through.
+///
+/// Roots: the bundled Mozilla set (webpki-roots) and, added to it, the
+/// machine's native store as `rustls-native-certs` finds it: the PEM file in
+/// `SSL_CERT_FILE` (or the directories in `SSL_CERT_DIR`) when set, else the
+/// platform's store (`/etc/ssl/certs` and the like). Both, so a user whose
+/// traffic goes through a TLS-inspecting proxy that their system trusts
+/// (witmproxy is one) reaches their backend, and a machine with no usable
+/// store still reaches the public ones. Proxies: reqwest's system proxy
+/// (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, either case), which
+/// a default builder keeps on.
+///
+/// A native store that yields certificates but none valid makes the builder
+/// fail; the daemon then warns and keeps the bundled roots alone rather than
+/// serve no inference at all.
+pub fn http_client() -> reqwest::Client {
+    match reqwest::Client::builder().build() {
+        Ok(client) => client,
+        Err(e) => {
+            tracing::warn!(error = %e, "the native certificate store is unusable; trusting the bundled roots only");
+            reqwest::Client::builder()
+                .tls_built_in_native_certs(false)
+                .build()
+                .expect("a client over the bundled roots alone builds: they are compiled in")
+        }
+    }
+}
+
 /// The configured providers and an HTTP client.
 pub struct Providers {
     configs: RwLock<Vec<ProviderConfig>>,
@@ -189,7 +217,7 @@ impl Providers {
     pub fn new(configs: Vec<ProviderConfig>, store: Option<Store>) -> Self {
         Self {
             configs: RwLock::new(configs),
-            http: reqwest::Client::new(),
+            http: http_client(),
             store,
         }
     }
@@ -351,7 +379,7 @@ impl Providers {
                 base_url: std::env::var("ICANHAZ_ANTHROPIC_BASE_URL")
                     .unwrap_or_else(|_| "https://api.anthropic.com".to_string()),
                 api_key: key,
-                models: list("ICANHAZ_ANTHROPIC_MODELS", "claude-haiku-4-5-20251001"),
+                models: list("ICANHAZ_ANTHROPIC_MODELS", "claude-haiku-5-5"),
             });
         }
         if let Ok(base_url) = std::env::var("ICANHAZ_OPENAI_BASE_URL") {
@@ -783,9 +811,12 @@ mod anthropic {
         if !system.is_empty() {
             body["system"] = serde_json::json!(system.join("\n\n"));
         }
-        if let Some(t) = request.temperature {
-            body["temperature"] = serde_json::json!(t);
-        }
+        // No `temperature`, whatever the caller asked: current Claude models
+        // reject a non-default sampling parameter with a 400, so passing it
+        // through would fail the request. OpenAI-compatible backends keep it
+        // (`openai::body`).
+        // TODO: an `effort` field on `completion-request` would let a caller
+        // ask a thinking model for `low` effort (it thinks by default).
         body
     }
 
@@ -836,6 +867,14 @@ mod anthropic {
                     if let Some(call) = state.call.as_mut() {
                         call.arguments.push_str(json);
                     }
+                    return Vec::new();
+                }
+                // Only a `text_delta` is the answer. A thinking model's
+                // `thinking_delta` and `signature_delta` (inside a `thinking`
+                // block, which `content_block_start` does not track) are not
+                // text, so they emit nothing; their tokens are in the
+                // `output_tokens` the usage frame reports.
+                if v.pointer("/delta/type").and_then(|t| t.as_str()) != Some("text_delta") {
                     return Vec::new();
                 }
                 v.pointer("/delta/text")
@@ -1051,6 +1090,52 @@ mod tests {
         assert_eq!(body["max_tokens"], 1024);
         assert_eq!(body["system"], "rules");
         assert_eq!(body["messages"].as_array().map(Vec::len), Some(1));
+        assert!(
+            body.get("temperature").is_none(),
+            "current Claude models refuse a non-default temperature"
+        );
+        // OpenAI-compatible backends keep it.
+        let openai = openai::body(&Request {
+            model: "m".to_string(),
+            messages: vec![Message::new("user", "hi")],
+            temperature: Some(0.2),
+            ..Default::default()
+        });
+        assert!(openai.get("temperature").is_some());
+    }
+
+    /// A thinking model's stream: the `thinking` block's deltas and
+    /// signature emit no text, the answer's `text_delta`s do, and the usage
+    /// frame carries `output_tokens` as reported (thinking included).
+    #[test]
+    fn anthropic_thinking_blocks_are_not_text() {
+        let mut st = anthropic::State::default();
+        let events = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":30,"output_tokens":1}}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The user wants labels."}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqQBCgIYAh"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"{\"i\":0}"}}"#,
+            r#"{"type":"content_block_stop","index":1}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":212}}"#,
+            r#"{"type":"message_stop"}"#,
+        ];
+        let frames: Vec<Frame> = events
+            .iter()
+            .flat_map(|e| anthropic::frames(&mut st, e))
+            .collect();
+        assert_eq!(
+            frames,
+            vec![
+                Frame::Text("{\"i\":0}".to_string()),
+                Frame::Usage {
+                    input_tokens: 30,
+                    output_tokens: 212
+                }
+            ]
+        );
     }
 
     #[test]

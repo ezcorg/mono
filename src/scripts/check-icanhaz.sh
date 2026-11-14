@@ -8,8 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 LINT=${LINT:-1}
 if [ "$LINT" = 1 ]; then
-  cargo fmt --package icanhaz-host --package icanhaz-broker --package ezcap --check
-  cargo clippy --package icanhaz-host --package icanhaz-broker --package ezcap --all-targets -- -D warnings
+  cargo fmt --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --check
+  cargo clippy --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --all-targets -- -D warnings
 fi
 src/apps/icanhaz/scripts/build-wasm.sh
-cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --lib
+cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --lib

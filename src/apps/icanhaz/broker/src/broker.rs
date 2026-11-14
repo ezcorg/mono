@@ -2162,6 +2162,16 @@ impl<K: GrantKind> GrantStore<K> {
         self.grants.get(token).map(|g| g.kind.clone())
     }
 
+    /// The principal a live grant is held by (kind and id decide; the
+    /// display name is for people): what a component's per-holder state is
+    /// keyed by.
+    pub fn principal_of_grant(&self, token: &str) -> Option<Principal> {
+        self.grants
+            .get(token)
+            .filter(|g| g.expires > Instant::now() && !g.cancel.is_cancelled())
+            .map(|g| g.principal.clone())
+    }
+
     pub fn via_of(&self, token: &str) -> Vec<String> {
         self.grants
             .get(token)

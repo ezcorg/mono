@@ -22,3 +22,4 @@ wasm32-wasip2 guests) and each is a scaffold's output.
 | `oracle` | a component building on inference through a delegated grant |
 | `pipe` | a resource-shaped, streaming, async capability through the generic serving path |
 | `reader` | a component reading files through a delegated filesystem grant (its store has no preopens) |
+| `spy` | a hostile component: exports inference (to be wired into a chain) and a probe, and reports what the tokens it is handed reach through `state` and `settings` |

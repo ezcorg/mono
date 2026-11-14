@@ -85,6 +85,9 @@ pub struct Raw {
     pub open_root: Option<NativeOpenRoot>,
     pub complete: Option<NativeComplete>,
     pub models: Option<NativeModels>,
+    /// What `icanhaz:nocap/state` and `settings` run on; `None` refuses
+    /// them (a daemon without a store keeps no component state).
+    pub state: Option<Arc<crate::owned_state::OwnedState>>,
 }
 
 impl Raw {
@@ -99,6 +102,7 @@ impl Raw {
             open_root: None,
             complete: None,
             models: None,
+            state: None,
         }
     }
 }
@@ -108,6 +112,10 @@ impl Raw {
 pub struct RawView<'a> {
     pub raw: &'a Arc<Raw>,
     pub table: &'a mut ResourceTable,
+    /// The component ids of the chain the store runs, outermost first
+    /// (empty for a default chain): `state` and `settings` serve a grant only
+    /// when its provider heads this chain.
+    pub chain: &'a [String],
 }
 
 /// A store state the raw layer can be linked into.
@@ -139,6 +147,8 @@ pub fn link<T: HasRaw + Send + 'static>(linker: &mut Linker<T>) -> anyhow::Resul
     n::notify::add_to_linker::<_, RawData>(linker, get::<T>).map_err(anyhow::Error::from)?;
     n::providers::add_to_linker::<_, RawData>(linker, get::<T>).map_err(anyhow::Error::from)?;
     n::jail::add_to_linker::<_, RawData>(linker, get::<T>).map_err(anyhow::Error::from)?;
+    n::state::add_to_linker::<_, RawData>(linker, get::<T>).map_err(anyhow::Error::from)?;
+    n::settings::add_to_linker::<_, RawData>(linker, get::<T>).map_err(anyhow::Error::from)?;
     Ok(())
 }
 
@@ -467,5 +477,153 @@ impl<T> bindings::icanhaz::nocap::jail::HostWithStore<T> for RawData {
                 .map_err(|e| format!("descriptor table: {e}"))
         })();
         std::future::ready(Ok(out))
+    }
+}
+
+// ==============================================================================
+// Component state and settings
+// ==============================================================================
+
+// Both resolve the owner from the grant on every call (see `owned_state`),
+// on the host, before touching the store: what the guest passes is only the
+// token, the space and the keys.
+
+/// The owner of a call: the daemon's state backing, and whose the call is.
+fn owned(
+    raw: &Arc<Raw>,
+    chain: &[String],
+    grant: &str,
+) -> Result<
+    (
+        Arc<crate::owned_state::OwnedState>,
+        crate::owned_state::Owner,
+    ),
+    String,
+> {
+    let state = raw
+        .state
+        .clone()
+        .ok_or_else(|| missing("component state"))?;
+    let owner = {
+        let g = raw
+            .grants
+            .lock()
+            .expect("the grant store lock is not poisoned: no holder panics while holding it");
+        state.owner(&g, grant, chain)?
+    };
+    Ok((state, owner))
+}
+
+fn space_of(space: bindings::icanhaz::nocap::state::Space) -> crate::owned_state::Space {
+    use bindings::icanhaz::nocap::state::Space;
+    match space {
+        Space::Provider => crate::owned_state::Space::Provider,
+        Space::Holder => crate::owned_state::Space::Holder,
+    }
+}
+
+impl bindings::icanhaz::nocap::state::Host for RawView<'_> {}
+
+impl<T> bindings::icanhaz::nocap::state::HostWithStore<T> for RawData {
+    fn get(
+        mut access: wasmtime::component::Access<'_, T, Self>,
+        grant: String,
+        space: bindings::icanhaz::nocap::state::Space,
+        keys: Vec<String>,
+    ) -> impl Future<Output = wasmtime::Result<Result<Vec<Option<Vec<u8>>>, String>>> + Send {
+        let view = access.get();
+        let owned = owned(view.raw, view.chain, &grant);
+        async move {
+            let (state, owner) = match owned {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e)),
+            };
+            Ok(state.get(&owner, space_of(space), &keys).await)
+        }
+    }
+
+    fn set(
+        mut access: wasmtime::component::Access<'_, T, Self>,
+        grant: String,
+        space: bindings::icanhaz::nocap::state::Space,
+        entries: Vec<(String, Vec<u8>)>,
+        ttl_secs: Option<u32>,
+    ) -> impl Future<Output = wasmtime::Result<Result<(), String>>> + Send {
+        let view = access.get();
+        let owned = owned(view.raw, view.chain, &grant);
+        async move {
+            let (state, owner) = match owned {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e)),
+            };
+            Ok(state.set(&owner, space_of(space), &entries, ttl_secs).await)
+        }
+    }
+
+    fn delete_prefix(
+        mut access: wasmtime::component::Access<'_, T, Self>,
+        grant: String,
+        space: bindings::icanhaz::nocap::state::Space,
+        prefix: String,
+    ) -> impl Future<Output = wasmtime::Result<Result<u32, String>>> + Send {
+        let view = access.get();
+        let owned = owned(view.raw, view.chain, &grant);
+        async move {
+            let (state, owner) = match owned {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e)),
+            };
+            Ok(state.delete_prefix(&owner, space_of(space), &prefix).await)
+        }
+    }
+}
+
+/// A configured value as the guest's `forms.actual-input`.
+fn to_forms(v: crate::configuration::Value) -> bindings::ezco::ezcap::forms::ActualInput {
+    use crate::configuration::Value;
+    use bindings::ezco::ezcap::forms::{ActualInput as A, FileInput};
+    match v {
+        Value::Str(s) => A::Str(s),
+        Value::Boolean(b) => A::Boolean(b),
+        Value::Number(n) => A::Number(n),
+        Value::Select(s) => A::Select(s),
+        Value::Datetime(s) => A::Datetime(s),
+        Value::Daterange(r) => A::Daterange(r),
+        Value::File(f) => A::File(FileInput {
+            name: f.name,
+            content_type: f.content_type,
+            data: f.data,
+        }),
+        Value::Binary(b) => A::Binary(b),
+        Value::Secret(s) => A::Secret(s),
+    }
+}
+
+impl bindings::icanhaz::nocap::settings::Host for RawView<'_> {}
+
+impl<T> bindings::icanhaz::nocap::settings::HostWithStore<T> for RawData {
+    fn get(
+        mut access: wasmtime::component::Access<'_, T, Self>,
+        grant: String,
+    ) -> impl Future<
+        Output = wasmtime::Result<Result<Vec<bindings::ezco::ezcap::forms::UserInput>, String>>,
+    > + Send {
+        let view = access.get();
+        let owned = owned(view.raw, view.chain, &grant);
+        async move {
+            let (state, owner) = match owned {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e.replacen("state denied", "settings denied", 1))),
+            };
+            Ok(state.settings(&owner).await.map(|inputs| {
+                inputs
+                    .into_iter()
+                    .map(|i| bindings::ezco::ezcap::forms::UserInput {
+                        name: i.name,
+                        value: to_forms(i.value),
+                    })
+                    .collect()
+            }))
+        }
     }
 }

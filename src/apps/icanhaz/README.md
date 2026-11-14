@@ -34,7 +34,9 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   `filesystem` (real `wasi:filesystem@0.2` over wRPC, jailed to the daemon's
   root), `process`, `terminal`, `watch`, `workspace`, `inference`. Each imports
   only WASI and the raw host layer declared in `wit/host.wit`, which the daemon
-  implements in `host/src/raw.rs` from its native providers.
+  implements in `host/src/raw.rs` from its native providers. One more,
+  `annotate`, provides a novel interface (`icanhaz:annotate/annotate`) and is
+  served like a store component (see "Annotate" below).
 - **Wrappers and chains.** A grant can be *provided through* components chosen
   at consent (`via`). The daemon composes them with `wac` in front of the
   shipped capability and instantiates the composition in its own store; the
@@ -96,10 +98,12 @@ src/apps/icanhaz/
   host/           icanhaz-host: the daemon (serving layer, router, raw layer,
                   providers, component store, scaffold) and the binaries
     src/bin/icanhazd.rs   the headless daemon
-    src/bin/icanhaz.rs    the CLI (capability inspect|add|list|get|compose|new|wrap)
+    src/bin/icanhaz.rs    the CLI (capability inspect|add|list|get|compose|new|wrap; annotate)
     fixtures/             test fixtures and the crates they are built from
     templates/            what `icanhaz capability new|wrap` scaffolds
-  capabilities/   the shipped capability components (wasm32-wasip2 crates)
+  capabilities/   the shipped capability components (wasm32-wasip2 crates);
+                  annotate/core is the annotate logic as a plain library in
+                  the mono workspace (native tests; compiled into the guest)
   examples/       capabilities authored the way a user would (links: backlinks
                   for a vault of notes, over a delegated filesystem grant)
   app/            the tray app (Tauri): embeds the daemon, consent window,
@@ -135,6 +139,15 @@ registry (off unless set), `ICANHAZ_CERT` and `ICANHAZ_KEY` for WebTransport
 TLS, `ICANHAZ_ECHO=1` for a loopback inference model, and
 `ICANHAZ_APPLICATION=<name>=<public key>` (comma-separated) for applications
 known without registering (not persisted; public keys, so not a secret).
+
+Inference backends are reached over HTTPS trusting the bundled Mozilla roots
+and, beside them, the machine's own store, or the PEM file `SSL_CERT_FILE`
+names (`SSL_CERT_DIR` for directories) when set: a TLS-inspecting proxy the
+machine trusts (witmproxy is one) works. `HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY` and `NO_PROXY` are honoured. The trust applies to every HTTP
+client in the daemon, registry pulls (`oci://…`) included: cargo unifies the
+`reqwest` feature across the crates that use it. The Anthropic backend never
+sends `temperature` (current Claude models refuse a non-default one).
 
 Grants persist when a certificate names them or an application holds them,
 through one ordered writer: a revocation lands after the issue it revokes,
@@ -202,6 +215,84 @@ icanhaz capability unconfigure registries ghcr.io
 
 The `icanhaz` command talks to a daemon over its multiplexed WebSocket, the
 same framing a page uses.
+
+## Annotate
+
+`capabilities/annotate` labels content (a feed item, an article) under
+**public criteria** and gives the user's **private verdict** over the labels
+(design: `docs/agent-2026-11-13/annotate.md`). It exports
+`icanhaz:annotate/annotate@0.1.0`: `open(grant)` yields a session whose
+`annotate(items, mode)` returns one outcome per item (`annotated`, `pending`,
+`denied`, `failed`; the source `model`, `rules` or `store`; the verdict) and
+whose `rubric()` names the criteria in force. The logic is the plain library
+`capabilities/annotate/core`; the component is glue over three imports:
+
+- `icanhaz:nocap/inference`, opened with the session's own grant: the daemon
+  runs it under the inference grant the requester **delegated** to the
+  annotate grant, so that grant's model list and budget clauses hold and its
+  `state.tokens` pays. A refusal (`out of scope: …`) is `denied` on that
+  batch's items; stored hits in the same call still come back.
+- `icanhaz:nocap/settings`: the rubric, a builtin declaration of the daemon's
+  (`annotate`, one instance, edited in the tray or with `icanhaz capability
+  configure annotate default …`): `labels`, `heuristics`, `rules`, `model`
+  (the public criteria, hashed into `rubric.version`), `batch`, `policy` and
+  `goals` (private: never in a prompt or a stored record), `shared-store`.
+- `icanhaz:nocap/state`: annotations stored canonically under
+  `a/<rubric version>/<sha256(subject)>/<content digest>` in the caller's
+  `holder` space (or, with `shared-store` on, the provider's), a sixty-second
+  in-flight mark so two concurrent calls pay once, a ten-minute mark for an
+  item the model did not answer, and the previous version's rows deleted when
+  the rubric's criteria change.
+
+The daemon registers the component at start (from
+`capabilities/annotate/target/…/annotate_capability.wasm`) as **shipped**
+under the name `annotate` and as the **default provider** of its interface:
+a `component` request naming neither `via` nor `provider` resolves to it, and
+follows an upgrade of it.
+
+### `icanhaz:nocap/state` and `icanhaz:nocap/settings`
+
+Two raw host interfaces (`wit/host.wit`, `host/src/owned_state.rs`) any
+component may import, brought ones included: they are safe by construction.
+Every call takes the grant the component was opened with; the daemon
+resolves its **owner** from the grant alone: a live `component` grant, its
+provider (the `via` chain's head, else `provider`, else the default), which
+must head the chain the call runs on (a token learned as data opens nothing
+elsewhere), named by its shipped name when the daemon shipped that hash and
+by the hash otherwise. The provider must be running **alone**: a chain
+(wrappers chosen at consent, or components wired in as its imports, which
+are handed its token) shares one store, so a chained provider has no state
+and no settings at all. A wrapped or chained annotate therefore has no
+rubric and no store; it says so (`denied: … running alone …`). Never by the interface name: a component exporting
+`icanhaz:annotate/annotate` under another hash gets its own empty space and
+no settings. `state` has a `provider` space per owner and a `holder` space
+per owner and principal; 64 MiB and 200,000 keys in the provider space,
+16 MiB and 50,000 in each holder space, 4 MiB per `set`, all checked before
+anything is written; rows with `ttl-secs` expire (absent on read, swept daily). `settings`
+returns the owner's declared configuration with unset fields at their
+defaults; empty for a component the daemon did not ship.
+
+### From the command line
+
+```sh
+icanhaz annotate --url https://youtu.be/dQw4w9WgXcQ --title "Never Gonna Give You Up" \
+                 --medium video --field channel="Rick Astley" --context views=1.5B
+icanhaz annotate --items feed.jsonl            # {"url", "medium", "title", "fields", "context", "text", "transcript"} per line
+icanhaz annotate --items feed.jsonl --stored   # the store only: misses are `pending`, no tokens
+icanhaz annotate --rubric                      # version, labels, model
+icanhaz annotate --items feed.jsonl --inference-allow 'state.tokens < 20000'
+```
+
+It asks the broker for an inference grant and an annotate grant lent it
+(consent decides both), prints one JSON line per outcome, and revokes both.
+The default tests run the capability under `echo` (the prompt's draft lines
+come back, so the labels are the rules' and the real parser runs); one test
+asks a real model only with `ICANHAZ_REAL_MODEL_TESTS=1`
+(`ICANHAZ_ANTHROPIC_API_KEY`, `ICANHAZ_TEST_MODEL`):
+
+```sh
+ICANHAZ_REAL_MODEL_TESTS=1 cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core --lib five_items_through_a_real_model -- --nocapture
+```
 
 ## The tray
 

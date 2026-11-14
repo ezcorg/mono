@@ -311,6 +311,10 @@ pub struct CapabilityState<C: Invoke> {
     /// gates and raw operations; the gates reach the grant store through it,
     /// and `jail.open` mints descriptors into `table`).
     raw: Arc<crate::raw::Raw>,
+    /// The component ids this store's chain was composed from, outermost
+    /// first; empty for a router's default chain. `icanhaz:nocap/state` and
+    /// `settings` serve a grant only on the chain it is provided by.
+    chain: Vec<String>,
 }
 
 impl<C: Invoke + 'static> crate::raw::HasRaw for CapabilityState<C> {
@@ -318,6 +322,7 @@ impl<C: Invoke + 'static> crate::raw::HasRaw for CapabilityState<C> {
         crate::raw::RawView {
             raw: &self.raw,
             table: &mut self.table,
+            chain: &self.chain,
         }
     }
 }
@@ -795,7 +800,8 @@ pub fn flatten_val(
 pub struct Router<C: Invoke + 'static> {
     engine: Engine,
     spec: RouterSpec<C>,
-    state: Box<dyn Fn() -> anyhow::Result<CapabilityState<C>> + Send + Sync>,
+    /// A fresh store state for the chain keyed by the argument.
+    state: Box<dyn Fn(&str) -> anyhow::Result<CapabilityState<C>> + Send + Sync>,
     grants: Arc<std::sync::Mutex<GrantStore>>,
     chains: std::sync::RwLock<Vec<Arc<Chain<C>>>>,
     /// The resource types the served surface declares: a compiled component
@@ -830,7 +836,7 @@ where
     ) -> anyhow::Result<Arc<Self>> {
         let engine = spec.linker.engine().clone();
         let state = {
-            Box::new(move || {
+            Box::new(move |key: &str| {
                 Ok(CapabilityState {
                     table: ResourceTable::new(),
                     wasi: WasiCtxBuilder::new().build(),
@@ -840,6 +846,11 @@ where
                         shared: SharedResourceTable::with_capacity(max_fs_handles()),
                     },
                     raw: Arc::clone(&raw),
+                    chain: key
+                        .split(',')
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .collect(),
                 })
             })
         };
@@ -898,7 +909,7 @@ where
         // checks declared types, so the union carries both.
         let mut resources = Vec::new();
         collect_component_resource_exports(&self.engine, &ty, &mut resources);
-        let mut store = Store::new(&self.engine, (self.state)()?);
+        let mut store = Store::new(&self.engine, (self.state)(&key)?);
         let instance = self
             .spec
             .linker
@@ -1314,6 +1325,7 @@ where
     // to (the component grant's delegated grant of that kind).
     let linker = capability_linker::<C>(&engine)?;
     let provides = interface.to_string();
+    let defaults = Arc::clone(&components);
     let source: ChainSource = {
         let provides = provides.clone();
         Arc::new(move |via: Vec<String>| {
@@ -1365,9 +1377,14 @@ where
                 if !via.is_empty() {
                     return Ok(via);
                 }
+                // Neither `via` nor `provider`: the daemon's default provider
+                // of the interface (a component it ships, such as annotate),
+                // resolved now rather than pinned in the grant, so the grant
+                // follows an upgrade of the shipped component.
                 match g.kind_of(token) {
                     Some(crate::broker::CapabilityKind::Component(c)) => c
                         .provider
+                        .or_else(|| defaults.default_provider(&provides))
                         .map(|p| vec![p])
                         .context("the grant names no component to provide it"),
                     _ => anyhow::bail!("not a component grant"),
@@ -2262,6 +2279,7 @@ mod tests {
             open_root: None,
             complete: Some(complete),
             models: Some(models),
+            state: None,
         });
         // The shipped inference component provides the interface the oracle imports.
         let shipped = std::fs::read(concat!(

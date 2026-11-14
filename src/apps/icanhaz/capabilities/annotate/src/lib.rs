@@ -1,0 +1,695 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The shipped `annotate` capability (`docs/agent-2026-11-13/annotate.md`):
+//! labels content under public criteria and gives the user's verdict over
+//! the labels. A thin shell over `annotate-core`; this file is the glue.
+//!
+//! It imports three things and holds no authority of its own:
+//!
+//! - `icanhaz:nocap/inference`, opened with the token it was itself opened
+//!   with: the daemon runs every completion under the inference grant the
+//!   requester delegated to the annotate grant, so the requester's budget
+//!   clauses hold and the tokens are charged there.
+//! - `icanhaz:nocap/settings`: the rubric, the daemon's builtin `annotate`
+//!   declaration as the user configured it.
+//! - `icanhaz:nocap/state`: the store. The daemon decides whose state a
+//!   call reaches from the grant; this component only chooses the space
+//!   (`holder`, per principal, unless the user turned `shared-store` on).
+//!
+//! One call, in order: refuse what is over a hard limit; read the rubric;
+//! if its version changed since this space last saw it, delete the old
+//! version's rows; prepare every item (canonical subject, digest); answer
+//! what the store holds; with `mode: stored`, the rest is `pending`.
+//! Otherwise draft the rest from the rules, store what the rules decided
+//! outright, claim the remainder (so a concurrent call does not pay for it
+//! too), ask the model in batches, parse, store, and release the claims.
+
+#[allow(warnings)]
+mod bindings {
+    wit_bindgen::generate!({
+        world: "capability",
+        generate_all,
+    });
+}
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use annotate_core::frames::read_frames;
+use annotate_core::prompt::{decided_by_rules, draft, draft_line, max_tokens, system_prompt};
+use annotate_core::record::{
+    ANNOTATOR_KEY, Annotation, Label, Producer, VERSION_KEY, annotation_key, failed_key,
+    pending_key, version_prefixes,
+};
+use annotate_core::refusal::is_refusal;
+use annotate_core::reply::{Answer, parse_reply};
+use annotate_core::rubric::{Rubric, Setting, Verdict};
+use annotate_core::{Prepared, check_limits, prepare};
+
+use bindings::exports::icanhaz::annotate::annotate::{Guest, GuestSession, Session};
+use bindings::exports::icanhaz::annotate::types as t;
+use bindings::ezco::ezcap::forms::ActualInput;
+use bindings::icanhaz::nocap::state::Space;
+use bindings::icanhaz::nocap::{inference, settings, state};
+
+/// How long an in-flight mark keeps a concurrent call from paying again.
+const PENDING_TTL: u32 = 60;
+/// How long an item the model gave no answer for stays failed.
+const FAILED_TTL: u32 = 600;
+
+struct Component;
+
+/// One open session: the grant it was opened with, which every import is
+/// called with.
+struct Annotator {
+    grant: String,
+}
+
+impl Guest for Component {
+    type Session = Annotator;
+
+    fn open(grant: String) -> Result<Session, String> {
+        // The router validated the grant before this ran; every import
+        // validates it again on every call.
+        Ok(Session::new(Annotator { grant }))
+    }
+}
+
+// ==============================================================================
+// Conversions at the edge
+// ==============================================================================
+
+fn to_core(item: t::Item) -> annotate_core::Item {
+    let field = |f: t::Field| annotate_core::Field {
+        name: f.name,
+        value: f.value,
+    };
+    annotate_core::Item {
+        subject: item.subject,
+        medium: item.medium,
+        metadata: item.metadata.into_iter().map(field).collect(),
+        context: item.context.into_iter().map(field).collect(),
+        parts: item
+            .parts
+            .into_iter()
+            .map(|p| annotate_core::Part {
+                role: p.role,
+                media_type: p.media_type,
+                data: p.data,
+            })
+            .collect(),
+    }
+}
+
+fn to_wire(a: &Annotation) -> t::Annotation {
+    t::Annotation {
+        subject: a.subject.clone(),
+        content: a.content.clone(),
+        labels: a
+            .labels
+            .iter()
+            .map(|l| t::Label {
+                name: l.name.clone(),
+                score: l.score,
+            })
+            .collect(),
+        reason: a.reason.clone(),
+        producer: t::Producer {
+            annotator: a.producer.annotator.clone(),
+            model: a.producer.model.clone(),
+            rubric: a.producer.rubric.clone(),
+        },
+        created: a.created,
+        extensions: a
+            .extensions
+            .iter()
+            .map(|f| t::Field {
+                name: f.name.clone(),
+                value: f.value.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn verdict_wire(v: Verdict) -> t::Verdict {
+    match v {
+        Verdict::WorthIt => t::Verdict::WorthIt,
+        Verdict::NotWorthIt => t::Verdict::NotWorthIt,
+        Verdict::Undecided => t::Verdict::Undecided,
+    }
+}
+
+/// An error from `state` or `settings`: the daemon's refusal of the grant
+/// (its own `state denied: `/`settings denied: ` words, from
+/// `host/src/owned_state.rs`) is `denied`; anything else is `failed`.
+fn error_of(e: String) -> t::Error {
+    if e.starts_with("state denied: ") || e.starts_with("settings denied: ") {
+        t::Error::Denied(e)
+    } else {
+        t::Error::Failed(e)
+    }
+}
+
+fn outcome(subject: &str, status: t::Status, detail: Option<String>) -> t::Outcome {
+    t::Outcome {
+        subject: subject.to_string(),
+        status,
+        annotation: None,
+        source: None,
+        verdict: None,
+        detail,
+    }
+}
+
+fn annotated(rubric: &Rubric, a: &Annotation, source: t::Source) -> t::Outcome {
+    t::Outcome {
+        subject: a.subject.clone(),
+        status: t::Status::Annotated,
+        annotation: Some(to_wire(a)),
+        source: Some(source),
+        verdict: Some(verdict_wire(rubric.verdict(&a.labels))),
+        detail: None,
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ==============================================================================
+// The rubric and the annotator id
+// ==============================================================================
+
+impl Annotator {
+    /// The rubric in force, from the owner's settings. A component the
+    /// daemon did not ship has none and gets `failed`.
+    fn rubric(&self) -> Result<Rubric, t::Error> {
+        let values = settings::get(&self.grant).map_err(error_of)?;
+        let settings: Vec<(String, Setting)> = values
+            .into_iter()
+            .filter_map(|input| {
+                let value = match input.value {
+                    ActualInput::Str(s)
+                    | ActualInput::Select(s)
+                    | ActualInput::Secret(s)
+                    | ActualInput::Datetime(s) => Setting::Text(s),
+                    ActualInput::Boolean(b) => Setting::Flag(b),
+                    ActualInput::Number(n) => Setting::Number(n),
+                    _ => return None,
+                };
+                Some((input.name, value))
+            })
+            .collect();
+        Rubric::from_settings(&settings).map_err(t::Error::Failed)
+    }
+
+    /// The annotator id for `space`: minted once from `wasi:random` and kept
+    /// in that space. Per holder unless the user turned `shared-store` on: one
+    /// id for every principal would let two web origins compare it and
+    /// learn they are talking to the same person. With sharing on, the
+    /// provider space's id (the user chose to share). Never the daemon's
+    /// broker identity, which is also its network address.
+    fn annotator(&self, space: Space) -> Result<String, t::Error> {
+        thread_local! {
+            static CACHED: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+        }
+        // A holder space is reached through a grant; a grant is one principal's.
+        let slot = match space {
+            Space::Provider => "provider".to_string(),
+            Space::Holder => format!("holder|{}", self.grant),
+        };
+        if let Some(id) = CACHED.with(|c| c.borrow().get(&slot).cloned()) {
+            return Ok(id);
+        }
+        let key = vec![ANNOTATOR_KEY.to_string()];
+        let stored = state::get(&self.grant, space, &key).map_err(error_of)?;
+        let id = match stored.into_iter().next().flatten() {
+            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            None => {
+                let mut seed = [0u8; 16];
+                getrandom::fill(&mut seed)
+                    .map_err(|e| t::Error::Failed(format!("annotator id: {e}")))?;
+                let id: String = std::iter::once("an-".to_string())
+                    .chain(seed.iter().map(|b| format!("{b:02x}")))
+                    .collect();
+                // Best effort: a full space keeps the call working, with an id
+                // that is minted again next time.
+                let _ = state::set(
+                    &self.grant,
+                    space,
+                    &[(ANNOTATOR_KEY.to_string(), id.clone().into_bytes())],
+                    None,
+                );
+                id
+            }
+        };
+        CACHED.with(|c| c.borrow_mut().insert(slot, id.clone()));
+        Ok(id)
+    }
+
+    /// When the rubric version changed since `space` last saw it, delete
+    /// the previous version's rows (annotations, failed and in-flight
+    /// marks), then record the current one.
+    fn rotate(&self, space: Space, version: &str) -> Result<(), t::Error> {
+        let key = vec![VERSION_KEY.to_string()];
+        let seen = state::get(&self.grant, space, &key)
+            .map_err(error_of)?
+            .into_iter()
+            .next()
+            .flatten();
+        if seen.as_deref() == Some(version.as_bytes()) {
+            return Ok(());
+        }
+        if let Some(old) = seen {
+            let old = String::from_utf8_lossy(&old).into_owned();
+            for prefix in version_prefixes(&old) {
+                state::delete_prefix(&self.grant, space, &prefix).map_err(error_of)?;
+            }
+        }
+        // Best effort: a full space still answers from what it holds.
+        let _ = state::set(
+            &self.grant,
+            space,
+            &[(VERSION_KEY.to_string(), version.as_bytes().to_vec())],
+            None,
+        );
+        Ok(())
+    }
+}
+
+// ==============================================================================
+// Claims: one payer per item
+// ==============================================================================
+
+// Every concurrent call on a grant runs in this one instance, so a set of
+// claimed keys in memory is checked and taken with no host call in between:
+// two calls that both missed the store cannot both claim an item. The
+// stored `p/` mark (sixty seconds) carries the same claim to calls this
+// instance does not see (another grant of the same principal; after a
+// restart). A claim is keyed by the space it is for: in the `holder` space
+// by the grant, so one principal's work never shows as "pending" to another.
+
+thread_local! {
+    static CLAIMS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// Claims held by one call, released when it ends however it ends.
+struct Claims(Vec<String>);
+
+impl Claims {
+    /// Take `key` unless another call holds it.
+    fn take(&mut self, key: String) -> bool {
+        let fresh = CLAIMS.with(|c| c.borrow_mut().insert(key.clone()));
+        if fresh {
+            self.0.push(key);
+        }
+        fresh
+    }
+
+    fn release(&mut self, key: &str) {
+        CLAIMS.with(|c| c.borrow_mut().remove(key));
+        self.0.retain(|k| k != key);
+    }
+}
+
+impl Drop for Claims {
+    fn drop(&mut self) {
+        CLAIMS.with(|c| {
+            let mut c = c.borrow_mut();
+            for k in &self.0 {
+                c.remove(k);
+            }
+        });
+    }
+}
+
+// ==============================================================================
+// The model call
+// ==============================================================================
+
+/// Why a batch has no answers.
+enum BatchError {
+    /// Inference refused it (a budget clause, a model the grant does not
+    /// allow, no inference grant): the gate's sentence.
+    Denied(String),
+    Failed(String),
+}
+
+impl BatchError {
+    /// An `Err` from `inference.open`/`complete`: a refusal only in the
+    /// gate's own words (see `annotate_core::refusal`).
+    fn of(e: String) -> Self {
+        if is_refusal(&e) {
+            BatchError::Denied(e)
+        } else {
+            BatchError::Failed(e)
+        }
+    }
+}
+
+/// Ask the model about one batch of draft lines: one slot per line.
+async fn ask(
+    session: &inference::Session,
+    rubric: &Rubric,
+    lines: &[String],
+) -> Result<Vec<Option<Answer>>, BatchError> {
+    let request = inference::CompletionRequest {
+        model: rubric.model.clone(),
+        messages: vec![inference::Message {
+            role: "user".to_string(),
+            content: lines.join("\n"),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }],
+        tools: Vec::new(),
+        max_tokens: max_tokens(lines.len()),
+        // None: current Claude models refuse a non-default temperature; the
+        // system prompt asks for determinism instead.
+        temperature: None,
+        system: Some(system_prompt(rubric)),
+    };
+    let reader = session.complete(request).await.map_err(BatchError::of)?;
+    let reply = read_frames(&reader.collect().await);
+    // An error frame is the provider's (an HTTP status, an overload), never
+    // the gate's: a failure, whatever its words.
+    if let Some(e) = reply.error {
+        return Err(BatchError::Failed(e));
+    }
+    Ok(parse_reply(&reply.text, lines.len(), &rubric.label_names()))
+}
+
+// ==============================================================================
+// The session
+// ==============================================================================
+
+impl GuestSession for Annotator {
+    async fn rubric(&self) -> Result<t::RubricInfo, t::Error> {
+        let rubric = Annotator::rubric(self)?;
+        Ok(t::RubricInfo {
+            version: rubric.version(),
+            labels: rubric.label_names(),
+            model: rubric.model.clone(),
+        })
+    }
+
+    async fn annotate(
+        &self,
+        items: Vec<t::Item>,
+        mode: t::Mode,
+    ) -> Result<Vec<t::Outcome>, t::Error> {
+        let items: Vec<annotate_core::Item> = items.into_iter().map(to_core).collect();
+        check_limits(&items).map_err(t::Error::Invalid)?;
+        let rubric = Annotator::rubric(self)?;
+        let version = rubric.version();
+        let space = if rubric.shared_store {
+            Space::Provider
+        } else {
+            Space::Holder
+        };
+        self.rotate(space, &version)?;
+
+        // What the store holds: the annotation, the failed mark, the
+        // in-flight mark, for every item, in one read.
+        let prepared: Vec<Prepared> = items.iter().map(prepare).collect();
+        let keys = |f: fn(&str, &str, &str) -> String| -> Vec<String> {
+            prepared
+                .iter()
+                .map(|p| f(&version, &p.subject, &p.content))
+                .collect()
+        };
+        let (a_keys, f_keys, p_keys) = (keys(annotation_key), keys(failed_key), keys(pending_key));
+        let all: Vec<String> = a_keys
+            .iter()
+            .chain(f_keys.iter())
+            .chain(p_keys.iter())
+            .cloned()
+            .collect();
+        let found = state::get(&self.grant, space, &all).map_err(error_of)?;
+        let n = prepared.len();
+        let at = |i: usize| found.get(i).cloned().flatten();
+
+        let mut outcomes: Vec<Option<t::Outcome>> = vec![None; n];
+        let mut misses = Vec::new();
+        // The same item twice in one call is one item: its first copy is
+        // annotated (claimed, paid for once) and every later copy gets the
+        // same outcome.
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        let mut copies: Vec<(usize, usize)> = Vec::new();
+        for (i, p) in prepared.iter().enumerate() {
+            if let Some(&f) = first.get(a_keys[i].as_str()) {
+                copies.push((i, f));
+                continue;
+            }
+            first.insert(a_keys[i].as_str(), i);
+            let hit = at(i).and_then(|bytes| Annotation::decode(&bytes).ok());
+            outcomes[i] = if let Some(a) = hit.filter(|a| a.content == p.content) {
+                Some(annotated(&rubric, &a, t::Source::Store))
+            } else if at(n + i).is_some() {
+                Some(outcome(
+                    &p.subject,
+                    t::Status::Failed,
+                    Some("the model gave no answer for this item in the last ten minutes".into()),
+                ))
+            } else if at(2 * n + i).is_some() {
+                Some(outcome(
+                    &p.subject,
+                    t::Status::Pending,
+                    Some("another call is annotating this item".into()),
+                ))
+            } else if mode == t::Mode::Stored {
+                Some(outcome(&p.subject, t::Status::Pending, None))
+            } else {
+                misses.push(i);
+                None
+            };
+        }
+
+        if !misses.is_empty() {
+            self.complete(
+                &rubric,
+                &version,
+                space,
+                &prepared,
+                &a_keys,
+                &f_keys,
+                &p_keys,
+                misses,
+                &mut outcomes,
+            )
+            .await;
+        }
+        for (i, f) in copies {
+            outcomes[i] = outcomes[f].clone();
+        }
+        Ok(outcomes
+            .into_iter()
+            .zip(prepared.iter())
+            .map(|(o, p)| {
+                o.unwrap_or_else(|| {
+                    outcome(&p.subject, t::Status::Failed, Some("not annotated".into()))
+                })
+            })
+            .collect())
+    }
+}
+
+impl Annotator {
+    /// Annotate the items at `misses`: rules first, then the model in
+    /// batches, storing every answer. Never fails the call: what goes wrong
+    /// is the affected items' outcome, and the stored hits already in
+    /// `outcomes` stand. Every write here is best effort except the answers'
+    /// (whose failure the outcome reports).
+    #[allow(clippy::too_many_arguments)]
+    async fn complete(
+        &self,
+        rubric: &Rubric,
+        version: &str,
+        space: Space,
+        prepared: &[Prepared],
+        a_keys: &[String],
+        f_keys: &[String],
+        p_keys: &[String],
+        misses: Vec<usize>,
+        outcomes: &mut [Option<t::Outcome>],
+    ) {
+        let annotator = match self.annotator(space) {
+            Ok(id) => id,
+            Err(e) => {
+                let why = match e {
+                    t::Error::Denied(s) | t::Error::Invalid(s) | t::Error::Failed(s) => s,
+                };
+                for i in misses {
+                    outcomes[i] = Some(outcome(
+                        &prepared[i].subject,
+                        t::Status::Failed,
+                        Some(why.clone()),
+                    ));
+                }
+                return;
+            }
+        };
+        let record = |i: usize, labels: Vec<Label>, reason: String, model: &str| Annotation {
+            subject: prepared[i].subject.clone(),
+            content: prepared[i].content.clone(),
+            labels,
+            reason,
+            producer: Producer {
+                annotator: annotator.clone(),
+                model: model.to_string(),
+                rubric: version.to_string(),
+            },
+            created: now(),
+            extensions: Vec::new(),
+        };
+        let mut store: Vec<(usize, Annotation)> = Vec::new();
+
+        // Rules first: an item whose every label a rule decided needs no model.
+        let mut asking: Vec<(usize, Vec<Label>, String)> = Vec::new();
+        for i in misses {
+            let (labels, reason) = draft(rubric, &prepared[i]);
+            if decided_by_rules(rubric, &labels) {
+                store.push((i, record(i, labels, reason, "rules")));
+            } else {
+                asking.push((i, labels, reason));
+            }
+        }
+
+        // Claim what is left, then look again: a call that finished between
+        // our read and our claim has stored its answer by now.
+        let mut claims = Claims(Vec::new());
+        let claim_of = |i: usize| match space {
+            Space::Provider => format!("provider|{}", a_keys[i]),
+            Space::Holder => format!("{}|{}", self.grant, a_keys[i]),
+        };
+        let mut claimed = Vec::new();
+        for (i, labels, reason) in asking {
+            if claims.take(claim_of(i)) {
+                claimed.push((i, labels, reason));
+            } else {
+                outcomes[i] = Some(outcome(
+                    &prepared[i].subject,
+                    t::Status::Pending,
+                    Some("another call is annotating this item".into()),
+                ));
+            }
+        }
+        if !claimed.is_empty() {
+            let again: Vec<String> = claimed.iter().map(|(i, _, _)| a_keys[*i].clone()).collect();
+            // A failed read is no hit: the item is asked again, not lost.
+            let found =
+                state::get(&self.grant, space, &again).unwrap_or_else(|_| vec![None; again.len()]);
+            let mut still = Vec::new();
+            for ((i, labels, reason), bytes) in claimed.into_iter().zip(found) {
+                match bytes.and_then(|b| Annotation::decode(&b).ok()) {
+                    Some(a) => {
+                        outcomes[i] = Some(annotated(rubric, &a, t::Source::Store));
+                        claims.release(&claim_of(i));
+                    }
+                    None => still.push((i, labels, reason)),
+                }
+            }
+            claimed = still;
+        }
+        if !claimed.is_empty() {
+            let marks: Vec<(String, Vec<u8>)> = claimed
+                .iter()
+                .map(|(i, _, _)| (p_keys[*i].clone(), b"1".to_vec()))
+                .collect();
+            // Best effort, like the failed marks: a full space still pays
+            // once per call (the in-memory claim), only not across grants.
+            let _ = state::set(&self.grant, space, &marks, Some(PENDING_TTL));
+        }
+
+        // The model, one batch at a time. The inference session is opened
+        // with this session's own grant; the daemon substitutes the delegated
+        // inference grant.
+        let mut failed_marks = Vec::new();
+        let mut session: Option<Result<inference::Session, String>> = None;
+        for batch in claimed.chunks(rubric.batch.max(1)) {
+            let lines: Vec<String> = batch
+                .iter()
+                .enumerate()
+                .map(|(j, (i, labels, reason))| draft_line(j, labels, reason, &prepared[*i]))
+                .collect();
+            let answers = match session.get_or_insert_with(|| inference::open(&self.grant)) {
+                Ok(s) => ask(s, rubric, &lines).await,
+                Err(e) => Err(BatchError::of(e.clone())),
+            };
+            match answers {
+                Ok(answers) => {
+                    for ((i, _, _), answer) in batch.iter().zip(answers) {
+                        match answer {
+                            Some(a) => {
+                                store.push((*i, record(*i, a.labels, a.reason, &rubric.model)))
+                            }
+                            None => {
+                                outcomes[*i] = Some(outcome(
+                                    &prepared[*i].subject,
+                                    t::Status::Failed,
+                                    Some("the model gave no answer for this item".into()),
+                                ));
+                                failed_marks.push((f_keys[*i].clone(), b"1".to_vec()));
+                            }
+                        }
+                    }
+                }
+                Err(BatchError::Denied(e)) => {
+                    for (i, _, _) in batch {
+                        outcomes[*i] = Some(outcome(
+                            &prepared[*i].subject,
+                            t::Status::Denied,
+                            Some(e.clone()),
+                        ));
+                    }
+                }
+                Err(BatchError::Failed(e)) => {
+                    for (i, _, _) in batch {
+                        outcomes[*i] = Some(outcome(
+                            &prepared[*i].subject,
+                            t::Status::Failed,
+                            Some(e.clone()),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Store the answers and the failed marks; the answers stand even
+        // when storing them does not (the outcome says so).
+        let entries: Vec<(String, Vec<u8>)> = store
+            .iter()
+            .map(|(i, a)| (a_keys[*i].clone(), a.encode()))
+            .collect();
+        let stored = if entries.is_empty() {
+            Ok(())
+        } else {
+            state::set(&self.grant, space, &entries, None)
+        };
+        for (i, a) in &store {
+            let source = if a.producer.model == "rules" {
+                t::Source::Rules
+            } else {
+                t::Source::Model
+            };
+            let mut o = annotated(rubric, a, source);
+            if let Err(e) = &stored {
+                o.detail = Some(format!("not stored: {e}"));
+            }
+            outcomes[*i] = Some(o);
+        }
+        if !failed_marks.is_empty() {
+            // Best effort: without the mark the item is merely asked again.
+            let _ = state::set(&self.grant, space, &failed_marks, Some(FAILED_TTL));
+        }
+        // The in-flight marks go now that the answers are stored (each key is
+        // fixed-length, so as a prefix it names itself alone).
+        for (i, _, _) in &claimed {
+            let _ = state::delete_prefix(&self.grant, space, &p_keys[*i]);
+        }
+        drop(claims);
+    }
+}
+
+bindings::export!(Component with_types_in bindings);

@@ -209,6 +209,201 @@ impl Store {
     }
 }
 
+// --- owned state (`icanhaz:nocap/state`) ------------------------------------
+//
+// What components keep through the daemon: rows per owner (the provider a
+// grant was consented for) and space (the owner's own, or one per principal
+// holding a grant), each with an optional expiry. The host resolves owner and
+// space from the grant; this layer only stores, expires and counts. An
+// expired row is invisible from the moment it expires (every read filters on
+// `expires`), counts against nothing (`set` deletes the owner's expired rows
+// before it counts), and is removed for good by `owned_sweep`.
+
+/// What one owner's rows may add up to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quota {
+    /// Bytes of keys and values together.
+    pub bytes: u64,
+    pub keys: u64,
+}
+
+/// One space's live rows: how many, and their bytes (keys and values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Usage {
+    pub keys: u64,
+    pub bytes: u64,
+}
+
+impl Store {
+    /// The live value at each of `keys`, in order.
+    pub async fn owned_get(
+        &self,
+        owner: &str,
+        space: &str,
+        keys: &[String],
+        now: i64,
+    ) -> Result<Vec<Option<Vec<u8>>>> {
+        let mut conn = self.db.pool.acquire().await?;
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            let row = sqlx::query(
+                "SELECT value FROM owned_state WHERE owner = ? AND space = ? AND key = ?
+                 AND (expires IS NULL OR expires > ?)",
+            )
+            .bind(owner)
+            .bind(space)
+            .bind(key)
+            .bind(now)
+            .fetch_optional(&mut *conn)
+            .await?;
+            out.push(row.map(|r| r.try_get::<Vec<u8>, _>("value")).transpose()?);
+        }
+        Ok(out)
+    }
+
+    /// Write every entry of `entries` (all or none), each expiring at
+    /// `expires` when given. `Ok(Err(why))` when the space (`owner`,
+    /// `space`) would exceed `quota` afterwards; that is decided before any
+    /// entry is written (from the space's live usage, less what the entries
+    /// replace, plus what they bring), so a refused call never lifts its
+    /// data into the database.
+    pub async fn owned_set(
+        &self,
+        owner: &str,
+        space: &str,
+        entries: &[(String, Vec<u8>)],
+        expires: Option<i64>,
+        now: i64,
+        quota: Quota,
+    ) -> Result<std::result::Result<(), String>> {
+        let mut tx = self.db.pool.begin().await?;
+        sqlx::query(
+            "DELETE FROM owned_state WHERE owner = ? AND space = ? AND expires IS NOT NULL AND expires <= ?",
+        )
+        .bind(owner)
+        .bind(space)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        let usage = usage_in(&mut tx, owner, space, now).await?;
+        let (mut keys, mut bytes) = (usage.keys, usage.bytes);
+        // A key given twice counts once, at its last value (what lands).
+        let mut last: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (key, value) in entries {
+            last.insert(key.as_str(), value.len());
+        }
+        for (key, len) in &last {
+            let existing = sqlx::query(
+                "SELECT length(value) AS n FROM owned_state WHERE owner = ? AND space = ? AND key = ?",
+            )
+            .bind(owner)
+            .bind(space)
+            .bind(*key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let key_bytes = key.len() as u64;
+            if let Some(row) = existing {
+                let n: i64 = row.try_get("n")?;
+                bytes = bytes.saturating_sub(key_bytes + u64::try_from(n).unwrap_or(0));
+            } else {
+                keys += 1;
+            }
+            bytes = bytes.saturating_add(key_bytes + *len as u64);
+        }
+        if keys > quota.keys {
+            return Ok(Err(format!(
+                "state quota: {keys} keys in this space, at most {}",
+                quota.keys
+            )));
+        }
+        if bytes > quota.bytes {
+            return Ok(Err(format!(
+                "state quota: {bytes} bytes in this space, at most {}",
+                quota.bytes
+            )));
+        }
+        for (key, value) in entries {
+            sqlx::query(
+                "INSERT INTO owned_state (owner, space, key, value, expires) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(owner, space, key) DO UPDATE SET value = excluded.value, expires = excluded.expires",
+            )
+            .bind(owner)
+            .bind(space)
+            .bind(key)
+            .bind(value)
+            .bind(expires)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// Delete every row of `owner` in `space` whose key starts with
+    /// `prefix` (an exact, case-sensitive prefix); how many went.
+    pub async fn owned_delete_prefix(&self, owner: &str, space: &str, prefix: &str) -> Result<u64> {
+        // `substr`/`length` count characters on TEXT, consistently on both
+        // sides; `LIKE` would need escaping and folds ASCII case.
+        let done = sqlx::query(
+            "DELETE FROM owned_state WHERE owner = ?1 AND space = ?2
+             AND substr(key, 1, length(?3)) = ?3",
+        )
+        .bind(owner)
+        .bind(space)
+        .bind(prefix)
+        .execute(&self.db.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
+    /// One space's live rows.
+    pub async fn owned_usage(&self, owner: &str, space: &str, now: i64) -> Result<Usage> {
+        let mut conn = self.db.pool.acquire().await?;
+        usage_in(&mut conn, owner, space, now).await
+    }
+
+    /// Remove every expired row; how many went.
+    pub async fn owned_sweep(&self, now: i64) -> Result<u64> {
+        let done =
+            sqlx::query("DELETE FROM owned_state WHERE expires IS NOT NULL AND expires <= ?")
+                .bind(now)
+                .execute(&self.db.pool)
+                .await?;
+        Ok(done.rows_affected())
+    }
+}
+
+async fn usage_in(
+    conn: &mut sqlx::SqliteConnection,
+    owner: &str,
+    space: &str,
+    now: i64,
+) -> Result<Usage> {
+    let row = sqlx::query(
+        "SELECT COUNT(*) AS keys, COALESCE(SUM(length(CAST(key AS BLOB)) + length(value)), 0) AS bytes
+         FROM owned_state WHERE owner = ? AND space = ? AND (expires IS NULL OR expires > ?)",
+    )
+    .bind(owner)
+    .bind(space)
+    .bind(now)
+    .fetch_one(conn)
+    .await?;
+    let keys: i64 = row.try_get("keys")?;
+    let bytes: i64 = row.try_get("bytes")?;
+    Ok(Usage {
+        keys: u64::try_from(keys).unwrap_or(0),
+        bytes: u64::try_from(bytes).unwrap_or(0),
+    })
+}
+
+/// Now as Unix seconds: the clock row expiries are compared against.
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 impl Store {
     /// Close the pool: every later query fails, as a store that refuses
@@ -313,6 +508,160 @@ mod tests {
         );
         assert!(store.clear_configuration("inference/local").await?);
         assert!(store.state_delete("inference", "blob").await?);
+        Ok(())
+    }
+
+    /// The owned-state table: spaces are apart, expiry hides a row at once
+    /// and frees its quota, `set` past the quota writes nothing, and a
+    /// prefix is literal.
+    #[tokio::test]
+    async fn owned_state_has_spaces_expiry_and_a_quota() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source).await?;
+        let quota = Quota { bytes: 64, keys: 3 };
+        let now = 1_000;
+        let e = |k: &str, v: &str| (k.to_string(), v.as_bytes().to_vec());
+        store
+            .owned_set("annotate", "provider", &[e("a/1", "x")], None, now, quota)
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        store
+            .owned_set(
+                "annotate",
+                "holder/peer/alice",
+                &[e("a/1", "y")],
+                None,
+                now,
+                quota,
+            )
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        let keys = vec!["a/1".to_string(), "a/2".to_string()];
+        assert_eq!(
+            store.owned_get("annotate", "provider", &keys, now).await?,
+            vec![Some(b"x".to_vec()), None]
+        );
+        assert_eq!(
+            store
+                .owned_get("annotate", "holder/peer/alice", &keys, now)
+                .await?,
+            vec![Some(b"y".to_vec()), None]
+        );
+        assert_eq!(
+            store
+                .owned_get("sha256:other", "provider", &keys, now)
+                .await?,
+            vec![None, None],
+            "another owner sees nothing"
+        );
+        // Expiry: present before, absent at and after.
+        store
+            .owned_set(
+                "annotate",
+                "provider",
+                &[e("p/1", "m")],
+                Some(now + 60),
+                now,
+                quota,
+            )
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        let p = vec!["p/1".to_string()];
+        assert_eq!(
+            store
+                .owned_get("annotate", "provider", &p, now + 59)
+                .await?,
+            vec![Some(b"m".to_vec())]
+        );
+        assert_eq!(
+            store
+                .owned_get("annotate", "provider", &p, now + 60)
+                .await?,
+            vec![None]
+        );
+        // The provider space holds a/1 and p/1; with a/2 and a/3 it would
+        // hold four: refused, and nothing of the refused set lands. The
+        // holder space's row does not count here (the quota is per space).
+        assert_eq!(
+            store.owned_usage("annotate", "provider", now).await?.keys,
+            2
+        );
+        let refused = store
+            .owned_set(
+                "annotate",
+                "provider",
+                &[e("a/2", "z"), e("a/3", "z")],
+                None,
+                now,
+                quota,
+            )
+            .await?;
+        assert!(refused.unwrap_err().contains("keys"));
+        assert_eq!(
+            store.owned_get("annotate", "provider", &keys, now).await?[1],
+            None
+        );
+        // Replacing a key adds none: a/1 again fits.
+        store
+            .owned_set("annotate", "provider", &[e("a/1", "x2")], None, now, quota)
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        store
+            .owned_set("annotate", "provider", &[e("a/9", "z")], None, now, quota)
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        assert!(store
+            .owned_set("annotate", "provider", &[e("a/2", "z")], None, now, quota)
+            .await?
+            .is_err());
+        store
+            .owned_delete_prefix("annotate", "provider", "a/9")
+            .await?;
+        // Once the mark expired it no longer counts, and the same set fits.
+        store
+            .owned_set(
+                "annotate",
+                "provider",
+                &[e("a/2", "z")],
+                None,
+                now + 61,
+                quota,
+            )
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        // Bytes: a value past the byte quota is refused.
+        let big = (String::from("a/3"), vec![0u8; 64]);
+        let refused = store
+            .owned_set("sha256:other", "provider", &[big], None, now, quota)
+            .await?;
+        assert!(refused.unwrap_err().contains("bytes"));
+        // A prefix is literal: `_` and `%` match only themselves.
+        store
+            .owned_set(
+                "o",
+                "provider",
+                &[e("a_1", "1"), e("ab1", "2")],
+                None,
+                now,
+                quota,
+            )
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(store.owned_delete_prefix("o", "provider", "a_").await?, 1);
+        assert_eq!(
+            store
+                .owned_delete_prefix("o", "holder/peer/alice", "a")
+                .await?,
+            0
+        );
+        assert_eq!(store.owned_delete_prefix("o", "provider", "a").await?, 1);
+        // The sweep removes what expired.
+        store
+            .owned_set("o", "provider", &[e("t", "1")], Some(now + 1), now, quota)
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(store.owned_sweep(now + 1).await?, 1);
         Ok(())
     }
 }

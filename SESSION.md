@@ -1699,3 +1699,35 @@ Found by the `grants` stream (daemon half):
 - `adversarial_tests::log_flood_is_contained` failed once in the full
   witmproxy suite while another builder loaded the machine (it takes ~4 s
   alone against a 5 s event timeout) and passed on rerun: timing-sensitive.
+
+Found by the `annotate` stream (daemon side):
+
+- A novel WIT package with a separate `types` interface (the usual shape)
+  makes a component import `<pkg>/types` (type-only), which
+  `components::check_interfaces` refuses as "not a capability interface".
+  `icanhaz capability new` scaffolds exactly that. Annotate works around it
+  by exporting `types` from its world; the daemon then serves an empty
+  router for `icanhaz:annotate/types@0.1.0` and tries to build it an
+  admission environment. A type-only import grants nothing and could be
+  allowed instead.
+- This machine's egress is a TLS-inspecting proxy (`HTTPS_PROXY` and
+  `SSL_CERT_FILE` are set). The daemon's inference client trusted the
+  bundled webpki roots only, so every real-model call from it here failed
+  with `UnknownIssuer` (fixed in this stream: native roots beside the
+  bundled ones). `oci-client` shares that `reqwest`, so registry pulls get
+  the native roots too now; its client is still built with
+  `Client::builder().build()` inside oci-client, which errors if the native
+  store holds certificates but none parse.
+- Old shipped component hashes stay in the component store across upgrades
+  and are still served as store components; a grant that named one
+  explicitly keeps running the old code, with the hash (not the shipped
+  name) as the owner of its state.
+- A `component` request with no `provider` and no `via` is issued without
+  the consent card naming which component will run (the default provider is
+  resolved at call time).
+- `cargo add` in a new workspace member bumped `serde_json` and `url` in the
+  root `Cargo.lock` (pinned back with `cargo update --precise`); worth
+  `--locked`-style care when adding members.
+- A rubric version change deletes the previous version's rows only in the
+  spaces of callers who call again: the `holder` rows of a principal that
+  never returns stay until the quota or a later cleanup (none yet).

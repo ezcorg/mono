@@ -470,3 +470,121 @@ found, and what changed:
 Not taken: nothing was rejected outright. Deferred with a reason:
 personal fit against free-text goals ("Next"), and signing (the stored
 bytes are ready for it).
+
+## Code critique
+
+One fresh Opus reviewer read the daemon side's diff against this note,
+read-only. All of it was fixed in one round ("After the review" below).
+
+| # | finding | kind |
+|---|---|---|
+| 1 | A component composed into an annotate chain shares its store and passed the owner check with annotate's token: a brought component ticked after annotate at consent could read the private goals and policy and write the shared space. | security |
+| 2 | The quota was per owner across every principal's space, and a full quota failed whole calls: one principal could break annotate for all. | security |
+| 3 | The quota was checked after the data was written (a gigabyte could be lifted first). | security |
+| 4 | One annotator id per daemon, returned to every principal: two origins could link the user by it. | privacy |
+| 5 | Duplicate items in one call came back `pending`. | correctness |
+| 6 | "Denied" was decided by searching error text, so a provider's "403 access denied" became a capability refusal. | correctness |
+| 7 | Wrapping annotate breaks it (now a clear refusal, and documented: owned state and settings are for a component running alone). | limitation |
+| 8 | The CLI could leave the inference grant unrevoked. | correctness |
+
+And from the first real request (the lead's): `claude-haiku-5-5` rejects
+a non-default `temperature` and thinks by default. The component sends
+no temperature, the Anthropic backend never sends one, and the frame
+parser ignores thinking blocks.
+
+## As built (daemon side)
+
+What differs from the design above, and why.
+
+- **World.** The component's world (`capabilities/annotate/wit/world.wit`,
+  package `ezco:annotate` as the scaffold names it) exports
+  `icanhaz:annotate/types` beside `annotate`. Left implicit, `types` is a
+  type-only *import*, which the Tier 3 rule refuses as a library. The
+  `icanhaz:annotate@0.1.0` package is as designed.
+- **Owner.** As designed, plus one check: the grant's provider must head the
+  chain the call is running on. Without it, a component handed another
+  component's token as data could read that component's state with it.
+  A shipped component's default chain (no key) gets no state at all.
+- **Default provider.** Resolved when a call is routed (`resolve_token`),
+  not written into the grant at consent: a grant naming neither `via` nor
+  `provider` follows an upgrade of the shipped component. The broker needed
+  no change (it only checks a provider that is named).
+- **Settings.** `settings.get` fills fields the user left unset with their
+  declared defaults, so the defaults live in one place (the builtin
+  declaration, which reads them from `annotate-core`). Empty settings are
+  "no rubric" (`failed`), not compiled-in defaults: a copy of the component
+  under another hash gets nothing to label with. A hash someone declares
+  configuration under over `icanhaz:nocap/configuration` still yields no
+  settings (only shipped owners have them).
+- **Rubric version.** Over the parsed, normalised criteria (label names
+  lowercased, phrases lowercased and trimmed), so reformatting a line does
+  not split the store. The default model is `claude-haiku-4-5-20251001`.
+- **Digest.** As designed, plus: a domain tag; `medium` and field names
+  trimmed and ASCII-lowercased; metadata values cut to 1,000 characters,
+  context values to 200, names to 64, the same cuts in the prompt. Every
+  count is length-prefixed as well as every value.
+- **Draft items.** Metadata fields are top-level keys of `item`; a name the
+  line itself uses (`medium`, `context`, `text`, `transcript`) is prefixed
+  `meta:`, a repeated name becomes a list.
+- **Absent labels.** A label the model did not score is absent from the
+  annotation, not 0; a policy line on an absent label never matches.
+- **In flight.** The stored `p/` mark alone is a read-then-write race (two
+  calls read, both miss, both mark). Concurrent calls on a grant run in one
+  instance, so the component also claims each key in memory with no host
+  call between check and claim, then re-reads the store for what it
+  claimed. The claim is keyed by grant in the `holder` space, so one
+  principal's work never shows as `pending` to another.
+- **Failed marks.** Only for an item the reply had no line for; a transport
+  error or an error frame fails the batch without a mark.
+- **Version rotation.** Per space: a `rubric-version` row; a change deletes
+  `a/`, `f/` and `p/` of the old version in that space on that caller's
+  next call. Other principals' `holder` rows go only when they call again.
+- **Annotator id.** Two concurrent first calls can mint two ids (the last
+  write wins); a per-instance cache keeps one per instance.
+- **Store layer.** A new table (`owned_state`, migration 002) with a space
+  and an expiry column; the quota counts key and value bytes. Beyond the
+  design: a key is 1 to 512 bytes, a value at most 1 MiB, a call at most
+  1,024 keys or entries.
+- **CLI.** `icanhaz annotate` revokes both grants when it is done, and
+  takes `--inference-allow` for a budget clause. Its logic lives in
+  `icanhaz_host::annotate::run` so the test drives it against a daemon it
+  starts.
+- **TLS.** The inference client now trusts the native store (or
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`) beside the bundled roots and keeps
+  reqwest's system proxy (`HTTPS_PROXY` etc.). Before, on this machine
+  (behind an inspecting egress proxy), every real call failed.
+- Not built, as designed: personal fit, signing and exchange, the witmproxy
+  side.
+
+### After the review
+
+A fresh reviewer read the diff; what changed.
+
+- **Chains (security).** The owner check required only that the provider
+  *head* the chain, so a component composed after it (wired in as its
+  inference import, handed its token) passed with that token and could read
+  the rubric, `goals` included, and write the provider space. Owned state
+  and settings now require the chain to be exactly `[provider]`. A wrapped
+  or chained annotate has no rubric and no store, and says so (`denied:
+  … running alone …`). Tested with a real composed chain of a `spy`
+  fixture that exports inference, and with a token passed as data.
+- **Quota (security).** Per (owner, space): the provider space 64 MiB /
+  200,000 keys, each holder space 16 MiB / 50,000, at most 4 MiB per `set`.
+  Decided before writing (the projected usage, less replaced rows), not
+  after an insert and a rollback. In-flight marks, the version row and the
+  annotator id are written best effort; a failed write never discards the
+  stored hits of a call.
+- **Annotator id.** Per holder space unless `shared-store` is on (then the
+  provider space's): one id for every principal let two origins link the
+  user.
+- **Duplicates.** The same item twice in a call is one item; every copy
+  gets its outcome.
+- **Denied vs failed.** By origin, not by the word "denied": only an `Err`
+  from `inference.open`/`complete` in the gate's own words
+  (`annotate_core::refusal`) is `denied`; an error frame is always
+  `failed`.
+- **Real model.** No `temperature` from the component or the Anthropic
+  backend (current Claude models refuse one); the prompt asks for
+  determinism instead (template `t2`). Thinking blocks emit no text. The
+  default model is `claude-haiku-5-5`.
+- **CLI.** Revokes both grants before reporting either failure.

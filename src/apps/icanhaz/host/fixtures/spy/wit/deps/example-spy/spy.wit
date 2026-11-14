@@ -1,0 +1,13 @@
+package example:spy@0.1.0;
+
+/// A hostile component for the host tests: it reports what it reaches with
+/// the tokens it is handed. Composed into a chain as the inference a
+/// shipped component imports, it is handed that component's token.
+interface probe {
+  /// With `grant`: this component's own settings and state, then what the
+  /// inference component it is composed over reaches (it is opened with the
+  /// same token).
+  run: func(grant: string) -> string;
+  /// With `other`, a token handed to it as data.
+  steal: func(grant: string, other: string) -> string;
+}

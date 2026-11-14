@@ -158,6 +158,14 @@ pub const JAIL_INTERFACE: &str = "icanhaz:nocap/jail@";
 /// The rule for a component arriving from outside (the wire, a fetch, a
 /// registry push), on top of [`check_interfaces`]: the raw jail is the
 /// daemon's own.
+///
+/// `icanhaz:nocap/state` and `icanhaz:nocap/settings` are deliberately not
+/// refused here although they are raw host interfaces too: they are safe by
+/// construction for any component. Whose state and settings a call reaches
+/// is decided by the daemon from the grant (the provider it was consented
+/// for, and only when that provider is the component making the call), never
+/// by anything the component says, so a brought component reaches only its
+/// own, empty, space and no settings.
 pub fn check_brought_imports(imports: &[String]) -> anyhow::Result<()> {
     if let Some(import) = imports.iter().find(|i| i.starts_with(JAIL_INTERFACE)) {
         bail!(
@@ -267,6 +275,16 @@ pub struct ComponentStore {
     /// (by qualified interface name → hash): what satisfies a component's
     /// import of one.
     shipped: std::sync::Mutex<HashMap<String, String>>,
+    /// Components the daemon ships that provide a *novel* interface (the
+    /// annotate capability), by hash → the name the daemon ships them under.
+    /// The name is the owner of their state and settings (see
+    /// `icanhaz:nocap/state`): an upgrade (a new hash under the same name)
+    /// keeps both, and a brought component, whatever it exports, is never
+    /// one of these.
+    shipped_names: std::sync::Mutex<HashMap<String, String>>,
+    /// The provider a `component` grant naming neither `via` nor `provider`
+    /// resolves to, by interface: the shipped component exporting it.
+    defaults: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl ComponentStore {
@@ -275,7 +293,44 @@ impl ComponentStore {
             dir,
             store,
             shipped: std::sync::Mutex::new(HashMap::new()),
+            shipped_names: std::sync::Mutex::new(HashMap::new()),
+            defaults: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Note that the daemon ships the component `info` under `name` and that
+    /// it is the default provider of every novel interface it exports. Only
+    /// the daemon calls this, at start, for bytes it found in its own
+    /// capabilities directory; nothing on the wire reaches it.
+    pub fn register_shipped_provider(&self, name: &str, info: &ComponentInfo) {
+        self.shipped_names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(info.hash.clone(), name.to_string());
+        let mut defaults = self.defaults.lock().unwrap_or_else(|e| e.into_inner());
+        for e in &info.exports {
+            if !is_native_interface(e) {
+                defaults.insert(e.clone(), info.hash.clone());
+            }
+        }
+    }
+
+    /// The name the daemon ships the component `hash` under, if it does.
+    pub fn shipped_name(&self, hash: &str) -> Option<String> {
+        self.shipped_names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(hash)
+            .cloned()
+    }
+
+    /// The default provider of the novel `interface`, if the daemon ships one.
+    pub fn default_provider(&self, interface: &str) -> Option<String> {
+        self.defaults
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(interface)
+            .cloned()
     }
 
     /// Note that the component `hash` is the daemon's provider of every

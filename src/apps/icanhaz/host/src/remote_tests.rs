@@ -184,6 +184,7 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
             open_root: None,
             complete: Some(complete_r),
             models: Some(models_r),
+            state: None,
         });
         serve(ep_r, broker_r, store_r.clone(), raw_r);
 

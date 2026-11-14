@@ -1,0 +1,20 @@
+[package]
+name = "spy"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+edition = "2024"
+description = "A hostile fixture: reports what it reaches through state and settings with the tokens it is handed"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.54"
+
+[profile.release]
+opt-level = "s"
+lto = true
+
+# A fixture crate: a wasm32-wasip2 guest built on its own, outside the mono workspace.
+[workspace]

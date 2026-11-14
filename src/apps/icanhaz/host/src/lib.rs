@@ -61,11 +61,20 @@ pub use icanhaz_broker::{
     AppSessions, AsOrigin, ReqCtx,
 };
 
+/// The daemon's side of the shipped `annotate` capability: its rubric
+/// declaration, its name, and its wRPC client.
+pub mod annotate;
+#[cfg(test)]
+mod annotate_tests;
+
 /// The component store: capability components a user brings, validated and kept by hash.
 pub mod components;
 pub mod fetch;
 /// The peer path: serving over iroh.
 pub mod iroh;
+/// What `icanhaz:nocap/state` and `settings` run on: owners from grants, the
+/// store behind them, quota and expiry.
+pub mod owned_state;
 /// The resolver's runtime: grants provided through store components (wac-composed wrappers).
 pub mod raw;
 pub mod registry;

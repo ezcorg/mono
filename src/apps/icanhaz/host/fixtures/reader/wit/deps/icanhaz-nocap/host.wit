@@ -85,6 +85,49 @@ interface jail {
   open: func(grant: string) -> result<descriptor, string>;
 }
 
+/// Durable state for a component, kept by the daemon. Each operation takes
+/// the grant the component was opened with and resolves whose state it is
+/// from that grant alone: the **owner** is the provider the grant was
+/// consented for (the head of its `via` chain, else its `provider`, else the
+/// daemon's default provider of its interface), named by its shipped name
+/// when the daemon itself registered that hash as shipped (so an upgrade of
+/// a shipped component keeps its state) and by its hash otherwise. Never by
+/// the interface name, which any component can claim to export: a brought
+/// component exporting the same interface gets its own, empty, space. The
+/// grant must be a live `component` grant, provided by the very component
+/// calling (the chain the call runs on), so a token learned as data opens
+/// nothing.
+///
+/// Per space: the `provider` space at most 64 MiB (keys and values) and
+/// 200,000 keys, each `holder` space 16 MiB and 50,000 keys; one `set` at
+/// most 4 MiB. A `set` past any of them is refused before anything is
+/// written. A chained provider (composed with wrappers or other components)
+/// has no state and no settings: they are for a component running alone. A row set with `ttl-secs` expires: it is
+/// absent on read from then on and swept daily.
+interface state {
+  /// `provider`: one space per owner. `holder`: one per owner and principal
+  /// holding the grant (its kind and id; an application's grant for one of
+  /// its subjects is that subject's). The component never learns who that
+  /// is.
+  enum space { provider, holder }
+  /// The value at each key (`none` when absent or expired), in order.
+  get: func(grant: string, space: space, keys: list<string>) -> result<list<option<list<u8>>>, string>;
+  /// Write every entry, all or none, expiring after `ttl-secs` when given.
+  set: func(grant: string, space: space, entries: list<tuple<string, list<u8>>>, ttl-secs: option<u32>) -> result<_, string>;
+  /// Delete every row whose key starts with `prefix`; how many went.
+  delete-prefix: func(grant: string, space: space, prefix: string) -> result<u32, string>;
+}
+
+/// A component's configuration: the configured values of its owner's
+/// declaration (see `state` for the owner), with each field the user left
+/// unset at its declared default. The daemon declares the configuration of
+/// the components it ships (the tray renders it); a brought component has
+/// no declaration, so its settings are empty.
+interface settings {
+  use ezco:ezcap/forms@0.1.0.{user-input};
+  get: func(grant: string) -> result<list<user-input>, string>;
+}
+
 /// The world a shipped capability component is linked against: every raw
 /// interface the daemon provides. A component imports what it uses.
 world capability-host {
@@ -97,4 +140,6 @@ world capability-host {
   import notify;
   import providers;
   import jail;
+  import state;
+  import settings;
 }

@@ -1,0 +1,18 @@
+[package]
+name = "annotate-core"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+edition = "2024"
+publish = false
+description = "The logic of the `annotate` capability that is not glue: canonical subjects, the content digest, the rubric, the prompt, the strict reply parser, the verdict and the stored encoding. A plain library: the component is a thin shell over it, the daemon reads its defaults, and its tests run natively."
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+url = "2.5"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+quickcheck = "1"

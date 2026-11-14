@@ -1,0 +1,11 @@
+package ezco:spy@0.1.0;
+
+/// Exports the inference interface (so a chain can wire it in as a
+/// component's inference import) and a probe; imports what it attacks.
+world capability {
+  import icanhaz:nocap/inference@0.1.0;
+  import icanhaz:nocap/state@0.1.0;
+  import icanhaz:nocap/settings@0.1.0;
+  export icanhaz:nocap/inference@0.1.0;
+  export example:spy/probe@0.1.0;
+}

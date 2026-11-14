@@ -1,0 +1,129 @@
+package icanhaz:annotate@0.1.0;
+
+/// Labelling arbitrary content under public criteria, and the user's private
+/// verdict over the labels (`docs/agent-2026-11-13/annotate.md`).
+interface types {
+  /// One piece of an item's content. A record, not a variant, so a new
+  /// role is a new string and not a new version: `text` (UTF-8),
+  /// `transcript` (UTF-8), `image` (bytes of `media-type`). A role this
+  /// version does not use is ignored and not part of the digest.
+  record part { role: string, media-type: string, data: list<u8> }
+
+  record field { name: string, value: string }
+
+  record item {
+    /// What is being judged, as the caller knows it: a URL, or empty for
+    /// content with no address. The capability canonicalises (below) and
+    /// returns the canonical subject in the outcome.
+    subject: string,
+    /// A hint for the rubric: `video`, `article`, `post`, `comment`.
+    medium: string,
+    /// What identifies the content: `title`, `channel`, `duration-seconds`,
+    /// `description`. Part of the digest.
+    metadata: list<field>,
+    /// What is true of it right now and changes between loads: `views`,
+    /// `published` ("3 days ago"), `live`. Shown to the model, not part of
+    /// the digest, so a reload is still a hit.
+    context: list<field>,
+    parts: list<part>,
+  }
+
+  record label {
+    /// A name the rubric declares.
+    name: string,
+    /// 0 (does not apply) to 1000 (certainly applies). An integer, so the
+    /// stored encoding is canonical.
+    score: u16,
+  }
+
+  /// Who or what produced an annotation.
+  record producer {
+    /// The annotator: an identifier this daemon minted for annotating,
+    /// not its broker identity (which is also its network address).
+    annotator: string,
+    /// The model, as the provider names it; `rules` when no model ran.
+    model: string,
+    /// The version of the public criteria: a hash over everything in the
+    /// labelling prompt (template version, labels, heuristics, rules,
+    /// model).
+    rubric: string,
+  }
+
+  /// The shareable record: a judgement of this content under these
+  /// criteria by this producer.
+  record annotation {
+    /// Canonical (below).
+    subject: string,
+    /// `sha256:<hex>` over the canonical encoding of what was judged.
+    content: string,
+    labels: list<label>,
+    /// One or two sentences on the labels, for a human.
+    reason: string,
+    producer: producer,
+    /// Unix seconds.
+    created: u64,
+    /// Room to grow without a new version.
+    extensions: list<field>,
+  }
+
+  enum status {
+    annotated,
+    /// Not in the store, and this call was asked not to wait for a model
+    /// (or another call is already paying for it). Ask again later.
+    pending,
+    /// Inference refused this item's batch (a budget, a model the grant
+    /// does not allow); `detail` is the gate's sentence.
+    denied,
+    failed,
+  }
+  enum source { model, rules, store }
+  /// The user's verdict, from their policy over the labels. Local: never
+  /// stored in, or derivable from, the shareable record.
+  enum verdict { worth-it, not-worth-it, undecided }
+
+  record outcome {
+    /// The canonical subject, also when nothing was annotated.
+    subject: string,
+    status: status,
+    annotation: option<annotation>,
+    source: option<source>,
+    verdict: option<verdict>,
+    detail: option<string>,
+  }
+
+  enum mode {
+    /// Answer from the store only; a miss is `pending`. No model call, no
+    /// tokens: what a caller on a deadline asks first.
+    stored,
+    /// Annotate what the store lacks.
+    complete,
+  }
+
+  record rubric-info { version: string, labels: list<string>, model: string }
+
+  variant error {
+    /// The annotate grant itself was refused.
+    denied(string),
+    /// The request is malformed or over a hard limit.
+    invalid(string),
+    failed(string),
+  }
+}
+
+interface annotate {
+  use types.{item, outcome, mode, rubric-info, error};
+
+  resource session {
+    /// One outcome per item, in order. A failure of one item, or of one
+    /// model call, is that item's status; the rest stand.
+    annotate: async func(items: list<item>, mode: mode) -> result<list<outcome>, error>;
+    /// The public criteria in force.
+    rubric: async func() -> result<rubric-info, error>;
+  }
+  open: func(grant: string) -> result<session, string>;
+}
+
+/// The wRPC client side (the `icanhaz annotate` command, the host tests).
+world annotate-client {
+  import annotate;
+}

@@ -8,6 +8,9 @@
 //!                                                from earlier ones' exports
 //!   icanhaz capability new <name> --export I     a novel capability scaffold
 //!   icanhaz capability wrap <interface>          a wrapping scaffold
+//!   icanhaz annotate --url U --title T [--field k=v]… [--text …]
+//!   icanhaz annotate --items items.jsonl [--stored] | --rubric
+//!                                                label content under the rubric
 
 use std::path::PathBuf;
 
@@ -35,6 +38,81 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Capability,
     },
+    /// Label content under the rubric (the shipped annotate capability):
+    /// asks the daemon for an inference grant and an annotate grant lent
+    /// it, annotates, prints one JSON line per outcome, revokes both.
+    Annotate(AnnotateArgs),
+}
+
+#[derive(clap::Args)]
+struct AnnotateArgs {
+    /// The item's address (one item from flags).
+    #[arg(long)]
+    url: Option<String>,
+    #[arg(long)]
+    title: Option<String>,
+    /// A hint for the rubric: `video`, `article`, `post`, `comment`.
+    #[arg(long, default_value = "")]
+    medium: String,
+    /// Metadata, `key=value` (repeatable): what identifies the content.
+    #[arg(long = "field")]
+    fields: Vec<String>,
+    /// Context, `key=value` (repeatable): what changes between loads.
+    #[arg(long = "context")]
+    context: Vec<String>,
+    #[arg(long)]
+    text: Option<String>,
+    /// Items as JSON lines: `{"url", "medium", "title", "fields", "context", "text", "transcript"}`.
+    #[arg(long, conflicts_with_all = ["url", "title", "fields", "context", "text"])]
+    items: Option<PathBuf>,
+    /// Answer from the store only: a miss is `pending`, no model is asked.
+    #[arg(long)]
+    stored: bool,
+    /// Print the rubric in force (its version, labels, model) instead.
+    #[arg(long)]
+    rubric: bool,
+    /// The `allow` clause to ask for on the inference grant, e.g.
+    /// `state.tokens < 20000`.
+    #[arg(long, default_value = "true")]
+    inference_allow: String,
+    #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
+    daemon: String,
+}
+
+async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
+    use icanhaz_host::annotate::{parse_pairs, read_items, run, ItemInput, Run};
+    let items = match &args.items {
+        Some(path) => read_items(
+            &std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?,
+        )?,
+        None if args.url.is_some() || args.title.is_some() || args.text.is_some() => {
+            vec![ItemInput {
+                subject: args.url.clone().unwrap_or_default(),
+                medium: args.medium.clone(),
+                title: args.title.clone(),
+                fields: parse_pairs(&args.fields)?,
+                context: parse_pairs(&args.context)?,
+                text: args.text.clone(),
+                transcript: None,
+            }]
+        }
+        None => Vec::new(),
+    };
+    let client = ws(&args.daemon).await?;
+    let lines = run(
+        &client,
+        &Run {
+            items,
+            stored: args.stored,
+            rubric: args.rubric,
+            inference_allow: args.inference_allow.clone(),
+        },
+    )
+    .await?;
+    for line in lines {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -216,7 +294,10 @@ fn compose(paths: &[PathBuf], out: &PathBuf) -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let Cmd::Capability { cmd } = cli.cmd;
+    let cmd = match cli.cmd {
+        Cmd::Capability { cmd } => cmd,
+        Cmd::Annotate(args) => return annotate(args).await,
+    };
     match cmd {
         Capability::Inspect { wasm, json } => {
             let bytes = std::fs::read(&wasm).with_context(|| format!("read {}", wasm.display()))?;
