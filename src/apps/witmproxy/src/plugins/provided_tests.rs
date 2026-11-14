@@ -1212,3 +1212,97 @@ async fn a_removal_the_daemon_did_not_hear_is_reconciled_at_the_next_start() {
     proxy.shutdown().await;
     s.daemon.stop().await;
 }
+
+// ==============================================================================
+// Host review 11 (m73), finding 5: witmproxy's own bounds on what it serves
+// ==============================================================================
+
+/// The daemon bounds what it forwards (64 calls per provider, 1 MiB of
+/// parameters), but a daemon witmproxy pinned is trusted, not obeyed: a
+/// hostile one sends straight to witmproxy's server. Here the server is
+/// driven directly over the in-memory transport, as such a daemon would.
+async fn served_directly() -> (
+    Arc<crate::plugins::provided::Serving>,
+    icanhaz_client::LocalProvider,
+    tokio_util::task::AbortOnDropHandle<()>,
+) {
+    let serving = Arc::new(
+        crate::plugins::provided::Serving::start()
+            .await
+            .expect("serving"),
+    );
+    let (client, listener) = icanhaz_client::local_pair();
+    let serve = client.serve(serving.server()).expect("serve");
+    (serving, listener.provider(), serve)
+}
+
+fn a_context() -> String {
+    CallContext {
+        v: CallContext::VERSION,
+        pinned: Some(format!("ns/p@{}", "0".repeat(32))),
+        holder: Holder {
+            kind: "peer".to_string(),
+            id: "loopback".to_string(),
+        },
+        grant: "0".repeat(16),
+    }
+    .to_json()
+}
+
+/// At most 64 forwarded calls at once, whatever sends them: the 65th is
+/// refused at once with an error result, not queued.
+#[tokio::test]
+async fn witmproxy_serves_at_most_64_calls_at_once() {
+    let (serving, daemon, _serve) = served_directly().await;
+    let stall = serving.stall().await;
+    let cx = a_context();
+    let mut held = Vec::new();
+    for _ in 0..64 {
+        let (daemon, cx) = (daemon.clone(), cx.clone());
+        held.push(tokio::spawn(async move {
+            plugin_storage::get(&daemon, (), &cx, "k").await
+        }));
+    }
+    let t = Instant::now();
+    while serving.stalled() < 64 {
+        assert!(t.elapsed() < CALL, "64 calls held: {}", serving.stalled());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let refused = tokio::time::timeout(
+        Duration::from_secs(5),
+        plugin_storage::get(&daemon, (), &cx, "k"),
+    )
+    .await
+    .expect("the 65th is answered at once, not queued")
+    .expect("answered");
+    assert!(
+        matches!(&refused, Err(why) if why.contains("busy")),
+        "{refused:?}"
+    );
+    drop(stall);
+    for call in held {
+        let answered = call.await.expect("task").expect("answered");
+        assert!(answered.is_err(), "no registry here: {answered:?}");
+    }
+}
+
+/// One call's parameters are at most 4 MiB at witmproxy: past it the call
+/// is not decoded, and ends with no reply.
+#[tokio::test]
+async fn witmproxy_refuses_parameters_past_its_cap() {
+    let (_serving, daemon, _serve) = served_directly().await;
+    let cx = a_context();
+    let small = bytes::Bytes::from(vec![1u8; 1024]);
+    let answered = plugin_storage::set(&daemon, (), &cx, "k", &small)
+        .await
+        .expect("a small call is answered");
+    assert!(answered.is_err(), "no registry here: {answered:?}");
+    let large = bytes::Bytes::from(vec![1u8; 5 * 1024 * 1024]);
+    let call = tokio::time::timeout(
+        Duration::from_secs(15),
+        plugin_storage::set(&daemon, (), &cx, "k", &large),
+    )
+    .await
+    .expect("ended, not hung");
+    assert!(call.is_err(), "refused, no reply: {call:?}");
+}
