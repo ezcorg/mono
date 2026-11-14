@@ -130,6 +130,7 @@ its output count includes thinking tokens.
 | 11-13 23:58 | one `curl` to confirm the model id through the proxy | 18 | 4 | 0.000004 | 0.00 |
 | 11-14 00:41 | annotate's opt-in test, five made-up items, `claude-haiku-5-5` (one answer of five: the output bound was spent on thinking) | 1,220 | 544 | 0.0004 | 0.00 |
 | 11-14 00:42 | the same after raising the bound: five of five, an injected instruction ignored, 6.6 s | 1,220 | 1,038 | 0.0006 | 0.001 |
+| 11-14 09:57 | through witmproxy and a child daemon (`inference::a_real_model_through_the_proxy`): one completion from a plugin ("Blue") and three items annotated with verdicts, 4.8 s; the grant scoped `state.day_tokens < 200000 && state.tokens < 30000` | 28 (completion); the annotate call's usage is not printed by the test: about 900 by the five-item run's proportions | 5 (completion); about 700 | about 0.0005 | 0.002 |
 
 ## The machine
 
