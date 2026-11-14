@@ -538,7 +538,24 @@ impl ComponentsProvider {
     fn may_install(&self, cx: &impl AsOrigin) -> Result<(), String> {
         match &self.install {
             Some(gate) => gate(&crate::broker::principal_of(cx)),
-            None => Ok(()),
+            // No gate set: this machine only (the daemon always sets one;
+            // an embedder that forgot must not get a store any page or
+            // peer can put code in). The second host review's C4.
+            None => machine_only(cx, "adding components"),
+        }
+    }
+
+    /// Whether a page or a peer may see `hash`: only when it is published
+    /// in this daemon's registry. Listing and downloading published
+    /// components is what an `iroh:` source is for; everything else in the
+    /// store is this machine's (C4).
+    async fn shown_to(&self, cx: &impl AsOrigin, hash: &str) -> bool {
+        if machine_only(cx, "").is_ok() {
+            return true;
+        }
+        match &self.registry {
+            Some(registry) => registry.published().await.iter().any(|p| p.hash == hash),
+            None => false,
         }
     }
 
@@ -679,17 +696,22 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
         Ok(self.land(&bytes, Some(provenance)).await)
     }
 
-    async fn all(&self, _cx: C) -> anyhow::Result<Vec<InfoWire>> {
-        Ok(self
-            .components
-            .list()
-            .await
-            .into_iter()
-            .map(to_wire)
-            .collect())
+    async fn all(&self, cx: C) -> anyhow::Result<Vec<InfoWire>> {
+        let mut shown = Vec::new();
+        for info in self.components.list().await {
+            if self.shown_to(&cx, &info.hash).await {
+                shown.push(to_wire(info));
+            }
+        }
+        Ok(shown)
     }
 
-    async fn get(&self, _cx: C, hash: String) -> anyhow::Result<Result<Bytes, String>> {
+    async fn get(&self, cx: C, hash: String) -> anyhow::Result<Result<Bytes, String>> {
+        if !self.shown_to(&cx, &hash).await {
+            // Answered as an absent component would be: a page or a peer
+            // learns nothing of what this machine holds unpublished.
+            return Ok(Err(format!("no component {hash} is published here")));
+        }
         Ok(self
             .components
             .get(&hash)
@@ -1092,6 +1114,116 @@ mod tests {
             !refused(&local),
             "a local caller gets past the gate: {local:?}"
         );
+    }
+
+    /// Second host review, C4 (a): a page or a peer lists and downloads
+    /// only what was published (peers fetching published components is
+    /// the point of `iroh:` sources); what the store merely holds is this
+    /// machine's. A local caller sees everything.
+    #[tokio::test]
+    async fn pages_and_peers_see_only_published_components() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/greeter.wasm"
+        ))
+        .expect("greeter.wasm fixture");
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store opens");
+        let store = Arc::new(ComponentStore::new(dir.path().join("components"), Some(db)));
+        let index = crate::registry::RegistryIndex::new(Arc::clone(&store), None);
+        let provider = ComponentsProvider::new(store).with_registry(Arc::clone(&index));
+        let hash = provider
+            .add(crate::ReqCtx::default(), greeter.into(), None)
+            .await
+            .unwrap()
+            .expect("the local user adds")
+            .hash;
+        let peer = crate::ReqCtx {
+            peer: Some(ezcap::Keypair::generate().expect("key").public()),
+            ..Default::default()
+        };
+        let page = crate::ReqCtx {
+            origin: Some("https://notes.example.com".to_string()),
+            ..Default::default()
+        };
+        let listed = |all: Vec<InfoWire>| all.iter().any(|i| i.hash == hash);
+        for cx in [peer.clone(), page.clone()] {
+            assert!(
+                !listed(provider.all(cx.clone()).await.unwrap()),
+                "unpublished, listed"
+            );
+            assert!(
+                provider.get(cx, hash.clone()).await.unwrap().is_err(),
+                "unpublished, served"
+            );
+        }
+        assert!(listed(
+            provider.all(crate::ReqCtx::default()).await.unwrap()
+        ));
+        assert!(provider
+            .get(crate::ReqCtx::default(), hash.clone())
+            .await
+            .unwrap()
+            .is_ok());
+        index.publish(&hash, "greeter:1").await.expect("published");
+        for cx in [peer, page] {
+            assert!(
+                listed(provider.all(cx.clone()).await.unwrap()),
+                "published, not listed"
+            );
+            assert!(
+                provider.get(cx, hash.clone()).await.unwrap().is_ok(),
+                "published, not served"
+            );
+        }
+    }
+
+    /// Second host review, C4 (b): with no install gate set, a page and a
+    /// peer may not add or fetch (the daemon always sets one; an embedder
+    /// that forgets must not get an open store).
+    #[tokio::test]
+    async fn without_an_install_gate_pages_and_peers_add_nothing() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/greeter.wasm"
+        ))
+        .expect("greeter.wasm fixture");
+        let dir = tempfile::tempdir().unwrap();
+        let provider =
+            ComponentsProvider::new(Arc::new(ComponentStore::new(dir.path().join("c"), None)));
+        let peer = crate::ReqCtx {
+            peer: Some(ezcap::Keypair::generate().expect("key").public()),
+            ..Default::default()
+        };
+        let page = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
+            ..Default::default()
+        };
+        for cx in [peer, page] {
+            assert!(provider
+                .add(cx.clone(), greeter.clone().into(), None)
+                .await
+                .unwrap()
+                .is_err());
+            let fetched = provider
+                .fetch(cx, "oci://ghcr.io/acme/greeter:latest".to_string())
+                .await
+                .unwrap();
+            assert!(
+                matches!(&fetched, Err(e) if e.contains("for this machine")),
+                "{fetched:?}"
+            );
+        }
+        assert!(provider
+            .add(crate::ReqCtx::default(), greeter.into(), None)
+            .await
+            .unwrap()
+            .is_ok());
     }
 
     #[tokio::test]

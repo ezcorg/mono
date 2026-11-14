@@ -600,9 +600,10 @@ decision is by the principal the transport proved.
 | `broker` | `redeem` | the audience the certificate names | `Verified::admits` against what the transport proved |
 | `applications` | `hello`, `prove`, `register` | anonymous local (to start a handshake); never a page or a peer | the handshake refuses an origin or a peer key |
 | `applications` | everything else | an application session | `AppSessions` |
-| `components` | `add`, `fetch` | anonymous local, applications; pages and peers from approved hosts | the install gate over the principal (`Hosts`) |
+| `components` | `add`, `fetch` | anonymous local, applications; pages and peers from approved hosts | the install gate over the principal (`Hosts`); with no gate set, `machine_only` (C4) |
 | `components` | `remove`, `publish`, `unpublish` | anonymous local, applications; **never a page or a peer** (a peer was let through: fixed) | `machine_only`: no origin **and** no peer key |
-| `components` | `all`, `get`, `published` | anyone | public by design: components are shared over iroh by hash |
+| `components` | `all`, `get` | anonymous local and applications: everything; **pages and peers: published components only** (C4) | `shown_to`: no origin and no peer key, or the hash is published in this daemon's registry |
+| `components` | `published` | anyone | public by design: published components are shared over iroh by hash |
 | capability routers (filesystem, process, terminal, watch, workspace, inference, annotate, store components) | every function | the bearer of a live grant of that kind | the grant token and its membrane |
 | `resources` | `drop` | the connection that holds the handle | the handle's connection id |
 
@@ -683,3 +684,12 @@ another principal's holdings.
   maintainer decided, there is no code change: `auto` is for tests and
   trusted networks, and it approves everything from anyone, configuration
   grants included. The README and the consent mode's code say so.
+- **C4, the component store's open calls.** Checked both, and both were
+  true:
+  - `components.all` and `get` served every held component to pages and
+    peers, published or not. They now see only what this daemon's
+    registry publishes; downloading a published component over iroh is
+    what an `iroh:` source is for.
+  - With no install gate set, `add` and `fetch` were open to pages and
+    peers. They are now this machine's only. The daemon always sets a
+    gate; the risk was an embedder that does not.

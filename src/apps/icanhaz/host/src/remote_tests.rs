@@ -388,7 +388,15 @@ async fn a_component_is_fetched_from_a_peer_by_hash() {
             None,
         ));
         let info = store_r.add(&greeter, None).await.expect("stored at R");
-        let provider = crate::components::ComponentsProvider::new(Arc::clone(&store_r));
+        // A peer downloads only what R published (the second host review,
+        // C4): unpublished components are R's own.
+        let index = crate::registry::RegistryIndex::new(Arc::clone(&store_r), None);
+        index
+            .publish(&info.hash, "greeter:1")
+            .await
+            .expect("published at R");
+        let provider =
+            crate::components::ComponentsProvider::new(Arc::clone(&store_r)).with_registry(index);
         tokio::spawn(async move {
             let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
             let accept = tokio::spawn(accept_iroh::<()>(ep_r, Arc::clone(&srv), Handles::new()));

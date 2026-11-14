@@ -1877,3 +1877,11 @@ Host review 2 (A1, A2), found while fixing:
 - The tray crate (`src-tauri`) gained `ws_unix: None` in its `DaemonConfig`
   literal; no gate builds it (checked by hand with `cargo check -p
   icanhaz-app`; its tests were not run).
+
+Found by the second hardening round (host re-review, 2026-11-14):
+
+- The browser suite (`web/src/components.browser.test.ts`,
+  `links.browser.test.ts`) lists held components from a page with
+  `components.all`. Since C4 a page sees only published components, so
+  those assertions need the component published first (or to check
+  through the daemon's own listing). Not run here: it needs a browser.
