@@ -1209,7 +1209,10 @@ where
         }
         // A default chain that was retired: built again from its component.
         if let Some(component) = default {
-            let chain = self.add_chain(key, &component).await?;
+            let chain = self
+                .add_chain(key, &component)
+                .await
+                .context("instantiate the default chain again")?;
             tracing::info!("default chain instantiated again");
             return Ok(chain);
         }
@@ -1223,8 +1226,12 @@ where
         let component = tokio::task::spawn_blocking(move || Component::new(&engine, &bytes))
             .await
             .context("compile chain")?
-            .map_err(anyhow::Error::from)?;
-        let chain = self.add_chain(key.clone(), &component).await?;
+            .map_err(anyhow::Error::from)
+            .context("compile the chain's component")?;
+        let chain = self
+            .add_chain(key.clone(), &component)
+            .await
+            .context("instantiate the chain")?;
         tracing::info!(chain = %key, "chain instantiated");
         Ok(chain)
     }
@@ -1741,8 +1748,11 @@ where
     for _ in 0..2 {
         let (chain, grant) = router
             .route(iface, name, param_names, params_ty, &mut rx)
-            .await?;
-        let func = chain.func(iface, name)?;
+            .await
+            .context("route the call")?;
+        let func = chain
+            .func(iface, name)
+            .context("find the chain's function")?;
         let job = CallJob {
             router: Arc::clone(router),
             chain_id: chain.id,
