@@ -329,3 +329,43 @@ async fn binding_the_endpoint_asks_no_router_for_a_port() {
         mapped.first()
     );
 }
+
+/// Item 5: an application's endpoint admits no stream its daemon opens
+/// towards it (it accepts none): a hostile daemon cannot park streams there.
+#[tokio::test]
+async fn an_application_endpoint_admits_no_daemon_opened_stream() {
+    let server = Endpoint::builder(Minimal)
+        .alpns(vec![IROH_ALPN.to_vec()])
+        .bind()
+        .await
+        .expect("bind");
+    let addr = iroh::EndpointAddr::from_parts(
+        server.id(),
+        [iroh::TransportAddr::Ip(loopback_of(&server))],
+    );
+    let key = ezcap::Keypair::generate().expect("key");
+    let app = icanhaz_client::remote::bind_endpoint(&key, None)
+        .await
+        .expect("bind");
+    let dial = tokio::spawn(async move {
+        let conn = app.connect(addr, IROH_ALPN).await.expect("connect");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        drop(conn);
+    });
+    let conn = server
+        .accept()
+        .await
+        .expect("incoming")
+        .await
+        .expect("connected");
+    let opened = tokio::time::timeout(Duration::from_millis(800), async {
+        let (mut tx, _rx) = conn.open_bi().await.expect("a stream");
+        tx.write_all(&[0]).await
+    })
+    .await;
+    assert!(
+        opened.is_err(),
+        "the daemon's stream waits: the client admits none"
+    );
+    dial.abort();
+}

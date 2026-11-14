@@ -266,3 +266,36 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     assert!(t.elapsed() < Duration::from_secs(8));
     let _ = poll.await;
 }
+
+/// Host review of the iroh stream, item 5. A daemon (or what holds its
+/// address) that completes QUIC and then refuses the session: the client
+/// counts no connection (the mirror reconciles on that count), and does not
+/// re-dial on the very next call; and a daemon cannot open streams towards
+/// the client. As found, `opened` moved before the session bound, a refused
+/// session was re-dialled by every call, and the client admitted 200
+/// daemon-opened streams it never accepts.
+#[tokio::test]
+async fn a_refused_session_is_neither_counted_nor_redialled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("a key");
+    let daemon = start(dir.path(), &key, "deny").await;
+    // Another key under the name: QUIC connects, `prove` is refused.
+    let wrong = ezcap::Keypair::generate().expect("a key");
+    let refused = client(&daemon.locator, &wrong, Some("notes")).await;
+    let first = Client::call(DEADLINE, refused.establish())
+        .await
+        .expect_err("refused");
+    assert!(matches!(first, CallError::Unreachable(_)), "{first}");
+    assert_eq!(
+        refused.connections_opened(),
+        0,
+        "no session, no connection counted"
+    );
+    let again = Client::call(DEADLINE, refused.establish())
+        .await
+        .expect_err("still refused");
+    assert!(
+        format!("{again}").contains("not dialled again"),
+        "the next call fails without dialling: {again}"
+    );
+}

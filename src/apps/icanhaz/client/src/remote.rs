@@ -89,6 +89,11 @@ pub const KEEPALIVE: Duration = Duration::from_secs(1);
 /// See [`KEEPALIVE`].
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// What one stream (a call's results) may have in flight from the daemon.
+pub const STREAM_WINDOW: u32 = 1 << 20;
+/// What the daemon may have in flight towards this end, all streams.
+pub const CONNECTION_WINDOW: u32 = 8 << 20;
+
 /// After a dial failed, calls fail at once (unreachable) for this long
 /// rather than each waiting out another dial: a daemon that went away is a
 /// prompt error to every caller, as the socket transports make it.
@@ -130,7 +135,17 @@ pub async fn bind_endpoint(
     keypair: &ezcap::Keypair,
     bind: Option<std::net::SocketAddr>,
 ) -> anyhow::Result<iroh::Endpoint> {
+    use iroh::endpoint::VarInt;
+    // The daemon opens no streams towards an application here (a remote
+    // application provides no interface yet), so none are admitted, and what
+    // the daemon may have in flight towards this end is capped (host review
+    // of the iroh stream, item 5: QUIC's defaults admitted 200 streams it
+    // never accepts, and an unlimited connection window).
     let transport = iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(0))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
         .keep_alive_interval(KEEPALIVE)
         .max_idle_timeout(Some(
             IDLE_TIMEOUT
@@ -212,7 +227,8 @@ impl IrohClient {
         self.inner.daemon
     }
 
-    /// How many connections this client has made (a reconnect is one more).
+    /// How many connections this client has made and bound its session on
+    /// (a reconnect is one more; a refused one is none).
     pub fn connections_opened(&self) -> u64 {
         self.inner.opened.load(Ordering::Relaxed)
     }
@@ -296,7 +312,6 @@ impl IrohClient {
             .failed_at
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
-        self.inner.opened.fetch_add(1, Ordering::Relaxed);
         let client = wrpc_transport_iroh::Client::from(connection);
         // The session first, on this connection, while the slot is held: no
         // other call goes out on a connection that has not proved who is at
@@ -309,12 +324,20 @@ impl IrohClient {
             > = Box::pin(session.establish(&client, &channel));
             if let Err(err) = established.await {
                 client.connection().close(0u32.into(), b"refused");
+                // A daemon that connects and then fails the session is as
+                // unreachable as one that does not answer: the next calls
+                // fail at once rather than each dialling it again (host
+                // review of the iroh stream, item 5).
+                failed(&self.inner.failed_at);
                 return Err(err.context(format!(
                     "establish `{}`'s session with the daemon at {locator}",
                     session.name()
                 )));
             }
         }
+        // Counted once the session is bound: what the mirror reconciles on
+        // is a connection it can use, not every attempt.
+        self.inner.opened.fetch_add(1, Ordering::Relaxed);
         *slot = Some(client.clone());
         Ok(client)
     }
