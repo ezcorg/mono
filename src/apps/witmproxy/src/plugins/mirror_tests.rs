@@ -834,3 +834,58 @@ fn no_log_line_carries_a_token() {
         }
     }
 }
+
+/// Found by the live run's flakes (`database is locked` at
+/// `register_plugin`): a plugin's row is written (`WitmPlugin::insert_tx`
+/// reads the stored limits, then replaces the row) while the mirror saves
+/// its copy on another connection. A deferred transaction that has read
+/// cannot take the write lock once another connection has committed, so
+/// the install failed at once. Racing, many times: every write lands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_written_beside_the_mirrors_saves_is_never_locked_out() {
+    use crate::db::Insert as _;
+    let (db, _dir) = crate::test_utils::create_db().await;
+    let m = mirror();
+    m.save_in(db.clone());
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("t1", PLUGIN, &storage, "true", "true", 1));
+    let plugin = crate::plugins::WitmPlugin::from(crate::wasm::bindgen::PluginManifest {
+        name: "noshorts".into(),
+        namespace: "ezco".into(),
+        author: String::new(),
+        version: "0.1.0".into(),
+        description: String::new(),
+        license: String::new(),
+        url: String::new(),
+        publickey: vec![1, 2, 3],
+        capabilities: vec![],
+        metadata: vec![],
+        configuration: vec![],
+    });
+    let mut plugin = plugin;
+    plugin.capabilities = vec![cap(storage, "true", "true")];
+    plugin.metadata.insert("k".into(), "v".into());
+    let mut failed = Vec::new();
+    for _ in 0..40 {
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let (p, mut d) = (plugin.clone(), db.clone());
+            tasks
+                .spawn(async move { p.insert(&mut d).await.map_err(|e| format!("insert: {e:#}")) });
+            let (m, d) = (Arc::clone(&m), db.clone());
+            tasks.spawn(async move { m.save_to(&d).await.map_err(|e| format!("save: {e:#}")) });
+        }
+        while let Some(done) = tasks.join_next().await {
+            if let Err(e) = done.expect("ran") {
+                failed.push(e);
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} writes failed: {:?}",
+        failed.len(),
+        failed.first()
+    );
+}
