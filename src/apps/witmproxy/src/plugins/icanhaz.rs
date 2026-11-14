@@ -176,21 +176,31 @@ pub const PINS_FILE: &str = "icanhaz-pins.json";
 const REGISTER_REASON: &str = "witmproxy: put its plugins' capabilities to you and keep \
      their settings here";
 
-/// The pin for one daemon address in [`PINS_FILE`]: what the daemon
-/// answered when witmproxy first registered there (trust on first use), or
-/// what the operator named with `--plugins-icanhaz-repin`. Never replaced
-/// by anything a daemon says.
+/// The pin for one daemon address in [`PINS_FILE`], keyed by its
+/// normalised spelling ([`icanhaz_client::normalized_address`]).
+///
+/// No blind first use (re-review D1): what is trusted is known before
+/// connecting, from exactly one source, in this order: the operator's
+/// `--plugins-icanhaz-pin`; the pin recorded for this address, once a daemon
+/// proved it; the identity file a local daemon writes in its data
+/// directory ([`identity_dir`]). Nothing is recorded until a session under
+/// it was bound: a daemon that cannot sign as the identity gets nothing
+/// beyond witmproxy's public key and is never pinned.
 pub struct PinFile {
     path: std::path::PathBuf,
-    url: String,
+    address: String,
+    identity: Option<ezcap::PublicKey>,
 }
 
 impl PinFile {
-    pub fn new(instance_root: &Path, url: &str) -> Self {
-        Self {
+    /// The pins of `instance_root` for the daemon at `url`.
+    pub fn new(instance_root: &Path, url: &str) -> Result<Self> {
+        Ok(Self {
             path: instance_root.join(PINS_FILE),
-            url: url.to_string(),
-        }
+            address: icanhaz_client::normalized_address(url)
+                .with_context(|| format!("normalise the address `{url}`"))?,
+            identity: None,
+        })
     }
 
     fn all(&self) -> Result<std::collections::BTreeMap<String, String>> {
@@ -202,10 +212,26 @@ impl PinFile {
         }
     }
 
-    /// Pin `identity` for this address, replacing what was pinned.
+    /// The identity recorded for this address, if a daemon proved one.
+    pub fn recorded(&self) -> Result<Option<ezcap::PublicKey>> {
+        self.all()
+            .context("read the pins")?
+            .get(&self.address)
+            .map(|identity| {
+                identity
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+                    .with_context(|| {
+                        format!("the pin for {} in {}", self.address, self.path.display())
+                    })
+            })
+            .transpose()
+    }
+
+    /// Record `identity` for this address, replacing what was recorded.
     pub fn set(&self, identity: &ezcap::PublicKey) -> Result<()> {
         let mut pins = self.all().context("read the pins to update them")?;
-        pins.insert(self.url.clone(), identity.to_string());
+        pins.insert(self.address.clone(), identity.to_string());
         let text = serde_json::to_vec_pretty(&pins).context("encode the pins")?;
         // Written aside and renamed: a crash mid-write leaves the old pins,
         // never a truncated file (which would refuse every start).
@@ -216,35 +242,70 @@ impl PinFile {
             .with_context(|| format!("replace {}", self.path.display()))?;
         Ok(())
     }
+
+    /// Trust `identity` for this session.
+    fn trusting(mut self, identity: ezcap::PublicKey) -> Self {
+        self.identity = Some(identity);
+        self
+    }
 }
 
 impl icanhaz_client::PinStore for PinFile {
-    fn pinned(&self) -> Result<Option<ezcap::PublicKey>> {
-        self.all()
-            .context("read the pins")?
-            .get(&self.url)
-            .map(|identity| {
-                identity
-                    .parse()
-                    .with_context(|| format!("the pin for {} in {}", self.url, self.path.display()))
-            })
-            .transpose()
+    fn pinned(&self) -> Result<ezcap::PublicKey> {
+        self.identity
+            .context("no identity was chosen to trust (a bug: `connect_remote` sets one)")
     }
 
-    fn pin(&self, identity: &ezcap::PublicKey) -> Result<()> {
-        self.set(identity)
+    fn confirm(&self, identity: &ezcap::PublicKey) -> Result<()> {
+        if self.recorded().context("read the recorded pin")?.as_ref() == Some(identity) {
+            return Ok(());
+        }
+        self.set(identity).context("record the proved pin")?;
+        info!(
+            address = %self.address,
+            identity = %identity,
+            fingerprint = %icanhaz_client::session::fingerprint(identity),
+            "pinned the icanhaz daemon's identity (it proved it)"
+        );
+        Ok(())
     }
 }
 
+/// Where the identity file of the daemon at `url` is looked for when it
+/// runs on this machine, one rule: `--plugins-icanhaz-dir` when given, else
+/// the directory of a `unix:` socket (a daemon serves its socket in its data
+/// directory), else icanhaz's default data directory (`~/.icanhaz`, the
+/// tray's and a plain `icanhazd`'s).
+pub fn identity_dir(url: &str, dir: Option<&Path>) -> std::path::PathBuf {
+    if let Some(dir) = dir {
+        return dir.to_path_buf();
+    }
+    if let Some(parent) = url
+        .strip_prefix("unix:")
+        .and_then(|socket| Path::new(socket).parent())
+    {
+        return parent.to_path_buf();
+    }
+    icanhaz_broker::store::Store::default_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
 /// A client for the daemon at `url` that somebody else runs (the tray), as
-/// witmproxy: refused beyond loopback; registered on first contact, the
-/// identity the daemon answers pinned; every socket proves witmproxy's key
-/// against the pin before anything else. `repin` replaces the pin first,
-/// explicitly (never automatically).
+/// witmproxy: refused beyond loopback; refused without an identity to pin
+/// (see [`PinFile`]); every socket proves witmproxy's key against the pin
+/// before anything else, registering first (consent at the daemon, the
+/// reply checked against the pin) where the daemon does not know witmproxy.
 ///
 /// A daemon that is not there yet is not fatal (the first call connects); a
 /// daemon that is there and fails the check, or refuses witmproxy, is.
-async fn connect_remote(url: &str, repin: Option<&str>, instance_root: &Path) -> Result<Icanhaz> {
+async fn connect_remote(
+    url: &str,
+    pin: Option<&str>,
+    dir: Option<&Path>,
+    instance_root: &Path,
+) -> Result<Icanhaz> {
     // Plain WebSocket is neither encrypted nor bound to the session the
     // handshake proves: beyond this machine, anyone on the path reads the
     // plugin settings (secrets included) and can ride the bound socket.
@@ -256,30 +317,53 @@ async fn connect_remote(url: &str, repin: Option<&str>, instance_root: &Path) ->
          instead: an SSH forward (`ssh -N -L 7777:127.0.0.1:7777 <host>`) or a tailnet forward to \
          127.0.0.1, then `--plugins-icanhaz ws://127.0.0.1:7777`"
     );
-    let key = application_key(instance_root).context("load witmproxy's key")?;
-    let pins = PinFile::new(instance_root, url);
-    if let Some(repin) = repin {
-        let identity: ezcap::PublicKey = repin
-            .trim()
-            .parse()
-            .map_err(|e| anyhow::anyhow!("--plugins-icanhaz-repin `{repin}`: {e}"))?;
-        pins.set(&identity).context("re-pin the icanhaz daemon")?;
-        tracing::warn!(
-            url,
-            identity = %identity,
-            fingerprint = %icanhaz_client::session::fingerprint(&identity),
-            "re-pinned the icanhaz daemon's identity as asked (--plugins-icanhaz-repin)"
-        );
-    }
-    let mut session =
-        icanhaz_client::Session::new(daemons::APPLICATION, key, pins).registering(REGISTER_REASON);
-    if repin.is_some() {
-        session = session.reregistering_once();
-    }
-    let session = session.with_repin_hint(
-        "If that daemon was replaced or reset on purpose, start witmproxy once with \
-             `--plugins-icanhaz-repin {identity}` to trust it (and register there again)",
+    let pins = PinFile::new(instance_root, url).context("open witmproxy's pins")?;
+    let identity_dir = identity_dir(url, dir);
+    let (identity, source) = match pin {
+        Some(pin) => (
+            pin.trim()
+                .parse::<ezcap::PublicKey>()
+                .map_err(|e| anyhow::anyhow!("{e}"))
+                .with_context(|| format!("read --plugins-icanhaz-pin `{pin}`"))?,
+            "--plugins-icanhaz-pin".to_string(),
+        ),
+        None => match pins.recorded().context("read the recorded pin")? {
+            Some(recorded) => (recorded, format!("the pin recorded in {PINS_FILE}")),
+            None => match icanhaz_client::session::read_identity_file(&identity_dir) {
+                Ok(identity) => (
+                    identity,
+                    format!(
+                        "{}",
+                        identity_dir
+                            .join(icanhaz_client::session::IDENTITY_FILE)
+                            .display()
+                    ),
+                ),
+                Err(err) => anyhow::bail!(
+                    "--plugins-icanhaz {url}: witmproxy has no identity to trust for this daemon \
+                     ({err:#}). Run `icanhaz identity` where the daemon runs (or read its \
+                     `{}`) and start witmproxy with `--plugins-icanhaz-pin <identity>`, or name \
+                     the daemon's data directory with `--plugins-icanhaz-dir`",
+                    icanhaz_client::session::IDENTITY_FILE
+                ),
+            },
+        },
+    };
+    info!(
+        url,
+        identity = %identity,
+        fingerprint = %icanhaz_client::session::fingerprint(&identity),
+        from = %source,
+        "trusting the icanhaz daemon as this identity"
     );
+    let key = application_key(instance_root).context("load witmproxy's key")?;
+    let session = icanhaz_client::Session::new(daemons::APPLICATION, key, pins.trusting(identity))
+        .registering(REGISTER_REASON)
+        .with_repin_hint(
+            "If that daemon was replaced or reset on purpose, start witmproxy once with \
+             `--plugins-icanhaz-pin {identity}` (after checking it with `icanhaz identity` \
+             there) to trust it",
+        );
     let client = icanhaz_client::MuxClient::authenticated(url, session)
         .with_context(|| format!("icanhaz url `{url}`"))?;
     // Registration may wait on the human at the tray.
@@ -321,7 +405,14 @@ pub(crate) async fn start_with(
     match mode {
         Mode::Off => Ok(None),
         Mode::Remote(url) => Ok(Some(Running {
-            icanhaz: connect_remote(&url, options.repin.as_deref(), instance_root).await?,
+            icanhaz: connect_remote(
+                &url,
+                options.pin.as_deref(),
+                options.dir.as_deref(),
+                instance_root,
+            )
+            .await
+            .context("connect to the icanhaz daemon")?,
             daemon: None,
         })),
         Mode::Child => {

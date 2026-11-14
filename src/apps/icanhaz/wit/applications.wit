@@ -25,11 +25,18 @@ interface applications {
   /// `"icanhaz-app-prove-v1" ‖ name ‖ nonce-d ‖ nonce-a`, for the last
   /// `hello` on this connection. Each nonce answers one `prove`.
   prove: func(signature: list<u8>) -> result<_, denied>;
+  /// A registration's reply: the daemon's identity and its signature over
+  /// `"icanhaz-app-register-v1" ‖ name ‖ public-key ‖ nonce`, so an
+  /// application that pinned the daemon's identity beforehand (from the
+  /// identity file beside its store, or from its operator) can tell the
+  /// daemon itself answered, and a process on its address cannot.
+  record registration { identity: string, signature: list<u8> }
   /// Register `name` with `public-key`, under consent at the daemon (which
   /// shows the name and the key's fingerprint). Idempotent for the same name
-  /// and key; another key for a registered name is refused without a
-  /// prompt. Returns the daemon's identity, to pin.
-  register: func(name: string, public-key: string, reason: string) -> result<string, denied>;
+  /// and key; another key for a registered name, or a name given at start,
+  /// is refused without a prompt. `nonce` is 32 random bytes the
+  /// application chose, signed back in the reply.
+  register: func(name: string, public-key: string, reason: string, nonce: list<u8>) -> result<registration, denied>;
 
   /// `wit` is a binary-encoded WIT package with its dependencies. `kinds`
   /// get admission environments; `opaque` kinds do not; `serve` names

@@ -1119,6 +1119,7 @@ async fn the_command_line_annotates_through_a_running_daemon() {
     let echo = echo_provider();
     let services = crate::daemon::Services {
         store: Some(db.clone()),
+        data_dir: dir.path().to_path_buf(),
         providers: Arc::new(crate::providers::Providers::new(
             vec![echo],
             Some(db.clone()),

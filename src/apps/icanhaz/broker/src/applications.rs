@@ -56,7 +56,7 @@ use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use crate::broker::bindings::icanhaz::nocap::types::Denied;
 use bindings::exports::icanhaz::nocap::applications::{
     Change as ChangeWire, ChangeBatch, Cursor as CursorWire, DaemonHello, Declaration,
-    HeldGrant as HeldWire, Holdings, State as StateWire,
+    HeldGrant as HeldWire, Holdings, Registration, State as StateWire,
 };
 
 // ==============================================================================
@@ -68,7 +68,8 @@ use bindings::exports::icanhaz::nocap::applications::{
 /// application links without the broker); the handler here signs and checks
 /// the same bytes.
 pub use icanhaz_client::session::{
-    fingerprint, session, verify_hello, HELLO_DOMAIN, NONCE_LEN, PROVE_DOMAIN,
+    fingerprint, session, verify_hello, verify_registration, HELLO_DOMAIN, NONCE_LEN, PROVE_DOMAIN,
+    REGISTER_DOMAIN,
 };
 
 /// The most bytes a declaration's WIT package may have.
@@ -884,10 +885,16 @@ impl<C: AsOrigin + Send + Sync + 'static>
         name: String,
         public_key: String,
         reason: String,
-    ) -> anyhow::Result<Result<String, Denied>> {
+        nonce: Bytes,
+    ) -> anyhow::Result<Result<Registration, Denied>> {
         if cx.origin().is_some() || cx.peer().is_some() {
             return Ok(Err(Denied::NotAuthorized));
         }
+        let Ok(nonce) = <[u8; NONCE_LEN]>::try_from(nonce.as_ref()) else {
+            return Ok(Err(Denied::Unsupported(format!(
+                "a nonce is {NONCE_LEN} bytes"
+            ))));
+        };
         if let Err(e) = valid_name(&name) {
             return Ok(Err(Denied::Unsupported(e)));
         }
@@ -895,7 +902,20 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Ok(key) => key,
             Err(e) => return Ok(Err(Denied::Unsupported(format!("public key: {e}")))),
         };
-        let identity = self.grants().lock().unwrap().identity().to_string();
+        // Signed over the name, the key and the application's nonce: an
+        // application that pinned this daemon's identity beforehand knows
+        // the reply is this daemon's (re-review D1: a process on the
+        // address could answer anything).
+        let identity = {
+            let grants = self.grants().lock().unwrap();
+            Registration {
+                identity: grants.identity().to_string(),
+                signature: Bytes::copy_from_slice(&grants.sign_message(
+                    REGISTER_DOMAIN,
+                    &[name.as_bytes(), key.to_string().as_bytes(), &nonce],
+                )),
+            }
+        };
         // A name the daemon was given at start (`ICANHAZ_APPLICATION`, or
         // an in-process transport's) is never registrable over the wire,
         // whatever the key and whatever the consent: whoever started the

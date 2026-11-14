@@ -150,16 +150,32 @@ fn remote(url: &str) -> IcanhazOptions {
     }
 }
 
+/// [`remote`], finding the daemon's identity file in `dir` (its data
+/// directory), as for a tray on this machine. Every test names one, so none
+/// reads the machine's own `~/.icanhaz`.
+fn remote_at(url: &str, dir: &std::path::Path) -> IcanhazOptions {
+    IcanhazOptions {
+        dir: Some(dir.to_path_buf()),
+        ..remote(url)
+    }
+}
+
 /// `ws://`: a daemon somebody else runs, reached through `start`, which
-/// registers witmproxy there (consent at the tray) and pins the identity it
-/// answers; witmproxy is then an application on its socket, so plugin
-/// settings live there.
+/// trusts the identity in the daemon's identity file, registers witmproxy
+/// there (consent at the tray; the reply signed by that identity) and
+/// records the pin once the daemon proved it; witmproxy is then an
+/// application on its socket, so plugin settings live there.
 async fn under_remote() -> Under {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
-    let daemon = tray_daemon(&dir.path().join("tray")).await;
+    let tray_dir = dir.path().join("tray");
+    let daemon = tray_daemon(&tray_dir).await;
+    assert_eq!(
+        icanhaz_client::session::read_identity_file(&tray_dir).expect("an identity file"),
+        daemon.ready().identity
+    );
     let url = ws_of(daemon.ready());
-    let running = icanhaz::start_with(&remote(&url), &root, &overrides())
+    let running = icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
         .await
         .expect("a url is a mode")
         .expect("not off");
@@ -167,7 +183,7 @@ async fn under_remote() -> Under {
     let pins = std::fs::read_to_string(root.join(icanhaz::PINS_FILE)).expect("pinned");
     assert!(
         pins.contains(&daemon.ready().identity.to_string()),
-        "the answered identity is pinned: {pins}"
+        "the proved identity is recorded: {pins}"
     );
     let key = icanhaz::application_key(&root).expect("witmproxy's key");
     let tray = Client::Mux(
@@ -602,6 +618,7 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
                 APPLICATION,
                 &impostor.public().to_string(),
                 "i am witmproxy",
+                &bytes::Bytes::from_static(&[7; 32]),
             )
             .await
             .expect("invoke");
@@ -711,37 +728,40 @@ fn the_binary_is_the_named_one_else_beside_witm_else_on_path() {
     assert_eq!(daemon_binary(None), PathBuf::from("icanhazd"));
 }
 
-/// Host review 2, A2: a daemon answering as anyone but the identity
-/// witmproxy pinned for its address is refused at start, with how to
-/// re-pin, and nothing is asked of it or taken from it; so is a daemon at a
-/// pinned address that does not know witmproxy (nothing is registered
-/// there). The explicit re-pin trusts it.
+/// Host review 2, A2, and re-review D1: a daemon answering as anyone but
+/// the identity witmproxy trusts for its address is refused at start, with
+/// how to pin another, and nothing is asked of it or taken from it; a fresh
+/// daemon at an address trusted as another identity is registered with, and
+/// its (correctly signed, wrong) reply refused. `--plugins-icanhaz-pin`
+/// trusts it.
 #[tokio::test]
-async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_repinned() {
+async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_pinned() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
-    let tray = tray_daemon(&dir.path().join("tray")).await;
+    let tray_dir = dir.path().join("tray");
+    let tray = tray_daemon(&tray_dir).await;
     let url = ws_of(tray.ready());
     let identity = tray.ready().identity;
-    // First contact: registered there, its identity pinned.
-    icanhaz::start_with(&remote(&url), &root, &overrides())
+    icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
         .await
         .expect("first contact")
         .expect("not off");
-    // The pin says another daemon is at this address.
+    // The recorded pin says another daemon is at this address (it beats the
+    // identity file).
     let before = ezcap::Keypair::generate().expect("a key").public();
     icanhaz::PinFile::new(&root, &url)
+        .expect("pins")
         .set(&before)
         .expect("pinned");
-    let err = icanhaz::start_with(&remote(&url), &root, &overrides())
+    let err = icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
         .await
         .err()
         .expect("another identity is refused");
     let text = format!("{err:#}");
     assert!(icanhaz_client::session::is_refused(&err), "{text}");
     assert!(
-        text.contains(&format!("--plugins-icanhaz-repin {identity}")),
-        "says how to re-pin to what it answered as: {text}"
+        text.contains(&format!("--plugins-icanhaz-pin {identity}")),
+        "says how to pin what it answered as: {text}"
     );
 
     // Nothing is adopted from it: a capability asked through a client
@@ -774,52 +794,121 @@ async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_r
     );
     assert!(!caps[0].granted);
 
-    // The operator re-pins, explicitly.
-    let repinned = |identity: ezcap::PublicKey, url: &str| IcanhazOptions {
-        repin: Some(identity.to_string()),
+    // The operator pins, explicitly.
+    let pinned = |identity: ezcap::PublicKey, url: &str| IcanhazOptions {
+        pin: Some(identity.to_string()),
         ..remote(url)
     };
-    let running = icanhaz::start_with(&repinned(identity, &url), &root, &overrides())
+    let running = icanhaz::start_with(&pinned(identity, &url), &root, &overrides())
         .await
-        .expect("trusted once re-pinned")
+        .expect("trusted once pinned")
         .expect("not off");
     assert!(held(running.icanhaz.client()).await, "an application there");
 
-    // A fresh daemon at an address pinned to another identity does not know
-    // witmproxy: refused at `hello`, and nothing is registered there.
+    // A fresh daemon at an address trusted as another identity: it does not
+    // know witmproxy, so witmproxy registers, and refuses the reply (signed,
+    // but by the fresh daemon's key); nothing is recorded for it.
     let fresh = tray_daemon(&dir.path().join("fresh")).await;
     let fresh_url = ws_of(fresh.ready());
-    icanhaz::PinFile::new(&root, &fresh_url)
-        .set(&identity)
-        .expect("pinned");
-    let err = icanhaz::start_with(&remote(&fresh_url), &root, &overrides())
+    let err = icanhaz::start_with(&pinned(identity, &fresh_url), &root, &overrides())
         .await
         .err()
         .expect("refused");
     assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
-    let hello = icanhaz_client::applications::hello(
-        &MuxClient::lazy(&fresh_url).expect("url"),
-        (),
-        APPLICATION,
-        &bytes::Bytes::from_static(&[7; 32]),
-    )
-    .await
-    .expect("invoke");
-    assert!(
-        matches!(hello, Err(icanhaz_client::broker::Denied::NotAuthorized)),
-        "witmproxy was not registered there: {hello:?}"
+    assert_eq!(
+        icanhaz::PinFile::new(&root, &fresh_url)
+            .expect("pins")
+            .recorded()
+            .expect("read"),
+        None,
+        "nothing recorded for it"
     );
-    // Re-pinned to it: registered there once, and an application.
+    // Pinned to it: registered, and an application.
     let running = icanhaz::start_with(
-        &repinned(fresh.ready().identity, &fresh_url),
+        &pinned(fresh.ready().identity, &fresh_url),
         &root,
         &overrides(),
     )
     .await
-    .expect("trusted once re-pinned")
+    .expect("trusted once pinned")
     .expect("not off");
     assert!(held(running.icanhaz.client()).await, "an application there");
     fresh.stop().await;
+    tray.stop().await;
+}
+
+/// Re-review D1. As found, with nothing pinned witmproxy pinned whatever
+/// identity a `register` reply named: a squatter on the tray's port while
+/// the tray was down (here an `icanhazd` of its own, with its own key) was
+/// pinned for good. Now witmproxy trusts the tray's identity file, so the
+/// squatter's reply is refused and nothing is recorded.
+#[tokio::test]
+async fn a_squatter_on_the_trays_port_is_never_pinned() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    // The tray ran once (its identity file is there) and is down now.
+    let tray_dir = dir.path().join("tray");
+    tray_daemon(&tray_dir).await.stop().await;
+    let squatter = tray_daemon(&dir.path().join("squatter")).await;
+    let url = ws_of(squatter.ready());
+    let err = icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
+        .await
+        .err()
+        .expect("no blind first use");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    assert!(!root.join(icanhaz::PINS_FILE).exists(), "nothing pinned");
+    squatter.stop().await;
+}
+
+/// Re-review D1: with no identity to trust (no pin given, none recorded,
+/// no identity file where the daemon's data would be), connect mode refuses
+/// to start, before dialling, and says how to get one.
+#[tokio::test]
+async fn no_identity_to_trust_refuses_to_start_with_the_instruction() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let empty = dir.path().join("no-daemon-here");
+    let err = icanhaz::start_with(
+        &remote_at("ws://127.0.0.1:9", &empty),
+        &dir.path().join("witmproxy"),
+        &overrides(),
+    )
+    .await
+    .err()
+    .expect("refused");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("icanhaz identity") && text.contains("--plugins-icanhaz-pin"),
+        "{text}"
+    );
+}
+
+/// Re-review D1: one address is one pin, however it is spelled.
+#[tokio::test]
+async fn two_spellings_of_one_address_are_one_pin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let tray = tray_daemon(&tray_dir).await;
+    let url = ws_of(tray.ready());
+    icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
+        .await
+        .expect("first contact")
+        .expect("not off");
+    // The other spelling, and no identity file: the recorded pin is found.
+    let running = icanhaz::start_with(
+        &remote_at(&format!("{url}/"), &dir.path().join("elsewhere")),
+        &root,
+        &overrides(),
+    )
+    .await
+    .expect("the recorded pin")
+    .expect("not off");
+    assert!(held(running.icanhaz.client()).await);
+    let pins: std::collections::BTreeMap<String, String> = serde_json::from_str(
+        &std::fs::read_to_string(root.join(icanhaz::PINS_FILE)).expect("pins"),
+    )
+    .expect("json");
+    assert_eq!(pins.len(), 1, "{pins:?}");
     tray.stop().await;
 }
 

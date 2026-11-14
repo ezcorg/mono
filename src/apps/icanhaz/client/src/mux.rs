@@ -198,6 +198,21 @@ fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
     ))
 }
 
+/// One spelling per daemon address, for what is keyed by address (an
+/// application's pins): `ws://<ip>:<port>` with the port explicit, an IPv6
+/// address in its canonical form and brackets, no path and no trailing
+/// `/`; `unix:<path>` as given. A host name is lowercased (and refused
+/// where the address is dialled; see [`is_loopback`]).
+pub fn normalized_address(url: &str) -> anyhow::Result<String> {
+    Ok(match dial_of(url).context("read the daemon's address")?.0 {
+        Dial::Unix(path) => format!("unix:{}", path.display()),
+        Dial::Tcp(authority) => match authority.parse::<std::net::SocketAddr>() {
+            Ok(addr) => format!("ws://{addr}"),
+            Err(_) => format!("ws://{}", authority.to_ascii_lowercase()),
+        },
+    })
+}
+
 /// Whether the daemon address `url` stays on this machine: a `unix:` socket,
 /// or a `ws://` URL whose host is a loopback address literal or `localhost`.
 /// Any other name could resolve anywhere, so it is not loopback here.
@@ -760,6 +775,17 @@ mod authority_tests {
             assert_eq!(uri, "ws://localhost/");
         }
         assert!(dial_of("unix:").is_err());
+        // One address, one spelling.
+        for (spelled, normal) in [
+            ("ws://127.0.0.1:7777", "ws://127.0.0.1:7777"),
+            ("ws://127.0.0.1:7777/", "ws://127.0.0.1:7777"),
+            ("ws://127.0.0.1:7777/x?y", "ws://127.0.0.1:7777"),
+            ("ws://127.0.0.1", "ws://127.0.0.1:80"),
+            ("ws://[0:0::1]:7777", "ws://[::1]:7777"),
+            ("unix:/run/x.sock", "unix:/run/x.sock"),
+        ] {
+            assert_eq!(super::normalized_address(spelled).expect("valid"), normal);
+        }
         for (url, loopback) in [
             ("unix:/run/x.sock", true),
             ("ws://127.0.0.1:7777", true),

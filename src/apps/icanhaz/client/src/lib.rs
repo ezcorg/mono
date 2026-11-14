@@ -55,7 +55,7 @@ mod mux;
 pub mod session;
 
 pub use local::{local_pair, LocalClient, LocalListener, LocalStream};
-pub use mux::{is_loopback, MuxClient, KEEPALIVE};
+pub use mux::{is_loopback, normalized_address, MuxClient, KEEPALIVE};
 pub use session::{FixedPin, PinStore, Refused, Session};
 
 // ==============================================================================

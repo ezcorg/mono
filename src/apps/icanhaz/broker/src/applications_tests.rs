@@ -92,6 +92,11 @@ impl Drop for Daemon {
     }
 }
 
+/// A registration nonce, for tests that do not check the reply's signature.
+fn nonce() -> Bytes {
+    Bytes::from_static(&[9; NONCE_LEN])
+}
+
 /// What a test socket is: a client whose every invocation carries one
 /// context, as all invocations on one socket do.
 type Socket = wrpc_transport::tcp::Client<std::net::SocketAddr>;
@@ -159,11 +164,22 @@ impl Daemon {
     async fn app(&mut self, name: &str) -> (Socket, ezcap::Keypair) {
         let key = ezcap::Keypair::generate().expect("key");
         let socket = self.local().await;
-        let pinned = client::register(&socket, (), name, &key.public().to_string(), "test")
-            .await
-            .expect("wrpc")
-            .expect("registered");
-        assert_eq!(pinned, self.identity().to_string());
+        let nonce = [5u8; NONCE_LEN];
+        let reply = client::register(
+            &socket,
+            (),
+            name,
+            &key.public().to_string(),
+            "test",
+            &Bytes::copy_from_slice(&nonce),
+        )
+        .await
+        .expect("wrpc")
+        .expect("registered");
+        // The reply is the daemon's: signed over the name, the key and our
+        // nonce under the identity it names.
+        verify_registration(name, &key.public(), &nonce, &reply, &self.identity())
+            .expect("a signed reply");
         session(&socket, (), name, &key, &self.identity())
             .await
             .expect("session");
@@ -305,7 +321,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
         let socket = d.socket_with(template).await;
         let k = ezcap::Keypair::generate().unwrap().public().to_string();
         assert!(matches!(
-            client::register(&socket, (), "pagey", &k, "x")
+            client::register(&socket, (), "pagey", &k, "x", &nonce())
                 .await
                 .unwrap(),
             Err(Denied::NotAuthorized)
@@ -417,11 +433,18 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
     human.await.expect("the human answered");
     let socket = d.local().await;
     let public = key.public().to_string();
-    let again = quickly(client::register(&socket, (), "witmproxy", &public, "again"))
-        .await
-        .expect("answered without a prompt")
-        .unwrap();
-    assert!(matches!(again, Ok(ref id) if *id == d.identity().to_string()));
+    let again = quickly(client::register(
+        &socket,
+        (),
+        "witmproxy",
+        &public,
+        "again",
+        &nonce(),
+    ))
+    .await
+    .expect("answered without a prompt")
+    .unwrap();
+    assert!(matches!(again, Ok(ref r) if r.identity == d.identity().to_string()));
     let other = ezcap::Keypair::generate().unwrap().public().to_string();
     assert!(matches!(
         quickly(client::register(
@@ -429,7 +452,8 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
             (),
             "witmproxy",
             &other,
-            "takeover"
+            "takeover",
+            &nonce(),
         ))
         .await
         .expect("answered without a prompt")
@@ -454,9 +478,16 @@ async fn a_configured_name_is_never_registered_over_the_wire() {
     d.apps.configure("witmproxy", owner.public()).unwrap();
     let stranger = ezcap::Keypair::generate().unwrap();
     let register = |socket: Socket, key: ezcap::PublicKey| async move {
-        client::register(&socket, (), "witmproxy", &key.to_string(), "i am witmproxy")
-            .await
-            .unwrap()
+        client::register(
+            &socket,
+            (),
+            "witmproxy",
+            &key.to_string(),
+            "i am witmproxy",
+            &nonce(),
+        )
+        .await
+        .unwrap()
     };
     // Before the owner has a session: the stranger's key, and the owner's.
     let socket = d.local().await;
@@ -511,7 +542,7 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
     ] {
         assert!(
             matches!(
-                client::register(&socket, (), name, &key, "x")
+                client::register(&socket, (), name, &key, "x", &nonce())
                     .await
                     .unwrap(),
                 Err(Denied::Unsupported(_))
@@ -523,10 +554,12 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
         .apps
         .configure("https", ezcap::Keypair::generate().unwrap().public())
         .is_err());
-    assert!(client::register(&socket, (), "not-a-key", "garbage", "x")
-        .await
-        .unwrap()
-        .is_err());
+    assert!(
+        client::register(&socket, (), "not-a-key", "garbage", "x", &nonce())
+            .await
+            .unwrap()
+            .is_err()
+    );
 }
 
 #[tokio::test]

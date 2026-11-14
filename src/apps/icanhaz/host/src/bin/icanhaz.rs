@@ -11,6 +11,7 @@
 //!   icanhaz annotate --url U --title T [--field k=v]… [--text …]
 //!   icanhaz annotate --items items.jsonl [--stored] | --rubric
 //!                                                label content under the rubric
+//!   icanhaz identity [--dir <data dir>]          the daemon's public key, to pin
 //!
 //! Every command that talks to a daemon takes `--daemon` (`$ICANHAZ_WS`):
 //! `ws://host:port` for its WebSocket port, or `unix:/path` for the Unix
@@ -47,6 +48,16 @@ enum Cmd {
     /// asks the daemon for an inference grant and an annotate grant lent
     /// it, annotates, prints one JSON line per outcome, revokes both.
     Annotate(AnnotateArgs),
+    /// Print the daemon's identity (its public key), read from the
+    /// `identity.pub` it writes in its data directory: what an application
+    /// (`witm --plugins-icanhaz-pin`) pins to trust it. Read from the file,
+    /// never asked of a socket, which anyone could be answering.
+    Identity {
+        /// The daemon's data directory (default: the user's, `~/.icanhaz`,
+        /// or `$ICANHAZ_DATA_DIR`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -351,6 +362,24 @@ async fn main() -> anyhow::Result<()> {
     let cmd = match cli.cmd {
         Cmd::Capability { cmd } => cmd,
         Cmd::Annotate(args) => return annotate(args).await,
+        Cmd::Identity { dir } => {
+            let dir = dir
+                .or_else(|| std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from))
+                .unwrap_or_else(|| {
+                    icanhaz_host::store::Store::default_path()
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_default()
+                });
+            let identity = icanhaz_client::session::read_identity_file(&dir)
+                .context("read the daemon's identity file")?;
+            println!("{identity}");
+            eprintln!(
+                "fingerprint {}",
+                icanhaz_client::session::fingerprint(&identity)
+            );
+            return Ok(());
+        }
     };
     match cmd {
         Capability::Inspect { wasm, json } => {

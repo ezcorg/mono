@@ -186,6 +186,8 @@ pub struct Services {
     /// `None` when the store could not be opened: the daemon still runs, with
     /// providers from the environment only and no persisted budgets.
     pub store: Option<Store>,
+    /// Where the store, its components and the identity file live.
+    pub data_dir: PathBuf,
     pub providers: Arc<Providers>,
     /// The broker's signing key: persisted in the store (`broker/identity`)
     /// so certificates outlive a restart; ephemeral without one.
@@ -254,6 +256,19 @@ impl Services {
             tracing::warn!("broker identity is ephemeral: certificates will not survive a restart");
             ezcap::Keypair::generate().unwrap_or_else(|e| panic!("no randomness: {e}"))
         });
+        // The data directory: the store's, which holds the components too.
+        let data_dir = components_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        // The public half where a local application reads it to pin, before
+        // it connects (re-review D1: no blind first use). Only a persisted
+        // identity: an ephemeral one is nothing to pin.
+        if store.is_some() {
+            if let Err(e) = write_identity_file(&data_dir, &identity.public()) {
+                tracing::warn!(error = %format!("{e:#}"), "could not write the identity file");
+            }
+        }
         let registry = Arc::new(Registry::new(store.clone(), Self::declared()));
         let components = Arc::new(crate::components::ComponentStore::new(
             components_dir,
@@ -267,6 +282,7 @@ impl Services {
         }
         Self {
             store,
+            data_dir,
             providers,
             identity,
             registry,
@@ -383,6 +399,41 @@ async fn reload(
         }
         _ => {}
     }
+}
+
+/// Write the daemon's public identity to `<dir>/identity.pub`
+/// ([`icanhaz_client::session::IDENTITY_FILE`]): `0600` in a `0700`
+/// directory, written aside and renamed so a reader never sees half of it.
+/// The file is what a local application pins before it ever connects, and
+/// what `icanhaz identity` prints.
+pub fn write_identity_file(dir: &Path, identity: &ezcap::PublicKey) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("restrict {} to its owner", dir.display()))?;
+    }
+    let path = dir.join(icanhaz_client::session::IDENTITY_FILE);
+    let aside = dir.join(format!(".{}.new", icanhaz_client::session::IDENTITY_FILE));
+    {
+        use std::io::Write as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&aside)
+            .with_context(|| format!("create {}", aside.display()))?;
+        writeln!(file, "{identity}").with_context(|| format!("write {}", aside.display()))?;
+        file.sync_all()
+            .with_context(|| format!("sync {}", aside.display()))?;
+    }
+    std::fs::rename(&aside, &path).with_context(|| format!("replace {}", path.display()))?;
+    Ok(())
 }
 
 /// The broker's persisted signing key, generated on first run. Lives in the

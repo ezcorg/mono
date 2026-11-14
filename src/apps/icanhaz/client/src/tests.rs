@@ -294,3 +294,109 @@ async fn a_handshake_abandoned_at_its_deadline_closes_its_socket() {
     assert_eq!(invocations, 1, "`hello` alone was sent");
     daemon.abort();
 }
+
+/// Re-review D1, at the session layer: a stand-in on the daemon's address
+/// that does not know the application (`hello`: not-authorized) and answers
+/// `register` naming the pinned identity it does not hold (a bad signature),
+/// or its own key. Either reply is refused, and nothing is confirmed.
+#[tokio::test]
+async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
+    use crate::bindings::broker::icanhaz::nocap::types::Denied;
+    use crate::session::{is_refused, PinStore};
+
+    struct Recording(ezcap::PublicKey, std::sync::Mutex<Vec<ezcap::PublicKey>>);
+    impl PinStore for Recording {
+        fn pinned(&self) -> anyhow::Result<ezcap::PublicKey> {
+            Ok(self.0)
+        }
+        fn confirm(&self, identity: &ezcap::PublicKey) -> anyhow::Result<()> {
+            self.1.lock().expect("lock").push(*identity);
+            Ok(())
+        }
+    }
+
+    let pinned = ezcap::Keypair::generate().expect("a key").public();
+    let squatter = ezcap::Keypair::generate().expect("a key");
+    for answer_as in [pinned, squatter.public()] {
+        let (client, mut listener) = local_pair();
+        let srv = Arc::new(LocalServer::default());
+        let instance = "icanhaz:nocap/applications@0.1.0";
+        let hellos = srv
+            .serve_values::<(String, Bytes), (Result<applications::DaemonHello, Denied>,)>(
+                instance,
+                "hello",
+                Arc::from([]),
+            )
+            .await
+            .expect("serve hello");
+        let registers = srv
+            .serve_values::<(String, String, String, Bytes), (
+                Result<applications::Registration, Denied>,
+            )>(instance, "register", Arc::from([]))
+            .await
+            .expect("serve register");
+        let registered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handlers = tokio::spawn({
+            let registered = Arc::clone(&registered);
+            let squatter = squatter.clone();
+            async move {
+                let mut hellos = std::pin::pin!(hellos);
+                let mut registers = std::pin::pin!(registers);
+                loop {
+                    tokio::select! {
+                        Some(Ok(((), _, _rx, reply))) = hellos.next() => {
+                            let _ = reply((Err(Denied::NotAuthorized),)).await;
+                        }
+                        Some(Ok(((), (name, key, _reason, nonce), _rx, reply))) = registers.next() => {
+                            registered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            // Signed with the squatter's key whatever it names.
+                            let signature = squatter.sign_message(
+                                crate::session::REGISTER_DOMAIN,
+                                &[name.as_bytes(), key.as_bytes(), &nonce],
+                            );
+                            let _ = reply((Ok(applications::Registration {
+                                identity: answer_as.to_string(),
+                                signature: Bytes::copy_from_slice(&signature),
+                            }),))
+                            .await;
+                        }
+                        else => break,
+                    }
+                }
+            }
+        });
+        let accept = tokio::spawn({
+            let srv = Arc::clone(&srv);
+            async move {
+                while let Some(stream) = listener.accept().await {
+                    let (rx, tx) = tokio::io::split(stream);
+                    let srv = Arc::clone(&srv);
+                    tokio::spawn(async move {
+                        let _ = srv.accept((), tx, rx).await;
+                    });
+                }
+            }
+        });
+        let key = ezcap::Keypair::generate().expect("a key");
+        let pins = Arc::new(Recording(pinned, std::sync::Mutex::new(Vec::new())));
+        struct Shared(Arc<Recording>);
+        impl PinStore for Shared {
+            fn pinned(&self) -> anyhow::Result<ezcap::PublicKey> {
+                self.0.pinned()
+            }
+            fn confirm(&self, identity: &ezcap::PublicKey) -> anyhow::Result<()> {
+                self.0.confirm(identity)
+            }
+        }
+        let session = Session::new("witmproxy", key, Shared(Arc::clone(&pins))).registering("r");
+        let err = session
+            .establish(&client)
+            .await
+            .expect_err("the reply is not the pinned key's");
+        assert!(is_refused(&err), "{err:#}");
+        assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(pins.1.lock().expect("lock").is_empty(), "nothing confirmed");
+        handlers.abort();
+        accept.abort();
+    }
+}

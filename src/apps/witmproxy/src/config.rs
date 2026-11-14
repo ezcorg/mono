@@ -756,7 +756,8 @@ pub struct PluginConfig {
     pub icanhaz: Option<String>,
 
     /// embedded, child: the daemon's data directory (its store, components
-    /// and jail). Unset: `<instance root>/icanhaz`.
+    /// and jail). Unset: `<instance root>/icanhaz`. ws://, unix:: where the
+    /// daemon keeps its data, for its identity file.
     #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
     pub icanhaz_dir: Option<PathBuf>,
 
@@ -778,13 +779,14 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
 
-    /// ws://: trust the daemon at that address as this identity (its
-    /// base64url public key) from now on, replacing the identity witmproxy
-    /// pinned when it first registered there. For a daemon replaced on
-    /// purpose; witmproxy never re-pins by itself, and refuses a daemon
-    /// that answers as anyone but the pinned identity.
-    #[arg(long = "plugins-icanhaz-repin", env = "PLUGINS_ICANHAZ_REPIN")]
-    pub icanhaz_repin: Option<String>,
+    /// ws://, unix:: trust the daemon at that address as this identity (its
+    /// base64url public key, which `icanhaz identity` prints where it runs),
+    /// replacing any identity recorded for it. Without it, witmproxy trusts
+    /// the identity it recorded once a daemon proved it, else the identity
+    /// file of a local daemon (`identity.pub` in `--plugins-icanhaz-dir`, the
+    /// `unix:` socket's directory, or `~/.icanhaz`), else refuses to start.
+    #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
+    pub icanhaz_pin: Option<String>,
 
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
     #[arg(
@@ -1345,7 +1347,8 @@ pub struct PluginScopedConfig {
     pub icanhaz: Option<String>,
 
     /// embedded, child: the daemon's data directory (its store, components
-    /// and jail). Unset: `<instance root>/icanhaz`.
+    /// and jail). Unset: `<instance root>/icanhaz`. ws://, unix:: where the
+    /// daemon keeps its data, for its identity file.
     #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
     pub icanhaz_dir: Option<PathBuf>,
 
@@ -1367,13 +1370,14 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
 
-    /// ws://: trust the daemon at that address as this identity (its
-    /// base64url public key) from now on, replacing the identity witmproxy
-    /// pinned when it first registered there. For a daemon replaced on
-    /// purpose; witmproxy never re-pins by itself, and refuses a daemon
-    /// that answers as anyone but the pinned identity.
-    #[arg(long = "plugins-icanhaz-repin", env = "PLUGINS_ICANHAZ_REPIN")]
-    pub icanhaz_repin: Option<String>,
+    /// ws://, unix:: trust the daemon at that address as this identity (its
+    /// base64url public key, which `icanhaz identity` prints where it runs),
+    /// replacing any identity recorded for it. Without it, witmproxy trusts
+    /// the identity it recorded once a daemon proved it, else the identity
+    /// file of a local daemon (`identity.pub` in `--plugins-icanhaz-dir`, the
+    /// `unix:` socket's directory, or `~/.icanhaz`), else refuses to start.
+    #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
+    pub icanhaz_pin: Option<String>,
 }
 
 impl PluginScopedConfig {
@@ -1391,7 +1395,7 @@ impl PluginScopedConfig {
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
-            repin: self.icanhaz_repin.clone(),
+            pin: self.icanhaz_pin.clone(),
         }
     }
 }
@@ -1411,8 +1415,9 @@ pub struct IcanhazOptions {
     pub bind: Option<String>,
     /// `--plugins-icanhaz-consent`: how an owned daemon decides.
     pub consent: Option<String>,
-    /// `--plugins-icanhaz-repin`: the identity to pin for a `ws://` daemon.
-    pub repin: Option<String>,
+    /// `--plugins-icanhaz-pin`: the identity to trust for a daemon somebody
+    /// else runs.
+    pub pin: Option<String>,
 }
 
 impl PluginConfig {
@@ -1424,7 +1429,7 @@ impl PluginConfig {
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
-            repin: self.icanhaz_repin.clone(),
+            pin: self.icanhaz_pin.clone(),
         }
     }
 }
