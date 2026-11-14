@@ -298,8 +298,10 @@ pub fn apply(
                 Action::Removed
             }
             Mode::Mark => {
-                // The prefix is ASCII and the labels' names were cleaned
-                // when stored, so it adds no hostile text to the page.
+                // The prefix is the labels' names, which are the user's
+                // rubric's words (not ASCII necessarily) cleaned and capped
+                // when stored, and their scores; `mark` JSON-escapes it, so
+                // it cannot break out of the title's string.
                 let prefix = format!(
                     "[{}] ",
                     labels

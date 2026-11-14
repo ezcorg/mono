@@ -63,6 +63,18 @@ pub fn clean(s: &str, max: usize) -> String {
     chars.into_iter().collect()
 }
 
+/// `s` cut to at most `max` bytes, on a character boundary.
+pub fn cut_bytes(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+
 /// `s` for a log line: printable characters as they are, everything
 /// [`is_unsafe`] names as `\u{…}`, and quotes and backslashes escaped so the
 /// value can be quoted. At most `max` characters of `s` are shown.

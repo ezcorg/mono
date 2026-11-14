@@ -37,6 +37,11 @@ pub const REMOVALS_KEY: &str = "s/removals";
 /// How many removals the review page can show.
 pub const MAX_REMOVALS: usize = 200;
 
+/// The most labels a decision keeps (a rubric declares four by default).
+pub const MAX_LABELS: usize = 16;
+/// The longest label name kept, in bytes.
+pub const MAX_LABEL_BYTES: usize = 64;
+
 /// The longest title, channel or reason kept in storage, in characters: a
 /// feed's titles are a hundred or so; a model's reason is two sentences.
 pub const MAX_TEXT: usize = 300;
@@ -99,10 +104,13 @@ impl Decision {
     pub fn new(verdict: Verdict, labels: Vec<Label>, reason: &str) -> Decision {
         Decision {
             verdict,
+            // Bounded however many and however long the annotator sent
+            // (fix round, finding 8).
             labels: labels
                 .into_iter()
+                .take(MAX_LABELS)
                 .map(|l| Label {
-                    name: text::clean(&l.name, 64),
+                    name: text::cut_bytes(text::clean(&l.name, MAX_LABEL_BYTES), MAX_LABEL_BYTES),
                     score: l.score.min(1000),
                 })
                 .collect(),
@@ -202,6 +210,26 @@ pub fn push_removals(list: &mut Vec<Removal>, fresh: Vec<Removal>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fix round, finding 8: a decision's labels are bounded however many
+    /// and however long the annotator sent.
+    #[test]
+    fn a_decisions_labels_are_bounded() {
+        let labels = (0..100)
+            .map(|n| Label {
+                name: format!("{n}{}", "é\u{7}".repeat(100)),
+                score: 2000,
+            })
+            .collect();
+        let d = Decision::new(Verdict::NotWorthIt, labels, &"x".repeat(10_000));
+        assert_eq!(d.labels.len(), MAX_LABELS);
+        for l in &d.labels {
+            assert!(l.name.len() <= MAX_LABEL_BYTES, "{}", l.name.len());
+            assert!(!l.name.chars().any(text::is_unsafe));
+            assert_eq!(l.score, 1000);
+        }
+        assert!(d.reason.chars().count() <= MAX_TEXT);
+    }
 
     fn removal(id: &str, at: u64) -> Removal {
         Removal {
