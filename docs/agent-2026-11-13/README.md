@@ -18,7 +18,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `inference`: icanhaz inference for witmproxy plugins | the daemon's budgets landed; the plugin side waits on `grants` | [inference.md](inference.md) |
 | `annotate`: a labelling capability icanhaz provides | daemon side landed (critiqued, fixed); through witmproxy with `inference` | [annotate.md](annotate.md) |
 | `youtube`: the plugin | the feed layer and fixtures landed; the plugin around it waits on `annotate` through witmproxy | [youtube.md](youtube.md) |
-| `provided`: capabilities an application registers | design critiqued; daemon and client side building | [provided.md](provided.md) |
+| `provided`: capabilities an application registers | daemon and client side landed; witmproxy's two interfaces and the second client are next | [provided.md](provided.md) |
 
 ## What the branch contains
 
@@ -55,6 +55,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `1ef79ddb` | witmproxy holds its plugins' grants at icanhaz (`request-for`), mirrors them for in-process admission (`plugins/mirror.rs`), follows the change feed; the lease flag (default 0); event kinds as opaque grants | decision 2, witmproxy's side | `src/scripts/check-witmproxy.sh`: `grants_e2e` runs one body in `embedded`, `child` and `ws://`: a plugin called in a loop while its storage grant is narrowed (next out-of-scope call denied with the sentence), revoked (unavailable), its event grant revoked (not run); daemon stopped under both lease settings; restarted and reconciled; a wiped store fails closed | landed; Opus-built; adversarial suite unchanged and passing; a revocation reaches the plugin in 13 to 20 ms |
 | `080a62af`, `cce322d3` | a reservation is an upper bound on what a call can be billed (a token a byte of everything sent, fixed overheads, request caps); a stream that ends early pays the larger of the estimate and what the provider reported, and the provider's request is dropped | host review E1, E2 | `cargo test … --lib inference::tests` (a stand-in Anthropic server on loopback) | landed; tests failing first |
 | `58287035` … `87856951` (six commits) | operator rights only in-process or on the daemon's `0600` Unix socket from its own uid; a loopback TCP caller is "a local program" with a page's surface; the CLI uses the socket by default; an `Origin` from another machine is refused; the registry serves only published shared components; `components.published` is filtered; a socket that keeps being refused is closed; the visibility migration runs once | host review E3, E5 to E8, E11, E12 | `src/scripts/check-icanhaz.sh` (real-daemon tests, one as another uid) | landed; tests failing first; gated on main |
+| `0dad4f17`, `37f64d4c`, `e0d60c2d` | one pending hello per live connection and no global cap; an identity file is believed only from its owner, in a directory nobody else can write; a channel names its addresses canonically | host review E4, E9, E10 | the same scripts | landed; tests failing first |
+| `07f600e1` | icanhaz serves a capability a connected application provides: `declare` with `serve`, the mux in both directions with a reset frame and bounded channels (one engine, `icanhaz-client/src/wire.rs`), a WIT-driven decoder, the gate and the forward (`host/src/provided_serve.rs`), parameter caps and store limits outside the guest; the vendored wRPC no longer allocates from a claimed frame length | decision 3, daemon and client side; host review A6, D6, m49/7 | `src/scripts/check-icanhaz.sh` (`provided_tests`, and `host/tests/provided_daemon.rs` against a real `icanhazd`) | landed (daemon side); Opus-built; **needs `/work/handoff/wrpc.bundle`** for the submodule commit; critique with witmproxy's side |
 
 ## The cut taken
 
@@ -152,7 +154,7 @@ stream. No feature work on the lead until 1 and 2 landed.
 | m49/4 | admission precedes charging | `2d1a2956` (reserve, settle) | landed; see A3 |
 | m49/5 | no depth limit on narrowing chains | `bc330851` | landed |
 | m49/6 | a failed write reported to the wrong caller; revoke never flushes | `bc330851` | landed |
-| m49/7 | size limits only in the guest | with `provided` (router caps, store limits) | building |
+| m49/7 | size limits only in the guest | `07f600e1` | landed |
 | m49/8 | pending-hello table evicts the oldest | `957c47a7` (with D4) | landed |
 | m49/9 | subjects carry bidi characters to the prompt | `bc330851` | landed |
 | m49/10 | conventions in `applications.rs` | `bc330851` | landed |
@@ -161,7 +163,7 @@ stream. No feature work on the lead until 1 and 2 landed.
 | A3 | one call's spend is not bounded by the budget | `9d216c52` | landed |
 | A4 | the requester sizes the reservation; a dropped stream keeps it on the provider's day | `cee809cf` | landed |
 | A5 | a grant's counters are not persisted | `1927fdca` | landed |
-| A6 | the mux has no cancel frame | with `provided` (which specifies a reset frame for the same mux) | queued |
+| A6 | the mux has no cancel frame | `07f600e1` (a reset frame; an abandoned call's handler is dropped) | landed |
 | A7 | thinking tokens not counted as produced on error | `33a82970` | landed |
 | A8 | ytfilter removes a mixed shelf whole | the `youtube` stream | queued |
 | A9 | conventions | A1/A2 builder for its files; inference builder for the rest | queued |
@@ -169,7 +171,7 @@ stream. No feature work on the lead until 1 and 2 landed.
 | D1 | re-review of A2: first-contact pinning trusts whoever holds the port | `7468ee5d` | landed |
 | D2 | re-review of A2: `localhost` and no channel binding allow a relay | `deb975d9` | landed |
 | D3, D4, D5, D7, D8 | re-review of A2: the meet's signed-zero pair; hello flood; `bind_unix` window; missing tests; style | `957c47a7` (D5 in `deb975d9`) | landed |
-| D6 | re-review of A2: unbounded mux feeders | with A6, the mux's reset frame, in `provided` | queued |
+| D6 | re-review of A2: unbounded mux feeders | `07f600e1` (bounded per-stream channels, caps per socket and per daemon) | landed |
 | B1 | re-review: float equality (`-0.0 == 0.0`) lets a paired origin skip consent for an always-true scope | `c28e7d64`, and by the maintainer's decision `a4a49ba5`: a pairing skips consent only for byte-identical canonical text; containment decides nothing at consent | landed |
 | B2 | re-review: left-associative chains overflow the stack; any page can abort the daemon | `5ce4aa72` (4 KiB per clause, depth counted) | landed |
 | B3 | re-review: canonical text is not a fixed point past about 63 nested parentheses | `a23ce04a` | landed |
