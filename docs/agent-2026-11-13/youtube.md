@@ -197,70 +197,93 @@ own origin) written down as unfinished.
 ## The live run
 
 Chromium, driven through witmproxy in this VM, on the real site, logged
-out, with `claude-haiku-5-5` behind icanhaz's `inference` (2026-11-14,
-15:31Z to 15:35Z, the branch at `26163f1a`). The scripts are
+out, with `claude-haiku-5-5` behind icanhaz's `inference`. Run twice for
+the record: first against a daemon started by hand (15:31Z, the branch at
+`26163f1a`), then, after the maintainer's decision that in owned modes
+the install is the consent (m70), in the default way: a daemon the proxy
+owns, the default consent, the shipped rubric (17:28Z, at `6e74446d`).
+The second is the one shown here. The scripts are
 [`live/run.sh`](live/run.sh) and [`live/drive.js`](live/drive.js); the
-record they wrote is [`live/record.json`](live/record.json).
+records they wrote are [`live/record.json`](live/record.json) and, for
+the first run, [`live/record-standalone.json`](live/record-standalone.json).
 
 ```sh
 # after build-wasm.sh, cargo build of icanhazd, icanhaz and witm, and the plugin's make
-ICANHAZ_ANTHROPIC_API_KEY=… docs/agent-2026-11-13/live/run.sh up
+ICANHAZ_ANTHROPIC_API_KEY=… docs/agent-2026-11-13/live/run.sh up     # or up-standalone
 docs/agent-2026-11-13/live/run.sh drive "how to be productive" 6avJHaC3C2U
 docs/agent-2026-11-13/live/run.sh down
 ```
 
-**What ran.** `icanhazd` (headless, `ICANHAZ_CONSENT=auto`, a home of its
-own) with the provider configured as a secret setting and the rubric's
-shipped labels and heuristics; the policy, private to the daemon:
-`not-worth-it` when `clickbait`, `low-effort` or `addictive` is 700 or
-more. `witm run --plugins-icanhaz unix:<socket>` with the plugin added;
-its grants were asked for and held at the daemon (seven: connect,
-inbound-content, request, local-storage, clock, the annotator, and the
-inference grant lent to the annotator under
-`state.day_tokens < 500000`). The browser trusted the proxy's root and
-nothing else new (`--ignore-certificate-errors-spki-list`).
+**What ran.** `witm run --plugins-icanhaz child`, nothing else chosen:
+the proxy starts its own `icanhazd`, which approves what the proxy's
+installed plugins ask and nothing anyone else does. The model's key was
+in the proxy's environment, which the child inherits by name. The rubric
+was the shipped one, its policy included (`not-worth-it` when `clickbait`
+or `addictive` is 700 or more, or `low-effort` 800 or more).
+`witm plugin add` asked nobody and said what it granted:
+
+```
+Installed ezco/ytfilter 0.1.0:
+  granted: handle_event_connect (when (connect.host() == "www.youtube.com") || (connect.host() == "m.youtube.com"))
+  granted: handle_event_inbound_content (when ((request.host() == "www.youtube.com") || … "/youtubei/v1/next")))))
+  granted: handle_event_request (when (… && (request.path() == "/__witm/ytfilter/review"))
+  granted: annotator (allow state.day_tokens < 500000)
+  granted: local_storage (allow (call.args.key.startsWith("d/")) || (call.args.key.startsWith("s/")))
+  granted: clock (allow true)
+  granted: logger (allow true)
+```
+
+The browser trusted the proxy's root and nothing else new
+(`--ignore-certificate-errors-spki-list`).
 
 **What happened.** The search page was loaded cold: the plugin had no
 answers, waited its 1.5 s, and let the page through
 ([before](shots/youtube-search-before.jpg)) while the annotation went on
-behind it (three model calls, the last answer 31 s after the page).
-Reloaded a minute later, the feed
-came back without six items ([after](shots/youtube-search-after.jpg)),
-and the plugin's page said which and why
-([review](shots/youtube-review.png)):
+behind it (three model calls, the last answer 32 s after the page).
+Reloaded a minute later, the feed came back without seven items
+([after](shots/youtube-search-after.jpg)), and the plugin's page said
+which and why ([review](shots/youtube-review.png)):
 
 | removed | labels (of 1000) | the annotator's reason |
 |---|---|---|
-| How to Be So Productive it Feels ILLEGAL (Dan Martell) | clickbait 750, addictive 500 | 'Feels ILLEGAL' is an exaggerated hook, and the runtime and newsletter/book promos suggest it is built to hold attention, though the topic is practical. |
-| #1 Productivity Hack (a Short) | clickbait 700, low-effort 600, addictive 500 | The title withholds the actual hack and relies on a curiosity gap to drive the click. |
-| The Secret to High Productivity (a Short) | clickbait 700 | Promises a hidden answer, a classic curiosity hook that likely delivers something generic. |
-| How to Make 24 Hours ➡️ 48 Hours #studytips … (a Short) | clickbait 700 | An impossible-sounding promise that likely overstates a few study tips. |
-| How to Be So Productive It Feels ILLEGAL (No Motivation Needed) (simple, actually) | clickbait 800, addictive 550 | Reuses the same exaggerated hook as a shorter video: repackaged material leaning on curiosity. |
-| How to be so productive it feels illegal (Nischa) | clickbait 800 | Reuses the hook with a vague description; short and thin. The description does hint at a real point, but the title oversells it. |
+| How to Be So Productive it Feels ILLEGAL (Dan Martell) | clickbait 700 | Hyperbolic 'feels ILLEGAL' title and book and newsletter promotion, though the 18-minute long-form format and known author suggest some substantive content. Only the title and metadata are visible, so the nourishing score stays moderate. |
+| #1 Productivity Hack (a Short) | clickbait 700, low-effort 700 | The title withholds the actual hack entirely, and the content is likely thin and mass-produced. |
+| How to Be So Productive It Feels ILLEGAL (No Motivation Needed) (simple, actually) | clickbait 800 | Repeats the same 'feels ILLEGAL' hook as item 0, a curiosity-gap title with exaggerated framing. The 5-minute runtime and 'no motivation needed' angle add a little substance. |
+| 🧅 The Secret To Unconventional Productivity (a Short) | clickbait 700 | Withholds the point behind a curiosity hook, and the emoji-led framing suggests the substance is unlikely to match. |
+| The Secret to High Productivity (a Short) | clickbait 700 | A curiosity-gap title that withholds the point and implies a hidden trick the short likely doesn't offer. |
+| The Smart Way to Get More Done in Less Time #productivity #lifehacks #mrbeast (a Short) | clickbait 700, low-effort 600 | The vague promise of 'the smart way' is padded with hashtags, including an unrelated celebrity tag. |
+| how to STOP BEING LAZY and wasting your life away (no bs) + free schedule (fayefilms) | clickbait 700 | Sensational framing and a sponsor-heavy description suggest engagement bait over substantive insight. |
 
-None of the six was on the page after the reload
-(`shown_after_although_removed` is empty in the record); the two
-sponsored results and everything else were untouched. The watch page of
-a conference talk was loaded the same way: 21 recommendations (talks
-and lectures), nothing judged not worth it, nothing removed. Each
-reload brought a few results the first load had not, and one more model
-call for them. No request failed at the proxy.
+None of the seven was on the page after the reload
+(`shown_after_although_removed` is empty in the record); the sponsored
+results and everything else were untouched. The watch page of a
+conference talk was loaded the same way: 21 recommendations (talks and
+lectures), nothing judged not worth it, nothing removed. Each reload
+brought a few results the first load had not, and one more model call
+for them. No request failed at the proxy.
 
-**A policy edit, live.** With everything still running, the policy was
-changed at the daemon to `not-worth-it: clickbait >= 950` and the search
-loaded again: the five of the six that YouTube offered again were all
-back on the page at the first load
-([`live/record-after-policy-edit.json`](live/record-after-policy-edit.json)),
+The first run, against a daemon started by hand with a policy of 700 on
+all three labels, removed six of the same search (four of them among
+these seven) and nothing from the watch page.
+
+**A policy edit, live.** In the first run, with everything still
+running, the policy was changed at the daemon to
+`not-worth-it: clickbait >= 950` and the search loaded again: the five
+of the six that YouTube offered again were all back on the page at the
+first load
+([`live/record-standalone-after-policy-edit.json`](live/record-standalone-after-policy-edit.json)),
 decided from the stored labels. (The model was called again in that
 pass, for results the earlier loads had not contained.)
+POLICY-OWNED-PLACEHOLDER
 
-**What it cost.** Six model calls for the two surfaces, each loaded
-twice: 28,097 tokens settled against 65,017 reserved at admission (the
-daemon's debug line per call); ten calls and 41,966 tokens with the
-policy pass. At claude-haiku-5-5's output price for every token, which
-overstates it, 0.021 USD.
+**What it cost.** The default-mode run: six model calls for the two
+surfaces, each loaded twice: 27,040 tokens settled against 63,614
+reserved at admission (the daemon's debug line per call). The first run:
+six calls and 28,097 tokens, ten and 41,966 with its policy pass. At
+claude-haiku-5-5's output price for every token, which overstates it,
+0.035 USD for both.
 
-**What the run found.**
+**What the runs found.**
 
 - *The proxy.* On the first attempt the first search rendered and every
   reload, the watch page and the service worker script were 502s:
@@ -273,21 +296,22 @@ overstates it, 0.021 USD.
   first start). Corrected there; the underlying oddities are in
   SESSION.md.
 - *A before/after difference proves nothing by itself.* Of some 35
-  results, 7 were not offered again a minute later with no proxy
-  involved. The script therefore settles the page against the plugin's
-  own list: what it says it removed must be absent, and is.
-- *The model is not a ruler.* Across three runs of the same search the
-  same day, Dan Martell's video scored under the threshold twice and 750
-  once; an earlier run removed a Gamers Nexus video from watch-next
-  (clickbait 700, for a title with "Greed & Corruption" in it), which a
-  person who knows the channel would not call clickbait. A threshold at
-  700 over scores the model gives in fifties is coarse, the annotator
-  sees no thumbnail, and it judges the title more than the video. The
-  review page is how a user finds such a call, the policy is how they
-  move the line, and neither makes the judgement good: that is the
-  rubric's work, and personal fit's (not built).
-- *Not exercised live:* the tray (consent was `auto`; listing, narrowing
-  and revoking are shown by the tray's tests and screenshots, and "the
+  results, six or seven were not offered again a minute later with no
+  proxy involved. The script therefore settles the page against the
+  plugin's own list: what it says it removed must be absent, and is.
+- *The model is not a ruler.* Across four runs of the same search the
+  same day, Dan Martell's video scored under the threshold twice, 750
+  once and 700 once; an earlier run removed a Gamers Nexus video from
+  watch-next (clickbait 700, for a title with "Greed & Corruption" in
+  it), which a person who knows the channel would not call clickbait. A
+  threshold at 700 over scores the model gives in fifties is coarse, the
+  annotator sees no thumbnail, and it judges the title more than the
+  video. The review page is how a user finds such a call, the policy is
+  how they move the line, and neither makes the judgement good: that is
+  the rubric's work, and personal fit's (not built).
+- *Not exercised live:* the tray (in the default mode there is no prompt
+  by design; in the first run consent was `auto`; listing, narrowing and
+  revoking at the tray are shown by its tests and screenshots, and "the
   annotator revoked at the daemon, the next response untouched" by the
   plugin's end-to-end test); mobile; a logged-in home feed.
 

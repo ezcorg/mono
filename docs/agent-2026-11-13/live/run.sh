@@ -16,10 +16,14 @@
 #   docs/agent-2026-11-13/live/run.sh drive "<search query>" <video id>
 #   docs/agent-2026-11-13/live/run.sh down
 #
-# `up` leaves the daemon and the proxy running (their logs in the
-# directory); `drive` runs the browser; `down` stops both. The key is read
-# from the environment and handed to the daemon as a secret setting: it is
-# never printed, and the daemon's settings listing leaves it out.
+# `up` leaves the proxy running with a daemon of its own (`child`, the
+# default consent); `up-standalone` instead starts a daemon first, as a
+# user who runs one would, configures the provider and a policy on it, and
+# points the proxy at its socket. Logs are in the directory. `drive` runs
+# the browser; `down` stops everything. The key is read from the
+# environment and never printed: `up` leaves it there for the proxy's own
+# daemon to inherit; `up-standalone` hands it to the daemon as a secret
+# setting, which the daemon's settings listing leaves out.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -37,6 +41,54 @@ SOCK="$HOME/.icanhaz/icanhazd.sock"
 
 case "${1:-}" in
 up)
+  : "${ICANHAZ_ANTHROPIC_API_KEY:?set the provider key in the environment}"
+  mkdir -p "$HOME"
+
+  # ============================================================================
+  # The default: a daemon the proxy owns, and the install as the consent
+  # ============================================================================
+
+  # `--plugins-icanhaz child` with no consent flag: the proxy starts its own
+  # `icanhazd`, which approves what the proxy's installed plugins ask (the
+  # maintainer's decision, m70). The model's key is the proxy's environment,
+  # which the child inherits by name; no key, no model. The rubric is the
+  # shipped default, its policy included.
+  #
+  # The proxy reaches YouTube directly. Where the machine has an egress
+  # proxy of its own (this VM does, and the provider is reached through
+  # it), the child keeps it for its calls to the provider and YouTube is
+  # exempted, so that there is one interception on trial and not two.
+  if [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
+    export NO_PROXY="${NO_PROXY:+$NO_PROXY,}youtube.com,.youtube.com"
+    export no_proxy="$NO_PROXY"
+  fi
+  # Each model call's settled token figure, from the child (its output is
+  # the proxy's): how the run's cost is read (`grep settled witm.log`).
+  export RUST_LOG="info,icanhaz_host::inference=debug"
+
+  start_proxy() {
+    setsid "$BIN/witm" run --user --plugins-icanhaz child \
+      --proxy-bind-addr "$PROXY_ADDR" >>"$LIVE/witm.log" 2>&1 &
+    echo $! >"$LIVE/witm.pid"
+    for _ in $(seq 150); do
+      (exec 3<>"/dev/tcp/${PROXY_ADDR%:*}/${PROXY_ADDR#*:}") 2>/dev/null && return 0
+      sleep 0.2
+    done
+    echo "the proxy did not open $PROXY_ADDR" >&2
+    return 1
+  }
+  # Started once so that it creates its own database and root certificate,
+  # then stopped while the plugin is added (SESSION.md has why), and the
+  # install says what it granted.
+  start_proxy
+  kill "$(cat "$LIVE/witm.pid")"
+  while kill -0 "$(cat "$LIVE/witm.pid")" 2>/dev/null; do sleep 0.2; done
+  "$BIN/witm" plugin add --user --plugins-icanhaz child "$PLUGIN"
+  start_proxy
+  echo "up: proxy $(cat "$LIVE/witm.pid") on $PROXY_ADDR, its own daemon beside it"
+  ;;
+
+up-standalone)
   : "${ICANHAZ_ANTHROPIC_API_KEY:?set the provider key in the environment}"
   mkdir -p "$HOME"
 
@@ -121,7 +173,7 @@ down)
   ;;
 
 *)
-  echo "usage: $0 up | drive <search query> <video id> | down" >&2
+  echo "usage: $0 up | up-standalone | drive <search query> <video id> | down" >&2
   exit 2
   ;;
 esac

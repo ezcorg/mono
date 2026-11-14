@@ -15,11 +15,12 @@ real model: [youtube.md, "The live run"](youtube.md#the-live-run)
 ([before](shots/youtube-search-before.jpg),
 [after](shots/youtube-search-after.jpg),
 [what it removed and why](shots/youtube-review.png)). Three things to
-know before trusting that sentence: the live run used a headless daemon
-that approves everything, so the tray's part was not in the same session;
-with the default flags a daemon witmproxy owns refuses the plugin's
-model (question 6); and the judgement is a small model's reading of a
-title, coarse at the threshold ("Unfinished" below has the rest).
+know before trusting that sentence: the live run was in the default
+mode, a daemon the proxy owns where the install is the consent (the
+maintainer's decision, m70), so no prompt and no tray were in the
+session; a model is called only if the operator put a key in the proxy's
+environment; and the judgement is a small model's reading of a title,
+coarse at the threshold ("Unfinished" below has the rest).
 
 ## State
 
@@ -86,7 +87,7 @@ title, coarse at the threshold ("Unfinished" below has the rest).
 | `900b7470` | the daemon logs a call's settled token figure at debug level (`RUST_LOG=icanhaz_host::inference=debug`) | a headless daemon had no way to say what a call cost; the ledger needed it | start `icanhazd` with that variable and make a call | landed; by the lead |
 | `ba02bc6b` | the `provided` stream's critique: a storage grant goes with its plugin (`applications.revoke-pinned`, used on removal and on replacement by another publisher; the removal race closed); storage refused for a plugin that holds no storage capability; the plugin list bounded; the CLI prints keys as JSON strings, with deadlines, and says why a default-consent daemon refuses | the stream's one code critique (ten findings) | `src/scripts/check-witmproxy.sh` (`plugins/provided_tests.rs`), `src/scripts/check-icanhaz.sh` (broker `applications_tests.rs`) | landed; Opus-built; gated on the merged tree; one finding recorded, not fixed (W2) |
 | `84bca97e`, `a3dc7efc`, `70ebe6f1`, `7f17567f`, `26163f1a` | the YouTube plugin's critique: icanhaz decides the verdict on every response (the plugin's store only when the daemon is unreachable; a refusal stops the filter); the review page answers only a navigation the user made; outcomes matched by subject; the scans linear and a crafted feed bounded (2,000 items, 1 KiB a string, 16 labels); the documented wait the real one | the stream's one code critique (ten findings) | `src/scripts/check-ytfilter.sh`; `src/scripts/check-witmproxy.sh` (`plugins/ytfilter_tests.rs`: a policy edit both ways with no model call, the daemon stopped, the annotator revoked) | landed; Opus-built; tests failing first; gated on the merged tree |
-| `docs/agent-2026-11-13/live/` | the live run: scripts, the record, screenshots ([before](shots/youtube-search-before.jpg), [after](shots/youtube-search-after.jpg), [the review page](shots/youtube-review.png)) | the brief: "a live run in Chromium through witmproxy in this VM against the real site with the real model, recorded" | [youtube.md, "The live run"](youtube.md#the-live-run): `live/run.sh up`, `drive`, `down` (needs the provider key and the network) | done: six of a search's items removed with labels and reasons, none shown after the reload; a policy edit at the daemon brought them back |
+| `docs/agent-2026-11-13/live/` | the live run: scripts, the records, screenshots ([before](shots/youtube-search-before.jpg), [after](shots/youtube-search-after.jpg), [the review page](shots/youtube-review.png)) | the brief: "a live run in Chromium through witmproxy in this VM against the real site with the real model, recorded"; m70: in the default mode | [youtube.md, "The live run"](youtube.md#the-live-run): `live/run.sh up` (a daemon the proxy owns, the default consent) or `up-standalone`, then `drive`, `down` (needs the provider key and the network) | done twice: in the default mode seven of a search's items removed with labels and reasons, none shown after the reload; against a standalone daemon six, and a policy edit at the daemon brought them back |
 | `49543844` | a Unix socket is bound through a path no longer than its own (was 44 bytes longer, so a socket path over about 64 bytes could not be bound) | the final pass: `witm run --user --plugins-icanhaz child` under a long home directory could not start its daemon | `src/scripts/check-icanhaz.sh` (`a_socket_path_near_the_limit_binds`) | landed; test failing first; by the lead; gated |
 
 ## The cut taken
@@ -187,10 +188,12 @@ its output count includes thinking tokens.
 | 11-14 14:30 to 14:46 | the live run's first attempts (a search page annotated before the proxy's header bug stopped the reloads; then one full run of two surfaces): not measured, the daemon did not yet log usage; by the later runs' size about 33,000 tokens | | | at most 0.017 | 0.02 |
 | 11-14 15:06 | the live run from clean state, six calls (the first with usage logged) | 27,392 in and out together | | at most 0.014 | 0.03 |
 | 11-14 15:31 | the recorded live run on the final code, six calls; then the policy-edit pass, four more | 41,966 in and out together | | at most 0.021 | 0.06 |
+| 11-14 about 17:00 | by accident: a builder ran a test by hand from a shell that exports the key, the test's child daemon inherited it, and the annotator labelled one item under the default rubric (the builder reported it; not measured: by the other runs' proportions about 1,000 tokens) | | | about 0.0005 | 0.06 |
+| 11-14 17:28 | the live run in the default mode (a daemon the proxy owns, default consent, shipped rubric), six calls | 27,040 in and out together | | at most 0.014 | 0.08 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
-token were output: an upper bound. **Total for the mission: at most 0.06
+token were output: an upper bound. **Total for the mission: at most 0.08
 USD of the 30.** Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
@@ -371,10 +374,14 @@ SESSION.md with more detail.
   (question 6): decided (m70), an owned daemon approves what its owner's
   installed plugins ask; see inference.md, "Owned daemons".
 - **No command lists or revokes grants on a headless daemon**, or shows
-  what a grant has spent: the tray does, the `icanhaz` CLI does not. The
-  live run used a headless daemon with `ICANHAZ_CONSENT=auto`; the tray's
-  half (the prompt, the list under the plugin, narrow, revoke) is shown by
-  its tests and screenshots, not in the same session as the browser.
+  what a grant has spent: the tray does, the `icanhaz` CLI does not. This
+  matters most in the default mode, a daemon the proxy owns: there the
+  grants are held and enforced at icanhaz, `witm plugin add` prints them
+  and `witm plugin remove` ends them, but nothing lists them later,
+  narrows one or revokes one alone. "Visible and revocable at icanhaz" is
+  whole only with the tray's daemon (its list, narrow and revoke are
+  shown by its tests and screenshots, not in the same session as the
+  browser).
 - **The review page is on YouTube's origin.** It answers only a top-level
   navigation, which page scripts cannot make and read; a service worker
   of the site sees navigations. A plugin page belongs on the proxy's own
