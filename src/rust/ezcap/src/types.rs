@@ -113,6 +113,11 @@ impl Scope {
     /// the contained one is the result, so the text is the one consent
     /// showed; otherwise their conjunction, `(self) && (other)`. The result
     /// is canonical.
+    ///
+    /// The meet is as sound as [`canon::contains`]: a containment it
+    /// misses only costs a conjunction (safe), but one it wrongly reports
+    /// would adopt the wider side. Literal equality is exact for that reason
+    /// (`-0.0` is not `0.0`; re-review D3).
     pub fn meet(&self, other: &Scope) -> Result<Scope, ScopeError> {
         let mine = self.canonical()?;
         let theirs = other.canonical()?;

@@ -17,13 +17,20 @@ interface applications {
   use ezco:ezcap/types@0.1.0.{scope};
 
   /// The daemon's half of the handshake: its nonce, its public key, and its
-  /// signature over `"icanhaz-app-hello-v1" ‖ name ‖ nonce-a ‖ nonce`.
+  /// signature over `"icanhaz-app-hello-v2" ‖ name ‖ nonce-a ‖ nonce ‖
+  /// channel`, where `channel` is the connection as the daemon sees it:
+  /// `tcp:<client address>><daemon address>`, or `unix:<socket path>`. A
+  /// handshake relayed from another connection names another channel.
   record daemon-hello { nonce: list<u8>, identity: string, signature: list<u8> }
-  /// `nonce` is 32 random bytes the application chose.
+  /// `nonce` is 32 random bytes the application chose. `quota` when too
+  /// many handshakes are in progress at the daemon (try again).
   hello: func(name: string, nonce: list<u8>) -> result<daemon-hello, denied>;
   /// The application's signature over
-  /// `"icanhaz-app-prove-v1" ‖ name ‖ nonce-d ‖ nonce-a`, for the last
-  /// `hello` on this connection. Each nonce answers one `prove`.
+  /// `"icanhaz-app-prove-v2" ‖ name ‖ nonce-d ‖ nonce-a ‖ channel`, for the
+  /// last `hello` on this connection (within 10 s). Each nonce answers one
+  /// `prove`. `revoked`: no such `hello` is pending (say `hello` again);
+  /// `not-authorized`: the signature is not the registered key's over this
+  /// connection.
   prove: func(signature: list<u8>) -> result<_, denied>;
   /// A registration's reply: the daemon's identity and its signature over
   /// `"icanhaz-app-register-v1" ‖ name ‖ public-key ‖ nonce`, so an

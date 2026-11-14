@@ -85,12 +85,19 @@ pub fn long_poll_wait(wait_ms: u32) -> Duration {
     Duration::from_millis(u64::from(wait_ms.min(MAX_WAIT_MS)))
 }
 
-/// Handshakes started and not finished, kept per connection. A pending
+/// Handshakes started and not finished, one per connection. A pending
 /// `hello` is dropped when its connection closes (the transport's
-/// [`AppSessions::forget`] runs this registry's hook) and when its `prove`
-/// arrives; the table is bounded besides: past this many, the oldest is
-/// dropped (its `prove` then fails and the application says `hello` again).
+/// [`AppSessions::forget`] runs this registry's hook), when its `prove`
+/// arrives, and [`PENDING_TTL`] after it was made. The table is bounded:
+/// when it is full a new `hello` is refused (`quota`) rather than an old
+/// one evicted (re-review D4: a flood of hellos used to push the real
+/// application's out, and its `prove` was then refused as if its key were
+/// wrong).
 const MAX_PENDING: usize = 4096;
+
+/// How long a `hello` waits for its `prove`. The application sends it at
+/// once; a pending entry older than this is a socket that went quiet.
+const PENDING_TTL: Duration = Duration::from_secs(10);
 
 /// Names an application may not take: the principal kinds and the schemes a
 /// principal id begins with, so nothing reads one as another, and `local`,
@@ -207,6 +214,8 @@ struct RegisteredRow {
 struct Pending {
     /// The connection as the transport named it when `hello` came.
     channel: String,
+    /// When `hello` came: past [`PENDING_TTL`] the entry answers nothing.
+    at: std::time::Instant,
     name: String,
     nonce_a: [u8; NONCE_LEN],
     nonce_d: [u8; NONCE_LEN],
@@ -239,6 +248,20 @@ impl State {
     fn drop_pending(&mut self, conn: u64) {
         if self.pending.remove(&conn).is_some() {
             self.pending_order.retain(|c| *c != conn);
+        }
+    }
+
+    /// Drop the pending entries older than `ttl` (the order is oldest
+    /// first, so they are at the front).
+    fn expire_pending(&mut self, ttl: Duration) {
+        while let Some(conn) = self.pending_order.front().copied() {
+            match self.pending.get(&conn) {
+                Some(p) if p.at.elapsed() < ttl => break,
+                _ => {
+                    self.pending.remove(&conn);
+                    self.pending_order.pop_front();
+                }
+            }
         }
     }
 
@@ -292,6 +315,7 @@ struct Inner {
     state: Mutex<State>,
     registry: Arc<Mutex<Registry>>,
     max_pending: std::sync::atomic::AtomicUsize,
+    pending_ttl: Mutex<Duration>,
     #[cfg(test)]
     hooks: TestHooks,
 }
@@ -320,6 +344,7 @@ impl Applications {
                 state: Mutex::new(State::default()),
                 registry: Arc::new(Mutex::new(Registry::default())),
                 max_pending: std::sync::atomic::AtomicUsize::new(MAX_PENDING),
+                pending_ttl: Mutex::new(PENDING_TTL),
                 #[cfg(test)]
                 hooks: TestHooks::default(),
             }),
@@ -340,6 +365,15 @@ impl Applications {
     #[cfg(test)]
     pub(crate) fn hooks(&self) -> &TestHooks {
         &self.inner.hooks
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pending_ttl(&self, ttl: Duration) {
+        *self.inner.pending_ttl.lock().unwrap() = ttl;
+    }
+
+    fn pending_ttl(&self) -> Duration {
+        *self.inner.pending_ttl.lock().unwrap()
     }
 
     #[cfg(test)]
@@ -827,10 +861,17 @@ impl<C: AsOrigin + Send + Sync + 'static>
             .inner
             .max_pending
             .load(std::sync::atomic::Ordering::Relaxed);
+        let ttl = self.pending_ttl();
         let mut state = self.state();
         // One handshake in flight per connection: a second `hello` replaces
         // the first, whose nonce then answers nothing.
         state.drop_pending(conn);
+        state.expire_pending(ttl);
+        // Full: this `hello` waits its turn (the application retries), and
+        // nobody's handshake in progress is pushed out.
+        if state.pending.len() >= max_pending {
+            return Ok(Err(Denied::Quota));
+        }
         state.pending.insert(
             conn,
             Pending {
@@ -838,17 +879,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 nonce_a,
                 nonce_d,
                 channel,
+                at: std::time::Instant::now(),
             },
         );
         state.pending_order.push_back(conn);
-        while state.pending.len() > max_pending {
-            match state.pending_order.pop_front() {
-                Some(old) => {
-                    state.pending.remove(&old);
-                }
-                None => break,
-            }
-        }
         Ok(Ok(DaemonHello {
             nonce: Bytes::copy_from_slice(&nonce_d),
             identity,
@@ -861,12 +895,19 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
+        let ttl = self.pending_ttl();
         let mut state = self.state();
         // Taken, not read: whatever the outcome, this nonce answers once.
+        // None, or expired: the handshake this answers is gone (`revoked`,
+        // which the application takes as "say `hello` again", unlike a
+        // signature refused).
         let Some(pending) = state.pending.remove(&conn) else {
-            return Ok(Err(Denied::NotAuthorized));
+            return Ok(Err(Denied::Revoked));
         };
         state.pending_order.retain(|c| *c != conn);
+        if pending.at.elapsed() >= ttl {
+            return Ok(Err(Denied::Revoked));
+        }
         let registered = self
             .registry()
             .by_name

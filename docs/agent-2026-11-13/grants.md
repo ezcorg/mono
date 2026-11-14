@@ -633,10 +633,15 @@ another principal's holdings.
   Narrowing a grant already held needs no consent, because the daemon
   builds it itself as `(held) && (extra)`; the property test still holds
   narrowing to "the child never admits what the parent refuses".
-  Containment is left deciding only what is safe to get wrong: which
-  approvals to forget when a grant is revoked or narrowed (`relates`),
-  and witmproxy's `Scope::meet`, which conjoins whenever neither side
-  contains the other.
+  Containment is left deciding which approvals to forget when a grant is
+  revoked or narrowed (`relates`), and witmproxy's `Scope::meet`. For
+  `meet` only one kind of error is safe (corrected in re-review D3): a
+  false negative (containment missed) conjoins both sides, which is never
+  wider than either; a false positive (a wider answer taken as contained)
+  adopts the wider answer. That is what the signed-zero equality did:
+  proposed `x < 1.0 / -0.0`, answered `x < 1.0 / 0.0`, and the answer was
+  enforced. The literal-equality fix closed it, and witmproxy's tests keep
+  the pair.
 - **B2, stack overflow on long chains.** The parser's loops (member
   access, left-associative operators) built trees without counting their
   depth, and the recursive walks over those trees overflowed the stack:

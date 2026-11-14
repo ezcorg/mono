@@ -925,7 +925,7 @@ async fn a_daemon_beyond_loopback_is_refused_at_start() {
             .expect("refused");
         let text = format!("{err:#}");
         assert!(
-            text.contains("beyond loopback") && text.contains("ssh"),
+            text.contains("beyond loopback") && text.contains("Unix socket"),
             "{text}"
         );
     }

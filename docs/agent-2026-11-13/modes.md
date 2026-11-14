@@ -379,20 +379,91 @@ legitimate registers a configured name). Re-registering at a pinned daemon
 that forgot witmproxy is not automatic (see above). `--plugins-icanhaz` also
 accepts `unix:/path` for a daemon somebody else runs.
 
+### The host's re-review (D1 to D8)
+
+"A1 holds. A2 holds with gaps." Each fixed with its test, D1 and D2 in
+commits of their own, reproduced first.
+
+- **D1. First-contact pinning trusted whoever held the port.** With nothing
+  pinned, witmproxy pinned whatever a `register` reply named, before any
+  handshake had succeeded: another local user on 127.0.0.1:7777 while the
+  tray was down was pinned for good. Now there is no blind first use. A
+  daemon with a persisted identity writes `identity.pub` (`0600`, directory
+  `0700`) in its data directory, and `icanhaz identity` prints it from the
+  file. witmproxy trusts exactly one identity, known before it dials:
+  `--plugins-icanhaz-pin`, else the pin it recorded for the address once a
+  daemon proved it, else the local daemon's identity file. One rule finds
+  the file: `--plugins-icanhaz-dir`, else the `unix:` socket's directory,
+  else `~/.icanhaz`; a file others can read or write is refused. With none,
+  connect mode refuses to start and says to run `icanhaz identity`.
+  `register` now takes a nonce and its reply is signed (domain
+  `icanhaz-app-register-v1`, over the name, the key and the nonce), so
+  registering is safe at any daemon: the reply counts only under the pinned
+  key. I chose extending `register` over a separate daemon-proof call
+  because a registration is the one place an unregistered application
+  needs the daemon's word, and signing it there costs no extra round trip.
+  Nothing is recorded (`PinStore::confirm`) until a session is bound. Pins
+  are keyed by `normalized_address`. `--plugins-icanhaz-repin` is gone:
+  `--plugins-icanhaz-pin` does its job.
+- **D2. `localhost` and an unbound handshake allowed a relay.** `ws://` takes
+  IP literals only, dialled exactly. Both handshake signatures cover the
+  connection (`tcp:<client>><daemon>` as each end sees it, or
+  `unix:<canonical path>`; domains `v2`). The WebSocket transport carries
+  the pair it sees in `ReqCtx.channel`, and a context without one
+  (in-process, WebTransport, iroh) cannot run the handshake. A relayed
+  `hello` fails the application's check, and a relayed `prove` names
+  another socket and binds nobody. The tray and `icanhazd` serve
+  `<data dir>/icanhazd.sock` beside their TCP port, which is how witmproxy
+  should reach a tray on the same machine; `ws://` loopback is the
+  fallback. A consequence: a forwarded connection (`ssh -L`, a tailnet) is a
+  relay too, and is refused (see "What this costs" below).
+- **D3.** `Scope::meet` is only as sound as containment: a missed
+  containment costs a conjunction (safe), but a false one adopts the wider
+  side. With float literals compared as numbers, proposed `x < 1.0 / -0.0`
+  and answered `x < 1.0 / 0.0` adopted the answer. The literal-equality fix
+  closed it; witmproxy's tests keep the pair, and the claim that containment
+  errors are safe at the meet (`grants.md`) is corrected: only false
+  negatives are.
+- **D4.** A flood of more than 4,096 `hello("witmproxy")` evicted
+  witmproxy's pending entry, and its refused `prove` read as "another key
+  registered", fatal at start. Now there is one pending `hello` per
+  connection, dropped with it; a full table refuses a new `hello` (`quota`)
+  instead of evicting; entries expire after 10 s; a `prove` with no pending
+  `hello` is `revoked`. The client takes `revoked` as transient (a fresh
+  `hello`, one retry), and `quota` too; neither is a refusal.
+- **D5.** `bind_unix` binds in a fresh `0700` directory beside the path,
+  sets `0600`, then renames into place: the socket never appears with a
+  wider mode. A process-wide umask would race other threads.
+- **D7.** The meet against a real `icanhazd` (`a_local_tray_is_reached_over_its_unix_socket`);
+  the test that took `localhost` for loopback is gone.
+- **D8.** The bare `?`s and the uncontexted `map_err`s are gone.
+- Not done: D6 (unbounded mux feeders), which goes with the mux's reset
+  frame later.
+
 ### Hostile parties after these changes
 
 - **A local process of the same user** can read witmproxy's key file, as it
   can read the CA key and the database password: same-user processes are
-  inside the trust boundary, as before. Short of that it can connect to the
-  child's socket as an anonymous client and gets what anonymous local gets
-  ("Who may call what" in `grants.md`): it cannot register `witmproxy`, cannot
-  prove witmproxy's key, cannot read or write plugin settings. It can take a
-  dead child's socket path or a down tray's port, and witmproxy sends it a
-  `hello` and nothing else.
-- **A local process of another user** cannot open a child's Unix socket. On
-  a TCP port (an operator-named bind, Windows, the tray) it is as above: the
-  anonymous surface, refused at every application call, unable to pass for
-  the daemon.
+  inside the trust boundary, as before. It could also rewrite the tray's
+  `identity.pub` or witmproxy's pins; that is the same boundary. Short of
+  that it connects as an anonymous client and gets what anonymous local
+  gets ("Who may call what" in `grants.md`). It cannot register `witmproxy`
+  at a child, prove witmproxy's key, read or write plugin settings, or be
+  pinned: if it takes a dead child's socket or a down tray's port,
+  witmproxy sends it a `hello`, and at most a registration carrying
+  witmproxy's public key, and refuses whatever comes back.
+- **A local process of another user** cannot open a Unix socket of a child
+  or of the tray. On a TCP port (an operator-named bind, the tray's `ws://`
+  fallback, Windows) it gets the anonymous surface, and as above cannot be
+  pinned or pass for the daemon. It also cannot relay witmproxy's handshake
+  from another address (`[::1]` in front of `127.0.0.1`): the signatures
+  name the connection, and host names are not dialled at all.
 - **A process on the network path** sees nothing: witmproxy refuses `ws://`
-  beyond loopback, so its traffic to icanhaz never leaves the machine. A
-  forward over SSH or a tailnet is that tunnel's to protect.
+  beyond loopback, so its traffic to icanhaz never leaves the machine.
+
+**What this costs.** A forward is a relay. Through `ssh -L` or a tailnet
+proxy, each end sees a different address pair, so the handshake refuses
+the session, and a daemon on another machine cannot be used at all until
+`wss://` binds the session to its TLS channel instead (TODO). The A2 note
+above recommended such a forward; that advice no longer holds, and the
+start-up refusal now says so.

@@ -244,9 +244,10 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     );
     let sig = Bytes::copy_from_slice(&sig);
     assert!(client::prove(&socket, (), &sig).await.unwrap().is_ok());
+    // No `hello` pending any more: `revoked`, "say hello again".
     assert!(matches!(
         client::prove(&socket, (), &sig).await.unwrap(),
-        Err(Denied::NotAuthorized)
+        Err(Denied::Revoked)
     ));
     // And on another connection, after its own `hello`, the old signature
     // is over the wrong nonce.
@@ -1824,7 +1825,8 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .is_ok());
     let _ = h3;
 
-    // Past the table's bound the oldest is dropped.
+    // At the table's bound a new `hello` is refused; the one in progress
+    // is kept (re-review D4).
     d.apps.set_max_pending(1);
     let first = d.local().await;
     let second = d.local().await;
@@ -1832,15 +1834,13 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .await
         .unwrap()
         .unwrap();
-    let hs = client::hello(&second, (), "witmproxy", &Bytes::copy_from_slice(&a1))
-        .await
-        .unwrap()
-        .unwrap();
+    assert!(matches!(
+        client::hello(&second, (), "witmproxy", &Bytes::copy_from_slice(&a1))
+            .await
+            .unwrap(),
+        Err(Denied::Quota)
+    ));
     assert!(client::prove(&first, (), &prove_for(&hf, &a1))
-        .await
-        .unwrap()
-        .is_err());
-    assert!(client::prove(&second, (), &prove_for(&hs, &a1))
         .await
         .unwrap()
         .is_ok());
@@ -1864,6 +1864,78 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .await
         .unwrap()
         .is_err());
+}
+
+/// Re-review D4: a flood of `hello("witmproxy")` from other sockets fills
+/// the table and is refused there; witmproxy's own handshake in progress is
+/// not pushed out, and its `prove` binds.
+#[tokio::test]
+async fn a_flood_of_hellos_does_not_push_out_a_handshake_in_progress() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (_, key) = d.app("witmproxy").await;
+    d.apps.set_max_pending(8);
+    let own = d.local().await;
+    let nonce_a = [4u8; NONCE_LEN];
+    let hello = client::hello(&own, (), "witmproxy", &Bytes::copy_from_slice(&nonce_a))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut refused = 0;
+    for _ in 0..20 {
+        let flood = d.local().await;
+        if matches!(
+            client::hello(
+                &flood,
+                (),
+                "witmproxy",
+                &Bytes::from_static(&[1; NONCE_LEN])
+            )
+            .await
+            .unwrap(),
+            Err(Denied::Quota)
+        ) {
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 20 - 7, "the table holds 8, witmproxy's among them");
+    let proof = key.sign_message(
+        PROVE_DOMAIN,
+        &[
+            b"witmproxy",
+            hello.nonce.as_ref(),
+            &nonce_a,
+            CHANNEL.as_bytes(),
+        ],
+    );
+    assert!(client::prove(&own, (), &Bytes::copy_from_slice(&proof))
+        .await
+        .unwrap()
+        .is_ok());
+    assert!(client::held(&own, ()).await.unwrap().is_ok());
+}
+
+/// Re-review D4: a `hello` expires (10 s; here at once). Its `prove` is
+/// `revoked`, which the client takes as transient: a fresh `hello` and one
+/// retry, then an error that is not a refusal (not "another key").
+#[tokio::test]
+async fn an_expired_hello_is_a_transient_failure_not_another_key() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (_, key) = d.app("witmproxy").await;
+    d.apps.set_pending_ttl(Duration::ZERO);
+    let socket = d.local().await;
+    let err = session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
+        .await
+        .expect_err("every hello expires at once");
+    assert!(
+        !icanhaz_client::session::is_refused(&err),
+        "transient: {err:#}"
+    );
+    assert!(format!("{err:#}").contains("lost the handshake"), "{err:#}");
+    // With time to answer, the same socket binds.
+    d.apps.set_pending_ttl(Duration::from_secs(10));
+    session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
+        .await
+        .expect("bound");
 }
 
 #[tokio::test]

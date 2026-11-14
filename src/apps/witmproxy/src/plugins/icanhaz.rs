@@ -129,7 +129,8 @@ pub fn application_key(instance_root: &Path) -> Result<ezcap::Keypair> {
             std::fs::create_dir_all(instance_root)
                 .with_context(|| format!("create {}", instance_root.display()))?;
             let key = ezcap::Keypair::generate()
-                .map_err(|e| anyhow::anyhow!("generate witmproxy's application key: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("{e}"))
+                .context("generate witmproxy's application key")?;
             write_new_secret(&path, hex::encode(key.to_bytes()).as_bytes())
                 .with_context(|| format!("write {}", path.display()))?;
             info!(
@@ -312,10 +313,11 @@ async fn connect_remote(
     // TODO: `wss://` with the identity pinned, and then allow it.
     anyhow::ensure!(
         icanhaz_client::is_loopback(url).with_context(|| format!("icanhaz url `{url}`"))?,
-        "--plugins-icanhaz {url}: a daemon beyond loopback is refused (plain ws:// is neither \
-         encrypted nor bound to the session witmproxy proves on it). Reach it over loopback \
-         instead: an SSH forward (`ssh -N -L 7777:127.0.0.1:7777 <host>`) or a tailnet forward to \
-         127.0.0.1, then `--plugins-icanhaz ws://127.0.0.1:7777`"
+        "--plugins-icanhaz {url}: a daemon beyond loopback is refused (plain ws:// is not \
+         encrypted). Run witmproxy on the daemon's machine and reach it over its Unix socket \
+         (`unix:~/.icanhaz/icanhazd.sock`) or `ws://127.0.0.1:<port>`. A forward (ssh -L, a \
+         tailnet) does not help: the handshake names the connection it runs on, and refuses a \
+         relayed one"
     );
     let pins = PinFile::new(instance_root, url).context("open witmproxy's pins")?;
     let identity_dir = identity_dir(url, dir);
@@ -973,6 +975,33 @@ mod tests {
             .await
             .expect("reachable");
         assert!(!caps[0].granted);
+        server.abort();
+    }
+
+    /// Re-review D3: the meet is only as sound as containment. With float
+    /// literals compared as numbers, `1.0 / 0.0` "contained" `1.0 / -0.0`
+    /// and the wider answer (`x < +inf`, against the proposed `x < -inf`)
+    /// was enforced. Both sides are kept now.
+    #[tokio::test]
+    async fn a_signed_zero_does_not_make_a_wider_answer_contained() {
+        let (addr, server) = stand_in("true", "x < 1.0 / 0.0").await;
+        let mut caps = vec![cap(CapabilityKind::LocalStorage, "x < 1.0 / -0.0")];
+        Icanhaz::tcp(addr)
+            .decide("@ezco/noshorts", "r", &mut caps, anything)
+            .await
+            .expect("reachable");
+        assert!(caps[0].granted);
+        let proposed = ezcap::canon::parse("x < 1.0 / -0.0").expect("parses");
+        let enforced = ezcap::canon::parse(&caps[0].inner.scope.allow).expect("parses");
+        assert!(
+            ezcap::canon::contains(&proposed, &enforced),
+            "never wider than proposed: {}",
+            caps[0].inner.scope.allow
+        );
+        assert_ne!(
+            caps[0].inner.scope.allow,
+            ezcap::canon::canonical("x < 1.0 / 0.0").expect("parses")
+        );
         server.abort();
     }
 

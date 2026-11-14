@@ -174,15 +174,27 @@ a daemon that fails gets nothing and is believed in nothing.
   (`ICANHAZ_APPLICATION`), so nobody can register the name `witmproxy` there,
   and witmproxy pins the identity on the child's ready line (read from the
   pipe of the process it started). A restarted child is pinned afresh.
-- `ws://`: loopback only (`127.0.0.0/8`, `::1`, `localhost`, or a `unix:`
-  path); a daemon elsewhere is refused at start, reach it through an SSH or
-  tailnet forward to loopback. On first contact witmproxy registers at the
-  daemon (the tray asks you, showing witmproxy's key fingerprint, which
-  witmproxy logs too) and pins the identity it answers in
-  `<instance root>/icanhaz-pins.json`. A daemon at that address with another
-  identity is refused, with its identity in the error; if you replaced it on
-  purpose, start witmproxy once with `--plugins-icanhaz-repin <identity>`.
-  witmproxy never re-pins by itself.
+- A daemon somebody else runs (the tray, or your own `icanhazd`): on this
+  machine, reach it over its Unix socket,
+  `--plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock`, which only you can
+  open and nobody can relay; `ws://` on a loopback IP literal
+  (`ws://127.0.0.1:7777`, `ws://[::1]:7777`) is the fallback. Host names
+  (`localhost` included) and addresses beyond loopback are refused at start.
+  A daemon on another machine is not reachable for now: the handshake names
+  the connection it runs on, so a forward (`ssh -L`, a tailnet) is refused
+  like any relay, and plain `ws://` is not encrypted (`wss://` is a TODO).
+  witmproxy trusts one identity for it, known before it connects: the one
+  you give (`--plugins-icanhaz-pin <identity>`; `icanhaz identity` prints it
+  where the daemon runs), else the one it recorded once that daemon proved
+  it (`<instance root>/icanhaz-pins.json`, by address), else the daemon's
+  own `identity.pub` (in `--plugins-icanhaz-dir`, the socket's directory, or
+  `~/.icanhaz`). With none it refuses to start and says so. At first
+  contact it registers (the tray asks you, showing witmproxy's key
+  fingerprint, which witmproxy logs too) and accepts the reply only if that
+  identity signed it. A daemon answering as another identity is refused,
+  naming it; if you replaced it on purpose, check it with `icanhaz identity`
+  and start witmproxy with `--plugins-icanhaz-pin <identity>`. witmproxy
+  never re-pins by itself.
 
 Plugin settings live at the daemon in every mode with one, where only
 witmproxy's own session reads and writes them: a local process on the same

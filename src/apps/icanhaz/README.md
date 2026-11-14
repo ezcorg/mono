@@ -185,7 +185,20 @@ Started by another program, `icanhazd` takes the same shape from its
 environment: `ICANHAZ_DATA_DIR`, `ICANHAZ_WS_BIND=127.0.0.1:0`,
 `ICANHAZ_BROWSERS=0`, and `ICANHAZ_EXIT_WITH_PARENT=1` (it exits when its
 stdin closes). Once serving it prints one line on stdout:
-`ICANHAZ_READY ws://127.0.0.1:<port> identity=<base64url key>`.
+`ICANHAZ_READY [unix:<path>] [ws://127.0.0.1:<port>] identity=<base64url key>`.
+
+Every daemon with a data directory (the tray's and a plain `icanhazd`'s is
+`~/.icanhaz`, or `ICANHAZ_DATA_DIR`) keeps two things there for the
+applications on the same machine: `identity.pub` (`0600`, the directory
+`0700`), its public key, which `icanhaz identity` prints and an application
+pins before it ever connects; and `icanhazd.sock` (`0600`, beside the TCP
+port; `ICANHAZ_WS_UNIX` names another path or `none`), the WebSocket only
+this user can open. The application handshake (`applications.hello` and
+`prove`) signs the connection it runs on (the address pair as each end sees
+it, or the socket's path), so a process relaying it from another address
+binds nobody; `register` replies are signed too, over the name, the key and
+a nonce of the application's. The command line takes `--daemon
+unix:<path>` beside `ws://<ip>:<port>`; `ws://` takes IP literals only.
 
 How fast a capability call is (`cargo run --release -p icanhaz-host
 --example bench_calls`: the `greeter` store component through the whole

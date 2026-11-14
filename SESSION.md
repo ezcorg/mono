@@ -1894,3 +1894,21 @@ Found by the second hardening round (host re-review, 2026-11-14):
   not bound an application session, unless an explicit
   `ICANHAZ_REMOTE_LOCAL=1` says otherwise. The check: the accepted
   stream's `peer_addr().ip().is_loopback()`.
+
+Re-review of A1/A2 (D1 to D8), found while fixing:
+
+- With the handshake bound to its connection, a daemon on another
+  machine cannot be used: any forward (`ssh -L`, a tailnet proxy) is a
+  relay and is refused. `wss://` with the session bound to the TLS
+  channel (an exporter) is what would bring remote daemons back.
+- WebTransport and iroh contexts carry no channel, so no application
+  session can be established over them (none is today).
+- The `register` WIT change (a nonce in, a signed `registration` out) is
+  incompatible with daemons and clients built before it; nothing outside
+  this repository speaks it yet.
+- `cargo test -p icanhaz-broker` on its own rebuilds `cel-cxx-ffi` under
+  another feature set and fails in Bazel here; the crates must be built
+  together, as the gate script does.
+- `icanhazd` and the tray now both serve `~/.icanhaz/icanhazd.sock` by
+  default: running both at once fails the second at bind (it already
+  failed on the TCP port).
