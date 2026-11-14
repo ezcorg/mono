@@ -141,7 +141,30 @@ Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
 | setting | default | meaning |
 |---|---|---|
 | `mode` | `remove` | `remove` takes items judged not worth it out of the feed; `mark` keeps them and prefixes their titles with the labels that judged them (`[clickbait 1000] …`): a dry run |
+| `log-removals` | `ids` | what the log says of a removal: `ids` the video's id, its labels and the surface; `full` also its title and the annotator's reason; `off` nothing |
 | `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two seconds more than its wait to read what is stored) |
+
+## What it stores, and who can read it
+
+In the plugin's local storage at witmproxy:
+
+- `d/<rubric version>/<video id>`: what icanhaz said about each video it
+  was asked about (verdict, labels, reason), so **the id of every feed
+  item seen**. With icanhaz deciding every response, this is only the
+  fallback for a daemon that cannot be reached (and, for the cap on fresh
+  asks, how the plugin tells a video it has seen from a new one). Kept
+  until witmproxy's key budget for the plugin (4,096 keys by default) is
+  full; nothing deletes it but removing the plugin.
+- `s/removals`: the last 200 removals, newest first, each with the title,
+  channel, labels, reason, surface and time: what the review page shows.
+- `s/rubric`, `s/asks`: the rubric version last seen, and this minute's
+  count of fresh asks.
+
+Who can read it: the operator of witmproxy (it is in witmproxy's
+database), and any program the operator granted `plugin-storage` for this
+plugin at icanhaz. The log is the operator's too: with `log-removals` at
+its default (`ids`) a removal is logged by id, labels and surface, without
+the title or the reason.
 
 ## The rubric
 

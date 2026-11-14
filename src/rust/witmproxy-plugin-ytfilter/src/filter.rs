@@ -30,6 +30,21 @@ pub struct Settings {
     /// How long a response waits for annotations it does not have yet
     /// (`wait-ms`); what is not ready by then passes through.
     pub deadline_ms: u32,
+    /// What the log says of a removal.
+    pub log_removals: LogRemovals,
+}
+
+/// What one removal's log line carries (`log-removals`). A title and the
+/// model's reason say what the user was shown; the log is read by
+/// whoever operates witmproxy, so the default names only the video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogRemovals {
+    /// The id, the title, the labels, the surface and the reason.
+    Full,
+    /// The id, the labels and the surface: no title, no reason.
+    Ids,
+    /// Nothing.
+    Off,
 }
 
 pub const DEFAULT_DEADLINE_MS: u32 = 1500;
@@ -45,6 +60,7 @@ impl Default for Settings {
         Settings {
             mode: Mode::Remove,
             deadline_ms: DEFAULT_DEADLINE_MS,
+            log_removals: LogRemovals::Ids,
         }
     }
 }
@@ -98,7 +114,22 @@ impl Settings {
                     }
                     settings.deadline_ms = ms as u32;
                 }
-                ("mode", Input::Number(_)) => return Err("mode: a word, not a number".into()),
+                ("log-removals", Input::Text(what)) => {
+                    settings.log_removals = match what.trim() {
+                        "full" => LogRemovals::Full,
+                        "ids" => LogRemovals::Ids,
+                        "off" => LogRemovals::Off,
+                        other => {
+                            return Err(format!(
+                                "log-removals: `{}` is not `full`, `ids` or `off`",
+                                text::for_log(other, 40)
+                            ));
+                        }
+                    }
+                }
+                ("mode" | "log-removals", Input::Number(_)) => {
+                    return Err(format!("{name}: a word, not a number"));
+                }
                 _ => {}
             }
         }
@@ -424,21 +455,26 @@ pub fn apply(
     applied
 }
 
-/// The log line for one removal: every string escaped for a log.
-pub fn log_line(r: &Removal) -> String {
+/// The log line for one removal, as `log-removals` says: every string
+/// escaped for a log; `None` when nothing is logged.
+pub fn log_line(r: &Removal, what: LogRemovals) -> Option<String> {
     let verb = match r.action {
         Action::Removed => "removed",
         Action::Marked => "marked",
     };
     let labels: Vec<&store::Label> = r.labels.iter().collect();
-    format!(
-        "{verb} {} \"{}\" ({}) on {}: {}",
-        r.id,
-        text::for_log(&r.title, 120),
-        text::for_log(&store::labels_line(&labels), 120),
-        r.surface,
-        text::for_log(&r.reason, 200)
-    )
+    let labels = text::for_log(&store::labels_line(&labels), 120);
+    match what {
+        LogRemovals::Off => None,
+        LogRemovals::Ids => Some(format!("{verb} {} ({labels}) on {}", r.id, r.surface)),
+        LogRemovals::Full => Some(format!(
+            "{verb} {} \"{}\" ({labels}) on {}: {}",
+            r.id,
+            text::for_log(&r.title, 120),
+            r.surface,
+            text::for_log(&r.reason, 200)
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -466,7 +502,8 @@ mod tests {
             s,
             Settings {
                 mode: Mode::Mark,
-                deadline_ms: 0
+                deadline_ms: 0,
+                ..Settings::default()
             }
         );
         assert_eq!(
@@ -475,7 +512,14 @@ mod tests {
                 .deadline_ms,
             2500
         );
+        assert_eq!(
+            settings(&[("log-removals", Input::Text("full".into()))])
+                .expect("valid")
+                .log_removals,
+            LogRemovals::Full
+        );
         for bad in [
+            ("log-removals", Input::Text("all".into())),
             ("mode", Input::Text("hide".into())),
             ("deadline-ms", Input::Text("soon".into())),
             ("deadline-ms", Input::Number(-1.0)),
@@ -719,10 +763,20 @@ mod tests {
             (r.id.as_str(), r.title.as_str(), r.action),
             ("aaaaaaaaaaa", "SHOCKING truth", Action::Removed)
         );
+        // The three `log-removals` modes (m73, privacy): the title and the
+        // reason only in `full`.
         assert_eq!(
-            log_line(r),
-            r#"removed aaaaaaaaaaa "SHOCKING truth" (clickbait=1000) on watch-next: rule: \"shocking\""#
+            log_line(r, LogRemovals::Full).as_deref(),
+            Some(
+                r#"removed aaaaaaaaaaa "SHOCKING truth" (clickbait=1000) on watch-next: rule: \"shocking\""#
+            )
         );
+        assert_eq!(
+            log_line(r, LogRemovals::Ids).as_deref(),
+            Some("removed aaaaaaaaaaa (clickbait=1000) on watch-next")
+        );
+        assert_eq!(log_line(r, LogRemovals::Off), None);
+        assert_eq!(Settings::default().log_removals, LogRemovals::Ids);
         let body = feed.encode();
         let again = Feed::parse("application/json", &body)
             .expect("parses")

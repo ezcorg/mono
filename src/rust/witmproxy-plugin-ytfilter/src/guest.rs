@@ -109,6 +109,21 @@ impl Guest for Component {
                 ),
             },
             InputSchema {
+                name: "log-removals".to_string(),
+                input_type: InputType::Select(vec![
+                    "ids".to_string(),
+                    "full".to_string(),
+                    "off".to_string(),
+                ]),
+                optional: true,
+                default: Some(ActualInput::Select("ids".to_string())),
+                description: Some(
+                    "What the log says of a removal. ids: the video's id, the labels and the surface. \
+                     full: also its title and the annotator's reason. off: nothing."
+                        .to_string(),
+                ),
+            },
+            InputSchema {
                 name: "deadline-ms".to_string(),
                 input_type: InputType::Number,
                 optional: true,
@@ -431,7 +446,9 @@ impl Instance {
         };
         let applied = apply(&mut feed, &decisions, self.settings.mode, surface, now);
         for removal in &applied.removals {
-            log.info(log_line(removal)).await;
+            if let Some(line) = log_line(removal, self.settings.log_removals) {
+                log.info(line).await;
+            }
         }
         if !applied.removals.is_empty()
             && let Some(s) = &storage
