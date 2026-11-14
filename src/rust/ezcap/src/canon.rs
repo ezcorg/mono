@@ -267,10 +267,30 @@ fn parse_here(src: &str) -> Result<Expr, ParseError> {
     }
 }
 
-/// The canonical text of `src`: parse, then print. Idempotent: the
-/// canonical text of a canonical text is itself.
+/// The canonical text of `src`: parse, then print.
+///
+/// A fixed point: for every `x` this accepts, `canonical(canonical(x))` is
+/// accepted and equals `canonical(x)`. (The first version claimed that and
+/// was wrong past about 63 nested parentheses: the depth limit counted the
+/// parentheses the printer adds, so a 70-alternative `||` chain, or the
+/// 64th narrowing of one grant, canonicalised once and was then refused.)
+/// What makes it hold: the tree's depth, not its parentheses, is what is
+/// limited (`MAX_DEPTH`); the parser's recursion guard allows three
+/// entries per tree level, the most the printed form needs; and the
+/// printed text is held to `MAX_CLAUSE_BYTES` here, since printing can
+/// lengthen a clause (parentheses, escapes).
 pub fn canonical(src: &str) -> Result<String, ParseError> {
-    parse(src).map(|e| e.to_string())
+    let printed = parse(src)?.to_string();
+    if printed.len() > MAX_CLAUSE_BYTES {
+        return err(
+            format!(
+                "a clause is at most {MAX_CLAUSE_BYTES} bytes, and this one's canonical form is {}",
+                printed.len()
+            ),
+            0,
+        );
+    }
+    Ok(printed)
 }
 
 /// Whether `child` admits no more than `parent`, structurally: the same
@@ -1176,8 +1196,20 @@ impl fmt::Display for Expr {
             // The connectives always parenthesise both sides: the form
             // narrowing has always produced (`(parent) && (extra)`), and the
             // one the consent prompt splits.
+            //
+            // A chain of the same connective prints flat, left to right:
+            // `(a) && (b) && (c)` for `And(And(a, b), c)`, which reads back
+            // as the same tree (both associate to the left). Nesting the
+            // chain in parentheses instead put a hundred-alternative
+            // allow-list, or a grant narrowed a few dozen times, past
+            // cel-cpp's recursion limit (32), which counts parentheses; a
+            // flat chain it balances itself.
             Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), l, r) => {
-                write!(f, "({l}) {} ({r})", op.symbol())
+                match &**l {
+                    Expr::Binary(inner, ..) if inner == op => write!(f, "{l}")?,
+                    _ => write!(f, "({l})")?,
+                }
+                write!(f, " {} ({r})", op.symbol())
             }
             // A relation's operands may be arithmetic without parentheses
             // (`state.tokens + call.args.max_tokens <= 50000`): arithmetic
@@ -1266,7 +1298,10 @@ mod tests {
             ("true", "true"),
             ("a && b", "(a) && (b)"),
             ("(a) && (b)", "(a) && (b)"),
-            ("a && b && c", "((a) && (b)) && (c)"),
+            ("a && b && c", "(a) && (b) && (c)"),
+            ("((a) && (b)) && (c)", "(a) && (b) && (c)"),
+            ("a && (b && c)", "(a) && ((b) && (c))"),
+            ("a || b || c && d", "(a) || (b) || ((c) && (d))"),
             ("a || b && c", "(a) || ((b) && (c))"),
             ("a\n||\tb", "(a) || (b)"),
             ("1 + 2 * 3", "1 + (2 * 3)"),
@@ -1404,6 +1439,43 @@ mod tests {
         }
         let deep = format!("{}x{}", "(".repeat(300), ")".repeat(300));
         assert!(canonical(&deep).is_err());
+    }
+
+    /// Second host review, B3: the canonical text is a fixed point, at the
+    /// limits too: a long `||` chain, a deep tree, a clause whose printed
+    /// form is longer than its source.
+    #[test]
+    fn the_canonical_text_is_a_fixed_point_at_the_limits() {
+        let fixed = |src: &str| {
+            let once = canonical(src).unwrap_or_else(|e| panic!("{}: {e}", src.len()));
+            assert_eq!(canonical(&once).as_deref(), Ok(once.as_str()));
+        };
+        let chain = |n: usize| {
+            (0..n)
+                .map(|i| format!("h == \"s{i}.org\""))
+                .collect::<Vec<_>>()
+                .join(" || ")
+        };
+        fixed(&chain(70));
+        fixed(&chain(100));
+        // The deepest tree accepted, built by narrowing: each conjunction
+        // is a level.
+        let mut narrowed = "x".to_string();
+        for i in 1..MAX_DEPTH / 2 {
+            narrowed = canonical(&format!("({narrowed}) && (y{i})")).expect("narrows");
+        }
+        fixed(&narrowed);
+        let deepest = format!("{}x", "!".repeat(MAX_DEPTH - 1));
+        fixed(&deepest);
+        assert!(
+            canonical(&format!("!{deepest}")).is_err(),
+            "one past the limit"
+        );
+        // A source under 4 KiB whose canonical form is over it is refused,
+        // not accepted and then refused when read back.
+        let escapes = format!("\"{}\"", "\u{202e}".repeat(1000));
+        assert!(escapes.len() <= MAX_CLAUSE_BYTES);
+        assert!(canonical(&escapes).is_err());
     }
 
     /// Second host review, B2: chains built by the parser's loops (member

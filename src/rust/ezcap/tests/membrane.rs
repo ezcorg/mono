@@ -710,3 +710,50 @@ fn containment_never_admits_what_the_parent_refuses() {
     // The generator must actually reach the interesting case often.
     assert!(covered > 200, "only {covered} covered pairs were tried");
 }
+
+/// Second host review, B3: a realistic hundred-host allow-list works end to
+/// end (mint, admit, refuse), as an `in` list and as an `||` chain, and one
+/// grant narrowed a hundred times still compiles: the canonical text each
+/// step stores is read back by the next.
+#[test]
+fn a_hundred_host_allow_list_and_a_hundred_narrowings_work() {
+    let hosts: Vec<String> = (0..100).map(|i| format!("cdn{i}.example.org")).collect();
+    let listed = format!(
+        "call.args.key in [{}]",
+        hosts
+            .iter()
+            .map(|h| format!("\"{h}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let chained = hosts
+        .iter()
+        .map(|h| format!("call.args.key == '{}'", h.trim_end_matches(".example.org")))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let mut m = local_storage();
+    for (allow, admitted) in [
+        (listed.as_str(), "cdn99.example.org"),
+        (chained.as_str(), "cdn99"),
+    ] {
+        let id = mint(&mut m, allow);
+        assert!(
+            m.admit(&id, &Call::new("get").arg("key", admitted)).is_ok(),
+            "{admitted}"
+        );
+        assert!(
+            m.admit(&id, &Call::new("get").arg("key", "evil.example"))
+                .is_err()
+        );
+    }
+    let mut at = mint(&mut m, "true");
+    for i in 0..100 {
+        at = narrow(
+            &mut m,
+            &at,
+            &Narrowing::allow(format!("call.args.key != 'z{i}'")),
+        );
+    }
+    assert!(m.admit(&at, &Call::new("get").arg("key", "a")).is_ok());
+    assert!(m.admit(&at, &Call::new("get").arg("key", "z42")).is_err());
+}

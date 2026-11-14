@@ -634,3 +634,17 @@ another principal's holdings.
   128. Parentheses add no level. The parser recurses once per nesting
   level and spends several KiB of stack per level in a debug build, so a
   clause that nests is parsed on a thread with a 16 MiB stack.
+- **B3, canonical text was not a fixed point.** Past about 63 nested
+  parentheses, a scope could be canonicalised once and then be refused
+  when that text was read back. That covered a 70-alternative `||` chain
+  and the 64th narrowing of one grant. Now:
+  - Depth counts the tree, not the parentheses the printer adds (B2).
+  - A canonical form longer than 4 KiB is refused at the first parse, not
+    the second.
+  - A chain of one connective prints flat (`(a) && (b) && (c)`).
+    Narrowing conjoins as a tree, so it produces that form. A nested
+    chain had also put a long allow-list past cel-cpp's own recursion
+    limit (32).
+
+  A hundred-host allow-list, as an `in` list or as a `||` chain, works
+  end to end, and so does a grant narrowed a hundred times.

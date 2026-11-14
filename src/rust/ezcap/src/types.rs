@@ -229,17 +229,19 @@ pub fn clause_is_closed(expr: &str) -> bool {
     expr.trim().is_empty() || canon::parse(expr).is_ok()
 }
 
+/// `base && extra` in canonical form: built as a tree and printed, so a
+/// chain of narrowings prints the way the printer prints a chain (flat), and
+/// the result is what [`Scope::canonical`] would make of it. A side that does
+/// not parse is conjoined as text, and refused wherever the result is used.
 fn conjoin(base: &str, extra: Option<&str>) -> String {
     match extra.map(str::trim) {
         None | Some("") => base.to_string(),
-        Some(extra) => {
-            // `true && x` is `x`; keep the stored text tidy for the profile.
-            if base.trim() == "true" {
-                extra.to_string()
-            } else {
-                format!("({base}) && ({extra})")
-            }
-        }
+        Some(extra) => match (canon::parse(base), canon::parse(extra)) {
+            // `true && x` is `x` (see `canon::and`).
+            (Ok(b), Ok(e)) => canon::and(b, e).to_string(),
+            _ if base.trim() == "true" => extra.to_string(),
+            _ => format!("({base}) && ({extra})"),
+        },
     }
 }
 
