@@ -226,6 +226,13 @@ impl WitmPlugin {
         .fetch_all(&db.pool)
         .await?;
 
+        // What was decided at install replaces what the manifest says (it
+        // is the same list, decided): appended, every capability was there
+        // twice and the manifest's copy was always granted (second host
+        // review, 3).
+        if !capabilities.is_empty() {
+            plugin.capabilities.clear();
+        }
         for row in capabilities {
             let config_str: String = row.try_get("config")?;
             let granted_flag: bool = row.try_get("granted")?;

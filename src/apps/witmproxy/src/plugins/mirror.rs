@@ -836,10 +836,24 @@ impl Mirror {
     /// What plugin `subject` proposes, replacing what it proposed before
     /// (an install, a reload), and every grant held for it met with it again.
     pub fn set_proposals(&self, subject: &str, caps: &[Capability]) {
+        self.propose(subject, caps, true);
+    }
+
+    /// What plugin `subject` asks for now, granted or not: the proposals an
+    /// install's `decide` meets the daemon's replies with, before anything
+    /// is decided ([`Mirror::set_proposals`] then keeps the granted ones).
+    pub fn set_asked(&self, subject: &str, caps: &[Capability]) {
+        self.propose(subject, caps, false);
+    }
+
+    fn propose(&self, subject: &str, caps: &[Capability], granted_only: bool) {
         {
             let mut st = self.state();
             st.proposals.retain(|(s, _), _| s != subject);
-            for cap in caps {
+            // Only what was granted is proposed (second host review, 3): a
+            // refused capability has nothing held for it enforced, whatever
+            // the daemon still holds.
+            for cap in caps.iter().filter(|c| c.granted || !granted_only) {
                 if let Some(Ok(scope)) = proposal_of(cap) {
                     st.proposals
                         .insert((subject.to_string(), kind_path(&cap.inner.kind)), scope);

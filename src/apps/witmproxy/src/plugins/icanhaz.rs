@@ -88,6 +88,9 @@ pub struct Icanhaz {
     /// `--plugins-icanhaz-lease`: how long the mirror is trusted after the
     /// daemon last answered (zero: for as long as it is away).
     lease: Duration,
+    /// The daemon's identity, when it was pinned or read at start: what the
+    /// mirror's saved copy is bound to (second host review, 7).
+    identity: Option<String>,
     /// `--plugins-inference-timeout-ms`: the bound on one call a plugin
     /// makes on a capability the daemon serves (see [`crate::wasm::served`]).
     inference_timeout: Duration,
@@ -438,7 +441,7 @@ async fn connect_remote(
             "the icanhaz daemon is not reachable yet ({err}); witmproxy connects on first use"
         ),
     }
-    Ok(Icanhaz::new(Client::Mux(client)))
+    Ok(Icanhaz::new(Client::Mux(client)).with_identity(&identity))
 }
 
 /// [`start`], for a one-off command (`witm plugin add`) beside a proxy that
@@ -645,7 +648,7 @@ async fn start_mode(
             // are declared and kept at the child, where only witmproxy's own
             // session reaches them.
             Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Mux(client)),
+                icanhaz: Icanhaz::new(Client::Mux(client)).with_identity(&child.ready().identity),
                 daemon: Some(Daemon::Child(child)),
             }))
         }
@@ -661,7 +664,8 @@ async fn start_mode(
                 .await
                 .context("embed the icanhaz daemon")?;
             Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Local(embedded.client())),
+                icanhaz: Icanhaz::new(Client::Local(embedded.client()))
+                    .with_identity(&embedded.ready().identity),
                 daemon: Some(Daemon::Embedded(embedded)),
             }))
         }
@@ -701,6 +705,7 @@ impl Icanhaz {
         Self {
             client,
             lease: Duration::ZERO,
+            identity: None,
             inference_timeout: DEFAULT_INFERENCE_TIMEOUT,
             #[cfg(test)]
             reply_hook: None,
@@ -732,6 +737,17 @@ impl Icanhaz {
     pub fn with_lease(mut self, lease: Duration) -> Self {
         self.lease = lease;
         self
+    }
+
+    /// The same handle, knowing the daemon's identity.
+    pub fn with_identity(mut self, identity: &ezcap::PublicKey) -> Self {
+        self.identity = Some(identity.to_string());
+        self
+    }
+
+    /// The daemon's identity, when known.
+    pub fn identity(&self) -> Option<&str> {
+        self.identity.as_deref()
     }
 
     /// The mirror's lease (zero: none).
@@ -1009,7 +1025,7 @@ impl Icanhaz {
         reason: &str,
         capabilities: &mut [PluginCapability],
     ) -> Result<()> {
-        mirror.set_proposals(subject, capabilities);
+        mirror.set_asked(subject, capabilities);
         self.declare_kinds()
             .await
             .context("declare the plugin kinds before asking")?;
@@ -1058,6 +1074,8 @@ impl Icanhaz {
                 cap.granted = granted;
             }
         }
+        // What is proposed from now on is what was granted.
+        mirror.set_proposals(subject, capabilities);
         Ok(())
     }
 
@@ -1078,7 +1096,25 @@ impl Icanhaz {
         why: &str,
         keep: impl Fn(&str) -> bool,
     ) -> Result<bool> {
-        let held = mirror.held_for(subject, kind);
+        let mut held = mirror.held_for(subject, kind);
+        // Nothing of this subject is installed: what is held is left over
+        // (a removal whose release did not reach the daemon), and goes
+        // before anything is asked, so a refusal leaves nothing (second
+        // host review, 3).
+        if reuse == Reuse::Never
+            && let Some((old, _)) = held.take()
+        {
+            match self
+                .release(&old)
+                .await
+                .context("release a leftover grant")?
+            {
+                Ok(_) => mirror.released(&old),
+                Err(denied) => {
+                    warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "icanhaz refused to release a leftover grant")
+                }
+            }
+        }
         // Kept without asking (F1): only what an installed plugin of
         // this very publisher holds, for the same component, or for an
         // upgrade whose proposal it contains.
@@ -2368,6 +2404,281 @@ mod tests {
             "one declaration per publisher"
         );
         server.abort();
+    }
+
+    /// Second host review, 3. As found, a refused capability could come
+    /// back: under `Reuse::Never` a leftover grant (from a removal whose
+    /// release did not reach the daemon) was neither released nor kept out
+    /// of the proposals, and a plugin loaded from witmproxy's database had
+    /// every capability twice, one copy always granted. Install with the
+    /// leftover there, refuse, restart: nothing admits.
+    #[tokio::test]
+    async fn a_refused_capability_stays_refused_across_a_restart() {
+        let daemon = in_process(Consent::AutoDeny).await;
+        let digest = daemon.icanhaz.declare_kinds().await.expect("declared");
+        let (db, _db_dir) = crate::test_utils::create_db().await;
+        let registry_over = |db: crate::db::Db| {
+            let mut registry =
+                crate::PluginRegistry::new(db, crate::Runtime::try_default().expect("runtime"))
+                    .expect("registry");
+            registry.set_icanhaz(Some(daemon.icanhaz.clone()));
+            registry
+        };
+        let first = registry_over(db.clone());
+        let mut plugin = test_component(&first).await;
+        let subject = plugin.subject();
+        // What an earlier install left at the daemon.
+        let leftover = daemon
+            .grants
+            .lock()
+            .expect("lock")
+            .issue_for(
+                icanhaz_broker::broker::CapabilityKind::Provided(ProvidedRequest {
+                    kind: kind_path(&CapabilityKind::LocalStorage),
+                    app: daemons::APPLICATION.to_string(),
+                    pinned: Some(subject.clone()),
+                    declaration: Some(digest),
+                }),
+                ezcap::Scope::unrestricted(),
+                String::new(),
+                GrantStore::<icanhaz_broker::broker::CapabilityKind>::FOREVER,
+                icanhaz_broker::broker::Holder::application(daemons::APPLICATION, Some(&subject)),
+                Vec::new(),
+            )
+            .expect("issued");
+        first.prepare_to_install().await.expect("reconciled");
+        first.consent_for(&mut plugin).await.expect("decided");
+        assert!(
+            plugin
+                .capabilities
+                .iter()
+                .filter(|c| c.inner.kind == CapabilityKind::LocalStorage)
+                .all(|c| !c.granted),
+            "refused"
+        );
+        first.register_plugin(plugin).await.expect("registered");
+        let mirror = first.mirror().expect("a mirror");
+        assert!(!mirror.enforces(&subject, &CapabilityKind::LocalStorage));
+        assert!(
+            daemon
+                .icanhaz
+                .held()
+                .await
+                .expect("held")
+                .grants
+                .iter()
+                .all(|g| g.token != leftover),
+            "the leftover was released"
+        );
+        drop(first);
+
+        // Restarted over the same database.
+        let again = registry_over(db);
+        again
+            .prepare_to_install()
+            .await
+            .expect("loaded and reconciled");
+        let loaded = again
+            .plugins()
+            .values()
+            .find(|p| p.subject() == subject)
+            .cloned()
+            .expect("installed");
+        let storage: Vec<_> = loaded
+            .capabilities
+            .iter()
+            .filter(|c| c.inner.kind == CapabilityKind::LocalStorage)
+            .collect();
+        assert_eq!(storage.len(), 1, "each capability once");
+        assert!(!storage[0].granted);
+        let admission = again.mirror().expect("a mirror").provider_admission(
+            &subject,
+            &CapabilityKind::LocalStorage,
+            "x",
+        );
+        assert!(
+            crate::wasm::admit_for_test(&admission, "get", vec![("key", "a".into())], 0).is_err()
+        );
+        daemon.task.abort();
+    }
+
+    /// Second host review, 5. As found, `witm plugin add`'s fallback never
+    /// loaded the saved copy, so its save wrote fresh counters over the
+    /// running proxy's budgets.
+    #[tokio::test]
+    async fn the_commands_save_keeps_the_budgets() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        let (db, _db_dir) = crate::test_utils::create_db().await;
+        let registry_over = |db: crate::db::Db| {
+            let mut registry =
+                crate::PluginRegistry::new(db, crate::Runtime::try_default().expect("runtime"))
+                    .expect("registry");
+            registry.set_icanhaz(Some(daemon.icanhaz.clone()));
+            registry
+        };
+        let proxy = registry_over(db.clone());
+        let mut plugin = test_component(&proxy).await;
+        let subject = plugin.subject();
+        proxy.consent_for(&mut plugin).await.expect("decided");
+        proxy.register_plugin(plugin).await.expect("registered");
+        let mirror = proxy.mirror().expect("a mirror");
+        let admission = mirror.provider_admission(&subject, &CapabilityKind::LocalStorage, "x");
+        for _ in 0..3 {
+            crate::wasm::admit_for_test(&admission, "get", vec![("key", "a".into())], 0)
+                .expect("admitted");
+        }
+        mirror.save().await;
+        let token = mirror
+            .held_for(&subject, &CapabilityKind::LocalStorage)
+            .expect("held")
+            .0;
+        drop(proxy);
+
+        let command = registry_over(db.clone());
+        command.prepare_to_install().await.expect("prepared");
+        let mut again = test_component(&command).await;
+        command.consent_for(&mut again).await.expect("decided");
+        drop(command);
+
+        let later = registry_over(db);
+        later.load_plugins().await.expect("loaded");
+        later.load_saved_grants().await.expect("loaded");
+        assert_eq!(later.grants_counter_for_test(&token, "calls"), Some(3));
+        daemon.task.abort();
+    }
+
+    /// Second host review, 6. As found, a plugin named `noshorts@<the
+    /// victim's fingerprint>` got a subject beginning with the victim's, the
+    /// prompt's reason was the plugin's own text, and nothing said another
+    /// publisher was replacing an installed plugin. Now `@` and `:` are
+    /// refused in a namespace or name, and witmproxy's own words come first
+    /// in the reason: the publisher key, and "replaces <id>, different
+    /// publisher" when that is so.
+    #[tokio::test]
+    async fn the_prompt_says_who_publishes_and_what_it_replaces() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let reasons = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        {
+            let reasons = Arc::clone(&reasons);
+            tokio::spawn(async move {
+                loop {
+                    for req in pending.list() {
+                        reasons.lock().expect("lock").push(req.reason.clone());
+                        pending.resolve(
+                            &req.id,
+                            Some(Approval {
+                                grant: None,
+                                narrowing: None,
+                                via: Vec::new(),
+                                remember: false,
+                                ttl_secs: 60,
+                            }),
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            });
+        }
+        let (registry, _dir) = registry_at(&daemon).await;
+        let mut lookalike = test_component(&registry).await;
+        lookalike.name = format!("{}@{}", lookalike.name, "0".repeat(32));
+        assert!(
+            registry.consent_for(&mut lookalike).await.is_err(),
+            "`@` in a name"
+        );
+        let mut colon = test_component(&registry).await;
+        colon.namespace = "ez:co".to_string();
+        assert!(
+            registry.consent_for(&mut colon).await.is_err(),
+            "`:` in a namespace"
+        );
+
+        let mut installed = test_component(&registry).await;
+        registry.consent_for(&mut installed).await.expect("decided");
+        let mut impostor = installed.clone();
+        registry
+            .register_plugin(installed)
+            .await
+            .expect("registered");
+        reasons.lock().expect("lock").clear();
+        impostor.publickey = vec![7; 32];
+        let fingerprint = impostor
+            .subject()
+            .rsplit('@')
+            .next()
+            .expect("a fingerprint")
+            .to_string();
+        registry.consent_for(&mut impostor).await.expect("decided");
+        let asked = reasons.lock().expect("lock").clone();
+        assert!(!asked.is_empty());
+        for reason in &asked {
+            assert!(reason.contains(&fingerprint), "{reason}");
+            assert!(reason.contains("different publisher"), "{reason}");
+        }
+        daemon.task.abort();
+    }
+
+    /// Second host review, 7. As found, the saved copy named no daemon, so
+    /// after a switch of daemon the old one's grants were served until the
+    /// new one reconciled; and its age was not carried over, so an opt-in
+    /// lease trusted an old copy for another full lease.
+    #[tokio::test]
+    async fn a_saved_copy_is_its_daemons_and_ages() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        let (db, _db_dir) = crate::test_utils::create_db().await;
+        let one = ezcap::Keypair::generate().expect("a key").public();
+        let other = ezcap::Keypair::generate().expect("a key").public();
+        let registry_over = |db: crate::db::Db, icanhaz: Icanhaz| {
+            let mut registry =
+                crate::PluginRegistry::new(db, crate::Runtime::try_default().expect("runtime"))
+                    .expect("registry");
+            registry.set_icanhaz(Some(icanhaz));
+            registry
+        };
+        let first = registry_over(db.clone(), daemon.icanhaz.clone().with_identity(&one));
+        let mut plugin = test_component(&first).await;
+        let subject = plugin.subject();
+        first.consent_for(&mut plugin).await.expect("decided");
+        first.register_plugin(plugin).await.expect("registered");
+        drop(first);
+        daemon.task.abort();
+        let dead: std::net::SocketAddr = "127.0.0.1:1".parse().expect("addr");
+
+        // The same daemon, its copy aged 5 s under a 6 s lease: trusted,
+        // for one second more.
+        sqlx::query("UPDATE icanhaz_mirror_meta SET value = ? WHERE key = 'answered_unix'")
+            .bind((super::super::mirror::unix_now_for_test() - 5).to_string())
+            .execute(&db.pool)
+            .await
+            .expect("aged");
+        let same = registry_over(
+            db.clone(),
+            Icanhaz::tcp(dead)
+                .with_identity(&one)
+                .with_lease(std::time::Duration::from_secs(6)),
+        );
+        same.load_plugins().await.expect("loaded");
+        assert!(same.load_saved_grants().await.expect("loaded") > 0);
+        let lease = Arc::clone(same.mirror().expect("a mirror").lease());
+        assert!(lease.holds());
+        assert!(
+            lease.answered_age() >= std::time::Duration::from_secs(5),
+            "the copy's age carried over: {:?}",
+            lease.answered_age()
+        );
+        drop(same);
+
+        // Another daemon: the copy is not its word, and is discarded.
+        let switched = registry_over(db, Icanhaz::tcp(dead).with_identity(&other));
+        switched.load_plugins().await.expect("loaded");
+        assert_eq!(switched.load_saved_grants().await.expect("loaded"), 0);
+        assert!(
+            !switched
+                .mirror()
+                .expect("a mirror")
+                .enforces(&subject, &CapabilityKind::LocalStorage)
+        );
     }
 
     /// F1: a `.wasm` in `--plugin-dir` is decided like any install.
