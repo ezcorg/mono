@@ -634,13 +634,7 @@ pub async fn run(
     }
 
     let iroh_ep = if config.iroh {
-        let secret = iroh::SecretKey::from_bytes(&broker_key.to_bytes());
-        match iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .secret_key(secret)
-            .alpns(vec![crate::iroh::IROH_ALPN.to_vec()])
-            .bind()
-            .await
-        {
+        match crate::iroh::bind_endpoint(&broker_key, None).await {
             Ok(ep) => Some(ep),
             Err(e) => {
                 tracing::warn!(error = %e, "iroh endpoint unavailable; serving WebSocket + WebTransport only");

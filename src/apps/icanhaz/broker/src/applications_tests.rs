@@ -3234,3 +3234,23 @@ async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() 
     );
     human.abort();
 }
+
+/// Host review of the iroh stream, item 3: the hosts' review list is
+/// bounded, so `register` from a stream of fresh keys cannot grow it without
+/// end, nor bury the entries already there.
+#[test]
+fn the_hosts_review_list_is_bounded() {
+    let hosts = crate::broker::Hosts::shared();
+    let mut hosts = hosts.lock().unwrap();
+    hosts.record_seen("https://first.example", "terminal");
+    for i in 0..10_000 {
+        hosts.record_seen(&format!("peer-{i}"), "registering an application");
+    }
+    let unknown = hosts.list_unknown();
+    assert!(
+        unknown.len() <= crate::broker::MAX_SEEN_HOSTS,
+        "{}",
+        unknown.len()
+    );
+    assert!(unknown.iter().any(|(o, _)| o == "https://first.example"));
+}

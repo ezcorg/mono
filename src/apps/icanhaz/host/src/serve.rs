@@ -494,19 +494,19 @@ where
     loop {
         select! {
             Some((i, n, r)) = broker_i.next() => match r {
-                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
                 Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "broker invocation") }
             },
             Some((i, n, r)) = app_i.next() => match r {
-                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
                 Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "applications invocation") }
             },
             Some((i, n, r)) = cfg_i.next() => match r {
-                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
                 Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "configuration invocation") }
             },
             Some((i, n, r)) = cmp_i.next() => match r {
-                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
                 Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "components invocation") }
             },
             Some(_) = tasks.join_next() => {}
@@ -514,6 +514,43 @@ where
         }
     }
     Ok(())
+}
+
+/// The most control-plane handlers running at once on one transport. Past
+/// it a new invocation is dropped at once (its caller sees the stream end)
+/// rather than queued without bound (host review of the iroh stream,
+/// item 3: the set was unbounded).
+pub const MAX_DRIVEN: usize = 4096;
+
+static DRIVEN_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn spawn_bounded<S, F>(
+    tasks: &mut JoinSet<()>,
+    resets: &Resets<'_, S>,
+    instance: &str,
+    func: &str,
+    fut: F,
+) where
+    S: wrpc_transport::Serve,
+    S::Context: AsOrigin,
+    F: std::future::Future + Send + 'static,
+{
+    if tasks.len() >= MAX_DRIVEN {
+        resets.skip(instance, func);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
+        if DRIVEN_LOG.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+            tracing::warn!(
+                instance,
+                func,
+                "{MAX_DRIVEN} handlers running: an invocation was dropped"
+            );
+        }
+        return;
+    }
+    tasks.spawn(resets.until_reset(instance, func, fut));
 }
 
 // ==============================================================================

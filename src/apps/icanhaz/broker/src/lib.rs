@@ -87,9 +87,10 @@ pub struct ReqCtx {
     /// reading; tests standing in for the operator use [`ReqCtx::operator`].
     pub operator: bool,
     /// Fired when the invocation's stream is reset (its caller gave up, or
-    /// the socket died): the multiplexed WebSocket sets it, and the daemon
+    /// the socket died): the multiplexed WebSocket sets it, and iroh when
+    /// the caller stops the QUIC stream or the connection goes; the daemon
     /// aborts the invocation's handler on it (review finding A6). `None`
-    /// where the transport has no reset (in-process, WebTransport, iroh).
+    /// where the transport has no reset (in-process, WebTransport).
     pub reset: Option<tokio_util::sync::CancellationToken>,
 }
 

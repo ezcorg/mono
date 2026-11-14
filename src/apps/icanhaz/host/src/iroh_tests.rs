@@ -202,3 +202,71 @@ async fn a_peer_silent_mid_handshake_does_not_hold_up_others() {
     one_way.abort();
     server.abort();
 }
+
+/// A broker served over iroh on loopback, for the bound tests.
+async fn served_broker() -> (
+    iroh::EndpointAddr,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
+    let key = ezcap::Keypair::generate().expect("key");
+    let store: Arc<Mutex<GrantStore>> = GrantStore::shared();
+    store.lock().unwrap().set_identity(key.clone());
+    let provider = BrokerProvider::new(store, Consent::AutoApprove, Pairings::shared());
+    let ep = crate::iroh::bind_endpoint(&key, None)
+        .await
+        .expect("bind broker endpoint");
+    let addr = iroh::EndpointAddr::from_parts(ep.id(), [iroh::TransportAddr::Ip(loopback_of(&ep))]);
+    (addr, tokio::spawn(serve_iroh(ep, provider)))
+}
+
+/// Host review of the iroh stream, item 3: one peer may hold at most
+/// `MAX_CONNECTIONS_PER_PEER` connections; past that a new one is closed
+/// at once.
+#[tokio::test]
+async fn one_peer_holds_a_bounded_number_of_connections() {
+    let (addr, server) = served_broker().await;
+    let ep = Endpoint::builder(Minimal).bind().await.expect("bind");
+    let mut held = Vec::new();
+    for _ in 0..crate::iroh::MAX_CONNECTIONS_PER_PEER {
+        let conn = ep.connect(addr.clone(), IROH_ALPN).await.expect("connect");
+        client::identity(&Client::from(conn.clone()), ())
+            .await
+            .expect("served");
+        held.push(conn);
+    }
+    let extra = ep
+        .connect(addr.clone(), IROH_ALPN)
+        .await
+        .expect("handshake");
+    let served = tokio::time::timeout(
+        Duration::from_secs(5),
+        client::identity(&Client::from(extra), ()),
+    )
+    .await
+    .expect("answered or closed promptly");
+    assert!(served.is_err(), "the connection past the cap is closed");
+    server.abort();
+}
+
+/// Item 3: before a session binds, a connection may open only a few
+/// streams at once; the next waits on QUIC's flow control.
+#[tokio::test]
+async fn streams_before_a_session_are_few() {
+    let (addr, server) = served_broker().await;
+    let ep = Endpoint::builder(Minimal).bind().await.expect("bind");
+    let conn = ep.connect(addr, IROH_ALPN).await.expect("connect");
+    let mut open = Vec::new();
+    for _ in 0..crate::iroh::STREAMS_BEFORE_SESSION {
+        // Opened and left silent: each holds its slot.
+        let (mut tx, rx) = conn.open_bi().await.expect("a stream");
+        tx.write_all(&[0]).await.expect("write");
+        open.push((tx, rx));
+    }
+    let next = tokio::time::timeout(Duration::from_millis(800), async {
+        let (mut tx, _rx) = conn.open_bi().await.expect("a stream");
+        tx.write_all(&[0]).await
+    })
+    .await;
+    assert!(next.is_err(), "the stream past the bound waits");
+    server.abort();
+}

@@ -3542,6 +3542,9 @@ fn is_executable(p: &std::path::Path) -> bool {
     }
 }
 
+/// The most hosts the review list (requesters seen while unapproved) keeps.
+pub const MAX_SEEN_HOSTS: usize = 256;
+
 impl Hosts {
     pub fn shared() -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self {
@@ -3605,11 +3608,19 @@ impl Hosts {
 
     /// Record an origin that requested while unapproved — for the app's review list. No
     /// notification is posted (the broker refuses it before reaching the consent surface).
+    ///
+    /// At most [`MAX_SEEN_HOSTS`] hosts are kept, the first seen first: a
+    /// stream of fresh keys (an iroh peer costs nothing to mint) neither
+    /// grows the list without end nor pushes out the entries already there.
+    /// What one host asked for is bounded the same way.
     pub fn record_seen(&mut self, origin: &str, kind: &str) {
-        self.seen
-            .entry(origin.to_string())
-            .or_default()
-            .insert(kind.to_string());
+        if !self.seen.contains_key(origin) && self.seen.len() >= MAX_SEEN_HOSTS {
+            return;
+        }
+        let kinds = self.seen.entry(origin.to_string()).or_default();
+        if kinds.len() < MAX_SEEN_HOSTS {
+            kinds.insert(kind.to_string());
+        }
     }
 
     /// Origins seen requesting but not (yet) approved, with the kinds they asked for.
