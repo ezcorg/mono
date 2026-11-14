@@ -129,7 +129,9 @@ impl InferenceProvider {
         provider: &crate::providers::ProviderConfig,
         req: Request,
     ) -> crate::session::ByteStream {
-        self.relay(self.providers.complete(provider, req), hold)
+        let unseen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let frames = self.providers.complete(provider, req, unseen.clone());
+        self.relay(frames, unseen, hold)
     }
 
     /// Pass a provider's frames on as bytes, settling `hold` exactly once:
@@ -141,9 +143,15 @@ impl InferenceProvider {
     /// frame, which fails to send; the provider's stream is then dropped with
     /// the rest unread, and that frame, generated and billed all the same,
     /// is counted.
+    ///
+    /// What was generated is the text relayed plus `unseen`, which the
+    /// provider advances for output no frame carries (thinking, a tool
+    /// call's JSON as it streams; see `Providers::complete`). A tool-call
+    /// frame is not counted again: its bytes were counted as they streamed.
     fn relay(
         &self,
         frames: impl futures::Stream<Item = Frame> + Send + 'static,
+        unseen: Arc<std::sync::atomic::AtomicUsize>,
         hold: Hold,
     ) -> crate::session::ByteStream {
         let revocation = self
@@ -154,22 +162,25 @@ impl InferenceProvider {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         tokio::spawn(async move {
             let mut frames = Box::pin(frames);
-            // Output bytes the provider generated, as the frames carry them.
-            let mut generated = 0usize;
+            // Output bytes relayed as text; `unseen` has the rest.
+            let mut relayed = 0usize;
+            let generated = |relayed: usize| {
+                relayed.saturating_add(unseen.load(std::sync::atomic::Ordering::Relaxed))
+            };
             let mut settled = false;
             while let Some(frame) = frames.next().await {
                 // Settled before the ending frame is passed on, so a caller
                 // that has read it sees the counters it implies.
                 match &frame {
-                    Frame::Text(text) => generated += text.len(),
-                    Frame::ToolCall(call) => generated += call.name.len() + call.arguments.len(),
+                    Frame::Text(text) => relayed += text.len(),
+                    Frame::ToolCall(_) => {}
                     Frame::Usage { .. } if frame.tokens() > 0 => {
                         hold.settle(frame.tokens()).await;
                         settled = true;
                     }
                     // No real figure: a server that does not report usage.
                     Frame::Usage { .. } | Frame::Error(_) => {
-                        hold.settle_estimate(generated).await;
+                        hold.settle_estimate(generated(relayed)).await;
                         settled = true;
                     }
                 }
@@ -179,7 +190,7 @@ impl InferenceProvider {
                 }
             }
             if !settled {
-                hold.settle_estimate(generated).await;
+                hold.settle_estimate(generated(relayed)).await;
             }
         });
         crate::session::grant_scoped(Box::pin(UnboundedReceiverStream::new(rx)), revocation, ())
@@ -979,6 +990,19 @@ mod tests {
         tokio::sync::mpsc::UnboundedSender<Frame>,
         crate::session::ByteStream,
     ) {
+        let (frames, out, _) = held_counting(grants, token).await;
+        (frames, out)
+    }
+
+    /// [`held`], with the counter the provider reports unseen output on.
+    async fn held_counting(
+        grants: &Arc<Mutex<GrantStore>>,
+        token: &str,
+    ) -> (
+        tokio::sync::mpsc::UnboundedSender<Frame>,
+        crate::session::ByteStream,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
         let me = InferenceProvider::new(grants.clone(), echo());
         let day = today();
         me.providers.load_day("echo", day).await.expect("no store");
@@ -992,8 +1016,9 @@ mod tests {
             )
             .expect("admitted");
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
-        let out = me.relay(UnboundedReceiverStream::new(rx), hold);
-        (tx, out)
+        let unseen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let out = me.relay(UnboundedReceiverStream::new(rx), unseen.clone(), hold);
+        (tx, out, unseen)
     }
 
     /// Host review A4: a caller that goes away before the usage frame is
@@ -1079,6 +1104,20 @@ mod tests {
             counter(&grants, &token, "tokens"),
             4 + 4 + 2 + HELLO_RESERVED
         );
+    }
+
+    /// Host review A7: a provider error after thinking (output the frames
+    /// do not carry) is charged that output, not refunded it.
+    #[tokio::test]
+    async fn a_provider_error_after_thinking_is_charged_the_thinking() {
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000");
+        let (frames, out, unseen) = held_counting(&grants, &token).await;
+        // 21 bytes of thinking: 7 tokens.
+        unseen.fetch_add(21, std::sync::atomic::Ordering::Relaxed);
+        frames.send(Frame::Error("overloaded".to_string())).unwrap();
+        drain(out).await;
+        assert_eq!(counter(&grants, &token, "tokens"), 4 + 7);
     }
 
     /// A narrowed child's calls are reserved against its parent's budget

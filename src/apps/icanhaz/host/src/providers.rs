@@ -18,7 +18,8 @@
 //! environment entries let a headless daemon serve inference with no store.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, RwLock};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, RwLock};
 
 use futures::Stream;
 use serde::{Deserialize, Serialize};
@@ -528,19 +529,30 @@ impl Providers {
 
     /// Stream a completion through `provider`. The stream always ends with
     /// either a `Usage` or an `Error` frame.
+    ///
+    /// `unseen` counts the output bytes the model generated that no frame
+    /// carries (yet): thinking, and a tool call's name and JSON while it
+    /// streams (the call is emitted whole at its end). It is billed output
+    /// all the same, so a stream that ends without a usage figure is charged
+    /// for it (`inference::Hold::settle_estimate`). Reported beside the
+    /// frames rather than as a frame, so the wire format does not change.
     pub fn complete(
         &self,
         provider: &ProviderConfig,
         request: Request,
+        unseen: Arc<AtomicUsize>,
     ) -> impl Stream<Item = Frame> + Send + 'static {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
         let http = self.http.clone();
         let provider = provider.clone();
         tokio::spawn(async move {
             let result = match provider.kind {
+                // The loopback generates nothing it does not send.
                 ProviderKind::Echo => echo::run(&request, &tx),
-                ProviderKind::OpenAi => openai::run(&http, &provider, &request, &tx).await,
-                ProviderKind::Anthropic => anthropic::run(&http, &provider, &request, &tx).await,
+                ProviderKind::OpenAi => openai::run(&http, &provider, &request, &tx, &unseen).await,
+                ProviderKind::Anthropic => {
+                    anthropic::run(&http, &provider, &request, &tx, &unseen).await
+                }
             };
             if let Err(e) = result {
                 let _ = tx.send(Frame::Error(e));
@@ -636,6 +648,7 @@ mod echo {
 mod openai {
     use super::{sse, Frame, ProviderConfig, Request, Sink, ToolCall};
     use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn schema(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({"type": "object"}))
@@ -702,6 +715,10 @@ mod openai {
     #[derive(Default)]
     pub struct State {
         calls: Vec<ToolCall>,
+        /// Output bytes generated that no frame carries yet: tool-call
+        /// fragments, and the reasoning some compatible servers stream
+        /// (`reasoning_content`, `reasoning`) and this client does not relay.
+        pub unseen: usize,
     }
 
     /// Frames in one `data:` payload; `[DONE]` yields nothing.
@@ -721,6 +738,11 @@ mod openai {
             .unwrap_or("");
         if !text.is_empty() {
             out.push(Frame::Text(text.to_string()));
+        }
+        for field in ["reasoning_content", "reasoning"] {
+            if let Some(r) = delta.and_then(|d| d.get(field)).and_then(|r| r.as_str()) {
+                state.unseen += r.len();
+            }
         }
         for tc in delta
             .and_then(|d| d.get("tool_calls"))
@@ -742,9 +764,11 @@ mod openai {
                 }
                 if let Some(name) = tc.pointer("/function/name").and_then(|s| s.as_str()) {
                     call.name.push_str(name);
+                    state.unseen += name.len();
                 }
                 if let Some(args) = tc.pointer("/function/arguments").and_then(|s| s.as_str()) {
                     call.arguments.push_str(args);
+                    state.unseen += args.len();
                 }
             }
         }
@@ -776,6 +800,7 @@ mod openai {
         provider: &ProviderConfig,
         request: &Request,
         tx: &Sink,
+        unseen: &AtomicUsize,
     ) -> Result<(), String> {
         let url = format!(
             "{}/chat/completions",
@@ -801,7 +826,9 @@ mod openai {
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| format!("{}: {e}", provider.name))?;
             for data in parser.push(&String::from_utf8_lossy(&chunk)) {
-                for frame in frames(&mut state, &data) {
+                let frames = frames(&mut state, &data);
+                unseen.store(state.unseen, Ordering::Relaxed);
+                for frame in frames {
                     saw_usage |= matches!(frame, Frame::Usage { .. });
                     if tx.send(frame).is_err() {
                         return Ok(());
@@ -830,6 +857,7 @@ mod openai {
 mod anthropic {
     use super::{sse, Frame, ProviderConfig, Request, Sink, ToolCall};
     use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn json_or_object(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({}))
@@ -928,6 +956,9 @@ mod anthropic {
         input: u64,
         output: u64,
         call: Option<ToolCall>,
+        /// Output bytes generated that no frame carries yet: thinking, and
+        /// a `tool_use` block's name and JSON before the block is emitted.
+        pub unseen: usize,
     }
 
     pub fn frames(state: &mut State, data: &str) -> Vec<Frame> {
@@ -944,6 +975,10 @@ mod anthropic {
             }
             Some("content_block_start") => {
                 if v.pointer("/content_block/type").and_then(|t| t.as_str()) == Some("tool_use") {
+                    state.unseen += v
+                        .pointer("/content_block/name")
+                        .and_then(|s| s.as_str())
+                        .map_or(0, str::len);
                     state.call = Some(ToolCall {
                         id: v
                             .pointer("/content_block/id")
@@ -962,10 +997,14 @@ mod anthropic {
             }
             Some("content_block_delta") => {
                 if let Some(json) = v.pointer("/delta/partial_json").and_then(|t| t.as_str()) {
+                    state.unseen += json.len();
                     if let Some(call) = state.call.as_mut() {
                         call.arguments.push_str(json);
                     }
                     return Vec::new();
+                }
+                if let Some(thinking) = v.pointer("/delta/thinking").and_then(|t| t.as_str()) {
+                    state.unseen += thinking.len();
                 }
                 // Only a `text_delta` is the answer. A thinking model's
                 // `thinking_delta` and `signature_delta` (inside a `thinking`
@@ -1015,6 +1054,7 @@ mod anthropic {
         provider: &ProviderConfig,
         request: &Request,
         tx: &Sink,
+        unseen: &AtomicUsize,
     ) -> Result<(), String> {
         let url = format!("{}/v1/messages", provider.base_url.trim_end_matches('/'));
         let resp = http
@@ -1036,7 +1076,9 @@ mod anthropic {
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| format!("{}: {e}", provider.name))?;
             for data in parser.push(&String::from_utf8_lossy(&chunk)) {
-                for frame in frames(&mut state, &data) {
+                let frames = frames(&mut state, &data);
+                unseen.store(state.unseen, Ordering::Relaxed);
+                for frame in frames {
                     let done = matches!(frame, Frame::Usage { .. } | Frame::Error(_));
                     if tx.send(frame).is_err() || done {
                         return Ok(());
@@ -1236,6 +1278,33 @@ mod tests {
         );
     }
 
+    /// Host review A7: output the frames do not carry (thinking, and a
+    /// tool call's JSON before the call is emitted whole) is counted as
+    /// generated, so a stream that fails after it is charged for it.
+    #[test]
+    fn output_the_frames_do_not_carry_is_counted_as_unseen() {
+        let mut st = anthropic::State::default();
+        for e in [
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The user wants labels."}}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"search"}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"q\""}}"#,
+            r#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"seen"}}"#,
+        ] {
+            anthropic::frames(&mut st, e);
+        }
+        // "The user wants labels." (22), "search" (6) and `{"q"` (4); the
+        // text is a frame, counted where it is relayed.
+        assert_eq!(st.unseen, 22 + 6 + 4);
+
+        let mut st = openai::State::default();
+        let a = r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"search","arguments":"{\"q\":"}}]}}]}"#;
+        openai::frames(&mut st, a);
+        let r = r#"{"choices":[{"delta":{"reasoning_content":"hmm"}}]}"#;
+        openai::frames(&mut st, r);
+        // "search" (6), `{"q":` (5), "hmm" (3).
+        assert_eq!(st.unseen, 6 + 5 + 3);
+    }
+
     #[test]
     fn anthropic_tool_use_blocks_become_tool_call_frames_and_turns() {
         let mut st = anthropic::State::default();
@@ -1329,6 +1398,7 @@ mod tests {
                     system: None,
                     ..Default::default()
                 },
+                Arc::new(AtomicUsize::new(0)),
             )
             .collect()
             .await;
