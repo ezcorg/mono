@@ -277,24 +277,32 @@ cursor, and the mux and the browser stubs already carry plain calls.
   holds for a plugin witmproxy does not know are **left alone** (an
   empty database, or a second instance under the name, must not release
   everything); they are released only when a plugin is removed.
-- **Lease.** The mirror is trusted for `--plugins-icanhaz-lease` seconds
-  (default 30) after the last answered poll (poll wait 10 s). Past that,
-  daemon-held grants admit nothing (`capability-error::unavailable`) and
-  event capabilities do not match, until a reconcile succeeds: a daemon
-  that is gone cannot revoke, so the copy must not outlive it for long.
-  Plugins stop; the proxy keeps carrying traffic. This is a real cost in
-  connect mode (quit the tray app and plugins stop half a minute later)
-  and a lever for whoever can stall the daemon to switch a filtering
-  plugin off; `0` trusts the copy indefinitely. A question for the
-  maintainer.
+- **The mirror outlives an outage, by default.** The maintainer's
+  decision (2026-11-14): `--plugins-icanhaz-lease` defaults to `0`, which
+  trusts the mirror for as long as the daemon is away, for local and
+  remote daemons alike. The reasoning: the mirror only covers what
+  witmproxy serves in-process (event handling, per-plugin storage, the
+  clock); what the daemon serves (inference, annotate) is checked there on
+  every call and simply fails while it is unreachable. So without a lease
+  the worst case is an already trusted plugin keeping its local access
+  for the length of an outage, while with one a filter goes silent
+  whenever the daemon is unreachable or stalled. A positive lease is the
+  opt-in for fail-closed behaviour: past that many seconds since the last
+  answered poll, daemon-held grants admit nothing
+  (`capability-error::unavailable`) and event capabilities do not match,
+  until a reconcile succeeds.
+- Whatever the lease: on reconnect witmproxy reconciles fully (`held`)
+  before it trusts anything new, and a grant that carries an expiry is
+  expired by the mirror on its own clock.
 - Without a daemon (`off`): the store is authoritative and every wanted
   capability is granted as proposed, as today.
 
 ### How late a revocation can be
 
 Connected: the time for the long-poll to return and the mirror to apply
-it (the test measures it; loopback is well under ten milliseconds). On a
-connection that died silently: up to the lease. Calls the daemon admits
+it (the test measures it; loopback is well under ten milliseconds). While
+the daemon is unreachable: not until it is back and the mirror has
+reconciled (the default), or at most the lease (when one is set). Calls the daemon admits
 itself (inference, annotate) have no window.
 
 ## Alternatives
