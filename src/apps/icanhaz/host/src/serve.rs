@@ -906,6 +906,23 @@ async fn serve_ws_connection<S>(
                 drop(ws);
                 return;
             }
+            // Access round 3, E5: off loopback, an `Origin` header alone is
+            // not identity. A browser's claim is faithful only because a
+            // browser on this machine makes it; from another machine any
+            // client can send an approved origin's name and get a page's
+            // surface under it. Refused outright. (The brief allowed an
+            // option naming origins served off loopback, with the pairing
+            // secret required before anything but consent; the daemon has
+            // no per-socket pairing state to require it with, so that half
+            // is not built.)
+            if origin.is_some() && locality == Locality::Remote {
+                tracing::info!(
+                    ?origin,
+                    "browser refused: an origin claimed from another machine is not identity"
+                );
+                drop(ws);
+                return;
+            }
             // One socket → many multiplexed invocations.
             serve_ws_mux(ws, srv, origin, channel, locality, handles, access.sessions).await;
         }
@@ -1201,6 +1218,14 @@ pub async fn serve_webtransport_all(
                                 "WebTransport refused: an anonymous caller from another machine"
                             );
                             anyhow::bail!("refused: anonymous and not local");
+                        }
+                        // E5: nor an origin claimed from another machine.
+                        if template.remote && template.origin.is_some() {
+                            tracing::info!(
+                                peer = %conn.remote_address(),
+                                "WebTransport refused: an origin claimed from another machine"
+                            );
+                            anyhow::bail!("refused: an origin claimed off loopback");
                         }
                         loop {
                             let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;

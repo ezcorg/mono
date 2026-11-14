@@ -917,3 +917,11 @@ and refuses another uid's socket unless the address was named explicitly.
 | `configuration-editor.*` | the bearer of a `configuration` grant (unchanged) |
 | `applications.hello` / `prove` / `register` | anyone not remote; a remote anonymous caller only `hello` and `prove` |
 | WebTransport, iroh | never the operator |
+
+**E5, an `Origin` skipped the non-loopback refusal.** Off loopback, an
+`Origin` claim alone is not identity: a WebSocket handshake that carries
+one from a non-loopback peer is closed, and so is such a WebTransport
+session. The brief allowed an option naming origins served off loopback,
+with the pairing secret required before anything but consent. That half
+is not built: the daemon has no per-socket pairing state to require the
+secret with, so it is refused outright.

@@ -925,3 +925,40 @@ async fn the_sockets_peer_and_owner_are_checked() {
     );
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// Access round 3, E5: off loopback, an `Origin` header alone is not
+/// identity. A network client on a daemon bound to a non-loopback address
+/// and serving browsers could claim an approved origin and get a page's
+/// surface under its name. Such a handshake is refused outright.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_origin_claimed_from_another_machine_is_refused() {
+    let Some(ip) = non_loopback_address() else {
+        panic!("this test needs a non-loopback interface address");
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bind = std::net::SocketAddr::new(ip, 0).to_string();
+    let mut daemon = start_with(
+        dir.path(),
+        &[],
+        &[("ICANHAZ_WS_BIND", &bind), ("ICANHAZ_BROWSERS", "1")],
+    )
+    .await;
+    let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
+    let call = Duration::from_secs(10);
+    let granted = tokio::time::timeout(call, broker::granted(&page, ()))
+        .await
+        .expect("answered");
+    assert!(
+        granted.is_err(),
+        "an origin claimed from another machine was served: {granted:?}"
+    );
+    let want = CapabilityKind::Configuration(ConfigurationRequest {
+        capability: "annotate".to_string(),
+        write: false,
+    });
+    let asked = tokio::time::timeout(call, broker::request(&page, (), &want, "r", None))
+        .await
+        .expect("answered");
+    assert!(asked.is_err(), "and could ask for grants: {asked:?}");
+    daemon.child.kill().await.expect("stop icanhazd");
+}
