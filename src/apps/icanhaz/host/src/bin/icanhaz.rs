@@ -473,8 +473,8 @@ fn compose(paths: &[PathBuf], out: &PathBuf) -> anyhow::Result<()> {
     for path in paths {
         parts.push(std::fs::read(path).with_context(|| format!("read {}", path.display()))?);
     }
-    let bytes = components::compose(&parts)?;
-    let info = components::validate(&bytes)?;
+    let bytes = components::compose(&parts).context("compose the components")?;
+    let info = components::validate(&bytes).context("validate the composition")?;
     std::fs::write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
     print_info(&info, false)?;
     Ok(())
@@ -544,7 +544,9 @@ async fn main() -> anyhow::Result<()> {
                     .context("call components.fetch")?
                 {
                     Ok(info) => {
-                        set_visibility(&client, &info.hash, visibility).await?;
+                        set_visibility(&client, &info.hash, visibility)
+                            .await
+                            .context("set the fetched component's visibility")?;
                         println!("{}", info.hash);
                     }
                     Err(e) => bail!("{e}"),
@@ -566,7 +568,9 @@ async fn main() -> anyhow::Result<()> {
                 Ok(info) => {
                     // Added private, as everything is; `shared` is then set
                     // through the grant, as any later change would be.
-                    set_visibility(&client, &info.hash, visibility).await?;
+                    set_visibility(&client, &info.hash, visibility)
+                        .await
+                        .context("set the added component's visibility")?;
                     println!("{}", info.hash);
                 }
                 Err(e) => bail!("{e}"),
@@ -578,7 +582,9 @@ async fn main() -> anyhow::Result<()> {
                 Some(set) => {
                     let visibility = components::Visibility::parse(&set)?;
                     // Set exactly what was asked, private included.
-                    set_visibility_always(&client, &hash, visibility).await?;
+                    set_visibility_always(&client, &hash, visibility)
+                        .await
+                        .context("set the component's visibility")?;
                     println!("{hash}\t{}", visibility.as_str());
                 }
                 None => match components_client::get_visibility(&client, (), &hash)
@@ -738,7 +744,8 @@ async fn main() -> anyhow::Result<()> {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match components_client::get(&client, (), &hash).await? {
                 Ok(bytes) => {
-                    std::fs::write(&out, &bytes)?;
+                    std::fs::write(&out, &bytes)
+                        .with_context(|| format!("write {}", out.display()))?;
                     println!("{} ({} bytes)", out.display(), bytes.len());
                 }
                 Err(e) => bail!("{e}"),

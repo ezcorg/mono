@@ -946,3 +946,10 @@ id and queued an end frame on the unbounded writer. A socket is now closed
 after 16 refused invocations, counted, not measured by the set's size: a
 client that ends each refused id would keep the set small. A client doing
 the handshake needs none.
+
+**E12.** The visibility migration runs once: a marker row
+(`components/migrated:visibility`) says it ran, so a downgrade that rewrites
+rows without the field cannot make a later start flip an explicitly private
+published component back to shared. The two `unwrap()`s the review named
+in `applications.rs` are `expect`s with their reason, and the `?`s in
+`bin/icanhaz.rs`, `components.rs` and `serve.rs` carry `.context()`.

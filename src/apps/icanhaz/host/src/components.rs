@@ -322,6 +322,10 @@ impl ComponentStore {
 
 const OWNER: &str = "components";
 
+/// The row that says the visibility migration ran (not under `sha256:`, so
+/// no listing takes it for a component).
+const VISIBILITY_MIGRATED: &str = "migrated:visibility";
+
 /// Components on disk, by hash, with metadata in the store.
 pub struct ComponentStore {
     dir: PathBuf,
@@ -555,10 +559,28 @@ impl ComponentStore {
     /// existed: `shared` if this daemon's registry publishes it (the
     /// operator deliberately made it available), else `private`. Rows that
     /// have one are untouched. Returns how many were decided.
+    ///
+    /// Once (access round 3, E12): a marker row says it ran, and a later
+    /// start decides nothing. A downgrade that rewrites rows without the
+    /// field must not let the next start flip a component the operator
+    /// made private back to shared because it is published; after the
+    /// marker, a row without the field reads as private.
     pub async fn migrate_visibility(&self, published: &std::collections::HashSet<String>) -> usize {
         let Some(store) = &self.store else {
             return 0;
         };
+        match store.state_get(OWNER, VISIBILITY_MIGRATED).await {
+            Ok(Some(_)) => return 0,
+            Ok(None) => {}
+            Err(err) => {
+                // Unreadable: decide nothing rather than risk a second run.
+                tracing::warn!(
+                    ?err,
+                    "visibility migration marker unreadable; not migrating"
+                );
+                return 0;
+            }
+        }
         let mut decided = 0;
         for mut info in self.list().await {
             if info.visibility.is_some() {
@@ -581,6 +603,9 @@ impl ComponentStore {
         if decided > 0 {
             tracing::info!(decided, "component visibility migrated");
         }
+        if let Err(err) = store.state_set(OWNER, VISIBILITY_MIGRATED, b"1").await {
+            tracing::warn!(?err, "visibility migration marker not written");
+        }
         decided
     }
 
@@ -591,7 +616,10 @@ impl ComponentStore {
             std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
         }
         if let Some(store) = &self.store {
-            store.state_delete(OWNER, hash).await?;
+            store
+                .state_delete(OWNER, hash)
+                .await
+                .with_context(|| format!("forget {hash}'s row"))?;
         }
         Ok(existed)
     }
@@ -1702,6 +1730,46 @@ mod tests {
             store.visibility(&hashes[0]).await,
             Some(Visibility::Shared),
             "re-adding keeps it"
+        );
+    }
+
+    /// Access round 3, E12: the migration runs once. A downgrade that
+    /// rewrites rows without the field (an older daemon re-adding a
+    /// component writes none) must not let the next start flip a component
+    /// the operator made private back to shared because it is published.
+    #[tokio::test]
+    async fn the_migration_runs_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store opens");
+        let store = ComponentStore::new(dir.path().join("components"), Some(db.clone()));
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/greeter.wasm"
+        ))
+        .expect("greeter.wasm fixture");
+        let info = store.add(&greeter, None).await.expect("added");
+        let published: std::collections::HashSet<String> = [info.hash.clone()].into();
+        // The first start migrates (nothing to decide here: the row is new).
+        store.migrate_visibility(&published).await;
+        // The operator made it private explicitly; then a downgraded daemon
+        // rewrote the row without the field.
+        store
+            .set_visibility(&info.hash, Visibility::Private)
+            .await
+            .unwrap();
+        let mut row = serde_json::to_value(store.find(&info.hash).await.unwrap()).unwrap();
+        row.as_object_mut().unwrap().remove("visibility");
+        db.state_set(OWNER, &info.hash, &serde_json::to_vec(&row).unwrap())
+            .await
+            .unwrap();
+        // The next start does not decide it again.
+        assert_eq!(store.migrate_visibility(&published).await, 0);
+        assert_eq!(
+            store.visibility(&info.hash).await,
+            Some(Visibility::Private)
         );
     }
 

@@ -159,7 +159,10 @@ impl ComponentsServe {
                 continue;
             }
             let router = self.router_for(iface)?;
-            let bytes = self.components.get(&info.hash)?;
+            let bytes = self
+                .components
+                .get(&info.hash)
+                .with_context(|| format!("read component {}", info.hash))?;
             let engine = router.engine().clone();
             let component = tokio::task::spawn_blocking(move || {
                 wasmtime::component::Component::new(&engine, &bytes)
