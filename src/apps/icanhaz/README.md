@@ -136,7 +136,9 @@ ICANHAZ_CONSENT=auto cargo run --bin icanhazd
 `icanhazd` reads `ICANHAZ_WS_BIND`, `ICANHAZ_WT_BIND` (`none` for either
 serves none; `127.0.0.1:0` a free port), `ICANHAZ_ROOT` (the
 filesystem jail), `ICANHAZ_CAPABILITIES_DIR`, `ICANHAZ_CONSENT`
-(`auto` | `deny` | `auto-for:<application>` | `surface` over `ICANHAZ_APPROVE_BIND`), `ICANHAZ_PAIRINGS`,
+(`auto` | `deny` | `auto-for:<application>` | `surface` over `ICANHAZ_APPROVE_BIND`; `auto`
+approves **everything** from anyone who can reach the daemon, `configuration`
+grants included, so it is for tests and trusted networks only), `ICANHAZ_PAIRINGS`,
 `ICANHAZ_HOSTS`, `ICANHAZ_DB` and `ICANHAZ_DB_KEY`, `ICANHAZ_IROH` (`0` to skip
 the peer endpoint), `ICANHAZ_REGISTRY_BIND` to serve the daemon's own OCI
 registry (off unless set), `ICANHAZ_CERT` and `ICANHAZ_KEY` for WebTransport
@@ -284,8 +286,12 @@ they connect. What answers:
   listed, narrowed (`call.method`, `call.args.instance`) and revoked like
   any grant. A read leaves secret and private values out (annotate's
   `goals` and `policy` are private); only a `write` grant changes anything,
-  and a secret or private value it leaves out is kept. An owned daemon's
-  `AutoApproveFor(owner)` never grants one.
+  and a secret or private value it leaves out is kept, unless the write
+  moves where the secret is sent (inference's `kind` or `base_url`, a
+  registry's `http`): then the instance's secrets are cleared and must be
+  entered again, in the tray as over the wire. An owned daemon's
+  `AutoApproveFor(owner)` never grants one; `ICANHAZ_CONSENT=auto` grants
+  it to anyone, as it grants everything (tests and trusted networks only).
 
 From the command line, for scripts and headless daemons, `icanhaz` asks the
 daemon for the grant it needs (the daemon's consent decides, as for any

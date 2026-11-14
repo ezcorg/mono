@@ -679,3 +679,7 @@ another principal's holdings.
   | `registries` | `password` | the instance name is the host (a new host is a new instance with no secrets); `http` (plain HTTP sends it in the clear) | `http` |
   | `registry` | `password` | none: it is what clients must present to this daemon, not sent anywhere | — |
   | `annotate` | none (`goals`, `policy` are private, not secret) | — | — |
+- **C2, `ICANHAZ_CONSENT=auto` approves `configuration` grants.** As the
+  maintainer decided, there is no code change: `auto` is for tests and
+  trusted networks, and it approves everything from anyone, configuration
+  grants included. The README and the consent mode's code say so.

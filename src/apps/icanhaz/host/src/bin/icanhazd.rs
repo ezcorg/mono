@@ -125,6 +125,9 @@ async fn main() -> anyhow::Result<()> {
         Hosts::load(hosts_path, false)
     };
     let (consent, consent_label) = match std::env::var("ICANHAZ_CONSENT").as_deref() {
+        // Approves *everything*, from anyone who can reach a transport:
+        // configuration grants included (a page or a peer could take a write
+        // grant on `inference`). Tests and trusted networks only.
         Ok("auto") => (
             Consent::AutoApprove,
             "auto-approve (ICANHAZ_CONSENT=auto)".to_string(),

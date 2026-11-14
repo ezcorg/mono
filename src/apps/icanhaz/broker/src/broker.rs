@@ -144,7 +144,12 @@ const CONSENT_TIMEOUT: Duration = Duration::from_secs(120);
 /// without touching the protocol or the grant store.
 #[derive(Clone)]
 pub enum Consent {
-    /// Approve everything (dev / tests / headless).
+    /// Approve everything (dev / tests / headless), from any requester: a
+    /// page, an iroh peer, any local process. That includes `configuration`
+    /// grants, so a write grant on `inference` (where requests and keys are
+    /// sent) is anyone's for the asking. For tests and trusted networks only
+    /// (`ICANHAZ_CONSENT=auto`); a host serving anything else wants
+    /// `surface` or `auto-for:<application>`.
     AutoApprove,
     /// Refuse everything (tests).
     AutoDeny,
