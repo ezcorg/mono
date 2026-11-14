@@ -523,6 +523,9 @@ struct Grant<K> {
     revision: u64,
     /// The grant this one was narrowed from, if any.
     parent: Option<String>,
+    /// The approval whose budget this grant (a root) was minted under, if
+    /// any ([`Account`]).
+    account: Option<String>,
     summary: String,
     expires: Instant,
     /// Who holds it — the requesting principal at consent time.
@@ -723,6 +726,58 @@ pub struct GrantStore<K: GrantKind = CapabilityKind> {
     /// The change feed: one log per application, one revision counter for
     /// the store, one epoch for the process.
     feed: Feed<K>,
+    /// Budgets that belong to an approval rather than to one grant (see
+    /// [`Account`]), by [`account_key`].
+    accounts: HashMap<String, Account>,
+}
+
+/// The budget of a remembered approval (a pairing's `(origin, want,
+/// scope)`): a membrane instance under the approved scope that no token
+/// names, which every grant issued under the approval is minted beneath.
+/// Its counters are the approval's: what every grant under it spent, so a
+/// paired re-request (which mints a new grant without asking anyone)
+/// continues from them instead of from zero, while the earlier grants live
+/// and after they are gone. Its clause is the approved scope, evaluated
+/// against those counters on every call of every grant under it.
+///
+/// Never revoked with a grant (revocation reaches descendants, not
+/// ancestors). Persisted as `broker/account:<key>` with its counters,
+/// whenever a grant under it is (`persist_counters`), so it survives a
+/// restart too. TODO: drop it when its pairing is forgotten (today a later
+/// approval of the very same scope continues from it, which errs on the
+/// side of the budget).
+struct Account {
+    /// The environment key its instance lives under.
+    tag: String,
+    scope: EzScope,
+    instance: ezcap::InstanceId,
+}
+
+/// The durable form of an [`Account`].
+#[derive(Serialize, Deserialize)]
+struct DurableAccount {
+    tag: String,
+    scope: EzScope,
+    #[serde(default)]
+    counters: HashMap<String, i64>,
+}
+
+/// The key an approval's budget is kept under: a digest of the origin, the
+/// want as approved (its canonical JSON) and the scope's canonical text,
+/// so the row names no origin in the clear and the same approval always
+/// finds the same account.
+pub fn account_key(origin: &str, want: &serde_json::Value, scope: &EzScope) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for part in [origin, &want.to_string(), &scope.when, &scope.allow] {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 // ==============================================================================
@@ -930,6 +985,9 @@ struct DurableGrant {
     /// kept has none, and starts at zero as it always did.
     #[serde(default)]
     counters: HashMap<String, i64>,
+    /// The approval whose budget it was minted under ([`Account`]).
+    #[serde(default)]
+    account: Option<String>,
 }
 
 fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
@@ -1257,6 +1315,7 @@ impl<K: GrantKind> GrantStore<K> {
             locator: None,
             opaque_keys: HashSet::new(),
             feed: Feed::new(),
+            accounts: HashMap::new(),
         }
     }
 
@@ -1407,10 +1466,63 @@ impl<K: GrantKind> GrantStore<K> {
         holder: Holder,
         via: Vec<String>,
     ) -> Result<String, Denied> {
+        self.issue_under(kind, scope, summary, ttl, holder, via, None)
+    }
+
+    /// [`GrantStore::issue_for`], under the budget of the approval keyed
+    /// `account` when given ([`Account`]): the grant's instance is minted
+    /// beneath the account's (created on first use), so the approval's
+    /// counters bind it. A grant with no instance (an unrestricted scope of
+    /// a kind with no environment, an opaque one) has no counters to share
+    /// and is issued as usual.
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_under(
+        &mut self,
+        kind: K,
+        scope: EzScope,
+        summary: String,
+        ttl: Duration,
+        holder: Holder,
+        via: Vec<String>,
+        account: Option<&str>,
+    ) -> Result<String, Denied> {
         let (instance, opaque) = match self.admission_for(&kind, &scope)? {
             Admission::Instance(id) => (Some(id), false),
             Admission::Opaque => (None, true),
             Admission::Unrestricted => (None, false),
+        };
+        let tag = kind.env_key();
+        let (instance, account) = match (instance, account) {
+            (Some(root), Some(key)) => {
+                let under = match self.accounts.get(key) {
+                    // The approval's budget exists: the root minted for the
+                    // check goes, and the grant is minted beneath it.
+                    Some(a) if a.tag == tag => {
+                        self.membranes.revoke(&tag, &root);
+                        a.instance.clone()
+                    }
+                    // The first grant under the approval: the root minted
+                    // for the check becomes the approval's budget.
+                    _ => {
+                        self.accounts.insert(
+                            key.to_string(),
+                            Account {
+                                tag: tag.clone(),
+                                scope: scope.clone(),
+                                instance: root.clone(),
+                            },
+                        );
+                        root
+                    }
+                };
+                let child = self
+                    .membranes
+                    .mint_child(&tag, &under, &scope)
+                    .map_err(|e| Denied::InvalidScope(e.to_string()))?;
+                self.persist_account(key);
+                (Some(child), Some(key.to_string()))
+            }
+            (instance, _) => (instance, None),
         };
         let token = mint_token();
         let app_held = holder.app.is_some();
@@ -1425,6 +1537,7 @@ impl<K: GrantKind> GrantStore<K> {
                 subject: holder.subject,
                 revision: 0,
                 parent: None,
+                account,
                 summary,
                 expires: Instant::now() + ttl,
                 principal: holder.principal,
@@ -1747,6 +1860,13 @@ impl<K: GrantKind> GrantStore<K> {
                 Vec::new()
             }
         };
+        let account_rows = match store.state_list("broker", "account:").await {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(?err, "could not read persisted approval budgets");
+                Vec::new()
+            }
+        };
         let high_water: u64 = match store.state_get("broker", REVISION_KEY).await {
             Ok(Some(bytes)) => String::from_utf8_lossy(&bytes).trim().parse().unwrap_or(0),
             Ok(None) => 0,
@@ -1771,6 +1891,37 @@ impl<K: GrantKind> GrantStore<K> {
         }
         {
             let mut me = this.lock().unwrap();
+            // Approvals' budgets first: the grants under them are minted
+            // beneath them. One whose scope no longer mints is dropped (its
+            // grants then come back as roots, as they were before accounts).
+            for (key, bytes) in account_rows {
+                let name = key.trim_start_matches("account:").to_string();
+                let Ok(row) = serde_json::from_slice::<DurableAccount>(&bytes) else {
+                    stale.push(key);
+                    continue;
+                };
+                match me.membranes.mint(&row.tag, &row.scope) {
+                    Ok(instance) => {
+                        me.membranes
+                            .restore_counters(&row.tag, &instance, &row.counters);
+                        me.accounts.insert(
+                            name,
+                            Account {
+                                tag: row.tag,
+                                scope: row.scope,
+                                instance,
+                            },
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            ?err,
+                            "a persisted approval budget no longer mints; dropped"
+                        );
+                        stale.push(key);
+                    }
+                }
+            }
             let mut max_revision = high_water;
             // Tokens whose rows were dropped: their children go too, as a
             // revocation would have taken them.
@@ -1802,11 +1953,11 @@ impl<K: GrantKind> GrantStore<K> {
                         stale.push(key);
                         continue;
                     }
-                    let parent_instance = row
-                        .parent
-                        .as_ref()
-                        .and_then(|p| me.grants.get(p))
-                        .and_then(|g| g.instance.clone());
+                    let parent_instance = match (&row.parent, &row.account) {
+                        (Some(p), _) => me.grants.get(p).and_then(|g| g.instance.clone()),
+                        (None, Some(key)) => me.accounts.get(key).map(|a| a.instance.clone()),
+                        (None, None) => None,
+                    };
                     match me.restore_row(&token, row, parent_instance, now_unix) {
                         Some(revision) => max_revision = max_revision.max(revision),
                         None => {
@@ -1913,6 +2064,7 @@ impl<K: GrantKind> GrantStore<K> {
                 subject: row.subject,
                 revision: row.revision,
                 parent: row.parent,
+                account: row.account,
                 summary: row.summary,
                 expires: Instant::now() + Duration::from_secs(row.expires_unix - now_unix),
                 principal: Principal {
@@ -1992,6 +2144,7 @@ impl<K: GrantKind> GrantStore<K> {
                 .as_ref()
                 .and_then(|id| self.membranes.counters(&grant.kind.env_key(), id))
                 .unwrap_or_default(),
+            account: grant.account.clone(),
         };
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
@@ -2011,8 +2164,34 @@ impl<K: GrantKind> GrantStore<K> {
             if self.persists(&t) {
                 self.persist_grant(&t);
             }
+            // An approval's budget is above the root: written whether or not
+            // the grants under it persist, since a re-request after a
+            // restart continues from it.
+            if let Some(key) = self.grants.get(&t).and_then(|g| g.account.as_deref()) {
+                self.persist_account(key);
+            }
             at = self.grants.get(&t).and_then(|g| g.parent.clone());
         }
+    }
+
+    /// Write an approval's budget row, in order behind every earlier write.
+    fn persist_account(&self, key: &str) {
+        let Some(writer) = &self.writer else { return };
+        let Some(account) = self.accounts.get(key) else {
+            return;
+        };
+        let row = DurableAccount {
+            tag: account.tag.clone(),
+            scope: account.scope.clone(),
+            counters: self
+                .membranes
+                .counters(&account.tag, &account.instance)
+                .unwrap_or_default(),
+        };
+        let Ok(json) = serde_json::to_vec(&row) else {
+            return;
+        };
+        writer.send(WriteOp::Set(format!("account:{key}"), json));
     }
 
     /// Drop the durable rows of revoked grants (every one, persisted or not:
@@ -2155,6 +2334,7 @@ impl<K: GrantKind> GrantStore<K> {
                 subject: holder.subject,
                 revision: 0,
                 parent: Some(token.to_string()),
+                account: None,
                 summary,
                 expires,
                 principal: holder.principal,
@@ -3473,6 +3653,9 @@ impl BrokerProvider {
         if let (Some(o), Some(s)) = (origin, pairing.as_deref()) {
             if self.pairings.lock().unwrap().check(s, o, &want, &scope) {
                 tracing::info!(origin = %o, kind, "paired — consent skipped");
+                // Under the approval's budget, so re-requesting is no way
+                // to fresh counters (host review B4).
+                let account = account_key(o, &want.to_json(), &scope);
                 return self.issue_now(
                     want,
                     scope,
@@ -3482,6 +3665,7 @@ impl BrokerProvider {
                     Vec::new(),
                     None,
                     application.as_ref(),
+                    Some(account),
                 );
             }
         }
@@ -3533,6 +3717,12 @@ impl BrokerProvider {
                 };
                 let granted_summary = summarize_scoped(&grant, &scope);
                 tracing::info!(%requester, summary = %granted_summary, %reason, remember, paired = new_secret.is_some(), "consent granted");
+                // A remembered approval's first grant is already under its
+                // budget: what it spends, the re-requests continue from.
+                let account = match (remember, origin) {
+                    (true, Some(o)) => Some(account_key(o, &grant.to_json(), &scope)),
+                    _ => None,
+                };
                 self.issue_now(
                     grant,
                     scope,
@@ -3542,6 +3732,7 @@ impl BrokerProvider {
                     via,
                     new_secret,
                     application.as_ref(),
+                    account,
                 )
             }
         }
@@ -3558,12 +3749,14 @@ impl BrokerProvider {
         via: Vec<String>,
         pairing: Option<String>,
         application: Option<&ForApplication>,
+        account: Option<String>,
     ) -> Result<Issued, Denied> {
         let mut store = self.store.lock().unwrap();
         if application.is_some_and(|a| !(a.still_registered)()) {
             return Err(Denied::NotAuthorized);
         }
-        let token = store.issue_for(kind, scope, summary, ttl, holder, via)?;
+        let token =
+            store.issue_under(kind, scope, summary, ttl, holder, via, account.as_deref())?;
         let held = store.held_grant(&token);
         Ok(Issued {
             token,
@@ -4524,6 +4717,87 @@ mod tests {
             .await
             .unwrap();
         assert!(narrower.is_err(), "a narrower scope rode the pairing");
+    }
+
+    /// Host review B4: a paired re-request of an approved scope continues
+    /// the approval's budget: the grant it mints counts what the earlier
+    /// grants under that approval spent, while they live and after they
+    /// are gone, so re-requesting is no way to a fresh `state.tokens`.
+    #[tokio::test]
+    async fn a_paired_re_request_continues_the_approvals_budget() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let pairings = Pairings::shared();
+        let origin = crate::ReqCtx {
+            origin: Some("https://notes.example.com".to_string()),
+            ..Default::default()
+        };
+        let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
+        let denier = BrokerProvider::new(store.clone(), Consent::AutoDeny, pairings.clone());
+        let want = || CapabilityKind::Inference(InferenceRequest { models: vec![] });
+        let budget = "state.tokens < 100";
+        let first = approver
+            .request_scoped(
+                origin.clone(),
+                want(),
+                wire_scope(budget),
+                "first".to_string(),
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("granted");
+        let secret = first.pairing.expect("a pairing secret");
+        store.lock().unwrap().charge(&first.token, "tokens", 60);
+
+        let again = |reason: &'static str| {
+            let denier = &denier;
+            let origin = origin.clone();
+            let secret = secret.clone();
+            async move {
+                denier
+                    .request_scoped(
+                        origin,
+                        want(),
+                        wire_scope(budget),
+                        reason.to_string(),
+                        Some(secret),
+                    )
+                    .await
+                    .unwrap()
+                    .expect("the pairing covers it")
+                    .token
+            }
+        };
+        // While the first lives: 60 spent there, 50 here is over 100.
+        let second = again("second").await;
+        store.lock().unwrap().charge(&second, "tokens", 30);
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .admit(&second, AdmitCall::new("complete"))
+                .is_ok(),
+            "90 < 100"
+        );
+        store.lock().unwrap().charge(&second, "tokens", 20);
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .admit(&second, AdmitCall::new("complete"))
+                .is_err(),
+            "60 + 50 is over the approval's 100"
+        );
+        // Once both are gone, a third still starts from their 110.
+        assert!(store.lock().unwrap().revoke(&first.token));
+        assert!(store.lock().unwrap().revoke(&second));
+        let third = again("third").await;
+        assert!(store
+            .lock()
+            .unwrap()
+            .admit(&third, AdmitCall::new("complete"))
+            .is_err());
     }
 
     /// Host review, item 1: a paired origin re-requests its approved scope

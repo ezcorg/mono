@@ -175,6 +175,7 @@ fn a_restricted_grant_with_no_instance_is_denied() {
             subject: None,
             revision: 0,
             parent: None,
+            account: None,
             summary: String::new(),
             expires: Instant::now() + Duration::from_secs(60),
             principal: anonymous_principal(),
@@ -571,6 +572,7 @@ async fn restore_drops_what_it_could_not_admit() {
         subject: None,
         revision: 0,
         counters: HashMap::new(),
+        account: None,
     };
     db.state_set(
         "broker",
@@ -1030,6 +1032,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
         subject: None,
         revision: 0,
         counters: HashMap::new(),
+        account: None,
     };
     db.state_set(
         "broker",
@@ -1089,4 +1092,53 @@ async fn a_persisted_grants_counters_survive_a_restart() {
     g.charge(&child, "tokens", 25);
     assert_eq!(g.counter(&parent, "tokens"), Some(105));
     assert!(g.admit(&child, AdmitCall::new("complete")).is_err());
+}
+
+/// Host review B4, across a restart: an approval's budget is persisted, so
+/// a grant issued under the same approval after the daemon restarts still
+/// counts what the earlier ones spent.
+#[tokio::test]
+async fn an_approvals_budget_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let before = Arc::new(Mutex::new(GrantStore::default()));
+    GrantStore::restore(&before, &db).await;
+    let inference = || CapabilityKind::Inference(InferenceRequest { models: vec![] });
+    let scope = EzScope::allow("state.tokens < 100");
+    let key = account_key(
+        "https://notes.example.com",
+        &kind_to_json(&inference()),
+        &scope,
+    );
+    let issue = |g: &mut GrantStore| {
+        g.issue_under(
+            inference(),
+            scope.clone(),
+            "inference".to_string(),
+            Duration::from_secs(60),
+            Holder::principal(anonymous_principal()),
+            Vec::new(),
+            Some(&key),
+        )
+        .unwrap()
+    };
+    {
+        let mut g = before.lock().unwrap();
+        let first = issue(&mut g);
+        g.charge(&first, "tokens", 90);
+        g.persist_counters(&first);
+    }
+    GrantStore::flushed(&before)
+        .await
+        .expect("the store takes writes");
+
+    let after = Arc::new(Mutex::new(GrantStore::default()));
+    GrantStore::restore(&after, &db).await;
+    let mut g = after.lock().unwrap();
+    let again = issue(&mut g);
+    g.charge(&again, "tokens", 20);
+    assert!(
+        g.admit(&again, AdmitCall::new("complete")).is_err(),
+        "90 before the restart and 20 after are over 100"
+    );
 }
