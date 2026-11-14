@@ -209,3 +209,17 @@ stream. No feature work on the lead until 1 and 2 landed.
    (the handshake would then bind to the TLS channel). Is that the right
    order, or is a forward to a pinned daemon wanted before then (it
    would need the binding to name the forward explicitly)?
+   Asked by the operator (m60), whether the existing iroh transport
+   could carry it instead: yes, and it fits better than a forward. The
+   daemon already serves everything over iroh, where the QUIC handshake
+   proves both endpoint keys and encrypts the channel, and the daemon's
+   endpoint id *is* its broker identity, so the node id is the pin and
+   the proved peer key can be the application's key: no `hello`/`prove`
+   and no separate channel binding are needed, and the loopback rule
+   already admits a caller with a peer key. The cost is roughly four to
+   six builder-hours: an iroh transport in `icanhaz-client` (the
+   `wrpc-transport-iroh` crate is in the repository), the applications
+   provider accepting "peer key equals a registered application's key"
+   as a session, witmproxy linking iroh outside the `embedded` feature
+   (most of that feature's 22.8 MB), and the tests; it needs UDP (or
+   n0's relays), which an HTTP-only proxy does not carry.
