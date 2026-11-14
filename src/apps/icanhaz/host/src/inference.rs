@@ -637,6 +637,15 @@ impl Hold {
     /// The usage frame: correct the reservation to the real figure, which
     /// may be less or more.
     async fn settle(&self, real: i64) {
+        // The one place a call's real cost is known: said in the log (when
+        // tracing is on) so that spend can be read without the tray. No
+        // grant token and nothing of the request: the provider, the figure.
+        tracing::debug!(
+            provider = %self.provider,
+            tokens = real,
+            reserved = self.reservation.total(),
+            "inference call settled on the provider's usage"
+        );
         self.adjust(real - self.reservation.total()).await;
     }
 
