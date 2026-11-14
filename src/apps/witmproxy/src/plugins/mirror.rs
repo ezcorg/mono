@@ -1320,6 +1320,34 @@ where
     }
 }
 
+impl Mirror {
+    /// After a call failed with `err`: when the daemon said witmproxy is not
+    /// an application there ([`crate::plugins::icanhaz::NotAnApplication`],
+    /// over a session that proved the daemon's identity), witmproxy holds
+    /// nothing there, whatever the lease: everything is revoked here
+    /// (tombstones left) and the empty copy saved (second host review, 1).
+    /// Any other error changes nothing.
+    pub async fn refused(&self, err: &anyhow::Error) {
+        if !crate::plugins::icanhaz::NotAnApplication::is(err) {
+            return;
+        }
+        warn!(
+            "icanhaz says witmproxy is not an application there: every plugin grant held there is revoked here"
+        );
+        let _gate = self.gate.lock().await;
+        let cursor = icanhaz_client::applications::Cursor {
+            epoch: String::new(),
+            revision: 0,
+        };
+        self.reconcile_locked(Holdings {
+            cursor,
+            grants: Vec::new(),
+        });
+        drop(_gate);
+        self.save().await;
+    }
+}
+
 /// One reconcile, for a caller with no feed running (`witm plugin add`).
 pub async fn reconcile_once(mirror: &Mirror, icanhaz: &Icanhaz) -> anyhow::Result<()> {
     reconcile(mirror, icanhaz).await.map(drop)
@@ -1332,13 +1360,20 @@ async fn reconcile(
     icanhaz: &Icanhaz,
 ) -> anyhow::Result<(icanhaz_client::applications::Cursor, Option<u64>)> {
     use anyhow::Context as _;
-    icanhaz
-        .declare_kinds()
-        .await
-        .context("declare witmproxy's plugin kinds")?;
+    if let Err(err) = icanhaz.declare_kinds().await {
+        mirror.refused(&err).await;
+        return Err(err).context("declare witmproxy's plugin kinds");
+    }
     let _gate = mirror.gate.lock().await;
     let socket = icanhaz.sockets_opened();
-    let holdings = icanhaz.held().await.context("read what witmproxy holds")?;
+    let holdings = match icanhaz.held().await {
+        Ok(holdings) => holdings,
+        Err(err) => {
+            drop(_gate);
+            mirror.refused(&err).await;
+            return Err(err).context("read what witmproxy holds");
+        }
+    };
     if icanhaz.sockets_opened() != socket {
         anyhow::bail!("the socket changed while reading what witmproxy holds");
     }
@@ -1367,6 +1402,7 @@ async fn follow_from(
         let batch = match icanhaz.changes(&cursor, wait).await {
             Ok(batch) => batch,
             Err(err) => {
+                mirror.refused(&err).await;
                 debug!("icanhaz grant feed: {err:#}; reconciling");
                 return applied;
             }

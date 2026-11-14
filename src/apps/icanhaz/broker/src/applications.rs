@@ -2096,6 +2096,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
             waiting.send_modify(|n| *n += 1);
         }
         let _ = tokio::time::timeout(long_poll_wait(wait_ms), notified).await;
+        // Woken by a removal (or a key change): the waiter is no one now,
+        // and says so, rather than hand back an empty batch a holder would
+        // take for "nothing changed" (second host review, 1).
+        if let Err(denied) = self.session(&cx) {
+            return Ok(Err(denied));
+        }
         let read = self.store().changes_after(&app, &after);
         Ok(Ok(self.batch(read)))
     }
