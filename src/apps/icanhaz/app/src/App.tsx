@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createSignal, onMount, onCleanup, For, Show } from "solid-js";
+import { createSignal, createMemo, onMount, onCleanup, For, Show } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { invoke } from "@tauri-apps/api/core";
 
 // Mirrors the Rust `consent::CapabilityDto` (serde tag = "kind").
@@ -25,7 +26,32 @@ type Pending = {
   offers: ComponentInfo[];
 };
 // Mirror the Rust command DTOs.
-type GrantView = { id: string; holder: string; summary: string; via: string[]; icon: string; expires_in_secs: number };
+/** A live grant (`consent::GrantDto`). */
+type GrantView = {
+  /** The grant's bearer token. Kept only to name the grant to `revoke_grant`
+   *  and `narrow_grant`: never rendered, not even into an attribute. */
+  id: string;
+  holder: string;
+  summary: string;
+  /** What it is of, without its scope (`process (echo)`, `local-storage-client`). */
+  what: string;
+  via: string[];
+  icon: string;
+  expires_in_secs: number;
+  forever: boolean;
+  /** The registered application holding it, and the plugin it is held for. */
+  app: string | null;
+  subject: string | null;
+  /** The application providing the kind, for a kind one provides. */
+  provided_by: string | null;
+  kind: string;
+  scope: ScopeText;
+  scope_cel: { when: string; allow: string };
+  /** Its clauses run in its application (witmproxy's event filters). */
+  opaque: boolean;
+};
+/** A registered application (`applications::ApplicationView`). */
+type ApplicationView = { name: string; fingerprint: string; configured: boolean; remote: boolean; grants: number };
 type CapabilityView = {
   id: string;
   icon: string;
@@ -130,7 +156,11 @@ const TTLS: [string, number][] = [
 
 export function App() {
   const [pending, setPending] = createSignal<Pending[]>([]);
-  const [grants, setGrants] = createSignal<GrantView[]>([]);
+  // A store, not a signal: every poll changes each grant's countdown, and a
+  // replaced array would remount every row, closing a "narrow" field mid-edit.
+  // `reconcile` by id keeps each row's object and updates only what changed.
+  const [grants, setGrants] = createStore<GrantView[]>([]);
+  const [applications, setApplications] = createSignal<ApplicationView[]>([]);
   const [caps, setCaps] = createSignal<CapabilityView[]>([]);
   const [config, setConfig] = createSignal<ConfigurationView[]>([]);
   const [components, setComponents] = createSignal<ComponentInfo[]>([]);
@@ -146,9 +176,23 @@ export function App() {
 
   const capIcon = (id: string) => caps().find((c) => c.id === id)?.icon ?? "🔑";
 
+  // ---- the Grants tab, grouped by who holds each grant ----------------------
+  // A grant held by an application (witmproxy) is listed under it, and under
+  // the plugin (subject) it is held for; any other grant under its holder (a
+  // site's origin, "a local program", this machine's operator, a peer). The
+  // groups are keyed by strings, so `For` keeps a group's rows across polls
+  // (a row's object is kept by the store) and a "narrow" field stays open.
+  const holderKey = (g: GrantView) => (g.app !== null ? `app:${g.app}` : `holder:${g.holder}`);
+  const holderKeys = createMemo(() => [...new Set(grants.map(holderKey))]);
+  const subjectsOf = (key: string) => [...new Set(grants.filter((g) => holderKey(g) === key).map((g) => g.subject ?? ""))];
+  const grantsOf = (key: string, subject: string) =>
+    grants.filter((g) => holderKey(g) === key && (g.subject ?? "") === subject);
+  /** A component by hash, by its name when the store knows it. */
+  const componentName = (hash: string) => components().find((c) => c.hash === hash)?.name ?? hash.slice(7, 19);
+
   const refresh = async () => {
     try {
-      const [p, g, c, s, ah, uh, er, cf, cm] = await Promise.all([
+      const [p, g, c, s, ah, uh, er, cf, cm, ap] = await Promise.all([
         invoke<Pending[]>("list_pending"),
         invoke<GrantView[]>("list_grants"),
         invoke<CapabilityView[]>("list_capabilities", { lang: null }),
@@ -158,6 +202,7 @@ export function App() {
         invoke<ErrorEntry[]>("list_errors"),
         invoke<ConfigurationView[]>("list_configuration"),
         invoke<ComponentInfo[]>("list_components"),
+        invoke<ApplicationView[]>("list_applications"),
       ]);
       // Preserve object identity for pending ids so an in-progress card keeps its edits.
       setPending((prev) => {
@@ -169,7 +214,8 @@ export function App() {
       // form open inside would vanish mid-edit. Replace a list only when it changed.
       const stable = <T,>(set: (f: (prev: T) => T) => void, next: T) =>
         set((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-      stable(setGrants, g);
+      setGrants(reconcile(g, { key: "id" }));
+      stable(setApplications, ap);
       stable(setCaps, c);
       stable(setSites, s);
       stable(setApprovedHosts, ah);
@@ -416,22 +462,41 @@ export function App() {
       </Show>
 
       <Show when={tab() === "grants"}>
-        <For each={grants()} fallback={<p class="empty">No active grants.</p>}>
-          {(g) => (
-            <div class="row">
-              <span class="ico">{g.icon}</span>
-              <div class="grow">
-                <span class="chip">{g.summary}</span> <span class="dim">{g.holder}</span>
-                <Show when={g.via.length > 0}>
-                  <span class="dim"> via {g.via.map((h) => h.slice(7, 15)).join(" → ")}</span>
-                </Show>
+        <p class="dim intro">// who holds what. Narrow adds a limit to a grant in place; revoke ends it.</p>
+        <For each={holderKeys()} fallback={<p class="empty">No active grants.</p>}>
+          {(key) => {
+            const isApp = key.startsWith("app:");
+            const name = key.slice(key.indexOf(":") + 1);
+            return (
+              <div class="holder">
+                <div class="holder-head">
+                  <b>{name}</b>{" "}
+                  <span class="dim">
+                    {isApp ? "an application" : /^https?:\/\//.test(name) ? "a site" : ""}
+                  </span>
+                </div>
+                <For each={subjectsOf(key)}>
+                  {(subject) => (
+                    <div classList={{ group: isApp }}>
+                      <Show when={isApp}>
+                        <div class="subject" title={subject}>
+                          <Show when={subject} fallback={<span class="dim">for itself</span>}>
+                            <span class="dim">for </span><b>{plugin(subject).name}</b>
+                            <Show when={plugin(subject).publisher}>
+                              {(p) => <span class="dim"> · publisher {p().slice(0, 12)}…</span>}
+                            </Show>
+                          </Show>
+                        </div>
+                      </Show>
+                      <For each={grantsOf(key, subject)}>
+                        {(g) => <GrantRow g={g} componentName={componentName} onRevoke={() => revoke(g.id)} onChanged={refresh} />}
+                      </For>
+                    </div>
+                  )}
+                </For>
               </div>
-              <div class="row-meta">
-                <span class="dim">{fmtDur(g.expires_in_secs)}</span>
-                <button class="mini danger" onClick={() => revoke(g.id)}>revoke</button>
-              </div>
-            </div>
-          )}
+            );
+          }}
         </For>
       </Show>
 
@@ -487,6 +552,15 @@ export function App() {
               <button class="mini danger" onClick={() => removeHost(o)}>remove</button>
             </div>
           )}
+        </For>
+
+        {/* Applications sit with hosts: both are who may ask this machine for
+            grants (a site by its origin, a program by its key), and a sixth
+            tab would not fit the window's width. */}
+        <div class="section-label">applications</div>
+        <p class="dim small">// programs registered with their own key (witmproxy). What they hold, for themselves and their plugins, is under Grants.</p>
+        <For each={applications()} fallback={<p class="empty">No registered applications.</p>}>
+          {(a) => <ApplicationRow app={a} onChanged={refresh} />}
         </For>
       </Show>
 
@@ -724,6 +798,203 @@ function fmtDur(secs: number): string {
   if (secs >= 3600) return `${Math.round(secs / 3600)}h`;
   if (secs >= 60) return `${Math.round(secs / 60)}m`;
   return `${secs}s`;
+}
+
+/** A plugin subject, `@ezco/noshorts@<publisher fingerprint>`, split for
+ *  showing: the publisher is the 32 hex digits after the last `@`. */
+function plugin(subject: string): { name: string; publisher: string | null } {
+  const m = /^(.+)@([0-9a-f]{32})$/.exec(subject);
+  return m ? { name: m[1]!, publisher: m[2]! } : { name: subject, publisher: null };
+}
+
+// One live grant in the Grants tab: what it is of, its scope as sentences,
+// what provides it, and its two actions. "Narrow…" opens a field for one CEL
+// clause, checked as it is typed (the scope it would leave is shown in place of
+// the current one) and applied with `narrow_grant`: the same grant, tighter.
+function GrantRow(props: { g: GrantView; componentName: (hash: string) => string; onRevoke: () => void; onChanged: () => void }) {
+  const [open, setOpen] = createSignal(false);
+  const [clause, setClause] = createSignal("");
+  const [preview, setPreview] = createSignal<ScopeText | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  // An event grant's clauses (an opaque kind) are filters its application runs
+  // on each event, so the clause goes to `when`; every other grant's clause
+  // limits each call, so it goes to `allow`.
+  const narrowing = (text: string) => (props.g.opaque ? { when: text } : { allow: text });
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  const check = (text: string) => {
+    clearTimeout(checkTimer);
+    if (!text.trim()) {
+      setPreview(null);
+      setError(null);
+      return;
+    }
+    checkTimer = setTimeout(async () => {
+      try {
+        setPreview(await invoke<ScopeText>("check_grant_narrowing", { id: props.g.id, narrowing: narrowing(text) }));
+        setError(null);
+      } catch (e) {
+        setPreview(null);
+        setError(String(e));
+      }
+    }, 250);
+  };
+  onCleanup(() => clearTimeout(checkTimer));
+  const close = () => {
+    clearTimeout(checkTimer);
+    setOpen(false);
+    setClause("");
+    setPreview(null);
+    setError(null);
+  };
+  const apply = async () => {
+    if (!clause().trim()) return;
+    setBusy(true);
+    try {
+      await invoke<ScopeText>("narrow_grant", { id: props.g.id, narrowing: narrowing(clause()) });
+      close();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+      props.onChanged();
+    }
+  };
+  const shown = () => preview() ?? props.g.scope;
+  const placeholder = () =>
+    props.g.opaque
+      ? 'only on some events, e.g. request.host == "www.youtube.com"'
+      : props.g.kind === "inference"
+        ? "add a limit, e.g. state.tokens < 20000"
+        : "add a limit: one clause over call.args";
+
+  return (
+    <div class="row top" classList={{ sub: props.g.app !== null }}>
+      <span class="ico">{props.g.icon}</span>
+      <div class="grow">
+        <span class="chip" title={props.g.kind}>{props.g.what}</span>
+        <Show when={props.g.via.length > 0}>
+          <span class="dim"> via {props.g.via.map(props.componentName).join(" → ")}</span>
+        </Show>
+        <Show when={props.g.via.length === 0 && props.g.provided_by}>
+          {(app) => <span class="dim"> provided by {app()}</span>}
+        </Show>
+        <Show when={shown().when.length > 0}>
+          <ul class="sentences" title={props.g.scope_cel.when}>
+            <For each={shown().when}>{(t) => <li><span class="dim">when </span>{t}</li>}</For>
+          </ul>
+        </Show>
+        <Show when={shown().allow.length > 0}>
+          <ul class="sentences" title={props.g.scope_cel.allow}>
+            <For each={shown().allow}>{(t) => <li>{t}</li>}</For>
+          </ul>
+        </Show>
+        <Show when={open()}>
+          <form class="narrow-form" onSubmit={(e) => { e.preventDefault(); apply(); }}>
+            <input
+              class="narrow"
+              classList={{ bad: !!error() }}
+              placeholder={placeholder()}
+              value={clause()}
+              ref={(el) => queueMicrotask(() => el.focus())}
+              onInput={(e) => { setClause(e.currentTarget.value); check(e.currentTarget.value); }}
+              onKeyDown={(e) => e.key === "Escape" && close()}
+            />
+            <Show when={props.g.opaque}>
+              <p class="dim small">// {props.g.app ?? "its application"} runs this on each event and decides whether the clause makes sense to it; here it is only checked to be one expression</p>
+            </Show>
+            <Show when={error()}>{(e) => <div class="form-err">{e()}</div>}</Show>
+            <div class="actions">
+              <button type="submit" class="mini approve" disabled={busy() || !clause().trim() || !!error()}>narrow</button>
+              <button type="button" class="mini" disabled={busy()} onClick={close}>cancel</button>
+            </div>
+          </form>
+        </Show>
+        {/* Below the grant rather than beside it: the scope's sentences get the
+            row's whole width. */}
+        <div class="grant-actions">
+          <span class="dim">{props.g.forever ? "until revoked" : `expires in ${fmtDur(props.g.expires_in_secs)}`}</span>
+          <button class="mini" disabled={open()} onClick={() => setOpen(true)}>narrow…</button>
+          <button class="mini danger" onClick={props.onRevoke}>revoke</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// A registered application in the Hosts tab: its key's fingerprint, what it
+// holds, whether it may connect from another machine, and "remove", which
+// first says what removing does.
+function ApplicationRow(props: { app: ApplicationView; onChanged: () => void }) {
+  const [confirming, setConfirming] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const setRemote = async (box: HTMLInputElement) => {
+    setError(null);
+    try {
+      await invoke("set_application_remote", { name: props.app.name, remote: box.checked });
+    } catch (e) {
+      // The listing has not changed, so nothing would redraw the box: put it back.
+      box.checked = props.app.remote;
+      setError(String(e));
+    } finally {
+      props.onChanged();
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke("remove_application", { name: props.app.name });
+      setConfirming(false);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+      props.onChanged();
+    }
+  };
+  const held = () => `${props.app.grants} grant${props.app.grants === 1 ? "" : "s"}`;
+
+  return (
+    <div class="row top">
+      <div class="grow">
+        <b>{props.app.name}</b> <span class="dim">holds {held()}</span>
+        <div class="dim small">key {props.app.fingerprint}{props.app.configured ? " · from the daemon's configuration" : ""}</div>
+        <label class="toggle" classList={{ disabled: props.app.configured }}>
+          <input
+            type="checkbox"
+            checked={props.app.remote}
+            disabled={props.app.configured || busy()}
+            onChange={(e) => setRemote(e.currentTarget)}
+          />
+          may connect from another machine
+        </label>
+        <p class="dim small">
+          {props.app.configured
+            ? "// set in the daemon's configuration: mark it `,remote` there"
+            : "// on: it may connect over iroh from anywhere, proving its key; off: only from this machine"}
+        </p>
+        <Show when={confirming()}>
+          <div class="cap scope confirm">
+            <div>
+              Removing {props.app.name} revokes every grant it holds ({held()}), for itself and its plugins, and forgets
+              its key: it has to register again, and is asked about everything again.
+              {props.app.configured ? " It is in the daemon's configuration, so it is back at the next start." : ""}
+            </div>
+            <div class="actions">
+              <button class="mini danger" disabled={busy()} onClick={remove}>remove and revoke</button>
+              <button class="mini" disabled={busy()} onClick={() => setConfirming(false)}>cancel</button>
+            </div>
+          </div>
+        </Show>
+        <Show when={error()}>{(e) => <div class="form-err">{e()}</div>}</Show>
+      </div>
+      <div class="row-meta">
+        <button class="mini danger" disabled={confirming()} onClick={() => setConfirming(true)}>remove</button>
+      </div>
+    </div>
+  );
 }
 
 function RequestCard(props: { req: Pending; onResolved: () => void }) {
@@ -1090,6 +1361,17 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .form-err { color: var(--danger); font-size: .9em; }
 .form .actions { margin-top: .2rem; }
 @media (max-width: 30rem) { .field, .field.check { grid-template-columns: 1fr; } .field-desc { grid-column: 1; } }
+.row.top { align-items: flex-start; }
+.row.top .sentences { margin: .3rem 0 0; }
+div.small { font-size: .85em; }
+.holder { margin: .9rem 0 .3rem; }
+.holder-head { margin-bottom: .2rem; }
+.group { margin: .1rem 0 .5rem .9rem; padding-left: .8rem; border-left: 2px solid var(--border); }
+.subject { font-size: .9em; margin: .35rem 0 .1rem; overflow-wrap: anywhere; }
+.narrow-form { display: flex; flex-direction: column; gap: .35rem; margin-top: .45rem; }
+.grant-actions { display: flex; align-items: center; gap: .5rem; margin-top: .35rem; font-size: .88em; }
+.grant-actions .dim { margin-right: auto; }
+.confirm .actions { margin-top: .5rem; }
 .add-host { display: flex; gap: .5rem; margin: .5rem 0; }
 .add-host input { flex: 1; min-width: 0; font: inherit; padding: .35rem .5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: inherit; }
 `;

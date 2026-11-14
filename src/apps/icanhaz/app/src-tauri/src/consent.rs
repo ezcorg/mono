@@ -354,10 +354,80 @@ pub async fn list_pending(
     Ok(out)
 }
 
-/// Every live grant, for the app's audit view.
+/// A live grant as the Grants tab shows it: the broker's view, plus what
+/// the grant is of with its scope left out. The broker's `summary` has the
+/// scope's sentences appended (what a consent prompt and the audit log
+/// want); the tab shows them as a list under the grant, so it labels the
+/// grant with `what` instead.
+///
+/// `id` (in the flattened view) is the grant's bearer token: the window
+/// keeps it only to name the grant to `revoke_grant` and `narrow_grant`,
+/// and never shows it.
+#[derive(Serialize)]
+pub struct GrantDto {
+    #[serde(flatten)]
+    pub view: GrantView,
+    /// The kind's own summary (`process (echo)`, `inference (any model)`),
+    /// or for a kind an application provides, its resource's name in that
+    /// application's WIT (`local-storage-client`, `handle-event.request`):
+    /// the tab lists such a grant under its application and plugin already.
+    pub what: String,
+    /// The application providing the kind, for a kind one provides: what
+    /// the grant is "provided through" when no store component is.
+    pub provided_by: Option<String>,
+}
+
+/// Every live grant, for the app's audit view, in a stable order (by
+/// application, plugin, holder, then kind): the window polls this every
+/// second and replaces only what changed, so a reordering would remount
+/// rows (and close a "narrow" field mid-edit).
 #[tauri::command]
-pub fn list_grants(grants: State<'_, Arc<Mutex<GrantStore>>>) -> Vec<GrantView> {
-    grants.lock().unwrap().active_grants()
+pub fn list_grants(grants: State<'_, Arc<Mutex<GrantStore>>>) -> Vec<GrantDto> {
+    list_grants_in(&grants.lock().unwrap())
+}
+
+fn list_grants_in(grants: &GrantStore) -> Vec<GrantDto> {
+    use icanhaz_host::broker::GrantKind as _;
+    let mut out: Vec<GrantDto> = grants
+        .active_grants()
+        .into_iter()
+        .filter_map(|view| {
+            // A grant that lapsed between the listing and here is left out.
+            let (kind, _, _, _) = grants.inspect(&view.id).ok()?;
+            let (what, provided_by) = match &kind {
+                CapabilityKind::Provided(p) => {
+                    // `witmproxy:plugin/capabilities.local-storage-client`:
+                    // drop the package and the interface.
+                    let resource = p.kind.rsplit('/').next().unwrap_or(&p.kind);
+                    let resource = resource
+                        .split_once('.')
+                        .map_or(resource, |(_, r)| r)
+                        .to_string();
+                    (resource, Some(p.app.clone()))
+                }
+                other => (other.summarize(), None),
+            };
+            Some(GrantDto {
+                view,
+                what,
+                provided_by,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let key = |g: &GrantDto| {
+            (
+                g.view.app.clone(),
+                g.view.subject.clone(),
+                g.view.holder.clone(),
+                g.view.kind.clone(),
+                g.what.clone(),
+                g.view.id.clone(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    out
 }
 
 /// Revoke a live grant by id (the "Revoke" button). Also **forgets the site's durable
@@ -471,8 +541,8 @@ pub async fn remove_application(app: AppHandle, name: String) -> Result<bool, St
 
 /// Allow or forbid an application to connect from another machine (over
 /// iroh). Off unless asked for; an application given in the daemon's
-/// configuration is changed there (`,remote`). The window's switch is a
-/// later task.
+/// configuration is changed there (`,remote`). The Hosts tab's switch
+/// under each application calls it.
 #[tauri::command]
 pub async fn set_application_remote(
     app: AppHandle,
@@ -1020,6 +1090,135 @@ mod tests {
         let two = icanhaz_host::broker::AdmitCall::new("spawn")
             .arg("args", vec!["a".to_string(), "b".to_string()]);
         assert!(grants.lock().unwrap().admit(&token, two).is_err());
+    }
+
+    /// The Grants tab's listing: an application's event grant (an opaque
+    /// kind it provides) is labelled by its resource with the application
+    /// as what provides it, a native grant by its kind's summary without
+    /// the scope; the order is by application then plugin; and the opaque
+    /// grant narrows in place through the same commands as any other.
+    #[tokio::test]
+    async fn the_grants_tab_lists_by_application_and_narrows_an_event_grant() {
+        use icanhaz_host::broker::{GrantKind as _, Holder, ProvidedRequest};
+        let grants = kv_store();
+        let pairings = Pairings::shared();
+        let subject = "@ezco/noshorts@00112233445566778899aabbccddeeff";
+        let event = CapabilityKind::Provided(ProvidedRequest {
+            kind: "witmproxy:plugin/capabilities.handle-event.request".into(),
+            app: "witmproxy".into(),
+            pinned: Some(subject.into()),
+            declaration: Some("sha256:00".into()),
+        });
+        let scope = ezcap::Scope {
+            when: r#"request.host == "www.youtube.com""#.into(),
+            allow: "true".into(),
+        }
+        .canonical()
+        .expect("a canonical scope");
+        let (event_token, local_token) = {
+            let mut store = grants.lock().unwrap();
+            // What declaring the kind opaque does at the daemon.
+            store.add_opaque(&event.env_key());
+            let event_token = store
+                .issue_for(
+                    event.clone(),
+                    scope,
+                    "an event".into(),
+                    std::time::Duration::from_secs(600),
+                    Holder::application("witmproxy", Some(subject)),
+                    Vec::new(),
+                )
+                .expect("issued");
+            let local_token = store.issue(
+                CapabilityKind::Process(ProcessRequest {
+                    image: "/bin/echo".into(),
+                    args: vec![],
+                    guest_chooses_argv: false,
+                }),
+                "process (echo) · allow: anything".into(),
+                std::time::Duration::from_secs(60),
+                icanhaz_host::broker::loopback_principal(),
+            );
+            (event_token, local_token)
+        };
+
+        let listed = list_grants_in(&grants.lock().unwrap());
+        assert_eq!(listed.len(), 2);
+        // A grant held by no application sorts first (`None` < `Some`).
+        assert_eq!(listed[0].view.id, local_token);
+        assert_eq!(
+            listed[0].what,
+            summarize(&listed_kind(&grants, &local_token))
+        );
+        assert!(listed[0].provided_by.is_none() && listed[0].view.app.is_none());
+        assert_eq!(listed[0].view.holder, "a local program");
+        let held = &listed[1];
+        assert_eq!(held.view.id, event_token);
+        assert_eq!(held.what, "handle-event.request");
+        assert_eq!(held.provided_by.as_deref(), Some("witmproxy"));
+        assert_eq!(held.view.app.as_deref(), Some("witmproxy"));
+        assert_eq!(held.view.subject.as_deref(), Some(subject));
+        assert!(held.view.opaque);
+        assert_eq!(held.view.scope.when.len(), 1);
+
+        // The event grant's filter narrows in place: the clause is checked
+        // only for being one closed expression (the application type-checks
+        // it), and the scope then reads both clauses.
+        let when = |w: &str| NarrowingDto {
+            when: Some(w.to_string()),
+            allow: None,
+        };
+        assert!(check_grant_narrowing_in(
+            &grants.lock().unwrap(),
+            &event_token,
+            when("true) || (true")
+        )
+        .is_err());
+        let text = narrow_grant_in(
+            &grants,
+            &pairings,
+            &event_token,
+            when(r#"request.path.startsWith("/shorts")"#),
+        )
+        .await
+        .expect("narrowed");
+        assert_eq!(text.when.len(), 2);
+        let after = list_grants_in(&grants.lock().unwrap());
+        assert_eq!(after[1].view.id, event_token);
+        assert_eq!(after[1].view.scope, text);
+    }
+
+    fn listed_kind(grants: &Arc<Mutex<GrantStore>>, token: &str) -> CapabilityKind {
+        grants.lock().unwrap().inspect(token).expect("live").0
+    }
+
+    fn summarize(kind: &CapabilityKind) -> String {
+        icanhaz_host::broker::GrantKind::summarize(kind)
+    }
+
+    /// Nothing the Grants tab is sent carries a bearer token except `id`,
+    /// which the window only hands back to commands.
+    #[test]
+    fn a_listed_grant_carries_its_token_only_as_its_id() {
+        let grants = kv_store();
+        let token = grants.lock().unwrap().issue(
+            CapabilityKind::Inference(InferenceRequest { models: vec![] }),
+            "inference".into(),
+            std::time::Duration::from_secs(60),
+            icanhaz_host::broker::anonymous_principal(),
+        );
+        let listed = list_grants_in(&grants.lock().unwrap());
+        let json = serde_json::to_value(&listed).expect("serialisable");
+        let row = json.as_array().and_then(|a| a.first()).expect("one row");
+        let object = row.as_object().expect("an object");
+        for (field, value) in object {
+            if field != "id" {
+                assert!(
+                    !value.to_string().contains(&token),
+                    "`{field}` carries the token"
+                );
+            }
+        }
     }
 
     #[test]

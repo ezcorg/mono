@@ -4224,6 +4224,7 @@ dependencies = [
  "ezcap",
  "icanhaz-host",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
