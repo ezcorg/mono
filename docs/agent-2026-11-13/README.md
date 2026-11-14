@@ -15,8 +15,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 |---|---|---|
 | `modes`: witmproxy reaches icanhaz in-process, as a child, by socket, or over iroh | landed, the remote daemon over iroh included | [modes.md](modes.md) |
 | `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | both halves landed; the tray's window for grants is still to do | [grants.md](grants.md) |
-| `inference`: icanhaz inference for witmproxy plugins | the daemon's budgets landed; the plugin side waits on `grants` | [inference.md](inference.md) |
-| `annotate`: a labelling capability icanhaz provides | daemon side landed (critiqued, fixed); through witmproxy with `inference` | [annotate.md](annotate.md) |
+| `inference`: icanhaz inference for witmproxy plugins | landed (daemon budgets and the plugin side); critique and the real-model run next | [inference.md](inference.md) |
+| `annotate`: a labelling capability icanhaz provides | landed, daemon side and through witmproxy | [annotate.md](annotate.md) |
 | `youtube`: the plugin | the feed layer and fixtures landed; the plugin around it waits on `annotate` through witmproxy | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | daemon and client side landed; witmproxy's two interfaces and the second client are next | [provided.md](provided.md) |
 
@@ -60,6 +60,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `334733b6` … `50154702` (fifteen commits) | the fifth review's fixes to witmproxy's grant mirror: consent bound to the publisher key and the component (the subject is `<namespace>/<name>@<key fingerprint>`; storage keyed the same way and cleared on removal; `--plugin-dir` loads ask); a supervised feed that fails closed; a reconcile authoritative for state and revision; tombstones kept across reconciles; an upgrade asks before it releases; `witm plugin add` reconciles first and never starts a second daemon on a running proxy's store; the mirror persisted in witmproxy's database and served from at start (the operator's decision), counters included; admission from an immutable snapshot (63 µs to about 15 µs per event in a debug build); a per-connection grant quota for anonymous callers | host review F1 to F14 (m64) | `src/scripts/check-witmproxy.sh` (340 tests; the delay from a change at the daemon to the plugin's next call is asserted under 1 s and measures 20 to 34 ms) | landed; nine of the tests failing first; gated on main with `provided` |
 | `711c429e` | witmproxy reaches a daemon on another machine over iroh (`--plugins-icanhaz iroh:<node id>[?addr=…]`, cargo feature `remote`): the node id is the pin, the session handshake names both node ids, a peer is an application only on a connection that proved it | the maintainer's decision (m61) | `src/scripts/check-icanhaz.sh` runs `host/tests/remote_daemon.rs` (two processes, loopback UDP, relays off); `check-witmproxy.sh` runs the modes and grants bodies over `iroh:` | landed; Opus-built from the design section in modes.md; +7.7 MB on a release `witm`; gated on main |
 | twenty-one commits ending `b3656e6b`, and `462da8d1` for the client crate's test feature | the seventh review's fixes to `provided`: a node budget per served signature and a work budget per decode; a per-socket share of the stream cap until a session is proved; a deadline on every invocation's header and parameters and no lock held across a full queue (in the vendored wRPC); duplicate map keys refused before admission; a late reset is not a violation; writes split at the frame limit; the permit taken before parameters are read; the backlog charged from the first frame; a per-grant share of a provider's slots; `icanhaz`, `wasi`, `ezco` reserved; pins follow the subject grammar; a socket proved as soon as its session is; daemon, provider and caller as three processes in the test | host review P1 to P12 (m65) | `src/scripts/check-icanhaz.sh` | landed; tests failing first; gated on main with the iroh transport. **The wRPC submodule moved again**: `/work/handoff/wrpc.bundle` now carries `8a625245..ed8b83c6` |
+| `73cae156` | `witmproxy:plugin` 0.0.9: plugins get `inference-client` (`complete`, `stream`, `models`) and `annotator-client.annotate(items, wait-ms)`, both served by icanhaz under grants held there; `service-error`; the in-repo plugins moved to 0.0.9 | the mission's `inference` stream and annotate's witmproxy side | `src/scripts/check-witmproxy.sh` (`plugins/inference_tests.rs` in four modes); real model, opt-in: `ICANHAZ_REAL_MODEL_TESTS=1 cargo test -p witmproxy --lib -- inference::a_real_model_through_the_proxy --nocapture` with the key in the environment | landed; Opus-built; gated on main; critique next; real-model run next |
 
 ## The cut taken
 
@@ -230,3 +231,11 @@ stream. No feature work on the lead until 1 and 2 landed.
    as the pin, no `wss://` and no forwards; plain `ws://` stays
    loopback-only. Designed in modes.md ("A remote daemon, over iroh");
    built as its own stream after the witmproxy half of `grants`.
+6. An owned daemon's `auto` consent (`child`, `embedded`) refuses
+   inference and component grants by design: it approves only its
+   owner's own provided kinds. So with the default consent a plugin gets
+   neither inference nor annotate from a daemon witmproxy owns; it needs
+   `--plugins-icanhaz-consent surface` (a prompt per grant) or a daemon
+   somebody else runs. Should an owned daemon approve them for its
+   owner's plugins when the request carries a budget
+   (`state.day_tokens < N`), or is a prompt the right default?
