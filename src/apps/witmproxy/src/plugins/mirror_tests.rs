@@ -298,7 +298,8 @@ fn a_reconcile_ungrants_what_the_daemon_dropped_and_leaves_unknown_plugins_alone
     // held grant only for the same component or a contained upgrade.
     m.set_proposals("@ezco/other", &[cap(storage, "true", "true")]);
     assert!(m.enforces("@ezco/other", &storage));
-    // A reconcile drops tombstones older than its snapshot.
+    // Tombstones outlive a reconcile (host review F4; they go after
+    // `TOMBSTONE_AGE`), so a late reply for this token adopts nothing.
     m.reconcile_locked(Holdings {
         cursor: Cursor {
             epoch: "e".to_string(),
@@ -306,7 +307,7 @@ fn a_reconcile_ungrants_what_the_daemon_dropped_and_leaves_unknown_plugins_alone
         },
         grants: vec![held("theirs", "@ezco/other", &storage, "true", "true", 3)],
     });
-    assert!(!m.is_revoked("mine"));
+    assert!(m.is_revoked("mine"));
 }
 
 #[test]
@@ -369,6 +370,7 @@ fn a_lease_lapses_without_an_answer_and_none_never_does() {
         limit_ms: 1_000,
         start,
         answered_ms: AtomicU64::new(0),
+        closed: std::sync::atomic::AtomicBool::new(false),
     };
     assert!(!old.holds());
     old.answered();
@@ -394,6 +396,7 @@ fn past_the_lease_nothing_daemon_held_admits() {
             .checked_sub(Duration::from_secs(60))
             .expect("the clock is past a minute"),
         answered_ms: AtomicU64::new(0),
+        closed: std::sync::atomic::AtomicBool::new(false),
     });
     let admission = match m.provider_admission(PLUGIN, &storage, PLUGIN) {
         Admission::Mirrored {
@@ -413,4 +416,146 @@ fn past_the_lease_nothing_daemon_held_admits() {
         crate::wasm::admit_for_test(&admission, "get", vec![("key", "a".into())], 0),
         Err(CapabilityError::Unavailable)
     ));
+}
+
+// ------------------------------------------------------------------------------
+// Host review (witmproxy half): F2, F3, F4
+// ------------------------------------------------------------------------------
+
+/// F2. As found, `Instant::now() + Duration::from_secs(expires_in_secs)`
+/// panicked on a large value from the wire, killing the feed task. A
+/// lifetime too long to represent is "until revoked".
+#[test]
+fn a_hostile_lifetime_from_the_wire_does_not_panic() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    let mut forever = held("t1", PLUGIN, &storage, "true", "true", 1);
+    forever.expires_in_secs = Some(u64::MAX);
+    apply(&m, forever);
+    assert!(m.enforces(PLUGIN, &storage));
+    assert!(store_key(&m, PLUGIN, "a").is_ok());
+}
+
+/// F2. As found, a panic while the mirror's lock was held (or between
+/// removing an entry and putting it back) was recovered silently, with a
+/// tombstone possibly gone. Now a poisoned mirror fails closed until a
+/// reconcile rebuilds it.
+#[test]
+fn a_poisoned_mirror_fails_closed_until_a_reconcile() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("t1", PLUGIN, &storage, "true", "true", 1));
+    assert!(store_key(&m, PLUGIN, "a").is_ok());
+    let poisoner = Arc::clone(&m);
+    let _ = std::thread::spawn(move || {
+        let _held = poisoner.state.lock();
+        panic!("a panic while the mirror is locked");
+    })
+    .join();
+    assert!(matches!(
+        store_key(&m, PLUGIN, "a"),
+        Err(CapabilityError::Unavailable)
+    ));
+    assert!(m.untrusted().is_some(), "and it says why");
+    m.reconcile_locked(Holdings {
+        cursor: Cursor {
+            epoch: "e".to_string(),
+            revision: 2,
+        },
+        grants: vec![held("t1", PLUGIN, &storage, "true", "true", 1)],
+    });
+    assert!(m.untrusted().is_none());
+    assert!(store_key(&m, PLUGIN, "a").is_ok());
+}
+
+/// F3. As found, a snapshot's revision at or below the mirror's left the
+/// mirror's in place, so after a daemon database restore later changes at
+/// lower revisions were dropped. The snapshot is authoritative.
+#[test]
+fn a_reconcile_resets_revisions_to_the_snapshots() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("t1", PLUGIN, &storage, "true", "true", 10));
+    // The daemon's database was restored: it says revision 5, narrower.
+    m.reconcile_locked(Holdings {
+        cursor: Cursor {
+            epoch: "e2".to_string(),
+            revision: 5,
+        },
+        grants: vec![held("t1", PLUGIN, &storage, "true", SEEN, 5)],
+    });
+    assert_eq!(
+        m.enforced_scope(PLUGIN, &storage).expect("enforced").allow,
+        SEEN,
+        "the snapshot's state"
+    );
+    // A revocation after it, at revision 6, is applied.
+    assert!(m.apply("t1", 6, HeldState::Revoked));
+    assert!(!m.enforces(PLUGIN, &storage));
+}
+
+/// F4. As found, a reconcile dropped every tombstone, so a `request-for`
+/// reply arriving after a revocation and a reconcile adopted the revoked
+/// grant. Tombstones now outlive reconciles (for `TOMBSTONE_AGE`).
+#[tokio::test]
+async fn a_late_reply_after_a_revocation_and_a_reconcile_adopts_nothing() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    let reply = held("t1", PLUGIN, &storage, "true", "true", 1);
+    assert!(m.apply("t1", 2, HeldState::Revoked));
+    m.reconcile_locked(Holdings {
+        cursor: Cursor {
+            epoch: "e".to_string(),
+            revision: 3,
+        },
+        grants: vec![],
+    });
+    m.apply_reply(reply).await;
+    assert!(!m.enforces(PLUGIN, &storage));
+}
+
+/// F2: a feed task that panics is restarted, and until it is running
+/// again daemon-held grants fail closed, saying why.
+#[tokio::test]
+async fn a_feed_that_panics_is_restarted_and_fails_closed_meanwhile() {
+    let m = mirror();
+    let storage = CapabilityKind::LocalStorage;
+    m.set_proposals(PLUGIN, &[cap(storage, "true", "true")]);
+    apply(&m, held("t1", PLUGIN, &storage, "true", "true", 1));
+    let runs = Arc::new(AtomicU64::new(0));
+    let (seen_down_tx, seen_down) = tokio::sync::oneshot::channel::<bool>();
+    let seen_down_tx = std::sync::Mutex::new(Some(seen_down_tx));
+    let supervised = {
+        let (m, runs) = (Arc::clone(&m), Arc::clone(&runs));
+        tokio::spawn(supervise(Arc::clone(&m), move || {
+            let m = Arc::clone(&m);
+            let run = runs.fetch_add(1, Ordering::SeqCst);
+            let tx = if run == 0 {
+                None
+            } else {
+                seen_down_tx.lock().unwrap().take()
+            };
+            async move {
+                if run == 0 {
+                    panic!("the feed panics");
+                }
+                // The second run: report whether the mirror was closed
+                // while the first was down, then idle.
+                if let Some(tx) = tx {
+                    let _ = tx.send(m.untrusted().is_some());
+                }
+                std::future::pending::<()>().await;
+            }
+        }))
+    };
+    assert!(
+        seen_down.await.expect("restarted"),
+        "closed while it was down"
+    );
+    assert!(runs.load(Ordering::SeqCst) >= 2);
+    supervised.abort();
 }

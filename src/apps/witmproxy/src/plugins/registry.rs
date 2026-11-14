@@ -376,6 +376,42 @@ impl PluginRegistry {
         }
     }
 
+    /// Whether `cap` of `plugin` admits anything now, and with a daemon a
+    /// word on why (the API's view): `"held at icanhaz"`, `"not held at
+    /// icanhaz"` (revoked at the tray, or never approved), or why the mirror
+    /// is not trusted now (its feed is down; host review F2). Without a
+    /// daemon, the decision made at install.
+    pub fn capability_status(
+        &self,
+        plugin: &WitmPlugin,
+        cap: &crate::plugins::capabilities::Capability,
+    ) -> (bool, Option<String>) {
+        let Some(mirror) = &self.mirror else {
+            return (cap.granted, None);
+        };
+        if cap.inner.kind
+            == crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind::Logger
+        {
+            return (cap.granted, Some("granted by witmproxy".to_string()));
+        }
+        if let Some(why) = mirror.untrusted() {
+            return (false, Some(format!("not trusted now: {why}")));
+        }
+        if !mirror.lease().holds() {
+            return (
+                false,
+                Some("past its lease: icanhaz has not answered".to_string()),
+            );
+        }
+        let held = cap.granted && mirror.enforces(&plugin.subject(), &cap.inner.kind);
+        let word = if held {
+            "held at icanhaz"
+        } else {
+            "not held at icanhaz"
+        };
+        (held, Some(word.to_string()))
+    }
+
     /// Who holds plugins' grants: the daemon when there is one.
     fn authority(&self) -> Authority {
         match self.mirror {
@@ -397,9 +433,10 @@ impl PluginRegistry {
         let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
             return None;
         };
-        Some(tokio::spawn(crate::plugins::mirror::follow(
-            Arc::clone(mirror),
-            (**icanhaz).clone(),
+        let (mirror, icanhaz) = (Arc::clone(mirror), (**icanhaz).clone());
+        Some(tokio::spawn(crate::plugins::mirror::supervise(
+            Arc::clone(&mirror),
+            move || crate::plugins::mirror::follow(Arc::clone(&mirror), icanhaz.clone()),
         )))
     }
 

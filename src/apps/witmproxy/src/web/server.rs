@@ -396,7 +396,13 @@ struct PluginCapSummary {
     when: String,
     /// The scope's per-call clause (`ezco:ezcap/types.scope.allow`).
     allow: String,
+    /// Whether it admits anything now: with icanhaz, what witmproxy's copy
+    /// of the daemon's grants says at this moment.
     granted: bool,
+    /// With icanhaz: where the decision stands (`held at icanhaz`, `not held
+    /// at icanhaz`, or why witmproxy's copy is not trusted now).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<String>,
 }
 
 #[endpoint(security(("bearer" = [])), status_codes(200, 401, 403, 500))]
@@ -426,11 +432,15 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
                 capabilities: p
                     .capabilities
                     .iter()
-                    .map(|c| PluginCapSummary {
-                        kind: c.inner.kind.to_string(),
-                        when: c.inner.scope.when.clone(),
-                        allow: c.inner.scope.allow.clone(),
-                        granted: c.granted,
+                    .map(|c| {
+                        let (granted, held) = registry.capability_status(p, c);
+                        PluginCapSummary {
+                            kind: c.inner.kind.to_string(),
+                            when: c.inner.scope.when.clone(),
+                            allow: c.inner.scope.allow.clone(),
+                            granted,
+                            held,
+                        }
                     })
                     .collect(),
             })

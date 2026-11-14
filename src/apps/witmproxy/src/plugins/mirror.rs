@@ -83,6 +83,10 @@ pub struct Lease {
     start: Instant,
     /// When the daemon last answered, in milliseconds since `start`.
     answered_ms: AtomicU64,
+    /// Set while the mirror cannot be trusted whatever the lease (its feed
+    /// is down, its lock was poisoned): every daemon-held grant fails
+    /// closed until a reconcile succeeds.
+    closed: std::sync::atomic::AtomicBool,
 }
 
 impl Lease {
@@ -92,6 +96,7 @@ impl Lease {
             limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
             start: Instant::now(),
             answered_ms: AtomicU64::new(0),
+            closed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -106,11 +111,12 @@ impl Lease {
 
     /// Whether daemon-held grants admit anything right now.
     pub fn holds(&self) -> bool {
-        self.limit_ms == 0
-            || self
-                .now_ms()
-                .saturating_sub(self.answered_ms.load(Ordering::Acquire))
-                <= self.limit_ms
+        !self.closed.load(Ordering::Acquire)
+            && (self.limit_ms == 0
+                || self
+                    .now_ms()
+                    .saturating_sub(self.answered_ms.load(Ordering::Acquire))
+                    <= self.limit_ms)
     }
 
     /// The daemon answered (a poll, a reconcile): the lease runs from now.
@@ -126,9 +132,21 @@ impl Lease {
 /// One daemon token as the mirror last heard of it.
 struct Entry {
     revision: u64,
-    /// `None`: revoked (a tombstone, until the next full reconcile).
+    /// `None`: revoked (a tombstone).
     held: Option<Held>,
+    /// When it was revoked here, for a tombstone: tombstones are kept for
+    /// [`TOMBSTONE_AGE`], across reconciles.
+    since: Instant,
 }
+
+/// How long a revoked token's tombstone is kept (host review F4). Tokens
+/// are unique, so a tombstone only ever stops a stale state for its own
+/// token: the one that matters is a `request-for` reply still in flight
+/// when its grant was revoked and the mirror reconciled. No reply arrives
+/// later than its request's deadline (130 s, for consent), so ten minutes
+/// covers every request in flight with room, and bounds what a daemon that
+/// revokes a great deal makes the mirror keep.
+pub const TOMBSTONE_AGE: Duration = Duration::from_secs(600);
 
 /// A live grant the daemon holds for witmproxy.
 struct Held {
@@ -225,9 +243,11 @@ impl Held {
                 when: grant.scope.when.clone(),
                 allow: grant.scope.allow.clone(),
             },
+            // A number from the wire (host review F2): a lifetime too long
+            // for this clock is "until revoked", never a panic.
             expires: grant
                 .expires_in_secs
-                .map(|secs| Instant::now() + Duration::from_secs(secs)),
+                .and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs))),
             enforced: Enforced::Nothing,
         }
     }
@@ -267,6 +287,8 @@ pub struct Mirror {
     changed: tokio::sync::watch::Sender<u64>,
     /// How many reconciles have completed.
     reconciles: AtomicU64,
+    /// Why the mirror is closed (see [`Lease::closed`]), when it is.
+    closed_why: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Mirror {
@@ -289,15 +311,51 @@ impl Mirror {
             gate: tokio::sync::Mutex::new(()),
             changed: tokio::sync::watch::channel(0).0,
             reconciles: AtomicU64::new(0),
+            closed_why: Mutex::new(None),
         })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        // Its tables are replaced whole by each change; a panic while it is
-        // held leaves at worst one stale entry, which the next reconcile
-        // replaces. The grant store under it is not recovered (see
-        // `lock_store`).
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        // A panic while it was held may have left an entry half-changed: the
+        // tables are used again (refusing would panic every event on the
+        // proxy's path) but nothing daemon-held is trusted until a reconcile
+        // has rebuilt them (host review F2).
+        match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => {
+                self.close("a panic while the mirror was being changed");
+                poisoned.into_inner()
+            }
+        }
+    }
+
+    /// Stop trusting the mirror, whatever the lease, until a reconcile.
+    pub fn close(&self, why: &str) {
+        if !self.lease.closed.swap(true, Ordering::AcqRel) {
+            tracing::error!(
+                why,
+                "witmproxy's copy of its icanhaz grants is not trusted until it reconciles; daemon-held capabilities admit nothing"
+            );
+        }
+        *self.closed_why.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.to_string());
+    }
+
+    /// Why the mirror is not trusted now, if it is not (its feed is down,
+    /// it was poisoned): what the API shows beside a plugin's capabilities.
+    pub fn untrusted(&self) -> Option<String> {
+        if !self.lease.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        self.closed_why
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn reopen(&self) {
+        self.state.clear_poison();
+        *self.closed_why.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.lease.closed.store(false, Ordering::Release);
     }
 
     fn bump(&self) {
@@ -341,23 +399,34 @@ impl Mirror {
     }
 
     fn apply_locked(&self, st: &mut State, token: &str, revision: u64, state: HeldState) -> bool {
-        let previous = match st.entries.remove(token) {
+        match st.entries.get(token) {
             // Revoked is final.
-            Some(entry) if entry.held.is_none() => {
-                st.entries.insert(token.to_string(), entry);
-                return false;
-            }
+            Some(entry) if entry.held.is_none() => return false,
             // Older than (or as old as) what is here: ignored.
-            Some(entry) if entry.revision >= revision => {
-                st.entries.insert(token.to_string(), entry);
-                return false;
-            }
-            other => other.and_then(|e| e.held),
-        };
+            Some(entry) if entry.revision >= revision => return false,
+            _ => {}
+        }
+        self.put_locked(st, token, revision, state);
+        true
+    }
+
+    /// Put `state` in place for `token` at `revision`, whatever was there:
+    /// what a reconcile's snapshot does (it is authoritative), and what
+    /// [`Mirror::apply_locked`] does once a state is newer. The entry is
+    /// changed where it stands, never taken out and put back, so a panic
+    /// half-way loses no tombstone.
+    fn put_locked(&self, st: &mut State, token: &str, revision: u64, state: HeldState) {
+        // What is in force now, taken out of the entry (which then enforces
+        // nothing, so a panic below fails closed).
+        let previous = st
+            .entries
+            .get_mut(token)
+            .and_then(|e| e.held.as_mut())
+            .map(|h| std::mem::replace(&mut h.enforced, Enforced::Nothing));
         let held = match state {
             HeldState::Revoked => {
                 if let Some(previous) = previous {
-                    self.unenforce(token, &previous.enforced);
+                    self.unenforce(token, &previous);
                 }
                 None
             }
@@ -366,15 +435,23 @@ impl Mirror {
                 if let Some(previous) = previous {
                     // What is in place moves, rather than being replaced:
                     // a provider copy keeps its counters.
-                    held.enforced = previous.enforced;
+                    held.enforced = previous;
                 }
                 self.enforce(&st.proposals, token, &mut held);
                 Some(held)
             }
         };
-        st.entries
-            .insert(token.to_string(), Entry { revision, held });
-        true
+        let entry = Entry {
+            revision,
+            held,
+            since: Instant::now(),
+        };
+        match st.entries.get_mut(token) {
+            Some(slot) => *slot = entry,
+            None => {
+                st.entries.insert(token.to_string(), entry);
+            }
+        }
     }
 
     /// Put `held` in force as the meet of its proposal and the daemon's
@@ -492,11 +569,16 @@ impl Mirror {
     fn reconcile_locked(&self, holdings: Holdings) {
         {
             let mut st = self.state();
-            st.entries.retain(|_, e| e.held.is_some());
+            // Tombstones outlive a reconcile (F4), up to their age.
+            st.entries
+                .retain(|_, e| e.held.is_some() || e.since.elapsed() < TOMBSTONE_AGE);
             let live: HashSet<String> = holdings.grants.iter().map(|g| g.token.clone()).collect();
+            // The snapshot is authoritative for state and revision (F3): a
+            // daemon whose database was restored says lower revisions, and
+            // what it says after this is compared with what it said here.
             for grant in holdings.grants {
                 let (token, revision) = (grant.token.clone(), grant.revision);
-                self.apply_locked(&mut st, &token, revision, HeldState::Current(grant));
+                self.put_locked(&mut st, &token, revision, HeldState::Current(grant));
             }
             let gone: Vec<String> = st
                 .entries
@@ -505,17 +587,19 @@ impl Mirror {
                 .cloned()
                 .collect();
             for token in gone {
-                if let Some(entry) = st.entries.get_mut(&token) {
-                    if let Some(held) = entry.held.take() {
-                        if let (Some(subject), Some(kind)) = (&held.subject, &held.kind) {
-                            info!(plugin = %subject, %kind, "the daemon no longer holds this capability; ungranted");
-                        }
-                        self.unenforce(&token, &held.enforced);
+                if let Some(entry) = st.entries.get_mut(&token)
+                    && let Some(held) = entry.held.take()
+                {
+                    if let (Some(subject), Some(kind)) = (&held.subject, &held.kind) {
+                        info!(plugin = %subject, %kind, "the daemon no longer holds this capability; ungranted");
                     }
-                    entry.revision = entry.revision.max(holdings.cursor.revision);
+                    self.unenforce(&token, &held.enforced);
+                    entry.revision = holdings.cursor.revision;
+                    entry.since = Instant::now();
                 }
             }
         }
+        self.reopen();
         self.lease.answered();
         self.reconciles.fetch_add(1, Ordering::AcqRel);
         self.bump();
@@ -579,6 +663,7 @@ impl Mirror {
                 && let Some(held) = entry.held.take()
             {
                 self.unenforce(token, &held.enforced);
+                entry.since = Instant::now();
             }
         }
         self.bump();
@@ -712,19 +797,50 @@ pub fn poll_wait(lease: Duration) -> Duration {
 /// while it waited. Failures back off up to two seconds; every call is
 /// bounded, so a daemon that stalls costs a round, never a hang.
 pub async fn follow(mirror: Arc<Mirror>, icanhaz: Icanhaz) {
-    let mut backoff = Duration::from_millis(100);
+    const FIRST: Duration = Duration::from_millis(100);
+    let mut backoff = FIRST;
     loop {
-        match reconcile(&mirror, &icanhaz).await {
-            Ok((cursor, socket)) => {
-                backoff = Duration::from_millis(100);
-                follow_from(&mirror, &icanhaz, cursor, socket).await;
-            }
+        // A round that applied a batch was healthy and starts again at
+        // once; any other round (a reconcile that failed, or one whose feed
+        // failed before anything arrived) backs off, so a daemon that
+        // answers `held` and then fails every `changes` is not spun on
+        // (host review F7).
+        let healthy = match reconcile(&mirror, &icanhaz).await {
+            Ok((cursor, socket)) => follow_from(&mirror, &icanhaz, cursor, socket).await,
             Err(err) => {
                 debug!("icanhaz grant reconcile failed: {err:#}");
-                tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(2));
+                false
             }
+        };
+        if healthy {
+            backoff = FIRST;
+        } else {
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(2));
         }
+    }
+}
+
+/// Run `task` (the feed) for as long as the returned future runs: when it
+/// ends or panics it is started again after a backoff, and until it has
+/// reconciled again the mirror is closed (every daemon-held grant fails
+/// closed), saying why (host review F2). Without this a panic in the feed
+/// left the mirror frozen, and with no lease nothing would ever revoke.
+pub async fn supervise<F, Fut>(mirror: Arc<Mirror>, mut task: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let mut backoff = Duration::from_millis(100);
+    loop {
+        let why = match tokio::spawn(task()).await {
+            Ok(()) => "the grant feed stopped".to_string(),
+            Err(join) if join.is_panic() => "the grant feed panicked".to_string(),
+            Err(join) => format!("the grant feed was cancelled ({join})"),
+        };
+        mirror.close(&format!("{why}; restarting it"));
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(5));
     }
 }
 
@@ -761,31 +877,32 @@ async fn follow_from(
     icanhaz: &Icanhaz,
     mut cursor: icanhaz_client::applications::Cursor,
     socket: Option<u64>,
-) {
+) -> bool {
+    let mut applied = false;
     let wait = poll_wait(mirror.lease.limit());
     loop {
         let batch = match icanhaz.changes(&cursor, wait).await {
             Ok(batch) => batch,
             Err(err) => {
                 debug!("icanhaz grant feed: {err:#}; reconciling");
-                return;
+                return applied;
             }
         };
         // A new socket may be a daemon that restarted, and nothing from it
         // is applied before a reconcile has said what it holds.
         if icanhaz.sockets_opened() != socket {
             debug!("icanhaz grant feed: a new socket; reconciling");
-            return;
+            return applied;
         }
         if batch.lost {
             debug!("icanhaz grant feed: the cursor was lost; reconciling");
-            return;
+            return applied;
         }
         // The answer came after the lease lapsed: what was missed in
         // between is not known, so it is not trusted until a reconcile.
         if !mirror.lease.holds() {
             debug!("icanhaz grant feed: the lease lapsed; reconciling");
-            return;
+            return applied;
         }
         let mut changed = false;
         {
@@ -796,6 +913,7 @@ async fn follow_from(
             }
         }
         cursor = batch.cursor;
+        applied = true;
         mirror.lease.answered();
         if changed {
             mirror.bump();

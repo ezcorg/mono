@@ -1588,7 +1588,10 @@ mod tests {
             .decide(&mirror, "@ezco/noshorts", Reuse::Upgrade, "r", &mut wider)
             .await
             .expect("answers");
-        assert!(!mirror.is_revoked(&held), "the installed version's grant stays");
+        assert!(
+            !mirror.is_revoked(&held),
+            "the installed version's grant stays"
+        );
         assert!(wider[0].granted, "kept, as the meet with the new proposal");
         assert_eq!(
             mirror
