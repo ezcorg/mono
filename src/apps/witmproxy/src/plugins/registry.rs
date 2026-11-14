@@ -859,7 +859,7 @@ impl PluginRegistry {
             self.authority(),
         )
         .await
-        .context("load the installed plugins")?;
+        .context("reload the plugin from the database")?;
         self.replace_plugin(&reloaded.id(), Some(reloaded));
         Ok(Configured::Updated)
     }
@@ -898,7 +898,7 @@ impl PluginRegistry {
             self.authority(),
         )
         .await
-        .context("load the installed plugins")?;
+        .context("reload the plugin from the database")?;
         // The cached InstancePre (if any) stays valid: it was resolved from a
         // component compiled from the same bytes on the same engine. The
         // grants are not: the reloaded copy holds fresh ones, and the old
