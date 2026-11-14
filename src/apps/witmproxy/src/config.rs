@@ -758,6 +758,21 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
+    /// With `--plugin-dir`: whoever can write the directory installs and
+    /// updates plugins with whatever they ask, so at start witmproxy warns
+    /// when the directory, its symlink target or a plugin file in it is not
+    /// owned by the user it runs as, or is writable by group or others.
+    /// `true`: it also removes group and other write itself where it owns
+    /// the path (and says so); where it does not, it warns. Never a refusal
+    /// to start. Unix only.
+    #[arg(
+        parameter,
+        long = "plugin-dir-restrict",
+        env = "PLUGIN_DIR_RESTRICT",
+        default_value = "false"
+    )]
+    pub plugin_dir_restrict: bool,
+
     /// embedded, child: the daemon's data directory (its store, components
     /// and jail). Unset: `<instance root>/icanhaz`. ws://, unix:: where the
     /// daemon keeps its data, for its identity file.
@@ -777,7 +792,8 @@ pub struct PluginConfig {
     pub icanhaz_bind: Option<String>,
 
     /// embedded, child: how the daemon decides. `auto` (unset): approve what
-    /// witmproxy proposes for its plugins, refuse every other request.
+    /// witmproxy's installed plugins ask for, `inference` and the annotator
+    /// included (the install is the consent), refuse every other request.
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
@@ -1396,7 +1412,8 @@ pub struct PluginScopedConfig {
     pub icanhaz_bind: Option<String>,
 
     /// embedded, child: how the daemon decides. `auto` (unset): approve what
-    /// witmproxy proposes for its plugins, refuse every other request.
+    /// witmproxy's installed plugins ask for, `inference` and the annotator
+    /// included (the install is the consent), refuse every other request.
     /// `surface`: ask a human on a loopback approval page. `deny`: refuse.
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,

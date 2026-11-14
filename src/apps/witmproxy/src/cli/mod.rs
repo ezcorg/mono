@@ -37,6 +37,7 @@ pub mod api_client;
 pub mod auth;
 pub mod group;
 mod plugin;
+pub mod plugin_dir;
 mod proxy;
 pub mod service;
 pub mod sidecar;
@@ -1291,7 +1292,12 @@ impl ResolvedCli {
         if let Some(ref plugin_dir) = self.plugin_dir {
             if let Some(ref registry) = plugin_registry {
                 info!("Loading plugins from directory: {:?}", plugin_dir);
-                std::fs::create_dir_all(plugin_dir)?;
+                std::fs::create_dir_all(plugin_dir)
+                    .with_context(|| format!("create {}", plugin_dir.display()))?;
+                // The directory is full authorisation (m71): its safety is
+                // said, and with `--plugin-dir-restrict` made, before
+                // anything is loaded from it.
+                plugin_dir::check(plugin_dir, self.config.plugins.plugin_dir_restrict);
                 load_plugins_from_directory(plugin_dir, registry.clone()).await?;
             } else {
                 warn!("--plugin-dir specified but plugins are disabled in configuration");
@@ -1459,11 +1465,18 @@ async fn load_plugin_from_file(path: &PathBuf, registry: &Arc<PluginRegistry>) -
     {
         info!("Applied {:?} to {}", sidecar_path, plugin.id());
     }
-    // Decided like any install (host review F1): with a daemon, asked
-    // there; a file in the directory is not consent.
+    // Decided like `witm plugin add` of the file (m71): with a daemon
+    // witmproxy owns, approved as its manifest asks (wider requests and
+    // `inference` included); with a standalone one, asked there.
+    let installed = registry.plugins().get(&plugin.id()).cloned();
     if let Err(e) = registry.consent_for(&mut plugin).await {
         registry.discard_plugin(plugin).await;
         return Err(e).context("decide the plugin's capabilities");
+    }
+    // An update from the directory is logged: whoever can write it can
+    // update plugins, so the operator can see when one did.
+    if let Some(line) = crate::plugins::decisions::update_line(installed.as_deref(), &plugin) {
+        info!("{line}");
     }
     let plugin_id = plugin.id();
     registry
