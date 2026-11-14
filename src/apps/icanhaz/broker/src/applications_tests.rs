@@ -2897,3 +2897,29 @@ async fn a_subject_is_an_identifier_not_text() {
     }
     assert!(valid_subject("@ezco/\u{202e}stroh").is_err());
 }
+
+/// Host review of provided, item 1: depth was capped, breadth was not, and a
+/// named type was re-walked at every use. `record r{i} { a: r{i-1}, b:
+/// r{i-1} }` is a few bytes per level and doubles the walk each time: 32
+/// levels walked 2^32 nodes at `declare`, on a tokio worker. A signature is
+/// now refused past a node budget.
+#[tokio::test]
+async fn a_type_that_expands_exponentially_is_refused_at_declare() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    let mut wit = String::from("package witmproxy:host@0.1.0;\ninterface wide {\n");
+    wit.push_str("  record r0 { a: u8, b: u8 }\n");
+    for i in 1..=16 {
+        wit.push_str(&format!(
+            "  record r{i} {{ a: r{}, b: r{} }}\n",
+            i - 1,
+            i - 1
+        ));
+    }
+    wit.push_str("  f: func(grant: string, x: r16) -> result<_, string>;\n}\n");
+    let decl = serving(&wit, &[("witmproxy:host/wide@0.1.0", false)]);
+    let started = std::time::Instant::now();
+    let r = client::declare(&s, (), &decl).await.unwrap();
+    refused_because(r, "nodes").expect("refused for its size");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}

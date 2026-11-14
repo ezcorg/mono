@@ -74,6 +74,19 @@ use wit_parser::{Function, Handle, Resolve, Type, TypeDefKind};
 /// decoding, encoding, binding) walks the type, so this bounds the stack.
 pub const MAX_DEPTH: usize = 32;
 
+/// The most type nodes one signature (all its parameters and its result)
+/// may expand to. Depth alone does not bound a type: a record of two fields
+/// of the record before it doubles at every level, and a named type is
+/// expanded at every use (host review of provided, item 1). A served
+/// function's arguments are what a person reads at consent; 4,096 nodes is
+/// far past anything meant to be read.
+pub const MAX_TYPE_NODES: usize = 4096;
+
+/// A decode may visit at most this many type nodes per input byte (plus
+/// [`MAX_TYPE_NODES`]): nodes that consume no input (an empty record) would
+/// otherwise let a short input cost unbounded work.
+pub const WORK_PER_BYTE: usize = 64;
+
 /// How many elements of zero-sized types one decode may produce in total.
 ///
 /// Every other element costs at least one input byte, so the input length
@@ -200,13 +213,18 @@ fn invalid(why: impl Into<String>) -> DecodeError {
 /// error-context, map, fixed-length lists, unknown and dangling type ids, and
 /// nesting deeper than [`MAX_DEPTH`] (aliases count as a level).
 pub fn ty_of(resolve: &Resolve, ty: &Type) -> Result<Ty, String> {
-    ty_at(resolve, ty, 0)
+    let mut budget = MAX_TYPE_NODES;
+    ty_at(resolve, ty, 0, &mut budget)
 }
 
-fn ty_at(resolve: &Resolve, ty: &Type, depth: usize) -> Result<Ty, String> {
+/// `ty`, spending one of `budget` per node (see [`MAX_TYPE_NODES`]).
+fn ty_at(resolve: &Resolve, ty: &Type, depth: usize, budget: &mut usize) -> Result<Ty, String> {
     if depth > MAX_DEPTH {
         return Err(format!("type nesting is deeper than {MAX_DEPTH}"));
     }
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| format!("the signature expands to more than {MAX_TYPE_NODES} type nodes"))?;
     let id = match ty {
         Type::Bool => return Ok(Ty::Bool),
         Type::U8 => return Ok(Ty::U8),
@@ -229,7 +247,8 @@ fn ty_at(resolve: &Resolve, ty: &Type, depth: usize) -> Result<Ty, String> {
         .get(id)
         .ok_or_else(|| "dangling type id".to_string())?;
     let next = depth + 1;
-    let child = |ty: &Type| ty_at(resolve, ty, next);
+    let budget = std::cell::RefCell::new(budget);
+    let child = |ty: &Type| ty_at(resolve, ty, next, &mut **budget.borrow_mut());
     Ok(match &def.kind {
         TypeDefKind::Type(inner) => child(inner)?,
         TypeDefKind::Record(record) => Ty::Record(
@@ -282,11 +301,13 @@ fn ty_at(resolve: &Resolve, ty: &Type, depth: usize) -> Result<Ty, String> {
 /// Refuses any parameter or result [`ty_of`] refuses, naming it. (A method's
 /// `self` is a `borrow` handle, so methods are refused too.)
 pub fn sig_of(resolve: &Resolve, func: &Function) -> Result<FuncSig, String> {
+    // One budget for the whole signature.
+    let mut budget = MAX_TYPE_NODES;
     let params = func
         .params
         .iter()
         .map(|p| {
-            ty_of(resolve, &p.ty)
+            ty_at(resolve, &p.ty, 0, &mut budget)
                 .map(|ty| (p.name.clone(), ty))
                 .map_err(|why| format!("parameter `{}` of `{}`: {why}", p.name, func.name))
         })
@@ -294,7 +315,7 @@ pub fn sig_of(resolve: &Resolve, func: &Function) -> Result<FuncSig, String> {
     let result = func
         .result
         .as_ref()
-        .map(|ty| ty_of(resolve, ty))
+        .map(|ty| ty_at(resolve, ty, 0, &mut budget))
         .transpose()
         .map_err(|why| format!("result of `{}`: {why}", func.name))?;
     Ok(FuncSig {
@@ -332,6 +353,12 @@ struct Reader<'a> {
     pos: usize,
     /// What is left of [`MAX_ZERO_SIZED_ELEMENTS`] for this decode.
     zero_sized_budget: usize,
+    /// What is left of the visits this decode may make (see
+    /// [`WORK_PER_BYTE`]).
+    work: usize,
+    /// [`min_size`] of each list element type met, by address: computed once
+    /// per type, not once per list.
+    min_sizes: std::collections::HashMap<*const Ty, usize>,
 }
 
 impl<'a> Reader<'a> {
@@ -340,7 +367,22 @@ impl<'a> Reader<'a> {
             input,
             pos: 0,
             zero_sized_budget: MAX_ZERO_SIZED_ELEMENTS,
+            work: input
+                .len()
+                .saturating_mul(WORK_PER_BYTE)
+                .saturating_add(MAX_TYPE_NODES),
+            min_sizes: std::collections::HashMap::new(),
         }
+    }
+
+    /// One visit of the decode's budget.
+    fn visit(&mut self) -> Result<(), DecodeError> {
+        self.work = self.work.checked_sub(1).ok_or_else(|| {
+            invalid(format!(
+                "decoding would take more work than {WORK_PER_BYTE} visits a byte"
+            ))
+        })?;
+        Ok(())
     }
 
     fn remaining(&self) -> usize {
@@ -473,6 +515,7 @@ impl<'a> Reader<'a> {
         if depth > MAX_DEPTH {
             return Err(invalid(format!("type nesting is deeper than {MAX_DEPTH}")));
         }
+        self.visit()?;
         let next = depth + 1;
         Ok(match ty {
             Ty::Bool => match self.byte()? {
@@ -568,7 +611,17 @@ impl<'a> Reader<'a> {
         if *elem == Ty::U8 {
             return Ok(Value::Bytes(self.take(n)?.to_vec()));
         }
-        match min_size(elem) {
+        let min = match self.min_sizes.get(&(elem as *const Ty)) {
+            Some(min) => *min,
+            None => {
+                // Bounded by the type's nodes (at most `MAX_TYPE_NODES`),
+                // once per distinct element type of the signature.
+                let min = min_size(elem);
+                self.min_sizes.insert(elem as *const Ty, min);
+                min
+            }
+        };
+        match min {
             0 => {
                 // Zero-sized elements cost no input; a shared budget bounds
                 // them across the whole decode (nested lists included).
@@ -2015,9 +2068,11 @@ mod tests {
         for _ in 0..3 {
             input.extend(uleb(30_000));
         }
+        // (The work budget, proportional to the input, now refuses it even
+        // sooner: either reason is a refusal for its cost.)
         assert!(matches!(
             decode_value(&nested, &input),
-            Err(DecodeError::Invalid(why)) if why.contains("zero-sized")
+            Err(DecodeError::Invalid(why)) if why.contains("zero-sized") || why.contains("work")
         ));
     }
 
@@ -2266,5 +2321,103 @@ mod tests {
         let (v, used) = decode_value(&ty, &bytes).expect("decodes");
         assert!(started.elapsed() < Duration::from_millis(100));
         assert_eq!((v, used), (Value::Bytes(body), bytes.len()));
+    }
+}
+
+/// Host review of provided, item 1: a type's size is bounded by a node budget
+/// per signature, a list's least element size is computed once per type,
+/// and a decode does no more work than its input's length allows.
+#[cfg(test)]
+mod expansion_tests {
+    use super::*;
+
+    /// `r0 { a: u8, b: u8 }`, `r{i} { a: r{i-1}, b: r{i-1} }` up to `levels`,
+    /// and `f(grant: string, x: <param>)`.
+    fn wide(levels: usize, param: &str) -> (Resolve, wit_parser::InterfaceId) {
+        let mut wit = String::from("package t:wide@0.1.0;\ninterface wide {\n");
+        wit.push_str("  record r0 { a: u8, b: u8 }\n");
+        for i in 1..=levels {
+            wit.push_str(&format!(
+                "  record r{i} {{ a: r{}, b: r{} }}\n",
+                i - 1,
+                i - 1
+            ));
+        }
+        wit.push_str(&format!(
+            "  f: func(grant: string, x: {param}) -> result<_, string>;\n}}\n"
+        ));
+        let mut resolve = Resolve::default();
+        let pkg = resolve.push_str("wide.wit", &wit).expect("parses");
+        let iface = resolve.packages[pkg].interfaces["wide"];
+        (resolve, iface)
+    }
+
+    #[test]
+    fn a_signature_that_expands_past_the_budget_is_refused() {
+        let (resolve, iface) = wide(16, "r16");
+        let f = &resolve.interfaces[iface].functions["f"];
+        let Err(err) = sig_of(&resolve, f) else {
+            panic!("2^17 nodes are refused");
+        };
+        assert!(err.contains("nodes"), "{err}");
+        // Within the budget it is a type.
+        let (resolve, iface) = wide(9, "r9");
+        assert!(sig_of(&resolve, &resolve.interfaces[iface].functions["f"]).is_ok());
+    }
+
+    /// `list<list<r9>>` (2,047 nodes, within the budget) with a million
+    /// empty inner lists: the least size of `r9` was recomputed for each,
+    /// two thousand visits a byte.
+    #[test]
+    fn many_short_lists_of_a_wide_type_decode_in_linear_time() {
+        let (resolve, iface) = wide(9, "list<list<r9>>");
+        let sig = sig_of(&resolve, &resolve.interfaces[iface].functions["f"]).expect("a type");
+        let ty = &sig.params[1].1;
+        let n = 1_000_000usize;
+        let mut input = Vec::new();
+        encode_uleb(n as u64, &mut input);
+        input.extend(std::iter::repeat_n(0u8, n));
+        let started = std::time::Instant::now();
+        let (_, used) = decode_value(ty, &input).expect("decodes");
+        assert_eq!(used, input.len());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Nodes that consume no input (empty records) still cost a visit each:
+    /// a decode is refused past a budget proportional to its input.
+    #[test]
+    fn a_decode_costs_at_most_a_multiple_of_its_input() {
+        let mut fields: Vec<(String, Ty)> = (0..4000)
+            .map(|i| (format!("e{i}"), Ty::Record(vec![])))
+            .collect();
+        fields.push(("b".to_string(), Ty::U8));
+        let ty = Ty::List(Box::new(Ty::Record(fields)));
+        let n = 100_000usize;
+        let mut input = Vec::new();
+        encode_uleb(n as u64, &mut input);
+        input.extend(std::iter::repeat_n(7u8, n));
+        match decode_value(&ty, &input) {
+            Err(DecodeError::Invalid(why)) => assert!(why.contains("work"), "{why}"),
+            other => panic!(
+                "expected a refusal for its cost, got {:?}",
+                other.map(|(_, n)| n)
+            ),
+        }
+    }
+
+    fn encode_uleb(mut x: u64, out: &mut Vec<u8>) {
+        loop {
+            let b = (x & 0x7f) as u8;
+            x >>= 7;
+            if x == 0 {
+                out.push(b);
+                return;
+            }
+            out.push(b | 0x80);
+        }
     }
 }

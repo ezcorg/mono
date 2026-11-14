@@ -93,6 +93,9 @@ pub const MAX_SERVED_FUNCTIONS: usize = 32;
 /// How deep a served function's types may nest. WIT types cannot recurse, so
 /// this bounds only a hostile declaration's cost to check.
 const MAX_TYPE_DEPTH: usize = 32;
+/// The most type nodes a served function's signature may expand to; the
+/// daemon's decoder holds the same figure (`wit_value::MAX_TYPE_NODES`).
+const MAX_TYPE_NODES: usize = 4096;
 
 /// The longest a `changes` long-poll waits.
 pub const MAX_WAIT_MS: u32 = 30_000;
@@ -1237,13 +1240,17 @@ fn check_served(
             if !func.result.is_some_and(|r| is_result(resolve, &r, 0)) {
                 return Err(refuse_fn("the result is a `result<_, _>`"));
             }
+            // One node budget for the whole signature (host review of
+            // provided, item 1: a named type is walked at every use, so
+            // depth alone does not bound the walk).
+            let mut budget = MAX_TYPE_NODES;
             for ty in func
                 .params
                 .iter()
                 .map(|p| &p.ty)
                 .chain(func.result.as_ref())
             {
-                value_only(resolve, ty, 0).map_err(|why| refuse_fn(&why))?;
+                value_only(resolve, ty, 0, &mut budget).map_err(|why| refuse_fn(&why))?;
             }
             functions.push(name.clone());
         }
@@ -1289,11 +1296,15 @@ fn value_only(
     resolve: &wit_parser::Resolve,
     ty: &wit_parser::Type,
     depth: usize,
+    budget: &mut usize,
 ) -> Result<(), String> {
     use wit_parser::{Type, TypeDefKind};
     if depth > MAX_TYPE_DEPTH {
         return Err(format!("types nest deeper than {MAX_TYPE_DEPTH}"));
     }
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| format!("the signature expands to more than {MAX_TYPE_NODES} type nodes"))?;
     let id = match ty {
         Type::ErrorContext => return Err("an `error-context` is not a value".to_string()),
         Type::Id(id) => *id,
@@ -1302,7 +1313,8 @@ fn value_only(
     let Some(def) = resolve.types.get(id) else {
         return Err("a type the WIT does not define".to_string());
     };
-    let inner = |ty: &Type| value_only(resolve, ty, depth + 1);
+    let budget = std::cell::RefCell::new(budget);
+    let inner = |ty: &Type| value_only(resolve, ty, depth + 1, &mut **budget.borrow_mut());
     match &def.kind {
         TypeDefKind::Record(r) => r.fields.iter().try_for_each(|f| inner(&f.ty)),
         TypeDefKind::Tuple(t) => t.types.iter().try_for_each(inner),
