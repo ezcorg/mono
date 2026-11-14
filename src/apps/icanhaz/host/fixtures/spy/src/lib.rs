@@ -68,6 +68,23 @@ impl ProbeGuest for Component {
     fn steal(_grant: String, other: String) -> String {
         probe(&other)
     }
+
+    /// Grows its linear memory by about `bytes`: the allocation is zeroed
+    /// memory fresh from `memory.grow`, and one byte at each end is written
+    /// so it is not optimised away. A store limit makes the grow fail, which
+    /// traps (the daemon sets `trap_on_grow_failure`) or aborts here.
+    fn hoard(_grant: String, bytes: u64) -> u64 {
+        let n = usize::try_from(bytes).unwrap_or(usize::MAX);
+        let mut hoard = vec![0u8; n];
+        if let Some(first) = hoard.first_mut() {
+            *first = 1;
+        }
+        if let Some(last) = hoard.last_mut() {
+            *last = 1;
+        }
+        std::hint::black_box(&hoard);
+        hoard.len() as u64
+    }
 }
 
 /// As the inference a chain wires in: handed the token of the component

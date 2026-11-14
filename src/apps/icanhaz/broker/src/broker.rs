@@ -160,10 +160,10 @@ pub enum Consent {
     ///   broker does not implement, asked about so the asker can enforce the
     ///   answer; approving it issues nothing here, so it hands a stranger
     ///   nothing;
-    /// - a `provided` kind `owner` declared, which only `owner`'s own
-    ///   `applications.request-for` can ask for (`broker.request` refuses a
-    ///   provided kind, and `request-for` pins it to the asker's own
-    ///   declaration): what `owner` implements for its plugins;
+    /// - a `provided` kind `owner` declared, asked for by `owner`'s own
+    ///   `applications.request-for` (which pins it to the asker's own
+    ///   declaration; `broker.request` of a served one is refused before
+    ///   this is asked): what `owner` implements for its plugins;
     ///
     /// Registering an application is refused outright, `owner`'s name
     /// included: the daemon was told its owner at start
@@ -1235,6 +1235,57 @@ fn principal_kind_parse(s: &str) -> PrincipalKind {
         "web-origin" => PrincipalKind::WebOrigin,
         "installed-app" => PrincipalKind::InstalledApp,
         _ => PrincipalKind::Peer,
+    }
+}
+
+/// What the route for an application's served interface needs of a grant
+/// before it forwards a call ([`GrantStore::provided_grant`]).
+#[derive(Debug, Clone)]
+pub struct ProvidedGrant {
+    /// The kind, the application, the pin and the declaration, as issued.
+    pub request: ProvidedRequest,
+    /// The holder's principal kind, as the store names it: `web-origin`,
+    /// `installed-app` or `peer` (the anonymous operator is `peer`, id
+    /// `local`; another local program `peer`, id `loopback`). For the
+    /// provider's call context.
+    pub holder_kind: String,
+    /// The holder's principal id (an origin, a peer key, `<app>` or
+    /// `<app>:<subject>`).
+    pub holder_id: String,
+}
+
+impl GrantStore<CapabilityKind> {
+    /// A live `provided` grant the daemon can admit calls on: of kind
+    /// `provided`, not opaque, held here (not a proxy for another broker's)
+    /// and with a membrane instance. Every provided grant whose kind has an
+    /// environment has one, whatever its scope (`admission_for` mints for
+    /// any scope there); this refuses the rest rather than trusting that.
+    /// Admission itself is [`GrantStore::admit`], under the same lock if
+    /// the caller needs the two to agree.
+    pub fn provided_grant(&self, token: &str) -> Result<ProvidedGrant, Denied> {
+        let grant = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
+        if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
+            return Err(Denied::Revoked);
+        }
+        let CapabilityKind::Provided(request) = &grant.kind else {
+            return Err(Denied::NotAuthorized);
+        };
+        if grant.opaque {
+            return Err(opaque_denied());
+        }
+        if grant.remote.is_some() {
+            return Err(Denied::Unsupported(
+                "a grant held at another broker is used there".to_string(),
+            ));
+        }
+        if grant.instance.is_none() {
+            return Err(no_environment(&grant.kind.env_key()));
+        }
+        Ok(ProvidedGrant {
+            request: request.clone(),
+            holder_kind: principal_kind_str(grant.principal.kind).to_string(),
+            holder_id: grant.principal.id.clone(),
+        })
     }
 }
 
@@ -3491,7 +3542,19 @@ pub struct BrokerProvider {
     /// The component store, for a request naming a provider; `None` = a
     /// provider must already be held (nothing is fetched).
     components: Option<Arc<dyn ComponentResolver>>,
+    /// Which `provided` kinds are served, for a request outside
+    /// `request-for` ([`ServesHook`]). Shared by every clone, so the
+    /// applications registry built on one clone answers for all of them.
+    serves: Arc<Mutex<Option<ServesHook>>>,
 }
+
+/// Asked by `broker.request` and `request-scoped` for a `provided` kind
+/// (anyone may ask for one an application serves): `Ok(digest)`, the
+/// application's current declaration serving the kind, which the grant then
+/// names whatever the request said; or the refusal, before any prompt. Set by
+/// [`crate::applications::Applications::new`]: the registry holds the
+/// broker, so the broker cannot hold the registry, only this.
+pub type ServesHook = Arc<dyn Fn(&ProvidedRequest) -> Result<String, Denied> + Send + Sync>;
 
 impl BrokerProvider {
     pub fn new(
@@ -3507,7 +3570,14 @@ impl BrokerProvider {
             hosts: Hosts::shared(),
             remote: None,
             components: None,
+            serves: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Answer which `provided` kinds are served ([`ServesHook`]); the last
+    /// call wins.
+    pub fn set_serves(&self, hook: ServesHook) {
+        *self.serves.lock().unwrap() = Some(hook);
     }
 
     /// Reach other brokers over the daemon's peer transport (`redeem-at`).
@@ -3811,9 +3881,10 @@ impl BrokerProvider {
     /// application's subject (`application`). Resolves a `process` image,
     /// checks delegated tokens are `holder`'s, gates unapproved hosts before
     /// any prompt, fetches a named provider, honours a pairing, asks, and
-    /// issues what was approved to `holder`. A `provided` kind is only ever
-    /// asked for through `request-for` (until serving one opens it to
-    /// others), which names the declaration itself.
+    /// issues what was approved to `holder`. A `provided` kind is asked for
+    /// through `request-for` (a kind its application declared), or by anyone
+    /// when its application serves it ([`ServesHook`]); either way the
+    /// daemon names the declaration itself.
     pub(crate) async fn consent_and_issue(
         &self,
         holder: Holder,
@@ -3824,12 +3895,26 @@ impl BrokerProvider {
         pairing: Option<String>,
         application: Option<ForApplication>,
     ) -> Result<Issued, Denied> {
-        if matches!(want, CapabilityKind::Provided(_)) && application.is_none() {
-            // TODO(provided.md): open provided kinds to other requesters once
-            // the daemon serves them.
-            return Err(Denied::Unsupported(
-                "a provided kind is asked for by the application that provides it".to_string(),
-            ));
+        // A `provided` kind outside `request-for`: only one an application
+        // serves (provided.md), anyone may ask for, and the daemon names the
+        // serving declaration itself. Everything else (a typed kind it does
+        // not serve, an opaque one, another application's) is refused here,
+        // before any prompt, as it always was.
+        if let (CapabilityKind::Provided(p), None) = (&mut want, &application) {
+            let serves = self.serves.lock().unwrap().clone();
+            let Some(serves) = serves else {
+                return Err(Denied::Unsupported(
+                    "a provided kind is asked for by the application that provides it".to_string(),
+                ));
+            };
+            p.declaration = Some(serves(p)?);
+            // `auto-for:<owner>` approves `owner`'s provided kinds for
+            // `owner`'s own `request-for` only. A grant of a served
+            // interface to anyone else (any local process can reach this
+            // port) is a human's decision.
+            if matches!(self.consent, Consent::AutoApproveFor(_)) {
+                return Err(Denied::NotAuthorized);
+            }
         }
         let lifetime = application.as_ref().map(|a| a.lifetime);
         // Pin `process` to an absolute program path at grant time, so a later `PATH`
@@ -4441,6 +4526,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         provider
             .request(
@@ -4483,6 +4569,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         assert!(provider.granted(stranger).await.unwrap().is_empty());
     }
@@ -4604,6 +4691,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
 
         // Approve once to pair the origin for `terminal`; a fresh secret comes back.
@@ -4654,6 +4742,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         assert!(denier
             .request(other, terminal_want(), "n".to_string(), Some(secret))
@@ -4707,6 +4796,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -4819,6 +4909,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -5329,6 +5420,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
 
         // Unapproved: refused *before* consent (even AutoApprove can't grant), and recorded.

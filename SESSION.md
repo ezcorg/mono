@@ -1930,6 +1930,47 @@ Found by the token accounting round (host review A3-A7, B4, 2026-11-14):
   providers' and peers' alike; a completion still settling against one
   then only reaches the store.
 
+Found by the `provided` stream (daemon side, 2026-11-14):
+
+- **The store-component decoder can abort the daemon.**
+  `wrpc_wasmtime::read_value` reserves memory from whatever list or string
+  length a caller sends: a five-byte length prefix made the decoder's
+  mutation test abort its whole process on a 103 GB allocation. The 8 MiB
+  parameter cap does not help (the prefix is small); the store-component
+  path needs the same check the new `wit_value` decoder makes (a length
+  checked against the bytes that can still arrive before anything is
+  reserved).
+- `ezcap::bind` refuses some shapes `ezcap::shape::flatten_params` declares
+  bindable: `option<list<u32|bool|f64|list<u8>>>` and maps whose values are
+  lists of anything but strings. A call binding one fails admission (closed,
+  not open), but a clause over such an argument can never admit. Duplicate
+  map keys keep only the last.
+- `wit-bindgen-wrpc`'s flags encoder writes the full integer width (4 bytes
+  for 17 to 24 flags) while both decoders read `ceil(n/8)` bytes (by
+  reading, not tested).
+- `wit_value` and the stubs accept overlong UTF-8 for `char` (`C0 80` is
+  U+0000) and non-minimal LEB128 within the length limit.
+- `Forwarded::reset` never fires on the in-memory transport (no reset frame
+  there; a dropped duplex could be watched instead).
+- The serves check in `broker.request` runs before the hosts gate, so an
+  unapproved origin can learn whether an interface is served (it gets
+  `unsupported` rather than `not-authorized`).
+- One component store may have 32 memories of 256 MiB each: a single
+  memory budget per store is a TODO.
+- The vendored wRPC change for this stream is a commit in the `src/rust/wrpc`
+  submodule (this worktree's module repository), which the main checkout
+  must fetch before the superproject's pointer resolves.
+- `cargo run` refuses several `--package` flags, so the benchmark is built
+  with the package set (`cargo build … --examples`) and its binary run
+  directly; `cargo run -p icanhaz-host --example bench_calls` alone builds
+  under another feature set.
+- A guest trap poisons its store, so the router retires the chain: every
+  handle minted on it goes, other grants' included. Any holder of a grant
+  on a shared chain (the shipped filesystem's default chain) that can make
+  the guest grow past the store limit can therefore drop everyone's open
+  descriptors there. Better than the daemon running out of memory; per-grant
+  stores would contain it.
+
 Found while building the grants stream's witmproxy half:
 
 - `broker.revoke` returns nothing on the wire, so a bearer never hears that

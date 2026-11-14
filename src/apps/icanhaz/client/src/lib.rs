@@ -52,12 +52,15 @@ use wrpc_transport::Invoke;
 
 mod local;
 mod mux;
+mod provide;
 pub mod session;
+pub mod wire;
 
-pub use local::{local_pair, LocalClient, LocalListener, LocalStream};
+pub use local::{local_pair, LocalClient, LocalListener, LocalProvider, LocalStream};
 #[cfg(unix)]
 pub use mux::own_uid;
 pub use mux::{is_loopback, normalized_address, MuxClient, KEEPALIVE};
+pub use provide::{CallContext, Forwarded, Holder, ProvidedRx, ProvidedServer, ProvidedTx};
 pub use session::{FixedPin, PinStore, Refused, Session};
 
 // ==============================================================================

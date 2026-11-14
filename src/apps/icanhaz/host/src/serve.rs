@@ -31,19 +31,14 @@ use crate::{AppSessions, AsOrigin, ReqCtx};
 use icanhaz_broker::applications::{bindings as applications, Applications};
 use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
 
-use core::pin::Pin;
-use core::task::{Context, Poll};
 use std::collections::{HashMap, HashSet};
 use std::io;
 
 use bytes::Bytes;
-use futures::SinkExt as _;
-use tokio::io::{AsyncWrite, ReadHalf, WriteHalf};
-use tokio::sync::{mpsc, oneshot};
-use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::io::StreamReader;
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::sync::oneshot;
 use tokio_util::task::AbortOnDropHandle;
-use wrpc_websockets::tokio_websockets::{Message, WebSocketStream};
+use wrpc_websockets::tokio_websockets::WebSocketStream;
 
 /// The shipped capability components the daemon serves over wRPC, each
 /// through a router over the raw host layer: the filesystem, process,
@@ -214,6 +209,141 @@ pub fn register_component_envs_for(
     }
 }
 
+// ==============================================================================
+// Aborting a control-plane handler whose caller reset its stream
+// ==============================================================================
+//
+// The generated `serve` hands back, per function, a stream of futures that
+// own the invocation's context: nothing outside them can see which
+// invocation a future is. But the stream is in order and one to one (wRPC's
+// `serve_values` decodes each invocation's parameters in turn, and the
+// generated code maps each to one future), so a `Serve` in front of the
+// server that notes each invocation's reset token as the generated code
+// takes it knows, for each future that comes out, whose it is. A handler
+// waiting a long time for nothing (the `changes` long-poll, a consent prompt)
+// is dropped when its caller resets the stream instead of running to its
+// own end.
+
+/// The token of each invocation of one function, in the order taken.
+type ResetQueue =
+    Arc<std::sync::Mutex<std::collections::VecDeque<Option<tokio_util::sync::CancellationToken>>>>;
+
+/// A `Serve` in front of `S` that remembers every invocation's reset token
+/// ([`AsOrigin::reset`]) per function, for [`Resets::until_reset`].
+struct Resets<'a, S> {
+    inner: &'a S,
+    queues: std::sync::Mutex<HashMap<(String, String), ResetQueue>>,
+}
+
+impl<'a, S> Resets<'a, S>
+where
+    S: wrpc_transport::Serve,
+    S::Context: AsOrigin,
+{
+    fn new(inner: &'a S) -> Self {
+        Self {
+            inner,
+            queues: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn queue(&self, instance: &str, func: &str) -> ResetQueue {
+        Arc::clone(
+            self.queues
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry((instance.to_string(), func.to_string()))
+                .or_default(),
+        )
+    }
+
+    /// The next token of `instance#func`: the invocation whose future (or
+    /// error) just came out of the generated stream.
+    fn next(&self, instance: &str, func: &str) -> Option<tokio_util::sync::CancellationToken> {
+        self.queue(instance, func)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .flatten()
+    }
+
+    /// An invocation that failed before it became a future: its token is
+    /// not needed.
+    fn skip(&self, instance: &str, func: &str) {
+        let _ = self.next(instance, func);
+    }
+
+    /// `fut`, the handler of the next invocation of `instance#func`, until
+    /// it ends or its caller resets the stream.
+    fn until_reset<F>(
+        &self,
+        instance: &str,
+        func: &str,
+        fut: F,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static
+    where
+        F: std::future::Future + Send + 'static,
+    {
+        let token = self.next(instance, func);
+        async move {
+            match token {
+                Some(token) => {
+                    tokio::select! {
+                        _ = fut => {}
+                        () = token.cancelled() => {
+                            tracing::debug!("a control-plane call was abandoned by its caller");
+                        }
+                    }
+                }
+                None => {
+                    let _ = fut.await;
+                }
+            }
+        }
+    }
+}
+
+impl<'a, S> wrpc_transport::Serve for Resets<'a, S>
+where
+    S: wrpc_transport::Serve,
+    S::Context: AsOrigin,
+{
+    type Context = S::Context;
+
+    async fn serve(
+        &self,
+        instance: &str,
+        func: &str,
+        paths: Arc<[Box<[Option<usize>]>]>,
+    ) -> anyhow::Result<
+        impl futures::Stream<
+                Item = anyhow::Result<(
+                    Self::Context,
+                    wrpc_transport::frame::Outgoing,
+                    wrpc_transport::frame::Incoming,
+                )>,
+            >
+            + Send
+            + 'static
+            + use<'a, S>,
+    > {
+        let queue = self.queue(instance, func);
+        let invocations = self
+            .inner
+            .serve(instance, func, paths)
+            .await
+            .context("serve the function")?;
+        Ok(invocations.map(move |inv| {
+            let token = inv.as_ref().ok().and_then(|(cx, _, _)| cx.reset());
+            queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(token);
+            inv
+        }))
+    }
+}
+
 /// Register every capability on a shared server and drive them until idle.
 /// `registered` fires once every handler is in place: a transport accepts
 /// nothing before it, so an invocation that arrives at start waits rather
@@ -226,6 +356,7 @@ async fn drive<C, S>(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    provided: crate::provided_serve::ProvidedServe,
     registered: oneshot::Sender<()>,
 ) -> anyhow::Result<()>
 where
@@ -233,20 +364,24 @@ where
     S: wrpc_transport::Serve<Context = C> + Send + Sync + 'static,
 {
     let srv_ref: &S = srv.as_ref();
-    // The control plane: the daemon's own handlers.
-    let broker_invs = broker::serve(srv_ref, broker_p)
+    // The control plane's handlers are served through `Resets`, which
+    // remembers each invocation's reset token in the order the generated
+    // code takes them, so each handler below runs until its caller resets
+    // the stream, and no longer (review finding A6).
+    let resets = Resets::new(srv_ref);
+    let broker_invs = broker::serve(&resets, broker_p)
         .await
         .context("failed to serve broker")?;
     // Native applications (witmproxy) register, prove a key per connection
     // and hold their grants here, on every transport: the handshake refuses
     // a page or a peer itself, so it needs no transport of its own.
-    let app_invs = applications::serve(srv_ref, apps_p)
+    let app_invs = applications::serve(&resets, apps_p)
         .await
         .context("failed to serve applications")?;
-    let cfg_invs = configuration::serve(srv_ref, cfg_p)
+    let cfg_invs = configuration::serve(&resets, cfg_p)
         .await
         .context("failed to serve configuration")?;
-    let cmp_invs = components::serve(srv_ref, cmp_p)
+    let cmp_invs = components::serve(&resets, cmp_p)
         .await
         .context("failed to serve components")?;
     // Every capability is a shipped component served through a router: the
@@ -323,6 +458,10 @@ where
             })
         })
     });
+    // The interfaces applications serve through the daemon: every one
+    // declared so far, and every one declared later, before its `declare`
+    // replies.
+    provided.attach(Arc::clone(&srv)).await;
     let _ = registered.send(());
     let mut broker_i = select_all(
         broker_invs
@@ -348,20 +487,20 @@ where
     loop {
         select! {
             Some((i, n, r)) = broker_i.next() => match r {
-                Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
-                Err(err) => tracing::warn!(?err, instance = i, name = n, "broker invocation"),
+                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "broker invocation") }
             },
             Some((i, n, r)) = app_i.next() => match r {
-                Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
-                Err(err) => tracing::warn!(?err, instance = i, name = n, "applications invocation"),
+                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "applications invocation") }
             },
             Some((i, n, r)) = cfg_i.next() => match r {
-                Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
-                Err(err) => tracing::warn!(?err, instance = i, name = n, "configuration invocation"),
+                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "configuration invocation") }
             },
             Some((i, n, r)) = cmp_i.next() => match r {
-                Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
-                Err(err) => tracing::warn!(?err, instance = i, name = n, "components invocation"),
+                Ok(fut) => { tasks.spawn(resets.until_reset(i, n, fut)); }
+                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "components invocation") }
             },
             Some(_) = tasks.join_next() => {}
             else => break,
@@ -370,36 +509,28 @@ where
     Ok(())
 }
 
-// ---- WebSocket stream-mux --------------------------------------------------
+// ==============================================================================
+// The WebSocket stream mux
+// ==============================================================================
 //
-// One WebSocket carries EVERY invocation, each as an id-tagged virtual byte-stream — mirroring
-// how the WebTransport server accepts many bidi streams over one QUIC session (below). This
-// replaces the old one-socket-per-invocation model whose per-call handshake dominated fs latency
-// (worse on Firefox). Wire framing per WS BINARY message: `[stream_id u32 LE][kind u8][payload]`,
-// kind 0 = data, 1 = end (that direction's EOF). The demux loop hands each new id a fresh virtual
-// `(tx, rx)` and spawns `srv.accept` on it, exactly as the per-connection path used to.
-const MUX_DATA: u8 = 0;
-const MUX_END: u8 = 1;
+// One WebSocket carries EVERY invocation, each as an id-tagged virtual byte
+// stream, as the WebTransport server accepts many bidi streams over one QUIC
+// session (below): a socket per invocation made the per-call handshake
+// dominate. The framing, the id ranges, the reset frame and the bounds are
+// `icanhaz_client::wire`'s, shared with the client so both ends agree on
+// them. Here: a frame opening a client-range id is a new invocation, handed
+// to `srv.accept`; the daemon opens daemon-range ids itself on an
+// application's proved socket, to forward calls to it (`provided_serve`).
 
-/// Virtual per-invocation read half: DATA frames for its id feed the channel; the client's END
-/// drops the sender, which the reader sees as EOF (the wRPC end-of-input signal).
-type MuxRx = StreamReader<UnboundedReceiverStream<io::Result<Bytes>>, Bytes>;
+/// Virtual per-invocation read half (see `icanhaz_client::wire::StreamRx`).
+type MuxRx = icanhaz_client::wire::StreamRx;
+/// Virtual per-invocation write half (see `icanhaz_client::wire::StreamTx`).
+type MuxTx = icanhaz_client::wire::StreamTx;
 
-/// Virtual per-invocation write half: every `poll_write` becomes an `[id][DATA]` frame on the
-/// shared socket; `poll_shutdown` (or drop) emits `[id][END]`, the server's end-of-output signal.
-struct MuxTx {
-    id: u32,
-    sink: mpsc::UnboundedSender<Message>,
-    ended: bool,
-    /// Held while the invocation lives: the socket counts its streams by
-    /// the clones of this token (see [`MAX_STREAMS_PER_SOCKET`]).
-    _live: Arc<()>,
-}
-
-/// How many invocations one WebSocket may have open at once. Each holds a
-/// task and a buffer at the daemon; a frame opening one more closes the
-/// socket, so one client cannot grow the daemon (or, embedded, the process
-/// it is embedded in) without bound.
+/// How many streams one WebSocket may have open at once (both directions,
+/// until both ended). Each holds a task and a buffer at the daemon; a frame
+/// opening one more closes the socket, so one client cannot grow the daemon
+/// (or, embedded, the process it is embedded in) without bound.
 pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 
 /// How many invocations one socket may have refused (a remote anonymous
@@ -407,51 +538,24 @@ pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 /// E11): a client doing the handshake needs none, a confused one a few.
 pub const MAX_REFUSALS_PER_SOCKET: usize = 16;
 
-impl MuxTx {
-    fn frame(&self, kind: u8, payload: &[u8]) -> Message {
-        let mut buf = Vec::with_capacity(5 + payload.len());
-        buf.extend_from_slice(&self.id.to_le_bytes());
-        buf.push(kind);
-        buf.extend_from_slice(payload);
-        Message::binary(Bytes::from(buf))
-    }
-    fn end(&mut self) {
-        if !self.ended {
-            self.ended = true;
-            let _ = self.sink.send(self.frame(MUX_END, &[]));
-        }
-    }
+/// How many streams all of this process's WebSockets may have open at once
+/// (review finding D6): past it, a stream a peer opens is reset unanswered,
+/// so many sockets together cannot do what one may not.
+pub const MAX_STREAMS_PER_DAEMON: usize = 16 * 1024;
+
+/// The count [`MAX_STREAMS_PER_DAEMON`] caps.
+fn daemon_streams() -> Arc<std::sync::atomic::AtomicUsize> {
+    static COUNT: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>> =
+        std::sync::OnceLock::new();
+    Arc::clone(COUNT.get_or_init(Default::default))
 }
 
-impl AsyncWrite for MuxTx {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        _: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        let msg = this.frame(MUX_DATA, buf);
-        if this.sink.send(msg).is_err() {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "websocket closed",
-            )));
-        }
-        Poll::Ready(Ok(buf.len()))
-    }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().end();
-        Poll::Ready(Ok(()))
-    }
-}
-
-impl Drop for MuxTx {
-    // A handler that errors out (never shuts down cleanly) still owes the client an EOF.
-    fn drop(&mut self) {
-        self.end();
+/// The bounds every daemon WebSocket is served under.
+fn socket_limits() -> icanhaz_client::wire::Limits {
+    icanhaz_client::wire::Limits {
+        max_streams: MAX_STREAMS_PER_SOCKET,
+        shared: Some((daemon_streams(), MAX_STREAMS_PER_DAEMON)),
+        ..Default::default()
     }
 }
 
@@ -588,9 +692,12 @@ fn invocation_target(first: &[u8]) -> Option<(String, String)> {
     Some((instance, func))
 }
 
-/// Demux one accepted WebSocket into many concurrent wRPC invocations. A single writer task
-/// serializes every virtual stream's output back onto the socket; the read loop routes inbound
-/// frames to per-id channels, spawning `srv.accept` the first time it sees an id.
+/// Demux one accepted WebSocket into many concurrent wRPC invocations. The
+/// writer task serializes every stream's output back onto the socket (the
+/// application's own calls ahead of the calls forwarded to it); the read loop
+/// routes inbound frames to their streams and spawns `srv.accept` for each
+/// stream the client opens. While the socket lives, `links` can reach it, so
+/// the provided route can forward calls to the application bound to it.
 async fn serve_ws_mux<S>(
     ws: WebSocketStream<S>,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
@@ -599,156 +706,108 @@ async fn serve_ws_mux<S>(
     locality: Locality,
     handles: Arc<Handles>,
     sessions: AppSessions,
+    links: crate::provided_serve::Links,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (mut sink, mut stream) = ws.split();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
-    // Queue every frame that is ready, then flush once: with many
-    // invocations in flight, a burst of replies is one write, not one each.
-    let writer = tokio::spawn(async move {
-        'socket: while let Some(msg) = out_rx.recv().await {
-            if sink.feed(msg).await.is_err() {
-                break;
-            }
-            while let Ok(msg) = out_rx.try_recv() {
-                if sink.feed(msg).await.is_err() {
-                    break 'socket;
-                }
-            }
-            if sink.flush().await.is_err() {
-                break;
-            }
-        }
-    });
+    use icanhaz_client::wire::{self, Delivery, Link, Side};
+    let (sink, mut stream) = ws.split();
+    let (link, outbound) = Link::new(Side::Daemon, socket_limits());
+    let writer = AbortOnDropHandle::new(tokio::spawn(wire::write_loop(sink, outbound)));
 
     // One connection id per socket: every invocation multiplexed over it shares
     // it, and the resource handles served to it are bound to it (and released
     // when the socket goes).
     let conn_id = crate::next_connection();
     let conn = Some(conn_id);
-    // Every live invocation on this socket holds a clone.
-    let live = Arc::new(());
-    // id -> the sender feeding that invocation's read half.
-    let mut feeders: HashMap<u32, mpsc::UnboundedSender<io::Result<Bytes>>> = HashMap::new();
-    // Invocations refused at their first frame (see `anonymous_may_call`):
-    // their later frames are dropped, not taken for new invocations.
-    let mut refused: HashSet<u32> = HashSet::new();
-    let mut refusals = 0usize;
+    // Reachable for forwarded calls while it lives; whether it is sent any
+    // is decided per call, by the application `sessions` bound to it (a
+    // page's socket never is: `socket_app`).
+    if origin.is_none() {
+        links.add_socket(conn_id, Arc::clone(&link));
+    }
     // Who the socket's peer is, as the accept decided (access round 3).
     let remote = locality == Locality::Remote;
     let operator = locality == Locality::Operator;
+    // Invocations refused at their first frame (see `anonymous_may_call`).
+    let mut refusals = 0usize;
+    // Every invocation's task, owned by the socket: they end with it.
+    let mut invocations = JoinSet::new();
     while let Some(msg) = stream.next().await {
         let msg = match msg {
             Ok(m) => m,
             Err(_) => break,
         };
+        while invocations.try_join_next().is_some() {}
         if msg.is_close() {
             break;
         }
         if !msg.is_binary() {
             continue;
         }
-        let payload = Bytes::from(msg.into_payload());
-        if payload.len() < 5 {
+        let (stream, first) = match link.deliver(Bytes::from(msg.into_payload())) {
+            Delivery::Done => continue,
+            Delivery::Opened { stream, first } => (stream, first),
+            Delivery::Violation(why) => {
+                tracing::warn!(conn = conn_id, "WebSocket closed: {why}");
+                break;
+            }
+        };
+        // Read per invocation: a handshake on the socket may bind it after
+        // the first calls.
+        let cx = ReqCtx {
+            channel: Some(channel.clone()),
+            origin: origin.clone(),
+            peer: None,
+            conn,
+            app: socket_app(origin.as_deref(), &sessions, conn_id),
+            remote,
+            operator,
+            reset: Some(stream.reset_token()),
+        };
+        // A remote anonymous caller gets the handshake and nothing else
+        // (C5): the stream is reset unanswered, which its client reads as a
+        // failed call, and its later frames are dropped (the link keeps a
+        // reset id as a tombstone until the client answers). (Only that caller's invocations are read for their
+        // target: everyone else's go to the server untouched.)
+        let judged = cx.remote && cx.origin.is_none() && cx.app.is_none();
+        let target = judged.then(|| invocation_target(&first)).flatten();
+        let admitted = !judged
+            || target
+                .as_ref()
+                .is_some_and(|(instance, name)| anonymous_may_call(&cx, instance, name));
+        if !admitted {
+            tracing::info!(
+                conn = conn_id,
+                ?target,
+                "refused: an anonymous caller from another machine"
+            );
+            stream.reset();
+            // E11: each refusal costs a tombstone and a frame queued; a
+            // socket that keeps asking is closed instead of growing both.
+            // (Counted, not the tombstones: a client that answers each
+            // reset would keep those few.)
+            refusals += 1;
+            if refusals > MAX_REFUSALS_PER_SOCKET {
+                tracing::warn!(
+                    conn = conn_id,
+                    "WebSocket closed: more than {MAX_REFUSALS_PER_SOCKET} refused invocations"
+                );
+                break;
+            }
             continue;
         }
-        let id = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-        let kind = payload[4];
-        let body = payload.slice(5..);
-        match kind {
-            MUX_DATA => {
-                if let Some(feed) = feeders.get(&id) {
-                    let _ = feed.send(Ok(body));
-                } else if refused.contains(&id) {
-                    // The rest of a refused invocation: dropped unread.
-                } else {
-                    // First frame for this id → a new invocation, unless the
-                    // socket already has its fill: then the socket goes.
-                    // `live` itself is one of the counted clones.
-                    if Arc::strong_count(&live) > MAX_STREAMS_PER_SOCKET {
-                        tracing::warn!(
-                            conn = conn_id,
-                            "WebSocket closed: more than {MAX_STREAMS_PER_SOCKET} streams open"
-                        );
-                        break;
-                    }
-                    // Read per invocation: a handshake on the socket may bind
-                    // it after the first calls.
-                    let cx = ReqCtx {
-                        channel: Some(channel.clone()),
-                        origin: origin.clone(),
-                        peer: None,
-                        conn,
-                        app: socket_app(origin.as_deref(), &sessions, conn_id),
-                        remote,
-                        operator,
-                    };
-                    // A remote anonymous caller gets the handshake and
-                    // nothing else (C5): the invocation is ended unanswered,
-                    // which its client reads as a failed call.
-                    // (Only that caller's invocations are read for their
-                    // target: everyone else's go to the server untouched.)
-                    let judged = cx.remote && cx.origin.is_none() && cx.app.is_none();
-                    let target = judged.then(|| invocation_target(&body)).flatten();
-                    let admitted = !judged
-                        || target.as_ref().is_some_and(|(instance, name)| {
-                            anonymous_may_call(&cx, instance, name)
-                        });
-                    if !admitted {
-                        tracing::info!(
-                            conn = conn_id,
-                            ?target,
-                            "refused: an anonymous caller from another machine"
-                        );
-                        // E11: each refusal costs an id remembered and a
-                        // frame queued; a socket that keeps asking is closed
-                        // instead of growing both.
-                        // (Counted, not the set's size: a client that ends
-                        // each refused id would keep the set small.)
-                        refusals += 1;
-                        if refusals > MAX_REFUSALS_PER_SOCKET {
-                            tracing::warn!(
-                                conn = conn_id,
-                                "WebSocket closed: more than {MAX_REFUSALS_PER_SOCKET} refused invocations"
-                            );
-                            break;
-                        }
-                        refused.insert(id);
-                        let mut end = Vec::with_capacity(5);
-                        end.extend_from_slice(&id.to_le_bytes());
-                        end.push(MUX_END);
-                        let _ = out_tx.send(Message::binary(Bytes::from(end)));
-                        continue;
-                    }
-                    // Feed it, then spawn accept.
-                    let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
-                    let _ = feed.send(Ok(body));
-                    feeders.insert(id, feed);
-                    let rx: MuxRx = StreamReader::new(UnboundedReceiverStream::new(feed_rx));
-                    let tx = MuxTx {
-                        id,
-                        sink: out_tx.clone(),
-                        ended: false,
-                        _live: Arc::clone(&live),
-                    };
-                    let srv = Arc::clone(&srv);
-                    tokio::spawn(async move {
-                        if let Err(err) = srv.accept(cx, tx, rx).await {
-                            tracing::error!(?err, id, "WS mux invocation failed");
-                        }
-                    });
-                }
+        let srv = Arc::clone(&srv);
+        let wire::Stream { id, tx, rx } = stream;
+        invocations.spawn(async move {
+            if let Err(err) = srv.accept(cx, tx, rx).await {
+                tracing::error!(?err, id, "WS mux invocation failed");
             }
-            MUX_END => {
-                // Client half-closed its input: drop the feeder → the read half hits EOF.
-                feeders.remove(&id);
-                refused.remove(&id);
-            }
-            _ => {}
-        }
+        });
     }
-    writer.abort();
+    link.kill();
+    drop(writer);
+    links.remove_socket(conn_id);
     // The socket is gone: so is every handle it held, and the application
     // it was bound to (a later socket with a recycled id is nobody).
     sessions.forget(conn_id);
@@ -766,6 +825,9 @@ pub struct WsAccess {
     pub browsers: bool,
     /// Which application each socket was established as.
     pub sessions: AppSessions,
+    /// Where each socket is registered while it lives, so calls forwarded to
+    /// the application bound to it can be opened on it.
+    pub links: crate::provided_serve::Links,
 }
 
 /// Where a WebSocket transport accepts: a TCP port, or a Unix domain socket
@@ -946,7 +1008,17 @@ async fn serve_ws_connection<S>(
                 return;
             }
             // One socket → many multiplexed invocations.
-            serve_ws_mux(ws, srv, origin, channel, locality, handles, access.sessions).await;
+            serve_ws_mux(
+                ws,
+                srv,
+                origin,
+                channel,
+                locality,
+                handles,
+                access.sessions,
+                access.links,
+            )
+            .await;
         }
         Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
     }
@@ -962,6 +1034,7 @@ pub async fn serve_websocket_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    provided: crate::provided_serve::ProvidedServe,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
     // The accept loop waits for every handler to be registered, then says
@@ -973,7 +1046,10 @@ pub async fn serve_websocket_all(
             let _ = serving.send(());
         }
     };
-    let srv = Arc::new(wrpc_transport::Server::<ReqCtx, MuxRx, MuxTx>::default());
+    let srv = Arc::new(
+        wrpc_transport::Server::<ReqCtx, MuxRx, MuxTx>::default()
+            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
+    );
     let handles = Arc::clone(&capabilities.handles);
     // The accept loop owns every connection's task, and this function owns
     // the loop: when the daemon stops (this future returns or is dropped),
@@ -1024,6 +1100,7 @@ pub async fn serve_websocket_all(
         cmp_p,
         capabilities,
         components,
+        provided,
         registered,
     )
     .await
@@ -1052,6 +1129,7 @@ pub async fn serve_local_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    provided: crate::provided_serve::ProvidedServe,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
     // The accept loop waits for every handler to be registered, then says
@@ -1063,7 +1141,13 @@ pub async fn serve_local_all(
             let _ = serving.send(());
         }
     };
-    let srv = Arc::new(wrpc_transport::Server::<ReqCtx, LocalRx, LocalTx>::default());
+    let srv = Arc::new(
+        wrpc_transport::Server::<ReqCtx, LocalRx, LocalTx>::default()
+            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
+    );
+    // The embedder may serve interfaces of its own: calls forwarded to it go
+    // back over this pair.
+    provided.links().add_local(&app, listener.provider());
     let _accept = AbortOnDropHandle::new(tokio::spawn({
         let srv = Arc::clone(&srv);
         async move {
@@ -1084,6 +1168,7 @@ pub async fn serve_local_all(
                     app: Some(app.clone()),
                     remote: false,
                     operator: false,
+                    reset: None,
                 };
                 // Accept off the loop: reading the invocation's header waits
                 // on the client, and one slow client must not hold up the next.
@@ -1103,6 +1188,7 @@ pub async fn serve_local_all(
         cmp_p,
         capabilities,
         components,
+        provided,
         registered,
     )
     .await
@@ -1120,6 +1206,7 @@ pub async fn serve_iroh_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    provided: crate::provided_serve::ProvidedServe,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
     // The accept loop waits for every handler to be registered, then says
@@ -1131,7 +1218,10 @@ pub async fn serve_iroh_all(
             let _ = serving.send(());
         }
     };
-    let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
+    let srv = Arc::new(
+        wrpc_transport_iroh::Server::<ReqCtx>::new()
+            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
+    );
     let _accept = AbortOnDropHandle::new(tokio::spawn({
         let accept = crate::iroh::accept_iroh::<()>(
             endpoint,
@@ -1151,6 +1241,7 @@ pub async fn serve_iroh_all(
         cmp_p,
         capabilities,
         components,
+        provided,
         registered,
     )
     .await
@@ -1166,6 +1257,7 @@ pub async fn serve_webtransport_all(
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
     components: ComponentsServe,
+    provided: crate::provided_serve::ProvidedServe,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
     // The accept loop waits for every handler to be registered, then says
@@ -1191,12 +1283,17 @@ pub async fn serve_webtransport_all(
 
     // Generic over the origin-bearing context — the `wrpc_webtransport::Server`
     // alias pins `C=()`, so instantiate the generic directly (same codec/handler).
-    let srv = Arc::new(wrpc_transport::Server::<
-        ReqCtx,
-        wtransport::RecvStream,
-        wtransport::SendStream,
-        wrpc_webtransport::ConnHandler,
-    >::new());
+    let srv = Arc::new(
+        wrpc_transport::Server::<
+            ReqCtx,
+            wtransport::RecvStream,
+            wtransport::SendStream,
+            wrpc_webtransport::ConnHandler,
+        >::new()
+        // m49/7: a call's parameters are capped on every transport (8 MiB,
+        // refused at the frame that would cross it).
+        .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
+    );
     let handles = Arc::clone(&capabilities.handles);
     let _accept = AbortOnDropHandle::new(tokio::spawn({
         let srv = Arc::clone(&srv);
@@ -1230,6 +1327,7 @@ pub async fn serve_webtransport_all(
                             // WebTransport runs no peer-credential check: never
                             // the operator (access round 3).
                             operator: false,
+                            reset: None,
                         };
                         // C5: an anonymous caller from another machine is
                         // refused. WebTransport runs no application
@@ -1277,6 +1375,7 @@ pub async fn serve_webtransport_all(
         cmp_p,
         capabilities,
         components,
+        provided,
         registered,
     )
     .await
@@ -1364,3 +1463,7 @@ mod locality_tests {
         assert_eq!(invocation_target(&[1, 0, 0]), None, "another version");
     }
 }
+
+#[cfg(test)]
+#[path = "mux_tests.rs"]
+mod mux_tests;

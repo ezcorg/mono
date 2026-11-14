@@ -222,3 +222,227 @@ WIT-driven one, use the dummy component as the oracle.
 
 Existing before this mission and now in SESSION.md: the store-component
 path has findings 3 and 4 and the flattening bugs too.
+
+## As built (daemon side)
+
+What landed, and what differs from the design above.
+
+### The mux
+
+- **One engine, both ends.** The framing is `icanhaz_client::wire`, used by
+  the client's `MuxClient` and the daemon's `serve_ws_mux` alike, so the
+  two cannot disagree on ids, reset or bounds. Kinds `0` data, `1` end,
+  `2` reset. Client ids `1..=0x7FFF_FFFF`, daemon ids `0x8000_0000 | n`,
+  each counter wrapping within its range and skipping open ids. A frame for
+  a daemon-range id the daemon did not open closes the socket at the
+  daemon; an end or reset for a daemon-range id the client never accepted
+  closes it at the client. A late frame for a client-range id the client
+  finished with is dropped (it used to be, too).
+- **Reset.** A reset ends both directions: the reader fails with
+  `ConnectionReset` (not a clean end: the vendored wRPC now hands a read
+  error to the `Incoming` reader with its kind, so a handler can tell a
+  caller that reset from one that finished sending), writes fail, and the
+  stream's token fires (`Forwarded::reset` at an application). A reset may
+  follow its sender's own `end` (a caller that sent its parameters, then
+  gave up). An **initiator** dropping its read half before the peer ended is
+  a reset (A6: the client's call abandoned at its deadline); an **acceptor**
+  dropping its read half is normal (a server has read its parameters). The
+  side that resets keeps the id as a tombstone until the peer answers, not
+  reused and its late frames dropped, but holding no slot; at most 4,096
+  per socket, oldest forgotten, so a peer that never answers grows nothing.
+- **A6, as fixed.** The daemon's handler of an abandoned call is told: its
+  next write fails, so wRPC's egress ends and a streaming handler (the
+  inference relay) stops at its next chunk; the provided route stops at
+  once (it watches the caller's read half). The generated control-plane
+  handlers (broker, applications, configuration, components) are dropped
+  when their caller resets: `ReqCtx.reset` carries the stream's token, and
+  `serve::Resets`, a `Serve` in front of the server, notes each
+  invocation's token in the order the generated code takes them (the
+  generated stream is in order and one to one), so `drive` runs each
+  future until it ends or its token fires
+  (`a_control_plane_handler_whose_caller_reset_is_dropped`, which fails
+  without it). Transports with no reset frame carry no token.
+- **D6, as fixed.** One reader serves every stream on a socket, so a
+  stream cannot be back-pressured alone: each holds at most 4 MiB received
+  and unread, past which it is reset. Writes are back-pressured: each of a
+  socket's two lanes (one per id range) admits 4 MiB queued, a writer
+  waiting for room, and writes are split into frames of at most 64 KiB. The
+  writer drains the client-range lane first and at most 16 daemon-range
+  frames between looks at it: at the daemon an application's own calls
+  (the `changes` long-poll) are answered ahead of the calls forwarded to it,
+  and the daemon-range lane is the per-provider queued-byte budget. Beside
+  the 1,024 streams per socket (one more closes it), 16,384 per daemon
+  across sockets (one more is reset unanswered). In the vendored wRPC a
+  frame's data is read as it arrives (it used to be allocated, and zeroed,
+  from the frame's 32-bit length) and a frame over 16 MiB is refused at its
+  length.
+- **Tests first.** `mux_tests.rs`: `an_abandoned_call_stops_the_daemons_handler`
+  (A6) and `a_flooded_stream_is_reset_not_buffered` (D6) failed on the old
+  mux (the handler wrote on for good; the flood was buffered with no reset),
+  as did `a_client_opening_a_daemon_id_loses_the_socket` and
+  `a_reset_reaches_the_handler_as_a_reset`; all four pass now.
+
+### The application's side
+
+- `ProvidedServer` (`icanhaz-client`) is a plain `wrpc_transport::Server`
+  over boxed halves, with `Forwarded` as its context; its handlers are the
+  ones `wit-bindgen-wrpc` generates from the application's WIT.
+  `MuxClient::serving(server)` accepts the daemon's streams only on a socket
+  whose session was established (anonymous clients and sockets still in
+  their handshake reset them); `LocalClient::serve(server)` takes the
+  in-memory transport's reverse channel (`LocalListener::provider`). The
+  in-memory transport has no reset frame: `Forwarded::reset` never fires
+  there (TODO).
+- `MuxClient::declaring(declaration)` declares on every socket the client
+  opens, right after its session is established and before anything else
+  goes out on it. The route follows the last declaring session, so this is
+  what keeps a serving application reachable after a reconnect. A socket is
+  opened by a call, not by a daemon wanting one: an application that only
+  serves keeps a call going (witmproxy's `changes` long-poll does) or calls
+  `establish()` when it sees its socket go
+  (`a_reconnected_provider_is_served_again_without_declaring_by_hand`:
+  across a daemon restart, the route comes back with the new socket).
+- `CallContext` is the first argument's format, `{"v":1,"pinned":…,
+  "holder":{"kind":…,"id":…},"grant":"<16 hex>"}`: the holder is the
+  grant's principal kind (`web-origin`, `installed-app`, `peer`) and id,
+  as an object so no id can be mistaken for a field.
+
+### The route (`host/src/provided_serve.rs`)
+
+- **Registration.** `applications.declare` awaits the route's hook before
+  it replies: every served function is registered once per transport, then
+  the declare answers, so a call right after it finds its dispatcher. A
+  transport that comes up later registers what is known.
+- **Per call**, on its own task, under one deadline (10 s): the token
+  (refused past 128 bytes at its length prefix), the route
+  (`Applications::provider`), the gate, the parameters (buffered to 1 MiB,
+  decoded by `wit_value` from the declared WIT, at most 32 decode attempts
+  as bytes arrive, trailing bytes refused), admission (`GrantStore::admit`,
+  the lock taken for that alone, the arguments after the token bound as the
+  environment declares them), a slot among the provider's 64, the forward,
+  and the reply (to 4 MiB, checked to decode as exactly one value of the
+  result type before it is relayed).
+- **The gate, stricter than designed in one point:** besides live,
+  `provided`, not opaque, held here, a membrane instance, `app` the
+  provider, the same package, interface and exact version, path empty or
+  the function, and a pin where required, the grant's `declaration` must be
+  the digest being served. A grant consented against an older declaration
+  of the interface would otherwise have its clause read arguments laid out
+  by other WIT; such a grant stops forwarding until it is asked for again.
+- **Who is sent a call:** the declaring session's socket, looked up by its
+  connection id, only while `AppSessions` still binds it to the provider
+  (an unproved or rebound socket is not), and only sockets without an
+  `Origin` are reachable at all; or the in-memory embedder of that name.
+  Nothing else.
+- **In flight** is counted per application, across its transports.
+- **Failure at the caller** is as designed: the caller's stream ends with
+  no reply (its stub's "incomplete results", `CallError::Unreachable`);
+  the reason is in the daemon's log. The provider's stream is reset when
+  the daemon gives up on it (tested: the stalled handler hears the reset).
+
+### `declare` with `serve` (broker)
+
+- Refusals as designed, each tested (`serve_refuses_every_shape_the_route_cannot_relay`):
+  the namespace is the application's name; a version, an empty path; the
+  interface exists; every function freestanding, first parameter
+  `grant: string`, result `result<_, _>`; no resources, streams, futures,
+  handles, `error-context`, maps or fixed-length lists anywhere; not
+  opaque; at most 8 interfaces of at most 32 functions. A served interface
+  and each `iface@ver.func` become typed kinds with environments (and so
+  persist with the declaration); routes do not persist.
+- `broker.request` and `request-scoped` take a `provided` kind of a served
+  interface from anyone (the daemon fills in the serving digest), with a
+  pin where required; consent shows the application, the kind and the pin.
+- **Found and fixed on the way:** `Consent::AutoApproveFor(owner)` approved
+  every `provided` kind of the owner, safe only while nobody but the owner
+  could ask; under it, a served kind asked for outside `request-for` is now
+  `not-authorized`.
+
+### Limits outside the guest (m49/7)
+
+- Every transport's server caps a call's synchronous parameters at 8 MiB
+  (`Server::with_max_params`), refused at the frame whose length would
+  cross it: that is the router's cap and every other function's (a
+  component over 8 MiB can no longer be `add`ed over the wire; today's are
+  well under 1 MiB).
+- Every component store has `StoreLimits`: 256 MiB per memory, 100,000
+  table elements, 256 instances, 256 tables, 32 memories, and a grow past
+  them traps. A trap poisons the store, so the router retires the chain and
+  rebuilds it (a default chain from its stored component), and the other
+  calls go on (`a_component_growing_past_the_memory_limit_traps_and_the_router_recovers`).
+  Both tests failed before (a 9 MiB call was served; 512 MiB was
+  allocated). TODO: one memory budget per store (32 × 256 MiB is 8 GiB).
+
+### The decoder (`host/src/wit_value.rs`)
+
+As designed, with the dummy-component oracle (`wit-component`'s dummy
+module, decoded by wrpc-wasmtime) over generated types and values, both
+directions, plus mutations. It refuses two things the oracle accepts: flag
+bits beyond the declared flags (the provider's generated stubs refuse
+them), and a string cut short (the oracle returns the shorter string).
+
+### Proof
+
+`host/src/provided_tests.rs` (embedded daemon; the provider on a proved
+WebSocket session, and embedded over the in-memory transport) and
+`host/tests/provided_daemon.rs` (a real `icanhazd`): a grant reads what the
+provider holds, for its pin only; a clause on `call.args.key` denies outside
+it; a function grant covers no other function; the provider sees a context,
+never a token; no pin, a version-less kind, another application's
+interface, a non-token, an over-long token, a revoked grant: refused; the
+provider killed mid-call fails the call at once; a provider that never
+answers fails it at the deadline and is reset; the 65th concurrent call
+fails at once while the provider's `changes` answers; eight callers that
+send a header and a token length and stop delay nobody; a socket that
+serves but proved nothing is never sent a call.
+
+### Not built
+
+- witmproxy's two interfaces (`plugin-storage`, `plugins`): the other
+  stream's.
+- A diagnostic channel telling "denied" from "unreachable" at the caller.
+- The store-component router still reads a call's token inline in the
+  function's accept loop (critique 4 there; SESSION.md).
+
+### The benchmark
+
+`bench_calls` (release) gained the forwarded rows: the test key-value
+interface, served by an embedded application over the in-memory transport
+and by an application on a proved WebSocket session, called through the
+daemon by a second client with an unrestricted `provided` grant (`get`, and
+`put` of a 64 KiB `list<u8>`). Each forwarded call is two wRPC invocations.
+**Measured under load** (another build on the machine, load average 21 on
+12 cores, the benchmark at nice -15), so the absolute figures are low for
+every row, the store-component rows included (compare the README's, taken
+on a quiet machine); the WebSocket-to-in-memory ratios of the store rows are
+what they were (small, one at a time: 0.77 now, 0.33 then; 64 KiB: 0.38,
+0.43), so the new mux costs nothing visible. Rerun on a quiet machine.
+
+| transport | call | in flight | calls/s | p50 | p99 |
+|---|---|---|---|---|---|
+| in-memory | store small | 1 | 10,580 | 22 µs | 92 µs |
+| in-memory | store small | 32 | 25,359 | 810 µs | 5.04 ms |
+| in-memory | store 64 KiB | 1 | 10,736 | 81 µs | 225 µs |
+| WebSocket | store small | 1 | 8,159 | 78 µs | 1.10 ms |
+| WebSocket | store small | 32 | 21,380 | 1.01 ms | 5.74 ms |
+| WebSocket | store 64 KiB | 1 | 4,039 | 228 µs | 373 µs |
+| in-memory | forwarded small | 1 | 17,889 | 44 µs | 257 µs |
+| in-memory | forwarded small | 32 | 19,428 | 1.30 ms | 10.47 ms |
+| in-memory | forwarded 64 KiB | 1 | 9,910 | 86 µs | 224 µs |
+| in-memory | forwarded 64 KiB | 32 | 4,247 | 6.91 ms | 18.18 ms |
+| WebSocket | forwarded small | 1 | 8,062 | 119 µs | 253 µs |
+| WebSocket | forwarded small | 32 | 10,371 | 3.39 ms | 5.11 ms |
+| WebSocket | forwarded 64 KiB | 1 | 4,920 | 170 µs | 477 µs |
+| WebSocket | forwarded 64 KiB | 32 | 4,978 | 5.74 ms | 17.96 ms |
+
+### After the merge with the main branch
+
+The access round's refusal lives on the shared frame engine: a remote
+anonymous caller's invocation is still judged at its first frame
+(`invocation_target`, `anonymous_may_call`), then reset (the link keeps the
+id as a tombstone, so its later frames are dropped, never taken for a new
+invocation) and counted; past `MAX_REFUSALS_PER_SOCKET` (16) the socket is
+closed. Every invocation's `ReqCtx` carries the accept's `remote` and
+`operator`, and now `reset`. An anonymous caller over loopback TCP is a
+local program (`peer`/`loopback`), not the operator: the provider's call
+context names it so.

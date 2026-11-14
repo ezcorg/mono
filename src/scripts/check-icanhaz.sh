@@ -13,6 +13,7 @@ if [ "$LINT" = 1 ]; then
 fi
 src/apps/icanhaz/scripts/build-wasm.sh
 cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --lib
-# The configuration gate against a real `icanhazd` process and the `icanhaz` command line (host review, item 2), and the
+# The configuration gate against a real `icanhazd` process and the `icanhaz` command line (host review, item 2), an
+# application serving an interface through a real `icanhazd` (provided.md), and the
 # membrane's integration tests with the containment property (the same package set, so cel-cpp is not rebuilt).
-cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon --test membrane
+cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon --test provided_daemon --test membrane

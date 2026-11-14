@@ -10,4 +10,7 @@ interface probe {
   run: func(grant: string) -> string;
   /// With `other`, a token handed to it as data.
   steal: func(grant: string, other: string) -> string;
+  /// Allocate `bytes` bytes of its own memory and return how many it got:
+  /// what a component that grows without bound looks like to the daemon.
+  hoard: func(grant: string, bytes: u64) -> u64;
 }

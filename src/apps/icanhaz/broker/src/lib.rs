@@ -86,6 +86,11 @@ pub struct ReqCtx {
     /// no more than a page's surface. `false` (the default) is the safe
     /// reading; tests standing in for the operator use [`ReqCtx::operator`].
     pub operator: bool,
+    /// Fired when the invocation's stream is reset (its caller gave up, or
+    /// the socket died): the multiplexed WebSocket sets it, and the daemon
+    /// aborts the invocation's handler on it (review finding A6). `None`
+    /// where the transport has no reset (in-process, WebTransport, iroh).
+    pub reset: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl ReqCtx {
@@ -141,6 +146,10 @@ pub trait AsOrigin {
     fn is_operator(&self) -> bool {
         false
     }
+    /// Fired when the invocation's stream was reset (see [`ReqCtx::reset`]).
+    fn reset(&self) -> Option<tokio_util::sync::CancellationToken> {
+        None
+    }
     /// Both, as a certificate's audience is checked against them.
     fn presented(&self) -> ezcap::Presented {
         ezcap::Presented {
@@ -179,6 +188,9 @@ impl AsOrigin for ReqCtx {
     }
     fn application(&self) -> Option<&str> {
         self.app.as_deref()
+    }
+    fn reset(&self) -> Option<tokio_util::sync::CancellationToken> {
+        self.reset.clone()
     }
 }
 

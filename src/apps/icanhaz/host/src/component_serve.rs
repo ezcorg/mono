@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 use wasmtime::component::{types, Component, Func, Instance, Linker, ResourceTable, ResourceType};
-use wasmtime::{Engine, Store};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::broker::GrantStore;
 use crate::components::ComponentStore;
@@ -76,6 +76,8 @@ pub struct CompState<C: Invoke> {
     table: ResourceTable,
     wasi: WasiCtx,
     rpc: Rpc<C>,
+    /// The store's resource limits (see [`store_limits`]).
+    limits: StoreLimits,
 }
 
 impl<C: Invoke> WasiView for CompState<C> {
@@ -160,6 +162,54 @@ fn map_host_resources(
     Arc::new(mapped)
 }
 
+/// The most bytes of synchronous parameters one call may send, on every
+/// transport the daemon serves: the server's limit
+/// (`wrpc_transport::Server::with_max_params`), refused at the frame's
+/// length prefix before anything is read or allocated. Stream parameters
+/// are not counted; whoever consumes a stream bounds it.
+pub const MAX_CALL_PARAMS: usize = 8 << 20;
+
+// ==============================================================================
+// Store limits
+// ==============================================================================
+
+// A component's size limits used to live only in the component itself: a
+// store component (anyone's code) could grow its memory and tables until the
+// daemon ran out. Every store the daemon instantiates a component into gets
+// these limits. A grow past one traps (`trap_on_grow_failure`) rather than
+// returning -1: a guest's allocator would abort on the -1 anyway, and the
+// trap names the cause in the log. A trap poisons the whole store, so the
+// router retires a chain whose call trapped and builds a fresh one on the
+// next call (see `Router::retire`).
+
+/// The most one linear memory of a component store may grow to.
+pub const STORE_MEMORY_LIMIT: usize = 256 << 20;
+/// The most elements one table of a component store may hold.
+pub const STORE_TABLE_ELEMENTS: usize = 100_000;
+/// The most core instances one store may create: a component is a handful
+/// (its modules, adapters and shims), a chain the sum of its components.
+pub const STORE_INSTANCES: usize = 256;
+/// The most tables one store may create.
+pub const STORE_TABLES: usize = 256;
+/// The most linear memories one store may create; with
+/// [`STORE_MEMORY_LIMIT`] this bounds a store's memory at 8 GiB.
+// TODO: a limiter that bounds the store's memories together (one budget
+// across them all), so a chain of several components cannot reach
+// `STORE_MEMORIES` times the per-memory limit.
+pub const STORE_MEMORIES: usize = 32;
+
+/// The limits every component store is created with (see the constants).
+fn store_limits() -> StoreLimits {
+    StoreLimitsBuilder::new()
+        .memory_size(STORE_MEMORY_LIMIT)
+        .table_elements(STORE_TABLE_ELEMENTS)
+        .instances(STORE_INSTANCES)
+        .tables(STORE_TABLES)
+        .memories(STORE_MEMORIES)
+        .trap_on_grow_failure(true)
+        .build()
+}
+
 /// A wasmtime engine configured for async component instantiation.
 fn engine() -> anyhow::Result<Engine> {
     let mut config = wasmtime::Config::new();
@@ -218,8 +268,10 @@ where
                 cx,
                 shared: SharedResourceTable::default(),
             },
+            limits: store_limits(),
         },
     );
+    store.limiter(|state| &mut state.limits);
     let instance = pre
         .instantiate_async(&mut store)
         .await
@@ -315,6 +367,8 @@ pub struct CapabilityState<C: Invoke> {
     /// first; empty for a router's default chain. `icanhaz:nocap/state` and
     /// `settings` serve a grant only on the chain it is provided by.
     chain: Vec<String>,
+    /// The store's resource limits (see [`store_limits`]).
+    limits: StoreLimits,
 }
 
 impl<C: Invoke + 'static> crate::raw::HasRaw for CapabilityState<C> {
@@ -436,6 +490,14 @@ where
         let (iface, name, param_names) = (self.iface, self.name, self.param_names);
         let (router, chain_id, scope) = (Arc::clone(&self.router), self.chain_id, self.scope);
         let grant = self.grant;
+        // The caller must not see this call end before a trapped chain is
+        // retired, or its next call could still be routed to the poisoned
+        // store. A sibling handle on the reply keeps the reply stream open
+        // (nothing is written on it) until this task is done.
+        let hold_reply = self.tx.index(&[0]).ok();
+        // Whether the call got past admission: a `CallError::Call` before
+        // that is the refusal, after it the guest's own failure.
+        let mut admitted = false;
         let res = wrpc_wasmtime::call_concurrent_observed(
             accessor,
             self.scope,
@@ -447,10 +509,14 @@ where
             self.params_ty.iter(),
             &self.results_ty,
             self.func,
-            |vals| match &admit {
-                Some(admit) => admit(&iface, &name, &param_names, vals, grant.as_deref())
-                    .map_err(|e| wasmtime::Error::msg(format!("{e:#}"))),
-                None => Ok(()),
+            |vals| {
+                let verdict = match &admit {
+                    Some(admit) => admit(&iface, &name, &param_names, vals, grant.as_deref())
+                        .map_err(|e| wasmtime::Error::msg(format!("{e:#}"))),
+                    None => Ok(()),
+                };
+                admitted = verdict.is_ok();
+                verdict
             },
             // The handles a reply carries are registered to this chain, under
             // this call's grant, before the reply leaves, so a drop or a
@@ -465,6 +531,20 @@ where
         let minted = accessor.with(|mut a| a.get().rpc.shared.take_minted());
         self.router
             .minted(self.chain_id, grant.as_deref(), scope, minted);
+        // Running the guest failed: wasmtime poisons a store whose guest
+        // trapped (a grow past the store's limits, a panic, `unreachable`), and
+        // every later call on it fails. Other failures (decoding, encoding, a
+        // refusal, a guest-reported error value) leave the store usable. A
+        // guest that traps while feeding a result stream is caught one call
+        // later, when that call fails to enter the poisoned instance.
+        let poisoned = matches!(
+            &res,
+            Err(wrpc_wasmtime::CallError::Call(_)) if admitted
+        ) || matches!(&res, Err(wrpc_wasmtime::CallError::PostReturn(_)));
+        if poisoned {
+            self.router.retire(self.chain_id);
+        }
+        drop(hold_reply);
         if let Err(err) = res {
             #[cfg(test)]
             eprintln!("invocation {iface}#{name} failed: {err:?}");
@@ -541,6 +621,11 @@ where
                     break;
                 }
                 Err(err) => {
+                    // A guest trapped and failed the store (a trap poisons
+                    // it). Refuse further calls at once, so the router sees
+                    // the chain is dead (`Router::live_chain_by_key`) and
+                    // builds a fresh one rather than queueing onto this.
+                    rx.close();
                     tracing::warn!(?err, "chain store driver failed");
                     break;
                 }
@@ -816,6 +901,9 @@ pub struct Router<C: Invoke + 'static> {
     union: std::sync::Mutex<Arc<[ResourceType]>>,
     /// Serializes chain creation, so two first mounts of one chain build it once.
     building: Mutex<()>,
+    /// The default chain's component, so a retired default chain can be
+    /// built again (see [`Router::retire`]).
+    default: std::sync::Mutex<Option<Component>>,
 }
 
 impl<C> Router<C>
@@ -851,6 +939,7 @@ where
                         .filter(|id| !id.is_empty())
                         .map(str::to_string)
                         .collect(),
+                    limits: store_limits(),
                 })
             })
         };
@@ -864,6 +953,7 @@ where
             handles,
             union: std::sync::Mutex::new(Arc::from(Vec::new())),
             building: Mutex::new(()),
+            default: std::sync::Mutex::new(None),
         }))
     }
 
@@ -894,11 +984,6 @@ where
             .cloned()
     }
 
-    /// The default chain (key empty), never dropped, if this router has one.
-    fn default_chain(&self) -> Option<Arc<Chain<C>>> {
-        self.chain_by_key("")
-    }
-
     /// Instantiate `component` into a fresh store and register it as a chain;
     /// an empty `key` makes it the default.
     async fn add_chain(&self, key: String, component: &Component) -> anyhow::Result<Arc<Chain<C>>> {
@@ -910,6 +995,7 @@ where
         let mut resources = Vec::new();
         collect_component_resource_exports(&self.engine, &ty, &mut resources);
         let mut store = Store::new(&self.engine, (self.state)(&key)?);
+        store.limiter(|state| &mut state.limits);
         let instance = self
             .spec
             .linker
@@ -945,6 +1031,9 @@ where
                     _ => {}
                 }
             }
+        }
+        if key.is_empty() {
+            *self.default.lock().unwrap_or_else(|e| e.into_inner()) = Some(component.clone());
         }
         let jobs = spawn_driver(store);
         let release: Release = {
@@ -1063,19 +1152,61 @@ where
         tracing::info!(chain = %chain.key, "chain dropped: no live grant names it");
     }
 
+    /// The chain keyed `key`, unless its store's driver has ended (a trap
+    /// failed the whole store): such a chain is retired here, so the caller
+    /// builds a fresh one.
+    fn live_chain_by_key(&self, key: &str) -> Option<Arc<Chain<C>>> {
+        let chain = self.chain_by_key(key)?;
+        if chain.jobs.is_closed() {
+            self.retire(chain.id);
+            return None;
+        }
+        Some(chain)
+    }
+
+    /// Chain `chain_id`'s store can no longer run calls (its guest trapped, or
+    /// its driver ended): take it out of the registry, with its handles, so
+    /// the next call that names it builds a fresh one. The default chain too:
+    /// it is built again from its component. Idempotent; the store itself
+    /// goes once the calls still holding it end.
+    fn retire(&self, chain_id: u64) {
+        let mut chains = self.chains.write().unwrap_or_else(|e| e.into_inner());
+        let Some(pos) = chains.iter().position(|c| c.id == chain_id) else {
+            return;
+        };
+        let chain = chains.remove(pos);
+        self.handles.forget_chain(chain_id);
+        self.recompute_union(&chains);
+        tracing::warn!(chain = %chain.key, "chain retired: its store can no longer run calls");
+    }
+
     /// The chain for `via` (outermost first): the default when empty, an
     /// existing one by key, else composed through the source, compiled and
     /// instantiated, all without holding any chain's store.
     async fn chain_for(&self, via: Vec<String>) -> anyhow::Result<Arc<Chain<C>>> {
         let key = via.join(",");
-        if let Some(chain) = self.chain_by_key(&key) {
+        if let Some(chain) = self.live_chain_by_key(&key) {
             return Ok(chain);
         }
-        if key.is_empty() {
-            anyhow::bail!("nothing provides this call: the grant names no chain");
-        }
+        let default = if key.is_empty() {
+            Some(
+                self.default
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                    .context("nothing provides this call: the grant names no chain")?,
+            )
+        } else {
+            None
+        };
         let _building = self.building.lock().await;
-        if let Some(chain) = self.chain_by_key(&key) {
+        if let Some(chain) = self.live_chain_by_key(&key) {
+            return Ok(chain);
+        }
+        // A default chain that was retired: built again from its component.
+        if let Some(component) = default {
+            let chain = self.add_chain(key, &component).await?;
+            tracing::info!("default chain instantiated again");
             return Ok(chain);
         }
         let Some(source) = &self.spec.source else {
@@ -1129,7 +1260,9 @@ where
                 }
             }
             _ => Ok((
-                self.default_chain().context("nothing provides this call")?,
+                self.chain_for(Vec::new())
+                    .await
+                    .context("nothing provides this call")?,
                 None,
             )),
         }
@@ -1558,38 +1691,50 @@ async fn serve_one<C>(
     host_resources: &Arc<HashMap<Box<str>, HashMap<Box<str>, (ResourceType, ResourceType)>>>,
     io_streams: &Arc<[ResourceType]>,
     conn: Option<u64>,
-    tx: wrpc_transport::frame::Outgoing,
+    mut tx: wrpc_transport::frame::Outgoing,
     mut rx: wrpc_transport::frame::Incoming,
 ) -> anyhow::Result<()>
 where
     C: Invoke + Clone + 'static,
     C::Context: Clone,
 {
-    let (chain, grant) = router
-        .route(iface, name, param_names, params_ty, &mut rx)
-        .await?;
-    let func = chain.func(iface, name)?;
-    let job = CallJob {
-        router: Arc::clone(router),
-        chain_id: chain.id,
-        iface: Arc::clone(iface),
-        name: Arc::clone(name),
-        param_names: Arc::clone(param_names),
-        params_ty: Arc::clone(params_ty),
-        results_ty: Arc::clone(results_ty),
-        host_resources: Arc::clone(host_resources),
-        io_streams: Arc::clone(io_streams),
-        union: router.union(),
-        func,
-        scope: conn,
-        grant,
-        tx,
-        rx,
-    };
-    chain
-        .jobs
-        .send(Job::Call(Box::new(job)))
-        .map_err(|_| anyhow::anyhow!("the chain's store is gone"))
+    // Twice at most: a chain whose store failed between routing and queueing
+    // refuses the job, and hands it back; the call is routed again, to the
+    // fresh chain that replaces it.
+    for _ in 0..2 {
+        let (chain, grant) = router
+            .route(iface, name, param_names, params_ty, &mut rx)
+            .await?;
+        let func = chain.func(iface, name)?;
+        let job = CallJob {
+            router: Arc::clone(router),
+            chain_id: chain.id,
+            iface: Arc::clone(iface),
+            name: Arc::clone(name),
+            param_names: Arc::clone(param_names),
+            params_ty: Arc::clone(params_ty),
+            results_ty: Arc::clone(results_ty),
+            host_resources: Arc::clone(host_resources),
+            io_streams: Arc::clone(io_streams),
+            union: router.union(),
+            func,
+            scope: conn,
+            grant,
+            tx,
+            rx,
+        };
+        match chain.jobs.send(Job::Call(Box::new(job))) {
+            Ok(()) => return Ok(()),
+            Err(refused) => {
+                router.retire(chain.id);
+                let Job::Call(job) = refused.0 else {
+                    anyhow::bail!("the chain's store is gone");
+                };
+                (tx, rx) = (job.tx, job.rx);
+            }
+        }
+    }
+    anyhow::bail!("the chain's store is gone")
 }
 
 /// The wRPC instance the resource-drop meta-op is served on
@@ -2946,6 +3091,7 @@ mod tests {
                         app: None,
                         remote: false,
                         operator: false,
+                        reset: None,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }
@@ -3063,6 +3209,7 @@ mod tests {
                         app: None,
                         remote: false,
                         operator: false,
+                        reset: None,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }
@@ -3793,6 +3940,545 @@ mod tests {
             "read after drop must fail (handle released), got {after:?}"
         );
 
+        accept.abort();
+    }
+}
+
+// ==============================================================================
+// Limits outside the guest (m49/7): the framing layer, call parameters, stores
+// ==============================================================================
+//
+// The transport's own tests live here: `wrpc-transport` is not a member of
+// this workspace, so its crate cannot be tested from it.
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::time::Duration;
+    use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf};
+    use tokio::net::TcpListener;
+    use wrpc_transport::frame::Incoming;
+
+    // --------------------------------------------------------------------------
+    // The largest allocation a test makes
+    // --------------------------------------------------------------------------
+
+    // What a test of "allocates only what arrived" measures: the largest
+    // single allocation made on this thread while armed. A `#[tokio::test]`
+    // runs on a current-thread runtime, so the ingress task `Incoming`
+    // spawns runs on the test's thread too. Unarmed (every other test in
+    // this binary), the allocator is the system's plus one thread-local read.
+    struct Largest;
+
+    thread_local! {
+        static ARMED: Cell<bool> = const { Cell::new(false) };
+        static LARGEST: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn note(size: usize) {
+        let _ = ARMED.try_with(|armed| {
+            if armed.get() {
+                let _ = LARGEST.try_with(|largest| largest.set(largest.get().max(size)));
+            }
+        });
+    }
+
+    // SAFETY: every call is forwarded to `System` unchanged.
+    unsafe impl GlobalAlloc for Largest {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            note(layout.size());
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            note(layout.size());
+            unsafe { System.alloc_zeroed(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            note(new_size);
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Largest = Largest;
+
+    fn arm() {
+        LARGEST.with(|l| l.set(0));
+        ARMED.with(|a| a.set(true));
+    }
+
+    fn disarm() -> usize {
+        ARMED.with(|a| a.set(false));
+        LARGEST.with(Cell::get)
+    }
+
+    // --------------------------------------------------------------------------
+    // Frames by hand
+    // --------------------------------------------------------------------------
+
+    fn leb128(mut n: u64, out: &mut Vec<u8>) {
+        loop {
+            let byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n == 0 {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    /// A frame's header: its path, then the length its data claims.
+    fn head(path: &[u32], len: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        leb128(path.len() as u64, &mut out);
+        for p in path {
+            leb128(u64::from(*p), &mut out);
+        }
+        leb128(len, &mut out);
+        out
+    }
+
+    fn frame(path: &[u32], data: &[u8]) -> Vec<u8> {
+        let mut out = head(path, data.len() as u64);
+        out.extend_from_slice(data);
+        out
+    }
+
+    const NO_PATHS: [&[Option<usize>]; 0] = [];
+
+    /// Bytes, then an error of `end` (or a clean end when `None`).
+    struct Then {
+        data: Vec<u8>,
+        pos: usize,
+        end: Option<std::io::ErrorKind>,
+    }
+
+    impl AsyncRead for Then {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.pos < self.data.len() {
+                let n = (self.data.len() - self.pos).min(buf.remaining());
+                let pos = self.pos;
+                buf.put_slice(&self.data[pos..pos + n]);
+                self.pos += n;
+                return std::task::Poll::Ready(Ok(()));
+            }
+            std::task::Poll::Ready(match self.end {
+                Some(kind) => Err(kind.into()),
+                None => Ok(()),
+            })
+        }
+    }
+
+    async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), fut)
+            .await
+            .unwrap_or_else(|_| panic!("{what}: no answer within five seconds"))
+    }
+
+    // --------------------------------------------------------------------------
+    // (A) The framing layer allocates only what arrived
+    // --------------------------------------------------------------------------
+
+    /// A frame that claims 8 MiB and delivers ten bytes costs the receiver
+    /// a chunk, not 8 MiB, and its reader sees the stream end early (an
+    /// error), not a clean end.
+    #[tokio::test]
+    async fn a_frame_is_read_as_it_arrives_not_allocated_from_its_length() {
+        let (mut peer, ours) = tokio::io::duplex(1 << 16);
+        arm();
+        let mut rx = Incoming::new(ours, NO_PATHS, |_, _| async {});
+        peer.write_all(&head(&[], 8 << 20)).await.unwrap();
+        peer.write_all(b"0123456789").await.unwrap();
+        drop(peer);
+        let mut got = Vec::new();
+        let res = within("the reader", rx.read_to_end(&mut got)).await;
+        let largest = disarm();
+        assert!(
+            largest < 1 << 20,
+            "the receiver allocated {largest} bytes for ten that arrived"
+        );
+        let err = res.expect_err("a frame cut short is not a clean end");
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof, "{err}");
+    }
+
+    /// A frame longer than the maximum is refused at its length prefix:
+    /// the peer sends nothing after the header (and does not hang up), and
+    /// the reader still gets its error. 2^32-1 bytes too.
+    #[tokio::test]
+    async fn a_frame_longer_than_the_maximum_is_refused_at_its_length_prefix() {
+        for claim in [(16u64 << 20) + 1, u64::from(u32::MAX)] {
+            let (mut peer, ours) = tokio::io::duplex(1 << 16);
+            arm();
+            let mut rx = Incoming::new(ours, NO_PATHS, |_, _| async {});
+            peer.write_all(&head(&[], claim)).await.unwrap();
+            let mut got = Vec::new();
+            let res = within("the refusal", rx.read_to_end(&mut got)).await;
+            let largest = disarm();
+            let err = res.expect_err("refused");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
+            assert!(got.is_empty());
+            assert!(largest < 1 << 20, "{largest} bytes allocated for a refusal");
+            drop(peer);
+        }
+    }
+
+    // --------------------------------------------------------------------------
+    // (B) A cap on a call's parameters, refused at the length prefix
+    // --------------------------------------------------------------------------
+
+    /// With a cap of 1000 bytes on the root path: 600 bytes pass, a nested
+    /// stream's 2000 bytes are not counted, and the root frame that would
+    /// take the total to 1001 is refused at its header (the peer sends
+    /// nothing more and stays connected). Exactly 1000 bytes pass.
+    #[tokio::test]
+    async fn root_data_past_the_params_limit_is_refused_at_its_length_prefix() {
+        let (mut peer, ours) = tokio::io::duplex(1 << 16);
+        let paths: [&[Option<usize>]; 1] = [&[Some(0)]];
+        let mut rx = Incoming::new_limited(ours, paths, Some(1000), |_, _| async {});
+        let mut nested = rx.index(&[0]).unwrap();
+        peer.write_all(&frame(&[], &[7; 600])).await.unwrap();
+        peer.write_all(&frame(&[0], &[8; 2000])).await.unwrap();
+        peer.write_all(&head(&[], 401)).await.unwrap();
+        let mut root = [0u8; 600];
+        within("the root's 600 bytes", rx.read_exact(&mut root))
+            .await
+            .unwrap();
+        let mut stream = [0u8; 2000];
+        within("the stream's 2000 bytes", nested.read_exact(&mut stream))
+            .await
+            .unwrap();
+        let mut more = [0u8; 16];
+        let err = within("the refusal", rx.read(&mut more))
+            .await
+            .expect_err("over the cap");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
+        drop(peer);
+
+        let (mut peer, ours) = tokio::io::duplex(1 << 16);
+        let mut rx = Incoming::new_limited(ours, NO_PATHS, Some(1000), |_, _| async {});
+        peer.write_all(&frame(&[], &[7; 600])).await.unwrap();
+        peer.write_all(&frame(&[], &[7; 400])).await.unwrap();
+        drop(peer);
+        let mut got = Vec::new();
+        within("exactly the cap", rx.read_to_end(&mut got))
+            .await
+            .expect("at the cap is under it");
+        assert_eq!(got.len(), 1000);
+    }
+
+    /// The server hands its cap to every invocation it accepts.
+    #[tokio::test]
+    async fn a_server_hands_its_params_limit_to_each_invocation() {
+        use wrpc_transport::Serve as _;
+        type Duplex = tokio::io::DuplexStream;
+        let srv = wrpc_transport::Server::<(), Duplex, Duplex>::default().with_max_params(1000);
+        let paths: Arc<[Box<[Option<usize>]>]> = Arc::from(Vec::new());
+        let invocations = srv.serve("example:limits/api", "f", paths).await.unwrap();
+        let mut invocations = pin!(invocations);
+        let (mut caller, theirs) = tokio::io::duplex(1 << 16);
+        let (replies, _reader) = tokio::io::duplex(1 << 16);
+        // The invocation header (protocol 0, instance, function), then a
+        // parameters frame claiming one byte more than the cap.
+        let mut hello = vec![0u8];
+        for name in ["example:limits/api", "f"] {
+            leb128(name.len() as u64, &mut hello);
+            hello.extend_from_slice(name.as_bytes());
+        }
+        hello.extend(head(&[], 1001));
+        caller.write_all(&hello).await.unwrap();
+        srv.accept((), replies, theirs).await.unwrap();
+        let ((), _tx, mut rx) = within("the invocation", invocations.next())
+            .await
+            .expect("an invocation")
+            .unwrap();
+        let mut got = Vec::new();
+        let err = within("the refusal", rx.read_to_end(&mut got))
+            .await
+            .expect_err("over the server's cap");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
+    }
+
+    // --------------------------------------------------------------------------
+    // (D) Read errors reach the reader
+    // --------------------------------------------------------------------------
+
+    /// The transport fails after a complete frame (the peer reset its
+    /// stream): the root reader, and a nested subscription, get the bytes
+    /// and then an error of the same kind, not a clean end.
+    #[tokio::test]
+    async fn a_read_error_reaches_the_readers_with_its_kind() {
+        let mut data = frame(&[], b"hello");
+        data.extend(frame(&[0], b"abc"));
+        let then = Then {
+            data,
+            pos: 0,
+            end: Some(std::io::ErrorKind::ConnectionReset),
+        };
+        let paths: [&[Option<usize>]; 1] = [&[Some(0)]];
+        let mut rx = Incoming::new(then, paths, |_, _| async {});
+        let mut nested = rx.index(&[0]).unwrap();
+        let mut hello = [0u8; 5];
+        rx.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello, b"hello");
+        let mut rest = Vec::new();
+        let err = within("the root's error", rx.read_to_end(&mut rest))
+            .await
+            .expect_err("a reset is not a clean end");
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "{err}");
+        let mut abc = [0u8; 3];
+        nested.read_exact(&mut abc).await.unwrap();
+        assert_eq!(&abc, b"abc");
+        let err = within("the stream's error", nested.read_to_end(&mut rest))
+            .await
+            .expect_err("a reset is not a clean end");
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "{err}");
+    }
+
+    /// A clean end at a frame boundary stays a clean end, and `peek` still
+    /// shows bytes a later read sees again.
+    #[tokio::test]
+    async fn a_clean_end_stays_clean_and_peek_still_works() {
+        let mut data = frame(&[], b"abc");
+        data.extend(frame(&[], b""));
+        data.extend(frame(&[], b"de"));
+        let then = Then {
+            data,
+            pos: 0,
+            end: None,
+        };
+        let mut rx = Incoming::new(then, NO_PATHS, |_, _| async {});
+        assert_eq!(&rx.peek(4).await.unwrap()[..], b"abcd");
+        let mut got = Vec::new();
+        within("the reader", rx.read_to_end(&mut got))
+            .await
+            .expect("a clean end");
+        assert_eq!(got, b"abcde");
+    }
+
+    // --------------------------------------------------------------------------
+    // Through the router: a store component's call over the cap (m49/7)
+    // --------------------------------------------------------------------------
+
+    /// A store component (the greeter) served through `register_exports` on
+    /// a server with the daemon's cap: a call whose parameters exceed it is
+    /// refused before routing (the caller's stub fails, no chain is even
+    /// built), and a call under it still works.
+    #[tokio::test]
+    async fn a_store_component_call_over_the_params_cap_is_refused() {
+        use crate::broker::{CapabilityKind, ComponentRequest};
+        use wrpc_transport::InvokeExt as _;
+
+        const IFACE: &str = "example:greeter/greeter@0.1.0";
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/greeter.wasm"
+        ))
+        .expect("greeter.wasm fixture");
+        let dir = tempfile::tempdir().unwrap();
+        let components = Arc::new(ComponentStore::new(dir.path().join("components"), None));
+        let info = components.add(&greeter, None).await.unwrap();
+        let grants = GrantStore::shared();
+        let env = crate::components::env_for(&greeter, IFACE).unwrap();
+        grants.lock().unwrap().add_environment(IFACE, env).unwrap();
+        let token = grants.lock().unwrap().issue(
+            CapabilityKind::Component(ComponentRequest {
+                provides: IFACE.to_string(),
+                provider: Some(info.hash.clone()),
+                delegated: Vec::new(),
+                source: None,
+            }),
+            "greeter".to_string(),
+            Duration::from_secs(60),
+            crate::broker::anonymous_principal(),
+        );
+
+        let srv = Arc::new(wrpc_transport::Server::default().with_max_params(MAX_CALL_PARAMS));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let accept = {
+            let srv = Arc::clone(&srv);
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (rx, tx) = stream.into_split();
+                    let _ = srv.accept((), tx, rx).await;
+                }
+            })
+        };
+        let router = component_router(
+            IFACE,
+            Arc::clone(&components),
+            wrpc_transport::tcp::Client::from(addr.clone()),
+            (),
+            grants.clone(),
+            Arc::new(crate::raw::Raw::new(grants.clone())),
+            Handles::new(),
+        )
+        .unwrap();
+        let ty = Component::new(router.engine(), &greeter)
+            .unwrap()
+            .component_type();
+        let _handlers = serve_interface(srv.as_ref(), &router, &ty, IFACE)
+            .await
+            .unwrap();
+        let wrpc = wrpc_transport::tcp::Client::from(&addr);
+        let greet = |name: String| {
+            let wrpc = wrpc.clone();
+            let token = token.clone();
+            async move {
+                let no_paths: [&[Option<usize>]; 0] = [];
+                wrpc.invoke_values::<_, (String, String), (Result<String, String>,), _>(
+                    (),
+                    IFACE,
+                    "greet",
+                    (token, name),
+                    no_paths,
+                )
+                .await
+                .map(|((r,), _)| r)
+            }
+        };
+
+        let chains = || router.chains.read().unwrap().len();
+        let huge = "w".repeat(9 << 20);
+        let refused = within("the refusal", greet(huge)).await;
+        assert!(refused.is_err(), "a 9 MiB call was served");
+        assert_eq!(chains(), 0, "refused before routing: no chain was built");
+        let reply = within("the call under the cap", greet("world".to_string()))
+            .await
+            .expect("served");
+        assert!(reply.expect("greeted").starts_with("hello, world"));
+        assert_eq!(chains(), 1);
+        accept.abort();
+    }
+
+    // --------------------------------------------------------------------------
+    // (C) Every store has a memory limit; a trapped chain is replaced
+    // --------------------------------------------------------------------------
+
+    /// The spy, served through the router, asked to allocate 512 MiB: the
+    /// call fails (a trap: the store's memory limit). A trap poisons a
+    /// wasmtime store, so the router retires the chain: the next call on the
+    /// same grant, and one on a fresh grant, run on a fresh chain and work.
+    #[tokio::test]
+    async fn a_component_growing_past_the_memory_limit_traps_and_the_router_recovers() {
+        use crate::broker::{CapabilityKind, ComponentRequest};
+        use wrpc_transport::InvokeExt as _;
+
+        const PROBE: &str = "example:spy/probe@0.1.0";
+        let read = |path: &str| {
+            std::fs::read(format!("{}/{path}", env!("CARGO_MANIFEST_DIR")))
+                .unwrap_or_else(|e| panic!("{path} (scripts/build-wasm.sh): {e}"))
+        };
+        let spy = read("fixtures/spy.wasm");
+        let dir = tempfile::tempdir().unwrap();
+        let components = Arc::new(ComponentStore::new(dir.path().join("components"), None));
+        // The spy imports inference: the shipped component provides it.
+        let inference = components
+            .add(
+                &read("../capabilities/inference/target/wasm32-wasip2/release/inference_capability.wasm"),
+                None,
+            )
+            .await
+            .unwrap();
+        components.register_shipped(&inference);
+        let info = components.add(&spy, None).await.unwrap();
+        let grants = GrantStore::shared();
+        let env = crate::components::env_for(&spy, PROBE).unwrap();
+        grants.lock().unwrap().add_environment(PROBE, env).unwrap();
+        let issue = || {
+            grants.lock().unwrap().issue(
+                CapabilityKind::Component(ComponentRequest {
+                    provides: PROBE.to_string(),
+                    provider: Some(info.hash.clone()),
+                    delegated: Vec::new(),
+                    source: None,
+                }),
+                "spy".to_string(),
+                Duration::from_secs(60),
+                crate::broker::anonymous_principal(),
+            )
+        };
+        let token = issue();
+
+        let srv = Arc::new(wrpc_transport::Server::default());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let accept = {
+            let srv = Arc::clone(&srv);
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (rx, tx) = stream.into_split();
+                    let _ = srv.accept((), tx, rx).await;
+                }
+            })
+        };
+        let router = component_router(
+            PROBE,
+            Arc::clone(&components),
+            wrpc_transport::tcp::Client::from(addr.clone()),
+            (),
+            grants.clone(),
+            Arc::new(crate::raw::Raw::new(grants.clone())),
+            Handles::new(),
+        )
+        .unwrap();
+        let ty = Component::new(router.engine(), &spy)
+            .unwrap()
+            .component_type();
+        let _handlers = serve_interface(srv.as_ref(), &router, &ty, PROBE)
+            .await
+            .unwrap();
+        let wrpc = wrpc_transport::tcp::Client::from(&addr);
+        let hoard = |token: String, bytes: u64| {
+            let wrpc = wrpc.clone();
+            async move {
+                let no_paths: [&[Option<usize>]; 0] = [];
+                let call = wrpc.invoke_values::<_, (String, u64), (u64,), _>(
+                    (),
+                    PROBE,
+                    "hoard",
+                    (token, bytes),
+                    no_paths,
+                );
+                tokio::time::timeout(Duration::from_secs(60), call)
+                    .await
+                    .expect("answered in time")
+                    .map(|((got,), _)| got)
+            }
+        };
+        let chain_id = || {
+            let chains = router.chains.read().unwrap();
+            assert_eq!(chains.len(), 1, "one chain");
+            chains[0].id
+        };
+
+        assert_eq!(hoard(token.clone(), 1 << 20).await.expect("1 MiB"), 1 << 20);
+        let first = chain_id();
+        let trapped = hoard(token.clone(), 512 << 20).await;
+        assert!(trapped.is_err(), "512 MiB was allocated: {trapped:?}");
+        assert_eq!(
+            hoard(token.clone(), 1 << 20)
+                .await
+                .expect("the same grant again"),
+            1 << 20
+        );
+        let second = chain_id();
+        assert_ne!(first, second, "the trapped chain was replaced");
+        assert_eq!(
+            hoard(issue(), 1 << 20).await.expect("a fresh grant"),
+            1 << 20
+        );
+        assert_eq!(chain_id(), second);
         accept.abort();
     }
 }

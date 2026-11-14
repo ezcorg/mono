@@ -13,6 +13,15 @@
 //! transport and over the loopback WebSocket (the mux client), one call at a
 //! time and 32 in flight; calls per second, p50 and p99 latency.
 //!
+//! Then the forwarded path (`provided.md`): an application serving the
+//! test key-value interface (`fixtures/kvapp/kv.wit`) through the daemon,
+//! called by a second client with a `provided` grant: a small `get`, and a
+//! `put` of a 64 KiB `list<u8>` body. Over the in-memory transport (the
+//! provider embedded, the caller in-process) and over the WebSocket (the
+//! provider an authenticated session, the caller a local client), one at a
+//! time and 32 in flight. Each such call is two wRPC invocations: the
+//! caller's at the daemon, the daemon's at the provider.
+//!
 //! It needs the shipped capability components the daemon serves
 //! (`src/apps/icanhaz/scripts/build-wasm.sh`).
 
@@ -28,10 +37,161 @@ use icanhaz_host::broker::{
 use icanhaz_host::daemon::{self, DaemonConfig, LocalServe, Services};
 use wrpc_transport::InvokeExt as _;
 
+mod kv_provider {
+    wit_bindgen_wrpc::generate!({ world: "provider", path: "fixtures/kvapp" });
+}
+
+/// The same interface in the namespace `kvws`: the WebSocket provider is
+/// another application than the embedded one, and an application serves
+/// only its own namespace.
+mod kvws_provider {
+    wit_bindgen_wrpc::generate!({
+        world: "provider",
+        inline: r#"
+            package kvws:store@0.1.0;
+            interface kv {
+              get: func(grant: string, key: string) -> result<option<string>, string>;
+              set: func(grant: string, key: string, value: string) -> result<_, string>;
+              put: func(grant: string, key: string, body: list<u8>) -> result<u32, string>;
+              whoami: func(grant: string) -> result<string, string>;
+              stall: func(grant: string) -> result<_, string>;
+            }
+            world provider { export kv; }
+        "#,
+    });
+}
+
+/// `kvapp`'s store, as cheap as a handler gets: what is measured is the
+/// route, not the store.
+#[derive(Clone)]
+struct Kv;
+
+/// The handler, for either namespace's generated trait.
+macro_rules! kv_handler {
+    ($($m:ident)::+) => {
+        impl $($m)::+::Handler<icanhaz_client::Forwarded> for Kv {
+            async fn get(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                _grant: String,
+                key: String,
+            ) -> anyhow::Result<Result<Option<String>, String>> {
+                Ok(Ok(Some(key)))
+            }
+            async fn set(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                _grant: String,
+                _key: String,
+                _value: String,
+            ) -> anyhow::Result<Result<(), String>> {
+                Ok(Ok(()))
+            }
+            async fn put(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                _grant: String,
+                _key: String,
+                body: bytes::Bytes,
+            ) -> anyhow::Result<Result<u32, String>> {
+                Ok(Ok(u32::try_from(body.len()).unwrap_or(u32::MAX)))
+            }
+            async fn whoami(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                grant: String,
+            ) -> anyhow::Result<Result<String, String>> {
+                Ok(Ok(grant))
+            }
+            async fn stall(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                _grant: String,
+            ) -> anyhow::Result<Result<(), String>> {
+                Ok(Err("not in the benchmark".to_string()))
+            }
+        }
+    };
+}
+kv_handler!(kv_provider::exports::kvapp::store::kv);
+kv_handler!(kvws_provider::exports::kvws::store::kv);
+
+/// Drive a generated `serve`'s invocation streams on a task.
+fn drive<S, F>(invocations: Vec<(&'static str, &'static str, S)>)
+where
+    S: futures::Stream<Item = anyhow::Result<F>> + Send + 'static,
+    F: std::future::Future + Send + 'static,
+{
+    use futures::StreamExt as _;
+    tokio::spawn(async move {
+        let mut all =
+            futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| Box::pin(s)));
+        while let Some(inv) = all.next().await {
+            if let Ok(fut) = inv {
+                tokio::spawn(async move {
+                    let _ = fut.await;
+                });
+            }
+        }
+    });
+}
+
+/// A provided server answering with [`Kv`] in the namespace `app`.
+async fn kv_server(app: &str) -> anyhow::Result<Arc<icanhaz_client::ProvidedServer>> {
+    let srv = Arc::new(icanhaz_client::ProvidedServer::default());
+    if app == "kvws" {
+        drive(
+            kvws_provider::serve(srv.as_ref(), Kv)
+                .await
+                .context("serve the kv handlers")?,
+        );
+    } else {
+        drive(
+            kv_provider::serve(srv.as_ref(), Kv)
+                .await
+                .context("serve the kv handlers")?,
+        );
+    }
+    Ok(srv)
+}
+
+/// `kv.wit` under the namespace `app`, as the binary package `declare` takes.
+fn kv_package(app: &str) -> anyhow::Result<bytes::Bytes> {
+    let text =
+        include_str!("../fixtures/kvapp/kv.wit").replace("kvapp:store", &format!("{app}:store"));
+    let mut resolve = wit_parser::Resolve::default();
+    let pkg = resolve.push_str("kv.wit", &text).context("parse kv.wit")?;
+    Ok(bytes::Bytes::from(
+        wit_component::encode(&resolve, pkg).context("encode kv.wit")?,
+    ))
+}
+
+/// `app` declares it serves its kv interface on `client`'s session.
+async fn declare_kv(client: &Client, app: &str) -> anyhow::Result<String> {
+    use icanhaz_client::applications as apps;
+    apps::declare(
+        client,
+        (),
+        &apps::Declaration {
+            wit: kv_package(app)?,
+            kinds: vec![],
+            opaque: vec![],
+            serve: vec![apps::Served {
+                interface: format!("{app}:store/kv@0.1.0"),
+                pin_required: false,
+            }],
+        },
+    )
+    .await
+    .context("invoke declare")?
+    .map_err(|d| anyhow::anyhow!("declare refused: {d:?}"))
+}
+
 const IFACE: &str = "example:greeter/greeter@0.1.0";
 
 /// Calls per measured run, split across the workers.
 const CALLS: usize = 4000;
+
 /// For the 64 KiB call: fewer, it moves 128 KiB a call.
 const BODY_CALLS: usize = 1000;
 const WARMUP: usize = 100;
@@ -47,7 +207,13 @@ async fn main() -> anyhow::Result<()> {
     // subscriber, so this does what they do (`BENCH_NO_SUBSCRIBER=1` shows
     // the difference).
     let subscriber = std::env::var_os("BENCH_NO_SUBSCRIBER").is_none();
-    if subscriber {
+    if std::env::var_os("BENCH_LOG").is_some() {
+        // What went wrong, when a row fails: the daemon's log on stderr.
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_env("BENCH_LOG"))
+            .with_writer(std::io::stderr)
+            .init();
+    } else if subscriber {
         tracing::subscriber::set_global_default(tracing::subscriber::NoSubscriber::default())
             .context("install the tracing subscriber")?;
     }
@@ -74,9 +240,14 @@ async fn main() -> anyhow::Result<()> {
     let mut config = DaemonConfig::embedded(dir.path(), manifest.join("../capabilities"));
     config.ws_bind = Some("127.0.0.1:0".to_string());
     config.local.push(LocalServe {
-        app: "bench".to_string(),
+        app: "kvapp".to_string(),
         listener,
     });
+    // The WebSocket provider, known by its key as a configured application.
+    let kvws_key = ezcap::Keypair::generate().context("generate a key")?;
+    config
+        .applications
+        .push(("kvws".to_string(), kvws_key.public()));
     config.ready = Some(ready_tx);
     let daemon = tokio::spawn(daemon::run(
         config,
@@ -149,7 +320,12 @@ async fn main() -> anyhow::Result<()> {
         ("clause", &small, CALLS, &scoped),
         ("64 KiB", &body, BODY_CALLS, &token),
     ];
+    // `BENCH_FORWARDED_ONLY=1`: only the forwarded rows below.
+    let store_rows = std::env::var_os("BENCH_FORWARDED_ONLY").is_none();
     for (transport, client) in [("local", &local), ("websocket", &mux)] {
+        if !store_rows {
+            break;
+        }
         for (call, name, calls, grant) in rows {
             for inflight in [1usize, 32] {
                 let r = run(client, grant, name, calls, inflight).await?;
@@ -165,8 +341,159 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
+
+    // The forwarded path: the same key-value interface served by an
+    // embedded application (`kvapp`, in-memory) and by an application on a
+    // proved WebSocket session (`kvws`).
+    let srv = kv_server("kvapp").await?;
+    let _serving = match &local {
+        Client::Local(l) => l.serve(Arc::clone(&srv)).context("serve in memory")?,
+        _ => unreachable!("the local client is in-memory"),
+    };
+    let kvapp_digest = declare_kv(&local, "kvapp").await?;
+    let provider = Client::from(
+        MuxClient::authenticated(
+            &ws,
+            icanhaz_client::Session::new(
+                "kvws",
+                kvws_key,
+                icanhaz_client::FixedPin(ready.identity),
+            ),
+        )?
+        .serving(kv_server("kvws").await?),
+    );
+    let kvws_digest = declare_kv(&provider, "kvws").await?;
+    // Issued directly, as above, so naming the declaration as the daemon
+    // would (`request-scoped` fills it in).
+    let provided = |app: &str, digest: &str| -> anyhow::Result<String> {
+        grants
+            .lock()
+            .map_err(|e| anyhow::anyhow!("grant store poisoned: {e}"))?
+            .issue_scoped(
+                CapabilityKind::Provided(icanhaz_host::broker::ProvidedRequest {
+                    kind: format!("{app}:store/kv@0.1.0"),
+                    app: app.to_string(),
+                    pinned: None,
+                    declaration: Some(digest.to_string()),
+                }),
+                ezcap::Scope::unrestricted(),
+                "kv (bench)".to_string(),
+                Duration::from_secs(3600),
+                anonymous_principal(),
+            )
+            .map_err(|e| anyhow::anyhow!("no grant: {e:?}"))
+    };
+    let body = bytes::Bytes::from(vec![7u8; 64 * 1024]);
+    for (transport, client, app, digest) in [
+        ("local", &local, "kvapp", &kvapp_digest),
+        ("websocket", &mux, "kvws", &kvws_digest),
+    ] {
+        let token = provided(app, digest)?;
+        let iface = format!("{app}:store/kv@0.1.0");
+        for (call, calls) in [("fwd small", CALLS), ("fwd 64 KiB", BODY_CALLS)] {
+            for inflight in [1usize, 32] {
+                let r = run_with(calls, inflight, {
+                    let client = client.clone();
+                    let token = token.clone();
+                    let iface = iface.clone();
+                    let body = body.clone();
+                    move || {
+                        let client = client.clone();
+                        let token = token.clone();
+                        let iface = iface.clone();
+                        let body = body.clone();
+                        async move { forwarded(&client, &iface, &token, call, body).await }
+                    }
+                })
+                .await?;
+                println!(
+                    "{:<10} {:<10} {:>7} {:>12.0} {:>10} {:>10}",
+                    transport,
+                    call,
+                    inflight,
+                    r.per_sec,
+                    fmt(r.p50),
+                    fmt(r.p99)
+                );
+            }
+        }
+    }
     daemon.abort();
     Ok(())
+}
+
+/// One forwarded call: `get` (small) or `put` of `body`.
+async fn forwarded(
+    client: &Client,
+    iface: &str,
+    token: &str,
+    call: &str,
+    body: bytes::Bytes,
+) -> anyhow::Result<()> {
+    let no_paths: [&[Option<usize>]; 0] = [];
+    if call == "fwd small" {
+        let (reply,) = client
+            .invoke_values_blocking::<_, (String, String), (Result<Option<String>, String>,)>(
+                (),
+                iface,
+                "get",
+                (token.to_string(), "key".to_string()),
+                no_paths,
+            )
+            .await
+            .context("call get")?;
+        reply.map_err(|e| anyhow::anyhow!("the provider refused: {e}"))?;
+    } else {
+        let (reply,) = client
+            .invoke_values_blocking::<_, (String, String, bytes::Bytes), (Result<u32, String>,)>(
+                (),
+                iface,
+                "put",
+                (token.to_string(), "key".to_string(), body),
+                no_paths,
+            )
+            .await
+            .context("call put")?;
+        reply.map_err(|e| anyhow::anyhow!("the provider refused: {e}"))?;
+    }
+    Ok(())
+}
+
+/// `calls` calls of `call`, `inflight` at a time, after a warm-up.
+async fn run_with<F, Fut>(calls: usize, inflight: usize, call: F) -> anyhow::Result<Run>
+where
+    F: Fn() -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<()>> + Send,
+{
+    for _ in 0..WARMUP {
+        call().await?;
+    }
+    let started = Instant::now();
+    let workers = (0..inflight).map(|_| {
+        let call = call.clone();
+        let n = calls / inflight;
+        tokio::spawn(async move {
+            let mut latencies = Vec::with_capacity(n);
+            for _ in 0..n {
+                let t = Instant::now();
+                call().await?;
+                latencies.push(t.elapsed());
+            }
+            anyhow::Ok(latencies)
+        })
+    });
+    let mut latencies = Vec::with_capacity(calls);
+    for worker in futures::future::join_all(workers).await {
+        latencies.extend(worker.context("a worker panicked")??);
+    }
+    let elapsed = started.elapsed();
+    latencies.sort();
+    let at = |q: f64| latencies[((latencies.len() as f64 * q) as usize).min(latencies.len() - 1)];
+    Ok(Run {
+        per_sec: latencies.len() as f64 / elapsed.as_secs_f64(),
+        p50: at(0.50),
+        p99: at(0.99),
+    })
 }
 
 struct Run {

@@ -27,6 +27,7 @@ pub fn iroh_ctx(conn: &iroh::endpoint::Connection) -> crate::ReqCtx {
         // anonymous principal either.)
         remote: true,
         operator: false,
+        reset: None,
     }
 }
 

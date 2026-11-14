@@ -920,6 +920,15 @@ pub async fn run(
     // instance name); every transport shares `grants`. Each is optional, so
     // they are collected and run together: the first to fail stops the rest.
     let mut transports: Vec<futures::future::BoxFuture<'static, anyhow::Result<()>>> = Vec::new();
+    // Every connection a call forwarded to an application could go out on,
+    // and the route that forwards them (`provided.md`).
+    let links = crate::provided_serve::Links::default();
+    let provided = crate::provided_serve::ProvidedServe::new(
+        applications.clone(),
+        grants.clone(),
+        config.app_sessions.clone(),
+        links.clone(),
+    );
     // Each transport says when it is serving; "ready" is all of them.
     let mut serving = Vec::new();
     let mut signal = || {
@@ -934,6 +943,7 @@ pub async fn run(
             WsAccess {
                 browsers: config.browsers,
                 sessions: config.app_sessions.clone(),
+                links: links.clone(),
             },
             broker.clone(),
             applications.clone(),
@@ -941,6 +951,7 @@ pub async fn run(
             components.clone(),
             capabilities.clone(),
             components_serve.clone(),
+            provided.clone(),
             signal(),
         )));
     }
@@ -950,6 +961,7 @@ pub async fn run(
             WsAccess {
                 browsers: config.browsers,
                 sessions: config.app_sessions.clone(),
+                links: links.clone(),
             },
             broker.clone(),
             applications.clone(),
@@ -957,6 +969,7 @@ pub async fn run(
             components.clone(),
             capabilities.clone(),
             components_serve.clone(),
+            provided.clone(),
             signal(),
         )));
     }
@@ -970,6 +983,7 @@ pub async fn run(
             components.clone(),
             capabilities.clone(),
             components_serve.clone(),
+            provided.clone(),
             signal(),
         )));
     }
@@ -982,6 +996,7 @@ pub async fn run(
             components.clone(),
             capabilities.clone(),
             components_serve.clone(),
+            provided.clone(),
             signal(),
         )));
     }
@@ -995,6 +1010,7 @@ pub async fn run(
             components.clone(),
             capabilities.clone(),
             components_serve.clone(),
+            provided.clone(),
             signal(),
         )));
     }

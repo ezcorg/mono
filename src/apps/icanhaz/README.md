@@ -224,6 +224,24 @@ binds nobody; `register` replies are signed too, over the name, the key and
 a nonce of the application's. The command line takes `--daemon
 unix:<path>` beside `ws://<ip>:<port>`; `ws://` takes IP literals only.
 
+An application can also **serve** an interface through the daemon
+(`docs/agent-2026-11-13/provided.md`): it declares, in
+`applications.declare`'s `serve`, interfaces of the WIT namespace equal to
+its name (flat functions whose first parameter is `grant: string` and whose
+result is a `result`, values only), and answers them with an
+`icanhaz_client::ProvidedServer` carrying its `wit-bindgen-wrpc` handlers,
+handed to `MuxClient::serving` (on its proved session) or
+`LocalClient::serve` (embedded). Anyone may then ask for a `provided` grant
+of such an interface (consent shows the application, the kind and the
+pin); the daemon serves the interface itself, gates each call against the
+grant (its clause sees `call.args.*` as for any kind), and forwards admitted
+calls over the application's own connection, the token replaced by an
+`icanhaz_client::CallContext`. A failed or refused call ends without a
+reply at the caller. Limits: a 128-byte token, 1 MiB of parameters, a 4 MiB
+reply, 64 calls in flight per application, 10 s per call. The multiplexed
+socket's framing, both ways, is `icanhaz_client::wire` (data, end and a
+reset frame; client ids in the low half, the daemon's in the high half).
+
 How fast a capability call is (`cargo run --release -p icanhaz-host
 --example bench_calls`: the `greeter` store component through the whole
 path, grant validated and call admitted; a 64 KiB argument answered with as
@@ -245,6 +263,10 @@ installed; 12-core VM):
 | WebSocket | clause | 32 | 81,000 | 360 µs | 0.8 ms |
 | WebSocket | 64 KiB | 1 | 7,300–8,900 | 107–132 µs | 149–221 µs |
 | WebSocket | 64 KiB | 32 | 11,000 | 2.7–2.8 ms | 5.9–6.9 ms |
+
+The same example measures the forwarded path (an application serving an
+interface through the daemon, `fwd` rows); its figures so far were taken on
+a loaded machine and are in `docs/agent-2026-11-13/provided.md`.
 
 Calls on one component share its store, which runs on one task: many in
 flight overlap their transport, not their execution. A process with no

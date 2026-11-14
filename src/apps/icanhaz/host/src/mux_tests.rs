@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The daemon's multiplexed WebSocket against hostile and careless peers: a
+//! call abandoned at its deadline (review finding A6), a peer that floods a
+//! stream nobody reads (D6), streams in the daemon's range opened by a
+//! client, and the reset frame both ways.
+//!
+//! Each test stands up `serve_ws_mux` on a loopback port with a bare wRPC
+//! server whose handlers are written here, so what is asserted is the mux,
+//! not a capability's behaviour.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures::SinkExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use wrpc_transport::{InvokeExt as _, Serve as _};
+
+use super::*;
+
+type MuxServer = wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>;
+
+/// A daemon mux on a loopback port, serving `srv`.
+async fn mux_daemon(srv: Arc<MuxServer>) -> core::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        while let Ok((stream, peer)) = listener.accept().await {
+            let srv = Arc::clone(&srv);
+            tokio::spawn(async move {
+                let local = stream.local_addr().expect("local");
+                let channel = icanhaz_client::session::Channel::tcp(peer, local);
+                let (_req, ws) = wrpc_websockets::ServerBuilder::new()
+                    .accept(stream)
+                    .await
+                    .expect("upgrade");
+                serve_ws_mux(
+                    ws,
+                    srv,
+                    None,
+                    channel,
+                    Locality::Loopback,
+                    Handles::new(),
+                    AppSessions::new(),
+                    crate::provided_serve::Links::default(),
+                )
+                .await;
+            });
+        }
+    });
+    addr
+}
+
+/// A raw WebSocket to `addr`: what a hostile peer speaks.
+async fn raw_socket(
+    addr: core::net::SocketAddr,
+) -> tokio_websockets::WebSocketStream<tokio::net::TcpStream> {
+    let tcp = tokio::net::TcpStream::connect(addr).await.expect("dial");
+    let (ws, _) = tokio_websockets::ClientBuilder::new()
+        .uri(&format!("ws://{addr}/"))
+        .expect("uri")
+        .connect_on(tcp)
+        .await
+        .expect("upgrade");
+    ws
+}
+
+fn frame(id: u32, kind: u8, payload: &[u8]) -> tokio_websockets::Message {
+    let mut buf = id.to_le_bytes().to_vec();
+    buf.push(kind);
+    buf.extend_from_slice(payload);
+    tokio_websockets::Message::binary(Bytes::from(buf))
+}
+
+/// The wRPC invocation header for `instance#func`, then an empty root frame
+/// header's worth of nothing: what a stub's first frame starts with.
+fn header(instance: &str, func: &str) -> Vec<u8> {
+    let mut buf = vec![0u8];
+    for name in [instance, func] {
+        buf.push(u8::try_from(name.len()).expect("short name"));
+        buf.extend_from_slice(name.as_bytes());
+    }
+    buf
+}
+
+/// A6. A call abandoned at its caller's deadline: the daemon's handler is
+/// told (its writes fail) instead of writing into a socket that drops every
+/// frame for good, and its task ends, freeing its slot. Before the reset
+/// frame, the client forgot the id and the daemon's handler wrote on: an
+/// inference call generated to completion at the operator's cost.
+#[tokio::test]
+async fn an_abandoned_call_stops_the_daemons_handler() {
+    let srv = Arc::new(MuxServer::default());
+    let invocations = srv
+        .serve("test:mux/slow@0.1.0", "go", Arc::from([]))
+        .await
+        .expect("serve");
+    let (stopped_tx, stopped) = tokio::sync::oneshot::channel::<String>();
+    tokio::spawn(async move {
+        let mut invocations = std::pin::pin!(invocations);
+        let Some(Ok((_cx, mut tx, _rx))) = invocations.next().await else {
+            return;
+        };
+        // A reply that is never complete: a string of a million bytes,
+        // trickled out the way a model's tokens are.
+        let mut len = Vec::new();
+        let mut n: u32 = 1_000_000;
+        loop {
+            let byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n == 0 {
+                len.push(byte);
+                break;
+            }
+            len.push(byte | 0x80);
+        }
+        let mut result = tx.write_all(&len).await;
+        while result.is_ok() {
+            // The generation's pace, not a wait for a state.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            result = tx.write_all(b"x").await;
+        }
+        let _ = stopped_tx.send(format!("{result:?}"));
+    });
+    let addr = mux_daemon(Arc::clone(&srv)).await;
+    let client = icanhaz_client::MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+    let paths: &[&[Option<usize>]] = &[];
+    let call = icanhaz_client::Client::call(
+        Duration::from_millis(300),
+        client.invoke_values::<_, (), (String,), _>((), "test:mux/slow@0.1.0", "go", (), paths),
+    )
+    .await;
+    assert!(
+        matches!(call, Err(icanhaz_client::CallError::Deadline(_))),
+        "the caller gave up at its deadline"
+    );
+    let stopped = tokio::time::timeout(Duration::from_secs(10), stopped)
+        .await
+        .expect("the daemon's handler is stopped, not left writing")
+        .expect("the handler reported");
+    assert!(stopped.contains("Err"), "its write failed: {stopped}");
+}
+
+/// D6. A stream whose reader does not keep up cannot grow the daemon's
+/// memory without bound: past a byte budget the daemon resets the stream.
+/// Before, every frame went into an unbounded channel, so a peer could make
+/// the daemon hold as much as it cared to send within a call's deadline.
+#[tokio::test]
+async fn a_flooded_stream_is_reset_not_buffered() {
+    let srv = Arc::new(MuxServer::default());
+    let invocations = srv
+        .serve("test:mux/hold@0.1.0", "hold", Arc::from([]))
+        .await
+        .expect("serve");
+    // The handler takes the invocation and never reads it.
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        let mut invocations = std::pin::pin!(invocations);
+        while let Some(inv) = invocations.next().await {
+            held.push(inv);
+        }
+    });
+    let addr = mux_daemon(Arc::clone(&srv)).await;
+    let mut ws = raw_socket(addr).await;
+    ws.send(frame(1, 0, &header("test:mux/hold@0.1.0", "hold")))
+        .await
+        .expect("open");
+    // Many tiny, valid root frames (`[path 0][len 1][byte]`) per message: the
+    // framing layer reads its fill and stops, and the rest waits at the mux.
+    let chunk: Vec<u8> = std::iter::repeat_n([0u8, 1, b'x'], 21_000)
+        .flatten()
+        .collect();
+    // Sent while the daemon's answers are read on the same socket: split.
+    let (mut sink, mut stream) = ws.split();
+    let send = async {
+        for _ in 0..1_000 {
+            if sink.send(frame(1, 0, &chunk)).await.is_err() {
+                break;
+            }
+        }
+        // Keep the socket open while the reset is awaited.
+        futures::future::pending::<()>().await;
+    };
+    let reset = async {
+        while let Some(Ok(msg)) = stream.next().await {
+            let payload = msg.into_payload();
+            if payload.len() >= 5 && payload[..4] == 1u32.to_le_bytes() && payload[4] == 2 {
+                return true;
+            }
+        }
+        false
+    };
+    let got = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::select! {
+            got = reset => got,
+            () = send => false,
+        }
+    })
+    .await
+    .expect("the daemon reset the flooded stream within the flood");
+    assert!(got, "a reset frame for the flooded stream");
+}
+
+/// A client may not open a stream in the daemon's range: the socket closes.
+#[tokio::test]
+async fn a_client_opening_a_daemon_id_loses_the_socket() {
+    let srv = Arc::new(MuxServer::default());
+    let addr = mux_daemon(srv).await;
+    let mut ws = raw_socket(addr).await;
+    ws.send(frame(0x8000_0001, 0, &header("x:y/z@0.1.0", "f")))
+        .await
+        .expect("send");
+    let next = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .expect("closed promptly");
+    assert!(
+        matches!(next, None | Some(Err(_))) || next.is_some_and(|m| m.is_ok_and(|m| m.is_close())),
+        "the socket is closed"
+    );
+}
+
+/// The reset frame from the client: the daemon's handler for that stream
+/// sees its input fail with `ConnectionReset`, not a clean end of input.
+#[tokio::test]
+async fn a_reset_reaches_the_handler_as_a_reset() {
+    let srv = Arc::new(MuxServer::default());
+    let invocations = srv
+        .serve("test:mux/read@0.1.0", "read", Arc::from([]))
+        .await
+        .expect("serve");
+    let (seen_tx, seen) = tokio::sync::oneshot::channel::<std::io::ErrorKind>();
+    tokio::spawn(async move {
+        let mut invocations = std::pin::pin!(invocations);
+        let Some(Ok((_cx, _tx, mut rx))) = invocations.next().await else {
+            return;
+        };
+        let mut buf = [0u8; 64];
+        let kind = loop {
+            match rx.read(&mut buf).await {
+                Ok(0) => break std::io::ErrorKind::UnexpectedEof,
+                Ok(_) => continue,
+                Err(e) => break e.kind(),
+            }
+        };
+        let _ = seen_tx.send(kind);
+    });
+    let addr = mux_daemon(srv).await;
+    let mut ws = raw_socket(addr).await;
+    let mut first = header("test:mux/read@0.1.0", "read");
+    first.extend_from_slice(&[0, 1, b'x']);
+    ws.send(frame(7, 0, &first)).await.expect("open");
+    ws.send(frame(7, 2, &[])).await.expect("reset");
+    let kind = tokio::time::timeout(Duration::from_secs(10), seen)
+        .await
+        .expect("the handler saw the reset")
+        .expect("reported");
+    assert_eq!(kind, std::io::ErrorKind::ConnectionReset);
+}
+
+/// A6 for the control plane: a generated handler (here one shaped the way
+/// `wit-bindgen-wrpc` shapes them: `serve_values`, one future per
+/// invocation) whose caller resets the stream is dropped, through
+/// `Resets`, instead of waiting out its own end (a `changes` long-poll's
+/// 30 s, a consent prompt's two minutes).
+#[tokio::test]
+async fn a_control_plane_handler_whose_caller_reset_is_dropped() {
+    use futures::TryStreamExt as _;
+    use wrpc_transport::ServeExt as _;
+    let srv = Arc::new(MuxServer::default());
+    let (dropped_tx, dropped) = tokio::sync::oneshot::channel::<()>();
+    struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+    let mut guard = Some(OnDrop(Some(dropped_tx)));
+    let resets = Resets::new(srv.as_ref());
+    let invocations = resets
+        .serve_values::<(String,), (String,)>("test:mux/poll@0.1.0", "wait", Arc::from([]))
+        .await
+        .expect("serve");
+    // As the generated code maps each invocation to its handler's future.
+    let futures = invocations.map_ok(|(_cx, (_param,), _rx, reply)| {
+        let guard = guard.take();
+        async move {
+            let _guard = guard;
+            // A handler that waits for nothing in particular.
+            futures::future::pending::<()>().await;
+            let _ = reply(("never".to_string(),)).await;
+        }
+    });
+    let addr = mux_daemon(Arc::clone(&srv)).await;
+    // What `drive` does with each future.
+    let drive = async {
+        let mut futures = std::pin::pin!(futures);
+        let mut tasks = tokio::task::JoinSet::new();
+        while let Some(Ok(fut)) = futures.next().await {
+            tasks.spawn(resets.until_reset("test:mux/poll@0.1.0", "wait", fut));
+        }
+        futures::future::pending::<()>().await;
+    };
+    let check = async {
+        let client = icanhaz_client::MuxClient::lazy(&format!("ws://{addr}")).expect("url");
+        let paths: &[&[Option<usize>]] = &[];
+        let call = icanhaz_client::Client::call(
+            Duration::from_millis(300),
+            client.invoke_values::<_, (String,), (String,), _>(
+                (),
+                "test:mux/poll@0.1.0",
+                "wait",
+                ("x".to_string(),),
+                paths,
+            ),
+        )
+        .await;
+        assert!(matches!(call, Err(icanhaz_client::CallError::Deadline(_))));
+        tokio::time::timeout(Duration::from_secs(10), dropped)
+            .await
+            .expect("the handler was dropped when its caller reset")
+            .expect("dropped once");
+    };
+    tokio::select! {
+        () = drive => unreachable!("the driver never ends"),
+        () = check => {}
+    }
+}

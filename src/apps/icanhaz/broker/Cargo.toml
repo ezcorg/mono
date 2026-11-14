@@ -37,6 +37,9 @@ sha2 = "0.10"
 getrandom = "0.2"
 base64 = "0.22"
 bytes = "1"
+# The parsed WIT of an interface an application serves, handed to the
+# daemon's route (`applications::Served`); the version ezcap and the host use.
+wit-parser = "0.254"
 
 [build-dependencies]
 # build.rs generates the ezcap CEL environments from ../wit (see build.rs).

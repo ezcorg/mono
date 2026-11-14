@@ -48,8 +48,19 @@ interface applications {
 
   /// `wit` is a binary-encoded WIT package with its dependencies. `kinds`
   /// get admission environments; `opaque` kinds do not; `serve` names
-  /// interfaces the application answers calls for (refused with
-  /// `unsupported` until that lands). Returns the declaration's digest.
+  /// interfaces the application answers calls for. Returns the
+  /// declaration's digest.
+  ///
+  /// A served `interface` is `<name>:pkg/iface@x.y.z`, in this application's
+  /// own namespace and in `wit`; every function in it is flat, takes
+  /// `grant: string` first and returns a `result`, with values only (no
+  /// stream, future, resource or map) in any parameter or result; it is
+  /// never also opaque. It and each of its functions (`iface@x.y.z.func`)
+  /// become typed kinds of the declaration, which anyone may ask a grant of
+  /// through `broker.request`; the daemon forwards calls on such grants to
+  /// this application's last session to declare it, with the `grant`
+  /// argument replaced by a call context. `pin-required`: only a grant with
+  /// `pinned` set is forwarded (and asked for).
   record served { %interface: string, pin-required: bool }
   record declaration {
     wit: list<u8>,

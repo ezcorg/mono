@@ -23,6 +23,14 @@
 //! - **Declarations are immutable by digest.** A grant names the digest its
 //!   scope was checked against; changed WIT is a new declaration beside the
 //!   old one, which is forgotten once no grant names it.
+//! - **An application serves only its own namespace, values only**
+//!   (provided.md): an interface in `serve` is `<app>:pkg/iface@x.y.z`, in
+//!   the declared WIT, every function flat, `grant: string` first and a
+//!   `result` last, nothing but values anywhere in it, never opaque. It and
+//!   each of its functions become typed kinds of the declaration, which
+//!   anyone may then ask a grant of (`broker.request`), and the daemon routes
+//!   its calls to the application's last session to declare it
+//!   ([`Applications::provider`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -38,7 +46,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::broker::{
     provided_env_key, scope_from_wire, BrokerProvider, CapabilityKind, Change, ForApplication,
-    GrantStore, HeldGrant, Holder, Want,
+    GrantStore, HeldGrant, Holder, ProvidedRequest, Want,
 };
 use crate::{AppSessions, AsOrigin};
 
@@ -56,7 +64,7 @@ use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use crate::broker::bindings::icanhaz::nocap::types::Denied;
 use bindings::exports::icanhaz::nocap::applications::{
     Change as ChangeWire, ChangeBatch, Cursor as CursorWire, DaemonHello, Declaration,
-    HeldGrant as HeldWire, Holdings, Registration, State as StateWire,
+    HeldGrant as HeldWire, Holdings, Registration, Served as ServedWire, State as StateWire,
 };
 
 // ==============================================================================
@@ -76,6 +84,15 @@ pub use icanhaz_client::session::{
 pub const MAX_DECLARATION_BYTES: usize = 256 * 1024;
 /// The most kinds one declaration may name, typed and opaque together.
 pub const MAX_DECLARED_KINDS: usize = 64;
+/// The most interfaces one declaration may serve. Each brings its own kinds
+/// (the interface and every function), on top of [`MAX_DECLARED_KINDS`].
+pub const MAX_SERVED: usize = 8;
+/// The most functions a served interface may have: each is a kind with an
+/// environment of its own.
+pub const MAX_SERVED_FUNCTIONS: usize = 32;
+/// How deep a served function's types may nest. WIT types cannot recurse, so
+/// this bounds only a hostile declaration's cost to check.
+const MAX_TYPE_DEPTH: usize = 32;
 
 /// The longest a `changes` long-poll waits.
 pub const MAX_WAIT_MS: u32 = 30_000;
@@ -218,6 +235,52 @@ struct Declared {
     seq: u64,
     /// The WIT package, base64: environments are rebuilt from it at restore.
     wit: String,
+    /// The interfaces it serves. Absent from rows written before serving.
+    #[serde(default)]
+    serve: Vec<ServedRow>,
+}
+
+/// One served interface of a declaration, as it persists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ServedRow {
+    /// `ns:pkg/iface@x.y.z`.
+    interface: String,
+    pin_required: bool,
+    /// Its functions' names, each a kind `<interface>.<name>` (recomputed
+    /// from the WIT at restore).
+    #[serde(default)]
+    functions: Vec<String>,
+}
+
+impl ServedRow {
+    /// The kinds a grant on it may name: the interface, or one function.
+    fn kinds(&self) -> impl Iterator<Item = String> + '_ {
+        std::iter::once(self.interface.clone()).chain(
+            self.functions
+                .iter()
+                .map(|f| format!("{}.{f}", self.interface)),
+        )
+    }
+}
+
+impl Declared {
+    /// Every typed kind: the declared ones and the served interfaces'.
+    fn typed(&self) -> Vec<String> {
+        let mut typed = self.kinds.clone();
+        for kind in self.serve.iter().flat_map(ServedRow::kinds) {
+            if !typed.contains(&kind) {
+                typed.push(kind);
+            }
+        }
+        typed
+    }
+
+    /// Every kind with a key in the grant store, typed and opaque.
+    fn every_kind(&self) -> Vec<String> {
+        let mut all = self.typed();
+        all.extend(self.opaque.iter().cloned());
+        all
+    }
 }
 
 /// A registration as it persists (`broker/app:<name>`). A configured
@@ -257,7 +320,61 @@ struct State {
     /// gives now: what the old registration held is revoked once grants are
     /// restored ([`Applications::settle`]).
     superseded: HashSet<String>,
+    /// Served interfaces, by `ns:pkg/iface@x.y.z`: the last session to
+    /// declare each. In memory only: a provider is a live session, so after
+    /// a restart nobody serves until the application declares again.
+    routes: HashMap<String, Route>,
 }
+
+/// Who serves an interface: a session of a registration, and what it
+/// declared.
+struct Route {
+    app: String,
+    /// The registration that declared it: a later one of the name inherits
+    /// no route.
+    generation: u64,
+    conn: Option<u64>,
+    digest: String,
+    interface: String,
+    pin_required: bool,
+    resolve: Arc<wit_parser::Resolve>,
+    iface: wit_parser::InterfaceId,
+}
+
+impl Route {
+    fn served(&self) -> Served {
+        Served {
+            app: self.app.clone(),
+            conn: self.conn,
+            digest: self.digest.clone(),
+            interface: self.interface.clone(),
+            pin_required: self.pin_required,
+            resolve: Arc::clone(&self.resolve),
+            iface: self.iface,
+        }
+    }
+}
+
+/// One interface an application serves, as its latest declaring session
+/// declared it: what the daemon's route forwards a call by.
+#[derive(Clone, Debug)]
+pub struct Served {
+    pub app: String,
+    /// The declaring session's connection (`ReqCtx.conn`); `None` for the
+    /// in-process transport (which names its application with no
+    /// connection).
+    pub conn: Option<u64>,
+    pub digest: String,
+    /// `ns:pkg/iface@x.y.z` as declared.
+    pub interface: String,
+    pub pin_required: bool,
+    pub resolve: Arc<wit_parser::Resolve>,
+    pub iface: wit_parser::InterfaceId,
+}
+
+/// Called with each interface a `declare` serves, and awaited before it
+/// replies ([`Applications::on_served`]).
+pub type ServedHook = Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
 impl State {
     fn current(&self, app: &str) -> Option<&Declared> {
@@ -336,6 +453,8 @@ struct Inner {
     state: Mutex<State>,
     registry: Arc<Mutex<Registry>>,
     pending_ttl: Mutex<Duration>,
+    /// [`Applications::on_served`]'s hooks.
+    served_hooks: Mutex<Vec<ServedHook>>,
     #[cfg(test)]
     hooks: TestHooks,
 }
@@ -364,10 +483,24 @@ impl Applications {
                 state: Mutex::new(State::default()),
                 registry: Arc::new(Mutex::new(Registry::default())),
                 pending_ttl: Mutex::new(PENDING_TTL),
+                served_hooks: Mutex::new(Vec::new()),
                 #[cfg(test)]
                 hooks: TestHooks::default(),
             }),
         };
+        // `broker.request` for a `provided` kind asks this registry whether
+        // the kind is served. Weak, like the hook below: the broker is held
+        // here, and must not keep the registry alive in return.
+        let weak = Arc::downgrade(&apps.inner);
+        apps.inner
+            .broker
+            .set_serves(Arc::new(move |p| match weak.upgrade() {
+                Some(inner) => Applications { inner }.serving(p),
+                None => Err(Denied::Unsupported(format!(
+                    "`{}` is not served by `{}`",
+                    p.kind, p.app
+                ))),
+            }));
         // A closed socket's pending `hello` and binding go with it. Weak, so
         // the session table does not keep the registry alive.
         let weak = Arc::downgrade(&apps.inner);
@@ -536,7 +669,42 @@ impl Applications {
                         continue;
                     }
                 };
-                if let Err(err) = self.install(&app, &digest, &wit, &decl.kinds, &decl.opaque) {
+                let mut decl = decl;
+                // A served interface is checked again as `declare` checks it
+                // (its functions come from the WIT, not the row): the rules
+                // may have tightened since it was written.
+                let resolve = if decl.serve.is_empty() {
+                    None
+                } else {
+                    let serve: Vec<(String, bool)> = decl
+                        .serve
+                        .iter()
+                        .map(|s| (s.interface.clone(), s.pin_required))
+                        .collect();
+                    let checked = resolve_wit(&wit).and_then(|resolve| {
+                        let rows = check_served(&app, &resolve, &serve, &decl.opaque)?;
+                        Ok((resolve, rows))
+                    });
+                    match checked {
+                        Ok((resolve, rows)) => {
+                            decl.serve = rows.into_iter().map(|(row, _)| row).collect();
+                            Some(resolve)
+                        }
+                        Err(err) => {
+                            tracing::warn!(%app, %digest, ?err, "a stored declaration no longer serves; dropped");
+                            stale.push(key);
+                            continue;
+                        }
+                    }
+                };
+                if let Err(err) = self.install(
+                    &app,
+                    &digest,
+                    resolve.as_ref(),
+                    &wit,
+                    &decl.typed(),
+                    &decl.opaque,
+                ) {
                     tracing::warn!(%app, %digest, ?err, "a stored declaration no longer builds; dropped");
                     stale.push(key);
                     continue;
@@ -602,12 +770,15 @@ impl Applications {
         Ok(())
     }
 
-    /// Build and install the environments of one declaration. Called with
-    /// `state` held (the lock order allows the grant store under it).
+    /// Build and install the environments of one declaration (`kinds` are
+    /// the typed ones, served interfaces' included), from `resolve` when the
+    /// caller has resolved `wit` already. Called with `state` held (the lock
+    /// order allows the grant store under it).
     fn install(
         &self,
         app: &str,
         digest: &str,
+        resolve: Option<&wit_parser::Resolve>,
         wit: &[u8],
         kinds: &[String],
         opaque: &[String],
@@ -616,10 +787,16 @@ impl Applications {
         // is all or nothing.
         let mut envs = Vec::new();
         if !kinds.is_empty() {
-            let resolve = ezcap::env::resolve_package(wit)
-                .map_err(|e| Denied::Unsupported(format!("not a binary WIT package: {e}")))?;
+            let resolved;
+            let resolve = match resolve {
+                Some(resolve) => resolve,
+                None => {
+                    resolved = resolve_wit(wit)?;
+                    &resolved
+                }
+            };
             for kind in kinds {
-                let env = ezcap::CallEnv::for_kind(&resolve, &ezcap::Kind::new(kind.as_str()))
+                let env = ezcap::CallEnv::for_kind(resolve, &ezcap::Kind::new(kind.as_str()))
                     .map_err(|e| Denied::InvalidScope(format!("`{kind}`: {e}")))?;
                 envs.push((provided_env_key(app, digest, kind), env));
             }
@@ -657,20 +834,25 @@ impl Applications {
                 .values()
                 .filter(|d| Some(&d.digest) != current.as_ref())
                 .filter(|d| {
-                    !d.kinds
+                    !d.every_kind()
                         .iter()
-                        .chain(&d.opaque)
                         .any(|k| grants.names_key(&provided_env_key(app, &d.digest, k)))
                 })
                 .map(|d| d.digest.clone())
                 .collect();
             for digest in &unused {
                 if let Some(d) = by_digest.remove(digest) {
-                    for k in d.kinds.iter().chain(&d.opaque) {
-                        grants.remove_environment(&provided_env_key(app, digest, k));
+                    for k in d.every_kind() {
+                        grants.remove_environment(&provided_env_key(app, digest, &k));
                     }
                 }
             }
+            drop(grants);
+            // A route to a forgotten declaration answers nothing already
+            // (`provider` wants the current one); this frees its WIT.
+            state
+                .routes
+                .retain(|_, r| r.app != app || !unused.contains(&r.digest));
             unused
         };
         if let Some(db) = self.db() {
@@ -689,6 +871,65 @@ impl Applications {
         for app in apps {
             self.prune(&app).await;
         }
+    }
+
+    /// Call `hook` after each successful `declare` (outside every lock),
+    /// once per interface it serves, a re-declare of bytes already declared
+    /// included: a reconnecting application declares the same bytes on a new
+    /// socket, and the route must move to it. `declare` awaits every hook
+    /// before it replies, so whatever a hook registers (the daemon's
+    /// dispatchers) is in place when the application hears its declaration
+    /// stands; a caller right after cannot race it. Hooks accumulate, and run
+    /// one after another in the order they were added.
+    pub fn on_served(&self, hook: ServedHook) {
+        self.inner.served_hooks.lock().unwrap().push(hook);
+    }
+
+    /// The current provider of `interface` (`ns:pkg/iface@x.y.z` exactly):
+    /// the last session of its application to declare it, if that
+    /// registration still stands and that declaration is the application's
+    /// current one. A provider whose socket has since closed is still
+    /// returned: a call to it fails, a route does not go missing.
+    pub fn provider(&self, interface: &str) -> Option<Served> {
+        let state = self.state();
+        let route = state.routes.get(interface)?;
+        if self.registry().generation(&route.app) != Some(route.generation) {
+            return None;
+        }
+        let current = state.current(&route.app)?;
+        (current.digest == route.digest).then(|| route.served())
+    }
+
+    /// Whether `p.app` serves `p.kind` (the interface or one of its
+    /// functions) in its current declaration, for `broker.request`: the
+    /// digest the grant is then checked against, or the refusal. An
+    /// interface declared `pin-required` is granted only pinned.
+    fn serving(&self, p: &ProvidedRequest) -> Result<String, Denied> {
+        // One answer for "not registered", "declared nothing" and "does not
+        // serve that": whoever asks learns no more than that.
+        let not_served =
+            || Denied::Unsupported(format!("`{}` is not served by `{}`", p.kind, p.app));
+        let state = self.state();
+        if self.registry().generation(&p.app).is_none() {
+            return Err(not_served());
+        }
+        let current = state.current(&p.app).ok_or_else(not_served)?;
+        let served = current
+            .serve
+            .iter()
+            .find(|s| s.kinds().any(|k| k == p.kind))
+            .ok_or_else(not_served)?;
+        match &p.pinned {
+            None if served.pin_required => {
+                return Err(Denied::Unsupported(format!(
+                    "`{}` is granted only pinned (to what at `{}`)",
+                    served.interface, p.app
+                )))
+            }
+            Some(pin) => valid_pin(pin).map_err(Denied::Unsupported)?,
+            None => {}
+        }
+        Ok(current.digest.clone())
     }
 
     /// The registered applications, for the tray.
@@ -729,6 +970,7 @@ impl Applications {
             let mut state = self.state();
             state.drop_pending_of(name);
             state.bound.retain(|_, (app, _)| app != name);
+            state.routes.retain(|_, r| r.app != name);
             state.declarations.remove(name).unwrap_or_default()
         };
         let flush = {
@@ -738,8 +980,8 @@ impl Applications {
                 grants.revoke(&token);
             }
             for d in digests.values() {
-                for k in d.kinds.iter().chain(&d.opaque) {
-                    grants.remove_environment(&provided_env_key(name, &d.digest, k));
+                for k in d.every_kind() {
+                    grants.remove_environment(&provided_env_key(name, &d.digest, &k));
                 }
             }
             grants.forget_feed(name);
@@ -846,6 +1088,223 @@ fn handshake_conn(cx: &impl AsOrigin) -> Result<(u64, String), Denied> {
 
 fn valid_kind_path(kind: &str) -> bool {
     !kind.is_empty() && kind.len() <= 512 && !kind.chars().any(char::is_control)
+}
+
+/// Whether `pin` may be what a grant is pinned to: shown at consent and
+/// handed to the provider, so bounded like a subject.
+fn valid_pin(pin: &str) -> Result<(), String> {
+    if pin.is_empty() || pin.len() > 128 || pin.chars().any(char::is_control) {
+        return Err("a pin is 1 to 128 bytes, no control characters".to_string());
+    }
+    Ok(())
+}
+
+fn resolve_wit(wit: &[u8]) -> Result<wit_parser::Resolve, Denied> {
+    ezcap::env::resolve_package(wit)
+        .map_err(|e| Denied::Unsupported(format!("not a binary WIT package: {e}")))
+}
+
+// ==============================================================================
+// What an application may serve
+// ==============================================================================
+
+// The rules are provided.md's "call shape (v1)", checked once at `declare`
+// so that the route (which decodes, admits and forwards by the WIT) never
+// meets a shape it cannot relay soundly:
+//
+// - the namespace is the application's name, so it cannot squat on the
+//   daemon's interfaces, a store component's or another application's;
+// - a version is required and exact, so a grant names one interface, never
+//   a family of them;
+// - flat functions, `grant: string` first (the daemon replaces it with the
+//   call context, and the token never reaches the provider) and a `result`
+//   last (a function with no result would decode as success from a dropped
+//   stream);
+// - values only: no stream, future, resource, handle, error-context or map
+//   anywhere, so a call carries no sub-frames and the daemon can buffer,
+//   decode and re-encode it;
+// - never opaque: the gate admits calls on a served kind, and the daemon
+//   admits nothing on an opaque one.
+
+/// Check `serve` (interface, pin required) against `resolve` for `app`,
+/// with `opaque` the declaration's opaque kinds: each interface's row (its
+/// functions listed) and its id, or the first refusal.
+fn check_served(
+    app: &str,
+    resolve: &wit_parser::Resolve,
+    serve: &[(String, bool)],
+    opaque: &[String],
+) -> Result<Vec<(ServedRow, wit_parser::InterfaceId)>, Denied> {
+    let refuse = |interface: &str, why: &str| {
+        Denied::Unsupported(format!("cannot serve `{interface}`: {why}"))
+    };
+    let mut rows: Vec<(ServedRow, wit_parser::InterfaceId)> = Vec::new();
+    for (interface, pin_required) in serve {
+        let interface = interface.as_str();
+        if !valid_kind_path(interface) {
+            return Err(refuse(interface, "not a kind path"));
+        }
+        let parts = ezcap::Kind::new(interface)
+            .parse()
+            .map_err(|e| refuse(interface, &e.to_string()))?;
+        let Some(version) = parts.version.as_deref() else {
+            return Err(refuse(interface, "a served interface names its version"));
+        };
+        let exact = {
+            let numbers: Vec<&str> = version.split('.').collect();
+            numbers.len() == 3
+                && numbers
+                    .iter()
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        if !exact {
+            return Err(refuse(interface, "the version is `MAJOR.MINOR.PATCH`"));
+        }
+        // Path empty, and spelled as parsed: the route and the grants match
+        // this string exactly.
+        if !parts.path.is_empty()
+            || format!("{}/{}@{version}", parts.package, parts.interface) != interface
+        {
+            return Err(refuse(interface, "an interface, `ns:pkg/iface@x.y.z`"));
+        }
+        let namespace = parts.package.split_once(':').map(|(ns, _)| ns);
+        if namespace != Some(app) {
+            return Err(refuse(
+                interface,
+                &format!("`{app}` serves only interfaces in the `{app}:` namespace"),
+            ));
+        }
+        if rows.iter().any(|(r, _)| r.interface == interface) {
+            return Err(refuse(interface, "served twice"));
+        }
+        if opaque.iter().any(|k| overlaps_served(k, &parts)) {
+            return Err(refuse(interface, "it is also an opaque kind"));
+        }
+        let id =
+            ezcap::env::find_interface(resolve, &parts.package, &parts.interface, Some(version))
+                .ok_or_else(|| refuse(interface, "no such interface in the declared WIT"))?;
+        let iface = resolve
+            .interfaces
+            .get(id)
+            .ok_or_else(|| refuse(interface, "no such interface in the declared WIT"))?;
+        let declares_resource = iface.types.values().any(|t| {
+            resolve
+                .types
+                .get(*t)
+                .is_some_and(|d| matches!(d.kind, wit_parser::TypeDefKind::Resource))
+        });
+        if declares_resource {
+            return Err(refuse(interface, "it declares a resource"));
+        }
+        if iface.functions.is_empty() || iface.functions.len() > MAX_SERVED_FUNCTIONS {
+            return Err(refuse(
+                interface,
+                &format!("a served interface has 1 to {MAX_SERVED_FUNCTIONS} functions"),
+            ));
+        }
+        let mut functions = Vec::new();
+        for (name, func) in &iface.functions {
+            let refuse_fn = |why: &str| refuse(interface, &format!("`{name}`: {why}"));
+            if func.kind != wit_parser::FunctionKind::Freestanding {
+                return Err(refuse_fn("only flat, synchronous functions are served"));
+            }
+            match func.params.first() {
+                Some(first) if first.name == "grant" && first.ty == wit_parser::Type::String => {}
+                _ => return Err(refuse_fn("the first parameter is `grant: string`")),
+            }
+            if !func.result.is_some_and(|r| is_result(resolve, &r, 0)) {
+                return Err(refuse_fn("the result is a `result<_, _>`"));
+            }
+            for ty in func
+                .params
+                .iter()
+                .map(|p| &p.ty)
+                .chain(func.result.as_ref())
+            {
+                value_only(resolve, ty, 0).map_err(|why| refuse_fn(&why))?;
+            }
+            functions.push(name.clone());
+        }
+        rows.push((
+            ServedRow {
+                interface: interface.to_string(),
+                pin_required: *pin_required,
+                functions,
+            },
+            id,
+        ));
+    }
+    Ok(rows)
+}
+
+/// Whether the kind `kind` names the served interface `served` or anything
+/// in it, under any spelling: the same package and interface, with the same
+/// version or none.
+fn overlaps_served(kind: &str, served: &ezcap::types::KindParts) -> bool {
+    ezcap::Kind::new(kind).parse().is_ok_and(|k| {
+        k.package == served.package
+            && k.interface == served.interface
+            && (k.version.is_none() || k.version == served.version)
+    })
+}
+
+/// Whether `ty` is a `result`, through aliases.
+fn is_result(resolve: &wit_parser::Resolve, ty: &wit_parser::Type, depth: usize) -> bool {
+    use wit_parser::{Type, TypeDefKind};
+    let Type::Id(id) = ty else { return false };
+    match resolve.types.get(*id).map(|d| &d.kind) {
+        Some(TypeDefKind::Result(_)) => true,
+        Some(TypeDefKind::Type(inner)) if depth < MAX_TYPE_DEPTH => {
+            is_result(resolve, inner, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` is made of values only, walking aliases and every compound
+/// type: the reason it is not, if not.
+fn value_only(
+    resolve: &wit_parser::Resolve,
+    ty: &wit_parser::Type,
+    depth: usize,
+) -> Result<(), String> {
+    use wit_parser::{Type, TypeDefKind};
+    if depth > MAX_TYPE_DEPTH {
+        return Err(format!("types nest deeper than {MAX_TYPE_DEPTH}"));
+    }
+    let id = match ty {
+        Type::ErrorContext => return Err("an `error-context` is not a value".to_string()),
+        Type::Id(id) => *id,
+        _ => return Ok(()),
+    };
+    let Some(def) = resolve.types.get(id) else {
+        return Err("a type the WIT does not define".to_string());
+    };
+    let inner = |ty: &Type| value_only(resolve, ty, depth + 1);
+    match &def.kind {
+        TypeDefKind::Record(r) => r.fields.iter().try_for_each(|f| inner(&f.ty)),
+        TypeDefKind::Tuple(t) => t.types.iter().try_for_each(inner),
+        TypeDefKind::Variant(v) => v
+            .cases
+            .iter()
+            .filter_map(|c| c.ty.as_ref())
+            .try_for_each(inner),
+        TypeDefKind::Result(r) => r.ok.iter().chain(&r.err).try_for_each(inner),
+        TypeDefKind::Option(t)
+        | TypeDefKind::List(t)
+        | TypeDefKind::FixedLengthList(t, _)
+        | TypeDefKind::Type(t) => inner(t),
+        TypeDefKind::Flags(_) | TypeDefKind::Enum(_) => Ok(()),
+        TypeDefKind::Resource | TypeDefKind::Handle(_) => {
+            Err("a resource is not a value (not served yet)".to_string())
+        }
+        TypeDefKind::Future(_) => Err("a `future` is not a value".to_string()),
+        TypeDefKind::Stream(_) => Err("a `stream` is not a value".to_string()),
+        // TODO: a `map` is a value, but the route's decoder does not read
+        // one yet; refused until it does.
+        TypeDefKind::Map(..) => Err("a `map` is not served yet".to_string()),
+        TypeDefKind::Unknown => Err("a type the WIT does not define".to_string()),
+    }
 }
 
 /// Await a [`GrantStore::flush`] taken under the lock, as the wire says it.
@@ -1055,7 +1514,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         cx: C,
         declaration: Declaration,
     ) -> anyhow::Result<Result<String, Denied>> {
-        let (app, _) = match self.session(&cx) {
+        let (app, generation) = match self.session(&cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -1065,22 +1524,21 @@ impl<C: AsOrigin + Send + Sync + 'static>
             opaque,
             serve,
         } = declaration;
-        // TODO(provided.md): serving an application's interfaces through the
-        // daemon. Refused until then rather than half-accepted.
-        if !serve.is_empty() {
-            return Ok(Err(Denied::Unsupported(
-                "serving an application's interfaces is not supported yet".to_string(),
-            )));
-        }
         if wit.len() > MAX_DECLARATION_BYTES {
             return Ok(Err(Denied::Unsupported(format!(
                 "a declaration is at most {MAX_DECLARATION_BYTES} bytes"
             ))));
         }
+        // `serve` alone is a declaration: its interfaces are its kinds.
         let total = kinds.len() + opaque.len();
-        if total == 0 || total > MAX_DECLARED_KINDS {
+        if total + serve.len() == 0 || total > MAX_DECLARED_KINDS {
             return Ok(Err(Denied::Unsupported(format!(
                 "a declaration names 1 to {MAX_DECLARED_KINDS} kinds"
+            ))));
+        }
+        if serve.len() > MAX_SERVED {
+            return Ok(Err(Denied::Unsupported(format!(
+                "a declaration serves at most {MAX_SERVED} interfaces"
             ))));
         }
         let typed: HashSet<&String> = kinds.iter().collect();
@@ -1095,27 +1553,81 @@ impl<C: AsOrigin + Send + Sync + 'static>
         }
         let digest = format!("sha256:{:x}", Sha256::digest(&wit));
 
+        // Resolved once, outside the lock, for the served interfaces' checks
+        // and every environment.
+        let resolve = if kinds.is_empty() && serve.is_empty() {
+            None
+        } else {
+            match resolve_wit(&wit) {
+                Ok(resolve) => Some(Arc::new(resolve)),
+                Err(denied) => return Ok(Err(denied)),
+            }
+        };
+        let serve: Vec<(String, bool)> = serve
+            .into_iter()
+            .map(
+                |ServedWire {
+                     interface,
+                     pin_required,
+                 }| (interface, pin_required),
+            )
+            .collect();
+        let served = match &resolve {
+            Some(resolve) if !serve.is_empty() => {
+                match check_served(&app, resolve, &serve, &opaque) {
+                    Ok(served) => served,
+                    Err(denied) => return Ok(Err(denied)),
+                }
+            }
+            _ => Vec::new(),
+        };
+
         // Check, install and record under one lock: two identical declares
         // racing must not both install (one would replace the membrane the
         // other's first grant is minted under).
         let decl = {
             let mut state = self.state();
-            // The same bytes declared again: a no-op, or (with kinds the
-            // first did not name) an addition beside the existing
-            // environments. A kind cannot move between typed and opaque
-            // under one digest.
+            // The same bytes declared again: nothing new (it becomes the
+            // current declaration again if a later one had replaced it), or
+            // (with kinds or interfaces the first did not name) an addition
+            // beside the existing environments. A kind cannot move between
+            // typed and opaque under one digest, and a served interface's pin
+            // rule is fixed with it.
             let existing = state
                 .declarations
                 .get(&app)
                 .and_then(|d| d.get(&digest))
                 .cloned();
-            let (new_kinds, new_opaque) = match &existing {
+            let (new_kinds, new_opaque, new_serve) = match &existing {
                 Some(d) => {
-                    if kinds.iter().any(|k| d.opaque.contains(k))
-                        || opaque.iter().any(|k| d.kinds.contains(k))
-                    {
+                    let opaque_now = d.opaque.iter().chain(&opaque);
+                    let flipped = kinds.iter().any(|k| d.opaque.contains(k))
+                        || opaque.iter().any(|k| d.typed().contains(k))
+                        || served.iter().any(|(row, _)| {
+                            let parts = ezcap::Kind::new(row.interface.as_str())
+                                .parse()
+                                .expect("checked by check_served");
+                            opaque_now.clone().any(|k| overlaps_served(k, &parts))
+                        })
+                        || d.serve.iter().any(|old| {
+                            let parts = ezcap::Kind::new(old.interface.as_str())
+                                .parse()
+                                .expect("checked when it was declared");
+                            opaque.iter().any(|k| overlaps_served(k, &parts))
+                        });
+                    if flipped {
                         return Ok(Err(Denied::Unsupported(
                             "a kind is typed or opaque for the life of a declaration".to_string(),
+                        )));
+                    }
+                    if served.iter().any(|(row, _)| {
+                        d.serve.iter().any(|old| {
+                            old.interface == row.interface && old.pin_required != row.pin_required
+                        })
+                    }) {
+                        return Ok(Err(Denied::Unsupported(
+                            "a served interface's pin rule is fixed for the life of a declaration"
+                                .to_string(),
                         )));
                     }
                     let nk: Vec<String> = kinds
@@ -1128,46 +1640,82 @@ impl<C: AsOrigin + Send + Sync + 'static>
                         .filter(|k| !d.opaque.contains(k))
                         .cloned()
                         .collect();
-                    if nk.is_empty() && no.is_empty() {
-                        return Ok(Ok(digest));
-                    }
+                    let ns: Vec<ServedRow> = served
+                        .iter()
+                        .map(|(row, _)| row)
+                        .filter(|row| !d.serve.iter().any(|old| old.interface == row.interface))
+                        .cloned()
+                        .collect();
                     if d.kinds.len() + d.opaque.len() + nk.len() + no.len() > MAX_DECLARED_KINDS {
                         return Ok(Err(Denied::Unsupported(format!(
                             "a declaration names at most {MAX_DECLARED_KINDS} kinds"
                         ))));
                     }
-                    (nk, no)
+                    if d.serve.len() + ns.len() > MAX_SERVED {
+                        return Ok(Err(Denied::Unsupported(format!(
+                            "a declaration serves at most {MAX_SERVED} interfaces"
+                        ))));
+                    }
+                    (nk, no, ns)
                 }
-                None => (kinds.clone(), opaque.clone()),
+                None => (
+                    kinds.clone(),
+                    opaque.clone(),
+                    served.iter().map(|(row, _)| row.clone()).collect(),
+                ),
             };
-            if let Err(denied) = self.install(&app, &digest, &wit, &new_kinds, &new_opaque) {
-                return Ok(Err(denied));
-            }
-            let seq = state.next_seq;
-            state.next_seq += 1;
-            let by_digest = state.declarations.entry(app.clone()).or_default();
-            match by_digest.get_mut(&digest) {
-                Some(d) => {
-                    d.kinds.extend(new_kinds);
-                    d.opaque.extend(new_opaque);
-                    d.seq = seq;
-                    d.clone()
+            let is_current =
+                existing.is_some() && state.current(&app).map(|c| &c.digest) == Some(&digest);
+            let unchanged = new_kinds.is_empty() && new_opaque.is_empty() && new_serve.is_empty();
+            if existing.is_some() && unchanged && is_current {
+                None
+            } else {
+                // Typed kinds to install: the new declared ones and the new
+                // served interfaces' (the interface, and each function).
+                let mut install_kinds = new_kinds.clone();
+                for kind in new_serve.iter().flat_map(ServedRow::kinds) {
+                    if !install_kinds.contains(&kind) {
+                        install_kinds.push(kind);
+                    }
                 }
-                None => {
-                    let d = Declared {
-                        digest: digest.clone(),
-                        kinds: new_kinds,
-                        opaque: new_opaque,
-                        seq,
-                        wit: base64::engine::general_purpose::STANDARD.encode(&wit),
-                    };
-                    by_digest.insert(digest.clone(), d.clone());
-                    d
+                if let Err(denied) = self.install(
+                    &app,
+                    &digest,
+                    resolve.as_deref(),
+                    &wit,
+                    &install_kinds,
+                    &new_opaque,
+                ) {
+                    return Ok(Err(denied));
                 }
+                let seq = state.next_seq;
+                state.next_seq += 1;
+                let by_digest = state.declarations.entry(app.clone()).or_default();
+                Some(match by_digest.get_mut(&digest) {
+                    Some(d) => {
+                        d.kinds.extend(new_kinds);
+                        d.opaque.extend(new_opaque);
+                        d.serve.extend(new_serve);
+                        d.seq = seq;
+                        d.clone()
+                    }
+                    None => {
+                        let d = Declared {
+                            digest: digest.clone(),
+                            kinds: new_kinds,
+                            opaque: new_opaque,
+                            seq,
+                            wit: base64::engine::general_purpose::STANDARD.encode(&wit),
+                            serve: new_serve,
+                        };
+                        by_digest.insert(digest.clone(), d.clone());
+                        d
+                    }
+                })
             }
         };
-        if let Some(db) = self.db() {
-            let row = serde_json::to_vec(&decl).context("encode a declaration")?;
+        if let (Some(decl), Some(db)) = (&decl, self.db()) {
+            let row = serde_json::to_vec(decl).context("encode a declaration")?;
             if let Err(err) = db
                 .state_set("broker", &format!("appdecl:{app}:{digest}"), &row)
                 .await
@@ -1175,8 +1723,51 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 return Ok(Err(crate::broker::not_persisted(&format!("{err:#}"))));
             }
         }
-        tracing::info!(%app, %digest, "application declaration");
-        self.prune(&app).await;
+        if decl.is_some() {
+            tracing::info!(%app, %digest, "application declaration");
+            self.prune(&app).await;
+        }
+
+        // The routes move to this session: it is the last to declare these
+        // interfaces. Not if the registration went meanwhile (a `remove`
+        // dropped its routes; a later registrant inherits none).
+        let routed: Vec<Served> = match &resolve {
+            Some(resolve) if !served.is_empty() => {
+                let mut state = self.state();
+                if self.registry().generation(&app) != Some(generation) {
+                    Vec::new()
+                } else {
+                    served
+                        .iter()
+                        .map(|(row, iface)| {
+                            let route = Route {
+                                app: app.clone(),
+                                generation,
+                                conn: cx.connection(),
+                                digest: digest.clone(),
+                                interface: row.interface.clone(),
+                                pin_required: row.pin_required,
+                                resolve: Arc::clone(resolve),
+                                iface: *iface,
+                            };
+                            let served = route.served();
+                            state.routes.insert(row.interface.clone(), route);
+                            served
+                        })
+                        .collect()
+                }
+            }
+            _ => Vec::new(),
+        };
+        if !routed.is_empty() {
+            let hooks = self.inner.served_hooks.lock().unwrap().clone();
+            for served in routed {
+                tracing::info!(%app, interface = %served.interface, conn = ?served.conn, "serving");
+                for hook in &hooks {
+                    hook(served.clone()).await;
+                }
+            }
+        }
         Ok(Ok(digest))
     }
 
@@ -1195,10 +1786,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
         if let Err(e) = valid_subject(&subject) {
             return Ok(Err(Denied::Unsupported(e)));
         }
-        // A provided kind must be this application's, one it declared; the
-        // daemon names the declaration its scope is checked against,
-        // whatever the request said. Until `provided` (serving) lands,
-        // nobody else asks for these.
+        // A provided kind must be this application's, one it declared (a
+        // served interface's included); the daemon names the declaration its
+        // scope is checked against, whatever the request said. Others ask
+        // for a served one through `broker.request` ([`Applications::serving`]).
         if let CapabilityKind::Provided(p) = &mut want {
             if p.app != app {
                 return Ok(Err(Denied::NotAuthorized));
@@ -1209,7 +1800,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                     "this application has declared nothing".to_string(),
                 )));
             };
-            if !current.kinds.contains(&p.kind) && !current.opaque.contains(&p.kind) {
+            if !current.typed().contains(&p.kind) && !current.opaque.contains(&p.kind) {
                 return Ok(Err(Denied::Unsupported(format!(
                     "`{}` is not a kind this application declared",
                     p.kind

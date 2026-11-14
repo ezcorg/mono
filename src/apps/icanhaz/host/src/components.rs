@@ -1843,6 +1843,7 @@ mod tests {
             app: None,
             remote: false,
             operator: false,
+            reset: None,
         };
         let refused = provider
             .add(page.clone(), greeter.clone().into(), None)

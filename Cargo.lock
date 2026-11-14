@@ -4268,6 +4268,8 @@ dependencies = [
  "futures",
  "getrandom 0.2.16",
  "http 1.3.1",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
@@ -4321,6 +4323,7 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "wit-bindgen-wrpc",
+ "wit-component 0.254.0",
  "wit-parser 0.254.0",
  "wrpc-transport",
  "wrpc-transport-iroh",
@@ -12960,6 +12963,7 @@ dependencies = [
  "wasm-encoder 0.254.0",
  "wasm-metadata 0.254.0",
  "wasmparser 0.254.0",
+ "wat",
  "wit-parser 0.254.0",
 ]
 

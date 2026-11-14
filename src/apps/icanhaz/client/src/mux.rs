@@ -2,12 +2,18 @@
 //! The client side of the daemon's multiplexed WebSocket.
 //!
 //! The daemon carries every invocation on one socket (`serve_ws_mux` in
-//! `icanhaz-host`): binary messages of `[id: u32 LE][kind: u8][payload]`,
-//! kind `0` data and `1` end (that direction's EOF). The browser speaks the
-//! same framing. `wrpc-websockets` implements one socket per invocation
-//! instead, which this daemon does not serve, so this is that framing's
-//! native client: one socket, an id per invocation, each invocation a
-//! virtual duplex the wRPC frame codec runs over.
+//! `icanhaz-host`), framed as [`crate::wire`] describes: an id per stream,
+//! data, end and reset frames, client-initiated ids in the low half and the
+//! daemon's in the high half. The browser speaks the same framing (it never
+//! accepts a daemon stream). `wrpc-websockets` implements one socket per
+//! invocation instead, which this daemon does not serve, so this is that
+//! framing's native client: one socket, an id per invocation, each
+//! invocation a virtual duplex the wRPC frame codec runs over.
+//!
+//! An application that serves an interface through the daemon
+//! ([`MuxClient::serving`]) also accepts the daemon's streams, on a socket
+//! whose session it proved and on no other: each is an invocation of the
+//! application's [`crate::ProvidedServer`].
 //!
 //! The socket is a cache, not an identity. It is opened on the first call
 //! (or eagerly, by [`MuxClient::connect`]), and when it dies (the daemon
@@ -29,38 +35,28 @@
 //! system's permissions). The WebSocket handshake and the framing are the
 //! same over both.
 
-use std::collections::HashMap;
-use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use bytes::Bytes;
-use futures::{SinkExt as _, StreamExt as _};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use futures::StreamExt as _;
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
-use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::io::StreamReader;
 use tokio_websockets::WebSocketStream;
 use tokio_websockets::{ClientBuilder, Message};
 use wrpc_transport::Invoke;
 
+use crate::provide::{Forwarded, ProvidedServer};
 use crate::session::Session;
-
-const MUX_DATA: u8 = 0;
-const MUX_END: u8 = 1;
+use crate::wire::{self, Delivery, Link, Side};
 
 /// How often an idle-or-not socket is pinged, and how long its pong may
 /// take: a daemon that keeps the socket open but stops answering (stalled,
 /// or a peer gone without a FIN) is found within twice this.
 pub const KEEPALIVE: Duration = Duration::from_secs(10);
-
-type Feeder = mpsc::UnboundedSender<io::Result<Bytes>>;
 
 /// A multiplexed WebSocket to a daemon, (re)opened on demand. Clones share
 /// the socket.
@@ -87,7 +83,12 @@ struct Inner {
     /// concurrent first calls queue behind a single connect rather than each
     /// opening a socket of their own.
     conn: tokio::sync::Mutex<Option<Conn>>,
-    next_id: AtomicU32,
+    /// What answers the daemon's streams on a proved socket, if this
+    /// application serves anything.
+    provided: Option<Arc<ProvidedServer>>,
+    /// Declared on every socket once its session is established, before it
+    /// is handed out ([`MuxClient::declaring`]).
+    declaration: Option<crate::applications::Declaration>,
     /// Set by [`MuxClient::close`]: every call fails, nothing redials.
     closed: AtomicBool,
     /// [`KEEPALIVE`] unless changed, in milliseconds.
@@ -100,10 +101,9 @@ struct Inner {
     checked: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
-/// One open socket: where frames go out, and the state its tasks share.
+/// One open socket and the state its tasks share.
 #[derive(Clone)]
 struct Conn {
-    out: mpsc::UnboundedSender<Message>,
     shared: Arc<Shared>,
     /// The connection as the session's handshake names it
     /// ([`crate::session::Channel`]).
@@ -112,20 +112,16 @@ struct Conn {
 
 /// What a socket's reader, writer and keepalive share.
 struct Shared {
-    demux: Mutex<Demux>,
+    /// The socket's streams ([`crate::wire`]).
+    link: Arc<Link>,
     /// When the last pong (or anything) came back.
     heard: Mutex<Instant>,
     /// The socket's tasks, aborted when it is declared dead.
     tasks: Mutex<Vec<AbortHandle>>,
-}
-
-/// The read loop's routing table. `closed` lives under the same lock as the
-/// feeders so an invocation cannot register after the read loop gave up:
-/// such an invocation would wait for frames that never come.
-#[derive(Default)]
-struct Demux {
-    feeders: HashMap<u32, Feeder>,
-    closed: bool,
+    /// Set once this socket's session was established: only then are the
+    /// daemon's streams accepted on it (before, or on an anonymous socket,
+    /// each is reset unanswered).
+    proved: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -138,11 +134,7 @@ impl Shared {
     /// The socket is dead: every call on it sees EOF, its tasks stop (which
     /// drops the socket), and the next call opens a new one.
     fn kill(&self) {
-        {
-            let mut d = lock(&self.demux);
-            d.closed = true;
-            d.feeders.clear();
-        }
+        self.link.kill();
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
@@ -169,7 +161,7 @@ impl Drop for Unadopted {
 
 impl Conn {
     fn is_open(&self) -> bool {
-        !self.out.is_closed() && !lock(&self.shared.demux).closed
+        !self.shared.link.is_closed()
     }
 }
 
@@ -303,7 +295,8 @@ impl MuxClient {
                 origin: None,
                 any_owner: false,
                 conn: tokio::sync::Mutex::new(None),
-                next_id: AtomicU32::new(1),
+                provided: None,
+                declaration: None,
                 closed: AtomicBool::new(false),
                 keepalive_ms: AtomicU64::new(KEEPALIVE.as_millis() as u64),
                 opened: AtomicU64::new(0),
@@ -311,6 +304,35 @@ impl MuxClient {
                 checked: Mutex::new(None),
             }),
         })
+    }
+
+    /// Answer the daemon's streams with `server`: every interface this
+    /// application declared it serves (`applications.declare` with `serve`)
+    /// is invoked through it. Only on a socket whose session was proved: on
+    /// an anonymous client, or a socket still in its handshake, the daemon's
+    /// streams are reset unanswered. Call before the client is cloned.
+    ///
+    /// The handlers trust their first argument (the daemon's call context,
+    /// [`crate::CallContext`]) because it arrived this way and no other.
+    pub fn serving(mut self, server: Arc<ProvidedServer>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.provided = Some(server);
+        }
+        self
+    }
+
+    /// Declare `declaration` (`applications.declare`) on every socket this
+    /// client opens, right after its session is established and before any
+    /// other call goes out on it. The daemon forwards an application's
+    /// served interfaces to the last session that declared them, so this is
+    /// what keeps a [`MuxClient::serving`] application reachable across
+    /// reconnects. Needs a session ([`MuxClient::authenticated`]); call
+    /// before the client is cloned.
+    pub fn declaring(mut self, declaration: crate::applications::Declaration) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.declaration = Some(declaration);
+        }
+        self
     }
 
     /// Ping every `every` (and give the pong as long) instead of
@@ -346,7 +368,7 @@ impl MuxClient {
     #[cfg(test)]
     pub(crate) async fn open_streams(&self) -> usize {
         match self.inner.conn.lock().await.as_ref() {
-            Some(conn) => lock(&conn.shared.demux).feeders.len(),
+            Some(conn) => conn.shared.link.live(),
             None => 0,
         }
     }
@@ -443,10 +465,7 @@ impl MuxClient {
         // middle of one, leaves no unproved socket running.
         let pending = Unadopted(Some(Arc::clone(&conn.shared)));
         if let Some(session) = &self.inner.session {
-            let on_socket = OnSocket {
-                conn: conn.clone(),
-                inner: Arc::clone(&self.inner),
-            };
+            let on_socket = OnSocket { conn: conn.clone() };
             let established: Pin<
                 Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
             > = Box::pin(session.establish(&on_socket, &conn.channel));
@@ -457,8 +476,34 @@ impl MuxClient {
                     self.inner.url
                 )));
             }
+            // The daemon forwards an application's calls to the last
+            // session that declared its interfaces: every socket declares
+            // again, so a reconnect moves the route with it.
+            if let Some(declaration) = &self.inner.declaration {
+                let declared: Pin<
+                    Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
+                > = Box::pin(async {
+                    tokio::time::timeout(
+                        crate::session::HANDSHAKE_DEADLINE,
+                        crate::applications::declare(&on_socket, (), declaration),
+                    )
+                    .await
+                    .map_err(|_| anyhow::anyhow!("no answer to `declare`"))?
+                    .context("invoke `declare`")?
+                    .map_err(|d| anyhow::anyhow!("`declare` refused: {d:?}"))?;
+                    Ok(())
+                });
+                declared
+                    .await
+                    .with_context(|| format!("declare on the daemon at {}", self.inner.url))?;
+            }
         }
         pending.adopt();
+        // The daemon's streams are served from here on, and only if this
+        // socket proved a session.
+        if self.inner.session.is_some() {
+            conn.shared.proved.store(true, Ordering::Release);
+        }
         *slot = Some(conn.clone());
         Ok(conn)
     }
@@ -552,67 +597,71 @@ impl MuxClient {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let (mut sink, mut stream) = ws.split();
-        let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
+        let (sink, mut stream) = ws.split();
+        let (link, outbound) = Link::new(Side::Client, wire::Limits::default());
         let shared = Arc::new(Shared {
-            demux: Mutex::new(Demux::default()),
+            link: Arc::clone(&link),
             heard: Mutex::new(Instant::now()),
             tasks: Mutex::new(Vec::new()),
+            proved: AtomicBool::new(false),
         });
 
-        // The writer: queue every frame that is ready, then flush once, so
-        // 32 calls in flight cost one write syscall per burst, not one each.
         let writer = tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
-                'socket: while let Some(msg) = out_rx.recv().await {
-                    if sink.feed(msg).await.is_err() {
-                        break;
-                    }
-                    while let Ok(msg) = out_rx.try_recv() {
-                        if sink.feed(msg).await.is_err() {
-                            break 'socket;
-                        }
-                    }
-                    if sink.flush().await.is_err() {
-                        break;
-                    }
-                }
+                wire::write_loop(sink, outbound).await;
                 // A socket that cannot be written is dead for reading too:
                 // fail everything waiting on it rather than let it hang.
                 shared.kill();
             }
         });
 
-        // The reader: route each frame to the invocation it belongs to.
+        // The reader: route each frame to the stream it belongs to, and
+        // serve the daemon's streams on a proved socket.
+        let provided = self.inner.provided.clone();
         let reader = tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
+                // The daemon's invocations of this application, each on its
+                // own task (owned here, so they end with the socket).
+                let mut served = tokio::task::JoinSet::new();
                 while let Some(Ok(msg)) = stream.next().await {
                     *lock(&shared.heard) = Instant::now();
+                    while served.try_join_next().is_some() {}
                     if msg.is_close() {
                         break;
                     }
                     if !msg.is_binary() {
                         continue;
                     }
-                    let payload = Bytes::from(msg.into_payload());
-                    if payload.len() < 5 {
-                        continue;
-                    }
-                    let id = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                    let mut d = lock(&shared.demux);
-                    match payload[4] {
-                        MUX_DATA => {
-                            if let Some(feed) = d.feeders.get(&id) {
-                                let _ = feed.send(Ok(payload.slice(5..)));
-                            }
+                    match shared.link.deliver(Bytes::from(msg.into_payload())) {
+                        Delivery::Done => {}
+                        Delivery::Opened { stream, .. } => {
+                            let Some(server) = provided
+                                .as_ref()
+                                .filter(|_| shared.proved.load(Ordering::Acquire))
+                            else {
+                                // Not served here: this client serves
+                                // nothing, or the socket has not proved
+                                // whose it is.
+                                stream.reset();
+                                continue;
+                            };
+                            let server = Arc::clone(server);
+                            let cx = Forwarded::new(stream.reset_token());
+                            let wire::Stream { tx, rx, id } = stream;
+                            served.spawn(async move {
+                                if let Err(err) =
+                                    server.accept(cx, Box::new(tx), Box::new(rx)).await
+                                {
+                                    tracing::warn!(?err, id, "a forwarded call was not served");
+                                }
+                            });
                         }
-                        // The daemon's end of output: dropping the sender is EOF.
-                        MUX_END => {
-                            d.feeders.remove(&id);
+                        Delivery::Violation(why) => {
+                            tracing::warn!("dropping the daemon's socket: {why}");
+                            break;
                         }
-                        _ => {}
                     }
                 }
                 // The socket closed: every open invocation sees EOF, and the
@@ -626,12 +675,11 @@ impl MuxClient {
         let every = Duration::from_millis(self.inner.keepalive_ms.load(Ordering::Relaxed));
         let keepalive = tokio::spawn({
             let shared = Arc::clone(&shared);
-            let out = out.clone();
             async move {
                 loop {
                     tokio::time::sleep(every).await;
                     let pinged = Instant::now();
-                    if out.send(Message::ping(Bytes::new())).is_err() {
+                    if !shared.link.send_raw(Message::ping(Bytes::new())) {
                         break;
                     }
                     tokio::time::sleep(every).await;
@@ -648,93 +696,7 @@ impl MuxClient {
             reader.abort_handle(),
             keepalive.abort_handle(),
         ]);
-        Conn {
-            out,
-            shared,
-            channel,
-        }
-    }
-}
-
-/// The write half of one invocation: each write is a data frame for its id;
-/// shutdown (or drop) is the end frame, the daemon's end-of-input signal.
-struct MuxTx {
-    id: u32,
-    sink: mpsc::UnboundedSender<Message>,
-    ended: bool,
-}
-
-impl MuxTx {
-    fn frame(&self, kind: u8, payload: &[u8]) -> Message {
-        let mut buf = Vec::with_capacity(5 + payload.len());
-        buf.extend_from_slice(&self.id.to_le_bytes());
-        buf.push(kind);
-        buf.extend_from_slice(payload);
-        Message::binary(Bytes::from(buf))
-    }
-
-    fn end(&mut self) {
-        if !self.ended {
-            self.ended = true;
-            let _ = self.sink.send(self.frame(MUX_END, &[]));
-        }
-    }
-}
-
-impl AsyncWrite for MuxTx {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        _: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        if this.sink.send(this.frame(MUX_DATA, buf)).is_err() {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "the daemon's websocket closed",
-            )));
-        }
-        Poll::Ready(Ok(buf.len()))
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().end();
-        Poll::Ready(Ok(()))
-    }
-}
-
-impl Drop for MuxTx {
-    fn drop(&mut self) {
-        self.end();
-    }
-}
-
-/// The read half of one invocation. Dropped before the daemon ended its
-/// output (the call was abandoned at its deadline), it takes its id out of
-/// the routing table, so an abandoned call leaves nothing behind.
-struct MuxRx {
-    inner: StreamReader<UnboundedReceiverStream<io::Result<Bytes>>, Bytes>,
-    id: u32,
-    shared: Arc<Shared>,
-}
-
-impl AsyncRead for MuxRx {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
-    }
-}
-
-impl Drop for MuxRx {
-    fn drop(&mut self) {
-        lock(&self.shared.demux).feeders.remove(&self.id);
+        Conn { shared, channel }
     }
 }
 
@@ -756,14 +718,15 @@ impl Invoke for MuxClient {
         P: AsRef<[Option<usize>]> + Send + Sync,
     {
         let conn = self.conn().await.context("reach the daemon")?;
-        invoke_on(&conn, &self.inner, instance, func, params, paths).await
+        invoke_on(&conn, instance, func, params, paths).await
     }
 }
 
-/// One invocation on `conn`: an id, a routing entry, the frame codec.
+/// One invocation on `conn`: a stream of its own, the frame codec over it.
+/// Dropping the reply's reader before the daemon ended it (the caller gave
+/// up at its deadline) resets the stream, which stops the daemon's handler.
 async fn invoke_on<P>(
     conn: &Conn,
-    inner: &Inner,
     instance: &str,
     func: &str,
     params: Bytes,
@@ -775,24 +738,12 @@ async fn invoke_on<P>(
 where
     P: AsRef<[Option<usize>]> + Send + Sync,
 {
-    let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
-    let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
-    {
-        let mut d = lock(&conn.shared.demux);
-        anyhow::ensure!(!d.closed, "the daemon's websocket closed");
-        d.feeders.insert(id, feed);
-    }
-    let rx = MuxRx {
-        inner: StreamReader::new(UnboundedReceiverStream::new(feed_rx)),
-        id,
-        shared: Arc::clone(&conn.shared),
-    };
-    let tx = MuxTx {
-        id,
-        sink: conn.out.clone(),
-        ended: false,
-    };
-    wrpc_transport::frame::invoke(tx, rx, instance, func, params, paths).await
+    let stream = conn
+        .shared
+        .link
+        .open()
+        .context("open a stream on the daemon's websocket")?;
+    wrpc_transport::frame::invoke(stream.tx, stream.rx, instance, func, params, paths).await
 }
 
 /// The socket being established, as an [`Invoke`] for the session's
@@ -800,7 +751,6 @@ where
 /// (which the handshake holds) and never on a socket it has not checked.
 struct OnSocket {
     conn: Conn,
-    inner: Arc<Inner>,
 }
 
 impl Invoke for OnSocket {
@@ -820,7 +770,7 @@ impl Invoke for OnSocket {
     where
         P: AsRef<[Option<usize>]> + Send + Sync,
     {
-        invoke_on(&self.conn, &self.inner, instance, func, params, paths).await
+        invoke_on(&self.conn, instance, func, params, paths).await
     }
 }
 

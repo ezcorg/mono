@@ -1,0 +1,24 @@
+// The test application of `provided_tests.rs` and `tests/provided_daemon.rs`:
+// a small key-value store the application `kvapp` serves through the daemon,
+// one store per pin (as witmproxy's plugin storage is one per plugin).
+package kvapp:store@0.1.0;
+
+interface kv {
+  /// The value under `key` in the grant's pinned store.
+  get: func(grant: string, key: string) -> result<option<string>, string>;
+  set: func(grant: string, key: string, value: string) -> result<_, string>;
+  /// Store a body; returns its length (the benchmark's 64 KiB call).
+  put: func(grant: string, key: string, body: list<u8>) -> result<u32, string>;
+  /// The call context the daemon passed, as the provider received it.
+  whoami: func(grant: string) -> result<string, string>;
+  /// Never answers (until the daemon gives up on the call).
+  stall: func(grant: string) -> result<_, string>;
+}
+
+world provider {
+  export kv;
+}
+
+world caller {
+  import kv;
+}

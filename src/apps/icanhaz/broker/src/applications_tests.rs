@@ -2011,6 +2011,786 @@ fn the_long_poll_waits_at_most_thirty_seconds() {
 }
 
 // ------------------------------------------------------------------------------
+// Serving (provided.md)
+// ------------------------------------------------------------------------------
+
+/// What witmproxy serves, a kind it declares without serving, and every shape
+/// the route cannot relay, each in an interface of its own.
+const SERVE_WIT: &str = r#"
+package witmproxy:host@0.1.0;
+
+interface plugin-storage {
+  get: func(grant: string, key: string) -> result<option<list<u8>>, string>;
+  set: func(grant: string, key: string, value: list<u8>) -> result<_, string>;
+  keys: func(grant: string) -> result<list<string>, string>;
+}
+
+interface plugins {
+  record plugin { id: string, version: string, enabled: bool }
+  variant status { fine, failed(string) }
+  flags caps { read, write }
+  enum mode { a, b }
+  type listing = result<list<plugin>>;
+  installed: func(grant: string, filter: option<tuple<string, mode>>) -> listing;
+  probe: func(grant: string, caps: caps, fixed: list<u8, 4>) -> result<status, status>;
+}
+
+interface store {
+  get: func(grant: string, key: string) -> result<string>;
+}
+
+interface no-result { f: func(grant: string); }
+interface not-result { f: func(grant: string) -> option<u32>; }
+interface no-params { f: func() -> result; }
+interface grant-second { f: func(key: string, grant: string) -> result; }
+interface grant-type { f: func(grant: u64) -> result; }
+interface grant-name { f: func(token: string) -> result; }
+interface one-bad { fine: func(grant: string) -> result; bad: func(grant: string); }
+interface res { resource thing { m: func(); } }
+interface borrows { use res.{thing}; f: func(grant: string, t: borrow<thing>) -> result; }
+interface owns { use res.{thing}; f: func(grant: string) -> result<thing>; }
+interface streams { f: func(grant: string, body: stream<u8>) -> result; }
+interface futures { f: func(grant: string) -> result<future<string>>; }
+interface errors { f: func(grant: string) -> result<_, error-context>; }
+interface deep {
+  record inner { s: stream<u8> }
+  variant v { a(list<option<tuple<u32, inner>>>) }
+  f: func(grant: string, v: v) -> result;
+}
+interface aliased { type s = stream<u8>; type t = s; f: func(grant: string, t: t) -> result; }
+interface maps { f: func(grant: string, m: map<string, u32>) -> result; }
+interface fixed { f: func(grant: string, l: list<stream<u8>, 2>) -> result; }
+interface asynchronous { f: async func(grant: string) -> result; }
+interface empty { }
+"#;
+const STORAGE: &str = "witmproxy:host/plugin-storage@0.1.0";
+const PLUGINS: &str = "witmproxy:host/plugins@0.1.0";
+const STORE: &str = "witmproxy:host/store@0.1.0";
+
+fn serving(text: &str, serve: &[(&str, bool)]) -> Declaration {
+    Declaration {
+        wit: wit_package(text),
+        kinds: vec![],
+        opaque: vec![],
+        serve: serve
+            .iter()
+            .map(|(interface, pin_required)| Served {
+                interface: interface.to_string(),
+                pin_required: *pin_required,
+            })
+            .collect(),
+    }
+}
+
+/// witmproxy's usual declaration: storage pinned, the plugin list not.
+fn witmproxy_serving() -> Declaration {
+    serving(SERVE_WIT, &[(STORAGE, true), (PLUGINS, false)])
+}
+
+fn provided(app: &str, kind: &str, pinned: Option<&str>) -> CapabilityKind {
+    CapabilityKind::Provided(ProvidedRequest {
+        kind: kind.into(),
+        app: app.into(),
+        pinned: pinned.map(str::to_string),
+        declaration: None,
+    })
+}
+
+/// Register-free binding on a socket whose connection id the test knows.
+async fn bind_on(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> (Socket, u64) {
+    let conn = crate::next_connection();
+    let s = d
+        .socket_with(ReqCtx {
+            conn: Some(conn),
+            channel: Some(CHANNEL.to_string()),
+            ..Default::default()
+        })
+        .await;
+    session(&s, (), name, key, &d.identity(), CHANNEL)
+        .await
+        .expect("session");
+    (s, conn)
+}
+
+fn refused_because(r: Result<String, Denied>, why: &str) -> Result<(), String> {
+    match r {
+        Err(Denied::Unsupported(msg)) if msg.contains(why) => Ok(()),
+        other => Err(format!(
+            "expected `unsupported` with `{why}`, got {other:?}"
+        )),
+    }
+}
+
+#[tokio::test]
+async fn serve_refuses_every_shape_the_route_cannot_relay() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    let iface = |name: &str| format!("witmproxy:host/{name}@0.1.0");
+    let mut failures = Vec::new();
+    let mut expect = |label: String, r: Result<String, Denied>, why: &str| {
+        if let Err(e) = refused_because(r, why) {
+            failures.push(format!("{label}: {e}"));
+        }
+    };
+    // The call shape.
+    for (name, why) in [
+        ("no-result", "result<_, _>"),
+        ("not-result", "result<_, _>"),
+        ("one-bad", "result<_, _>"),
+        ("no-params", "`grant: string`"),
+        ("grant-second", "`grant: string`"),
+        ("grant-type", "`grant: string`"),
+        ("grant-name", "`grant: string`"),
+        ("asynchronous", "flat, synchronous"),
+        ("empty", "1 to 32 functions"),
+        // Values only, wherever the type is.
+        ("res", "declares a resource"),
+        ("borrows", "a resource is not a value"),
+        ("owns", "a resource is not a value"),
+        ("streams", "`stream`"),
+        ("futures", "`future`"),
+        ("errors", "error-context"),
+        ("deep", "`stream`"),
+        ("aliased", "`stream`"),
+        ("maps", "`map`"),
+        ("fixed", "`stream`"),
+    ] {
+        let decl = serving(SERVE_WIT, &[(&iface(name), false)]);
+        expect(
+            name.to_string(),
+            client::declare(&s, (), &decl).await.unwrap(),
+            why,
+        );
+    }
+    // The interface's name: versioned exactly, an interface, in the WIT.
+    for (interface, why) in [
+        ("witmproxy:host/plugin-storage", "names its version"),
+        ("witmproxy:host/plugin-storage@0.1", "MAJOR.MINOR.PATCH"),
+        (
+            "witmproxy:host/plugin-storage@0.1.0-pre",
+            "MAJOR.MINOR.PATCH",
+        ),
+        ("witmproxy:host/plugin-storage@0.1.0.get", "an interface"),
+        ("witmproxy:host/plugin-storage@0.2.0", "no such interface"),
+        ("witmproxy:host/absent@0.1.0", "no such interface"),
+        ("witmproxy:host/plugin-storage@0.1.0\n", "not a kind path"),
+        ("plugin-storage", "cannot serve"),
+        // Another namespace: the daemon's, whatever the WIT says.
+        ("icanhaz:nocap/broker@0.1.0", "namespace"),
+    ] {
+        let decl = serving(SERVE_WIT, &[(interface, false)]);
+        expect(
+            interface.to_string(),
+            client::declare(&s, (), &decl).await.unwrap(),
+            why,
+        );
+    }
+    // Twice, too many, and also opaque under any spelling.
+    let twice = serving(SERVE_WIT, &[(STORAGE, false), (STORAGE, true)]);
+    expect(
+        "twice".into(),
+        client::declare(&s, (), &twice).await.unwrap(),
+        "served twice",
+    );
+    let many: Vec<(&str, bool)> = (0..=MAX_SERVED).map(|_| (STORAGE, false)).collect();
+    expect(
+        "too many".into(),
+        client::declare(&s, (), &serving(SERVE_WIT, &many))
+            .await
+            .unwrap(),
+        "at most 8 interfaces",
+    );
+    for opaque in [
+        STORAGE.to_string(),
+        format!("{STORAGE}.get"),
+        "witmproxy:host/plugin-storage".to_string(),
+        "witmproxy:host/plugin-storage.get".to_string(),
+    ] {
+        let decl = Declaration {
+            opaque: vec![opaque.clone()],
+            ..serving(SERVE_WIT, &[(STORAGE, false)])
+        };
+        expect(
+            format!("opaque {opaque}"),
+            client::declare(&s, (), &decl).await.unwrap(),
+            "also an opaque kind",
+        );
+    }
+    // Too many functions, and types nested past the bound.
+    let wide = format!(
+        "package witmproxy:wide@0.1.0;\ninterface wide {{\n{}}}\n",
+        (0..=MAX_SERVED_FUNCTIONS)
+            .map(|i| format!("  call{i}: func(grant: string) -> result;\n"))
+            .collect::<String>()
+    );
+    expect(
+        "wide".into(),
+        client::declare(
+            &s,
+            (),
+            &serving(&wide, &[("witmproxy:wide/wide@0.1.0", false)]),
+        )
+        .await
+        .unwrap(),
+        "1 to 32 functions",
+    );
+    let deep = format!(
+        "package witmproxy:deep@0.1.0;\ninterface deep {{\n  type t0 = u8;\n{}  f: func(grant: string, x: t40) -> result;\n}}\n",
+        (1..=40)
+            .map(|i| format!("  type t{i} = list<t{}>;\n", i - 1))
+            .collect::<String>()
+    );
+    expect(
+        "nested".into(),
+        client::declare(
+            &s,
+            (),
+            &serving(&deep, &[("witmproxy:deep/deep@0.1.0", false)]),
+        )
+        .await
+        .unwrap(),
+        "nest deeper",
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // The same WIT declared by another application serves none of it: the
+    // interface exists, but is not in its namespace.
+    let (other, _) = d.app("other").await;
+    refused_because(
+        client::declare(&other, (), &witmproxy_serving())
+            .await
+            .unwrap(),
+        "namespace",
+    )
+    .unwrap();
+    // Nothing refused was routed.
+    assert!(d.apps.provider(STORAGE).is_none());
+}
+
+#[tokio::test]
+async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    let digest = client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    // The same bytes, the storage interface opaque now (any spelling).
+    for opaque in [
+        STORAGE.to_string(),
+        "witmproxy:host/plugin-storage.get".into(),
+    ] {
+        let decl = Declaration {
+            opaque: vec![opaque.clone()],
+            ..serving(SERVE_WIT, &[])
+        };
+        refused_because(
+            client::declare(&s, (), &decl).await.unwrap(),
+            "typed or opaque",
+        )
+        .unwrap_or_else(|e| panic!("{opaque}: {e}"));
+    }
+    // The pin rule cannot be dropped under the same digest.
+    refused_because(
+        client::declare(&s, (), &serving(SERVE_WIT, &[(STORAGE, false)]))
+            .await
+            .unwrap(),
+        "pin rule",
+    )
+    .unwrap();
+    // The other way: opaque first, served after, under one digest.
+    let (t, _) = d.app("other").await;
+    let other_wit = SERVE_WIT.replace("witmproxy:host", "other:host");
+    let opaque_first = Declaration {
+        opaque: vec!["other:host/plugins@0.1.0".into()],
+        ..serving(&other_wit, &[])
+    };
+    client::declare(&t, (), &opaque_first)
+        .await
+        .unwrap()
+        .unwrap();
+    refused_because(
+        client::declare(
+            &t,
+            (),
+            &serving(&other_wit, &[("other:host/plugins@0.1.0", false)]),
+        )
+        .await
+        .unwrap(),
+        "typed or opaque",
+    )
+    .unwrap();
+    // The original stands, pinned.
+    let route = d.apps.provider(STORAGE).expect("still served");
+    assert!(route.pin_required);
+    assert_eq!(route.digest, digest);
+}
+
+#[tokio::test]
+async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    // `serve` alone is a declaration; its interfaces and their functions
+    // are its typed kinds.
+    let digest = client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    {
+        let grants = d.grants.lock().unwrap();
+        for kind in [
+            STORAGE.to_string(),
+            format!("{STORAGE}.get"),
+            format!("{STORAGE}.set"),
+            format!("{STORAGE}.keys"),
+            PLUGINS.to_string(),
+            format!("{PLUGINS}.installed"),
+            format!("{PLUGINS}.probe"),
+        ] {
+            assert!(
+                grants.has_environment(&provided_env_key("witmproxy", &digest, &kind)),
+                "{kind}"
+            );
+            assert!(!grants.is_opaque_key(&provided_env_key("witmproxy", &digest, &kind)));
+        }
+    }
+    // The same bytes with a kind it declares but does not serve: the same
+    // declaration, grown.
+    let with_store = Declaration {
+        kinds: vec![STORE.into()],
+        ..witmproxy_serving()
+    };
+    assert_eq!(
+        client::declare(&s, (), &with_store).await.unwrap().unwrap(),
+        digest
+    );
+    let (beta, _) = d.app("beta").await;
+    client::declare(&beta, (), &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+
+    // A local requester (no application, no origin) gets a grant of a
+    // served kind, checked against the serving declaration whatever it said.
+    let mut want = provided("witmproxy", STORAGE, Some("@ezco/noshorts"));
+    if let CapabilityKind::Provided(p) = &mut want {
+        p.declaration = Some("sha256:not-it".into());
+    }
+    let grant = d
+        .broker
+        .request(ReqCtx::default(), want, "r".into(), None)
+        .await
+        .unwrap()
+        .expect("a served kind is granted");
+    let pg = d
+        .grants
+        .lock()
+        .unwrap()
+        .provided_grant(&grant.token)
+        .unwrap();
+    assert_eq!(pg.request.declaration.as_deref(), Some(digest.as_str()));
+    assert_eq!(pg.request.pinned.as_deref(), Some("@ezco/noshorts"));
+    assert_eq!(pg.request.app, "witmproxy");
+    assert_eq!(
+        (pg.holder_kind.as_str(), pg.holder_id.as_str()),
+        // `ReqCtx::default()` is a local program, not the operator (the
+        // access round): its principal says so.
+        ("peer", "loopback")
+    );
+    // One function, scoped: the clause binds its arguments.
+    let get = format!("{STORAGE}.get");
+    let scoped = d
+        .broker
+        .request_scoped(
+            ReqCtx::default(),
+            provided("witmproxy", &get, Some("@ezco/noshorts")),
+            scope(r#"call.args.key.startsWith("seen/")"#),
+            "r".into(),
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("a served function is granted");
+    {
+        let mut grants = d.grants.lock().unwrap();
+        assert!(grants
+            .admit(
+                &scoped.token,
+                AdmitCallAlias::new("get").arg("key", "seen/a")
+            )
+            .is_ok());
+        assert!(matches!(
+            grants.admit(
+                &scoped.token,
+                AdmitCallAlias::new("get").arg("key", "other")
+            ),
+            Err(Denied::OutOfScope(_))
+        ));
+    }
+    // Unpinned, where the interface allows it.
+    d.broker
+        .request(
+            ReqCtx::default(),
+            provided("witmproxy", PLUGINS, None),
+            "r".into(),
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("unpinned plugin list");
+
+    // Refused, every one before consent (which would approve anything here).
+    for (label, want) in [
+        ("pin required", provided("witmproxy", STORAGE, None)),
+        ("bad pin", provided("witmproxy", STORAGE, Some("a\nb"))),
+        ("typed, not served", provided("witmproxy", STORE, None)),
+        (
+            "no version",
+            provided("witmproxy", "witmproxy:host/plugins", None),
+        ),
+        (
+            "no such function",
+            provided("witmproxy", &format!("{PLUGINS}.nope"), None),
+        ),
+        ("serves nothing", provided("beta", KV, Some("x"))),
+        ("another application's", provided("beta", PLUGINS, None)),
+        ("not registered", provided("ghost", PLUGINS, None)),
+    ] {
+        for cx in [
+            ReqCtx::default(),
+            ReqCtx {
+                app: Some("beta".into()),
+                ..Default::default()
+            },
+        ] {
+            let answer = d
+                .broker
+                .request(cx, want.clone(), "r".into(), None)
+                .await
+                .unwrap();
+            assert!(
+                matches!(answer, Err(Denied::Unsupported(_))),
+                "{label}: {answer:?}"
+            );
+        }
+    }
+    // Over the wire too.
+    assert!(matches!(
+        broker_client::request(&beta, (), &provided("witmproxy", STORE, None), "r", None)
+            .await
+            .unwrap(),
+        Err(Denied::Unsupported(_))
+    ));
+    assert!(
+        broker_client::request(&beta, (), &provided("witmproxy", PLUGINS, None), "r", None)
+            .await
+            .unwrap()
+            .is_ok()
+    );
+
+    // `request-for` is as before, for served and unserved kinds alike.
+    for kind in [STORE, STORAGE, get.as_str()] {
+        let held = client::request_for(
+            &s,
+            (),
+            "p",
+            &provided("witmproxy", kind, Some("p")),
+            &scope("true"),
+            "r",
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+        assert!(
+            matches!(&held.kind, CapabilityKind::Provided(p) if p.declaration.as_deref() == Some(digest.as_str()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", key.public()).unwrap();
+    let (s, _) = bind_on(&mut d, "witmproxy", &key).await;
+    client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    for cx in [
+        ReqCtx::default(),
+        ReqCtx {
+            app: Some("witmproxy".into()),
+            ..Default::default()
+        },
+    ] {
+        let answer = d
+            .broker
+            .request(cx, provided("witmproxy", PLUGINS, None), "r".into(), None)
+            .await
+            .unwrap();
+        assert!(matches!(answer, Err(Denied::NotAuthorized)), "{answer:?}");
+    }
+    // Its own `request-for` is still approved.
+    client::request_for(
+        &s,
+        (),
+        "p",
+        &provided("witmproxy", PLUGINS, None),
+        &scope("true"),
+        "r",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registration() {
+    use super::bindings::exports::icanhaz::nocap::applications::{
+        Declaration as ServerDeclaration, Handler as _, Served as ServerServed,
+    };
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let seen: Arc<Mutex<Vec<(String, Option<u64>)>>> = Arc::default();
+    // The hook runs before `declare` replies: what it recorded is there as
+    // soon as the call returns, with nothing to wait for.
+    d.apps.on_served(Arc::new({
+        let seen = Arc::clone(&seen);
+        move |s: super::Served| {
+            let seen = Arc::clone(&seen);
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                seen.lock().unwrap().push((s.interface.clone(), s.conn));
+            })
+        }
+    }));
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", key.public()).unwrap();
+    let (s1, c1) = bind_on(&mut d, "witmproxy", &key).await;
+    let digest = client::declare(&s1, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 2, "hooks ran before the reply");
+    let route = d.apps.provider(STORAGE).expect("served");
+    assert_eq!(
+        (
+            route.app.as_str(),
+            route.conn,
+            route.digest.as_str(),
+            route.pin_required
+        ),
+        ("witmproxy", Some(c1), digest.as_str(), true)
+    );
+    assert_eq!(
+        route.resolve.interfaces[route.iface].name.as_deref(),
+        Some("plugin-storage")
+    );
+    assert!(!d.apps.provider(PLUGINS).expect("served").pin_required);
+    assert!(
+        d.apps.provider("witmproxy:host/plugin-storage").is_none(),
+        "exact names only"
+    );
+    assert!(d.apps.provider(STORE).is_none());
+
+    // Reconnected: the same bytes on a new socket move the route, and the
+    // hooks hear of it.
+    let (s2, c2) = bind_on(&mut d, "witmproxy", &key).await;
+    assert_eq!(
+        client::declare(&s2, (), &witmproxy_serving())
+            .await
+            .unwrap()
+            .unwrap(),
+        digest
+    );
+    assert_eq!(d.apps.provider(STORAGE).unwrap().conn, Some(c2));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            (STORAGE.to_string(), Some(c1)),
+            (PLUGINS.to_string(), Some(c1)),
+            (STORAGE.to_string(), Some(c2)),
+            (PLUGINS.to_string(), Some(c2)),
+        ]
+    );
+    // A later declaration that does not serve it: no provider, as the
+    // route's declaration is no longer the current one. Declaring the first
+    // bytes again makes them current and routes again.
+    let other = serving(&SERVE_WIT.replace("0.1.0", "0.2.0"), &[]);
+    let other = Declaration {
+        kinds: vec!["witmproxy:host/store@0.2.0".into()],
+        ..other
+    };
+    client::declare(&s2, (), &other).await.unwrap().unwrap();
+    assert!(d.apps.provider(STORAGE).is_none());
+    client::declare(&s1, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.apps.provider(STORAGE).unwrap().conn, Some(c1));
+
+    // The in-process transport names its application with no connection.
+    let in_process = ReqCtx {
+        app: Some("witmproxy".into()),
+        ..Default::default()
+    };
+    let decl = ServerDeclaration {
+        wit: wit_package(SERVE_WIT),
+        kinds: vec![],
+        opaque: vec![],
+        serve: vec![ServerServed {
+            interface: STORAGE.into(),
+            pin_required: true,
+        }],
+    };
+    d.apps.declare(in_process, decl).await.unwrap().unwrap();
+    assert_eq!(d.apps.provider(STORAGE).unwrap().conn, None);
+
+    // Removed: no route; registered again: none inherited.
+    assert!(d.apps.remove("witmproxy").await.unwrap());
+    assert!(d.apps.provider(STORAGE).is_none());
+    assert!(d.apps.provider(PLUGINS).is_none());
+    let (_s3, _) = d.app("witmproxy").await;
+    assert!(d.apps.provider(STORAGE).is_none());
+}
+
+#[tokio::test]
+async fn served_kinds_persist_but_their_routes_do_not() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let key = ezcap::Keypair::generate().unwrap();
+    let configured = [("witmproxy", key.public())];
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    let (s, _) = bind_on(&mut d, "witmproxy", &key).await;
+    let digest = client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    let held = client::request_for(
+        &s,
+        (),
+        "p",
+        &provided("witmproxy", &format!("{STORAGE}.get"), Some("p")),
+        &scope(r#"call.args.key == "k""#),
+        "r",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    drop(d);
+
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    // The grant came back with its environment, and admits as before.
+    {
+        let mut grants = d.grants.lock().unwrap();
+        let pg = grants
+            .provided_grant(&held.token)
+            .expect("restored with its instance");
+        assert_eq!(pg.request.declaration.as_deref(), Some(digest.as_str()));
+        assert_eq!(
+            (pg.holder_kind.as_str(), pg.holder_id.as_str()),
+            ("installed-app", "witmproxy:p")
+        );
+        assert!(grants
+            .admit(&held.token, AdmitCallAlias::new("get").arg("key", "k"))
+            .is_ok());
+        assert!(grants
+            .admit(&held.token, AdmitCallAlias::new("get").arg("key", "j"))
+            .is_err());
+    }
+    // Nobody serves until the application declares again, though the
+    // declaration still says what it serves.
+    assert!(d.apps.provider(STORAGE).is_none());
+    d.broker
+        .request(
+            ReqCtx::default(),
+            provided("witmproxy", PLUGINS, None),
+            "r".into(),
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("still a served kind");
+    let (s, conn) = bind_on(&mut d, "witmproxy", &key).await;
+    client::declare(&s, (), &witmproxy_serving())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.apps.provider(STORAGE).unwrap().conn, Some(conn));
+}
+
+#[test]
+fn declaration_rows_from_before_serving_still_load() {
+    let old = br#"{"digest":"sha256:x","kinds":["a:b/c"],"opaque":[],"seq":3,"wit":""}"#;
+    let row: Declared = serde_json::from_slice(old).expect("an old row loads");
+    assert!(row.serve.is_empty());
+    assert_eq!(row.typed(), vec!["a:b/c".to_string()]);
+}
+
+#[tokio::test]
+async fn the_gate_refuses_grants_it_cannot_forward() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("witmproxy").await;
+    let decl = Declaration {
+        opaque: vec![EVENT.into()],
+        ..witmproxy_serving()
+    };
+    client::declare(&s, (), &decl).await.unwrap().unwrap();
+    let opaque = client::request_for(
+        &s,
+        (),
+        "p",
+        &provided("witmproxy", EVENT, None),
+        &scope("true"),
+        "r",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let served = client::request_for(
+        &s,
+        (),
+        "p",
+        &provided("witmproxy", PLUGINS, None),
+        &scope("true"),
+        "r",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let native = d.grants.lock().unwrap().issue(
+        CapabilityKind::Inference(InferenceRequest { models: vec![] }),
+        "inference".into(),
+        Duration::from_secs(60),
+        anonymous_principal(),
+    );
+    let mut grants = d.grants.lock().unwrap();
+    assert!(matches!(
+        grants.provided_grant("no-such-token"),
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(matches!(
+        grants.provided_grant(&native),
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(matches!(
+        grants.provided_grant(&opaque.token),
+        Err(Denied::Unsupported(_))
+    ));
+    assert!(grants.provided_grant(&served.token).is_ok());
+    // Revoked: gone from the store, so refused like an unknown token.
+    grants.revoke(&served.token);
+    assert!(matches!(
+        grants.provided_grant(&served.token),
+        Err(Denied::Revoked | Denied::NotAuthorized)
+    ));
+}
+
+// ------------------------------------------------------------------------------
 // The host review's grant-store items (m49/6, m49/9)
 // ------------------------------------------------------------------------------
 

@@ -32,9 +32,18 @@ the RFC's milestone statuses, not here.
   capabilities (see the editor brief).
 - **A peer's novel capability used where it lives.** Certificates and
   `redeem-at` forward inference and process calls to another daemon; a
-  novel interface (`example:links/links`) is not forwarded yet. Needs the
-  generic forwarding the shipped kinds have, plus the peer's consent to
-  what a remote may ask of its vault.
+  novel interface (`example:links/links`) is not forwarded yet. The
+  `provided` route (`provided.md`) is now the generic half: the daemon
+  serves an interface it does not implement, gates each call against a
+  grant with a WIT-driven decoder (no wasmtime store, values only), and
+  forwards it over a connection the provider opened, the token replaced by
+  a call context. What is missing for a peer: a route whose provider is a
+  remote daemon (an iroh connection rather than an application's session,
+  the remote's certificate as the credential), interfaces with resources
+  (the handle registry spanning two processes), streams and futures (the
+  relay buffers values only), the peer's consent to what a remote may ask
+  of its vault, and a diagnostic channel so a caller can tell "denied"
+  from "unreachable".
 
 ## Small and known
 

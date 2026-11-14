@@ -32,9 +32,10 @@ pub mod watch;
 
 /// LLM inference through the host's configured providers (`inference.wit`).
 pub mod inference;
+/// The daemon's serving layer — every capability on one wRPC server per transport.
+pub mod provided_serve;
 /// The inference backends and their streaming clients.
 pub mod providers;
-/// The daemon's serving layer — every capability on one wRPC server per transport.
 pub mod serve;
 
 /// One-call daemon bring-up (seed jail + build providers + serve), shared by the
@@ -51,6 +52,8 @@ mod capability_tests;
 mod daemon_tests;
 #[cfg(test)]
 mod iroh_tests;
+#[cfg(test)]
+mod provided_tests;
 #[cfg(test)]
 mod remote_tests;
 
@@ -83,6 +86,7 @@ pub mod registry;
 pub mod remote;
 /// Scaffolds for authoring capabilities (`icanhaz capability new|wrap`).
 pub mod scaffold;
+pub mod wit_value;
 /// The multiplexed WebSocket client a native program uses to talk to a daemon.
 /// It lives in `icanhaz-client` (what an application embeds without linking
 /// the daemon); re-exported here so the command line and the tests keep
