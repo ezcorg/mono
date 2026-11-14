@@ -476,6 +476,12 @@ impl MuxClient {
                     self.inner.url
                 )));
             }
+            // Proved: the daemon's streams are served on this socket from
+            // here on. Before the declare below, not after its reply: the
+            // daemon moves the route to this session while the declare runs,
+            // so a call forwarded in that window would otherwise be reset
+            // (host review of provided, item 12).
+            conn.shared.proved.store(true, Ordering::Release);
             // The daemon forwards an application's calls to the last
             // session that declared its interfaces: every socket declares
             // again, so a reconnect moves the route with it.
@@ -499,11 +505,6 @@ impl MuxClient {
             }
         }
         pending.adopt();
-        // The daemon's streams are served from here on, and only if this
-        // socket proved a session.
-        if self.inner.session.is_some() {
-            conn.shared.proved.store(true, Ordering::Release);
-        }
         *slot = Some(conn.clone());
         Ok(conn)
     }

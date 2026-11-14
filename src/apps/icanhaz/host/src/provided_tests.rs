@@ -194,6 +194,8 @@ struct Daemon {
     ready: Ready,
     /// The in-memory client of the embedded application `kvapp`.
     local: icanhaz_client::LocalClient,
+    /// The daemon's applications, once it runs.
+    apps: Arc<std::sync::OnceLock<icanhaz_broker::applications::Applications>>,
 }
 
 impl Daemon {
@@ -232,6 +234,7 @@ async fn start_at(dir: &Path, key: &ezcap::Keypair, local_app: &str, bind: &str)
     let services = Services::open_in(dir, Some(&source))
         .await
         .expect("open the data directory");
+    let apps = Arc::clone(&services.applications);
     let task = tokio::spawn(daemon::run(
         config,
         GrantStore::shared(),
@@ -245,7 +248,12 @@ async fn start_at(dir: &Path, key: &ezcap::Keypair, local_app: &str, bind: &str)
         Ok(Err(_)) => panic!("the daemon stopped: {:?}", task.await.expect("daemon task")),
         Err(_) => panic!("the daemon was not ready within {START:?}"),
     };
-    Daemon { task, ready, local }
+    Daemon {
+        task,
+        ready,
+        local,
+        apps,
+    }
 }
 
 /// `kvapp` on the daemon's WebSocket: an authenticated session that serves
@@ -878,6 +886,63 @@ async fn a_duplicate_map_key_is_refused_before_the_clause() {
     assert!(
         matches!(r, Err(icanhaz_client::CallError::Unreachable(_))),
         "a duplicate key is refused, not resolved to its last value: {r:?}"
+    );
+    d.stop().await;
+}
+
+/// Host review of provided, item 12: the daemon moves the route to a
+/// session as its `declare` runs, before the reply, and the client accepted
+/// the daemon's streams only once it had read the reply, so a call
+/// forwarded in between was reset. The socket is now taken as proved as
+/// soon as its session is established. The window is held open here: a
+/// served-hook that waits until a call went through during a second
+/// session's declare.
+#[tokio::test]
+async fn a_call_forwarded_while_the_provider_declares_is_served() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let (_first, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    // From now on, every declare waits for this.
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    d.apps.get().expect("running").on_served({
+        let (release, entered) = (Arc::clone(&release), Arc::clone(&entered));
+        Arc::new(move |_served| {
+            let (release, entered) = (Arc::clone(&release), Arc::clone(&entered));
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+            })
+        })
+    });
+    // A second session of the same application declares: the route is
+    // its socket while that declare waits.
+    let second = tokio::spawn({
+        let url = d.ws_url();
+        let identity = d.ready.identity;
+        let key = key.clone();
+        async move {
+            let (srv, _t) = kv_server(Kv::default()).await;
+            let mux =
+                MuxClient::authenticated(&url, Session::new("kvapp", key, FixedPin(identity)))
+                    .expect("url")
+                    .serving(srv)
+                    .declaring(kv_declaration());
+            mux.establish().await.map(|()| mux)
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .expect("the second session is declaring");
+    let r = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    release.notify_one();
+    let _second = second.await.expect("task").expect("established");
+    assert!(
+        matches!(r, Ok(Ok(None))),
+        "the call forwarded to the declaring session is served: {r:?}"
     );
     d.stop().await;
 }
