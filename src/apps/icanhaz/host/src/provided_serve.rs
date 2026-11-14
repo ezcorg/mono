@@ -128,6 +128,9 @@ pub const MAX_PARAMS: usize = 1 << 20;
 pub const MAX_REPLY: usize = 4 << 20;
 /// Forwarded calls in flight to one provider at once; one more fails at once.
 pub const MAX_IN_FLIGHT: usize = 64;
+/// Of those, at most this many for one grant (host review of provided,
+/// item 9): one holder cannot take every slot.
+pub const MAX_IN_FLIGHT_PER_GRANT: usize = 16;
 /// One deadline over a forwarded call: reading its parameters, the forward,
 /// and the reply.
 pub const DEADLINE: Duration = Duration::from_secs(10);
@@ -399,7 +402,7 @@ impl ProvidedServe {
         // (host review of provided, item 7): a call past the cap costs no
         // parameters' worth of memory.
         let permit = self
-            .permit(&route.served.app)
+            .permit(&route.served.app, &token)
             .context("take a slot among the provider's calls")?;
 
         // Then the rest of the parameters, decoded by the declared WIT.
@@ -466,6 +469,9 @@ impl ProvidedServe {
                 .await
                 .context("read the provider's reply")?;
             drop(provider_tx);
+            // The provider has answered: its slot is free before the reply
+            // is written (a caller that does not read cannot hold it).
+            drop(permit);
             tx.write_all(&reply)
                 .await
                 .context("relay the reply to the caller")?;
@@ -475,7 +481,6 @@ impl ProvidedServe {
             res = relay => res.context("forward the call")?,
             () = caller_gone => anyhow::bail!("the caller went away"),
         }
-        drop(permit);
         Ok(())
     }
 
@@ -536,15 +541,42 @@ impl ProvidedServe {
     }
 
     /// A slot among the provider's calls in flight, or a refusal at once.
-    fn permit(&self, app: &str) -> anyhow::Result<tokio::sync::OwnedSemaphorePermit> {
-        let semaphore = Arc::clone(
-            lock(&self.inner.in_flight)
-                .entry(app.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT))),
-        );
-        semaphore
+    /// A slot among `app`'s calls in flight and one among `token`'s share
+    /// of them (item 9), or a refusal at once.
+    fn permit(&self, app: &str, token: &str) -> anyhow::Result<Slot> {
+        let (provider, grant) = {
+            let mut in_flight = lock(&self.inner.in_flight);
+            // Forget idle grants' shares now and then: a share whose every
+            // permit is back holds nothing.
+            if in_flight.len() > 4096 {
+                in_flight.retain(|key, s| {
+                    !key.starts_with("grant:") || s.available_permits() < MAX_IN_FLIGHT_PER_GRANT
+                });
+            }
+            let provider = Arc::clone(
+                in_flight
+                    .entry(format!("app:{app}"))
+                    .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT))),
+            );
+            let grant = Arc::clone(
+                in_flight
+                    .entry(format!("grant:{}", CallContext::grant_digest(token)))
+                    .or_insert_with(|| {
+                        Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_PER_GRANT))
+                    }),
+            );
+            (provider, grant)
+        };
+        let grant = grant.try_acquire_owned().map_err(|_| {
+            anyhow::anyhow!("this grant has {MAX_IN_FLIGHT_PER_GRANT} calls in flight")
+        })?;
+        let provider = provider
             .try_acquire_owned()
-            .map_err(|_| anyhow::anyhow!("`{app}` has {MAX_IN_FLIGHT} calls in flight"))
+            .map_err(|_| anyhow::anyhow!("`{app}` has {MAX_IN_FLIGHT} calls in flight"))?;
+        Ok(Slot {
+            _provider: provider,
+            _grant: grant,
+        })
     }
 
     /// Invoke `instance#func` on the provider `served` names: a stream on
@@ -594,6 +626,13 @@ impl ProvidedServe {
             }
         }
     }
+}
+
+/// A forwarded call's places among its provider's and its grant's calls in
+/// flight, given back when dropped.
+struct Slot {
+    _provider: tokio::sync::OwnedSemaphorePermit,
+    _grant: tokio::sync::OwnedSemaphorePermit,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -611,9 +611,22 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
     let callers: Vec<Client> = (0..4)
         .map(|_| Client::from(MuxClient::lazy(&d.ws_url()).expect("url")))
         .collect();
+    // Over grants too: one grant has a share of the provider's slots
+    // (item 9).
+    let mut tokens = Vec::new();
+    for g in 0..max.div_ceil(crate::provided_serve::MAX_IN_FLIGHT_PER_GRANT) {
+        tokens.push(
+            grant(
+                &caller,
+                provided("kvapp", KV, Some(&format!("s{g}"))),
+                "true",
+            )
+            .await,
+        );
+    }
     for i in 0..max {
         let caller = callers[i % callers.len()].clone();
-        let token = token.clone();
+        let token = tokens[i % tokens.len()].clone();
         stalls.push(tokio::spawn(async move {
             Client::call(CALL, kv::stall(&caller, (), &token)).await
         }));
@@ -1024,9 +1037,22 @@ async fn past_the_provider_cap_no_parameters_are_read() {
         .map(|_| Client::from(MuxClient::lazy(&d.ws_url()).expect("url")))
         .collect();
     let mut stalls = Vec::new();
+    // Over grants too: one grant has a share of the provider's slots
+    // (item 9).
+    let mut tokens = Vec::new();
+    for g in 0..max.div_ceil(crate::provided_serve::MAX_IN_FLIGHT_PER_GRANT) {
+        tokens.push(
+            grant(
+                &caller,
+                provided("kvapp", KV, Some(&format!("s{g}"))),
+                "true",
+            )
+            .await,
+        );
+    }
     for i in 0..max {
         let caller = callers[i % callers.len()].clone();
-        let token = token.clone();
+        let token = tokens[i % tokens.len()].clone();
         stalls.push(tokio::spawn(async move {
             Client::call(CALL, kv::stall(&caller, (), &token)).await
         }));
@@ -1077,6 +1103,51 @@ async fn past_the_provider_cap_no_parameters_are_read() {
         "refused at once, not after the parameters' deadline ({:?})",
         started.elapsed()
     );
+    provider.close().await;
+    for s in stalls {
+        let _ = s.await;
+    }
+    d.stop().await;
+}
+
+/// Host review of provided, item 9: one holder could take all of the
+/// provider's 64 slots. Each grant has a share of them: past it that
+/// grant's next call fails at once while another grant's goes through.
+#[tokio::test]
+async fn one_grant_cannot_take_every_slot() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let kv_state = Kv::default();
+    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let hog = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    let other = grant(&caller, provided("kvapp", KV, Some("q")), "true").await;
+    let share = crate::provided_serve::MAX_IN_FLIGHT_PER_GRANT;
+    let callers: Vec<Client> = (0..2)
+        .map(|_| Client::from(MuxClient::lazy(&d.ws_url()).expect("url")))
+        .collect();
+    let mut stalls = Vec::new();
+    for i in 0..share {
+        let caller = callers[i % callers.len()].clone();
+        let hog = hog.clone();
+        stalls.push(tokio::spawn(async move {
+            Client::call(CALL, kv::stall(&caller, (), &hog)).await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while kv_state.stalled.load(Ordering::SeqCst) < share {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the grant's share reached the provider");
+    let started = Instant::now();
+    let r = Client::call(CALL, kv::get(&caller, (), &hog, "k")).await;
+    assert!(r.is_err(), "past its share the grant is refused: {r:?}");
+    assert!(started.elapsed() < Duration::from_secs(2), "at once");
+    let r = Client::call(CALL, kv::get(&caller, (), &other, "k")).await;
+    assert!(matches!(r, Ok(Ok(None))), "another grant is served: {r:?}");
     provider.close().await;
     for s in stalls {
         let _ = s.await;
