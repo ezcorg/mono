@@ -980,3 +980,139 @@ async fn the_registry_survives_a_guest_panic_and_keeps_serving() -> Result<()> {
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// The event's time and a body's relay (host review 11, finding 2)
+// ---------------------------------------------------------------------------
+
+/// A content event whose upstream body is `chunks` pieces `every` apart,
+/// then (if `stall`) nothing more for ever.
+fn dribbled_content(chunks: usize, every: Duration, stall: bool) -> Result<Box<dyn Event>> {
+    use crate::events::content::InboundContent;
+    use http_body_util::BodyExt;
+    let frames = futures::stream::unfold(0usize, move |i| async move {
+        if i == chunks {
+            if stall {
+                std::future::pending::<()>().await;
+            }
+            return None;
+        }
+        tokio::time::sleep(every).await;
+        Some((
+            Ok::<_, wasmtime_wasi_http::p3::bindings::http::types::ErrorCode>(
+                http_body::Frame::data(Bytes::from(format!("<p>chunk {i}</p>"))),
+            ),
+            i + 1,
+        ))
+    });
+    let body = http_body_util::StreamBody::new(frames).boxed_unsync();
+    let (parts, _) = hyper::Response::new(()).into_parts();
+    Ok(Box::new(InboundContent::new(
+        parts,
+        "text/html".to_string(),
+        body,
+        test_request_context(),
+    )?))
+}
+
+/// The plugin's own time (`timeout_ms`) is `handle`'s; a body that keeps
+/// arriving after it returned is relayed whole, however long it takes in
+/// all: here 1.6 s of body under a 500 ms timeout, behind the test
+/// component, which reads the body and writes it back after its comment.
+#[tokio::test]
+async fn a_body_arriving_past_the_timeout_is_relayed_whole() -> Result<()> {
+    use http_body_util::BodyExt;
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        timeout_ms: 500,
+        ..ResolvedLimits::DEFAULTS
+    });
+    crate::test_utils::register_test_component(&registry).await?;
+    let event = dribbled_content(8, Duration::from_millis(200), false)?;
+    assert_plugin_will_run(&registry, &*event);
+    let (event, mut store) = registry
+        .handle_event(event)
+        .await
+        .expect("a body that keeps moving is not cut at the plugin's timeout");
+    let crate::wasm::bindgen::Event::InboundContent(content) = event else {
+        panic!("a content event")
+    };
+    let content = store.data_mut().table.delete(content)?;
+    let body = content
+        .into_response()?
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("Processed by"), "{text}");
+    for i in 0..8 {
+        assert!(
+            text.contains(&format!("<p>chunk {i}</p>")),
+            "chunk {i}: {text}"
+        );
+    }
+    Ok(())
+}
+
+/// An upstream that stalls mid-body: nothing moves for longer than the
+/// timeout, so the relay is cut, and the event fails as a timeout does.
+#[tokio::test]
+async fn an_upstream_stalling_mid_body_ends_the_event() -> Result<()> {
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        timeout_ms: 500,
+        ..ResolvedLimits::DEFAULTS
+    });
+    crate::test_utils::register_test_component(&registry).await?;
+    let event = dribbled_content(2, Duration::from_millis(100), true)?;
+    assert_plugin_will_run(&registry, &*event);
+    let started = Instant::now();
+    let result = registry.handle_event(event).await;
+    let elapsed = started.elapsed();
+    assert!(result.is_err(), "a stalled body ends the event");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "cut about the timeout after the last chunk: {elapsed:?}"
+    );
+    Ok(())
+}
+
+/// Background work that moves no body (a writer held by a task that never
+/// ends, or one that spins without yielding) is cut about the timeout
+/// after `handle` returned, and the event fails closed.
+#[tokio::test]
+async fn background_work_that_moves_no_body_is_cut() -> Result<()> {
+    for mode in ["stall-body", "spin-body"] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            max_fuel: 0,
+            timeout_ms: 500,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(
+            &registry,
+            mode,
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let event = dribbled_content(1, Duration::from_millis(1), false)?;
+        assert_plugin_will_run(&registry, &*event);
+        let started = Instant::now();
+        let result = registry.handle_event(event).await;
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "{mode}: the event fails closed");
+        assert!(
+            elapsed >= Duration::from_millis(400) && elapsed < Duration::from_secs(5),
+            "{mode}: cut after the bound: {elapsed:?} ({:#})",
+            result
+                .as_ref()
+                .err()
+                .map(|e| format!("{e:#}"))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}

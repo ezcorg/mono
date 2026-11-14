@@ -84,6 +84,15 @@ enum Mode {
     /// unrelated to the size of the request that triggered the event, so
     /// without a cap the proxy becomes an amplifier.
     BodyBomb,
+    /// Replace the body with a stream whose writer is held by a task that
+    /// never finishes and never writes (it yields, for ever): background
+    /// work that moves no body after `handle` has returned. The host must
+    /// still end it.
+    StallBody,
+    /// Replace the body with a stream whose writer task spins without
+    /// yielding: only the epoch deadline can stop it once `handle` has
+    /// returned.
+    SpinBody,
 }
 
 impl Mode {
@@ -96,6 +105,8 @@ impl Mode {
             "log-inject" => Self::LogInject,
             "logger-rebind" => Self::LoggerRebind,
             "body-bomb" => Self::BodyBomb,
+            "stall-body" => Self::StallBody,
+            "spin-body" => Self::SpinBody,
             "terminate" => Self::Terminate,
             "panic" => Self::Panic,
             "panic-mid-body" => Self::PanicMidBody,
@@ -253,6 +264,35 @@ impl GuestPlugin for PluginInstance {
             _ => {}
         }
 
+        if matches!(self.mode, Mode::StallBody | Mode::SpinBody) {
+            return match ev {
+                Event::InboundContent(content) => {
+                    let (body_tx, body_rx) = wit_stream::new();
+                    let spin = self.mode == Mode::SpinBody;
+                    wit_bindgen::spawn_local(async move {
+                        // Holding the writer: the body never ends.
+                        let _held = body_tx;
+                        if spin {
+                            let mut x: u64 = 0;
+                            loop {
+                                x = x.wrapping_add(1);
+                                std::hint::black_box(x);
+                            }
+                        }
+                        // Yielding for ever: a never-woken `pending` is a
+                        // guest deadlock the runtime aborts, which is not
+                        // the case wanted here (busy, polite, useless).
+                        loop {
+                            wit_bindgen::yield_async().await;
+                        }
+                    });
+                    content.set_body(body_rx).await;
+                    Ok(Some(Event::InboundContent(content)))
+                }
+                other => Ok(Some(other)),
+            };
+        }
+
         if self.mode == Mode::BodyBomb {
             return match ev {
                 Event::InboundContent(content) => {
@@ -281,6 +321,8 @@ impl GuestPlugin for PluginInstance {
         match self.mode {
             Mode::Passthrough
             | Mode::BodyBomb
+            | Mode::StallBody
+            | Mode::SpinBody
             | Mode::Terminate
             | Mode::ErrorConfig
             | Mode::ErrorCapability
