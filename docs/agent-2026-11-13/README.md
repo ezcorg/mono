@@ -183,8 +183,8 @@ stream. No feature work on the lead until 1 and 2 landed.
 | E6 | review 4: the registry serves any stored component by digest | the same round | building |
 | E7 | review 4: `components.published` ignores the caller | the same round | building |
 | E11, E12 | review 4: refused invocation ids grow without bound; a one-shot visibility migration; conventions | the same round | building |
-| E1 | review 4: a reservation undercounts input | accounting builder, after the access round | queued |
-| E2 | review 4: a stream ending before its usage frame is under-charged | the same | queued |
+| E1 | review 4: a reservation undercounts input | `080a62af`: a token a byte of everything sent plus fixed overheads; requests capped at 1,024 messages and 1 MiB | landed |
+| E2 | review 4: a stream ending before its usage frame is under-charged | `cce322d3`: settles at the larger of the estimate and what the provider reported; the provider's request is dropped when the caller goes | landed |
 | E4, E9, E10 | review 4: the pending-hello table is global; the identity file's owner is not checked; `Channel::tcp` does not canonicalise addresses | trust builder, with the iroh stream | queued |
 
 ## Unfinished
