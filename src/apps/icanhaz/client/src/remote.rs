@@ -94,10 +94,42 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 /// prompt error to every caller, as the socket transports make it.
 pub const REDIAL_AFTER: Duration = Duration::from_secs(5);
 
+/// The one way icanhaz builds an iroh endpoint, the daemon's and an
+/// application's alike: the node key `keypair`, iroh's `Minimal` preset (no
+/// relays, no address lookup: peers are dialled at the addresses their
+/// locator names, and no third party learns of either end), and the port
+/// mapper **off** (host review of the iroh stream, item 4: with it on,
+/// `bind` asked the router, by UPnP, PCP and NAT-PMP, to open a public port
+/// to this machine). Disabled in configuration rather than by building iroh
+/// without its `portmapper` feature: another crate in the build (the vendored
+/// `wrpc-transport-iroh`) depends on iroh with default features, and cargo's
+/// feature unification would turn it back on. What remains on is iroh's net
+/// report over relays, which with no relays configured does nothing.
+/// `bind`: one address to bind (an interface, or a fixed port), else any.
+pub fn endpoint_builder(
+    keypair: &ezcap::Keypair,
+    bind: Option<std::net::SocketAddr>,
+) -> anyhow::Result<iroh::endpoint::Builder> {
+    let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(iroh::SecretKey::from_bytes(&keypair.to_bytes()))
+        .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+    if let Some(addr) = bind {
+        builder = builder
+            .clear_ip_transports()
+            .bind_addr(addr)
+            .map_err(|e| anyhow::anyhow!("{e}"))
+            .with_context(|| format!("bind the iroh endpoint to {addr}"))?;
+    }
+    Ok(builder)
+}
+
 /// An iroh endpoint whose node key is `keypair` (an application's key), for
-/// dialling daemons. No relays, no discovery: a daemon is dialled at the
-/// addresses its locator names.
-pub async fn bind_endpoint(keypair: &ezcap::Keypair) -> anyhow::Result<iroh::Endpoint> {
+/// dialling daemons ([`endpoint_builder`]: no relays, no address lookup, no
+/// port mapper), bound to `bind` when given.
+pub async fn bind_endpoint(
+    keypair: &ezcap::Keypair,
+    bind: Option<std::net::SocketAddr>,
+) -> anyhow::Result<iroh::Endpoint> {
     let transport = iroh::endpoint::QuicTransportConfig::builder()
         .keep_alive_interval(KEEPALIVE)
         .max_idle_timeout(Some(
@@ -107,8 +139,8 @@ pub async fn bind_endpoint(keypair: &ezcap::Keypair) -> anyhow::Result<iroh::End
                 .context("express the idle timeout")?,
         ))
         .build();
-    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(&keypair.to_bytes()))
+    endpoint_builder(keypair, bind)
+        .context("configure the iroh endpoint")?
         .transport_config(transport)
         .bind()
         .await

@@ -263,7 +263,10 @@ nothing, so nothing is granted.
   connection. The daemon must know witmproxy: give it up front
   (`ICANHAZ_APPLICATION=witmproxy=<public key>`), or approve witmproxy's node
   id as a host in the tray first, after which it can register (with a
-  prompt). UDP must reach the daemon's address; relays are off.
+  prompt). UDP must reach the daemon's address: relays, address lookup and
+  iroh's port mapper are off on both ends, so neither asks a router to open
+  a port (`--plugins-icanhaz-iroh-bind` and `ICANHAZ_IROH_BIND` pin each
+  endpoint to one address, for a firewall rule).
 
 Plugin settings live at the daemon in every mode with one, where only
 witmproxy's own session reads and writes them: a local process on the same

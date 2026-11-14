@@ -494,7 +494,19 @@ pub async fn start_for_command(
 /// there yet is not fatal (the first call connects); one that refuses
 /// witmproxy is.
 #[cfg(feature = "remote")]
-async fn connect_iroh(locator: &str, pin: Option<&str>, instance_root: &Path) -> Result<Icanhaz> {
+async fn connect_iroh(
+    locator: &str,
+    pin: Option<&str>,
+    bind: Option<&str>,
+    instance_root: &Path,
+) -> Result<Icanhaz> {
+    let bind: Option<std::net::SocketAddr> = bind
+        .map(|b| {
+            b.trim()
+                .parse()
+                .with_context(|| format!("read --plugins-icanhaz-iroh-bind `{b}`"))
+        })
+        .transpose()?;
     let identity = icanhaz_client::remote::locator_identity(locator)
         .with_context(|| format!("read --plugins-icanhaz `{locator}`"))?;
     let address = format!("iroh:{identity}");
@@ -525,7 +537,7 @@ async fn connect_iroh(locator: &str, pin: Option<&str>, instance_root: &Path) ->
         "trusting the icanhaz daemon over iroh as its node id"
     );
     let key = application_key(instance_root).context("load witmproxy's key")?;
-    let endpoint = icanhaz_client::remote::bind_endpoint(&key)
+    let endpoint = icanhaz_client::remote::bind_endpoint(&key, bind)
         .await
         .context("bind witmproxy's iroh endpoint")?;
     let session = icanhaz_client::Session::new(daemons::APPLICATION, key, pins.trusting(identity))
@@ -603,9 +615,14 @@ async fn start_mode(
         })),
         #[cfg(feature = "remote")]
         Mode::Iroh(locator) => Ok(Some(Running {
-            icanhaz: connect_iroh(&locator, options.pin.as_deref(), instance_root)
-                .await
-                .context("connect to the icanhaz daemon over iroh")?,
+            icanhaz: connect_iroh(
+                &locator,
+                options.pin.as_deref(),
+                options.iroh_bind.as_deref(),
+                instance_root,
+            )
+            .await
+            .context("connect to the icanhaz daemon over iroh")?,
             daemon: None,
         })),
         #[cfg(not(feature = "remote"))]

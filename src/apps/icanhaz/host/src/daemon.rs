@@ -63,6 +63,9 @@ pub struct DaemonConfig {
     /// broker's identity: the same key signs certificates and authenticates
     /// the QUIC handshake, so a certificate's issuer is its locator.
     pub iroh: bool,
+    /// Where the iroh endpoint binds (`ICANHAZ_IROH_BIND`): one address, an
+    /// interface or a fixed port; `None` binds any.
+    pub iroh_bind: Option<SocketAddr>,
     /// Seed the demo tree under `root` (a file inside the jail, one outside,
     /// a small crate). The standalone daemon does, for the browser demo; an
     /// embedded one does not.
@@ -128,6 +131,7 @@ impl DaemonConfig {
             key: None,
             consent_label: String::new(),
             iroh: false,
+            iroh_bind: None,
             seed_demo: false,
             banner: false,
             browsers: false,
@@ -634,7 +638,7 @@ pub async fn run(
     }
 
     let iroh_ep = if config.iroh {
-        match crate::iroh::bind_endpoint(&broker_key, None).await {
+        match crate::iroh::bind_endpoint(&broker_key, config.iroh_bind).await {
             Ok(ep) => Some(ep),
             Err(e) => {
                 tracing::warn!(error = %e, "iroh endpoint unavailable; serving WebSocket + WebTransport only");

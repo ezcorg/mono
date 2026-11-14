@@ -85,6 +85,9 @@ fn daemon_config() -> DaemonConfig {
         iroh: std::env::var("ICANHAZ_IROH")
             .map(|v| v != "0")
             .unwrap_or(true),
+        iroh_bind: std::env::var("ICANHAZ_IROH_BIND")
+            .ok()
+            .map(|b| b.parse().expect("invalid ICANHAZ_IROH_BIND")),
         // As before the embedding options existed: the demo tree, the banner,
         // browsers on the WebSocket port, no in-memory transport.
         seed_demo: true,

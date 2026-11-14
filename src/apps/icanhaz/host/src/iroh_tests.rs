@@ -270,3 +270,62 @@ async fn streams_before_a_session_are_few() {
     assert!(next.is_err(), "the stream past the bound waits");
     server.abort();
 }
+
+/// Host review of the iroh stream, item 4: binding the daemon's endpoint,
+/// or an application's, must not ask the router to open a port. As found, iroh's port mapper
+/// was on, and `bind` started a mapping task (UPnP, PCP, NAT-PMP). No
+/// network is needed to see it: the port mapper's own events are recorded
+/// while the endpoint binds and runs a moment.
+#[tokio::test]
+async fn binding_the_endpoint_asks_no_router_for_a_port() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    #[derive(Clone, Default)]
+    struct Targets(Arc<Mutex<Vec<String>>>);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Targets {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(event.metadata().target().to_string());
+        }
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _: &tracing::span::Id,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(attrs.metadata().target().to_string());
+        }
+    }
+    let targets = Targets::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(targets.clone())
+        .with(tracing_subscriber::filter::LevelFilter::TRACE);
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let key = ezcap::Keypair::generate().expect("key");
+    let ep = crate::iroh::bind_endpoint(&key, None).await.expect("bind");
+    // An application's endpoint, the same.
+    let app = icanhaz_client::remote::bind_endpoint(&key, None)
+        .await
+        .expect("bind");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop((ep, app));
+    let seen = targets.0.lock().unwrap().clone();
+    let mapped: Vec<&String> = seen
+        .iter()
+        .filter(|t| t.starts_with("portmapper"))
+        .collect();
+    assert!(
+        mapped.is_empty(),
+        "the port mapper ran: {} events, e.g. {:?}",
+        mapped.len(),
+        mapped.first()
+    );
+}

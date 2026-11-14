@@ -788,6 +788,11 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
     pub icanhaz_pin: Option<String>,
 
+    /// iroh:: the address witmproxy's iroh endpoint binds (`<ip>:<port>`:
+    /// an interface, or a fixed port for a firewall rule). Unset: any.
+    #[arg(long = "plugins-icanhaz-iroh-bind", env = "PLUGINS_ICANHAZ_IROH_BIND")]
+    pub icanhaz_iroh_bind: Option<String>,
+
     /// embedded, child, ws://, unix:: how many seconds witmproxy's copy of
     /// its plugins' grants is trusted after icanhaz last answered. The
     /// default, 0, trusts it for as long as the daemon is away, so a filter
@@ -1399,6 +1404,11 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
     pub icanhaz_pin: Option<String>,
 
+    /// iroh:: the address witmproxy's iroh endpoint binds (`<ip>:<port>`:
+    /// an interface, or a fixed port for a firewall rule). Unset: any.
+    #[arg(long = "plugins-icanhaz-iroh-bind", env = "PLUGINS_ICANHAZ_IROH_BIND")]
+    pub icanhaz_iroh_bind: Option<String>,
+
     /// embedded, child, ws://, unix:: how many seconds witmproxy's copy of
     /// its plugins' grants is trusted after icanhaz last answered. The
     /// default, 0, trusts it for as long as the daemon is away, so a filter
@@ -1436,6 +1446,7 @@ impl PluginScopedConfig {
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
+            iroh_bind: self.icanhaz_iroh_bind.clone(),
             lease: self.icanhaz_lease,
             inference_timeout_ms: self.inference_timeout_ms,
         }
@@ -1460,6 +1471,8 @@ pub struct IcanhazOptions {
     /// `--plugins-icanhaz-pin`: the identity to trust for a daemon somebody
     /// else runs.
     pub pin: Option<String>,
+    /// `--plugins-icanhaz-iroh-bind`: where witmproxy's iroh endpoint binds.
+    pub iroh_bind: Option<String>,
     /// `--plugins-icanhaz-lease`: seconds the mirror is trusted after the
     /// daemon last answered; unset or `0` for as long as it is away.
     pub lease: Option<u64>,
@@ -1478,6 +1491,7 @@ impl PluginConfig {
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
+            iroh_bind: self.icanhaz_iroh_bind.clone(),
             lease: self.icanhaz_lease,
             inference_timeout_ms: self.inference_timeout_ms,
         }

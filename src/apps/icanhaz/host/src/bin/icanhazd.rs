@@ -45,6 +45,10 @@
 //!   `ICANHAZ_READY [unix:<path>] [ws://127.0.0.1:<port>] identity=<base64url key>`
 //!   (`none` in place of both when no WebSocket is served);
 //! - `ICANHAZ_WT_BIND=none` and `ICANHAZ_IROH=0` serve neither;
+//!   `ICANHAZ_IROH_BIND=<ip:port>` binds the iroh endpoint to one address
+//!   (an interface, a fixed port) instead of any. The endpoint uses no
+//!   relays, no address lookup and no port mapper: it asks no router to open
+//!   a port, and is reachable where its own address is;
 //!   `ICANHAZ_BROWSERS=0` closes WebSocket handshakes that carry an `Origin`;
 //! - `ICANHAZ_EXIT_WITH_PARENT=1`: exit when stdin closes, so a parent that
 //!   crashed does not leave the daemon behind (incompatible with the console
@@ -209,6 +213,10 @@ async fn main() -> anyhow::Result<()> {
         key: std::env::var("ICANHAZ_KEY").ok(),
         consent_label,
         iroh: flag("ICANHAZ_IROH", true),
+        iroh_bind: match std::env::var("ICANHAZ_IROH_BIND") {
+            Ok(bind) => Some(bind.parse().context("invalid ICANHAZ_IROH_BIND")?),
+            Err(_) => None,
+        },
         seed_demo: data_dir.is_none(),
         banner: true,
         browsers: flag("ICANHAZ_BROWSERS", true),

@@ -77,13 +77,14 @@ pub const CONNECTION_WINDOW: u32 = 8 << 20;
 pub const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The daemon's iroh endpoint: its node key is the broker's identity, its
-/// connections bounded as above, its address `bind` when given.
+/// connections bounded as above, its address `bind` when given
+/// (`ICANHAZ_IROH_BIND`), no relays, no address lookup and no port mapper
+/// ([`icanhaz_client::remote::endpoint_builder`]).
 pub async fn bind_endpoint(
     key: &ezcap::Keypair,
     bind: Option<std::net::SocketAddr>,
 ) -> anyhow::Result<iroh::Endpoint> {
     use iroh::endpoint::{QuicTransportConfig, VarInt};
-    let _ = bind;
     let transport = QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(VarInt::from_u32(STREAMS_BEFORE_SESSION))
         .max_concurrent_uni_streams(VarInt::from_u32(0))
@@ -96,8 +97,10 @@ pub async fn bind_endpoint(
                 .context("express the idle timeout")?,
         ))
         .build();
-    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
+    // No relays, no address lookup, no port mapper (the client's builder;
+    // host review of the iroh stream, item 4).
+    icanhaz_client::remote::endpoint_builder(key, bind)
+        .context("configure the iroh endpoint")?
         .alpns(vec![IROH_ALPN.to_vec()])
         .transport_config(transport)
         .bind()

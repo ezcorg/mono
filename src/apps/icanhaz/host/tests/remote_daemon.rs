@@ -102,7 +102,7 @@ async fn start(dir: &Path, key: &ezcap::Keypair, consent: &str) -> Daemon {
 }
 
 async fn client(locator: &str, key: &ezcap::Keypair, session: Option<&str>) -> IrohClient {
-    let endpoint = bind_endpoint(key).await.expect("an endpoint");
+    let endpoint = bind_endpoint(key, None).await.expect("an endpoint");
     let pin = locator_identity(locator).expect("a locator");
     IrohClient::new(
         endpoint,
@@ -160,7 +160,13 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     );
     // Its `hello` is answered (the handshake is open), its `prove` for
     // `notes` with its own key is refused.
-    let own = ezcap::PublicKey::from_bytes(*bind_endpoint(&other).await.unwrap().id().as_bytes());
+    let own = ezcap::PublicKey::from_bytes(
+        *bind_endpoint(&other, None)
+            .await
+            .expect("an endpoint")
+            .id()
+            .as_bytes(),
+    );
     let pin = locator_identity(&daemon.locator).unwrap();
     let err = icanhaz_client::session::session(
         &stranger,
