@@ -350,6 +350,8 @@ impl CapabilityProvider {
 /// Custom StreamProducer for body streaming
 pub struct BodyStreamProducer {
     body: UnsyncBoxBody<Bytes, ErrorCode>,
+    /// Where an upstream failure is recorded, if anywhere.
+    failed: Option<crate::events::content::UpstreamFailure>,
     /// Remainder of a frame larger than the guest's read capacity.
     ///
     /// Held here rather than in wasmtime's host buffer. The previous code
@@ -373,6 +375,21 @@ impl BodyStreamProducer {
         Self {
             body,
             pending: None,
+            failed: None,
+        }
+    }
+
+    /// The same producer, recording an upstream failure in `slot` (the
+    /// content's: host review 11, finding 6). The guest still sees the
+    /// stream end, as before; the content's response is what fails.
+    pub fn recording_failure(mut self, slot: crate::events::content::UpstreamFailure) -> Self {
+        self.failed = Some(slot);
+        self
+    }
+
+    fn record_failure(&self, why: String) {
+        if let Some(slot) = &self.failed {
+            let _ = slot.set(why);
         }
     }
 
@@ -470,11 +487,17 @@ where
                         }
                         Err(Err(..)) => {
                             // Frame is neither data nor trailers - protocol error
+                            self.record_failure("a frame that is neither data nor trailers".into());
                             return Poll::Ready(Ok(StreamResult::Dropped));
                         }
                     }
                 }
-                Poll::Ready(Some(Err(_err))) => return Poll::Ready(Ok(StreamResult::Dropped)),
+                // To the guest, the end of what it can read (it has no error
+                // to read); recorded, so the response still fails.
+                Poll::Ready(Some(Err(err))) => {
+                    self.record_failure(format!("{err:?}"));
+                    return Poll::Ready(Ok(StreamResult::Dropped));
+                }
                 Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
                 Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
                 Poll::Pending => return Poll::Pending,
@@ -1084,6 +1107,9 @@ impl<T> HostContentWithStore<T> for WitmProxy {
             wasmtime::Error::msg("content was handed to a guest with no body attached")
         })?;
 
+        // The content (pushed back for the guest) is what becomes the
+        // response: a failure reading its body is recorded there.
+        let failure = remainder.upstream_failure();
         accessor.with(|mut access| {
             let handle = {
                 let state: &mut WitmProxyCtxView = &mut access.get();
@@ -1091,7 +1117,10 @@ impl<T> HostContentWithStore<T> for WitmProxy {
             };
             let reader = {
                 let store = &mut access.as_context_mut();
-                StreamReader::new(store, BodyStreamProducer::new(body))?
+                StreamReader::new(
+                    store,
+                    BodyStreamProducer::new(body).recording_failure(failure),
+                )?
             };
             Ok::<_, wasmtime::Error>((reader, handle))
         })

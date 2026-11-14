@@ -287,6 +287,10 @@ async fn an_upstream_failing_mid_body_fails_the_clients_read_behind_a_rewriting_
             Protocol::Http2,
         )
         .await;
+        // With the plugin the proxy may not have sent the head yet when the
+        // upstream fails (the plugin buffers): the request fails, or the
+        // body does; either is a failure, never a clean page. Without one,
+        // as before: the head (a 200), then the body fails.
         let read = async {
             let response = client
                 .get(format!(
@@ -294,8 +298,12 @@ async fn an_upstream_failing_mid_body_fails_the_clients_read_behind_a_rewriting_
                     target.listen_addr().port()
                 ))
                 .send()
-                .await
-                .expect("the response's head arrives");
+                .await;
+            let response = match response {
+                Ok(response) => response,
+                Err(err) if with_plugin => return Err(err),
+                Err(err) => panic!("without a plugin the head arrives: {err}"),
+            };
             assert!(
                 response.status().is_success(),
                 "with_plugin={with_plugin}: the failure is mid-body, after a 200: {}",

@@ -38,7 +38,18 @@ pub struct InboundContent {
     /// `Content-Encoding`/`Content-Length` headers) and callers should skip
     /// plugin content processing.
     passthrough: bool,
+    /// Why the upstream body failed, once a guest reading it saw it fail
+    /// (host review 11, finding 6). A guest sees a failure as the end of
+    /// what it reads, so its own output ends cleanly; this is how the
+    /// response still ends in an error at the client ([`into_response`]).
+    ///
+    /// [`into_response`]: InboundContent::into_response
+    upstream_failed: UpstreamFailure,
 }
+
+/// Where a body producer records that the upstream body failed, for the
+/// content it was read from (see `InboundContent::upstream_failed`).
+pub type UpstreamFailure = std::sync::Arc<std::sync::OnceLock<String>>;
 
 impl Event for InboundContent {
     fn kind(&self) -> EventKind {
@@ -136,6 +147,7 @@ impl InboundContent {
                 request,
                 body: Some(body),
                 passthrough: true,
+                upstream_failed: UpstreamFailure::default(),
             });
         }
 
@@ -147,6 +159,7 @@ impl InboundContent {
             request,
             body: Some(body),
             passthrough: false,
+            upstream_failed: UpstreamFailure::default(),
         })
     }
 
@@ -295,6 +308,7 @@ impl InboundContent {
             request,
             body: Some(body),
             passthrough: false,
+            upstream_failed: UpstreamFailure::default(),
         }
     }
 
@@ -322,6 +336,12 @@ impl InboundContent {
         self.body = Some(content);
     }
 
+    /// Where a guest's read of this content's body records an upstream
+    /// failure.
+    pub fn upstream_failure(&self) -> UpstreamFailure {
+        std::sync::Arc::clone(&self.upstream_failed)
+    }
+
     pub fn into_response(self) -> Result<Response<UnsyncBoxBody<Bytes, ErrorCode>>> {
         // Build the HTTP response using the parts
         // If data was taken, provide an empty body
@@ -335,6 +355,14 @@ impl InboundContent {
         // TODO: instrument/investigate why this is so expensive in certain cases
         // let body = InboundContent::compress(&self.parts, body)?;
 
+        // Whatever the guest wrote, a body read from a failed upstream ends
+        // in an error at the client, never as a clean, truncated page.
+        let body = FailsIfUpstreamFailed {
+            inner: body,
+            failed: self.upstream_failed,
+            done: false,
+        }
+        .boxed_unsync();
         let mut parts = self.parts;
         if !passthrough {
             // The body was decompressed (and possibly modified), so the original
@@ -343,6 +371,49 @@ impl InboundContent {
             parts.headers.remove(hyper::header::CONTENT_ENCODING);
         }
         Ok(Response::from_parts(parts, body))
+    }
+}
+
+/// The response body: `inner` (what the guest wrote, or the original), and
+/// at its end an error if the upstream failed while a guest read it.
+struct FailsIfUpstreamFailed {
+    inner: UnsyncBoxBody<Bytes, ErrorCode>,
+    failed: UpstreamFailure,
+    done: bool,
+}
+
+impl http_body::Body for FailsIfUpstreamFailed {
+    type Data = Bytes;
+    type Error = ErrorCode;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Bytes>, ErrorCode>>> {
+        use std::task::Poll;
+        if self.done {
+            return Poll::Ready(None);
+        }
+        match std::pin::Pin::new(&mut self.inner).poll_frame(cx) {
+            Poll::Ready(None) => {
+                self.done = true;
+                Poll::Ready(self.failed.get().map(|why| {
+                    Err(ErrorCode::InternalError(Some(format!(
+                        "the upstream body failed: {why}"
+                    ))))
+                }))
+            }
+            Poll::Ready(Some(Err(err))) => {
+                self.done = true;
+                Poll::Ready(Some(Err(err)))
+            }
+            other => other,
+        }
+    }
+
+    // Not `inner`'s: its end is where a recorded failure is said.
+    fn is_end_stream(&self) -> bool {
+        self.done
     }
 }
 
