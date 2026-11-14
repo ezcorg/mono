@@ -89,6 +89,8 @@ coarse at the threshold ("Unfinished" below has the rest).
 | `84bca97e`, `a3dc7efc`, `70ebe6f1`, `7f17567f`, `26163f1a` | the YouTube plugin's critique: icanhaz decides the verdict on every response (the plugin's store only when the daemon is unreachable; a refusal stops the filter); the review page answers only a navigation the user made; outcomes matched by subject; the scans linear and a crafted feed bounded (2,000 items, 1 KiB a string, 16 labels); the documented wait the real one | the stream's one code critique (ten findings) | `src/scripts/check-ytfilter.sh`; `src/scripts/check-witmproxy.sh` (`plugins/ytfilter_tests.rs`: a policy edit both ways with no model call, the daemon stopped, the annotator revoked) | landed; Opus-built; tests failing first; gated on the merged tree |
 | `docs/agent-2026-11-13/live/` | the live run: scripts, the records, screenshots ([before](shots/youtube-search-before.jpg), [after](shots/youtube-search-after.jpg), [the review page](shots/youtube-review.png)) | the brief: "a live run in Chromium through witmproxy in this VM against the real site with the real model, recorded"; m70: in the default mode | [youtube.md, "The live run"](youtube.md#the-live-run): `live/run.sh up` (a daemon the proxy owns, the default consent) or `up-standalone`, then `drive`, `down` (needs the provider key and the network) | done twice: in the default mode seven of a search's items removed with labels and reasons, none shown after the reload; against a standalone daemon six, and a policy edit at the daemon brought them back |
 | `49543844` | a Unix socket is bound through a path no longer than its own (was 44 bytes longer, so a socket path over about 64 bytes could not be bound) | the final pass: `witm run --user --plugins-icanhaz child` under a long home directory could not start its daemon | `src/scripts/check-icanhaz.sh` (`a_socket_path_near_the_limit_binds`) | landed; test failing first; by the lead; gated |
+| `38d7cd71`, `24228373`, `1e187cab`, `71595e73`, `6e74446d` | in owned modes the install is the consent: a daemon the proxy owns (`child`, `embedded`, the default consent) approves `inference` and the annotator's component grant when the proved owner asks them for its plugins, and no other native kind for anyone; no key, no model (the key is the proxy's environment); `witm plugin add` and the admin API say what an install granted; `--plugin-dir` is full authorisation, every update from it logged with digests and what changed, its permissions checked at start with a warning naming the fix, and `--plugin-dir-restrict` | the maintainer's decision (m70, m71), answering question 6 | `src/scripts/check-icanhaz.sh` (`an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_else`); `src/scripts/check-witmproxy.sh` (`plugins/inference_tests.rs` under the default consent, `an_owned_daemon_with_no_provider_spends_nothing`, `cli/plugin_dir.rs`' tests); by hand: `ICANHAZ_ANTHROPIC_API_KEY=… witm run --plugins-icanhaz child` as in the YouTube plugin's README | landed; Opus-built; the broker change read by the lead; gated on the builder's tree (the same code), the merged tree's full gate with the last landing |
+| `60238dab`, `41adf0dc`, `43a66088`, `3eba874b` | the operator of an owned child daemon may configure it: under the owned consent a `configuration` request made by the daemon's own uid on its own 0600 Unix socket is approved, and from an application session (witmproxy's included), a loopback `ws://` caller or an iroh peer it is refused; so an owned daemon's rubric, policy and provider can be set with `icanhaz capability configure … --daemon unix:<socket>`. Embedded has no socket and keeps the shipped rubric | the operator's answer (b) to the lead's question, after m70 left nobody able to edit an owned daemon's rubric | `src/scripts/check-icanhaz.sh` (`an_owned_daemon_lets_its_operator_configure_and_nobody_else`); `src/scripts/check-witmproxy.sh` (the child tests configure over the socket with the real command line) | landed; Opus-built; the broker change read by the lead |
 
 ## The cut taken
 
@@ -370,9 +372,12 @@ SESSION.md with more detail.
   to the plugin WIT therefore stops every held `plugin-storage` and
   `plugins` grant of other programs until they ask again. The fix is
   several current declarations per application at the daemon.
-- ~~An owned daemon's default consent refuses inference and annotate~~
-  (question 6): decided (m70), an owned daemon approves what its owner's
-  installed plugins ask; see inference.md, "Owned daemons".
+- **An embedded daemon's rubric cannot be edited**: it serves no socket
+  for the operator's command line, and the rubric has no environment
+  variables. Under `embedded` the annotator runs the shipped rubric and
+  policy; a user who wants their own runs `child` (configure on its
+  socket) or a standalone daemon. Rubric values through witmproxy's own
+  configuration are in next.md.
 - **No command lists or revokes grants on a headless daemon**, or shows
   what a grant has spent: the tray does, the `icanhaz` CLI does not. This
   matters most in the default mode, a daemon the proxy owns: there the
@@ -455,10 +460,12 @@ SESSION.md with more detail.
    as the pin, no `wss://` and no forwards; plain `ws://` stays
    loopback-only. Designed in modes.md ("A remote daemon, over iroh");
    built as its own stream after the witmproxy half of `grants`.
-6. *Answered 2026-11-14 (m70, m71): in owned modes the install is the
-   consent; an owned daemon approves what its owner's installed plugins
-   ask, inference and the annotator included, and spending is gated by
-   the operator configuring a key. Being built; the question as asked:*
+6. *Answered 2026-11-14 (m70, m71, and the answer to `owned-rubric`): in
+   owned modes the install is the consent; an owned daemon approves what
+   its owner's installed plugins ask, inference and the annotator
+   included; spending is gated by the operator configuring a key; and
+   the operator of an owned child configures it on its own socket.
+   Built. The question as asked:*
    An owned daemon's `auto` consent (`child`, `embedded`) refuses
    inference and component grants by design: it approves only its
    owner's own provided kinds. So with the default consent a plugin gets
