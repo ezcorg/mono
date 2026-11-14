@@ -142,6 +142,7 @@ Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
 |---|---|---|
 | `mode` | `remove` | `remove` takes items judged not worth it out of the feed; `mark` keeps them and prefixes their titles with the labels that judged them (`[clickbait 1000] …`): a dry run |
 | `log-removals` | `ids` | what the log says of a removal: `ids` the video's id, its labels and the surface; `full` also its title and the annotator's reason; `off` nothing |
+| `fresh-asks-per-minute` | `256` | at most this many videos not seen before are sent to the annotator a minute (0 to 10,000); past it they are shown unfiltered. A search page and its continuations are 20 to 45 videos each |
 | `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two seconds more than its wait to read what is stored) |
 
 ## What it stores, and who can read it
@@ -182,6 +183,20 @@ change starts a fresh store, and the plugin asks again); `policy` and
 `goals` are yours and private (a change re-decides from the stored labels).
 `rules` are phrases that draft a label at 1000 with no model at all.
 
+## Who asks
+
+Only a request the user's own YouTube page made (`sec-fetch-site:
+same-origin`: its continuations), the user made (`none`: typed, a
+bookmark), or a link the user followed from another site (a top-level
+navigation) is asked about. Another web page making your browser request
+YouTube (a cross-site `fetch`, `<img>`, `<iframe>`) gets YouTube's
+response untouched, and spends none of your annotate budget. A client that
+does not send `sec-fetch-site` at all (an old browser, `curl`) gets YouTube
+as it is: the plugin fails open, and every browser of the last five years
+sends the header. And at most `fresh-asks-per-minute` (256) videos not seen
+before are asked about a minute; past that they are shown unfiltered and
+the log says so once a minute.
+
 ## What it does with YouTube's text
 
 A title is hostile text. Titles and channel names keep the control
@@ -192,6 +207,14 @@ HTML-escapes the review page, which also carries a
 `content-security-policy` forbidding script. Storage keys are built only
 from video ids of YouTube's shape and the rubric version, never from a
 title.
+
+A title can also steer the model about other videos: items are labelled
+twenty to a model call, a title is text the model reads, and an uploader's
+title can raise a rival video's labels in the same batch and get it
+removed; that verdict stays in icanhaz's store until the rubric changes.
+What bounds it: the review page shows every removal with its labels and
+reason, and what is removed is your policy. Re-judging a removal alone is
+on icanhaz's list (`src/apps/icanhaz/docs/next.md`).
 
 ## Limits
 
@@ -204,8 +227,14 @@ title.
   `--max-event-recovery-buffer-bytes`, default 16 MiB, of a body). That
   setting is global: per-plugin limits exist in witmproxy's store
   (`LimitOverrides.recovery`) but no command sets them yet.
-- A response waits at most `deadline-ms`, plus up to two seconds the
-  annotate call may take to read what is stored, plus the rewrite.
+- witmproxy's ten seconds an event include the body's download. The
+  plugin keeps its own time from the event's start: a body still
+  arriving after 5 s is relayed unread, and the annotate call waits
+  `deadline-ms` or what is left of the ten seconds (after 1.5 s of margin
+  and the call's own two-second allowance), whichever is less, and is not
+  made at all under 100 ms. A body that takes more than ten seconds to
+  arrive still loses the page: witmproxy counts the plugin's relay of it
+  inside the same timeout.
 - At most 64 items are asked about per response (one annotate call's
   worth); the rest pass through, on every load. YouTube's responses hold
   20 to 45.

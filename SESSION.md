@@ -2245,3 +2245,15 @@ Host review 11 (m73), witmproxy's side, found on the way:
   `register_plugin` (a 5 MiB row while the mirror saves); passed on
   reruns. The pool has no busy timeout to ride that out.
 
+The ytfilter plugin after host review m73, found on the way:
+
+- witmproxy waits for an `inbound-content` plugin's background tasks
+  inside the event's timeout (`registry.rs`, `poll_no_interesting_tasks`
+  within `timeout_ms`), so a plugin that relays a body it began to read
+  holds the event until the body ends: a download longer than ten seconds
+  loses the page (fail closed) even when the plugin gives up on it at
+  five. The plugin cannot hand the rest of the original stream back. A
+  host fix: a `set-body` that takes a prefix and the original stream, or a
+  timeout on `handle` alone with the relay bounded separately.
+- The guest has no timer (no `wasi:clocks` import in the plugin world), so
+  a body that stalls between two chunks is only noticed at the next one.

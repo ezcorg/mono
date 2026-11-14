@@ -93,11 +93,18 @@ any `service-error`: icanhaz down, the grant revoked, the budget spent)
 is kept, and the response goes out. A model takes a few seconds for a
 batch of twenty, so on a cold store the first page of a feed passes
 through untouched while witmproxy finishes the work in the background;
-the next continuation or reload is filtered from the store. A page is
-held at most the deadline, plus what the call may take over its wait to
-read what is stored (two seconds, witmproxy's `STORED_ALLOWANCE`), plus the
-rewrite: `deadline-ms` is capped at 6000 so that stays under witmproxy's ten
-seconds an event (fix round, finding 6). Errors in locating
+the next continuation or reload is filtered from the store. witmproxy's ten
+seconds an event count from the start of `handle`, **the body's download
+included** (host review m73, finding 2), and past them the page is lost.
+So the plugin keeps its own time from the start of `handle`: a body still
+arriving after 5 s is relayed unparsed (what was read, then the rest);
+otherwise the call waits `min(deadline-ms, 10,000 − 1,500 margin − 2,000
+stored-lookup allowance − elapsed)`, and is not made when that is under
+100 ms. A page is so held at most the download, plus that wait, plus the
+call's two-second allowance, plus the rewrite, within the ten seconds. What
+the plugin cannot help: a download that itself takes more than the ten
+seconds (witmproxy counts the plugin's relay of the rest inside the same
+timeout; SESSION.md). Errors in locating
 or re-encoding (YouTube changed something) pass the original bytes
 through and log once per kind.
 
@@ -136,7 +143,23 @@ above) and for `request` (its own review path only); `annotator`;
 
 - **A hostile video title** is content, and goes to the model as data in
   a batch with its neighbours (annotate.md says what it can and cannot
-  do). It cannot reach the plugin's storage or the user's policy.
+  do). It cannot reach the plugin's storage or the user's policy. It
+  **can** steer its neighbours' labels (host review m73, finding 3): items
+  are labelled twenty to a model call, a title is text the model reads,
+  so an uploader's title can raise a rival video's `clickbait` in the same
+  batch and get it removed; and that verdict stays in icanhaz's store
+  until the rubric changes. What bounds it: the review page shows the
+  removal with its labels and reason, and the policy (what is removed) is
+  the user's. The fix is in annotate, not here: re-judge alone any item
+  whose verdict would remove it before storing it (next.md).
+- **Another web page** can make the user's browser request YouTube (a
+  cross-site `fetch`, `<img>`, `<iframe>`): its responses are not asked
+  about (host review m73, finding 1). Only a request the user's own
+  YouTube page made (`sec-fetch-site: same-origin`), the user made
+  (`none`), or a link the user followed (a cross-site top-level
+  navigation) is; at most `fresh-asks-per-minute` (256) videos not seen
+  before are asked about a minute, so a loop of navigations is held to a
+  person's browsing.
 - **A hostile plugin** in this plugin's place: its grants are an
   annotator grant and its delegated inference grant (budgeted), its own
   storage and its event scope, each visible and revocable at icanhaz.
@@ -500,3 +523,35 @@ One round, ten findings (`m6-youtube-fix.md`), each with a test:
     lookups and in the walk; the decoded escapes in the docs; `mark` and
     short titles recorded as a limit. Also tested: a body over 8 MiB
     passes through untouched; seventy items, the match past 64 kept.
+
+### After host review m73 (the plugin)
+
+- **Who asks** (finding 1): `filter::requested_by_user` and the same
+  condition in the content scope (`USER_CLAUSE`, over
+  `request.headers()`, which an `inbound-content` scope sees: the cheapest
+  refusal is not waking the plugin); the guest checks it again, as a scope
+  can be widened at the tray. A missing `sec-fetch-site` is not asked
+  about. The cap: `store::Asks`, a fixed window on the clock's minute at
+  `s/asks` (at most twice the cap across a minute's boundary), setting
+  `fresh-asks-per-minute` (default 256); "fresh" is "no decision stored",
+  so seen videos are always asked; without storage nothing fresh is.
+  Tests: another site's `<img>` of a search page and a request with no
+  header come back as the fixture with no annotate call (the image failed
+  first, with the condition switched off); a cross-site navigation is
+  filtered; with the scope widened the guest still refuses; with a cap of
+  five (the warm-up one), four of five fresh items go, the fifth stays,
+  and stays on the reload while the four are answered again.
+- **The event's time** (finding 2): `filter::annotate_wait`,
+  `relay_unparsed` (pure, tested over the edges) and a `Timer` in the
+  guest from the start of `handle`. Test: a body dribbled over 7 s comes
+  back whole. A body slower than ten seconds still loses the page: the
+  host waits for the guest's relay inside the event's timeout
+  (`registry.rs`, `poll_no_interesting_tasks`), so that part needs the
+  host (a way to hand back the rest of the original stream, or a timeout
+  on `handle` alone).
+- **Finding 3** documented (above, and the README); the re-judge is in
+  `src/apps/icanhaz/docs/next.md`.
+- **Finding 7**: shelves count toward `MAX_ITEMS` with the items.
+- **Privacy**: `log-removals` (`ids` by default: id, labels, surface;
+  `full`; `off`); the README says what is stored, how long and who reads
+  it.
