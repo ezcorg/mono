@@ -176,6 +176,14 @@ stream. No feature work on the lead until 1 and 2 landed.
 | C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | interim `3336e477`, then component visibility `126989d1` (m54 to m56) | landed |
 | C5 | re-review: "local" means no origin and no peer key, not loopback | `28d2cfed` | landed |
 | C6 | re-review: page and peer refusals tested only at handler level | `5b2fc4be`: both against a real `icanhazd` | landed |
+| E3, E8 | review 4 (m62): any loopback TCP peer is the operator; Unix-socket peers unchecked | decided by the operator: operator rights only in-process and on the `0600` Unix socket with the peer's uid checked; a loopback TCP caller gets a page's surface; the CLI uses the socket | building (access round 3) |
+| E5 | review 4: an `Origin` header skips the non-loopback refusal | the same round | building |
+| E6 | review 4: the registry serves any stored component by digest | the same round | building |
+| E7 | review 4: `components.published` ignores the caller | the same round | building |
+| E11, E12 | review 4: refused invocation ids grow without bound; a one-shot visibility migration; conventions | the same round | building |
+| E1 | review 4: a reservation undercounts input | accounting builder, after the access round | queued |
+| E2 | review 4: a stream ending before its usage frame is under-charged | the same | queued |
+| E4, E9, E10 | review 4: the pending-hello table is global; the identity file's owner is not checked; `Channel::tcp` does not canonicalise addresses | trust builder, with the iroh stream | queued |
 
 ## Unfinished
 
