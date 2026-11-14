@@ -12,7 +12,12 @@ path = "src/lib.rs"
 [dependencies]
 anyhow = "1"
 bytes = "1"
+# Keys and signatures for the application handshake (`session`). No CEL
+# runtime: the client never compiles a scope, so cel-cpp stays out of it.
+ezcap = { version = "0.1.0", path = "../../../rust/ezcap", default-features = false }
 futures = "0.3"
+getrandom = "0.2"
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt", "sync", "net", "io-util", "time"] }
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io"] }

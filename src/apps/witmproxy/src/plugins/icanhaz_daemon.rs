@@ -7,18 +7,27 @@
 //! - `embedded`: in this process, on witmproxy's runtime, reached over the
 //!   in-memory transport (the `embedded` build feature links the daemon).
 //! - `child`: an `icanhazd` this process starts, waits for, connects to over
-//!   its loopback WebSocket, and stops on shutdown. The child exits by
-//!   itself when its stdin closes, so a witmproxy that crashed does not
-//!   leave it behind.
-//! - `ws://host:port`: somebody else's (the tray app), connected on first
-//!   use; nothing to start or stop.
+//!   a Unix domain socket in the daemon's data directory, and stops on
+//!   shutdown. The child exits by itself when its stdin closes, so a
+//!   witmproxy that crashed does not leave it behind.
+//! - `ws://host:port`: somebody else's (the tray app), on loopback; nothing
+//!   to start or stop.
 //!
-//! An owned daemon listens on loopback only and serves no browser pages, no
-//! WebTransport and no iroh peers: it is witmproxy's, and the command line
-//! (`icanhaz`) can reach it. Its consent is the operator's choice
-//! (`--plugins-icanhaz-consent`); deciding by itself (`auto`) approves only
-//! what witmproxy asks for its own plugins and refuses every native kind,
-//! because the loopback port is open to every local process.
+//! **Who is who.** witmproxy has a key pair of its own
+//! ([`crate::plugins::icanhaz::application_key`]). A child is started
+//! knowing it (`ICANHAZ_APPLICATION=witmproxy=<public key>`), so the name
+//! `witmproxy` is never registrable at the child over the wire, and every
+//! socket witmproxy opens to it proves the key (`applications.hello` and
+//! `prove`) against the identity the child printed on its ready line,
+//! before anything else goes out on it ([`icanhaz_client::Session`]).
+//!
+//! An owned daemon serves no browser pages, no WebTransport and no iroh
+//! peers, and a child serves no TCP port unless the operator names one
+//! (`--plugins-icanhaz-bind`, for the command line): its socket is `0600` in
+//! a `0700` directory, so another account on the machine cannot open it.
+//! Its consent is the operator's choice (`--plugins-icanhaz-consent`);
+//! deciding by itself (`auto`) approves only what witmproxy asks for its own
+//! plugins and refuses every native kind and every registration.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -38,6 +47,17 @@ pub const START_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long a child gets to exit once its stdin closed, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// The application name witmproxy is at every daemon: over the in-memory
+/// transport (embedded), configured at a child, registered at a tray.
+pub const APPLICATION: &str = "witmproxy";
+
+/// The Unix domain socket a child serves, in its data directory.
+pub const CHILD_SOCKET: &str = "icanhazd.sock";
+
+/// The longest socket path every Unix accepts (`sun_path` is 108 bytes on
+/// Linux, 104 on macOS and the BSDs, with the terminating NUL).
+const MAX_SOCKET_PATH: usize = 103;
 
 /// Where the daemon is (`--plugins-icanhaz`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +123,9 @@ impl ConsentMode {
     }
 }
 
-/// A free loopback port: where a child daemon listens unless told otherwise.
+/// A free loopback port: where a child daemon's TCP listener goes when one
+/// is asked for (`--plugins-icanhaz-bind`), and where it listens without one
+/// on a platform with no Unix sockets.
 pub const ANY_LOOPBACK_PORT: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
 
@@ -130,32 +152,43 @@ pub fn parse_bind(value: Option<&str>, default: Option<SocketAddr>) -> Result<Op
 /// What a daemon said when it was ready.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ready {
-    /// Its WebSocket, if it serves one.
+    /// Its TCP WebSocket, if it serves one.
     pub ws: Option<String>,
-    /// Its broker identity (base64url public key), which the next change
-    /// pins when witmproxy reconnects.
-    pub identity: String,
+    /// Its Unix domain socket, if it serves one.
+    pub unix: Option<PathBuf>,
+    /// Its broker identity: what witmproxy pins for a child, read from the
+    /// pipe of the process it started (no other process can write there).
+    pub identity: ezcap::PublicKey,
 }
 
-/// Read an `ICANHAZ_READY ws://127.0.0.1:<port> identity=<key>` line.
+/// Read an `ICANHAZ_READY [unix:<path>] [ws://127.0.0.1:<port>] identity=<key>`
+/// line (`none` in place of both endpoints when neither is served).
 pub fn parse_ready(line: &str) -> Option<Ready> {
-    let mut words = line.split_whitespace();
-    if words.next()? != "ICANHAZ_READY" {
-        return None;
+    let rest = line.strip_prefix("ICANHAZ_READY ")?;
+    let (endpoints, identity) = rest.rsplit_once(" identity=")?;
+    let identity = identity.trim().parse().ok()?;
+    let mut endpoints = endpoints.trim();
+    let mut ws = None;
+    let mut unix = None;
+    if endpoints != "none" {
+        // A `ws://` URL has no spaces and comes last; what is before it is
+        // the Unix socket's path, which may have spaces.
+        match endpoints.rsplit_once(' ') {
+            Some((before, last)) if last.starts_with("ws://") => {
+                ws = Some(last.to_string());
+                endpoints = before.trim();
+            }
+            None if endpoints.starts_with("ws://") => {
+                ws = Some(endpoints.to_string());
+                endpoints = "";
+            }
+            _ => {}
+        }
+        if !endpoints.is_empty() {
+            unix = Some(PathBuf::from(endpoints.strip_prefix("unix:")?));
+        }
     }
-    let ws = match words.next()? {
-        "none" => None,
-        url if url.starts_with("ws://") => Some(url.to_string()),
-        _ => return None,
-    };
-    let identity = words.next()?.strip_prefix("identity=")?;
-    if identity.is_empty() {
-        return None;
-    }
-    Some(Ready {
-        ws,
-        identity: identity.to_string(),
-    })
+    Some(Ready { ws, unix, identity })
 }
 
 // ==============================================================================
@@ -244,16 +277,33 @@ fn child_environment(
 /// start.
 const STDERR_TAIL: usize = 20;
 
+/// The Unix domain socket a child with its data in `dir` serves, checked to
+/// fit in a socket address.
+pub fn child_socket(dir: &Path) -> Result<PathBuf> {
+    let path = dir.join(CHILD_SOCKET);
+    anyhow::ensure!(
+        path.as_os_str().len() <= MAX_SOCKET_PATH,
+        "the icanhaz daemon's socket path {} is longer than a Unix socket address allows \
+         ({MAX_SOCKET_PATH} bytes): name a shorter --plugins-icanhaz-dir",
+        path.display()
+    );
+    Ok(path)
+}
+
 impl ChildDaemon {
-    /// Start `bin` with its data in `dir`, its WebSocket on `bind`, and wait
-    /// (at most [`START_DEADLINE`]) for it to say where it is.
+    /// Start `bin` with its data in `dir` and wait (at most
+    /// [`START_DEADLINE`]) for it to say where it is. It serves a Unix domain
+    /// socket in `dir` (on Unix), and a TCP port only on `tcp`. With `owner`,
+    /// it is told witmproxy's public key at start, and the client proves that
+    /// key on every socket against the identity on the ready line.
     pub async fn start(
         bin: &Path,
         dir: &Path,
-        bind: SocketAddr,
+        tcp: Option<SocketAddr>,
         consent: ConsentMode,
+        owner: Option<&ezcap::Keypair>,
     ) -> Result<Self> {
-        Self::start_with(bin, dir, bind, consent, &[]).await
+        Self::start_with(bin, dir, tcp, consent, owner, &[]).await
     }
 
     /// [`ChildDaemon::start`], with `extra` set in the child's environment
@@ -261,17 +311,29 @@ impl ChildDaemon {
     pub(crate) async fn start_with(
         bin: &Path,
         dir: &Path,
-        bind: SocketAddr,
+        tcp: Option<SocketAddr>,
         consent: ConsentMode,
+        owner: Option<&ezcap::Keypair>,
         extra: &[(&str, OsString)],
     ) -> Result<Self> {
+        // The directory is `0700` (made so if it was not): it holds the
+        // store and the socket, and is what keeps other accounts from the
+        // socket whatever its own mode.
         crate::util::fs_secure::create_dir_secure(dir)
             .with_context(|| format!("create the daemon's data directory {}", dir.display()))?;
+        #[cfg(unix)]
+        let unix = Some(child_socket(dir).context("place the daemon's socket")?);
+        // No Unix sockets here: TCP on loopback, with the key check alone.
+        #[cfg(not(unix))]
+        let (unix, tcp): (Option<PathBuf>, _) = (None, tcp.or(Some(ANY_LOOPBACK_PORT)));
         let mut cmd = tokio::process::Command::new(bin);
         cmd.env_clear()
             .envs(child_environment(std::env::vars_os()))
             .env("ICANHAZ_DATA_DIR", dir)
-            .env("ICANHAZ_WS_BIND", bind.to_string())
+            .env(
+                "ICANHAZ_WS_BIND",
+                tcp.map_or_else(|| "none".to_string(), |a| a.to_string()),
+            )
             .env("ICANHAZ_WT_BIND", "none")
             .env("ICANHAZ_IROH", "0")
             .env("ICANHAZ_BROWSERS", "0")
@@ -279,6 +341,18 @@ impl ChildDaemon {
             // Its configuration holds witmproxy's plugins' settings; every
             // daemon serves it to the declaring application's session alone.
             .env("ICANHAZ_CONSENT", consent.icanhazd());
+        if let Some(path) = &unix {
+            cmd.env("ICANHAZ_WS_UNIX", path);
+        }
+        // The owner by its public key (not a secret: a process the daemon
+        // spawns learns nothing by reading it): `witmproxy` is configured,
+        // so no socket can register the name.
+        if let Some(owner) = owner {
+            cmd.env(
+                "ICANHAZ_APPLICATION",
+                format!("{APPLICATION}={}", owner.public()),
+            );
+        }
         for (name, value) in extra {
             cmd.env(name, value);
         }
@@ -352,17 +426,42 @@ impl ChildDaemon {
                 return Err(err.context(format!("start the icanhaz daemon; it said:\n{}", said())));
             }
         };
-        let ws = ready
-            .ws
-            .clone()
-            .context("the icanhaz daemon serves no WebSocket to connect to")?;
+        // Where to connect: the socket it was told to serve (and said it
+        // does), else its TCP port.
+        let url = match (&unix, &ready.unix, &ready.ws) {
+            (Some(asked), Some(served), _) if asked == served => {
+                format!("unix:{}", served.display())
+            }
+            (Some(asked), _, _) => anyhow::bail!(
+                "the icanhaz daemon did not serve {} as it was told",
+                asked.display()
+            ),
+            (None, _, Some(ws)) => ws.clone(),
+            (None, _, None) => {
+                anyhow::bail!("the icanhaz daemon serves no WebSocket to connect to")
+            }
+        };
         // Keep reading stdout so the child never blocks on a full pipe.
         tokio::spawn(async move {
             while let Ok(Some(line)) = lines.next_line().await {
                 debug!(target: "icanhazd", "{line}");
             }
         });
-        let client = icanhaz_client::MuxClient::lazy(&ws).context("the daemon's url")?;
+        // The pin is the identity on the ready line, which only the process
+        // this one started can have written: whoever answers on the socket
+        // later must sign as that key.
+        let client = match owner {
+            Some(owner) => icanhaz_client::MuxClient::authenticated(
+                &url,
+                icanhaz_client::Session::new(
+                    APPLICATION,
+                    owner.clone(),
+                    icanhaz_client::FixedPin(ready.identity),
+                ),
+            ),
+            None => icanhaz_client::MuxClient::lazy(&url),
+        }
+        .context("the daemon's address")?;
 
         // The watcher: when the child exits, for whatever reason, its client
         // is closed, so calls fail at once and nothing redials its port.
@@ -395,8 +494,10 @@ impl ChildDaemon {
             }
         });
         info!(
-            ws = %ws,
+            at = %url,
+            ws = ready.ws.as_deref().unwrap_or("none"),
             identity = %ready.identity,
+            fingerprint = %icanhaz_client::session::fingerprint(&ready.identity),
             "icanhaz daemon started as a child"
         );
         Ok(Self {
@@ -463,9 +564,6 @@ mod embedded {
     use super::*;
     use icanhaz_host::broker::{Consent, GrantStore, Hosts, Pairings};
     use icanhaz_host::daemon::{self, DaemonConfig, LocalServe, Services};
-
-    /// The application name every call over the in-memory transport carries.
-    pub(crate) const APPLICATION: &str = "witmproxy";
 
     /// A daemon running on this process's runtime.
     pub struct EmbeddedDaemon {
@@ -535,7 +633,8 @@ mod embedded {
             .context("wait for the embedded icanhaz daemon")?;
             let ready = Ready {
                 ws: ready.ws.map(|addr| format!("ws://{addr}")),
-                identity: ready.identity.to_string(),
+                unix: ready.unix,
+                identity: ready.identity,
             };
             info!(
                 ws = ready.ws.as_deref().unwrap_or("none"),
@@ -697,20 +796,50 @@ mod tests {
     }
 
     #[test]
-    fn the_ready_line_names_the_socket_and_the_identity() {
+    fn the_ready_line_names_the_sockets_and_the_identity() {
+        let key = ezcap::Keypair::generate().expect("a key").public();
         assert_eq!(
-            parse_ready("ICANHAZ_READY ws://127.0.0.1:4100 identity=abc_-"),
+            parse_ready(&format!("ICANHAZ_READY ws://127.0.0.1:4100 identity={key}")),
             Some(Ready {
                 ws: Some("ws://127.0.0.1:4100".to_string()),
-                identity: "abc_-".to_string(),
+                unix: None,
+                identity: key,
             })
         );
         assert_eq!(
-            parse_ready("ICANHAZ_READY none identity=k").map(|r| r.ws),
-            Some(None)
+            parse_ready(&format!(
+                "ICANHAZ_READY unix:/run/a dir/icanhazd.sock ws://127.0.0.1:1 identity={key}"
+            )),
+            Some(Ready {
+                ws: Some("ws://127.0.0.1:1".to_string()),
+                unix: Some(PathBuf::from("/run/a dir/icanhazd.sock")),
+                identity: key,
+            })
+        );
+        assert_eq!(
+            parse_ready(&format!("ICANHAZ_READY unix:/run/x.sock identity={key}"))
+                .map(|r| (r.ws, r.unix)),
+            Some((None, Some(PathBuf::from("/run/x.sock"))))
+        );
+        assert_eq!(
+            parse_ready(&format!("ICANHAZ_READY none identity={key}")).map(|r| (r.ws, r.unix)),
+            Some((None, None))
         );
         assert_eq!(parse_ready("icanhaz — broker"), None);
         assert_eq!(parse_ready("ICANHAZ_READY ws://127.0.0.1:1"), None);
         assert_eq!(parse_ready("ICANHAZ_READY ws://x identity="), None);
+        // The identity is a key, or the line is not a ready line.
+        assert_eq!(parse_ready("ICANHAZ_READY ws://x identity=abc_-"), None);
+        assert_eq!(
+            parse_ready(&format!("ICANHAZ_READY /no/scheme identity={key}")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_child_socket_fits_a_socket_address() {
+        assert!(child_socket(Path::new("/var/lib/witmproxy/icanhaz")).is_ok());
+        let long = PathBuf::from("/").join("d".repeat(MAX_SOCKET_PATH));
+        assert!(child_socket(&long).is_err());
     }
 }

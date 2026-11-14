@@ -11,6 +11,11 @@
 //!   icanhaz annotate --url U --title T [--field k=v]… [--text …]
 //!   icanhaz annotate --items items.jsonl [--stored] | --rubric
 //!                                                label content under the rubric
+//!
+//! Every command that talks to a daemon takes `--daemon` (`$ICANHAZ_WS`):
+//! `ws://host:port` for its WebSocket port, or `unix:/path` for the Unix
+//! domain socket of a daemon another program started for itself (witmproxy's
+//! `child` mode: `unix:<its data directory>/icanhazd.sock`).
 
 use std::path::PathBuf;
 

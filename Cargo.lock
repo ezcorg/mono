@@ -4264,7 +4264,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "ezcap",
  "futures",
+ "getrandom 0.2.16",
+ "sha2 0.10.9",
  "tokio",
  "tokio-stream",
  "tokio-util",

@@ -387,33 +387,104 @@ async fn every_call_past_the_handshake_needs_a_session() {
 
 #[tokio::test]
 async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt() {
-    let mut d = Daemon::new(Consent::AutoApprove);
+    // Consent is a human who approves the first question and is then gone:
+    // a second prompt would wait for ever, so an answer that comes back was
+    // given without asking.
+    let pending = crate::approve::PendingConsent::with_notifier(|_| {});
+    let mut d = Daemon::new(Consent::Surface(pending.clone()));
+    let human = tokio::spawn({
+        let pending = pending.clone();
+        async move {
+            loop {
+                if let Some(req) = pending.list().pop() {
+                    pending.resolve(
+                        &req.id,
+                        Some(crate::approve::Approval {
+                            grant: None,
+                            narrowing: None,
+                            via: vec![],
+                            remember: false,
+                            ttl_secs: 60,
+                        }),
+                    );
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+    });
     let (_s, key) = d.app("witmproxy").await;
-    // From now on any prompt is refused, so an answer other than
-    // `user-rejected` was given without asking.
-    let mut quiet = Daemon::over(d.grants.clone(), Consent::AutoDeny);
-    quiet
-        .apps
-        .configure("witmproxy", key.public())
-        .expect("configured");
-    let socket = quiet.local().await;
-    let again = client::register(&socket, (), "witmproxy", &key.public().to_string(), "again")
+    human.await.expect("the human answered");
+    let socket = d.local().await;
+    let public = key.public().to_string();
+    let again = quickly(client::register(&socket, (), "witmproxy", &public, "again"))
         .await
+        .expect("answered without a prompt")
         .unwrap();
-    assert!(matches!(again, Ok(ref id) if *id == quiet.identity().to_string()));
+    assert!(matches!(again, Ok(ref id) if *id == d.identity().to_string()));
     let other = ezcap::Keypair::generate().unwrap().public().to_string();
     assert!(matches!(
-        client::register(&socket, (), "witmproxy", &other, "takeover")
-            .await
-            .unwrap(),
+        quickly(client::register(
+            &socket,
+            (),
+            "witmproxy",
+            &other,
+            "takeover"
+        ))
+        .await
+        .expect("answered without a prompt")
+        .unwrap(),
         Err(Denied::NotAuthorized)
     ));
-    // A new name does prompt, and that prompt is refused here.
-    assert!(matches!(
-        client::register(&socket, (), "newcomer", &other, "hi")
+    assert!(pending.list().is_empty(), "nobody was asked");
+}
+
+/// `fut` within five seconds: what a prompt nobody answers would not be.
+fn quickly<F: std::future::Future>(fut: F) -> tokio::time::Timeout<F> {
+    tokio::time::timeout(Duration::from_secs(5), fut)
+}
+
+/// Host review 2, A1: a name the daemon was given at start is never
+/// registrable over the wire, before or after its owner's session, under
+/// any key and any consent (here one that approves everything it is asked).
+#[tokio::test]
+async fn a_configured_name_is_never_registered_over_the_wire() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let owner = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("witmproxy", owner.public()).unwrap();
+    let stranger = ezcap::Keypair::generate().unwrap();
+    let register = |socket: Socket, key: ezcap::PublicKey| async move {
+        client::register(&socket, (), "witmproxy", &key.to_string(), "i am witmproxy")
             .await
-            .unwrap(),
-        Err(Denied::UserRejected)
+            .unwrap()
+    };
+    // Before the owner has a session: the stranger's key, and the owner's.
+    let socket = d.local().await;
+    assert!(matches!(
+        register(socket.clone(), stranger.public()).await,
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(matches!(
+        register(socket.clone(), owner.public()).await,
+        Err(Denied::NotAuthorized)
+    ));
+    // A stranger's `hello` is answered (the handshake is open), and its
+    // `prove` with its own key binds nothing.
+    let err = session(&socket, (), "witmproxy", &stranger, &d.identity())
+        .await
+        .expect_err("the stranger's key is not the configured one");
+    assert!(format!("{err:#}").contains("prove"), "{err:#}");
+    assert!(client::held(&socket, ()).await.unwrap().is_err());
+    // After the owner bound its own socket: still refused.
+    let owned = bind(&mut d, "witmproxy", &owner).await;
+    assert!(client::held(&owned, ()).await.unwrap().is_ok());
+    assert!(matches!(
+        register(d.local().await, stranger.public()).await,
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(matches!(
+        register(owned, stranger.public()).await,
+        Err(Denied::NotAuthorized)
     ));
 }
 

@@ -63,16 +63,13 @@ use bindings::exports::icanhaz::nocap::applications::{
 // Limits and names
 // ==============================================================================
 
-/// What the daemon signs in `hello`: this domain, then the name, the
-/// application's nonce and the daemon's. The domains keep a signature made
-/// for one step from being valid for the other, or for a certificate.
-pub const HELLO_DOMAIN: &[u8] = b"icanhaz-app-hello-v1";
-/// What the application signs in `prove`: this domain, then the name, the
-/// daemon's nonce and the application's (the reverse order of `hello`).
-pub const PROVE_DOMAIN: &[u8] = b"icanhaz-app-prove-v1";
-
-/// Nonces are 32 random bytes each way.
-pub const NONCE_LEN: usize = 32;
+/// The handshake's wire constants, the fingerprint both sides print, and
+/// the application's half of the handshake live with the client (what an
+/// application links without the broker); the handler here signs and checks
+/// the same bytes.
+pub use icanhaz_client::session::{
+    fingerprint, session, verify_hello, HELLO_DOMAIN, NONCE_LEN, PROVE_DOMAIN,
+};
 
 /// The most bytes a declaration's WIT package may have.
 pub const MAX_DECLARATION_BYTES: usize = 256 * 1024;
@@ -126,17 +123,6 @@ pub fn valid_subject(subject: &str) -> Result<(), String> {
         return Err("a subject has no control characters".to_string());
     }
     Ok(())
-}
-
-/// A key's fingerprint as both sides print it for a person to compare: the
-/// first eight bytes of its SHA-256, in four groups.
-pub fn fingerprint(key: &ezcap::PublicKey) -> String {
-    let digest = Sha256::digest(key.as_bytes());
-    digest[..8]
-        .chunks(2)
-        .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]))
-        .collect::<Vec<_>>()
-        .join("-")
 }
 
 fn random_nonce() -> anyhow::Result<[u8; NONCE_LEN]> {
@@ -910,9 +896,16 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Err(e) => return Ok(Err(Denied::Unsupported(format!("public key: {e}")))),
         };
         let identity = self.grants().lock().unwrap().identity().to_string();
-        // Idempotent for the same key (a lost reply is retried, not
-        // bricked); another key is refused before anyone is asked.
+        // A name the daemon was given at start (`ICANHAZ_APPLICATION`, or
+        // an in-process transport's) is never registrable over the wire,
+        // whatever the key and whatever the consent: whoever started the
+        // daemon decided who that is (host review 2, A1: a local process
+        // registering the owner's name under its own key, before the owner
+        // did, was approved by `auto` consent and became the owner).
+        // Idempotent for the same key otherwise (a lost reply is retried,
+        // not bricked); another key is refused before anyone is asked.
         match self.registry().by_name.get(&name) {
+            Some(r) if r.configured => return Ok(Err(Denied::NotAuthorized)),
             Some(r) if r.key == key => return Ok(Ok(identity)),
             Some(_) => return Ok(Err(Denied::NotAuthorized)),
             None => {}
@@ -929,6 +922,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             let mut registry = self.registry();
             // Two registrations may have raced through consent.
             match registry.by_name.get(&name) {
+                Some(r) if r.configured => return Ok(Err(Denied::NotAuthorized)),
                 Some(r) if r.key == key => return Ok(Ok(identity)),
                 Some(_) => return Ok(Err(Denied::NotAuthorized)),
                 None => {}
@@ -1391,76 +1385,6 @@ pub async fn serve_tcp_session(
     }
     accept.abort();
     Ok(())
-}
-
-// ==============================================================================
-// The client's half of the handshake
-// ==============================================================================
-
-/// Establish a session as `name` on `client`'s connection: `hello`, check
-/// the daemon's signature against `pinned_daemon_key` (the identity
-/// `register` returned, or the one configuration gave), then `prove` with
-/// `keypair`. Adopt nothing from a connection this fails on: a process
-/// squatting on the daemon's port has the daemon's public key but cannot
-/// sign with it.
-pub async fn session<C>(
-    client: &C,
-    cx: C::Context,
-    name: &str,
-    keypair: &ezcap::Keypair,
-    pinned_daemon_key: &ezcap::PublicKey,
-) -> anyhow::Result<()>
-where
-    C: wrpc_transport::Invoke,
-    C::Context: Clone,
-{
-    let nonce_a = random_nonce().context("mint the application's nonce")?;
-    let hello = client::hello(client, cx.clone(), name, &Bytes::copy_from_slice(&nonce_a))
-        .await
-        .context("invoke `hello`")?
-        .map_err(|d| anyhow::anyhow!("`hello` refused: {d:?}"))?;
-    let nonce_d = verify_hello(name, &nonce_a, &hello, pinned_daemon_key)?;
-    let signature = keypair.sign_message(PROVE_DOMAIN, &[name.as_bytes(), &nonce_d, &nonce_a]);
-    client::prove(client, cx, &Bytes::copy_from_slice(&signature))
-        .await
-        .context("invoke `prove`")?
-        .map_err(|d| anyhow::anyhow!("`prove` refused: {d:?}"))?;
-    Ok(())
-}
-
-/// The client's check of the daemon's `hello`: the identity it answered as
-/// is the pinned one, and its signature over the name and both nonces
-/// verifies against that key. Returns the daemon's nonce, to sign in `prove`.
-pub fn verify_hello(
-    name: &str,
-    nonce_a: &[u8; NONCE_LEN],
-    hello: &client::DaemonHello,
-    pinned_daemon_key: &ezcap::PublicKey,
-) -> anyhow::Result<[u8; NONCE_LEN]> {
-    let identity: ezcap::PublicKey = hello
-        .identity
-        .parse()
-        .context("parse the daemon's identity")?;
-    if identity != *pinned_daemon_key {
-        bail!(
-            "the daemon answered as {} ({}), not the pinned {} ({})",
-            identity,
-            fingerprint(&identity),
-            pinned_daemon_key,
-            fingerprint(pinned_daemon_key)
-        );
-    }
-    let Ok(nonce_d) = <[u8; NONCE_LEN]>::try_from(hello.nonce.as_ref()) else {
-        bail!("the daemon's nonce is not {NONCE_LEN} bytes");
-    };
-    if !pinned_daemon_key.verify_message(
-        HELLO_DOMAIN,
-        &[name.as_bytes(), nonce_a, &nonce_d],
-        &hello.signature,
-    ) {
-        bail!("the daemon's `hello` signature does not verify against the pinned key");
-    }
-    Ok(nonce_d)
 }
 
 #[cfg(test)]

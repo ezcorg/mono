@@ -24,6 +24,14 @@
 //! edit reaches the plugin on its next event. Without one, the values come
 //! from witmproxy's own database as before.
 //!
+//! **Who witmproxy is.** witmproxy has an Ed25519 key pair of its own
+//! ([`application_key`]), kept as a `0600` file in its data directory beside
+//! the CA's private key. A daemon knows witmproxy by that key's public half
+//! (a child is told it at start), and every socket witmproxy opens proves it
+//! (`applications.hello`/`prove`) against the daemon identity witmproxy
+//! pinned, before anything else is sent: a process squatting on the
+//! daemon's address gets nothing and is believed in nothing.
+//!
 //! **Where the daemon is** does not matter here: [`Icanhaz`] is one
 //! [`Client`], whichever transport it rides ([`start`] picks it from the
 //! mode, and [`crate::plugins::icanhaz_daemon`] runs the daemons witmproxy
@@ -83,6 +91,81 @@ pub async fn start(options: &IcanhazOptions, instance_root: &Path) -> Result<Opt
     start_with(options, instance_root, &StartOverrides::default()).await
 }
 
+// ==============================================================================
+// witmproxy's key
+// ==============================================================================
+
+/// The file holding witmproxy's application key, in its data directory.
+pub const APPLICATION_KEY_FILE: &str = "icanhaz-application.key";
+
+/// How long start-up waits for the first session with an owned daemon: it
+/// answers at once when it is there.
+const SESSION_DEADLINE: Duration = Duration::from_secs(10);
+
+/// witmproxy's application key pair: read from
+/// `<instance root>/icanhaz-application.key`, generated there (`0600`) on
+/// first use.
+///
+/// Why a file and not the database: witmproxy's encrypted database has no
+/// place for a secret of its own (its tables are plugins, their settings
+/// and tenants), `start` runs where no database is open (`witm plugin add`
+/// falls back to it), and the CA's private key, which can already mint
+/// certificates every browser here trusts, is a `0600` file in the same
+/// directory: this key adds no new kind of exposure. Only the public half
+/// ever leaves the file (to a child's environment, to a tray at
+/// registration).
+pub fn application_key(instance_root: &Path) -> Result<ezcap::Keypair> {
+    let path = instance_root.join(APPLICATION_KEY_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            // An existing key file is kept to its owner, whoever made it.
+            crate::util::fs_secure::restrict_file(&path)
+                .with_context(|| format!("restrict {}", path.display()))?;
+            let seed = hex::decode(text.trim())
+                .ok()
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                .with_context(|| format!("{} is not a key (64 hex digits)", path.display()))?;
+            Ok(ezcap::Keypair::from_bytes(&seed))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(instance_root)
+                .with_context(|| format!("create {}", instance_root.display()))?;
+            let key = ezcap::Keypair::generate()
+                .map_err(|e| anyhow::anyhow!("generate witmproxy's application key: {e}"))?;
+            write_new_secret(&path, hex::encode(key.to_bytes()).as_bytes())
+                .with_context(|| format!("write {}", path.display()))?;
+            info!(
+                path = %path.display(),
+                fingerprint = %icanhaz_client::session::fingerprint(&key.public()),
+                "generated witmproxy's icanhaz application key"
+            );
+            Ok(key)
+        }
+        Err(err) => Err(err).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// Create `path` with `contents`, `0600` from the first byte on Unix, and
+/// never over an existing file (two starts racing keep the first key).
+fn write_new_secret(path: &Path, contents: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("create {}", path.display()))?;
+    file.write_all(contents)
+        .with_context(|| format!("write {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("sync {}", path.display()))?;
+    Ok(())
+}
+
 pub(crate) async fn start_with(
     options: &IcanhazOptions,
     instance_root: &Path,
@@ -111,25 +194,35 @@ pub(crate) async fn start_with(
             daemon: None,
         })),
         Mode::Child => {
-            let bind = bind(Some(daemons::ANY_LOOPBACK_PORT))?.context(
-                "--plugins-icanhaz child connects over the daemon's WebSocket: \
-                 --plugins-icanhaz-bind cannot be `none`",
-            )?;
+            // witmproxy itself connects over the child's Unix socket; a TCP
+            // port is served only when the operator names one, for the
+            // command line.
+            let tcp = bind(None)?;
+            let key = application_key(instance_root).context("load witmproxy's key")?;
             let bin = daemons::daemon_binary(options.bin.as_deref());
             let extra: Vec<(&str, std::ffi::OsString)> = overrides
                 .db_key
                 .iter()
                 .map(|key| ("ICANHAZ_DB_KEY", key.into()))
                 .collect();
-            let child = daemons::ChildDaemon::start_with(&bin, &dir, bind, consent()?, &extra)
-                .await
-                .context("start the icanhaz daemon as a child")?;
-            // TODO(grants stream): witmproxy is not yet an application on
-            // the child's socket (the authenticated handshake comes next),
-            // and a daemon serves its configuration to applications only,
-            // so plugin settings stay in witmproxy's own database for now.
+            let child =
+                daemons::ChildDaemon::start_with(&bin, &dir, tcp, consent()?, Some(&key), &extra)
+                    .await
+                    .context("start the icanhaz daemon as a child")?;
+            // The first session now: a child that is not the one started, or
+            // will not have witmproxy's key, is a failed start, not a
+            // surprise at the first plugin.
+            let client = child.client();
+            if let Err(err) = Client::call(SESSION_DEADLINE, client.establish()).await {
+                child.stop().await;
+                return Err(anyhow::Error::new(err))
+                    .context("prove witmproxy's key to the icanhaz daemon it started");
+            }
+            // witmproxy is an application on this socket, so plugin settings
+            // are declared and kept at the child, where only witmproxy's own
+            // session reaches them.
             Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Mux(child.client())).settings_here(),
+                icanhaz: Icanhaz::new(Client::Mux(client)),
                 daemon: Some(Daemon::Child(child)),
             }))
         }
@@ -224,11 +317,12 @@ impl Icanhaz {
         reason: &str,
         requester: &str,
     ) -> Result<Result<client::Approval, client::Denied>> {
-        Ok(Client::call(
+        Client::call(
             CONSENT_DEADLINE,
             client::consent(&self.client, (), capability, summary, reason, requester),
         )
-        .await?)
+        .await
+        .context("ask icanhaz for consent")
     }
 
     /// Declare a plugin's settings schema at the daemon, so the tray app

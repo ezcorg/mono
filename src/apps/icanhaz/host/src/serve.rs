@@ -478,13 +478,15 @@ fn a_socket_with_an_origin_is_never_an_application() {
 /// Demux one accepted WebSocket into many concurrent wRPC invocations. A single writer task
 /// serializes every virtual stream's output back onto the socket; the read loop routes inbound
 /// frames to per-id channels, spawning `srv.accept` the first time it sees an id.
-async fn serve_ws_mux(
-    ws: WebSocketStream<tokio::net::TcpStream>,
+async fn serve_ws_mux<S>(
+    ws: WebSocketStream<S>,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     origin: Option<String>,
     handles: Arc<Handles>,
     sessions: AppSessions,
-) {
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (mut sink, mut stream) = ws.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
     // Queue every frame that is ready, then flush once: with many
@@ -601,9 +603,113 @@ pub struct WsAccess {
     pub sessions: AppSessions,
 }
 
+/// Where a WebSocket transport accepts: a TCP port, or a Unix domain socket
+/// (the daemon a native application starts for itself: reachable only by
+/// who the file system lets open the socket, where a loopback port is open
+/// to every local user). The WebSocket handshake and the mux are the same
+/// over both.
+pub enum WsListener {
+    Tcp(TcpListener),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+}
+
+impl From<TcpListener> for WsListener {
+    fn from(listener: TcpListener) -> Self {
+        WsListener::Tcp(listener)
+    }
+}
+
+/// Bind a Unix domain socket at `path` that only this user can open: the
+/// socket file is `0600` (and its directory should be `0700`; the daemon's
+/// parent makes it so). A socket file left by a daemon that died is
+/// replaced; one a live daemon still answers on is not.
+#[cfg(unix)]
+pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if path.exists() {
+        anyhow::ensure!(
+            std::os::unix::net::UnixStream::connect(path).is_err(),
+            "another daemon is serving on {}",
+            path.display()
+        );
+        std::fs::remove_file(path)
+            .with_context(|| format!("remove the stale socket {}", path.display()))?;
+    }
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("failed to bind WebSocket on {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("restrict {} to its owner", path.display()))?;
+    Ok(listener)
+}
+
+/// One accepted stream, whichever listener it came from.
+enum Accepted {
+    Tcp(tokio::net::TcpStream),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixStream),
+}
+
+impl WsListener {
+    async fn accept(&self) -> io::Result<Accepted> {
+        match self {
+            WsListener::Tcp(l) => {
+                let (stream, _addr) = l.accept().await?;
+                // Every invocation is a few small frames each way; with
+                // Nagle on, Linux holds each behind the peer's delayed ACK
+                // (~40 ms an op on loopback; macOS hid it).
+                if let Err(err) = stream.set_nodelay(true) {
+                    tracing::warn!(?err, "TCP_NODELAY");
+                }
+                Ok(Accepted::Tcp(stream))
+            }
+            #[cfg(unix)]
+            WsListener::Unix(l) => {
+                let (stream, _addr) = l.accept().await?;
+                Ok(Accepted::Unix(stream))
+            }
+        }
+    }
+}
+
+/// The WebSocket handshake on one accepted stream, then its mux: an
+/// `Origin` (a browser page) is closed unanswered unless `access` serves
+/// browsers.
+async fn serve_ws_connection<S>(
+    stream: S,
+    srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
+    handles: Arc<Handles>,
+    access: WsAccess,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    match wrpc_websockets::ServerBuilder::new().accept(stream).await {
+        Ok((req, ws)) => {
+            // Browser-attested Origin (page JS can't forge it) → the
+            // requesting principal. Absent for non-browser clients.
+            let origin = req
+                .headers()
+                .get("origin")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            if origin.is_some() && !access.browsers {
+                tracing::info!(
+                    ?origin,
+                    "browser refused: this daemon serves native clients only"
+                );
+                drop(ws);
+                return;
+            }
+            // One socket → many multiplexed invocations.
+            serve_ws_mux(ws, srv, origin, handles, access.sessions).await;
+        }
+        Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
+    }
+}
+
 /// Serve every capability over wRPC/WebSocket on `listener`.
 pub async fn serve_websocket_all(
-    listener: TcpListener,
+    listener: WsListener,
     access: WsAccess,
     broker_p: BrokerProvider,
     apps_p: Applications,
@@ -637,39 +743,23 @@ pub async fn serve_websocket_all(
                 // Reap the connections that ended, so the set holds live ones.
                 while connections.try_join_next().is_some() {}
                 match listener.accept().await {
-                    Ok((stream, _addr)) => {
-                        // Every invocation is a few small frames each way; with
-                        // Nagle on, Linux holds each behind the peer's delayed
-                        // ACK (~40 ms an op on loopback; macOS hid it).
-                        if let Err(err) = stream.set_nodelay(true) {
-                            tracing::warn!(?err, "TCP_NODELAY");
-                        }
+                    Ok(stream) => {
                         let srv = Arc::clone(&srv);
                         let handles = Arc::clone(&handles);
                         let access = access.clone();
                         connections.spawn(async move {
-                            match wrpc_websockets::ServerBuilder::new().accept(stream).await {
-                                Ok((req, ws)) => {
-                                    // Browser-attested Origin (page JS can't forge it) → the
-                                    // requesting principal. Absent for non-browser clients.
-                                    let origin = req
-                                        .headers()
-                                        .get("origin")
-                                        .and_then(|v| v.to_str().ok())
-                                        .map(str::to_string);
-                                    if origin.is_some() && !access.browsers {
-                                        tracing::info!(?origin, "browser refused: this daemon serves native clients only");
-                                        drop(ws);
-                                        return;
-                                    }
-                                    // One socket → many multiplexed invocations.
-                                    serve_ws_mux(ws, srv, origin, handles, access.sessions).await;
+                            match stream {
+                                Accepted::Tcp(s) => {
+                                    serve_ws_connection(s, srv, handles, access).await
                                 }
-                                Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
+                                #[cfg(unix)]
+                                Accepted::Unix(s) => {
+                                    serve_ws_connection(s, srv, handles, access).await
+                                }
                             }
                         });
                     }
-                    Err(err) => tracing::error!(?err, "failed to accept TCP connection"),
+                    Err(err) => tracing::error!(?err, "failed to accept a WebSocket connection"),
                 }
             }
         }

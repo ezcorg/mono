@@ -46,6 +46,17 @@ impl Daemon {
 }
 
 async fn start(dir: &Path, ws_bind: &str, browsers: bool) -> Daemon {
+    start_with(dir, ws_bind, browsers, Consent::AutoApprove, |_| {}).await
+}
+
+/// [`start`], deciding with `consent`, `configure` adjusting the config.
+async fn start_with(
+    dir: &Path,
+    ws_bind: &str,
+    browsers: bool,
+    consent: Consent,
+    configure: impl FnOnce(&mut DaemonConfig),
+) -> Daemon {
     let capabilities = Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities");
     let mut config = DaemonConfig::embedded(dir, capabilities);
     let (local, listener) = local_pair();
@@ -57,6 +68,7 @@ async fn start(dir: &Path, ws_bind: &str, browsers: bool) -> Daemon {
         listener,
     });
     config.ready = Some(ready_tx);
+    configure(&mut config);
     let config_sessions = config.app_sessions.clone();
     let source = ezdb::KeySource::File(dir.join("test.key"));
     let services = Services::open_in(dir, Some(&source))
@@ -67,7 +79,7 @@ async fn start(dir: &Path, ws_bind: &str, browsers: bool) -> Daemon {
         GrantStore::shared(),
         Pairings::shared(),
         Hosts::shared(),
-        Consent::AutoApprove,
+        consent,
         services,
     ));
     let ready = match tokio::time::timeout(START, ready_rx).await {
@@ -324,5 +336,123 @@ async fn a_socket_opening_too_many_streams_is_closed() {
         matches!(next, None | Some(Err(_))) || next.is_some_and(|m| m.is_ok_and(|m| m.is_close())),
         "the socket is closed"
     );
+    daemon.stop().await;
+}
+
+/// The session layer against the daemon's real mux server: an application's
+/// client proves its key on every socket it opens (a reconnect after the
+/// daemon restarted is a new socket, proved again before anything else), and
+/// a daemon with another identity behind the same address is refused at the
+/// handshake: nothing past `hello` reaches it, so nothing reaches its
+/// consent.
+#[tokio::test]
+async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothing() {
+    use icanhaz_client::{FixedPin, Session};
+    let key = ezcap::Keypair::generate().expect("a key");
+    let configure = |config: &mut DaemonConfig| {
+        config.applications = vec![("notes".to_string(), key.public())];
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start_with(
+        dir.path(),
+        "127.0.0.1:0",
+        false,
+        Consent::AutoApprove,
+        configure,
+    )
+    .await;
+    let pinned = daemon.ready.identity;
+    let forward = Forward::to(daemon.ready.ws.expect("bound")).await;
+    let mux = MuxClient::authenticated(
+        &format!("ws://{}", forward.addr),
+        Session::new("notes", key.clone(), FixedPin(pinned)),
+    )
+    .expect("url");
+    let client = Client::from(mux.clone());
+    let held = |client: Client| async move {
+        Client::call(
+            Duration::from_secs(10),
+            icanhaz_client::applications::held(&client, ()),
+        )
+        .await
+    };
+    assert!(matches!(held(client.clone()).await, Ok(Ok(_))), "bound");
+    assert_eq!(mux.sockets_opened(), 1);
+    daemon.stop().await;
+
+    // The same daemon (its data directory, so its identity) again, behind
+    // the same address: the next call opens a socket and proves on it
+    // (`held` answers only a bound session).
+    let again = start_with(
+        dir.path(),
+        "127.0.0.1:0",
+        false,
+        Consent::AutoApprove,
+        configure,
+    )
+    .await;
+    forward.point_at(again.ready.ws.expect("bound"));
+    assert!(
+        matches!(held(client.clone()).await, Ok(Ok(_))),
+        "proved again"
+    );
+    assert_eq!(mux.sockets_opened(), 2);
+    again.stop().await;
+
+    // A daemon with another identity at the address, whose consent would
+    // record anything that reached it: the call is refused at the handshake
+    // and nothing is asked.
+    let pending = crate::approve::PendingConsent::with_notifier(|_| {});
+    let other = tempfile::tempdir().expect("tempdir");
+    let impostor = start_with(
+        other.path(),
+        "127.0.0.1:0",
+        false,
+        Consent::Surface(pending.clone()),
+        configure,
+    )
+    .await;
+    assert_ne!(impostor.ready.identity, pinned);
+    forward.point_at(impostor.ready.ws.expect("bound"));
+    let asked = Client::call(
+        Duration::from_secs(10),
+        broker_client::request(&client, (), &terminal(), "a shell", None),
+    )
+    .await;
+    let Err(CallError::Unreachable(err)) = asked else {
+        panic!("refused at the handshake: {asked:?}")
+    };
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    assert!(format!("{err:#}").contains("pinned"), "{err:#}");
+    assert!(pending.list().is_empty(), "nothing reached its consent");
+    impostor.stop().await;
+    forward.task.abort();
+}
+
+/// The WebSocket on a Unix domain socket: the same mux, reachable by
+/// `unix:<path>`, the socket file `0600`, and a stale file from a daemon
+/// that died replaced at the next start.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_websocket_is_served_on_a_unix_socket_only_its_owner_opens() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("d.sock");
+    // A stale socket file: bound, then its listener dropped.
+    drop(std::os::unix::net::UnixListener::bind(&path).expect("bind"));
+    assert!(path.exists());
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, |config| {
+        config.ws_bind = None;
+        config.ws_unix = Some(path.clone());
+    })
+    .await;
+    assert_eq!(daemon.ready.ws, None);
+    assert_eq!(daemon.ready.unix.as_deref(), Some(path.as_path()));
+    let mode = std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let mux = Client::from(MuxClient::lazy(&format!("unix:{}", path.display())).expect("url"));
+    assert!(granted(&mux).await.expect("served").is_empty());
+    // A second daemon on the same live socket is refused, not swapped in.
+    assert!(crate::serve::bind_unix(&path).is_err());
     daemon.stop().await;
 }

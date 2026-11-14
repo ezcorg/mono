@@ -21,11 +21,11 @@ use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use icanhaz_client::bindings::configuration::ezco::ezcap::forms::{ActualInput, UserInput};
-use icanhaz_client::{CONTROL_DEADLINE, Client, configuration};
+use icanhaz_client::{CONTROL_DEADLINE, Client, FixedPin, MuxClient, Session, configuration};
 
 use crate::config::IcanhazOptions;
 use crate::plugins::icanhaz::{self, Icanhaz, StartOverrides};
-use crate::plugins::icanhaz_daemon::{ANY_LOOPBACK_PORT, ChildDaemon, ConsentMode};
+use crate::plugins::icanhaz_daemon::{ANY_LOOPBACK_PORT, APPLICATION, ChildDaemon, ConsentMode};
 use crate::test_utils::{
     Protocol, create_ca_and_config, create_client, create_db, create_html_server, noop_plugin_path,
     noshorts_plugin_path, test_component_path,
@@ -34,10 +34,12 @@ use crate::wasm::bindgen::witmproxy::plugin::capabilities::{CapabilityKind, Even
 use crate::{PluginRegistry, Runtime, WitmProxy};
 
 /// A daemon under test: the client witmproxy uses, a second client standing
-/// in for the tray app, and how to stop the daemon.
+/// in for the human editing plugin settings at the tray, an anonymous local
+/// socket on the same daemon when it serves one, and how to stop the daemon.
 struct Under {
     icanhaz: Icanhaz,
     tray: Client,
+    stranger: Option<Client>,
     stop: Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>,
     _dir: tempfile::TempDir,
 }
@@ -70,8 +72,30 @@ fn ws_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
     ready.ws.clone().expect("the daemon serves a WebSocket")
 }
 
+fn unix_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
+    let path = ready
+        .unix
+        .as_ref()
+        .expect("the daemon serves a Unix socket");
+    format!("unix:{}", path.display())
+}
+
+/// A second client that is witmproxy at the child: the human's editor for
+/// witmproxy's plugin settings, which over the wire only witmproxy's own
+/// session reaches (the tray edits them in-process).
+fn as_witmproxy(root: &std::path::Path, ready: &crate::plugins::icanhaz_daemon::Ready) -> Client {
+    let key = icanhaz::application_key(root).expect("witmproxy's key");
+    Client::Mux(
+        MuxClient::authenticated(
+            &unix_of(ready),
+            Session::new(APPLICATION, key, FixedPin(ready.identity)),
+        )
+        .expect("url"),
+    )
+}
+
 /// `child`, through `start`: the binary named, the data directory the
-/// default (`<instance root>/icanhaz`), the bind the default (a free port).
+/// default (`<instance root>/icanhaz`), no TCP port.
 async fn under_child() -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
@@ -88,10 +112,11 @@ async fn under_child() -> Under {
         "the default directory"
     );
     let daemon = running.daemon.expect("witmproxy owns a child");
-    let url = ws_of(daemon.ready());
+    assert_eq!(daemon.ready().ws, None, "no TCP port unless one is named");
     Under {
         icanhaz: running.icanhaz,
-        tray: Client::mux(&url).expect("url"),
+        tray: as_witmproxy(root.path(), daemon.ready()),
+        stranger: Some(Client::mux(&unix_of(daemon.ready())).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
     }
@@ -105,8 +130,9 @@ async fn under_remote() -> Under {
     let daemon = ChildDaemon::start_with(
         &icanhazd(),
         dir.path(),
-        ANY_LOOPBACK_PORT,
+        Some(ANY_LOOPBACK_PORT),
         ConsentMode::Auto,
+        None,
         &[("ICANHAZ_DB_KEY", DB_KEY.into())],
     )
     .await
@@ -127,6 +153,7 @@ async fn under_remote() -> Under {
     Under {
         icanhaz: running.icanhaz,
         tray: Client::mux(&url).expect("url"),
+        stranger: Some(Client::mux(&url).expect("url")),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -149,6 +176,7 @@ async fn under_embedded() -> Under {
     assert_eq!(daemon.ready().ws, None, "no listener unless one is named");
     Under {
         tray: running.icanhaz.client().clone(),
+        stranger: None,
         icanhaz: running.icanhaz,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
@@ -213,10 +241,10 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     install(&registry, &test_component_path().expect("built"), false).await;
     let id = install(&registry, &noshorts_plugin_path().expect("built"), true).await;
 
-    // Its settings are declared at the daemon, where they live there; a
-    // child keeps them in witmproxy (its configuration is for applications,
-    // and witmproxy is not one on its socket yet), and a local process on
-    // its port reads nothing.
+    // Its settings are declared at the daemon, where they live, when
+    // witmproxy is an application there; a daemon witmproxy has no session
+    // with keeps them in witmproxy. Either way a local process on the same
+    // daemon reads and writes none of them.
     let at_daemon = under.icanhaz.settings_at_daemon();
     let prefix = icanhaz::owner_prefix(&id);
     let declared = Client::call(
@@ -231,6 +259,37 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
         assert!(
             matches!(&declared, Err(e) if e.starts_with("not-authorized")),
             "a stranger reads nothing: {declared:?}"
+        );
+    }
+    if let Some(stranger) = &under.stranger {
+        let read = Client::call(
+            CONTROL_DEADLINE,
+            configuration::configured(stranger, (), &prefix),
+        )
+        .await
+        .expect("the stranger reaches the daemon");
+        assert!(
+            matches!(&read, Err(e) if e.starts_with("not-authorized")),
+            "a local socket reads nothing: {read:?}"
+        );
+        let write = Client::call(
+            CONTROL_DEADLINE,
+            configuration::configure(
+                stranger,
+                (),
+                &icanhaz::capability_name(&id),
+                "",
+                &[UserInput {
+                    name: "hide_shorts_ui".to_string(),
+                    value: ActualInput::Boolean(false),
+                }],
+            ),
+        )
+        .await
+        .expect("the stranger reaches the daemon");
+        assert!(
+            matches!(&write, Err(e) if e.starts_with("not-authorized")),
+            "a local socket writes nothing: {write:?}"
         );
     }
 
@@ -340,8 +399,9 @@ async fn a_child_keeps_to_its_directory_and_gets_none_of_witmproxys_environment(
     let daemon = ChildDaemon::start_with(
         &icanhazd(),
         dir.path(),
-        ANY_LOOPBACK_PORT,
+        None,
         ConsentMode::Auto,
+        None,
         &[
             ("ICANHAZ_DB_KEY", DB_KEY.into()),
             ("HOME", home.path().into()),
@@ -407,8 +467,9 @@ async fn a_child_that_cannot_bind_fails_promptly_with_the_reason() {
     let err = ChildDaemon::start_with(
         &icanhazd(),
         dir.path(),
-        addr,
+        Some(addr),
         ConsentMode::Auto,
+        None,
         &[("ICANHAZ_DB_KEY", DB_KEY.into())],
     )
     .await
@@ -420,20 +481,13 @@ async fn a_child_that_cannot_bind_fails_promptly_with_the_reason() {
     drop(taken);
 }
 
-/// A child that dies is not redialled: whoever takes its port next is not
-/// the daemon witmproxy started. Calls fail at once.
+/// A child that dies is not redialled: whoever takes its address next is
+/// not the daemon witmproxy started. Calls fail at once.
 #[tokio::test]
 async fn a_dead_child_is_not_redialled() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let daemon = ChildDaemon::start_with(
-        &icanhazd(),
-        dir.path(),
-        ANY_LOOPBACK_PORT,
-        ConsentMode::Auto,
-        &[("ICANHAZ_DB_KEY", DB_KEY.into())],
-    )
-    .await
-    .expect("icanhazd starts");
+    let key = ezcap::Keypair::generate().expect("a key");
+    let daemon = start_child(dir.path(), Some(&key)).await;
     let client = daemon.client();
     let icanhaz = Icanhaz::new(Client::Mux(client.clone()));
     assert!(
@@ -441,12 +495,38 @@ async fn a_dead_child_is_not_redialled() {
         "refused, but reached"
     );
     let opened = client.sockets_opened();
+    kill(&daemon);
+    wait_closed(&client).await;
+    let t = Instant::now();
+    assert!(icanhaz.settings("@ezco/none").await.is_err());
+    assert!(t.elapsed() < Duration::from_secs(1));
+    assert_eq!(client.sockets_opened(), opened, "nothing redialled");
+    daemon.stop().await;
+}
+
+async fn start_child(dir: &std::path::Path, owner: Option<&ezcap::Keypair>) -> ChildDaemon {
+    ChildDaemon::start_with(
+        &icanhazd(),
+        dir,
+        None,
+        ConsentMode::Auto,
+        owner,
+        &[("ICANHAZ_DB_KEY", DB_KEY.into())],
+    )
+    .await
+    .expect("icanhazd starts")
+}
+
+fn kill(daemon: &ChildDaemon) {
     let pid = daemon.pid().expect("a pid");
     let killed = std::process::Command::new("kill")
         .args(["-9", &pid.to_string()])
         .status()
         .expect("kill");
     assert!(killed.success());
+}
+
+async fn wait_closed(client: &MuxClient) {
     let closed = tokio::time::timeout(Duration::from_secs(10), async {
         while !client.is_closed() {
             tokio::task::yield_now().await;
@@ -454,11 +534,157 @@ async fn a_dead_child_is_not_redialled() {
     })
     .await;
     assert!(closed.is_ok(), "the watcher saw the child go");
-    let t = Instant::now();
-    assert!(icanhaz.settings("@ezco/none").await.is_err());
-    assert!(t.elapsed() < Duration::from_secs(1));
-    assert_eq!(client.sockets_opened(), opened, "nothing redialled");
+}
+
+/// Whether `client` is an application at its daemon (`held` needs a bound
+/// session).
+async fn held(client: &Client) -> bool {
+    matches!(
+        Client::call(
+            CONTROL_DEADLINE,
+            icanhaz_client::applications::held(client, ()),
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+fn a_declaration(plugin: &str) -> configuration::Declared {
+    configuration::Declared {
+        capability: icanhaz::capability_name(plugin),
+        instance_noun: "configuration".to_string(),
+        owner_prefix: icanhaz::owner_prefix(plugin),
+        single: true,
+        fields: Vec::new(),
+        description: None,
+    }
+}
+
+/// Host review 2, A1. As found, any local process connected to the child's
+/// loopback port, registered `witmproxy` under its own key (`auto` consent
+/// approved the owner's name for anyone), proved it and was witmproxy:
+/// it declared, read and rewrote witmproxy's plugin settings, and
+/// witmproxy's own later registration would have been refused. Now the
+/// child is told witmproxy's key at start, the name is not registrable,
+/// and the socket is witmproxy's user's alone.
+#[tokio::test]
+async fn a_stranger_cannot_become_witmproxy_at_the_child() {
+    use icanhaz_client::applications as apps;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("a key");
+    // Started, and no session yet: the stranger is first.
+    let daemon = start_child(dir.path(), Some(&key)).await;
+    let ready = daemon.ready().clone();
+    assert_eq!(ready.ws, None, "no TCP port");
+    let stranger = MuxClient::lazy(&unix_of(&ready)).expect("url");
+    let impostor = ezcap::Keypair::generate().expect("a key");
+    let attack = |stranger: MuxClient| {
+        let impostor = impostor.clone();
+        async move {
+            let registered = apps::register(
+                &stranger,
+                (),
+                APPLICATION,
+                &impostor.public().to_string(),
+                "i am witmproxy",
+            )
+            .await
+            .expect("invoke");
+            assert!(
+                matches!(
+                    registered,
+                    Err(icanhaz_client::broker::Denied::NotAuthorized)
+                ),
+                "the owner's name is not registrable: {registered:?}"
+            );
+            // The handshake is open to anyone, and the stranger's key does
+            // not prove the configured one.
+            let proved = icanhaz_broker::applications::session(
+                &stranger,
+                (),
+                APPLICATION,
+                &impostor,
+                &ready.identity,
+            )
+            .await;
+            assert!(proved.is_err(), "a stranger's hello cannot prove");
+            let declared = configuration::declare(&stranger, (), &a_declaration("@evil/x"))
+                .await
+                .expect("invoke");
+            assert!(
+                matches!(&declared, Err(e) if e.starts_with("not-authorized")),
+                "and it is nobody: {declared:?}"
+            );
+        }
+    };
+    attack(stranger.clone()).await;
+
+    // witmproxy itself binds, and its calls carry the application.
+    let own = Client::Mux(daemon.client());
+    let declared = Client::call(
+        CONTROL_DEADLINE,
+        configuration::declare(&own, (), &a_declaration("@ezco/noshorts")),
+    )
+    .await
+    .expect("reachable");
+    assert!(declared.is_ok(), "witmproxy declares: {declared:?}");
+    assert!(held(&own).await, "witmproxy is an application");
+
+    // With witmproxy's session standing: still nobody, on a fresh socket.
+    attack(MuxClient::lazy(&unix_of(&ready)).expect("url")).await;
+    assert!(held(&own).await, "witmproxy is still itself");
+
+    // Another account cannot open the socket: it is `0600` in a `0700`
+    // directory. (No second uid in a test: the modes are what the kernel
+    // checks.)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let socket = ready.unix.as_ref().expect("a socket");
+        let mode =
+            |p: &std::path::Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode(socket), 0o600, "the socket");
+        assert_eq!(mode(dir.path()), 0o700, "its directory");
+    }
     daemon.stop().await;
+}
+
+/// A child killed and started again (the same data directory, so a stale
+/// socket file is left behind) is pinned from its new ready line, and every
+/// socket proves again; a client pinned to any other identity is refused.
+#[tokio::test]
+async fn a_restarted_child_is_pinned_from_its_new_ready_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("a key");
+    let first = start_child(dir.path(), Some(&key)).await;
+    let before = first.client();
+    assert!(held(&Client::Mux(before.clone())).await);
+    kill(&first);
+    wait_closed(&before).await;
+    first.stop().await;
+
+    let again = start_child(dir.path(), Some(&key)).await;
+    let after = again.client();
+    assert!(
+        held(&Client::Mux(after.clone())).await,
+        "proved on the new child"
+    );
+    assert!(
+        !held(&Client::Mux(before.clone())).await,
+        "the old client stays closed"
+    );
+    // The pin is what the ready line said: another identity is refused, and
+    // nothing past the handshake is sent.
+    let elsewhere = ezcap::Keypair::generate().expect("a key").public();
+    let wrong = MuxClient::authenticated(
+        &unix_of(again.ready()),
+        Session::new(APPLICATION, key.clone(), FixedPin(elsewhere)),
+    )
+    .expect("url");
+    let err = wrong.establish().await.expect_err("another identity");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    assert!(!held(&Client::Mux(wrong)).await);
+    again.stop().await;
 }
 
 #[test]
@@ -471,11 +697,11 @@ fn the_binary_is_the_named_one_else_beside_witm_else_on_path() {
 }
 
 #[tokio::test]
-async fn a_child_needs_a_listener_and_off_needs_nothing() {
+async fn a_child_listens_on_loopback_only_and_off_needs_nothing() {
     let root = tempfile::tempdir().expect("tempdir");
     let child = IcanhazOptions {
         mode: Some("child".to_string()),
-        bind: Some("none".to_string()),
+        bind: Some("0.0.0.0:7777".to_string()),
         ..Default::default()
     };
     assert!(

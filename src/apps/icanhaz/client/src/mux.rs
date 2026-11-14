@@ -15,6 +15,19 @@
 //! and the next call opens a fresh one. Nothing is retried behind the
 //! caller's back: a failed call stays failed, so a non-idempotent call is
 //! never run twice.
+//!
+//! The identity is the [`Session`]'s, when the client has one
+//! ([`MuxClient::authenticated`]): every socket it opens runs the
+//! application handshake first, under the lock that hands sockets out, so
+//! no other call goes out on a socket before the daemon behind it proved
+//! the pinned identity and the socket is bound to the application. A socket
+//! that fails the handshake is dropped; nothing else was sent on it.
+//!
+//! Two addresses: `ws://host:port[/path]`, a TCP connection, and
+//! `unix:/path/to/socket`, a Unix domain socket (a daemon a native
+//! application started for itself, reachable only through the file
+//! system's permissions). The WebSocket handshake and the framing are the
+//! same over both.
 
 use std::collections::HashMap;
 use std::io;
@@ -33,8 +46,11 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::io::StreamReader;
+use tokio_websockets::WebSocketStream;
 use tokio_websockets::{ClientBuilder, Message};
 use wrpc_transport::Invoke;
+
+use crate::session::Session;
 
 const MUX_DATA: u8 = 0;
 const MUX_END: u8 = 1;
@@ -55,8 +71,10 @@ pub struct MuxClient {
 
 struct Inner {
     url: String,
-    /// `host:port`, what the TCP connection is made to.
-    authority: String,
+    /// What the connection is made to.
+    dial: Dial,
+    /// Run on every socket before anything else is sent on it.
+    session: Option<Arc<Session>>,
     /// The open socket, if any. A `tokio` mutex because opening one awaits;
     /// concurrent first calls queue behind a single connect rather than each
     /// opening a socket of their own.
@@ -122,13 +140,62 @@ impl Conn {
     }
 }
 
+/// Where a socket is opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Dial {
+    /// `host:port`, from a `ws://` URL.
+    Tcp(String),
+    /// A Unix domain socket's path, from a `unix:` address.
+    Unix(std::path::PathBuf),
+}
+
+/// The URI the WebSocket handshake names over a Unix socket: the request
+/// needs one, and nothing routes by it.
+const UNIX_HANDSHAKE_URI: &str = "ws://localhost/";
+
+/// What a daemon address says to dial, and the URI the WebSocket handshake
+/// names: `ws://host[:port][/path]` or `unix:/path`.
+fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
+    if let Some(path) = url.strip_prefix("unix:") {
+        anyhow::ensure!(
+            cfg!(unix),
+            "`{url}`: Unix domain sockets are not available on this platform"
+        );
+        anyhow::ensure!(!path.is_empty(), "`{url}` names no socket");
+        return Ok((
+            Dial::Unix(std::path::PathBuf::from(path)),
+            UNIX_HANDSHAKE_URI.to_string(),
+        ));
+    }
+    Ok((Dial::Tcp(authority_of(url)?), url.to_string()))
+}
+
+/// Whether the daemon address `url` stays on this machine: a `unix:` socket,
+/// or a `ws://` URL whose host is a loopback address literal or `localhost`.
+/// Any other name could resolve anywhere, so it is not loopback here.
+pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
+    let authority = match dial_of(url)?.0 {
+        Dial::Unix(_) => return Ok(true),
+        Dial::Tcp(authority) => authority,
+    };
+    let host = match authority.rsplit_once(':') {
+        Some((host, _port)) => host,
+        None => authority.as_str(),
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    Ok(host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback()))
+}
+
 /// Split `ws://host[:port][/path]` into what to dial (`host:port`).
 fn authority_of(url: &str) -> anyhow::Result<String> {
     // TODO: `wss://` (TLS) for a daemon reached beyond loopback; today such a
     // daemon sits behind a tailnet or a TLS terminator that speaks `ws://`.
     let rest = url
         .strip_prefix("ws://")
-        .with_context(|| format!("`{url}` is not a ws:// url"))?;
+        .with_context(|| format!("`{url}` is not a ws:// url or a unix: path"))?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     anyhow::ensure!(!authority.is_empty(), "`{url}` names no host");
     // A port is whatever follows the last `:` outside an IPv6 literal.
@@ -144,17 +211,30 @@ fn authority_of(url: &str) -> anyhow::Result<String> {
 }
 
 impl MuxClient {
-    /// A client for the daemon at `url` that connects on its first call.
+    /// A client for the daemon at `url` (`ws://…` or `unix:/…`) that
+    /// connects on its first call, as an anonymous local client.
     pub fn lazy(url: &str) -> anyhow::Result<Self> {
-        let authority = authority_of(url)?;
+        Self::build(url, None)
+    }
+
+    /// A client that is `session`'s application on every socket it opens:
+    /// each one runs the handshake ([`Session::establish`]) before anything
+    /// else is sent on it, and is dropped if the daemon fails it.
+    pub fn authenticated(url: &str, session: Session) -> anyhow::Result<Self> {
+        Self::build(url, Some(Arc::new(session)))
+    }
+
+    fn build(url: &str, session: Option<Arc<Session>>) -> anyhow::Result<Self> {
+        let (dial, uri) = dial_of(url)?;
         // Validate the whole URL now, not on the first call.
         ClientBuilder::new()
-            .uri(url)
+            .uri(&uri)
             .with_context(|| format!("parse the daemon url `{url}`"))?;
         Ok(Self {
             inner: Arc::new(Inner {
                 url: url.to_string(),
-                authority,
+                dial,
+                session,
                 conn: tokio::sync::Mutex::new(None),
                 next_id: AtomicU32::new(1),
                 closed: AtomicBool::new(false),
@@ -202,8 +282,9 @@ impl MuxClient {
         }
     }
 
-    /// Connect to the daemon at `url` (`ws://127.0.0.1:7777`) now, so a
-    /// daemon that is not there is an error here (the command line's use).
+    /// Connect to the daemon at `url` (`ws://127.0.0.1:7777`,
+    /// `unix:/run/icanhaz.sock`) now, so a daemon that is not there is an
+    /// error here (the command line's use).
     pub async fn connect(url: &str) -> anyhow::Result<Self> {
         let client = Self::lazy(url).context("set up the daemon client")?;
         client
@@ -211,6 +292,21 @@ impl MuxClient {
             .await
             .with_context(|| format!("connect to the daemon at {url}"))?;
         Ok(client)
+    }
+
+    /// Open a socket now if there is none (running the session's handshake
+    /// on it), so a daemon that is not there, or not the pinned one, is an
+    /// error here rather than at the first call.
+    pub async fn establish(&self) -> anyhow::Result<()> {
+        self.conn()
+            .await
+            .with_context(|| format!("connect to the daemon at {}", self.inner.url))?;
+        Ok(())
+    }
+
+    /// The session this client proves on every socket, if any.
+    pub fn session(&self) -> Option<&Session> {
+        self.inner.session.as_deref()
     }
 
     /// The daemon's URL.
@@ -230,28 +326,87 @@ impl MuxClient {
             return Ok(conn.clone());
         }
         *slot = None;
-        let conn = self.open().await?;
+        // Boxed, this and the handshake below: every call's future nests
+        // them, and unboxed they make each caller's future deep enough to
+        // exceed the compiler's layout depth in a large crate.
+        let conn = Box::pin(self.open())
+            .await
+            .context("open a socket to the daemon")?;
+        // The session first, on this socket alone, while the slot is still
+        // held: no other call can be handed a socket that has not proved who
+        // is at the other end and whom it carries.
+        if let Some(session) = &self.inner.session {
+            let on_socket = OnSocket {
+                conn: conn.clone(),
+                inner: Arc::clone(&self.inner),
+            };
+            let established: Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
+            > = Box::pin(session.establish(&on_socket));
+            if let Err(err) = established.await {
+                conn.shared.kill();
+                return Err(err.context(format!(
+                    "establish `{}`'s session with the daemon at {}",
+                    session.name(),
+                    self.inner.url
+                )));
+            }
+        }
         *slot = Some(conn.clone());
         Ok(conn)
     }
 
     async fn open(&self) -> anyhow::Result<Conn> {
+        match &self.inner.dial {
+            Dial::Tcp(authority) => {
+                // Dial the socket ourselves: to set TCP_NODELAY (every
+                // invocation is a few small frames each way, and with Nagle
+                // on, Linux holds each behind the peer's delayed ACK, ~40 ms
+                // a call on loopback), and so no proxy setting in the
+                // environment is ever consulted for it.
+                let tcp = TcpStream::connect(authority)
+                    .await
+                    .with_context(|| format!("dial {authority}"))?;
+                tcp.set_nodelay(true).context("set TCP_NODELAY")?;
+                self.inner.opened.fetch_add(1, Ordering::Relaxed);
+                self.handshake(tcp, &self.inner.url).await
+            }
+            #[cfg(unix)]
+            Dial::Unix(path) => {
+                let unix = tokio::net::UnixStream::connect(path)
+                    .await
+                    .with_context(|| format!("dial {}", path.display()))?;
+                self.inner.opened.fetch_add(1, Ordering::Relaxed);
+                self.handshake(unix, UNIX_HANDSHAKE_URI).await
+            }
+            // `dial_of` refuses a `unix:` address where there are none.
+            #[cfg(not(unix))]
+            Dial::Unix(path) => {
+                anyhow::bail!("cannot dial {}: no Unix sockets here", path.display())
+            }
+        }
+    }
+
+    /// The WebSocket handshake over a dialled stream, then the socket's tasks.
+    async fn handshake<S>(&self, stream: S, uri: &str) -> anyhow::Result<Conn>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let url = &self.inner.url;
-        // Dial the socket ourselves: to set TCP_NODELAY (every invocation is a
-        // few small frames each way, and with Nagle on, Linux holds each
-        // behind the peer's delayed ACK, ~40 ms a call on loopback), and so no
-        // proxy setting in the environment is ever consulted for it.
-        let tcp = TcpStream::connect(&self.inner.authority)
-            .await
-            .with_context(|| format!("dial {}", self.inner.authority))?;
-        tcp.set_nodelay(true).context("set TCP_NODELAY")?;
-        self.inner.opened.fetch_add(1, Ordering::Relaxed);
         let (ws, _response) = ClientBuilder::new()
-            .uri(url)
+            .uri(uri)
             .with_context(|| format!("parse the daemon url `{url}`"))?
-            .connect_on(tcp)
+            .connect_on(stream)
             .await
             .with_context(|| format!("open the WebSocket to {url}"))?;
+        Ok(self.spawn_socket(ws))
+    }
+
+    /// Start a socket's writer, reader and keepalive.
+    fn spawn_socket<S>(&self, ws: WebSocketStream<S>) -> Conn
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let (mut sink, mut stream) = ws.split();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
         let shared = Arc::new(Shared {
@@ -348,7 +503,7 @@ impl MuxClient {
             reader.abort_handle(),
             keepalive.abort_handle(),
         ]);
-        Ok(Conn { out, shared })
+        Conn { out, shared }
     }
 }
 
@@ -452,30 +607,108 @@ impl Invoke for MuxClient {
         P: AsRef<[Option<usize>]> + Send + Sync,
     {
         let conn = self.conn().await.context("reach the daemon")?;
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
-        {
-            let mut d = lock(&conn.shared.demux);
-            anyhow::ensure!(!d.closed, "the daemon's websocket closed");
-            d.feeders.insert(id, feed);
-        }
-        let rx = MuxRx {
-            inner: StreamReader::new(UnboundedReceiverStream::new(feed_rx)),
-            id,
-            shared: Arc::clone(&conn.shared),
-        };
-        let tx = MuxTx {
-            id,
-            sink: conn.out.clone(),
-            ended: false,
-        };
-        wrpc_transport::frame::invoke(tx, rx, instance, func, params, paths).await
+        invoke_on(&conn, &self.inner, instance, func, params, paths).await
+    }
+}
+
+/// One invocation on `conn`: an id, a routing entry, the frame codec.
+async fn invoke_on<P>(
+    conn: &Conn,
+    inner: &Inner,
+    instance: &str,
+    func: &str,
+    params: Bytes,
+    paths: impl AsRef<[P]> + Send,
+) -> anyhow::Result<(
+    wrpc_transport::frame::Outgoing,
+    wrpc_transport::frame::Incoming,
+)>
+where
+    P: AsRef<[Option<usize>]> + Send + Sync,
+{
+    let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
+    let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
+    {
+        let mut d = lock(&conn.shared.demux);
+        anyhow::ensure!(!d.closed, "the daemon's websocket closed");
+        d.feeders.insert(id, feed);
+    }
+    let rx = MuxRx {
+        inner: StreamReader::new(UnboundedReceiverStream::new(feed_rx)),
+        id,
+        shared: Arc::clone(&conn.shared),
+    };
+    let tx = MuxTx {
+        id,
+        sink: conn.out.clone(),
+        ended: false,
+    };
+    wrpc_transport::frame::invoke(tx, rx, instance, func, params, paths).await
+}
+
+/// The socket being established, as an [`Invoke`] for the session's
+/// handshake alone: its calls go on this socket, never through the slot
+/// (which the handshake holds) and never on a socket it has not checked.
+struct OnSocket {
+    conn: Conn,
+    inner: Arc<Inner>,
+}
+
+impl Invoke for OnSocket {
+    type Context = ();
+
+    async fn invoke<P>(
+        &self,
+        (): Self::Context,
+        instance: &str,
+        func: &str,
+        params: Bytes,
+        paths: impl AsRef<[P]> + Send,
+    ) -> anyhow::Result<(
+        wrpc_transport::frame::Outgoing,
+        wrpc_transport::frame::Incoming,
+    )>
+    where
+        P: AsRef<[Option<usize>]> + Send + Sync,
+    {
+        invoke_on(&self.conn, &self.inner, instance, func, params, paths).await
     }
 }
 
 #[cfg(test)]
 mod authority_tests {
-    use super::authority_of;
+    use super::{authority_of, dial_of, Dial};
+
+    #[test]
+    fn a_unix_address_names_a_socket() {
+        let (dial, uri) = dial_of("unix:/run/icanhaz/icanhazd.sock").expect("valid");
+        if cfg!(unix) {
+            assert_eq!(
+                dial,
+                Dial::Unix(std::path::PathBuf::from("/run/icanhaz/icanhazd.sock"))
+            );
+            assert_eq!(uri, "ws://localhost/");
+        }
+        assert!(dial_of("unix:").is_err());
+        for (url, loopback) in [
+            ("unix:/run/x.sock", true),
+            ("ws://127.0.0.1:7777", true),
+            ("ws://127.8.0.1:7777/x", true),
+            ("ws://[::1]:7777", true),
+            ("ws://localhost:7777", true),
+            ("ws://LOCALHOST", true),
+            ("ws://192.168.1.2:7777", false),
+            ("ws://[2001:db8::1]:7777", false),
+            ("ws://tray.example:7777", false),
+            ("ws://localhost.example:7777", false),
+        ] {
+            assert_eq!(super::is_loopback(url).expect("valid"), loopback, "{url}");
+        }
+        assert_eq!(
+            dial_of("ws://127.0.0.1:9").expect("valid").0,
+            Dial::Tcp("127.0.0.1:9".to_string())
+        );
+    }
 
     #[test]
     fn a_url_names_what_to_dial() {

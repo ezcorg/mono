@@ -37,6 +37,11 @@ pub struct DaemonConfig {
     /// WebSocket bind, e.g. `127.0.0.1:7777` (`127.0.0.1:0`: a free port,
     /// reported through `ready`). `None` serves no WebSocket.
     pub ws_bind: Option<String>,
+    /// A Unix domain socket to serve the same WebSocket on (Unix only):
+    /// what a daemon a native application starts for itself listens on, so
+    /// only that user can reach it (the socket is made `0600`; its directory
+    /// should be `0700`). `None` serves none.
+    pub ws_unix: Option<PathBuf>,
     /// WebTransport bind, e.g. `127.0.0.1:7778`. `None` serves none.
     pub wt_bind: Option<SocketAddr>,
     /// The jail: the directory filesystem grants are rooted under.
@@ -94,6 +99,8 @@ pub struct LocalServe {
 pub struct Ready {
     /// Where the WebSocket port was bound, if one was.
     pub ws: Option<SocketAddr>,
+    /// The Unix domain socket the WebSocket is served on, if one is.
+    pub unix: Option<PathBuf>,
     /// The broker's public key: what certificates are issued under, and
     /// what a client that started this daemon can pin.
     pub identity: ezcap::PublicKey,
@@ -108,6 +115,7 @@ impl DaemonConfig {
     pub fn embedded(data_dir: &Path, capabilities_dir: PathBuf) -> Self {
         Self {
             ws_bind: None,
+            ws_unix: None,
             wt_bind: None,
             root: data_dir.join("root"),
             capabilities_dir,
@@ -760,6 +768,19 @@ pub async fn run(
         None => None,
     };
 
+    #[cfg(unix)]
+    let unix_listener = match &config.ws_unix {
+        Some(path) => Some(crate::serve::bind_unix(path)?),
+        None => None,
+    };
+    #[cfg(not(unix))]
+    if let Some(path) = &config.ws_unix {
+        anyhow::bail!(
+            "a Unix domain socket ({}) is not available on this platform",
+            path.display()
+        );
+    }
+
     if config.banner {
         eprintln!("icanhaz — broker (consent gate) + the shipped capabilities (filesystem, process, terminal, watch, workspace, inference) + the component store:");
         eprintln!(
@@ -769,6 +790,9 @@ pub async fn run(
         match ws_addr {
             Some(addr) => eprintln!("  WebSocket    : ws://{addr}"),
             None => eprintln!("  WebSocket    : off"),
+        }
+        if let Some(path) = &config.ws_unix {
+            eprintln!("  WebSocket    : unix:{}", path.display());
         }
         match &wt {
             Some((bind, identity)) => {
@@ -806,9 +830,26 @@ pub async fn run(
         serving.push(rx);
         Some(tx)
     };
+    #[cfg(unix)]
+    if let Some(listener) = unix_listener {
+        transports.push(Box::pin(serve_websocket_all(
+            crate::serve::WsListener::Unix(listener),
+            WsAccess {
+                browsers: config.browsers,
+                sessions: config.app_sessions.clone(),
+            },
+            broker.clone(),
+            applications.clone(),
+            configuration.clone(),
+            components.clone(),
+            capabilities.clone(),
+            components_serve.clone(),
+            signal(),
+        )));
+    }
     if let Some(listener) = ws_listener {
         transports.push(Box::pin(serve_websocket_all(
-            listener,
+            listener.into(),
             WsAccess {
                 browsers: config.browsers,
                 sessions: config.app_sessions.clone(),
@@ -868,6 +909,7 @@ pub async fn run(
     // Ready once every transport has its handlers registered and accepts.
     if let Some(ready) = config.ready {
         let identity = broker_key.public();
+        let unix = config.ws_unix.clone();
         transports.push(Box::pin(async move {
             for rx in serving {
                 // A transport that failed before serving drops its sender;
@@ -878,6 +920,7 @@ pub async fn run(
             }
             let _ = ready.send(Ready {
                 ws: ws_addr,
+                unix,
                 identity,
             });
             Ok(())

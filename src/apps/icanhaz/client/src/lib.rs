@@ -6,9 +6,11 @@
 //! stubs. No wasmtime, no iroh, no store. A program that links it can talk to
 //! a daemon wherever that daemon runs:
 //!
-//! - [`Client::Mux`]: the daemon's WebSocket port, every invocation
-//!   multiplexed over one socket ([`MuxClient`]), reconnected on the next call
-//!   after the socket died;
+//! - [`Client::Mux`]: the daemon's WebSocket (over TCP, `ws://`, or a Unix
+//!   domain socket, `unix:/path`), every invocation multiplexed over one
+//!   socket ([`MuxClient`]), reconnected on the next call after the socket
+//!   died; with a [`Session`], every socket proves the application's key and
+//!   checks the daemon's pinned identity before anything else goes out on it;
 //! - [`Client::Local`]: the daemon embedded in this very process, one
 //!   in-memory duplex per invocation ([`local_pair`]), no socket at all;
 //! - [`Client::Tcp`]: plain wRPC over TCP, one connection per invocation (the
@@ -50,9 +52,11 @@ use wrpc_transport::Invoke;
 
 mod local;
 mod mux;
+pub mod session;
 
 pub use local::{local_pair, LocalClient, LocalListener, LocalStream};
-pub use mux::{MuxClient, KEEPALIVE};
+pub use mux::{is_loopback, MuxClient, KEEPALIVE};
+pub use session::{FixedPin, PinStore, Refused, Session};
 
 // ==============================================================================
 // The generated stubs
@@ -185,8 +189,9 @@ impl fmt::Debug for Client {
 }
 
 impl Client {
-    /// A client for the daemon at `url` (`ws://127.0.0.1:7777`). Nothing is
-    /// connected until the first call, so a daemon that is not running yet
+    /// A client for the daemon at `url` (`ws://127.0.0.1:7777`,
+    /// `unix:/path`), as an anonymous local client. Nothing is connected
+    /// until the first call, so a daemon that is not running yet
     /// is not an error here; it is the first call's [`CallError`].
     pub fn mux(url: &str) -> anyhow::Result<Self> {
         Ok(Client::Mux(MuxClient::lazy(url)?))

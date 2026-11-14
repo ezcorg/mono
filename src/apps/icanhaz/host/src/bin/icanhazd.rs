@@ -32,10 +32,14 @@
 //! - `ICANHAZ_DATA_DIR`: the store (`icanhaz.db`), the component store and
 //!   the jail (`root/`) all under this directory instead of the user's
 //!   (`ICANHAZ_ROOT` still overrides the jail), and no demo tree is seeded;
+//! - `ICANHAZ_WS_UNIX=<path>` serves the WebSocket on a Unix domain socket
+//!   at `<path>` too (made `0600`; a stale one is replaced), and
+//!   `ICANHAZ_WS_BIND=none` serves no TCP port at all: a daemon only its
+//!   user can reach;
 //! - `ICANHAZ_WS_BIND=127.0.0.1:0` binds a free port, and once every
 //!   transport serves, one line on stdout says where and under which key:
-//!   `ICANHAZ_READY ws://127.0.0.1:<port> identity=<base64url key>`
-//!   (`none` in place of the URL when no WebSocket is served);
+//!   `ICANHAZ_READY [unix:<path>] [ws://127.0.0.1:<port>] identity=<base64url key>`
+//!   (`none` in place of both when no WebSocket is served);
 //! - `ICANHAZ_WT_BIND=none` and `ICANHAZ_IROH=0` serve neither;
 //!   `ICANHAZ_BROWSERS=0` closes WebSocket handshakes that carry an `Origin`;
 //! - `ICANHAZ_EXIT_WITH_PARENT=1`: exit when stdin closes, so a parent that
@@ -76,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
     } else {
         Some(wt_bind.parse().context("parse ICANHAZ_WT_BIND")?)
     };
+    let ws_unix = std::env::var_os("ICANHAZ_WS_UNIX").map(PathBuf::from);
     let data_dir = std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from);
     let root = std::env::var("ICANHAZ_ROOT")
         .map(PathBuf::from)
@@ -179,6 +184,7 @@ async fn main() -> anyhow::Result<()> {
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let config = DaemonConfig {
         ws_bind,
+        ws_unix,
         wt_bind,
         root,
         capabilities_dir: std::env::var("ICANHAZ_CAPABILITIES_DIR")
@@ -213,11 +219,23 @@ async fn main() -> anyhow::Result<()> {
     // The ready line: whoever started this process reads stdout for it.
     tokio::spawn(async move {
         if let Ok(ready) = ready_rx.await {
-            let ws = ready
-                .ws
-                .map(|addr| format!("ws://{addr}"))
-                .unwrap_or_else(|| "none".to_string());
-            println!("ICANHAZ_READY {ws} identity={}", ready.identity);
+            // The Unix socket first: what a parent that asked for one
+            // connects to; the TCP port (for the command line) after.
+            let mut endpoints: Vec<String> = Vec::new();
+            if let Some(path) = &ready.unix {
+                endpoints.push(format!("unix:{}", path.display()));
+            }
+            if let Some(addr) = ready.ws {
+                endpoints.push(format!("ws://{addr}"));
+            }
+            if endpoints.is_empty() {
+                endpoints.push("none".to_string());
+            }
+            println!(
+                "ICANHAZ_READY {} identity={}",
+                endpoints.join(" "),
+                ready.identity
+            );
             use std::io::Write as _;
             let _ = std::io::stdout().flush();
         }

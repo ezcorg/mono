@@ -159,8 +159,12 @@ pub enum Consent {
     ///   `applications.request-for` can ask for (`broker.request` refuses a
     ///   provided kind, and `request-for` pins it to the asker's own
     ///   declaration): what `owner` implements for its plugins;
-    /// - registering the name `owner` (a child's parent registering
-    ///   itself), and no other name.
+    ///
+    /// Registering an application is refused outright, `owner`'s name
+    /// included: the daemon was told its owner at start
+    /// (`ICANHAZ_APPLICATION`), so nobody has a reason to register over the
+    /// wire, and the port is open to every local process (host review 2,
+    /// A1: approving `owner`'s name let a stranger take it).
     ///
     /// Every native kind (a process, a filesystem root, inference) is
     /// refused, whoever asks, `owner` included: the daemon's loopback port is
@@ -203,7 +207,7 @@ impl Consent {
                     Want::Foreign { .. } => true,
                     Want::Native(CapabilityKind::Provided(p)) => p.app == *owner,
                     Want::Native(_) => false,
-                    Want::Application { name, .. } => name == owner,
+                    Want::Application { .. } => false,
                 };
                 if approved {
                     Decision::Approve {
@@ -4808,9 +4812,10 @@ mod tests {
         assert_eq!(approved.scope.allow, "true");
         assert_eq!(store.lock().unwrap().grants.len(), 0, "and grants nothing");
 
-        // The owner's own provided kinds and its own name are approved; any
-        // other application's, any other name, and every native kind (the
-        // owner's included) are not.
+        // The owner's own provided kinds are approved; any other
+        // application's, every native kind (the owner's included) and every
+        // registration (the owner's name included: host review 2, A1) are
+        // not.
         let consent = Consent::AutoApproveFor("witmproxy".to_string());
         let decides = |want: Want| {
             let consent = consent.clone();
@@ -4850,7 +4855,7 @@ mod tests {
             name: name.to_string(),
             fingerprint: "f".to_string(),
         };
-        assert!(decides(register("witmproxy")).await);
+        assert!(!decides(register("witmproxy")).await);
         assert!(!decides(register("squatter")).await);
     }
 
