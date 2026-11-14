@@ -36,7 +36,7 @@ use tracing::{error, info, warn};
 pub mod api_client;
 pub mod auth;
 pub mod group;
-mod plugin;
+pub(crate) mod plugin;
 pub mod plugin_dir;
 mod proxy;
 pub mod service;

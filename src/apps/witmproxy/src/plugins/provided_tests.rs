@@ -979,3 +979,229 @@ async fn a_command_beside_a_child_reuses_it_and_serves_nothing() {
     proxy.shutdown().await;
     daemon.stop().await;
 }
+
+// ==============================================================================
+// Host review 11 (m73), finding 4: a removal the proxy did not make
+// ==============================================================================
+
+/// A proxy against a daemon somebody else runs, with the test component
+/// installed and another program holding a storage grant pinned to it
+/// (with `k` written through it), and a `plugins` grant to prove the route
+/// is up with. The proxy is then stopped: what `witm plugin remove` finds
+/// when it falls back to the database.
+struct Stopped {
+    daemon: crate::plugins::icanhaz_daemon::ChildDaemon,
+    url: String,
+    tray_dir: std::path::PathBuf,
+    root: std::path::PathBuf,
+    db: crate::db::Db,
+    stranger: Client,
+    up: String,
+    old: String,
+    plugin: crate::plugins::WitmPlugin,
+    ca: crate::CertificateAuthority,
+    config: crate::config::AppConfig,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+}
+
+async fn a_stopped_proxy() -> Stopped {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let daemon = super::modes_tests::tray_daemon(&tray_dir).await;
+    let url = super::modes_tests::ws_of(daemon.ready());
+    let options = super::modes_tests::remote_at(&url, &tray_dir);
+    let stranger = Client::mux(&url).expect("url");
+    let first = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("started")
+        .expect("not off")
+        .icanhaz;
+    let (ca, config) = create_ca_and_config().await;
+    let (db, db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&first, db.clone(), &ca, config.clone()).await;
+    first.serve(&registry);
+    let up = grant(&stranger, PLUGINS, None, "true")
+        .await
+        .expect("granted");
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let plugin = (**registry.plugins().get(&id).expect("installed")).clone();
+    let old = grant(&stranger, PLUGIN_STORAGE, Some(&plugin.subject()), "true")
+        .await
+        .expect("granted");
+    let value = bytes::Bytes::from_static(b"before");
+    Client::call(CALL, plugin_storage::set(&stranger, (), &old, "k", &value))
+        .await
+        .expect("forwarded")
+        .expect("written");
+    feed.abort();
+    proxy.shutdown().await;
+    let Client::Mux(mux) = first.client() else {
+        panic!("a socket")
+    };
+    mux.close().await;
+    drop(registry);
+    drop(first);
+    Stopped {
+        daemon,
+        url,
+        tray_dir,
+        root,
+        db,
+        stranger,
+        up,
+        old,
+        plugin,
+        ca,
+        config,
+        _dirs: (dir, db_dir),
+    }
+}
+
+impl Stopped {
+    /// witmproxy's own session at the daemon (the tray's stand-in): what
+    /// it holds there.
+    async fn held_for(&self, subject: &str) -> usize {
+        let key = icanhaz::application_key(&self.root).expect("witmproxy's key");
+        let tray = Client::Mux(
+            icanhaz_client::MuxClient::authenticated(
+                &self.url,
+                icanhaz_client::Session::new(
+                    APPLICATION,
+                    key,
+                    icanhaz_client::FixedPin(self.daemon.ready().identity),
+                ),
+            )
+            .expect("url"),
+        );
+        let held = Client::call(CONTROL_DEADLINE, icanhaz_client::applications::held(&tray, ()))
+            .await
+            .expect("the daemon answers")
+            .expect("held");
+        held.grants
+            .iter()
+            .filter(|g| g.subject.as_deref() == Some(subject))
+            .count()
+    }
+
+    /// The proxy started again over the same database: (registry, proxy,
+    /// feed), serving, reconciled.
+    async fn start_again(
+        &self,
+    ) -> (
+        Arc<crate::PluginRegistry>,
+        crate::WitmProxy,
+        tokio::task::JoinHandle<()>,
+        icanhaz::Icanhaz,
+    ) {
+        let options = super::modes_tests::remote_at(&self.url, &self.tray_dir);
+        let icanhaz = icanhaz::start_with(&options, &self.root, &overrides())
+            .await
+            .expect("started again")
+            .expect("not off")
+            .icanhaz;
+        let (registry, proxy, feed) =
+            witmproxy_over(&icanhaz, self.db.clone(), &self.ca, self.config.clone()).await;
+        icanhaz.serve(&registry);
+        assert!(
+            registry
+                .await_first_reconcile(Duration::from_secs(10))
+                .await,
+            "reconciled"
+        );
+        (registry, proxy, feed, icanhaz)
+    }
+
+    /// Installed again, same component, same key: the old grant is refused
+    /// at the daemon, a fresh one (asked again) reads empty storage.
+    async fn reinstall_and_see_the_old_grant_refused(&self, registry: &crate::PluginRegistry) {
+        let again = install(registry, &test_component_path().expect("built"), true).await;
+        let subject = registry.plugins().get(&again).expect("installed").subject();
+        assert_eq!(subject, self.plugin.subject());
+        refused(
+            Client::call(CALL, plugin_storage::get(&self.stranger, (), &self.old, "k")).await,
+            "another program's grant on the removed plugin, at its reinstall",
+            &self.stranger,
+            &self.up,
+        )
+        .await;
+        let fresh = grant(&self.stranger, PLUGIN_STORAGE, Some(&subject), "true")
+            .await
+            .expect("asked again");
+        let got = Client::call(CALL, plugin_storage::get(&self.stranger, (), &fresh, "k"))
+            .await
+            .expect("forwarded")
+            .expect("served");
+        assert_eq!(got, None, "the reinstall starts empty");
+    }
+}
+
+/// Removed with the proxy down, the daemon there: the command tells it.
+/// The plugin's own grants are released and other programs' grants pinned
+/// to it revoked, before anything is installed again.
+#[tokio::test]
+async fn a_removal_with_the_proxy_down_withdraws_the_plugin_at_the_daemon() {
+    let s = a_stopped_proxy().await;
+    let subject = s.plugin.subject();
+    assert!(s.held_for(&subject).await > 0, "the plugin holds grants");
+    let options = super::modes_tests::remote_at(&s.url, &s.tray_dir);
+    let removal = crate::cli::plugin::remove_directly(
+        &options,
+        &s.root,
+        s.db.clone(),
+        &s.plugin.name,
+        Some(&s.plugin.namespace),
+    )
+    .await
+    .expect("removed");
+    assert_eq!(removal.removed, [s.plugin.id()]);
+    assert!(removal.unreleased.is_empty(), "{removal:?}");
+    assert_eq!(s.held_for(&subject).await, 0, "its own grants released");
+    let (registry, mut proxy, feed, _icanhaz) = s.start_again().await;
+    s.reinstall_and_see_the_old_grant_refused(&registry).await;
+    feed.abort();
+    proxy.shutdown().await;
+    s.daemon.stop().await;
+}
+
+/// Removed with the proxy down and the daemon not answering: the removal
+/// happens here and says what it could not do; the next start reconciles
+/// (the stale subject's grants released, the pin withdrawn).
+#[tokio::test]
+async fn a_removal_the_daemon_did_not_hear_is_reconciled_at_the_next_start() {
+    let s = a_stopped_proxy().await;
+    let subject = s.plugin.subject();
+    // Where nothing listens: a daemon that is down.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.local_addr().expect("an address")
+    };
+    let down = super::modes_tests::remote_at(&format!("ws://{closed}"), &s.tray_dir);
+    let removal = crate::cli::plugin::remove_directly(
+        &down,
+        &s.root,
+        s.db.clone(),
+        &s.plugin.name,
+        Some(&s.plugin.namespace),
+    )
+    .await
+    .expect("removed here all the same");
+    assert_eq!(removal.removed, [s.plugin.id()]);
+    assert_eq!(removal.unreleased, [subject.clone()], "said");
+    assert!(s.held_for(&subject).await > 0, "the daemon heard nothing");
+
+    let (registry, mut proxy, feed, _icanhaz) = s.start_again().await;
+    let t = Instant::now();
+    while s.held_for(&subject).await > 0 {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "the start reconciled the removal"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    s.reinstall_and_see_the_old_grant_refused(&registry).await;
+    feed.abort();
+    proxy.shutdown().await;
+    s.daemon.stop().await;
+}

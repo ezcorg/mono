@@ -712,12 +712,43 @@ impl PluginHandler {
         drop(db_password);
         db.migrate().await?;
 
-        let runtime = Runtime::try_default()?;
-        let registry = PluginRegistry::new(db, runtime)?;
-
-        registry.remove_plugin(&name, namespace.as_deref()).await?;
+        remove_directly(
+            &self.config.icanhaz(),
+            &self.instance.root(),
+            db,
+            &name,
+            namespace.as_deref(),
+        )
+        .await
+        .context("remove the plugin")?;
         Ok(())
     }
+}
+
+/// What [`remove_directly`] did.
+#[derive(Debug)]
+pub(crate) struct DirectRemoval {
+    /// The plugin ids removed.
+    pub(crate) removed: Vec<String>,
+    /// Subjects whose grants the daemon could not be told about.
+    pub(crate) unreleased: Vec<String>,
+}
+
+/// `witm plugin remove` with no proxy to ask: the plugin goes from `db`.
+pub(crate) async fn remove_directly(
+    _icanhaz: &crate::config::IcanhazOptions,
+    _instance_root: &std::path::Path,
+    db: Db,
+    name: &str,
+    namespace: Option<&str>,
+) -> Result<DirectRemoval> {
+    let runtime = Runtime::try_default()?;
+    let registry = PluginRegistry::new(db, runtime)?;
+    let removed = registry.remove_plugin(name, namespace).await?;
+    Ok(DirectRemoval {
+        removed,
+        unreleased: Vec::new(),
+    })
 }
 
 /// What `witm plugin add` prints once a plugin is installed: the plugin,
