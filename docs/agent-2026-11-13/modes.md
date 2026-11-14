@@ -467,3 +467,79 @@ the session, and a daemon on another machine cannot be used at all until
 `wss://` binds the session to its TLS channel instead (TODO). The A2 note
 above recommended such a forward; that advice no longer holds, and the
 start-up refusal now says so.
+
+## A remote daemon, over iroh (design; decided by the maintainer 2026-11-14)
+
+Status: design, not built; its own stream after the witmproxy half of
+`grants`.
+
+**The decision.** A daemon on another machine is reached over the iroh
+transport the daemon already serves: authenticated and encrypted by
+QUIC, with the daemon's node id as the pin, given by the operator and
+never learned on first use. No `wss://`, no forwards. Plain `ws://`
+stays loopback-only.
+
+**Shape.**
+
+- `--plugins-icanhaz iroh:<node id>[?addr=<ip:port>,…]`, the locator a
+  daemon already prints and `broker.locator` returns. The node id in it
+  *is* the pin: dialling a node id succeeds only against the holder of
+  that key, and the daemon's node id is its broker identity (the same
+  key signs certificates and the session handshake). If
+  `--plugins-icanhaz-pin` or a recorded pin is also present it must be
+  that id, or witmproxy refuses to start.
+- witmproxy's iroh endpoint uses its application key as its node key, so
+  the peer key QUIC proves to the daemon is the application's key.
+- The session is the same `hello`/`prove` as on a socket, over the iroh
+  connection, with the channel in the signed transcript being
+  `iroh:<application node id>><daemon node id>`. The daemon checks the
+  first against the peer key the handshake proved and the second against
+  its own, so a proof relayed from any other connection binds nobody.
+  Only after `prove` does the daemon treat the connection as the
+  application (`ReqCtx.app`, set by the iroh accept path from the same
+  `AppSessions`); before it, and for every other iroh peer, the caller
+  has a peer's rights and nothing more.
+- Registration. A peer cannot prompt at a daemon that has not approved
+  it: the daemon's host allowlist applies as it does to every peer
+  request (the first attempt is recorded for the human to approve in the
+  tray, with the key's fingerprint; no prompt fires). Once the peer is
+  an approved host, `applications.register(name, key, …)` raises consent
+  there, and the key registered must be the peer key that asked. The
+  reply is signed as on a socket. An operator who prefers no prompts at
+  all gives the daemon the application up front
+  (`ICANHAZ_APPLICATION=witmproxy=<key>`).
+- An application over iroh is still **never local**: the locality rule
+  is unchanged, so whatever is reserved to the local operator
+  (`components.remove`, `publish`, visibility) stays out of reach, and
+  configuration answers it only for its own declarations, as for any
+  application.
+- Everything above the transport is unchanged: grants (`request-for`,
+  `held`, `changes`), the mirror, settings, inference and annotate calls
+  all travel as they do over a socket. `icanhaz-client` gains the iroh
+  transport behind a cargo feature (it links iroh; the binary cost is
+  measured and recorded), with the same `Client` type above it.
+- UDP is required (or n0's relays when the operator enables them); an
+  HTTP-only proxy does not carry it. A daemon that cannot be reached is
+  an `Unreachable` result within the deadline, as in every mode.
+
+**Hostile peer.** What an iroh peer that is not the application can do:
+dial the daemon (it is a public endpoint by design), be refused every
+`applications` call but `hello`, fail `prove` without the application's
+key, and otherwise act as the peer it is (behind the host allowlist, as
+today). It cannot relay the application's proof (the transcript names
+the node ids QUIC proved on *that* connection), cannot register the
+application's name (taken, and registration binds the asking peer's own
+key), and cannot make witmproxy talk to it (witmproxy dials one node id
+and QUIC proves it). A hostile *daemon* at another node id is never
+dialled; one that somehow holds the pinned key is the daemon, and is
+bounded as every daemon is by the meet of what a plugin proposed. What
+an observer on the path sees: that two node ids talk, and how much; not
+tokens, settings or prompts.
+
+**Proof.** Tests first: two real processes (`icanhazd` with iroh on, and
+witmproxy or the client) on loopback UDP with direct addresses and
+relays off: the session binds and `held()` answers; a second peer with
+another key gets peer rights only and its `prove` is refused; a proof
+captured on one connection does not bind another; a wrong node id is
+never connected to; an unapproved peer's `register` raises no prompt;
+the daemon stopped mid-call is `Unreachable`.
