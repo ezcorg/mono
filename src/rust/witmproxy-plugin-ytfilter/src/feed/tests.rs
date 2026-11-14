@@ -424,3 +424,32 @@ fn a_repeated_key_reads_as_its_last() {
     assert_eq!(feed.items()[0].id, "bbbbbbbbbbb");
     assert_eq!(feed.items()[0].title, "last");
 }
+
+/// Host review m73, finding 7: shelves were not counted toward
+/// `MAX_ITEMS`, and each kept its path, so a payload of shelf elements
+/// under deep nesting held a long path per shelf without bound. Counted by
+/// what the parse holds, not by memory.
+#[test]
+fn shelves_count_toward_the_item_cap() {
+    let shelves = vec![r#"{"gridShelfViewModel":{}}"#; MAX_ITEMS + 1].join(",");
+    let depth = 200;
+    let body = format!(
+        "{}[{shelves}]{}",
+        r#"{"a":"#.repeat(depth),
+        "}".repeat(depth)
+    );
+    let parsed = Feed::parse("application/json", body.as_bytes()).expect("parses");
+    assert!(
+        parsed.as_ref().is_none_or(|f| f.shelves.len() <= MAX_ITEMS),
+        "held {} shelves",
+        parsed.map(|f| f.shelves.len()).unwrap_or_default()
+    );
+    // At the cap, a page of shelves is still read.
+    let at_cap = vec![r#"{"gridShelfViewModel":{}}"#; MAX_ITEMS].join(",");
+    let body = format!(r#"{{"contents":[{at_cap}]}}"#);
+    assert!(
+        Feed::parse("application/json", body.as_bytes())
+            .expect("parses")
+            .is_some()
+    );
+}

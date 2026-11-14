@@ -40,9 +40,10 @@ use json::{Kind, Node, ParseError, ParseErrorKind};
 /// payload; the cap bounds the memory and time one response can cost.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
-/// Past this many items a response is not treated as a feed, and passes
-/// through untouched: YouTube's largest page holds 45, and each item costs
-/// two paths and its strings, which a crafted body could multiply.
+/// Past this many items and shelves together a response is not treated
+/// as a feed, and passes through untouched: YouTube's largest page holds
+/// 45 items and 3 shelves, and each costs a path (an item two, and its
+/// strings), which a crafted body could multiply.
 pub const MAX_ITEMS: usize = 2000;
 
 /// Every string extracted from an item (title, channel, snippet, views,
@@ -750,7 +751,7 @@ struct Walker<'a> {
     path: Vec<u32>,
     found: Vec<(&'static str, Place)>,
     shelves: Vec<Vec<u32>>,
-    /// Set past [`MAX_ITEMS`]; the walk then stops.
+    /// Set past [`MAX_ITEMS`] items and shelves together; the walk then stops.
     overflow: bool,
 }
 
@@ -822,12 +823,20 @@ impl Walker<'_> {
                                 shelf,
                             };
                             self.found.push((name, place));
-                            if self.found.len() > MAX_ITEMS {
+                            if self.found.len() + self.shelves.len() > MAX_ITEMS {
                                 self.overflow = true;
                             }
                         }
                         Element::Skipped => {}
                         Element::Shelf => {
+                            // A shelf holds a path like an item does, so
+                            // it counts toward the cap too (host review m73,
+                            // finding 7).
+                            if self.found.len() + self.shelves.len() + 1 > MAX_ITEMS {
+                                self.overflow = true;
+                                self.path.pop();
+                                return;
+                            }
                             self.shelves.push(self.path.clone());
                             let index = self.shelves.len() - 1;
                             self.walk(element, Some(index));
