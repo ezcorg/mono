@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use std::collections::HashMap;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use cel_cxx::Activation;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Row, Sqlite, Transaction, query, query_scalar, sqlite::SqliteRow};
@@ -260,7 +260,9 @@ impl WitmPlugin {
             });
         }
 
-        plugin = plugin.compile_scopes(env, grants, authority)?;
+        plugin = plugin
+            .compile_scopes(env, grants, authority)
+            .context("compile the plugin's scopes")?;
         Ok(plugin)
     }
 

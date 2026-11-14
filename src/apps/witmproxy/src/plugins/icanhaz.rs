@@ -446,7 +446,8 @@ pub(crate) async fn start_with(
 ) -> Result<Option<Running>> {
     let lease = Duration::from_secs(options.lease.unwrap_or(0));
     Ok(start_mode(options, instance_root, overrides)
-        .await?
+        .await
+        .context("bring up the configured mode")?
         .map(|running| Running {
             icanhaz: running.icanhaz.with_lease(lease),
             daemon: running.daemon,

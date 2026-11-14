@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use cel_cxx::{Env, Program};
 use serde::{Deserialize, Serialize};
 
@@ -103,7 +103,8 @@ impl Capability {
             allow: self.inner.scope.allow.clone(),
         }
         .canonical()
-        .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
+        .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))
+        .context("canonicalise the scope")?;
         self.inner.scope.when = canonical.when;
         self.inner.scope.allow = canonical.allow;
         let held_elsewhere =
@@ -111,7 +112,8 @@ impl Capability {
         match grants::tag_of(&self.inner.kind) {
             None if held_elsewhere => {
                 env.compile(&self.inner.scope.when)
-                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
+                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))
+                    .context("canonicalise the scope")?;
                 self.when = None;
             }
             None => {
@@ -128,7 +130,8 @@ impl Capability {
                 }
                 store
                     .check_scope(&PluginKind(self.inner.kind), &scope)
-                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
+                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))
+                    .context("canonicalise the scope")?;
             }
             Some(_) => {
                 let mut store = grants::lock(grants);
@@ -152,7 +155,8 @@ impl Capability {
                         GrantStore::<PluginKind>::FOREVER,
                         grants::principal(plugin_id),
                     )
-                    .map_err(|d| anyhow!("{} scope: {}", self.inner.kind, denied_text(&d)))?;
+                    .map_err(|d| anyhow!("{} scope: {}", self.inner.kind, denied_text(&d)))
+                    .context("issue the grant")?;
                 self.token = Some(token);
             }
         }

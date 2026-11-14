@@ -467,7 +467,8 @@ impl PluginRegistry {
             &self.grants,
             self.authority(),
         )
-        .await?;
+        .await
+        .context("load the installed plugins")?;
         // Every plugin's settings at once, under one deadline: a daemon that
         // stalls holds start-up for `STARTUP_SYNC`, not that per plugin. A
         // plugin not synced by then starts with the values it has, and the
@@ -584,7 +585,8 @@ impl PluginRegistry {
 
         let plugin = WitmPlugin::from(guest_result)
             .with_component(component, component_bytes)
-            .compile_scopes(self.env, &self.grants, self.authority())?;
+            .compile_scopes(self.env, &self.grants, self.authority())
+            .context("compile the plugin's scopes")?;
         Ok(plugin)
     }
 
@@ -598,7 +600,9 @@ impl PluginRegistry {
     /// thinks it is testing.
     #[cfg(test)]
     pub(crate) async fn register_plugin_for_test(&self, plugin: WitmPlugin) -> Result<()> {
-        let plugin = plugin.compile_scopes(self.env, &self.grants, self.authority())?;
+        let plugin = plugin
+            .compile_scopes(self.env, &self.grants, self.authority())
+            .context("compile the plugin's scopes")?;
         self.register_plugin(plugin).await
     }
 
@@ -769,7 +773,9 @@ impl PluginRegistry {
         // manifest's version; without this the stale program would keep
         // deciding which events the plugin sees. (On failure it revokes
         // whatever it issued.)
-        let plugin = plugin.compile_scopes(self.env, &self.grants, self.authority())?;
+        let plugin = plugin
+            .compile_scopes(self.env, &self.grants, self.authority())
+            .context("compile the plugin's scopes")?;
         // Upsert the given plugin into the database (`Insert` takes `&mut Db`
         // but only needs the Clone pool). A plugin that is not in the
         // database is not installed, so its grants go too.
@@ -852,7 +858,8 @@ impl PluginRegistry {
             &self.grants,
             self.authority(),
         )
-        .await?;
+        .await
+        .context("load the installed plugins")?;
         self.replace_plugin(&reloaded.id(), Some(reloaded));
         Ok(Configured::Updated)
     }
@@ -890,7 +897,8 @@ impl PluginRegistry {
             &self.grants,
             self.authority(),
         )
-        .await?;
+        .await
+        .context("load the installed plugins")?;
         // The cached InstancePre (if any) stays valid: it was resolved from a
         // component compiled from the same bytes on the same engine. The
         // grants are not: the reloaded copy holds fresh ones, and the old
