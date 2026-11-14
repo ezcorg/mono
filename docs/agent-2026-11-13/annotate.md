@@ -437,6 +437,24 @@ this doubles the cost of a feed.
   witmproxy's plugins).
 - **A hostile remote peer**: the same, behind the hosts allowlist.
 - **A hostile model reply** is data, parsed as above.
+- **The annotator is a model, under its budget** (host review of the
+  plugin's side, 6). A plugin holding only the annotator still has a
+  budget-bounded general model: whatever it puts in an item's text is
+  sent to the model, and the model's `reason` (up to 280 characters, for
+  each of up to 64 items a call) comes back to it. The budget bounds what
+  that costs, nothing bounds what it says. A plugin must treat `reason`
+  (and every label) as untrusted text: model output, steerable by the
+  content it judged.
+- **Page content steers its own stored labels.** An item's text reaches
+  the prompt, and text written to manipulate the model (prompt injection)
+  can choose its own labels; the answer is then stored under that subject
+  and content digest, and served from the store to every later call for
+  the same content in the same space, model call or not. In the default
+  `holder` space only the plugin that paid for it reads it again. With
+  `shared-store` on, one plugin's (or one page's) steered answer is
+  served to every application with an annotate grant for that content:
+  the user's choice to share is also a choice to trust every sharer's
+  inputs.
 
 ## Proof
 

@@ -234,7 +234,12 @@ each bounded by `--plugins-inference-timeout-ms` (default 60000); the
 plugin never sees a key or a token. A revocation at the tray ends a
 completion in flight and the provider stops handing the resource out. With
 `off` neither exists. An owned daemon's `auto` consent refuses both (a
-human decides what spends money: use `surface`, or the tray's daemon).
+human decides what spends money: use `surface`, or the tray's daemon). The annotator's `reason` and labels are model output,
+steerable by the content judged (a page can write its own labels by prompt
+injection, and the answer is then served from the store for that content;
+with `shared-store` on, to every application): treat them as untrusted
+text, and know that a plugin holding only the annotator still has a
+budget-bounded model through `reason`.
 
 **What witmproxy serves: `witmproxy:host`.** With a daemon on this machine
 (`embedded`, `child`, `ws://`, `unix:`), witmproxy also serves two
