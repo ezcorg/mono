@@ -261,7 +261,8 @@ nothing, so nothing is granted.
   id. witmproxy's iroh node key is its application key, so the session
   (`hello`/`prove`, signed over both node ids) binds only on that
   connection. The daemon must know witmproxy: give it up front
-  (`ICANHAZ_APPLICATION=witmproxy=<public key>`), or approve witmproxy's node
+  (`ICANHAZ_APPLICATION=witmproxy=<public key>,remote`: binding from another
+  machine is opt-in per application), or approve witmproxy's node
   id as a host in the tray first, after which it can register (with a
   prompt). UDP must reach the daemon's address: relays, address lookup and
   iroh's port mapper are off on both ends, so neither asks a router to open
