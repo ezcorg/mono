@@ -55,6 +55,7 @@ mod kvws_provider {
               put: func(grant: string, key: string, body: list<u8>) -> result<u32, string>;
               whoami: func(grant: string) -> result<string, string>;
               stall: func(grant: string) -> result<_, string>;
+              fetch: func(grant: string, headers: list<tuple<string, string>>) -> result<string, string>;
             }
             world provider { export kv; }
         "#,
@@ -108,6 +109,14 @@ macro_rules! kv_handler {
                 _cx: icanhaz_client::Forwarded,
                 _grant: String,
             ) -> anyhow::Result<Result<(), String>> {
+                Ok(Err("not in the benchmark".to_string()))
+            }
+            async fn fetch(
+                &self,
+                _cx: icanhaz_client::Forwarded,
+                _grant: String,
+                _headers: Vec<(String, String)>,
+            ) -> anyhow::Result<Result<String, String>> {
                 Ok(Err("not in the benchmark".to_string()))
             }
         }

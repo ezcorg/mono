@@ -122,6 +122,18 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
         self.reset.fetch_add(1, Ordering::SeqCst);
         Ok(Err("reset".to_string()))
     }
+    async fn fetch(
+        &self,
+        _cx: Forwarded,
+        _grant: String,
+        headers: Vec<(String, String)>,
+    ) -> anyhow::Result<Result<String, String>> {
+        Ok(headers
+            .into_iter()
+            .find(|(k, _)| k == "host")
+            .map(|(_, v)| v)
+            .ok_or_else(|| "no host".to_string()))
+    }
 }
 
 /// A [`ProvidedServer`] answering with `kv`, its invocations driven on a task.
@@ -832,5 +844,40 @@ async fn a_reconnected_provider_is_served_again_without_declaring_by_hand() {
         .expect("forwarded to the reconnected provider")
         .expect("get");
     assert_eq!(got, None);
+    d.stop().await;
+}
+
+/// Host review of provided, item 4: a map (`list<tuple<string, T>>`) took
+/// the last of duplicate keys when bound for the clause, while the provider
+/// is handed every entry: `[host=evil, host=api.example.com]` passed
+/// `call.args.headers["host"] == "api.example.com"`, and this provider, which
+/// reads the first match, acted on `evil`. A duplicate key is refused.
+#[tokio::test]
+async fn a_duplicate_map_key_is_refused_before_the_clause() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let (_provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let token = grant(
+        &caller,
+        provided("kvapp", &format!("{KV}.fetch"), Some("p")),
+        r#"call.args.headers["host"] == "api.example.com""#,
+    )
+    .await;
+    let one = [("host", "api.example.com")];
+    assert_eq!(
+        Client::call(CALL, kv::fetch(&caller, (), &token, &one))
+            .await
+            .expect("forwarded")
+            .expect("fetch"),
+        "api.example.com"
+    );
+    let twice = [("host", "evil"), ("host", "api.example.com")];
+    let r = Client::call(CALL, kv::fetch(&caller, (), &token, &twice)).await;
+    assert!(
+        matches!(r, Err(icanhaz_client::CallError::Unreachable(_))),
+        "a duplicate key is refused, not resolved to its last value: {r:?}"
+    );
     d.stop().await;
 }

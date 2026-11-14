@@ -95,6 +95,18 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
         cx.reset().await;
         Ok(Err("reset".to_string()))
     }
+    async fn fetch(
+        &self,
+        _cx: Forwarded,
+        _grant: String,
+        headers: Vec<(String, String)>,
+    ) -> anyhow::Result<Result<String, String>> {
+        Ok(headers
+            .into_iter()
+            .find(|(k, _)| k == "host")
+            .map(|(_, v)| v)
+            .ok_or_else(|| "no host".to_string()))
+    }
 }
 
 struct Daemon {

@@ -405,7 +405,11 @@ impl ProvidedServe {
         let mut call = AdmitCall::new(func).bytes(i64::try_from(args.len()).unwrap_or(i64::MAX));
         // `values` are the parameters after the token, so bound from the
         // second parameter on: the token is never bound.
-        for (name, val) in wit_value::bind(&sig.params[1..], &values, 0) {
+        let bound = wit_value::bind(&sig.params[1..], &values, 0);
+        if let Some((name, key)) = wit_value::duplicate_key(&bound) {
+            anyhow::bail!("`{name}` carries the key `{key}` more than once");
+        }
+        for (name, val) in bound {
             call = call.arg(&name, val);
         }
         lock(&self.inner.grants)

@@ -1556,6 +1556,14 @@ where
                 for (n, v) in names.iter().zip(vals.iter()).skip(1) {
                     let mut flat = Vec::new();
                     flatten_val(&ezcap::shape::cel_ident(n), v, &mut flat);
+                    // As for a forwarded call: a map with a duplicate key
+                    // would be checked on one value and handed to the
+                    // component with both (host review of provided, item 4).
+                    if let Some((name, key)) = crate::wit_value::duplicate_key(&flat) {
+                        anyhow::bail!(
+                            "{provides}: `{name}` carries the key `{key}` more than once"
+                        );
+                    }
                     for (path, val) in flat {
                         call = call.arg(&path, val);
                     }

@@ -866,6 +866,22 @@ pub fn bind(params: &[(String, Ty)], values: &[Value], skip: usize) -> Vec<(Stri
     out
 }
 
+/// The first bound map carrying a key twice, as `(name, key)`. A clause
+/// sees one value for a key (`ezcap::bind` keeps the last) while the
+/// provider is handed every entry and may act on another: such a call is
+/// refused before admission (host review of provided, item 4). The daemon
+/// checks every call that binds a map, forwarded or to a store component.
+pub fn duplicate_key(bound: &[(String, Val)]) -> Option<(&str, &str)> {
+    bound.iter().find_map(|(name, val)| {
+        let Val::Map(entries) = val else { return None };
+        let mut seen = std::collections::HashSet::with_capacity(entries.len());
+        entries
+            .iter()
+            .find(|(k, _)| !seen.insert(k.as_str()))
+            .map(|(k, _)| (name.as_str(), k.as_str()))
+    })
+}
+
 fn flatten(ty: &Ty, value: &Value, name: &str, out: &mut Vec<(String, Val)>) {
     match (ty, value) {
         (Ty::Record(fields), Value::Record(values)) => {
@@ -1043,7 +1059,8 @@ fn list_of(elem: &Ty, value: &Value) -> Option<Val> {
         (elem, Value::List(items)) => {
             if let Some((key_ty, value_ty)) = map_entry(elem) {
                 // Duplicate keys are passed on in order; `ezcap::bind`
-                // collects them into a map, where the last one wins.
+                // refuses a map with one, so such a call is never admitted
+                // (host review of provided, item 4).
                 let entries = items
                     .iter()
                     .map(|item| match item {

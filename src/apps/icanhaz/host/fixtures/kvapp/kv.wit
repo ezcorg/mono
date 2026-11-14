@@ -13,6 +13,8 @@ interface kv {
   whoami: func(grant: string) -> result<string, string>;
   /// Never answers (until the daemon gives up on the call).
   stall: func(grant: string) -> result<_, string>;
+  /// The first `host` among `headers`, as a first-match provider reads it.
+  fetch: func(grant: string, headers: list<tuple<string, string>>) -> result<string, string>;
 }
 
 world provider {
