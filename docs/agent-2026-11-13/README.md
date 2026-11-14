@@ -49,6 +49,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `1927fdca` | a persisted grant's counters survive a restart | host review A5 | the same | landed; test failing first |
 | `9b927dff` | a paired re-request continues the approval's budget (one account per remembered approval) | host re-review B4 | broker tests | landed; test failing first |
 | `0d2c45ef` | tests: budgets along a lineage with `day_tokens`, across a day change, and under thirty parallel annotate calls; a proxy grant's `day_tokens` is per day | m49/3's missing test and the smaller accounting items | the same | landed |
+| `28d2cfed` | the anonymous principal is local only on a Unix socket, the in-process transport or a loopback peer address; a remote anonymous caller gets the session handshake and nothing else; `components.remove`/`publish`/`unpublish` refuse applications too | host re-review C5, decided by the maintainer (m56) | `src/scripts/check-icanhaz.sh` (a real `icanhazd` bound to this machine's non-loopback address) | landed; test failing first |
+| `126989d1` | a component is private unless its operator shares it: `components.all`/`get` answer pages, peers and applications only for shared components (a private one is indistinguishable from not found); the CLI (`capability add --visibility`, `capability visibility`) and the tray set it, over the wire only under a `configuration({components, write})` grant; components already published stay shared, the rest become private | the maintainer's decision after host review C4 (m54, m55) | the same script; in the tray, a component's page has "visible to" ([screenshot](shots/tray-component-visibility.png)) | landed. The browser client's suite (`web/`, not a gate here, not edited) lists and reads components from a page in two tests, which now see less: they need updating |
 
 ## The cut taken
 
@@ -171,8 +173,8 @@ stream. No feature work on the lead until 1 and 2 landed.
 | C1 | re-review: an `inference` write grant can point `base_url` at its own server and receive the stored key | `6b685be9`: changing a destination clears the instance's secrets; the consent text says what the grant allows | landed |
 | C2 | re-review: `ICANHAZ_CONSENT=auto` approves configuration grants, peers included | `9c031b8e`: documented, no code change (the maintainer's decision: `auto` is for tests and trusted networks) | done |
 | C3 | re-review: legacy rows with no recorded application are adopted (the impostor itself was A1) | `5b2fc4be` | landed |
-| C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | interim `3336e477` (pages and peers see only published components; `add`/`fetch` refused for them); then, by the maintainer's decision (m54 to m56), per-component visibility, private by default, set by the operator from the tray and the CLI | interim landed; visibility queued after token accounting |
-| C5 | re-review: "local" means no origin and no peer key, not loopback | decided (m56): anonymous is local only on a Unix socket or a loopback peer address; one commit with the visibility round | queued |
+| C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | interim `3336e477`, then component visibility `126989d1` (m54 to m56) | landed |
+| C5 | re-review: "local" means no origin and no peer key, not loopback | `28d2cfed` | landed |
 | C6 | re-review: page and peer refusals tested only at handler level | `5b2fc4be`: both against a real `icanhazd` | landed |
 
 ## Unfinished
