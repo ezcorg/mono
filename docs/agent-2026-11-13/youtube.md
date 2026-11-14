@@ -274,7 +274,6 @@ first load
 ([`live/record-standalone-after-policy-edit.json`](live/record-standalone-after-policy-edit.json)),
 decided from the stored labels. (The model was called again in that
 pass, for results the earlier loads had not contained.)
-POLICY-OWNED-PLACEHOLDER
 
 **What it cost.** The default-mode run: six model calls for the two
 surfaces, each loaded twice: 27,040 tokens settled against 63,614
