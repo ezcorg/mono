@@ -3254,3 +3254,42 @@ fn the_hosts_review_list_is_bounded() {
     );
     assert!(unknown.iter().any(|(o, _)| o == "https://first.example"));
 }
+
+/// Host review of the iroh stream, item 6: a peer's `hello` does not tell a
+/// registered name from an unknown one. As found, `hello("witmproxy")` was
+/// answered (signed) for any peer and `hello("nobody")` refused, which named
+/// every registered application to anyone on the network.
+#[tokio::test]
+async fn a_peers_hello_does_not_enumerate_names() {
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    let d = Daemon::new(Consent::AutoApprove);
+    let owner = ezcap::Keypair::generate().unwrap();
+    d.apps
+        .configure_remote("witmproxy", owner.public())
+        .unwrap();
+    let stranger = ezcap::Keypair::generate().unwrap();
+    let hello = |name: &'static str, key: ezcap::PublicKey| {
+        let cx = ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(icanhaz_client::session::Channel::iroh(&key, &d.identity())),
+            peer: Some(key),
+            remote: true,
+            ..Default::default()
+        };
+        let apps = d.apps.clone();
+        async move {
+            apps.hello(cx, name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
+                .await
+                .unwrap()
+        }
+    };
+    let known = hello("witmproxy", stranger.public()).await;
+    let unknown = hello("nobody", stranger.public()).await;
+    assert!(
+        matches!(known, Err(Denied::NotAuthorized))
+            && matches!(unknown, Err(Denied::NotAuthorized)),
+        "the same refusal for both: {known:?} / {unknown:?}"
+    );
+    // The application's own key is answered.
+    assert!(hello("witmproxy", owner.public()).await.is_ok());
+}

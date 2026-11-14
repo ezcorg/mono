@@ -1473,7 +1473,17 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 "a nonce is {NONCE_LEN} bytes"
             ))));
         };
-        if self.registry().generation(&name).is_none() {
+        // A peer is answered only for the application its key is, and one
+        // allowed to bind over iroh; every other name is refused the same
+        // way as a name nobody registered (host review of the iroh stream,
+        // item 6: answering a registered name for anyone told the network
+        // which applications this daemon knows).
+        let known = match (self.registry().by_name.get(&name), cx.peer()) {
+            (Some(r), Some(peer)) => r.key == *peer && r.remote,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !known {
             return Ok(Err(Denied::NotAuthorized));
         }
         let nonce_d = random_nonce().context("mint the daemon's nonce")?;
