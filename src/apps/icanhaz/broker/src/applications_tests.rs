@@ -2923,3 +2923,17 @@ async fn a_type_that_expands_exponentially_is_refused_at_declare() {
     refused_because(r, "nodes").expect("refused for its size");
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
+
+/// Host review of provided, item 10: an application serves the namespace
+/// equal to its name, so a name is a namespace claim. `icanhaz` (the
+/// daemon's own interfaces), `wasi` and `ezco` were registrable.
+#[test]
+fn the_daemons_and_its_standards_namespaces_are_not_application_names() {
+    for name in ["icanhaz", "wasi", "ezco"] {
+        assert!(
+            crate::applications::valid_name(name).is_err(),
+            "`{name}` is reserved"
+        );
+    }
+}
+

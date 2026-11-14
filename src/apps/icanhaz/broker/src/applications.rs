@@ -122,7 +122,14 @@ const PENDING_TTL: Duration = Duration::from_secs(10);
 /// Names an application may not take: the principal kinds and the schemes a
 /// principal id begins with, so nothing reads one as another, and `local`,
 /// the anonymous peer.
-pub const RESERVED_NAMES: &[&str] = &["local", "http", "https", "ws", "wss", "iroh", "peer"];
+///
+/// An application serves only the WIT namespace equal to its name, so a name
+/// is also a claim on a namespace: the daemon's own (`icanhaz`), WASI's and
+/// the shared vocabulary's (`ezco`) are reserved too (host review of
+/// provided, item 10).
+pub const RESERVED_NAMES: &[&str] = &[
+    "local", "http", "https", "ws", "wss", "iroh", "peer", "icanhaz", "wasi", "ezco",
+];
 
 /// Whether `name` may be registered: `[a-z0-9-]{1,32}`, not reserved.
 pub fn valid_name(name: &str) -> Result<(), String> {
