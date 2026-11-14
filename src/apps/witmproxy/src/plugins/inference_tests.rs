@@ -1760,3 +1760,87 @@ async fn a_call_past_its_deadline_leaves_the_session_to_the_others() {
     );
     (under.stop)().await;
 }
+
+/// Host review, 7: two plugins' budgets are their own. Each holds its own
+/// inference grant under `state.tokens < 1000`; the one plugin spends its
+/// budget out and is refused, the other is not, and the daemon's counters
+/// say which grant each call was charged to.
+#[cfg(feature = "embedded")]
+#[tokio::test(flavor = "multi_thread")]
+async fn two_plugins_spend_two_budgets() {
+    let under = under_embedded_consenting(Some(YES)).await;
+    let stand_in = stand_in().await;
+    configure(&under.configure, &stand_in.base_url, "").await;
+    let TrayGrants::Store(daemon_grants, _) = under.grants.clone() else {
+        panic!("an embedded daemon's grant store")
+    };
+    let icanhaz = under
+        .icanhaz
+        .clone()
+        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+    let p = proxied(&icanhaz).await;
+    let budget = || {
+        vec![wanted_capability(
+            CapabilityKind::Inference,
+            "state.tokens < 1000",
+        )]
+    };
+    let one = install_asking(&p.registry, budget()).await;
+    let twin = install_twin(&p.registry, budget()).await;
+    let token_of = |subject: &str| {
+        p.mirror
+            .served_token(subject, &CapabilityKind::Inference)
+            .expect("held")
+    };
+    let (a, b) = (token_of(&one), token_of(&twin));
+    assert_ne!(a, b, "two grants");
+    let spent = |token: &str| {
+        daemon_grants
+            .lock()
+            .expect("lock")
+            .counter(token, "tokens")
+            .unwrap_or(0)
+    };
+    let billed = |who: &'static str| {
+        let (client, port) = (p.client.clone(), p.port);
+        async move {
+            said(
+                &ask(
+                    &client,
+                    port,
+                    &[
+                        ("x-witm-only", who),
+                        ("x-witm-infer", "billed"),
+                        ("x-witm-model", "billed"),
+                        ("x-witm-max-tokens", "100"),
+                    ],
+                )
+                .await,
+                "x-witm-inference",
+            )
+        }
+    };
+    // The one plugin spends until refused (210 tokens a call).
+    let mut calls = 0;
+    let refused = loop {
+        let r = billed(ONE).await;
+        if !r.starts_with("ok ") {
+            break r;
+        }
+        calls += 1;
+        assert!(calls < 10, "the budget never ran out");
+    };
+    assert!(refused.starts_with("denied: "), "{refused}");
+    assert_eq!(
+        spent(&a),
+        210 * calls,
+        "every call charged to the one plugin's grant"
+    );
+    assert_eq!(spent(&b), 0, "nothing charged to the twin's");
+    // The twin is not refused, and is charged to its own.
+    let r = billed(TWIN).await;
+    assert!(r.starts_with("ok "), "the twin's budget is its own: {r}");
+    assert_eq!(spent(&b), 210);
+    assert_eq!(spent(&a), 210 * calls);
+    (under.stop)().await;
+}
