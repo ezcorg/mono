@@ -659,25 +659,12 @@ impl PluginRegistry {
                 );
             }
 
-            let public_key = wasmsign2::PublicKey::from_bytes(public_key_bytes)
-                .map_err(|e| anyhow::anyhow!("Failed to parse public key: {}", e))?;
-
-            let mut reader = std::io::Cursor::new(&component_bytes);
-            match public_key.verify(&mut reader, None) {
-                Ok(()) => {
-                    info!(
-                        "WASM component signature verified successfully for plugin: {}",
-                        guest_result.name
-                    );
-                }
-                Err(e) => {
-                    anyhow::bail!(
-                        "WASM component signature verification failed for plugin {}: {}",
-                        guest_result.name,
-                        e
-                    );
-                }
-            }
+            crate::plugins::verify_signature(
+                &component_bytes,
+                public_key_bytes,
+                &guest_result.name,
+            )
+            .context("verify the component's signature")?;
         } else {
             anyhow::bail!(
                 "Plugin {} does not have a public key for signature verification",
@@ -2379,6 +2366,31 @@ mod tests {
             "listing and admission disagree on {token}"
         );
         listed
+    }
+
+    /// Second host review, 8. As found, a start trusted the component in
+    /// witmproxy's database without verifying its signature again: one
+    /// swapped there (by anything that can write the database) ran as the
+    /// plugin, under its grants. Now `from_db_row` verifies it as an
+    /// install does, and a component that fails is not loaded.
+    #[tokio::test]
+    async fn a_stored_component_is_verified_again_at_load() -> Result<(), anyhow::Error> {
+        let (registry, _dir) = create_plugin_registry().await?;
+        let signed = test_component_path()?;
+        let plugin = registry
+            .plugin_from_component(std::fs::read(&signed)?)
+            .await?;
+        registry.register_plugin(plugin).await?;
+        // The same component without its signature, in its place.
+        let unsigned = signed.replace(".signed.wasm", ".wasm");
+        sqlx::query("UPDATE plugins SET component = ?")
+            .bind(std::fs::read(&unsigned)?)
+            .execute(&registry.db.pool)
+            .await?;
+        let again = PluginRegistry::new(registry.db.clone(), Runtime::try_default()?)?;
+        again.load_plugins().await?;
+        assert!(again.plugins().is_empty(), "not loaded");
+        Ok(())
     }
 
     #[tokio::test]

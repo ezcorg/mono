@@ -78,6 +78,21 @@ pub struct WitmPlugin {
     pub limits: crate::plugins::limits::LimitOverrides,
 }
 
+/// Verify `component` was signed by `public_key` (wasmsign2): at install,
+/// and again whenever a stored component is loaded (second host review, 8),
+/// since whatever can write witmproxy's database could swap it.
+pub fn verify_signature(component: &[u8], public_key: &[u8], name: &str) -> Result<()> {
+    let key = wasmsign2::PublicKey::from_bytes(public_key)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("parse {name}'s public key"))?;
+    let mut reader = std::io::Cursor::new(component);
+    key.verify(&mut reader, None)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("verify {name}'s signature"))?;
+    tracing::debug!("WASM component signature verified for plugin: {name}");
+    Ok(())
+}
+
 impl WitmPlugin {
     fn make_id(namespace: &str, name: &str) -> String {
         format!("{}/{}", namespace, name)
@@ -204,6 +219,14 @@ impl WitmPlugin {
             })
             .await??;
 
+        // Verified again, as at install: the stored bytes are only as
+        // trustworthy as the database (second host review, 8).
+        verify_signature(
+            &component_bytes,
+            &guest_result.publickey,
+            &guest_result.name,
+        )
+        .context("verify the stored component")?;
         let mut plugin = WitmPlugin::from(guest_result).with_component(component, component_bytes);
         // Reflect the stored enabled flag (the manifest defaults it to `true`).
         plugin.enabled = enabled;
