@@ -192,6 +192,17 @@ token were output: an upper bound. **Total for the mission: at most 0.06
 USD of the 30.** Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
+One caveat the final pass found. On this VM the key's variable
+(`ICANHAZ_ANTHROPIC_API_KEY`) is exported into every agent shell, and a
+daemon that sees it configures the provider by itself; annotate's
+default model is the real one. The gates never saw the variable (they
+ran as systemd units, checked: it is absent there, and so is the proxy
+the provider is reached through), and every test either sets
+`model=echo` or is opt-in. But a daemon started by hand from an agent
+shell had a working provider whether or not that was meant, and I
+cannot read the provider's own usage figure from here: the ledger is
+what the daemon and the tests counted, not what the provider billed.
+
 ## The machine
 
 - NixOS has no `/bin/bash`, and `cel-cxx` (under `ezcap`, so under

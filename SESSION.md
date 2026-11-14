@@ -2210,3 +2210,10 @@ The ytfilter plugin, found while building it:
 - Per-plugin `recovery` (`LimitOverrides`) is stored but no command sets
   it: an operator can only make every plugin fail open
   (`--plugin-recovery`), not one.
+- `icanhazd` configures a provider from `ICANHAZ_ANTHROPIC_API_KEY` when
+  the variable is merely present, and annotate's default model is the
+  real one. In a shell that exports the key for other reasons (this VM's
+  agent shells do), any daemon started by hand, a test's child daemon
+  included, has a live provider. Tests should start their daemons with
+  the variable removed unless they opt in; and a daemon might want an
+  explicit switch, not an ambient variable, before it will spend.
