@@ -335,13 +335,20 @@ a restart of the daemon, a `state.day_tokens` budget would run out
 early: closed, not open. Fixed after this run (`8eb2e2ec`); inference.md,
 "Found by the live run".
 
+**The last run, on the final tree (20:39Z, with every fix above in).**
+The default mode again, from clean state: five of the search's items
+removed (logged by id, labels and surface only, the new default), none
+shown after the reload, nothing judged on the watch page; five model
+calls, 21,638 tokens; no failed write in the daemon's log and no error
+in the proxy's.
+
 **What it cost.** The default-mode run: six model calls for the two
 surfaces, each loaded twice: 27,040 tokens settled against 63,614
 reserved at admission (the daemon's debug line per call). The first run:
 six calls and 28,097 tokens, ten and 41,966 with its policy pass. The checks after m73: 21 calls and 67,347
-tokens, and 4,686 for an experiment beside them. At claude-haiku-5-5's
-output price for every token, which overstates it, 0.07 USD for all of
-it.
+tokens, and 4,686 for an experiment beside them; the last run 21,638.
+At claude-haiku-5-5's output price for every token, which overstates
+it, 0.08 USD for all of it.
 
 **What the runs found.**
 

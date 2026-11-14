@@ -199,10 +199,11 @@ its output count includes thinking tokens.
 | 11-14 17:28 | the live run in the default mode (a daemon the proxy owns, default consent, shipped rubric), six calls | 27,040 in and out together | | at most 0.014 | 0.08 |
 | 11-14 about 18:00 | by accident again: a second builder's first hand-run tests started child daemons with the key in the shell (it reported it: `an_owned_daemon_with_no_provider_spends_nothing` failed because there was a provider); a completion and an item or two per run, a few runs; not measured | | | under 0.005 | 0.09 |
 | 11-14 18:21 to 18:36 | the live checks after m73 in the default mode (another site's fetches: no call; the policy edited on the owned daemon; a search re-asked after ten minutes), 21 calls; and one 20-item batch through the command line beside them | 72,033 in and out together | | at most 0.036 | 0.13 |
+| 11-14 20:39 | the last live run on the final tree, default mode, five calls | 21,638 in and out together | | at most 0.011 | 0.14 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
-token were output: an upper bound. **Total for the mission: at most 0.13
+token were output: an upper bound. **Total for the mission: at most 0.14
 USD of the 30.** Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
@@ -341,6 +342,22 @@ stream. No feature work on the lead until 1 and 2 landed.
 | H5 | review 11: a hostile pinned daemon reaches every storage-holding plugin's storage, and witmproxy capped nothing itself | `3043e5f2` (said in provided.md; 64 calls in flight, 4 MiB a call), test `f69f223e`; the streams a daemon may open before decoding are the client library's to cap (next.md) | landed |
 | H6 | review 11: an upstream body error reached the browser as a clean, truncated 200 | `c0fcd22d` (the host records the failure and fails the client's response whatever the plugin wrote), test `a7c3d0e1`; the plugin itself still sees only the end of the stream (a WIT change, next.md) | landed |
 | H7, privacy, conventions | review 11: shelves not counted toward the item cap; removal titles and reasons logged at info, and what plugin storage holds unsaid; bare `?` in the benchmark | `1f9e688f`, `9a60ea89`, `32fdb65b` | landed |
+
+## The last gates
+
+On the final tree (everything in the commits table), with nothing else
+running on the machine: `check-icanhaz.sh` (39, 27, 136, 26 and 171 unit
+tests; 21, 8, 3 and 3 across the integration suites), `check-witmproxy.sh`
+(413, 428 with `embedded`, 420 with `remote`), `check-ytfilter.sh` (50,
+15, 1), `check-noshorts.sh` (30, 13): all pass, first run. Then the live
+run once more in the default mode (youtube.md, "The last run").
+
+The final pass below was made before the maintainer's decision on owned
+daemons (m70, m71) and the last host review (m73) landed; their rows'
+"how to try it" lines were not walked by a fresh reader. The lead ran
+what they name: the gates above, `live/run.sh up`, `drive`,
+`cross-site`, and `icanhaz capability configure … --daemon unix:<socket>`
+against the owned daemon.
 
 ## The final pass
 
