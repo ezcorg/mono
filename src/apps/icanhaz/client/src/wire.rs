@@ -17,8 +17,8 @@
 //! both directions have ended (each side has sent and received an `end` or
 //! a `reset`), and only then reused. A frame for a daemon-range id the daemon
 //! did not open (a client opening one) closes the socket at the daemon; at
-//! the client, a frame for a daemon-range id it neither accepted nor is
-//! still refusing closes the socket too.
+//! the client, an end or reset for a daemon-range id it no longer knows is
+//! taken as done (it may have finished that stream already).
 //!
 //! **Reset.** Either side may abandon a stream: a call past its deadline,
 //! a caller that went away, a reader that does not keep up. A reset ends
@@ -511,14 +511,12 @@ impl Link {
             };
         }
         if kind != DATA {
-            return match self.side {
-                // A client's end or reset for a stream the daemon already
-                // forgot (a refused open answered twice): harmless.
-                Side::Daemon => Delivery::Done,
-                Side::Client => Delivery::Violation(format!(
-                    "a frame for stream {id:#x}, in the daemon's range, which this client did not accept"
-                )),
-            };
+            // An end or reset for a stream this side no longer knows: one it
+            // finished (the peer's end and reset can arrive in either order
+            // when it gives up, host review of provided, item 5) or a refused
+            // open answered twice. Harmless either way, so done, not a
+            // violation.
+            return Delivery::Done;
         }
         // The peer opens a stream.
         if table.streams.len() >= self.stream_cap() {
@@ -931,13 +929,6 @@ mod tests {
             daemon.deliver(Bytes::from(frame)),
             Delivery::Violation(_)
         ));
-        let (client, _out) = Link::new(Side::Client, Limits::default());
-        let mut end = (DAEMON_RANGE | 5).to_le_bytes().to_vec();
-        end.push(END);
-        assert!(
-            matches!(client.deliver(Bytes::from(end)), Delivery::Violation(_)),
-            "an end for a daemon stream the client never accepted"
-        );
     }
 
     #[tokio::test]
@@ -1063,5 +1054,30 @@ mod expiry_tests {
         let mut end = 3u32.to_le_bytes().to_vec();
         end.push(END);
         assert!(matches!(daemon.deliver(Bytes::from(end)), Delivery::Done));
+    }
+}
+
+/// Host review of provided, item 5: when the daemon gives up on a forwarded
+/// call, its egress sends END and its read half's drop sends RESET, in no
+/// fixed order; if the application had ended its side, the END settled the
+/// stream and the RESET then named a daemon-range id the client no longer
+/// knew, which was a violation: the application lost its socket, its
+/// `changes` feed and its route. A late end or reset for such an id is done.
+#[cfg(test)]
+mod late_terminal_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_late_end_or_reset_for_a_finished_daemon_stream_is_harmless() {
+        let (client, _out) = Link::new(Side::Client, Limits::default());
+        for kind in [END, RESET] {
+            let mut frame = (DAEMON_RANGE | 5).to_le_bytes().to_vec();
+            frame.push(kind);
+            assert!(
+                matches!(client.deliver(Bytes::from(frame)), Delivery::Done),
+                "kind {kind}"
+            );
+        }
+        assert!(!client.is_closed());
     }
 }
