@@ -1455,16 +1455,26 @@ async fn two_plugins_do_not_share_work_in_flight() {
         p.registry.served_for(&one).expect("a daemon"),
         p.registry.served_for(&other).expect("a daemon"),
     );
-    // Both plugins run for the page; each annotates the item (no wait).
-    let now = ask(
-        &p.client,
-        p.port,
-        &[("x-witm-annotate", LECTURE), ("x-witm-wait-ms", "0")],
-    )
-    .await;
-    let _ = now;
-    // Each started its own work, each its own model call.
-    for _ in 0..2 {
+    // Each plugin annotates the same item (no wait), one after the other;
+    // the second's stored lookup is made while the first's work is held at
+    // the model, which the daemon can be slow to answer (SESSION.md), so
+    // its wait (and with it the lookup's bound) is longer.
+    for (who, wait) in [(ONE, "0"), (TWIN, "3000")] {
+        let now = ask(
+            &p.client,
+            p.port,
+            &[
+                ("x-witm-only", who),
+                ("x-witm-annotate", LECTURE),
+                ("x-witm-wait-ms", wait),
+            ],
+        )
+        .await;
+        assert!(
+            said(&now, "x-witm-annotations").starts_with("pending,"),
+            "{who}: {now:?}"
+        );
+        // Each started its own work, each its own model call.
         within(stand_in.arrivals.recv(), "a model call").await;
     }
     assert_eq!(a.annotate_tasks_started(), 1);
