@@ -1073,7 +1073,27 @@ findings. Each test failed before its fix unless said.
 7. **The saved copy's origin and age were not checked.** It records the
    daemon's identity and is discarded under another; the lease clock is
    back-dated by its age. The test was written with the change.
-8. to 10.: not done in this session (see the report).
+8. **A start trusted the stored component.** `from_db_row` verifies the
+   stored bytes' wasmsign2 signature again (`plugins::verify_signature`,
+   the install's check), and a component that fails is not loaded. Each
+   saved grant records the digest of the component installed for its
+   subject, and a start serves from the copy only the grants whose
+   component is the one installed now.
+9. **The F6 fix did nothing in embedded mode.** Of the two fixes offered,
+   the lock: an embedded daemon holds an exclusive lock on
+   `<dir>/embedded.lock` for its life, and a second one over the same store
+   is refused, saying to use the running proxy or stop it. The operator
+   socket would not have helped: at an embedded daemon witmproxy is
+   configured under a key derived from the daemon's identity, which a
+   command cannot prove.
+10. **Two live grants for one (subject, kind).** Only the newest is in
+   force; the older are taken out of force (and stay out on re-proposal)
+   and released by the feed, retried each round.
+
+The merge with the main branch's inference and annotate resources moved
+item 3's leftover release into `decide_one`, so it holds for the kinds the
+daemon serves and the annotator's lent inference; a refused served
+capability's leftover grant is handed to no resource (a mirror test).
 
 Conventions: the plugin-dir load's `?`s carry context; the broker's
 handlers lock through `lock_store` and `expect`; a reconcile publishes its
