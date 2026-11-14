@@ -450,7 +450,11 @@ SESSION.md with more detail.
    as the pin, no `wss://` and no forwards; plain `ws://` stays
    loopback-only. Designed in modes.md ("A remote daemon, over iroh");
    built as its own stream after the witmproxy half of `grants`.
-6. An owned daemon's `auto` consent (`child`, `embedded`) refuses
+6. *Answered 2026-11-14 (m70, m71): in owned modes the install is the
+   consent; an owned daemon approves what its owner's installed plugins
+   ask, inference and the annotator included, and spending is gated by
+   the operator configuring a key. Being built; the question as asked:*
+   An owned daemon's `auto` consent (`child`, `embedded`) refuses
    inference and component grants by design: it approves only its
    owner's own provided kinds. So with the default consent a plugin gets
    neither inference nor annotate from a daemon witmproxy owns; it needs
