@@ -1314,7 +1314,7 @@ fn value_only(
         return Err("a type the WIT does not define".to_string());
     };
     let budget = std::cell::RefCell::new(budget);
-    let inner = |ty: &Type| value_only(resolve, ty, depth + 1, &mut **budget.borrow_mut());
+    let inner = |ty: &Type| value_only(resolve, ty, depth + 1, &mut budget.borrow_mut());
     match &def.kind {
         TypeDefKind::Record(r) => r.fields.iter().try_for_each(|f| inner(&f.ty)),
         TypeDefKind::Tuple(t) => t.types.iter().try_for_each(inner),

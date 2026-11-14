@@ -248,7 +248,7 @@ fn ty_at(resolve: &Resolve, ty: &Type, depth: usize, budget: &mut usize) -> Resu
         .ok_or_else(|| "dangling type id".to_string())?;
     let next = depth + 1;
     let budget = std::cell::RefCell::new(budget);
-    let child = |ty: &Type| ty_at(resolve, ty, next, &mut **budget.borrow_mut());
+    let child = |ty: &Type| ty_at(resolve, ty, next, &mut budget.borrow_mut());
     Ok(match &def.kind {
         TypeDefKind::Type(inner) => child(inner)?,
         TypeDefKind::Record(record) => Ty::Record(
