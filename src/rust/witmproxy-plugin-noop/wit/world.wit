@@ -150,6 +150,10 @@ interface capabilities {
         /// is the gate's sentence.
         denied,
         failed,
+        /// The annotator grant is gone (revoked, or never usable): what a
+        /// call would have answered as `capability(unavailable)`, for work
+        /// that went on in the background.
+        unavailable,
     }
 
     enum annotation-source { model, rules, store }

@@ -236,6 +236,24 @@ impl CapabilityProvider {
     }
 }
 
+/// What [`CapabilityProvider::build`] builds a plugin's provider from.
+pub struct ProviderOf<'a> {
+    /// The plugin's capabilities, as decided.
+    pub capabilities: &'a [Capability],
+    /// Its persistent local-storage client, if it may have one.
+    pub local_storage: Option<LocalStorageClient>,
+    pub limits: &'a ResolvedLimits,
+    pub breaches: Arc<BreachRecorder>,
+    /// The registry's grant store.
+    pub grants: &'a Grants,
+    /// The caller, as `caller.plugin`.
+    pub plugin_id: &'a str,
+    /// With a daemon: the mirror, and the plugin's subject.
+    pub mirror: Option<(&'a crate::plugins::mirror::Mirror, &'a str)>,
+    /// With a daemon: the plugin's side of what the daemon serves.
+    pub served: Option<&'a Arc<Served>>,
+}
+
 impl CapabilityProvider {
     /// Build a provider from a plugin's granted capabilities.
     ///
@@ -260,17 +278,17 @@ impl CapabilityProvider {
     /// live grant of that kind for the plugin's subject, whose token the
     /// resource then carries. Otherwise the provider returns `none`, as for
     /// any ungranted capability.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build(
-        capabilities: &[Capability],
-        local_storage: Option<LocalStorageClient>,
-        limits: &ResolvedLimits,
-        breaches: Arc<BreachRecorder>,
-        grants: &Grants,
-        plugin_id: &str,
-        mirror: Option<(&crate::plugins::mirror::Mirror, &str)>,
-        served: Option<&Arc<Served>>,
-    ) -> Self {
+    pub fn build(of: ProviderOf<'_>) -> Self {
+        let ProviderOf {
+            capabilities,
+            local_storage,
+            limits,
+            breaches,
+            grants,
+            plugin_id,
+            mirror,
+            served,
+        } = of;
         let mut provider = CapabilityProvider::new();
         for cap in capabilities {
             if !cap.granted {
@@ -1595,16 +1613,16 @@ mod admission_tests {
             cap(CapabilityKind::Inference),
         ];
         let build = |caps: &[Capability]| {
-            CapabilityProvider::build(
-                caps,
-                Some(LocalStorageClient::new()),
-                &ResolvedLimits::DEFAULTS,
-                BreachRecorder::new("ezco/test"),
-                &grants,
-                "ezco/test",
-                None,
-                None,
-            )
+            CapabilityProvider::build(ProviderOf {
+                capabilities: caps,
+                local_storage: Some(LocalStorageClient::new()),
+                limits: &ResolvedLimits::DEFAULTS,
+                breaches: BreachRecorder::new("ezco/test"),
+                grants: &grants,
+                plugin_id: "ezco/test",
+                mirror: None,
+                served: None,
+            })
         };
         let provider = build(&caps);
         assert!(matches!(

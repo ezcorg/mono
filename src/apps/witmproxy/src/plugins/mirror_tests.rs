@@ -603,8 +603,8 @@ fn annotate_kind(provides: &str, lent: &str) -> WireKind {
 /// Recorded, not enforced: the token is handed to the resource of the
 /// plugin it is held for, which asked for it, and to no other; nothing is
 /// adopted into the store; a revocation takes it away.
-#[test]
-fn a_served_grant_is_handed_only_to_the_plugin_it_is_held_for() {
+#[tokio::test]
+async fn a_served_grant_is_handed_only_to_the_plugin_it_is_held_for() {
     let m = mirror();
     let other = "@ezco/other";
     m.set_proposals(
@@ -616,12 +616,29 @@ fn a_served_grant_is_handed_only_to_the_plugin_it_is_held_for() {
         )],
     );
     m.set_proposals(other, &[cap(CapabilityKind::Inference, "true", "true")]);
+    // An inference grant not recorded as asked for as the plugin's model
+    // (one lent to its annotator, or one nothing here asked for) is never
+    // its model (fix round, item 1).
     assert!(apply(
         &m,
-        served("t-inf", Some(PLUGIN), inference_kind(), 1)
+        served("t-lent", Some(PLUGIN), inference_kind(), 1)
     ));
     let inference = CapabilityKind::Inference;
+    assert_eq!(m.served_token(PLUGIN, &inference), None);
+    assert!(
+        m.apply_model_reply(served("t-inf", Some(PLUGIN), inference_kind(), 2))
+            .await
+    );
     assert_eq!(m.served_token(PLUGIN, &inference).as_deref(), Some("t-inf"));
+    assert_eq!(
+        m.inference_held_for(PLUGIN, false)
+            .map(|(t, _)| t)
+            .as_deref(),
+        Some("t-lent")
+    );
+    // The model and the lent grant are two capabilities: the newer does
+    // not supersede the other (the merge with review 8's supersede).
+    assert!(m.superseded().is_empty(), "{:?}", m.superseded());
     // Another plugin, proposing the same kind, is handed nothing of it.
     assert_eq!(m.served_token(other, &inference), None);
     // Nothing of it is admitted here: no copy in the store.
@@ -631,7 +648,7 @@ fn a_served_grant_is_handed_only_to_the_plugin_it_is_held_for() {
     ));
     assert!(grants::lock(&m.grants).counter("t-inf", "calls").is_none());
     // Revoked at the daemon: gone.
-    assert!(m.apply("t-inf", 2, HeldState::Revoked));
+    assert!(m.apply("t-inf", 3, HeldState::Revoked));
     assert_eq!(m.served_token(PLUGIN, &inference), None);
 }
 
@@ -689,16 +706,18 @@ fn a_served_grant_nothing_proposes_is_held_and_not_handed_out() {
 /// Second host review, 3, for the kinds the daemon serves: a refused
 /// `inference` (or `annotator`) capability is not proposed, so a grant
 /// still held for it (left over) is handed to no resource.
-#[test]
-fn a_refused_served_capability_is_handed_nothing_that_is_held() {
+#[tokio::test]
+async fn a_refused_served_capability_is_handed_nothing_that_is_held() {
     let m = mirror();
     let mut refused = cap(CapabilityKind::Inference, "true", "true");
     refused.granted = false;
     m.set_proposals(PLUGIN, &[refused]);
-    assert!(apply(
-        &m,
-        served("t-left", Some(PLUGIN), inference_kind(), 1)
-    ));
+    // Asked for as the plugin's model (an inference grant of no recorded
+    // purpose is lent, and never handed out as one: fix round, item 1).
+    assert!(
+        m.apply_model_reply(served("t-left", Some(PLUGIN), inference_kind(), 1))
+            .await
+    );
     assert_eq!(m.served_token(PLUGIN, &CapabilityKind::Inference), None);
     m.set_proposals(PLUGIN, &[cap(CapabilityKind::Inference, "true", "true")]);
     assert_eq!(

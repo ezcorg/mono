@@ -49,6 +49,9 @@ struct Under {
     /// How the operator configures this daemon (its inference backends,
     /// the annotate rubric), as the tray or `icanhaz config` would.
     configure: Configure,
+    /// The daemon's process, when witmproxy started it (`child`): what a
+    /// test stalls with `SIGSTOP`.
+    pid: Option<u32>,
     _dir: tempfile::TempDir,
 }
 
@@ -211,6 +214,11 @@ async fn under_child_consenting(consent: Option<&str>) -> Under {
         stranger: Some(Client::mux(&unix_of(daemon.ready())).expect("url")),
         ws: None,
         configure: Configure::Wire(Client::mux(&unix_of(daemon.ready())).expect("url")),
+        pid: match &daemon {
+            crate::plugins::icanhaz_daemon::Daemon::Child(child) => child.pid(),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        },
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
     }
@@ -301,6 +309,7 @@ async fn under_remote() -> Under {
                 .expect("an address"),
         ),
         configure: Configure::Wire(Client::mux(&unix_of(daemon.ready())).expect("url")),
+        pid: None,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -379,6 +388,7 @@ async fn under_iroh() -> Under {
         stranger: Some(Client::mux(&unix).expect("url")),
         ws: None,
         configure: Configure::Wire(Client::mux(&unix).expect("url")),
+        pid: None,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -421,6 +431,7 @@ async fn under_embedded_consenting(consent: Option<&str>) -> Under {
         stranger: None,
         ws: None,
         configure,
+        pid: None,
         icanhaz: running.icanhaz,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,

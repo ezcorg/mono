@@ -372,13 +372,13 @@ resources in `src/apps/witmproxy/src/wasm/served.rs`, the registration in
   going away (the guest dropping the stream, or its call cancelled) is
   watched for itself and drops the daemon's stream, which ends the
   provider's request there.
-- **Errors, by origin.** No answer: `unreachable`. An `Err` from `open`:
-  the gate's refusal when in its words, else `capability(unavailable)`. An
-  `Err` from `complete`/`models`: in the gate's words
-  (`annotate_core::refusal`'s `inference denied: ` and `out of scope: `),
-  `out of scope: <s>` is `capability(denied(s))`, a model or quota the
-  grant does not cover is `denied`, a revoked, unknown or missing grant
-  `unavailable`; anything else `failed`. Kind 2: `failed`.
+- **Errors, by origin, then by the gate's tagged words** (as corrected by
+  the fix round, item 5, below). No answer: `unreachable`. Kind 2:
+  `failed`. An `Err` from `open`, `complete` or `models` is the gate's only
+  with its tag (`inference denied: `): `out of scope: <s>` and a model the
+  grant does not cover are `capability(denied(…))`, exactly `Revoked`,
+  `NotAuthorized`, `not authorized` and `no inference grant for this call`
+  are `capability(unavailable)`; every other string is `failed`.
 - **Differs: a stream ended by revocation.** The daemon ends a revoked
   grant's stream at once with no ending frame (`take_until`), so the end
   alone does not say why. A stream that ends with neither its usage nor an
@@ -415,3 +415,50 @@ resources in `src/apps/witmproxy/src/wasm/served.rs`, the registration in
 - **An embedded daemon stopped mid-stream** leaves the stream open (the
   tasks writing it outlive the daemon task): the call ends at the
   deadline, as `unreachable`. Recorded in SESSION.md.
+
+## Code critique
+
+A fresh reviewer read `73cae156`. Eight findings, each fixed in the fix
+round (branch `inference-fix`) with a test; for 1 to 4 the test was written
+first and failed.
+
+| # | Finding | What changed |
+| --- | --- | --- |
+| 1 | An upgrade could make the annotator's lent inference grant the plugin's own model, without asking, and keep it when the human refused. | The mirror records which inference grants were asked for as a plugin's model (`own_models`, saved with the copy); any other is lent, never handed out as a model. `decide` keeps a daemon-served grant across an upgrade only for a purpose the installed version asked it for, with the new proposal contained, narrowed at the daemon (`restrict`) or asked again; a refusal of a daemon-served kind is ungranted. The lent grant the annotator no longer spends is released. Tests: `an_upgrade_asks_for_its_own_model_even_when_the_lent_grant_fits`, `a_refused_model_leaves_the_upgrade_without_one`. |
+| 2 | The in-flight table and the batch's dedup were keyed by subject only. | Keyed as the store keys: canonical subject and content digest (`annotate_core::prepare`). Test: one URL, two titles, two answers. |
+| 3 | A plugin that never read its stream blocked the relay for ever; the daemon kept generating. | The delta is handed over under the call's deadline; the plugin dropping the stream, the deadline or the plugin closing ends the relay, which drops the daemon's stream. Tests: a reader that never reads (`unreachable`, and the backend's request dropped), one that drops the stream. |
+| 4 | Deadlines stacked: the session lock had none and each open a fresh one; annotate spent up to two before `wait-ms`. | One `until` per call covers the lock, the open and the call; the stored lookup is bounded by `wait-ms` plus `STORED_ALLOWANCE` (2 s). Test: a `SIGSTOP`ped child, three queued calls each within one deadline, `wait-ms 200` within 2.2 s plus slack. |
+| 5 | Error mapping read text, and wrongly: any tagged refusal was `unavailable`, any `open` error too, an untagged `out of scope` was the gate's, a remote peer's error passed verbatim. | `classify`: the tag required; an explicit list is `unavailable`; the rest `failed`. The daemon now says a remote peer's refusal as the peer's (`inference: <peer> refused: …`). Unit test over every string the daemon produces. |
+| 6 | Removal and replacement left sessions and tasks; `forget` did not release. | A cancellation token per plugin's `Served`: `session()` refuses after it, tasks and streams end on it; `close` on removal and when another publisher's plugin replaces the id; `forget` releases on the socket still open. Test: removal mid-task ends the work, the daemon holds no session, its model call is dropped. |
+| 7 | The stream's transport task had no deadline. | Bounded by the call's `until`, aborted when the relay ends. |
+| 8 | Inputs were not capped before sending. | Annotate: `annotate_core::check_limits`; inference: 1,024 messages, 1 MiB of text; `failed` with the reason. |
+
+## After the review
+
+- **WIT** (0.0.9, not yet published): `annotation-status` gains
+  `unavailable`, so a revocation met by background work reads as on the
+  synchronous path.
+- **Tests added or made strict**: the overlap is forced (the first call's
+  model call is held at the stand-in until both calls wait on the one
+  task, `Served::waiting_at_least`); the four-task cap (five calls at
+  once, `min(answered, 4)` tasks: the daemon answers some lookups too
+  slowly with work held at the model, SESSION.md); the same item twice
+  in a call; a model the scope rules out is `denied(…)`, exactly, and one
+  no backend serves `failed` with the daemon's sentence; the default `auto`
+  consent under `child` and `embedded` hands out `none` for both; two
+  plugins (the test component and a twin under another id) start their own
+  work; the 10 s poll is a wait on the plugin's work going idle. The stop
+  mid-call test needs no deadline for `child`, `ws://` and `iroh:` (the
+  stream ends with the daemon); an embedded daemon's stream still only ends
+  at the deadline (SESSION.md).
+- **Differs.** The daemon does not stop a component call whose caller reset
+  its stream until the call next writes: a generating model is stopped (the
+  tests use one that keeps generating), a thinking one is not until it
+  writes. A removed plugin's sessions are released by the daemon with its
+  grants (`release-subject` drops the chain), so witmproxy's own release
+  reads `false` there. Both in SESSION.md.
+- **Small.** `CapabilityProvider::build` takes a `ProviderOf`;
+  `annotate_tasks_started` is test-only. The commit message of `73cae156`
+  said errors were mapped "by where the error came from, never by its
+  text": they are mapped by origin first, then by the gate's tagged words
+  (above), which is a reading of text, held to an exact list.

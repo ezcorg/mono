@@ -2040,6 +2040,33 @@ Inference and annotate through witmproxy (the `inference-w` stream), found while
   other two passes and three times alone. A SQLite busy timeout on the
   test database, or one connection, would rule it out.
 
+Inference and annotate fix round (`inference-fix`), found while fixing:
+
+- The daemon does not stop a capability component's call when its caller
+  resets the stream: a completion stream is dropped at the daemon only when
+  it next writes to the reset stream, so a model that generates nothing for
+  a while (thinking, a held stand-in) keeps its provider request until it
+  writes again. Control-plane handlers have `Resets::until_reset`; component
+  calls queued into a chain's store have nothing like it.
+- An embedded daemon on a current-thread runtime, with three annotate calls
+  held at the model, does not answer a fourth call's stored lookup within a
+  second (it does on a multi-threaded runtime, and a child does): something
+  on the daemon's path blocks the runtime's thread. witmproxy runs
+  multi-threaded; the embedded annotate test does too.
+- `resources.drop` answers `false` both for a handle that is gone and for
+  one another connection minted; a removed plugin's sessions are already
+  gone (`release-subject` drops the chain and forgets its handles), so the
+  release witmproxy sends then reads as "not released".
+- With three or more annotate calls of one grant held at the model, the
+  daemon's answer to a `mode: stored` call on the same session slows to
+  over a second under load (seen in the full witmproxy suite). Whether the
+  component's in-memory claims or the state host calls serialise there is
+  not known; witmproxy's allowance for the lookup is two seconds. An
+  embedded daemon answers five concurrent lookups on one session past two
+  seconds too, so the four-task cap test counts the calls that were
+  answered (five in `child`, `ws://`, `iroh:`; four embedded) and asserts
+  `min(answered, 4)` tasks.
+
 Host review of the iroh stream (items 1 to 10), found while fixing:
 
 - Since item 6 the peer-is-the-key check in `prove` cannot be reached by

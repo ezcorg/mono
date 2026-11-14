@@ -598,6 +598,39 @@ pub fn test_component_path() -> Result<String> {
     })
 }
 
+/// The test component under another name (`ezco/wasm-test-twinplugn`) and
+/// the same key: a second plugin with the same probes, for the tests that
+/// need two plugins apart. Its manifest's name is the one string patched
+/// (same length, so the component stays valid), then it is signed afresh.
+pub fn twin_component_path() -> Result<String> {
+    static PATH: OnceLock<Result<String, String>> = OnceLock::new();
+    memoized(&PATH, || {
+        let component = build_component("wasm-test-component", "wasm_test_component")?;
+        let mut bytes = std::fs::read(&component)?;
+        // The manifest's name is followed by its version and description.
+        let needle = b"wasm-test-component0.0.1A test plugin";
+        let at = bytes
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .ok_or_else(|| {
+                anyhow::anyhow!("the test component's manifest name is not where expected")
+            })?;
+        bytes
+            .get_mut(at..at + "wasm-test-component".len())
+            .ok_or_else(|| anyhow::anyhow!("in range"))?
+            .copy_from_slice(b"wasm-test-twinplugn");
+        let twin = component.with_file_name("wasm_test_component_twin.wasm");
+        std::fs::write(&twin, &bytes)?;
+        let signed = component.with_file_name("wasm_test_component_twin.signed.wasm");
+        let secret_key = workspace_root().join("src/rust/wasm-test-component/key.secret");
+        let module = wasmsign2::Module::deserialize_from_file(&twin)?;
+        wasmsign2::SecretKey::from_file(&secret_key)?
+            .sign(module, None)?
+            .serialize_to_file(&signed)?;
+        Ok(signed.to_string_lossy().into_owned())
+    })
+}
+
 pub fn noshorts_plugin_path() -> Result<String> {
     static PATH: OnceLock<Result<String, String>> = OnceLock::new();
     memoized(&PATH, || {

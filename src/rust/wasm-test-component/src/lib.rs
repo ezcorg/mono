@@ -7,7 +7,7 @@ use crate::{
     witmproxy::plugin::capabilities::{
         AnnotationField, AnnotationItem, AnnotationSource, AnnotationStatus, AnnotationVerdict,
         CapabilityKind, CompletionRequest, Content, ContextualResponse, Event, EventKind, Message,
-        Request, Response, Role, ServiceError,
+        Request, Response, Role, ServiceError, Usage,
     },
 };
 
@@ -264,14 +264,31 @@ async fn probe_stream(
     };
     match model.stream(completion_request(headers, prompt)).await {
         Ok((text, ended)) => {
-            let text = String::from_utf8_lossy(&text.collect().await).into_owned();
-            let ended = match ended.await {
-                Ok(usage) => format!("ok {}/{}", usage.input_tokens, usage.output_tokens),
-                Err(err) => service_error(err),
+            // `x-witm-stream-read`: `none` keeps the stream and never reads
+            // it; `drop` lets go of it unread; anything else reads it all.
+            let text = match header(headers, "x-witm-stream-read").as_deref() {
+                Some("none") => {
+                    let ended = ended.await;
+                    drop(text);
+                    return (String::new(), ended_text(ended));
+                }
+                Some("drop") => {
+                    drop(text);
+                    return (String::new(), ended_text(ended.await));
+                }
+                _ => String::from_utf8_lossy(&text.collect().await).into_owned(),
             };
-            (text, ended)
+            (text, ended_text(ended.await))
         }
         Err(err) => (String::new(), service_error(err)),
+    }
+}
+
+/// How a stream's future said it ended.
+fn ended_text(ended: Result<Usage, ServiceError>) -> String {
+    match ended {
+        Ok(usage) => format!("ok {}/{}", usage.input_tokens, usage.output_tokens),
+        Err(err) => service_error(err),
     }
 }
 
@@ -317,6 +334,7 @@ async fn probe_annotate(
                     AnnotationStatus::Pending => "pending",
                     AnnotationStatus::Denied => "denied",
                     AnnotationStatus::Failed => "failed",
+                    AnnotationStatus::Unavailable => "unavailable",
                 };
                 let source = match o.source {
                     Some(AnnotationSource::Model) => "model",

@@ -63,6 +63,7 @@ use tracing::{info, warn};
 
 use crate::config::IcanhazOptions;
 use crate::plugins::capabilities::Capability as PluginCapability;
+use crate::plugins::grants;
 use crate::plugins::icanhaz_daemon::{self as daemons, ConsentMode, Daemon, Mode};
 use crate::plugins::mirror::{Mirror, proposal_of};
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind;
@@ -1038,9 +1039,16 @@ impl Icanhaz {
     ///   release that failed) is always asked.
     /// - Otherwise `request-for`, and only once the new grant is approved
     ///   is the one it replaces released (F5); a refused upgrade keeps what
-    ///   the installed version held, met with the new proposal. The reply
-    ///   goes through [`Mirror::apply_reply`] like any change, so a
-    ///   revocation the feed delivered first wins.
+    ///   the installed version held of a kind witmproxy serves, met with the
+    ///   new proposal. The reply goes through [`Mirror::apply_reply`] like
+    ///   any change, so a revocation the feed delivered first wins.
+    /// - A kind the daemon serves (`inference`, `annotator`) is admitted
+    ///   there, so nothing here can narrow a held grant to a new proposal:
+    ///   one is kept across an upgrade only if the installed version asked
+    ///   for it for the same purpose and its scope contains the new
+    ///   proposal, narrowed at the daemon (`restrict`) when wider; a refusal
+    ///   leaves it ungranted. An inference grant lent to the annotator is
+    ///   never the plugin's model, nor the reverse (fix round, item 1).
     /// - A refusal leaves the capability ungranted; a daemon that does not
     ///   answer is an error, and nothing is granted by accident.
     pub async fn decide(
@@ -1051,6 +1059,13 @@ impl Icanhaz {
         reason: &str,
         capabilities: &mut [PluginCapability],
     ) -> Result<()> {
+        // What the installed version was granted (proposals are only what
+        // was granted), read before this ask replaces it: a grant the daemon
+        // serves is kept only for a purpose it was asked and granted for.
+        let installed = Installed {
+            model: mirror.proposes(subject, &CapabilityKind::Inference),
+            annotator: mirror.proposes(subject, &CapabilityKind::Annotator),
+        };
         mirror.set_asked(subject, capabilities);
         self.declare_kinds()
             .await
@@ -1077,23 +1092,25 @@ impl Icanhaz {
             };
             let why = format!("{} ({reason})", describe(&kind));
             let want = wanted(subject, &kind);
+            let purpose = match kind {
+                CapabilityKind::Inference => Purpose::Model,
+                _ => Purpose::Plain,
+            };
+            let one = One {
+                kind: &kind,
+                purpose,
+                want: &want,
+                proposed: &proposed,
+                why: &why,
+            };
             cap.granted = self
-                .decide_one(
-                    mirror,
-                    subject,
-                    reuse,
-                    &kind,
-                    &want,
-                    &proposed,
-                    &why,
-                    |_| true,
-                )
+                .decide_one(mirror, subject, reuse, &installed, one, |_| true)
                 .await
                 .with_context(|| format!("decide {}", kind_path(&kind)))?;
         }
         if let Some(at) = annotator {
             let granted = self
-                .decide_annotator(mirror, subject, reuse, reason, capabilities, at)
+                .decide_annotator(mirror, subject, reuse, &installed, reason, capabilities, at)
                 .await
                 .context("decide the annotator")?;
             if let Some(cap) = capabilities.get_mut(at) {
@@ -1105,28 +1122,42 @@ impl Icanhaz {
         Ok(())
     }
 
-    /// One wanted capability (`kind`, asked for as `want` under `proposed`):
-    /// kept if held and `reuse` allows it (and `keep` says the held grant
-    /// is still the right one), else asked for, with the grant it replaces
-    /// released only once the new one is approved. Returns whether the
-    /// capability is granted now.
-    #[allow(clippy::too_many_arguments)]
+    /// One wanted capability (`one.kind`, for `one.purpose`, asked for as
+    /// `one.want` under `one.proposed`): kept if held for that purpose and
+    /// `reuse` allows it (and `keep` says the held grant is still the right
+    /// one), else asked for, with the grant it replaces released only once
+    /// the new one is approved. Returns whether the capability is granted
+    /// now (for a lent grant: whether one is held to lend).
     async fn decide_one(
         &self,
         mirror: &Mirror,
         subject: &str,
         reuse: Reuse,
-        kind: &CapabilityKind,
-        want: &WireKind,
-        proposed: &ezcap::Scope,
-        why: &str,
+        installed: &Installed,
+        one: One<'_>,
         keep: impl Fn(&str) -> bool,
     ) -> Result<bool> {
-        let mut held = mirror.held_for(subject, kind);
-        // Nothing of this subject is installed: what is held is left over
-        // (a removal whose release did not reach the daemon), and goes
-        // before anything is asked, so a refusal leaves nothing (second
-        // host review, 3).
+        let One {
+            kind,
+            purpose,
+            want,
+            proposed,
+            why,
+        } = one;
+        let served = grants::served_by_daemon(kind);
+        let mut held = match purpose {
+            Purpose::Plain => mirror.held_for(subject, kind),
+            Purpose::Model => mirror.inference_held_for(subject, true),
+            Purpose::Lent => mirror.inference_held_for(subject, false),
+        };
+        let granted_now = |mirror: &Mirror| match purpose {
+            Purpose::Lent => mirror.inference_held_for(subject, false).is_some(),
+            _ => mirror.enforces(subject, kind),
+        };
+        // Nothing of this subject is installed: what is held (for this
+        // purpose) is left over (a removal whose release did not reach the
+        // daemon), and goes before anything is asked, so a refusal leaves
+        // nothing (second host review, 3).
         if reuse == Reuse::Never
             && let Some((old, _)) = held.take()
         {
@@ -1143,23 +1174,36 @@ impl Icanhaz {
         }
         // Kept without asking (F1): only what an installed plugin of
         // this very publisher holds, for the same component, or for an
-        // upgrade whose proposal it contains.
+        // upgrade whose proposal it contains. For a kind the daemon serves,
+        // also only for a purpose the installed version asked it for.
         if let Some((token, held)) = &held {
-            let kept = keep(token)
+            let asked_for = !served
+                || match purpose {
+                    Purpose::Model => installed.model,
+                    Purpose::Lent | Purpose::Plain => installed.annotator,
+                };
+            let kept = asked_for
+                && keep(token)
                 && match reuse {
                     Reuse::SameComponent => true,
                     Reuse::Upgrade => held.contains(proposed),
                     Reuse::Never => false,
                 };
             if kept {
-                if held != proposed && held.contains(proposed) {
+                let fits = if held != proposed && held.contains(proposed) {
                     self.narrow_held(mirror, subject, kind, token, held, proposed)
                         .await
-                        .context("narrow the held grant to the proposal")?;
+                        .context("narrow the held grant to the proposal")?
+                } else {
+                    true
+                };
+                // Nothing here enforces a narrower proposal on what the
+                // daemon serves: it is kept only once the daemon holds it so.
+                if fits || !served {
+                    let granted = granted_now(mirror);
+                    info!(plugin = subject, kind = %kind_path(kind), granted, "capability already held at icanhaz");
+                    return Ok(granted);
                 }
-                let granted = mirror.enforces(subject, kind);
-                info!(plugin = subject, kind = %kind_path(kind), granted, "capability already held at icanhaz");
-                return Ok(granted);
             }
         }
         // Asked first; what was held is released only once the new one
@@ -1176,8 +1220,11 @@ impl Icanhaz {
                 if let Some(hook) = &self.reply_hook {
                     (hook.0)(new.clone()).await;
                 }
-                mirror.apply_reply(granted).await;
-                let enforced = mirror.enforces(subject, kind);
+                match purpose {
+                    Purpose::Model => mirror.apply_model_reply(granted).await,
+                    _ => mirror.apply_reply(granted).await,
+                };
+                let enforced = granted_now(mirror);
                 if enforced {
                     info!(plugin = subject, kind = %kind_path(kind), "capability approved and held at icanhaz");
                 } else {
@@ -1186,27 +1233,42 @@ impl Icanhaz {
                 if let Some((old, _)) = held
                     && old != new
                 {
-                    match self
-                        .release(&old)
+                    self.release_replaced(mirror, subject, kind, &old)
                         .await
-                        .context("release the grant the new one replaces")?
-                    {
-                        Ok(_) => mirror.released(&old),
-                        Err(denied) => {
-                            warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "icanhaz refused to release the replaced grant")
-                        }
-                    }
+                        .context("release the grant the new one replaces")?;
                 }
                 Ok(enforced)
             }
             Err(denied) => {
                 info!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "capability refused");
-                // A refused upgrade keeps what the installed version
-                // holds, enforced as the meet with the new proposal
-                // (never wider than either).
-                Ok(held.is_some() && reuse != Reuse::Never && mirror.enforces(subject, kind))
+                // A refused upgrade keeps what the installed version holds
+                // of a kind witmproxy serves, enforced as the meet with the
+                // new proposal: never wider than the new proposal, nor than
+                // what the daemon holds. What the daemon serves cannot be
+                // narrowed here: refused, it is not granted.
+                Ok(!served
+                    && held.is_some()
+                    && reuse != Reuse::Never
+                    && mirror.enforces(subject, kind))
             }
         }
+    }
+
+    /// Release `old` at the daemon (a new grant replaced it) and here.
+    async fn release_replaced(
+        &self,
+        mirror: &Mirror,
+        subject: &str,
+        kind: &CapabilityKind,
+        old: &str,
+    ) -> Result<()> {
+        match self.release(old).await.context("release at icanhaz")? {
+            Ok(_) => mirror.released(old),
+            Err(denied) => {
+                warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "icanhaz refused to release the replaced grant")
+            }
+        }
+        Ok(())
     }
 
     /// The annotator: a component grant for the shipped annotate interface,
@@ -1216,14 +1278,18 @@ impl Icanhaz {
     /// otherwise an inference grant is asked for on the plugin's behalf,
     /// with the annotator's `allow` as its scope, in the daemon's inference
     /// environment (`state.tokens < 30000`). That grant is held for the
-    /// plugin like any other (the tray lists and revokes it) but never
-    /// handed to the plugin as a resource: it asked for no model. A held
-    /// annotator is kept only while it is lent the inference grant held now.
+    /// plugin like any other (the tray lists and revokes it) but recorded
+    /// as lent, so it is never handed to the plugin as a model, now or
+    /// after an upgrade. A held annotator is kept only while it is lent the
+    /// inference grant it should be; a lent grant nothing spends any more
+    /// (the plugin now lends its own model) is released.
+    #[allow(clippy::too_many_arguments)]
     async fn decide_annotator(
         &self,
         mirror: &Mirror,
         subject: &str,
         reuse: Reuse,
+        installed: &Installed,
         reason: &str,
         capabilities: &[PluginCapability],
         at: usize,
@@ -1245,7 +1311,7 @@ impl Icanhaz {
             .iter()
             .find(|c| c.inner.kind == CapabilityKind::Inference);
         let inference = CapabilityKind::Inference;
-        match own {
+        let lent = match own {
             Some(own) if !own.granted => {
                 info!(
                     plugin = subject,
@@ -1257,28 +1323,32 @@ impl Icanhaz {
                 warn!(plugin = subject, allow = %budget.allow, "the annotator not asked for: with the plugin's own inference grant lent to it, its budget is that grant's scope, so its `allow` must be `true`");
                 return Ok(false);
             }
-            Some(_) => {}
+            Some(_) => mirror.inference_held_for(subject, true),
             None => {
                 let why = format!("{} ({reason})", describe_lent());
-                let granted = self
-                    .decide_one(
-                        mirror,
-                        subject,
-                        reuse,
-                        &inference,
-                        &wanted(subject, &inference),
-                        &budget,
-                        &why,
-                        |_| true,
-                    )
+                let want = wanted(subject, &inference);
+                let one = One {
+                    kind: &inference,
+                    purpose: Purpose::Lent,
+                    want: &want,
+                    proposed: &budget,
+                    why: &why,
+                };
+                let held = self
+                    .decide_one(mirror, subject, reuse, installed, one, |_| true)
                     .await
                     .context("decide the annotator's inference grant")?;
-                // Not enforced (the plugin proposes no `inference`), only
-                // held: what is lent is the token.
-                let _ = granted;
+                if !held {
+                    info!(
+                        plugin = subject,
+                        "the annotator not asked for: its inference grant was refused"
+                    );
+                    return Ok(false);
+                }
+                mirror.inference_held_for(subject, false)
             }
-        }
-        let Some((lent, _)) = mirror.held_for(subject, &inference) else {
+        };
+        let Some((lent, _)) = lent else {
             info!(
                 plugin = subject,
                 "the annotator not asked for: no inference grant is held to lend it"
@@ -1297,21 +1367,33 @@ impl Icanhaz {
         };
         let annotator = CapabilityKind::Annotator;
         let why = format!("{} ({reason})", describe(&annotator));
-        self.decide_one(
-            mirror,
-            subject,
-            reuse,
-            &annotator,
-            &want,
-            &proposed,
-            &why,
-            |token| mirror.delegated_of(token).as_deref() == Some(std::slice::from_ref(&lent)),
-        )
-        .await
+        let one = One {
+            kind: &annotator,
+            purpose: Purpose::Plain,
+            want: &want,
+            proposed: &proposed,
+            why: &why,
+        };
+        let granted = self
+            .decide_one(mirror, subject, reuse, installed, one, |token| {
+                mirror.delegated_of(token).as_deref() == Some(std::slice::from_ref(&lent))
+            })
+            .await?;
+        // The plugin now lends its own model: a grant held only to be lent
+        // is spent by nothing.
+        if granted
+            && own.is_some()
+            && let Some((stale, _)) = mirror.inference_held_for(subject, false)
+        {
+            self.release_replaced(mirror, subject, &inference, &stale)
+                .await
+                .context("release the inference grant no longer lent")?;
+        }
+        Ok(granted)
     }
 
     /// Narrow a held grant to a proposal it contains, at the daemon, so the
-    /// tray shows what is enforced.
+    /// tray shows what is enforced. Returns whether the daemon narrowed it.
     async fn narrow_held(
         &self,
         mirror: &Mirror,
@@ -1320,7 +1402,7 @@ impl Icanhaz {
         token: &str,
         held: &ezcap::Scope,
         proposed: &ezcap::Scope,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let extra = ezcap::Scope {
             when: if held.when == proposed.when {
                 "true".to_string()
@@ -1336,13 +1418,42 @@ impl Icanhaz {
         match self.restrict(token, &extra).await.context("restrict")? {
             Ok(narrowed) => {
                 mirror.apply_reply(narrowed).await;
+                Ok(true)
             }
             Err(denied) => {
-                warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "could not narrow the held grant at icanhaz; the mirror enforces the proposal regardless")
+                warn!(plugin = subject, kind = %kind_path(kind), why = %denied_text(&denied), "could not narrow the held grant at icanhaz; a kind witmproxy serves is enforced at the proposal regardless, one the daemon serves is asked for again");
+                Ok(false)
             }
         }
-        Ok(())
     }
+}
+
+/// What a grant was asked for (fix round, item 1): an inference grant is
+/// the plugin's own model or lent to its annotator, never both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// Not an inference grant: its kind says what it is for.
+    Plain,
+    /// The plugin's own model.
+    Model,
+    /// Lent to the plugin's annotator, never its model.
+    Lent,
+}
+
+/// One capability as [`Icanhaz::decide_one`] decides it.
+struct One<'a> {
+    kind: &'a CapabilityKind,
+    purpose: Purpose,
+    want: &'a WireKind,
+    proposed: &'a ezcap::Scope,
+    why: &'a str,
+}
+
+/// Which kinds the daemon serves the installed version proposed, read
+/// before a new proposal replaces them.
+struct Installed {
+    model: bool,
+    annotator: bool,
 }
 
 /// Which grants already held for a subject an install may keep without
@@ -2814,5 +2925,152 @@ mod tests {
             .expect("withdrawn");
         assert!(icanhaz.settings("@ezco/noshorts").await.is_err());
         server.abort();
+    }
+
+    // --------------------------------------------------------------------------
+    // The kinds the daemon serves, across an upgrade (fix round, item 1)
+    // --------------------------------------------------------------------------
+
+    /// A human at the daemon who records every question (its reason) and
+    /// refuses those `refuse` picks, approving the rest as asked.
+    fn scripted_human(
+        pending: PendingConsent,
+        refuse: fn(&icanhaz_broker::approve::PendingRequest) -> bool,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        tokio::spawn(async move {
+            loop {
+                for req in pending.list() {
+                    seen.lock().expect("lock").push(req.reason.clone());
+                    let decision = (!refuse(&req)).then(|| Approval {
+                        grant: None,
+                        narrowing: None,
+                        via: Vec::new(),
+                        remember: false,
+                        ttl_secs: 60,
+                    });
+                    pending.resolve(&req.id, decision);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        asked
+    }
+
+    /// An ask for the plugin's own model (not the one lent to its annotator).
+    fn asks_for_a_model(req: &icanhaz_broker::approve::PendingRequest) -> bool {
+        req.reason.starts_with(describe(&CapabilityKind::Inference))
+    }
+
+    const SUBJECT: &str = "@ezco/labeller@0123456789abcdef";
+
+    /// Version 1 asks only for the annotator, under a budget: the inference
+    /// grant lent to it is asked for on its behalf.
+    async fn version_one(daemon: &InProcess, mirror: &Mirror) -> String {
+        let mut v1 = vec![cap(
+            CapabilityKind::Annotator,
+            "true",
+            "state.tokens < 30000",
+        )];
+        daemon
+            .icanhaz
+            .decide(mirror, SUBJECT, Reuse::Never, "labels", &mut v1)
+            .await
+            .expect("decided");
+        assert!(v1[0].granted, "the annotator is granted");
+        let (lent, _) = mirror
+            .held_for(SUBJECT, &CapabilityKind::Inference)
+            .expect("an inference grant lent to the annotator");
+        assert_eq!(
+            mirror.served_token(SUBJECT, &CapabilityKind::Inference),
+            None,
+            "lent, not the plugin's model"
+        );
+        lent
+    }
+
+    /// Version 2 by the same publisher adds `inference` with a proposal the
+    /// lent grant's scope contains: it is asked for (it is another purpose),
+    /// and what the plugin gets as its model is that new grant, never the
+    /// one lent to its annotator.
+    #[tokio::test]
+    async fn an_upgrade_asks_for_its_own_model_even_when_the_lent_grant_fits() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let asked = scripted_human(pending, |_| false);
+        let mirror = crate::plugins::mirror::for_tests();
+        let lent = version_one(&daemon, &mirror).await;
+        let before = asked.lock().expect("lock").len();
+        // (With its own model lent to it, the annotator's budget is that
+        // grant's: its `allow` is `true`.)
+        let mut v2 = vec![
+            cap(CapabilityKind::Annotator, "true", "true"),
+            cap(CapabilityKind::Inference, "true", "state.tokens < 30000"),
+        ];
+        daemon
+            .icanhaz
+            .decide(&mirror, SUBJECT, Reuse::Upgrade, "labels", &mut v2)
+            .await
+            .expect("decided");
+        let asked_now: Vec<String> = asked.lock().expect("lock")[before..].to_vec();
+        assert!(
+            asked_now
+                .iter()
+                .any(|r| r.starts_with(describe(&CapabilityKind::Inference))),
+            "the plugin's own model is asked about: {asked_now:?}"
+        );
+        let model = mirror
+            .served_token(SUBJECT, &CapabilityKind::Inference)
+            .expect("its own model, approved");
+        assert_ne!(model, lent, "never the grant lent to its annotator");
+        assert!(v2.iter().all(|c| c.granted));
+        // The annotator now spends the plugin's own model; the grant held
+        // only to be lent is released.
+        let annotator = mirror
+            .served_token(SUBJECT, &CapabilityKind::Annotator)
+            .expect("the annotator");
+        assert_eq!(mirror.delegated_of(&annotator), Some(vec![model]));
+        assert!(mirror.is_revoked(&lent), "the lent grant is released");
+        daemon.task.abort();
+    }
+
+    /// The same upgrade with a wider proposal, refused by the human: the
+    /// plugin gets no model, whatever it held for another purpose.
+    #[tokio::test]
+    async fn a_refused_model_leaves_the_upgrade_without_one() {
+        let pending = PendingConsent::with_notifier(|_| {});
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
+        let asked = scripted_human(pending, asks_for_a_model);
+        let mirror = crate::plugins::mirror::for_tests();
+        version_one(&daemon, &mirror).await;
+        let mut v2 = vec![
+            cap(CapabilityKind::Annotator, "true", "state.tokens < 30000"),
+            cap(CapabilityKind::Inference, "true", "state.tokens < 50000"),
+        ];
+        daemon
+            .icanhaz
+            .decide(&mirror, SUBJECT, Reuse::Upgrade, "labels", &mut v2)
+            .await
+            .expect("decided");
+        assert!(
+            asked
+                .lock()
+                .expect("lock")
+                .iter()
+                .any(|r| r.starts_with(describe(&CapabilityKind::Inference))),
+            "asked, and refused"
+        );
+        let model = v2
+            .iter()
+            .find(|c| c.inner.kind == CapabilityKind::Inference)
+            .expect("asked for");
+        assert!(!model.granted, "refused: not granted");
+        assert_eq!(
+            mirror.served_token(SUBJECT, &CapabilityKind::Inference),
+            None,
+            "no model handed out"
+        );
+        daemon.task.abort();
     }
 }

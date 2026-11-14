@@ -370,9 +370,13 @@ impl InferenceProvider {
             .client(&remote.locator)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
+        // The peer's own refusal is the peer's word, not this daemon's
+        // gate's: said as from the peer, so a client reading the gate's
+        // words (witmproxy) does not take it for this daemon's.
         let session = client::open(&client, (), &remote.token)
             .await
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))??;
+            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let request = to_client(request);
         let (res, io) = client::Session::complete(&client, (), &session.as_borrow(), &request)
             .await
@@ -386,7 +390,7 @@ impl InferenceProvider {
                 }
             });
         }
-        let upstream = res?;
+        let upstream = res.map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         let grants = self.store.clone();
         let providers = self.providers.clone();
@@ -435,12 +439,18 @@ impl InferenceProvider {
             .client(&remote.locator)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
+        // The peer's own refusal is the peer's word, not this daemon's
+        // gate's: said as from the peer, so a client reading the gate's
+        // words (witmproxy) does not take it for this daemon's.
         let session = client::open(&client, (), &remote.token)
             .await
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))??;
+            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let list = client::Session::models(&client, (), &session.as_borrow()).await;
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&session).clone()).await;
-        let list = list.map_err(|e| format!("inference: {}: {e:#}", remote.locator))??;
+        let list = list
+            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         Ok(list
             .into_iter()
             .map(|m| crate::raw::ModelInfo {

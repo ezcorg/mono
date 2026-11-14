@@ -261,6 +261,16 @@ struct State {
     /// What each plugin proposed, by plugin id and kind path: the other side
     /// of every meet.
     proposals: HashMap<(String, String), ezcap::Scope>,
+    /// The inference grants witmproxy asked for as a plugin's **own model**
+    /// (fix round, item 1). Every other inference grant held for a plugin
+    /// was asked for to be lent to its annotator, under the annotator's
+    /// budget and the annotator's consent, and is never handed to the
+    /// plugin as a model, whatever it proposes later. The daemon cannot say
+    /// which is which (both are `inference` for the subject), so witmproxy
+    /// records it when it asks, and saves it with the copy; a token with no
+    /// record is taken as lent (fail closed: the worst case is a model
+    /// asked about again).
+    own_models: HashSet<String>,
     /// The component digest of each installed plugin, by subject: what a
     /// saved grant is bound to (second host review, 8).
     components: HashMap<String, String>,
@@ -643,7 +653,7 @@ impl Mirror {
                     // a provider copy keeps its counters.
                     held.enforced = previous;
                 }
-                self.enforce(&st.proposals, token, &mut held, compiled);
+                self.enforce(&st.proposals, &st.own_models, token, &mut held, compiled);
                 Some(held)
             }
         };
@@ -682,6 +692,14 @@ impl Mirror {
             .iter()
             .filter_map(|(t, e)| e.held.as_ref().map(|h| (t, e.revision, h)))
             .filter(|(_, _, h)| h.is(&subject, &kind))
+            // An inference grant's slot is its purpose too: the plugin's
+            // own model and the one lent to its annotator are two
+            // capabilities, and neither supersedes the other (fix round,
+            // item 1).
+            .filter(|(t, _, _)| {
+                kind != CapabilityKind::Inference
+                    || st.own_models.contains(*t) == st.own_models.contains(token)
+            })
             .map(|(t, r, _)| (r, t.clone()))
             .collect();
         same.sort();
@@ -716,11 +734,12 @@ impl Mirror {
     fn enforce(
         &self,
         proposals: &HashMap<(String, String), ezcap::Scope>,
+        own_models: &HashSet<String>,
         token: &str,
         held: &mut Held,
         compiled: &Compiled,
     ) {
-        let target = self.target(proposals, held, compiled);
+        let target = self.target(proposals, own_models.contains(token), held, compiled);
         let was_provider = matches!(held.enforced, Enforced::Provider);
         held.enforced = match target {
             Ok(Target::Provider(kind, subject, scope)) => {
@@ -792,6 +811,7 @@ impl Mirror {
     fn target(
         &self,
         proposals: &HashMap<(String, String), ezcap::Scope>,
+        own_model: bool,
         held: &Held,
         compiled: &Compiled,
     ) -> Result<Target, String> {
@@ -802,8 +822,15 @@ impl Mirror {
             return Err("no installed plugin proposes it".to_string());
         };
         // The daemon admits every call on what it serves, against its own
-        // scope: there is nothing to meet here, only a plugin that asked.
+        // scope: there is nothing to meet here, only a plugin that asked,
+        // and, for a model, a grant asked for as its model (not one lent to
+        // its annotator). Whether a held scope fits a new proposal is
+        // decided where it is kept (`Icanhaz::decide`), with a `restrict` at
+        // the daemon when it is narrower.
         if grants::served_by_daemon(kind) {
+            if *kind == CapabilityKind::Inference && !own_model {
+                return Err("lent to the plugin's annotator, not its model".to_string());
+            }
             return Ok(Target::Served);
         }
         if !held.daemon.is_canonical() {
@@ -890,6 +917,13 @@ impl Mirror {
                     &compiled,
                 );
             }
+            // What it asked as a model is remembered while the token is.
+            let State {
+                entries,
+                own_models,
+                ..
+            } = &mut *st;
+            own_models.retain(|t| entries.contains_key(t));
             let gone: Vec<String> = st
                 .entries
                 .keys()
@@ -959,6 +993,73 @@ impl Mirror {
         self.bump();
     }
 
+    /// Whether the installed version of `subject` proposes `kind`: read
+    /// before a decision replaces what it proposes, so a grant the daemon
+    /// serves is kept across an upgrade only for a purpose the installed
+    /// version asked it for (fix round, item 1).
+    pub fn proposes(&self, subject: &str, kind: &CapabilityKind) -> bool {
+        self.state()
+            .proposals
+            .contains_key(&(subject.to_string(), kind_path(kind)))
+    }
+
+    /// [`Mirror::apply_reply`] for an inference grant asked for as its
+    /// plugin's own model: recorded as one (see `State::own_models`) under
+    /// the reconcile gate, before the reply is applied, so the reply puts it
+    /// in force as a model and no reconcile in between forgets it.
+    ///
+    /// The feed may have delivered the same state first, as a grant of no
+    /// recorded purpose (so, lent): the entry is then put in force again
+    /// as a model.
+    pub async fn apply_model_reply(&self, grant: HeldGrant) -> bool {
+        let _gate = self.gate.lock().await;
+        let (token, revision) = (grant.token.clone(), grant.revision);
+        {
+            let mut st = self.state();
+            st.own_models.insert(token.clone());
+            // The feed may have put it in as lent, superseding the lent
+            // grant it is not (`supersede_locked`, by purpose): undone, and
+            // decided again for each purpose's newest.
+            let same: Vec<String> = match st.entries.get(&token).and_then(|e| e.held.as_ref()) {
+                Some(held) => {
+                    let subject = held.subject.clone();
+                    st.entries
+                        .iter()
+                        .filter(|(_, e)| {
+                            e.held.as_ref().is_some_and(|h| {
+                                h.subject == subject && h.kind == Some(CapabilityKind::Inference)
+                            })
+                        })
+                        .map(|(t, _)| t.clone())
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+            for t in &same {
+                st.superseded.remove(t);
+            }
+            for t in &same {
+                self.supersede_locked(&mut st, t);
+            }
+            let State {
+                entries,
+                proposals,
+                own_models,
+                superseded,
+                ..
+            } = &mut *st;
+            if !superseded.contains(&token)
+                && let Some(held) = entries.get_mut(&token).and_then(|e| e.held.as_mut())
+            {
+                self.enforce(proposals, own_models, &token, held, &Compiled::new());
+            }
+        }
+        if !self.apply(&token, revision, HeldState::Current(grant)) {
+            self.bump();
+        }
+        true
+    }
+
     /// The component installed for `subject` now (its digest), which the
     /// saved copy binds its grants to.
     pub fn set_component(&self, subject: &str, digest: &str) {
@@ -983,6 +1084,7 @@ impl Mirror {
         let State {
             entries,
             proposals,
+            own_models,
             superseded,
             ..
         } = st;
@@ -991,7 +1093,7 @@ impl Mirror {
                 && held.subject.as_deref() == Some(subject)
                 && !superseded.contains(token)
             {
-                self.enforce(proposals, token, held, &Compiled::new());
+                self.enforce(proposals, own_models, token, held, &Compiled::new());
             }
         }
     }
@@ -1029,6 +1131,26 @@ impl Mirror {
             .filter(|(_, _, h)| h.is(subject, kind) && h.live(now))
             .max_by_key(|(_, revision, h)| (!matches!(h.enforced, Enforced::Nothing), *revision))
             .map(|(t, _, h)| (t.as_str(), h))
+    }
+
+    /// The token and daemon scope of the inference grant held for
+    /// `subject` as its own model (`own_model`) or lent to its annotator
+    /// (not), enforced or not: a grant of one purpose is never offered for
+    /// the other.
+    pub fn inference_held_for(
+        &self,
+        subject: &str,
+        own_model: bool,
+    ) -> Option<(String, ezcap::Scope)> {
+        let st = self.state();
+        let now = Instant::now();
+        st.entries
+            .iter()
+            .filter(|(t, _)| st.own_models.contains(*t) == own_model)
+            .filter_map(|(t, e)| e.held.as_ref().map(|h| (t, e.revision, h)))
+            .filter(|(_, _, h)| h.is(subject, &CapabilityKind::Inference) && h.live(now))
+            .max_by_key(|(_, revision, _)| *revision)
+            .map(|(t, _, h)| (t.clone(), h.daemon.clone()))
     }
 
     /// The token and daemon scope of the grant held for `subject`'s `kind`,
@@ -1270,6 +1392,18 @@ impl Mirror {
             rows
         };
         let answered = self.lease.answered_unix.load(Ordering::Acquire);
+        let own_models: Vec<String> = {
+            let st = self.state();
+            let mut own: Vec<String> = st
+                .own_models
+                .iter()
+                .filter(|t| st.entries.contains_key(*t))
+                .cloned()
+                .collect();
+            own.sort();
+            own
+        };
+        let own_models = serde_json::to_string(&own_models).context("encode the own models")?;
         let mut tx = db.pool.begin().await.context("begin saving the copy")?;
         sqlx::query("DELETE FROM icanhaz_mirror")
             .execute(&mut *tx)
@@ -1294,6 +1428,13 @@ impl Mirror {
         .execute(&mut *tx)
         .await
         .context("save when the daemon last answered")?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO icanhaz_mirror_meta (key, value) VALUES ('own_models', ?)",
+        )
+        .bind(own_models)
+        .execute(&mut *tx)
+        .await
+        .context("save which inference grants are plugins' own models")?;
         sqlx::query(
             "INSERT OR REPLACE INTO icanhaz_mirror_meta (key, value) VALUES ('identity', ?)",
         )
@@ -1345,11 +1486,21 @@ impl Mirror {
                 .context("read when the daemon last answered")?
                 .and_then(|row| row.try_get::<String, _>("value").ok())
                 .and_then(|v| v.parse().ok());
+        let own_models: Vec<String> =
+            sqlx::query("SELECT value FROM icanhaz_mirror_meta WHERE key = 'own_models'")
+                .fetch_optional(&db.pool)
+                .await
+                .context("read which inference grants are plugins' own models")?
+                .and_then(|row| row.try_get::<String, _>("value").ok())
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
         let now_unix = unix_now();
         let mut held = 0;
         let mut counters_of: Vec<(String, HashMap<String, i64>)> = Vec::new();
         {
             let mut st = self.state();
+            // Before the rows: what is put in force reads it.
+            st.own_models.extend(own_models);
             for row in rows {
                 let token: String = row.try_get("token").context("a saved token")?;
                 let revision: i64 = row.try_get("revision").context("its revision")?;

@@ -20,34 +20,49 @@
 //! `annotate.open`), opened on first use and reopened when the grant's token
 //! changed, when the client reconnected (a session lives on the socket that
 //! opened it), or after a call failed in transport. The one replaced is
-//! released at the daemon, best effort.
+//! released at the daemon when it lives on the socket still open, best
+//! effort. A plugin removed or replaced closes its `Served`: its sessions
+//! are released, its work in flight is dropped (the daemon's calls are
+//! reset, so nothing more is generated for it), and nothing reopens one.
 //!
-//! **Deadlines.** Every call to the daemon is bounded by
-//! `--plugins-inference-timeout-ms` ([`crate::plugins::icanhaz::Icanhaz::inference_timeout`])
-//! through [`Client::call`], a whole streamed completion included: a daemon
-//! that stalls or dies is `unreachable`, never a hang on the proxy's path.
+//! **Deadlines.** One instant per call (`until`,
+//! `--plugins-inference-timeout-ms` from the call's start;
+//! [`crate::plugins::icanhaz::Icanhaz::inference_timeout`]) bounds all of
+//! it: the wait for the session's lock, its opening, the call, and for a
+//! stream every frame and every delta handed to the plugin, and the
+//! stream's transport. A daemon that stalls or dies is `unreachable`, never
+//! a hang on the proxy's path, and calls queued behind each other do not
+//! add up their deadlines. `annotate`'s stored lookup is bounded by
+//! `wait-ms` plus [`STORED_ALLOWANCE`].
 //!
-//! **Errors, by where they came from.** The daemon's words are strings, so
-//! the source decides, not a search of the text:
-//!
-//! - no answer (transport, deadline): `unreachable`;
-//! - an `Err` from `open`: the grant could not be used, `capability(unavailable)`,
-//!   or `capability(denied(…))` when the gate gave its sentence;
-//! - an `Err` from `complete` or `models`: the gate's refusal when it is in
-//!   the gate's own words (`inference denied: out of scope: <sentence>` is
-//!   `capability(denied(sentence))`, a revoked or unknown grant
-//!   `capability(unavailable)`), else `failed`;
-//! - a kind-2 frame in the stream (the provider's error): `failed`;
-//! - a stream that ends with neither its usage nor an error frame: the
-//!   daemon is asked what it holds; a grant it no longer holds was revoked
-//!   (`capability(unavailable)`), anything else is `unreachable`.
+//! **Errors, by where they came from, then by the gate's own words.** The
+//! daemon's errors are strings. No answer (transport, deadline) is
+//! `unreachable`; a kind-2 frame in the stream (the provider's) is
+//! `failed`. An `Err` from `open`, `complete` or `models` is read as the
+//! gate's only when it carries the gate's tag (`inference denied: `, from
+//! `annotate_core::refusal`): then `out of scope: <s>` and a model the grant
+//! does not cover are `capability(denied(…))`, and exactly the gate's words
+//! for a grant that is gone (revoked, not authorized, no inference grant)
+//! are `capability(unavailable)`. Every other string is `failed`, whatever
+//! it says (an unrecognised refusal is not taken to mean the grant is
+//! gone). A stream that ends with neither its usage nor an error frame: the
+//! daemon is asked what it holds; a grant it no longer holds was revoked
+//! (`capability(unavailable)`), anything else is `unreachable`.
 //!
 //! **Annotate's wait.** `annotate(items, wait-ms)` asks the daemon for what
 //! is stored first (`mode: stored`, no model call). The misses are annotated
 //! (`mode: complete`) in a task that is not cancelled when the wait runs out,
-//! so the next call finds them stored. A per-plugin table of subjects in
-//! flight makes two overlapping calls for the same items wait on one piece
-//! of work, and at most [`MAX_ANNOTATE_TASKS`] run per plugin at once.
+//! so the next call finds them stored. A per-plugin table of the items in
+//! flight, keyed as the store keys them (canonical subject and content
+//! digest, `annotate_core::prepare`), makes two overlapping calls for the
+//! same items wait on one piece of work, and at most [`MAX_ANNOTATE_TASKS`]
+//! run per plugin at once.
+//!
+//! **Limits.** What the daemon would refuse is refused here first, with the
+//! reason, as `failed`: an annotate call over the component's limits
+//! (`annotate_core::check_limits`: 64 items, 16 KiB a part, 256 KiB a call),
+//! a completion of more than [`MAX_MESSAGES`] messages or [`MAX_REQUEST_BYTES`]
+//! of text.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,6 +77,7 @@ use icanhaz_client::annotate_types as at;
 use icanhaz_client::{CONTROL_DEADLINE, CallError, Client, ResourceBorrow};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use wasmtime::AsContextMut as _;
 use wasmtime::component::{Accessor, FutureReader, Resource, StreamReader};
 
@@ -81,6 +97,22 @@ use crate::plugins::icanhaz::Icanhaz;
 /// without one plugin holding many of the daemon's model calls.
 pub const MAX_ANNOTATE_TASKS: usize = 4;
 
+/// How much longer than `wait-ms` the stored lookup of an `annotate` call
+/// may take: two seconds, for one control call that reads the store and
+/// asks no model. A daemon slower than that is `unreachable` for the call
+/// (the plugin asked to wait `wait-ms`, not a deadline). Two, not one: a
+/// daemon with annotate work of this plugin's in flight, on a loaded
+/// machine, was seen to take over a second for the lookup.
+pub const STORED_ALLOWANCE: Duration = Duration::from_secs(2);
+
+/// The most messages a completion may carry, and the most text (content,
+/// roles, the system prompt) across them: the daemon's own limits
+/// (`host/src/inference.rs`, `MAX_MESSAGES`, `MAX_REQUEST_BYTES`), checked
+/// here so the plugin is told why before anything is sent.
+pub const MAX_MESSAGES: usize = 1024;
+/// See [`MAX_MESSAGES`].
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
 /// The most text one completion may return to the plugin through `complete`
 /// (the provider is sent a token bound, so this is only a backstop against
 /// a daemon that sends more).
@@ -91,7 +123,7 @@ const MAX_COMPLETION_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
 /// How many text deltas wait for the plugin to read them before the relay
-/// waits too (and so the daemon's stream does).
+/// waits too (and so the daemon's stream does), until the deadline.
 const TEXT_BACKLOG: usize = 64;
 
 // ==============================================================================
@@ -113,9 +145,14 @@ struct Opened {
     handle: Bytes,
 }
 
+/// An item as the daemon's store keys it: its canonical subject and the
+/// digest of its content (`annotate_core::prepare`). Two items with one
+/// address and different metadata or parts are two keys.
+type Key = (String, String);
+
 /// What one background annotate task produced: each item's outcome by its
-/// canonical subject, or why the call failed.
-type Finished = Result<HashMap<String, at::Outcome>, ServiceError>;
+/// key, or why the call failed.
+type Finished = Result<HashMap<Key, at::Outcome>, ServiceError>;
 
 /// Who waits on a task: a receiver that holds `Some` once it is done.
 type Waiter = watch::Receiver<Option<Arc<Finished>>>;
@@ -127,17 +164,44 @@ pub struct Served {
     icanhaz: Icanhaz,
     inference: tokio::sync::Mutex<Option<Opened>>,
     annotate: tokio::sync::Mutex<Option<Opened>>,
-    /// Subjects being annotated now, with the task's result to wait on.
-    in_flight: Mutex<HashMap<String, Waiter>>,
+    /// Items being annotated now, with the task's result to wait on.
+    in_flight: Mutex<HashMap<Key, Waiter>>,
     tasks: Arc<Semaphore>,
+    /// Fired when the plugin is removed or replaced: nothing opens a session
+    /// after it, and every call and task in flight ends.
+    closed: CancellationToken,
     /// How many annotate tasks were started (tests).
     started: AtomicU64,
+    /// How many sessions the daemon confirmed it no longer holds (tests).
+    released: watch::Sender<u64>,
+    /// How many annotate calls are waiting on work in flight (tests).
+    waiting: watch::Sender<usize>,
 }
 
 impl std::fmt::Debug for Served {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Served").finish_non_exhaustive()
     }
+}
+
+/// What is left of `until`, for a call bounded by it.
+fn left(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
+}
+
+/// No answer from the daemon, as the plugin sees it.
+fn unreachable(err: CallError) -> ServiceError {
+    ServiceError::Unreachable(err.to_string())
+}
+
+/// The deadline passed before the daemon answered.
+fn too_late(what: &str) -> ServiceError {
+    ServiceError::Unreachable(format!("icanhaz did not answer {what} within the deadline"))
+}
+
+/// What a call answers once the plugin is gone.
+fn gone() -> ServiceError {
+    ServiceError::Capability(CapabilityError::Unavailable)
 }
 
 impl Served {
@@ -149,13 +213,46 @@ impl Served {
             annotate: tokio::sync::Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
             tasks: Arc::new(Semaphore::new(MAX_ANNOTATE_TASKS)),
+            closed: CancellationToken::new(),
             started: AtomicU64::new(0),
+            released: watch::channel(0).0,
+            waiting: watch::channel(0).0,
         })
     }
 
     /// How many background annotate tasks this plugin started so far.
-    pub fn annotate_tasks_started(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn annotate_tasks_started(&self) -> u64 {
         self.started.load(Ordering::Acquire)
+    }
+
+    /// Wait until no annotate task of this plugin is in flight (tests).
+    #[cfg(test)]
+    pub(crate) async fn idle(&self) {
+        let _all = self
+            .tasks
+            .acquire_many(u32::try_from(MAX_ANNOTATE_TASKS).expect("four"))
+            .await
+            .expect("the semaphore is never closed");
+    }
+
+    /// Wait until `n` annotate calls are waiting on work in flight (tests).
+    #[cfg(test)]
+    pub(crate) async fn waiting_at_least(&self, n: usize) {
+        let mut seen = self.waiting.subscribe();
+        seen.wait_for(|w| *w >= n)
+            .await
+            .expect("the sender lives in `self`");
+    }
+
+    /// Wait until the daemon confirmed it holds `n` of this plugin's
+    /// sessions no longer (tests).
+    #[cfg(test)]
+    pub(crate) async fn released_at_least(&self, n: u64) {
+        let mut seen = self.released.subscribe();
+        seen.wait_for(|r| *r >= n)
+            .await
+            .expect("the sender lives in `self`");
     }
 
     fn deadline(&self) -> Duration {
@@ -174,9 +271,25 @@ impl Served {
     }
 
     /// The session for `which` on `token`, opened now if there is none for
-    /// this token on this socket.
-    async fn session(&self, which: Which, token: &str) -> Result<Bytes, ServiceError> {
-        let mut opened = self.slot(which).lock().await;
+    /// this token on this socket. The wait for the lock and the open are
+    /// both bounded by `until`, the calling call's own deadline.
+    async fn session(
+        &self,
+        which: Which,
+        token: &str,
+        until: Instant,
+    ) -> Result<Bytes, ServiceError> {
+        if self.closed.is_cancelled() {
+            return Err(gone());
+        }
+        let mut opened = tokio::time::timeout_at(until, self.slot(which).lock())
+            .await
+            .map_err(|_elapsed| too_late("the session"))?;
+        // Checked again under the lock: `close` takes it too, so nothing
+        // opens a session after the plugin is gone.
+        if self.closed.is_cancelled() {
+            return Err(gone());
+        }
         let socket = self.icanhaz.sockets_opened();
         if let Some(o) = opened.as_ref()
             && o.token == token
@@ -191,28 +304,24 @@ impl Served {
         {
             self.release(old.handle);
         }
-        let deadline = self.deadline();
         let client = self.client();
         let handle: Result<Bytes, String> = match which {
-            Which::Inference => {
-                Client::call(deadline, icanhaz_client::inference::open(client, (), token))
-                    .await
-                    .map_err(unreachable)?
-                    .map(|own| AsRef::<Bytes>::as_ref(&own).clone())
-            }
-            Which::Annotate => {
-                Client::call(deadline, icanhaz_client::annotate::open(client, (), token))
-                    .await
-                    .map_err(unreachable)?
-                    .map(|own| AsRef::<Bytes>::as_ref(&own).clone())
-            }
+            Which::Inference => Client::call(
+                left(until),
+                icanhaz_client::inference::open(client, (), token),
+            )
+            .await
+            .map_err(unreachable)?
+            .map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
+            Which::Annotate => Client::call(
+                left(until),
+                icanhaz_client::annotate::open(client, (), token),
+            )
+            .await
+            .map_err(unreachable)?
+            .map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
         };
-        // An `Err` from `open` is about the grant: what the gate said, or
-        // (any other words) a grant that cannot be used.
-        let handle = handle.map_err(|e| match refusal(&e) {
-            Some(err) => err,
-            None => ServiceError::Capability(CapabilityError::Unavailable),
-        })?;
+        let handle = handle.map_err(classify)?;
         // The socket the session was minted on: read after the open, which
         // is what dialled one if the last had gone.
         *opened = Some(Opened {
@@ -223,29 +332,54 @@ impl Served {
         Ok(handle)
     }
 
-    /// Forget `which`'s session after a call on it failed in transport: the
-    /// next call opens another.
+    /// Forget `which`'s session after a call on it failed in transport or
+    /// ran past its deadline: the next call opens another. Released at the
+    /// daemon when it lives on the socket still open (a deadline, not a
+    /// dead socket), so it does not stay open there for the connection's
+    /// life.
     async fn forget(&self, which: Which) {
-        self.slot(which).lock().await.take();
+        let mut opened = self.slot(which).lock().await;
+        if let Some(old) = opened.take()
+            && old.socket == self.icanhaz.sockets_opened()
+        {
+            self.release(old.handle);
+        }
     }
 
-    /// Release a session at the daemon, off the caller's path.
+    /// Release a session at the daemon, off the caller's path. The daemon
+    /// answers whether it released a live session; `false` is a session it
+    /// no longer holds (released with its grant, as a removed plugin's are
+    /// by `release-subject`). Either way none is left there by that handle.
     fn release(&self, handle: Bytes) {
         let client = self.client().clone();
+        let settled = self.released.clone();
         tokio::spawn(async move {
-            if let Err(err) = Client::call(
+            match Client::call(
                 CONTROL_DEADLINE,
                 icanhaz_client::release_handle(&client, handle),
             )
             .await
             {
-                tracing::debug!(%err, "a replaced icanhaz session was not released; it goes with its connection");
+                Ok(released) => {
+                    if !released {
+                        tracing::debug!("an icanhaz session was gone already");
+                    }
+                    settled.send_modify(|n| *n += 1);
+                }
+                Err(err) => {
+                    tracing::debug!(%err, "an icanhaz session was not released; it goes with its connection");
+                }
             }
         });
     }
 
-    /// Release both sessions (the plugin is gone).
+    /// The plugin is gone (removed, or replaced by another publisher's):
+    /// every call and annotate task in flight ends (dropping its daemon
+    /// call, which the transport resets, so no more is generated for it),
+    /// nothing opens a session from now on, and both sessions are
+    /// released.
     pub async fn close(&self) {
+        self.closed.cancel();
         for which in [Which::Inference, Which::Annotate] {
             if let Some(old) = self.slot(which).lock().await.take() {
                 self.release(old.handle);
@@ -259,9 +393,7 @@ impl Served {
     /// broke.
     async fn why_ended(&self, token: &str) -> ServiceError {
         match self.icanhaz.held().await {
-            Ok(holdings) if !holdings.grants.iter().any(|g| g.token == token) => {
-                ServiceError::Capability(CapabilityError::Unavailable)
-            }
+            Ok(holdings) if !holdings.grants.iter().any(|g| g.token == token) => gone(),
             Ok(_) => ServiceError::Unreachable(
                 "the completion ended before icanhaz said how it went".to_string(),
             ),
@@ -270,37 +402,46 @@ impl Served {
     }
 }
 
-/// No answer from the daemon, as the plugin sees it.
-fn unreachable(err: CallError) -> ServiceError {
-    ServiceError::Unreachable(err.to_string())
-}
+// ==============================================================================
+// The gate's words
+// ==============================================================================
 
-/// The gate's refusal, if `error` is in the gate's own words
-/// (`annotate_core::refusal`): a call outside the grant's scope is `denied`
-/// with the scope's sentence, as is a model or quota the grant does not
-/// cover; a revoked, unknown or missing grant is `unavailable`. `None`:
-/// someone else's words (the provider, a malformed request).
-fn refusal(error: &str) -> Option<ServiceError> {
-    let tagged = error.strip_prefix(GATE_TAG);
-    let rest = tagged.unwrap_or(error);
+/// The gate's exact words for a grant that is gone: `Denied`'s debug form
+/// for a revoked or unauthorised grant (`host/src/raw.rs`,
+/// `host/src/inference.rs`: `format!("inference denied: {d:?}")`), and the
+/// gate's own sentences for a token that names no live inference grant.
+const GONE: &[&str] = &[
+    "Revoked",
+    "NotAuthorized",
+    "not authorized",
+    "no inference grant for this call",
+];
+
+/// What an `Err` string from `open`, `complete` or `models` means. Only the
+/// gate's tagged words are a refusal (`inference denied: `,
+/// `annotate_core::refusal::GATE_TAG`): a call out of the grant's scope, or
+/// a model its list does not cover, is `denied` with the gate's sentence; a
+/// grant that is gone, in exactly the words above, is `unavailable`.
+/// Everything else (an unrecognised refusal, `Unsupported`, `invalid
+/// scope`, a provider's or a remote peer's words, an untagged `out of
+/// scope`) is `failed`, with the text, so nothing is taken to mean more
+/// than it says. (`annotate_core::refusal::is_refusal` does not fit as is:
+/// it accepts an untagged `out of scope` and does not tell `denied` from
+/// `unavailable`; its constants are shared.)
+fn classify(error: String) -> ServiceError {
+    let Some(rest) = error.strip_prefix(GATE_TAG) else {
+        return ServiceError::Failed(error);
+    };
     if let Some(sentence) = rest.strip_prefix(OUT_OF_SCOPE) {
-        return Some(ServiceError::Capability(CapabilityError::Denied(
-            sentence.to_string(),
-        )));
+        return ServiceError::Capability(CapabilityError::Denied(sentence.to_string()));
     }
-    tagged?;
-    Some(ServiceError::Capability(
-        if rest.starts_with("this grant covers ") || rest == "Quota" {
-            CapabilityError::Denied(rest.to_string())
-        } else {
-            CapabilityError::Unavailable
-        },
-    ))
-}
-
-/// An `Err` from `complete` or `models`: the gate's refusal, else `failed`.
-fn call_error(error: String) -> ServiceError {
-    refusal(&error).unwrap_or(ServiceError::Failed(error))
+    if rest.starts_with("this grant covers ") {
+        return ServiceError::Capability(CapabilityError::Denied(rest.to_string()));
+    }
+    if GONE.contains(&rest) {
+        return gone();
+    }
+    ServiceError::Failed(error)
 }
 
 // ==============================================================================
@@ -315,53 +456,70 @@ pub struct InferenceClient {
     token: String,
 }
 
+/// What a started completion hands its caller: the text deltas, and how it
+/// ended, once.
+type Started = (
+    mpsc::Receiver<Bytes>,
+    oneshot::Receiver<Result<wit::Usage, ServiceError>>,
+);
+
 impl InferenceClient {
     pub fn new(served: Arc<Served>, token: String) -> Self {
         Self { served, token }
     }
 
-    /// Start a completion: the text deltas on the returned receiver, and how
-    /// it ended on the other, once. The relay runs on its own task; dropping
-    /// the text receiver ends it, and the daemon's stream with it (the
-    /// daemon then charges what was generated so far).
-    async fn start(
-        &self,
-        request: wit::CompletionRequest,
-    ) -> Result<
-        (
-            mpsc::Receiver<Bytes>,
-            oneshot::Receiver<Result<wit::Usage, ServiceError>>,
-        ),
-        ServiceError,
-    > {
+    /// Start a completion. The relay runs on its own task, bounded by the
+    /// call's deadline: the plugin not reading, or letting go of the
+    /// stream, ends it, and the daemon's call with it (the daemon then
+    /// charges what was generated so far, and stops the provider).
+    async fn start(&self, request: wit::CompletionRequest) -> Result<Started, ServiceError> {
+        check_request(&request)?;
         let served = &self.served;
         let until = Instant::now() + served.deadline();
-        let handle = served.session(Which::Inference, &self.token).await?;
+        let handle = served.session(Which::Inference, &self.token, until).await?;
         let request = to_wire_request(request);
         let borrowed = ResourceBorrow::from(handle);
         let call =
             icanhaz_client::inference::Session::complete(served.client(), (), &borrowed, &request);
-        let (started, io) =
-            match Client::call(until.saturating_duration_since(Instant::now()), call).await {
-                Ok(answer) => answer,
-                Err(err) => {
-                    served.forget(Which::Inference).await;
-                    return Err(unreachable(err));
-                }
-            };
-        if let Some(io) = io {
+        let (started, io) = match Client::call(left(until), call).await {
+            Ok(answer) => answer,
+            Err(err) => {
+                served.forget(Which::Inference).await;
+                return Err(unreachable(err));
+            }
+        };
+        // The stream's transport, bounded by the deadline and ended with
+        // the relay.
+        let io = io.map(|io| {
             tokio::spawn(async move {
-                if let Err(err) = io.await {
-                    tracing::debug!(?err, "an inference stream's transport ended");
+                match tokio::time::timeout_at(until, io).await {
+                    Ok(Err(err)) => tracing::debug!(?err, "an inference stream's transport ended"),
+                    Err(_) => {
+                        tracing::debug!("an inference stream's transport ran past its deadline")
+                    }
+                    Ok(Ok(())) => {}
                 }
-            });
-        }
-        let frames = started.map_err(call_error)?;
+            })
+        });
+        let frames = match started {
+            Ok(frames) => frames,
+            Err(refused) => {
+                if let Some(io) = io {
+                    io.abort();
+                }
+                return Err(classify(refused));
+            }
+        };
         let (text_tx, text_rx) = mpsc::channel(TEXT_BACKLOG);
         let (done_tx, done_rx) = oneshot::channel();
         let (served, token) = (Arc::clone(&self.served), self.token.clone());
         tokio::spawn(async move {
-            let ended = relay(frames, &text_tx, until).await;
+            let ended = relay(frames, &text_tx, until, &served.closed).await;
+            // The daemon's stream is dropped by now (it was moved into the
+            // relay): its transport goes too.
+            if let Some(io) = io {
+                io.abort();
+            }
             let ended = match ended {
                 Some(ended) => ended,
                 None => Err(served.why_ended(&token).await),
@@ -399,10 +557,11 @@ impl InferenceClient {
 
     async fn models(&self) -> Result<Vec<String>, ServiceError> {
         let served = &self.served;
-        let handle = served.session(Which::Inference, &self.token).await?;
+        let until = Instant::now() + served.deadline();
+        let handle = served.session(Which::Inference, &self.token, until).await?;
         let borrowed = ResourceBorrow::from(handle);
         let listed = match Client::call(
-            served.deadline(),
+            left(until),
             icanhaz_client::inference::Session::models(served.client(), (), &borrowed),
         )
         .await
@@ -414,41 +573,72 @@ impl InferenceClient {
             }
         };
         Ok(listed
-            .map_err(call_error)?
+            .map_err(classify)?
             .into_iter()
             .map(|m| m.model)
             .collect())
     }
 }
 
+/// Refuse a completion the daemon would refuse, before anything is sent.
+fn check_request(request: &wit::CompletionRequest) -> Result<(), ServiceError> {
+    if request.messages.len() > MAX_MESSAGES {
+        return Err(ServiceError::Failed(format!(
+            "{} messages: at most {MAX_MESSAGES} per completion",
+            request.messages.len()
+        )));
+    }
+    let bytes = request
+        .messages
+        .iter()
+        .map(|m| {
+            m.content.len()
+                + match m.role {
+                    wit::Role::User => "user".len(),
+                    wit::Role::Assistant => "assistant".len(),
+                }
+        })
+        .chain(request.system.iter().map(String::len))
+        .fold(0usize, usize::saturating_add);
+    if bytes > MAX_REQUEST_BYTES {
+        return Err(ServiceError::Failed(format!(
+            "{bytes} bytes of text: at most {MAX_REQUEST_BYTES} per completion"
+        )));
+    }
+    Ok(())
+}
+
 /// Relay a completion's frames (`[kind: u8][len: u32 BE][payload]`): text
 /// deltas to `text`, until the usage frame (`Ok`), an error frame
-/// (`failed`), the deadline (`unreachable`) or the caller going away.
-/// `None`: the stream ended with neither frame, for the caller to find out
-/// why.
+/// (`failed`), the deadline (`unreachable`, for the daemon not finishing
+/// and for the plugin not reading alike), the caller going away or the
+/// plugin closed. `None`: the stream ended with neither frame, for the
+/// caller to find out why. Returning drops `frames`, which resets the
+/// daemon's call.
 async fn relay(
     frames: impl futures::Stream<Item = Bytes> + Unpin,
     text: &mpsc::Sender<Bytes>,
     until: Instant,
+    closed: &CancellationToken,
 ) -> Option<Result<wit::Usage, ServiceError>> {
     let mut frames = frames;
     let mut buf: Vec<u8> = Vec::new();
+    let went_away = || {
+        Some(Err(ServiceError::Failed(
+            "the caller went away".to_string(),
+        )))
+    };
     loop {
         // The caller going away is watched for itself, not only seen when a
         // delta fails to send: a model that thinks sends nothing for a while,
         // and the daemon is paying for it.
         let next = tokio::select! {
             next = tokio::time::timeout_at(until, frames.next()) => next,
-            () = text.closed() => {
-                return Some(Err(ServiceError::Failed("the caller went away".to_string())));
-            }
+            () = text.closed() => return went_away(),
+            () = closed.cancelled() => return Some(Err(gone())),
         };
         let chunk = match next {
-            Err(_) => {
-                return Some(Err(ServiceError::Unreachable(
-                    "icanhaz did not finish the completion within the deadline".to_string(),
-                )));
-            }
+            Err(_) => return Some(Err(too_late("the completion"))),
             Ok(None) => return None,
             Ok(Some(chunk)) => chunk,
         };
@@ -467,12 +657,22 @@ async fn relay(
             let payload: Vec<u8> = buf.drain(..5 + len).skip(5).collect();
             match kind {
                 0 => {
-                    if text.send(Bytes::from(payload)).await.is_err() {
-                        // The caller went away: dropping the stream tells the
-                        // daemon, which ends the provider's request.
-                        return Some(Err(ServiceError::Failed(
-                            "the caller went away".to_string(),
-                        )));
+                    // Handed to the plugin under the same deadline: a plugin
+                    // that does not read holds the relay (and the daemon's
+                    // stream) no longer than the call may take.
+                    let sent = tokio::select! {
+                        sent = tokio::time::timeout_at(until, text.send(Bytes::from(payload))) => sent,
+                        () = closed.cancelled() => return Some(Err(gone())),
+                    };
+                    match sent {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => return went_away(),
+                        Err(_) => {
+                            return Some(Err(ServiceError::Unreachable(
+                                "the plugin did not read the completion within the deadline"
+                                    .to_string(),
+                            )));
+                        }
                     }
                 }
                 1 => return Some(Ok(usage_of(&payload))),
@@ -542,19 +742,20 @@ impl AnnotatorClient {
         Self { served, token }
     }
 
-    /// One `annotate` call on the session: `unreachable` (and the session
-    /// forgotten) when the daemon did not answer.
+    /// One `annotate` call on the session, all of it by `until`:
+    /// `unreachable` (and the session forgotten) when the daemon did not
+    /// answer.
     async fn call(
         served: &Served,
         token: &str,
         items: &[at::Item],
         mode: at::Mode,
-        deadline: Duration,
+        until: Instant,
     ) -> Result<Vec<at::Outcome>, ServiceError> {
-        let handle = served.session(Which::Annotate, token).await?;
+        let handle = served.session(Which::Annotate, token, until).await?;
         let borrowed = ResourceBorrow::from(handle);
         let answer = Client::call(
-            deadline,
+            left(until),
             icanhaz_client::annotate::Session::annotate(
                 served.client(),
                 (),
@@ -593,106 +794,135 @@ impl AnnotatorClient {
         wait_ms: u32,
     ) -> Result<Vec<wit::AnnotationOutcome>, ServiceError> {
         let served = &self.served;
+        let start = Instant::now();
         let deadline = served.deadline();
+        let wait = Duration::from_millis(u64::from(wait_ms)).min(deadline);
         let items: Vec<at::Item> = items.into_iter().map(to_wire_item).collect();
-        // What is stored comes back at once, and costs no tokens.
-        let mut outcomes =
-            Self::call(served, &self.token, &items, at::Mode::Stored, deadline).await?;
-        // The misses, by position: (position, canonical subject, item).
-        let misses: Vec<(usize, String, &at::Item)> = outcomes
+        // The component's limits, and each item's key as its store keys it.
+        let core: Vec<annotate_core::Item> = items.iter().map(to_core_item).collect();
+        annotate_core::check_limits(&core).map_err(ServiceError::Failed)?;
+        let keys: Vec<Key> = core
             .iter()
-            .zip(&items)
+            .map(|item| {
+                let prepared = annotate_core::prepare(item);
+                (prepared.subject, prepared.content)
+            })
+            .collect();
+        // What is stored comes back at once, and costs no tokens: bounded by
+        // the wait the plugin asked for, and a small allowance.
+        let stored_until = start + (wait + STORED_ALLOWANCE).min(deadline);
+        let stored =
+            Self::call(served, &self.token, &items, at::Mode::Stored, stored_until).await?;
+        let mut outcomes: Vec<wit::AnnotationOutcome> =
+            stored.iter().cloned().map(from_wire_outcome).collect();
+        let misses: Vec<usize> = stored
+            .iter()
             .enumerate()
-            .filter(|(_, (o, _))| o.status == at::Status::Pending)
-            .map(|(i, (o, item))| (i, o.subject.clone(), item))
+            .filter(|(_, o)| o.status == at::Status::Pending)
+            .map(|(i, _)| i)
             .collect();
         if misses.is_empty() {
-            return Ok(outcomes.into_iter().map(from_wire_outcome).collect());
+            return Ok(outcomes);
         }
 
-        // Each miss waits on the task already annotating its subject, or on
-        // the one this call starts for the rest (if this plugin may start
+        // Each miss waits on the task already annotating its key, or on the
+        // one this call starts for the rest (if this plugin may start
         // another); the table is changed under one hold of its lock, so two
-        // calls cannot both start the same subject.
+        // calls cannot both start the same item.
         let mut waits: Vec<(usize, Waiter)> = Vec::new();
         {
             let mut in_flight = served.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            let mut fresh: Vec<&(usize, String, &at::Item)> = Vec::new();
-            for miss in &misses {
-                match in_flight.get(&miss.1) {
-                    Some(waiter) => waits.push((miss.0, waiter.clone())),
-                    None => fresh.push(miss),
+            let mut fresh: Vec<usize> = Vec::new();
+            for &i in &misses {
+                let Some(key) = keys.get(i) else { continue };
+                match in_flight.get(key) {
+                    Some(waiter) => waits.push((i, waiter.clone())),
+                    None => fresh.push(i),
                 }
             }
             if !fresh.is_empty()
+                && !served.closed.is_cancelled()
                 && let Ok(permit) = Arc::clone(&served.tasks).try_acquire_owned()
             {
                 let (tx, rx) = watch::channel(None);
-                // One item per subject: the same item twice is one piece of work.
+                // One item per key: the same item twice is one piece of work.
                 let mut batch: Vec<at::Item> = Vec::new();
-                let mut subjects: Vec<String> = Vec::new();
-                for (i, subject, item) in fresh {
-                    if !subjects.contains(subject) {
-                        in_flight.insert(subject.clone(), rx.clone());
-                        subjects.push(subject.clone());
-                        batch.push((*item).clone());
+                let mut batch_keys: Vec<Key> = Vec::new();
+                for &i in &fresh {
+                    let (Some(key), Some(item)) = (keys.get(i), items.get(i)) else {
+                        continue;
+                    };
+                    if !batch_keys.contains(key) {
+                        in_flight.insert(key.clone(), rx.clone());
+                        batch_keys.push(key.clone());
+                        batch.push(item.clone());
                     }
-                    waits.push((*i, rx.clone()));
+                    waits.push((i, rx.clone()));
                 }
                 served.started.fetch_add(1, Ordering::AcqRel);
                 let (served, token) = (Arc::clone(&self.served), self.token.clone());
                 // Not cancelled when this call's wait runs out: the next call
-                // finds the result stored. Bounded by the deadline.
+                // finds the result stored. Bounded by its own deadline, and
+                // ended (its daemon call dropped) when the plugin is gone.
                 tokio::spawn(async move {
                     let _permit = permit;
-                    let done = Self::call(&served, &token, &batch, at::Mode::Complete, deadline)
-                        .await
-                        .map(|outcomes| {
-                            outcomes
-                                .into_iter()
-                                .map(|o| (o.subject.clone(), o))
-                                .collect::<HashMap<_, _>>()
-                        });
+                    let until = Instant::now() + served.deadline();
+                    let done = tokio::select! {
+                        done = Self::call(&served, &token, &batch, at::Mode::Complete, until) => done,
+                        () = served.closed.cancelled() => Err(gone()),
+                    };
+                    let done = done.map(|outcomes| {
+                        batch_keys
+                            .iter()
+                            .cloned()
+                            .zip(outcomes)
+                            .collect::<HashMap<_, _>>()
+                    });
                     tx.send_replace(Some(Arc::new(done)));
                     let mut in_flight = served.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-                    for subject in subjects {
+                    for key in batch_keys {
                         // Only this task's entry: a later task may have
-                        // taken the subject since.
-                        if in_flight.get(&subject).is_some_and(|w| w.same_channel(&rx)) {
-                            in_flight.remove(&subject);
+                        // taken the key since.
+                        if in_flight.get(&key).is_some_and(|w| w.same_channel(&rx)) {
+                            in_flight.remove(&key);
                         }
                     }
                 });
             }
         }
 
-        // Wait up to `wait-ms` (never past the deadline) for what is waited on;
+        // Wait until `wait-ms` from the call's start for what is waited on;
         // what is not ready is left `pending`.
-        let until = Instant::now() + Duration::from_millis(u64::from(wait_ms)).min(deadline);
+        let until = start + wait;
+        let counted = !waits.is_empty();
+        if counted {
+            served.waiting.send_modify(|w| *w += 1);
+        }
         for (i, mut waiter) in waits {
             let ready = tokio::time::timeout_at(until, waiter.wait_for(Option::is_some)).await;
             let Ok(Ok(done)) = ready else { continue };
             let Some(done) = done.clone() else { continue };
-            let Some(outcome) = outcomes.get_mut(i) else {
+            let (Some(outcome), Some(key)) = (outcomes.get_mut(i), keys.get(i)) else {
                 continue;
             };
             match done.as_ref() {
-                Ok(by_subject) => {
-                    if let Some(answered) = by_subject.get(&outcome.subject) {
-                        *outcome = answered.clone();
+                Ok(by_key) => {
+                    if let Some(answered) = by_key.get(key) {
+                        *outcome = from_wire_outcome(answered.clone());
                     }
                 }
                 Err(err) => {
                     let (status, detail) = match err {
                         ServiceError::Capability(CapabilityError::Denied(s)) => {
-                            (at::Status::Denied, s.clone())
+                            (wit::AnnotationStatus::Denied, s.clone())
                         }
+                        // Read the same as on the synchronous path.
                         ServiceError::Capability(CapabilityError::Unavailable) => (
-                            at::Status::Denied,
+                            wit::AnnotationStatus::Unavailable,
                             "the annotator grant is not held".to_string(),
                         ),
                         ServiceError::Unreachable(s) | ServiceError::Failed(s) => {
-                            (at::Status::Failed, s.clone())
+                            (wit::AnnotationStatus::Failed, s.clone())
                         }
                     };
                     outcome.status = status;
@@ -700,7 +930,10 @@ impl AnnotatorClient {
                 }
             }
         }
-        Ok(outcomes.into_iter().map(from_wire_outcome).collect())
+        if counted {
+            served.waiting.send_modify(|w| *w -= 1);
+        }
+        Ok(outcomes)
     }
 }
 
@@ -721,6 +954,30 @@ fn to_wire_item(item: wit::AnnotationItem) -> at::Item {
                 role: p.role,
                 media_type: p.media_type,
                 data: Bytes::from(p.data),
+            })
+            .collect(),
+    }
+}
+
+/// The item as the annotate component's core crate reads it: for its
+/// limits and its key.
+fn to_core_item(item: &at::Item) -> annotate_core::Item {
+    let field = |f: &at::Field| annotate_core::Field {
+        name: f.name.clone(),
+        value: f.value.clone(),
+    };
+    annotate_core::Item {
+        subject: item.subject.clone(),
+        medium: item.medium.clone(),
+        metadata: item.metadata.iter().map(field).collect(),
+        context: item.context.iter().map(field).collect(),
+        parts: item
+            .parts
+            .iter()
+            .map(|p| annotate_core::Part {
+                role: p.role.clone(),
+                media_type: p.media_type.clone(),
+                data: p.data.to_vec(),
             })
             .collect(),
     }
@@ -892,17 +1149,33 @@ impl HostAnnotatorClient for WitmProxyCtxView<'_> {}
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_gates_words_decide_and_nothing_else_does() {
-        let denied = |e: &str| match refusal(e) {
-            Some(ServiceError::Capability(CapabilityError::Denied(s))) => Some(s),
+    fn denied(e: &str) -> Option<String> {
+        match classify(e.to_string()) {
+            ServiceError::Capability(CapabilityError::Denied(s)) => Some(s),
             _ => None,
-        };
+        }
+    }
+
+    fn failed(e: &str) -> bool {
+        matches!(classify(e.to_string()), ServiceError::Failed(s) if s == e)
+    }
+
+    /// Every string the daemon's inference gate and providers can answer an
+    /// `open`, `complete` or `models` with (`host/src/raw.rs`,
+    /// `host/src/inference.rs`, `capabilities/inference`), and what each is.
+    #[test]
+    fn each_string_the_daemon_produces_reads_as_what_it_is() {
+        // Out of the grant's scope (`denied_text` of `OutOfScope`).
         assert_eq!(
             denied("inference denied: out of scope: spends fewer than 20 tokens").as_deref(),
             Some("spends fewer than 20 tokens")
         );
-        assert!(denied("inference denied: this grant covers echo, not `x`").is_some());
+        // A model the grant's list does not cover.
+        assert_eq!(
+            denied("inference denied: this grant covers echo, not `x`").as_deref(),
+            Some("this grant covers echo, not `x`")
+        );
+        // Gone: exactly these.
         for gone in [
             "inference denied: Revoked",
             "inference denied: NotAuthorized",
@@ -911,23 +1184,33 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    refusal(gone),
-                    Some(ServiceError::Capability(CapabilityError::Unavailable))
+                    classify(gone.to_string()),
+                    ServiceError::Capability(CapabilityError::Unavailable)
                 ),
                 "{gone}"
             );
         }
-        // A provider's "denied" is someone else's word: a failure.
+        // Refusals that do not mean the grant is gone: `failed`, with the text.
         for other in [
-            "anthropic: HTTP 403 Forbidden: access denied",
+            "inference denied: Unsupported(\"no environment\")",
+            "inference denied: invalid scope: no such field",
+            "inference denied: UserRejected",
+            "inference denied: NoProvider",
+            "inference denied: Quota",
+            "inference denied: Revoked and more",
+            // Untagged: not the gate's words.
+            "out of scope: spends fewer than 20 tokens",
             "Revoked",
+            // A provider's, a remote peer's, the daemon's own.
+            "anthropic: HTTP 403 Forbidden: access denied",
             "inference: no configured provider serves `x`",
+            "inference: today's spend through `anthropic` cannot be read: locked",
+            "inference: no peer transport for a remote grant",
+            "inference: iroh:abc refused: inference denied: Revoked",
+            "inference: 1025 messages: at most 1024",
+            "",
         ] {
-            assert!(refusal(other).is_none(), "{other}");
-            assert!(matches!(
-                call_error(other.to_string()),
-                ServiceError::Failed(_)
-            ));
+            assert!(failed(other), "{other}");
         }
     }
 
@@ -936,6 +1219,10 @@ mod tests {
         out.extend_from_slice(&u32::try_from(payload.len()).expect("small").to_be_bytes());
         out.extend_from_slice(payload);
         out
+    }
+
+    fn open() -> CancellationToken {
+        CancellationToken::new()
     }
 
     #[tokio::test]
@@ -947,7 +1234,7 @@ mod tests {
         let chunks: Vec<Bytes> = all.iter().map(|b| Bytes::from(vec![*b])).collect();
         let (tx, mut rx) = mpsc::channel(TEXT_BACKLOG);
         let until = Instant::now() + Duration::from_secs(5);
-        let ended = relay(futures::stream::iter(chunks), &tx, until).await;
+        let ended = relay(futures::stream::iter(chunks), &tx, until, &open()).await;
         drop(tx);
         let mut text = Vec::new();
         while let Some(delta) = rx.recv().await {
@@ -966,6 +1253,7 @@ mod tests {
             futures::stream::iter([Bytes::from(frame(2, b"provider: overloaded"))]),
             &tx,
             until,
+            &open(),
         )
         .await;
         assert!(
@@ -975,6 +1263,7 @@ mod tests {
             futures::stream::iter([Bytes::from(frame(0, b"half"))]),
             &tx,
             until,
+            &open(),
         )
         .await;
         assert!(cut.is_none(), "no ending frame: the caller asks why");
@@ -983,6 +1272,7 @@ mod tests {
             futures::stream::iter([Bytes::from(vec![0, 0xff, 0xff, 0xff, 0xff])]),
             &tx,
             until,
+            &open(),
         )
         .await;
         assert!(matches!(huge, Some(Err(ServiceError::Failed(_)))));
@@ -992,7 +1282,60 @@ mod tests {
     async fn a_stream_past_its_deadline_is_unreachable() {
         let (tx, _rx) = mpsc::channel(TEXT_BACKLOG);
         let until = Instant::now() + Duration::from_millis(20);
-        let stalled = relay(futures::stream::pending::<Bytes>(), &tx, until).await;
+        let stalled = relay(futures::stream::pending::<Bytes>(), &tx, until, &open()).await;
         assert!(matches!(stalled, Some(Err(ServiceError::Unreachable(_)))));
+    }
+
+    /// A reader that never reads holds the relay only until the deadline,
+    /// with deltas still coming.
+    #[tokio::test]
+    async fn a_reader_that_never_reads_is_let_go_at_the_deadline() {
+        let (tx, _unread) = mpsc::channel(TEXT_BACKLOG);
+        let until = Instant::now() + Duration::from_millis(50);
+        let deltas =
+            futures::stream::iter((0..TEXT_BACKLOG * 2).map(|_| Bytes::from(frame(0, b"word "))))
+                .chain(futures::stream::pending());
+        let held = relay(Box::pin(deltas), &tx, until, &open()).await;
+        assert!(
+            matches!(held, Some(Err(ServiceError::Unreachable(_)))),
+            "{held:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_plugin_ends_its_stream() {
+        let (tx, _rx) = mpsc::channel(TEXT_BACKLOG);
+        let closed = CancellationToken::new();
+        closed.cancel();
+        let until = Instant::now() + Duration::from_secs(5);
+        let ended = relay(futures::stream::pending::<Bytes>(), &tx, until, &closed).await;
+        assert!(matches!(
+            ended,
+            Some(Err(ServiceError::Capability(CapabilityError::Unavailable)))
+        ));
+    }
+
+    #[test]
+    fn a_request_past_the_daemons_limits_is_refused_here() {
+        let message = |content: &str| wit::Message {
+            role: wit::Role::User,
+            content: content.to_string(),
+        };
+        let request = |messages: Vec<wit::Message>| wit::CompletionRequest {
+            model: "echo".to_string(),
+            system: None,
+            messages,
+            max_tokens: 0,
+            temperature: None,
+        };
+        assert!(check_request(&request(vec![message("hi")])).is_ok());
+        assert!(matches!(
+            check_request(&request((0..=MAX_MESSAGES).map(|_| message("a")).collect())),
+            Err(ServiceError::Failed(_))
+        ));
+        assert!(matches!(
+            check_request(&request(vec![message(&"a".repeat(MAX_REQUEST_BYTES))])),
+            Err(ServiceError::Failed(_))
+        ));
     }
 }

@@ -299,9 +299,8 @@ impl PluginRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         map.remove(subject);
-        if let Some(served) = Self::lock_cache(&self.served).remove(subject) {
-            tokio::spawn(async move { served.close().await });
-        }
+        drop(map);
+        self.close_served(subject);
     }
 
     /// The plugin `subject` names' side of the capabilities icanhaz serves,
@@ -356,8 +355,26 @@ impl PluginRegistry {
         });
         if let Some(old) = &outgoing {
             self.revoke_grants_of(old);
+            // Another publisher's plugin under the id (or none): the old
+            // subject's sessions and work in flight at the daemon go with it.
+            let subject = old.subject();
+            let kept = self
+                .plugins()
+                .get(id)
+                .is_some_and(|now| now.subject() == subject);
+            if !kept {
+                self.close_served(&subject);
+            }
         }
         outgoing
+    }
+
+    /// Close and forget `subject`'s side of the capabilities the daemon
+    /// serves (see [`crate::wasm::Served::close`]).
+    fn close_served(&self, subject: &str) {
+        if let Some(served) = Self::lock_cache(&self.served).remove(subject) {
+            tokio::spawn(async move { served.close().await });
+        }
     }
 
     /// Revoke every grant `plugin` holds in the registry's store.
@@ -1711,16 +1728,17 @@ impl PluginRegistry {
             // currently-effective limits, so a configuration change applies on
             // the next event without discarding stored data.
             storage.update_limits(&plugin_limits);
-            let provider = CapabilityProvider::build(
-                &plugin.capabilities,
-                Some(storage),
-                &plugin_limits,
-                self.breaches_for(&plugin_id),
-                &self.grants,
-                plugin_id.as_str(),
-                self.mirror.as_deref().map(|m| (m, subject.as_str())),
-                self.served_for(&subject).as_ref(),
-            );
+            let served = self.served_for(&subject);
+            let provider = CapabilityProvider::build(crate::wasm::ProviderOf {
+                capabilities: &plugin.capabilities,
+                local_storage: Some(storage),
+                limits: &plugin_limits,
+                breaches: self.breaches_for(&plugin_id),
+                grants: &self.grants,
+                plugin_id: plugin_id.as_str(),
+                mirror: self.mirror.as_deref().map(|m| (m, subject.as_str())),
+                served: served.as_ref(),
+            });
             let cap_resource = store.data_mut().table.push(provider)?;
             // The tenant's values over the global ones; the global ones alone
             // for anonymous traffic.

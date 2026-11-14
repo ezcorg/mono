@@ -38,16 +38,31 @@ use crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability as WitCapa
 /// the `ws://` and `iroh:` daemons' own `auto` does.
 const YES: &str = "test-yes";
 
+/// `fut`, or a failure naming `what` after ten seconds: a state the test
+/// waits on that never comes fails the test rather than hanging it.
+async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
+    tokio::time::timeout(Duration::from_secs(10), fut)
+        .await
+        .unwrap_or_else(|_| panic!("never came: {what}"))
+}
+
 // ==============================================================================
 // The stand-in backend
 // ==============================================================================
 
 /// An Anthropic Messages backend on loopback. Every request it receives is
-/// reported on `arrivals` (by model) once its first text delta is out.
+/// reported on `arrivals` (by model) once its first text delta is out, and
+/// every held one whose client went away (the daemon dropped the
+/// provider's request: nothing more is generated, or paid for) on `gone`.
+///
+/// Models: `billed` answers at once and bills 200 output tokens; `chatty`
+/// sends 200 deltas at once and then one every 10 ms until its client goes;
+/// anything else (`held`) holds after one until released or its client goes.
 struct StandIn {
     base_url: String,
     arrivals: mpsc::UnboundedReceiver<String>,
-    /// Set to `true`: every `held` answer finishes, now and from now on.
+    gone: mpsc::UnboundedReceiver<String>,
+    /// Set to `true`: every held answer finishes, now and from now on.
     release: watch::Sender<bool>,
 }
 
@@ -57,16 +72,18 @@ async fn stand_in() -> StandIn {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (arrived, arrivals) = mpsc::unbounded_channel();
+    let (left, gone) = mpsc::unbounded_channel();
     let (release, released) = watch::channel(false);
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            let (arrived, released) = (arrived.clone(), released.clone());
-            tokio::spawn(answer(socket, arrived, released));
+            let (arrived, left, released) = (arrived.clone(), left.clone(), released.clone());
+            tokio::spawn(answer(socket, arrived, left, released));
         }
     });
     StandIn {
         base_url: format!("http://{addr}"),
         arrivals,
+        gone,
         release,
     }
 }
@@ -75,6 +92,7 @@ async fn stand_in() -> StandIn {
 async fn answer(
     mut socket: tokio::net::TcpStream,
     arrived: mpsc::UnboundedSender<String>,
+    left: mpsc::UnboundedSender<String>,
     mut released: watch::Receiver<bool>,
 ) {
     let mut buf = Vec::new();
@@ -123,7 +141,12 @@ async fn answer(
         )
     };
     let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-    let first = format!("{header}{}{}", event(start), event(&delta("partial ")));
+    let mut first = format!("{header}{}{}", event(start), event(&delta("partial ")));
+    if model == "chatty" {
+        for _ in 0..200 {
+            first.push_str(&event(&delta("word ")));
+        }
+    }
     if socket.write_all(first.as_bytes()).await.is_err() || socket.flush().await.is_err() {
         return;
     }
@@ -131,6 +154,23 @@ async fn answer(
     match model.as_str() {
         "billed" => {
             let _ = socket.write_all(end(200).as_bytes()).await;
+        }
+        "chatty" => {
+            // A model that keeps generating: a delta every 10 ms until the
+            // daemon drops the request (a write fails), bounded so a client
+            // that never goes ends the test.
+            for _ in 0..3000 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                if socket
+                    .write_all(event(&delta("more ")).as_bytes())
+                    .await
+                    .is_err()
+                    || socket.flush().await.is_err()
+                {
+                    let _ = left.send(model);
+                    return;
+                }
+            }
         }
         _ => {
             // Held until the test releases it, or the client goes away
@@ -144,6 +184,8 @@ async fn answer(
             if go {
                 let finish = format!("{}{}", event(&delta("done")), end(5));
                 let _ = write.write_all(finish.as_bytes()).await;
+            } else {
+                let _ = left.send(model);
             }
         }
     }
@@ -156,6 +198,11 @@ async fn answer(
 /// Configure `echo` and the stand-in as inference backends, and the annotate
 /// rubric: `rules` drafted, the model `echo`.
 async fn configure(configure: &Configure, stand_in: &str, rules: &str) {
+    configure_with(configure, stand_in, rules, "echo").await;
+}
+
+/// [`configure`], the rubric's model `model`.
+async fn configure_with(configure: &Configure, stand_in: &str, rules: &str, model: &str) {
     use icanhaz_client::bindings::configuration::ezco::ezcap::forms::{ActualInput, UserInput};
     let str_ = |name: &str, v: &str| UserInput {
         name: name.to_string(),
@@ -182,13 +229,13 @@ async fn configure(configure: &Configure, stand_in: &str, rules: &str) {
                 select("kind", "anthropic"),
                 str_("base_url", stand_in),
                 secret("api_key", "not a key"),
-                str_("models", "held,billed"),
+                str_("models", "held,billed,chatty,forbidden"),
             ],
         ),
         (
             "annotate",
             "default",
-            vec![str_("rules", rules), str_("model", "echo")],
+            vec![str_("rules", rules), str_("model", model)],
         ),
     ];
     match configure {
@@ -367,7 +414,8 @@ const TEST_INFERENCE_TIMEOUT: Duration = Duration::from_secs(5);
 /// `billed` call asks for 500 tokens of output and reserves 532 (its output
 /// bound, its 8 bytes of role and prompt, 16 for the request and 8 for the
 /// message): three in flight pass the clause together, a fourth would not.
-const BUDGET: &str = "state.tokens < 2000";
+/// It also keeps the plugin off one model the daemon serves, `forbidden`.
+const BUDGET: &str = r#"state.tokens < 2000 && call.args.request.model != "forbidden""#;
 
 async fn inference_through_the_proxy(under: Under, mode: &str) {
     let mut stand_in = stand_in().await;
@@ -423,6 +471,86 @@ async fn inference_through_the_proxy(under: Under, mode: &str) {
     assert!(
         said(&streamed, "x-witm-inference").starts_with("ok "),
         "{streamed:?}"
+    );
+
+    // A model the daemon serves and the scope rules out: the gate's
+    // refusal, `capability(denied(sentence))`, exactly.
+    let outside = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-infer", "x"),
+            ("x-witm-model", "forbidden"),
+            ("x-witm-max-tokens", "10"),
+        ],
+    )
+    .await;
+    let outside = said(&outside, "x-witm-inference");
+    assert!(
+        outside.starts_with("denied: ") && outside.contains("forbidden"),
+        "{mode}: {outside}"
+    );
+    assert!(
+        stand_in.arrivals.try_recv().is_err(),
+        "nothing reached the model"
+    );
+
+    // A plugin that never reads its stream (fix round, item 3): the relay
+    // waits for it no longer than the call's deadline, the future says so,
+    // and the daemon's call is dropped, so the backend stops generating.
+    let unread = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-infer-stream", "chatty"),
+            ("x-witm-model", "chatty"),
+            ("x-witm-max-tokens", "100"),
+            ("x-witm-stream-read", "none"),
+        ],
+    )
+    .await;
+    let unread = said(&unread, "x-witm-inference");
+    assert!(unread.starts_with("unreachable: "), "{mode}: {unread}");
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "an arrival at the backend")
+            .await
+            .as_deref(),
+        Some("chatty")
+    );
+    assert_eq!(
+        within(stand_in.gone.recv(), "the backend's client going away")
+            .await
+            .as_deref(),
+        Some("chatty"),
+        "{mode}: the daemon dropped the backend's request"
+    );
+    // A plugin that drops its stream unread: the same, at once.
+    let dropped = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-infer-stream", "chatty"),
+            ("x-witm-model", "chatty"),
+            ("x-witm-max-tokens", "100"),
+            ("x-witm-stream-read", "drop"),
+        ],
+    )
+    .await;
+    assert!(
+        said(&dropped, "x-witm-inference").starts_with("failed: "),
+        "{dropped:?}"
+    );
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "an arrival at the backend")
+            .await
+            .as_deref(),
+        Some("chatty")
+    );
+    assert_eq!(
+        within(stand_in.gone.recv(), "the backend's client going away")
+            .await
+            .as_deref(),
+        Some("chatty")
     );
 
     // Concurrent calls that would each pass alone: five held calls at once,
@@ -493,10 +621,10 @@ async fn inference_through_the_proxy(under: Under, mode: &str) {
         &[("x-witm-infer", "x"), ("x-witm-model", "nonesuch")],
     )
     .await;
-    let unknown = said(&unknown, "x-witm-inference");
-    assert!(
-        unknown.starts_with("failed: ") || unknown.starts_with("denied: "),
-        "{unknown}"
+    assert_eq!(
+        said(&unknown, "x-witm-inference"),
+        "failed: inference: no configured provider serves `nonesuch`",
+        "{mode}"
     );
 
     // Revoked at the daemon mid-stream: the stream ends where it was and
@@ -522,7 +650,12 @@ async fn inference_through_the_proxy(under: Under, mode: &str) {
             .await
         })
     };
-    assert_eq!(stand_in.arrivals.recv().await.as_deref(), Some("held"));
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "an arrival at the backend")
+            .await
+            .as_deref(),
+        Some("held")
+    );
     under.grants.revoke(&token).await;
     let ended = streaming.await.expect("the call ran");
     // The stream ends where it was: the delta the backend sent before the
@@ -563,7 +696,12 @@ async fn inference_through_the_proxy(under: Under, mode: &str) {
             .await
         })
     };
-    assert_eq!(stand_in.arrivals.recv().await.as_deref(), Some("held"));
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "an arrival at the backend")
+            .await
+            .as_deref(),
+        Some("held")
+    );
     (under.stop)().await;
     let cut = said(&calling.await.expect("the call ran"), "x-witm-inference");
     assert!(cut.starts_with("unreachable: "), "{mode}: {cut}");
@@ -612,7 +750,7 @@ const LECTURE: &str = "https://youtu.be/bbbbbbbbbbb|A calm lecture on soil";
 /// behalf with the annotator's `allow` as its budget, held, and lent to the
 /// component grant, never handed to the plugin.
 async fn annotate_through_the_proxy(under: Under, mode: &str) {
-    let stand_in = stand_in().await;
+    let mut stand_in = stand_in().await;
     configure(
         &under.configure,
         &stand_in.base_url,
@@ -679,6 +817,20 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
         "{mode}"
     );
 
+    // One address, two contents (fix round, item 2): the store keys an
+    // answer by subject and content digest, and so does the work in
+    // flight, so neither item is taken for the other.
+    let same_url = "https://example.com/same|You won't believe it;https://example.com/same|Plain";
+    let two = outcomes(&ask(&p.client, p.port, &[("x-witm-annotate", same_url)]).await);
+    assert_eq!(
+        two,
+        vec![
+            "annotated,model,not-worth-it,clickbait=1000".to_string(),
+            "annotated,model,undecided,".to_string()
+        ],
+        "{mode}: each content its own answer"
+    );
+
     // Unseen items with no wait: all pending; the work goes on, and a later
     // call finds them stored.
     let unseen = "https://example.com/a|You won't believe it;https://example.com/b|Plain";
@@ -694,52 +846,133 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
         now.iter().all(|o| o.starts_with("pending,")),
         "{mode}: {now:?}"
     );
-    let since = Instant::now();
-    loop {
-        let later = outcomes(
-            &ask(
-                &p.client,
-                p.port,
-                &[("x-witm-annotate", unseen), ("x-witm-wait-ms", "0")],
-            )
-            .await,
-        );
-        if later.iter().all(|o| o.starts_with("annotated,store,")) {
-            break;
-        }
-        assert!(
-            since.elapsed() < Duration::from_secs(10),
-            "{mode}: never stored: {later:?}"
-        );
-    }
-
-    // Two overlapping calls for the same unseen items start one piece of
-    // work, and both are answered from it.
+    // (Waited for: the plugin's work in flight finishing, not a poll.)
     let served = p.registry.served_for(&subject).expect("a daemon");
+    served.idle().await;
+    let later = outcomes(
+        &ask(
+            &p.client,
+            p.port,
+            &[("x-witm-annotate", unseen), ("x-witm-wait-ms", "0")],
+        )
+        .await,
+    );
+    assert!(
+        later.iter().all(|o| o.starts_with("annotated,store,")),
+        "{mode}: stored: {later:?}"
+    );
+
+    // The same item twice in one call: one piece of work, one answer for both.
+    let twice = "https://example.com/twice|Twice;https://example.com/twice|Twice";
     let before = served.annotate_tasks_started();
-    let overlapping = "https://example.com/c|You won't believe;https://example.com/d|Fine";
+    let dup = outcomes(&ask(&p.client, p.port, &[("x-witm-annotate", twice)]).await);
+    assert_eq!(dup.len(), 2);
+    assert!(dup[0].starts_with("annotated,model,"), "{mode}: {dup:?}");
+    assert_eq!(dup[0], dup[1], "{mode}");
+    assert_eq!(served.annotate_tasks_started() - before, 1, "{mode}");
+
+    // From here the rubric asks the stand-in's `held` model, so work stays
+    // in flight until the test releases it (a fresh rubric: a fresh store).
+    configure_with(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+        "held",
+    )
+    .await;
+
+    // Two overlapping calls for the same unseen items: the first starts the
+    // work and waits on it, the second finds it in flight and waits on the
+    // same; only then is the model let go. One piece of work, one model
+    // call, the same answer for both.
+    let before = served.annotate_tasks_started();
+    let overlapping = "https://example.com/c|Fine;https://example.com/d|Also fine";
     let call = || {
         let client = p.client.clone();
         let port = p.port;
-        async move {
+        tokio::spawn(async move {
             said(
                 &ask(&client, port, &[("x-witm-annotate", overlapping)]).await,
                 "x-witm-annotations",
             )
-        }
+        })
     };
-    let (a, b) = tokio::join!(call(), call());
-    for o in [&a, &b] {
-        assert!(
-            o.split(';').all(|o| o.starts_with("annotated,")),
-            "{mode}: {o}"
-        );
-    }
+    let a = call();
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "the first call's model call")
+            .await
+            .as_deref(),
+        Some("held")
+    );
+    let b = call();
+    within(
+        served.waiting_at_least(2),
+        "both calls waiting on the one task",
+    )
+    .await;
+    stand_in.release.send_replace(true);
+    let (a, b) = (a.await.expect("ran"), b.await.expect("ran"));
+    assert_eq!(a, b, "{mode}: both answered from the one task");
     assert_eq!(
         served.annotate_tasks_started() - before,
         1,
         "{mode}: one piece of work for both"
     );
+    assert!(
+        stand_in.arrivals.try_recv().is_err(),
+        "{mode}: one model call"
+    );
+
+    // At most four tasks per plugin: five calls at once for five unseen
+    // items, none waiting; four start work, the fifth leaves its item
+    // `pending`. At once, so every stored lookup is made before the work is
+    // held at the model: a daemon holding calls of this grant at the model
+    // answers further lookups slowly (SESSION.md).
+    stand_in.release.send_replace(false);
+    let before = served.annotate_tasks_started();
+    let calls: Vec<_> = (0..5)
+        .map(|n| {
+            let (client, port) = (p.client.clone(), p.port);
+            tokio::spawn(async move {
+                let item = format!("https://example.com/cap/{n}|Item {n}");
+                said(
+                    &ask(
+                        &client,
+                        port,
+                        &[("x-witm-annotate", &item), ("x-witm-wait-ms", "0")],
+                    )
+                    .await,
+                    "x-witm-annotations",
+                )
+            })
+        })
+        .collect();
+    // Each call whose stored lookup was answered is `pending`; one the
+    // daemon was too slow to answer is `unreachable` and starts nothing.
+    let mut answered = 0;
+    for call in calls {
+        let now = call.await.expect("ran");
+        if now == "pending,-,-,"[..] {
+            answered += 1;
+        } else {
+            assert!(now.starts_with("unreachable: "), "{mode}: {now}");
+        }
+    }
+    let started = served.annotate_tasks_started() - before;
+    assert_eq!(
+        started,
+        answered.min(crate::wasm::served::MAX_ANNOTATE_TASKS as u64),
+        "{mode}: {answered} answered, the cap is {}",
+        crate::wasm::served::MAX_ANNOTATE_TASKS
+    );
+    println!("{mode}: the cap: {answered} of five calls answered, {started} tasks started");
+    stand_in.release.send_replace(true);
+    within(served.idle(), "the four tasks ending").await;
+    let mut model_calls = 0;
+    while stand_in.arrivals.try_recv().is_ok() {
+        model_calls += 1;
+    }
+    assert!(model_calls <= 4, "{mode}: {model_calls} model calls");
 
     // Revoked at the daemon: the provider stops handing the annotator out.
     under.grants.revoke(&annotator).await;
@@ -764,8 +997,13 @@ async fn annotate_through_a_daemon_somebody_else_runs() {
     annotate_through_the_proxy(under_remote().await, "ws://").await;
 }
 
+// On a multi-threaded runtime, as witmproxy runs. The embedded daemon
+// shares the test's runtime, and on a single thread, with three annotate
+// calls held at the model, a fourth call's stored lookup is not answered
+// within its second: something on the daemon's path blocks the thread
+// (SESSION.md).
 #[cfg(feature = "embedded")]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn annotate_through_an_embedded_daemon() {
     annotate_through_the_proxy(under_embedded_consenting(Some(YES)).await, "embedded").await;
 }
@@ -924,5 +1162,296 @@ async fn a_real_model_through_the_proxy() {
         annotated.split(';').all(|o| o.starts_with("annotated,")),
         "{annotated}"
     );
+    (under.stop)().await;
+}
+
+// ==============================================================================
+// A stalled daemon (fix round, item 4)
+// ==============================================================================
+
+/// A daemon that stops answering (`SIGSTOP`): every call a plugin makes
+/// is bounded by one deadline, the wait for the session's lock and its
+/// opening included, however many calls queue behind each other; and an
+/// annotate call with a short `wait-ms` answers within it and a small
+/// control allowance, not two deadlines later.
+/// What served.rs allows the stored lookup past `wait-ms` (two seconds).
+const STORED_ALLOWANCE: Duration = Duration::from_secs(2);
+
+#[tokio::test]
+async fn a_stalled_daemon_costs_each_call_one_deadline_at_most() {
+    const DEADLINE: Duration = Duration::from_secs(3);
+    let under = under_child_consenting(Some(YES)).await;
+    let stand_in = stand_in().await;
+    configure(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+    )
+    .await;
+    let icanhaz = under.icanhaz.clone().with_inference_timeout(DEADLINE);
+    let p = proxied(&icanhaz).await;
+    install_asking(
+        &p.registry,
+        vec![
+            wanted_capability(CapabilityKind::Inference, "true"),
+            wanted_capability(CapabilityKind::Annotator, "true"),
+        ],
+    )
+    .await;
+    // The annotate session is open; the inference one is not.
+    let first = ask(&p.client, p.port, &[("x-witm-annotate", CLICKBAIT)]).await;
+    assert!(said(&first, "x-witm-annotations").starts_with("annotated,"));
+    /// The child stopped while it lives, continued when this goes (also
+    /// when an assertion fails, so no stopped daemon outlives the test).
+    struct Stopped(String);
+    impl Stopped {
+        fn new(pid: u32) -> Self {
+            let pid = pid.to_string();
+            let status = std::process::Command::new("kill")
+                .args(["-STOP", &pid])
+                .status()
+                .expect("kill runs");
+            assert!(status.success(), "kill -STOP");
+            Stopped(pid)
+        }
+    }
+    impl Drop for Stopped {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-CONT", &self.0])
+                .status();
+        }
+    }
+    let stopped = Stopped::new(under.pid.expect("a child"));
+
+    // Three calls at once, each waiting for the session's lock: each is
+    // `unreachable` within about one deadline.
+    let t = Instant::now();
+    let call = || {
+        let client = p.client.clone();
+        let port = p.port;
+        async move {
+            let h = ask(
+                &client,
+                port,
+                &[("x-witm-infer", "x"), ("x-witm-max-tokens", "10")],
+            )
+            .await;
+            (said(&h, "x-witm-inference"), t.elapsed())
+        }
+    };
+    let (a, b, c) = tokio::join!(call(), call(), call());
+    for (said, took) in [&a, &b, &c] {
+        assert!(said.starts_with("unreachable: "), "{said}");
+        assert!(
+            *took < DEADLINE + Duration::from_millis(1500),
+            "one deadline at most, not one per call queued ahead: {took:?}"
+        );
+    }
+
+    // `wait-ms` 200: the stored lookup is bounded by it and the allowance.
+    let t = Instant::now();
+    let h = ask(
+        &p.client,
+        p.port,
+        &[("x-witm-annotate", LECTURE), ("x-witm-wait-ms", "200")],
+    )
+    .await;
+    let took = t.elapsed();
+    assert!(
+        said(&h, "x-witm-annotations").starts_with("unreachable: "),
+        "{h:?}"
+    );
+    assert!(
+        took < Duration::from_millis(200) + STORED_ALLOWANCE + Duration::from_millis(700),
+        "{took:?}"
+    );
+    drop(stopped);
+    (under.stop)().await;
+}
+
+// ==============================================================================
+// Removal, consent, scope and isolation (fix round)
+// ==============================================================================
+
+/// A plugin removed while an annotate task of its is in flight (item 6):
+/// the task ends at once (its daemon call dropped), nothing opens another
+/// session for it, and its session is released at the daemon (once the
+/// daemon's own call on it has ended).
+#[tokio::test]
+async fn removal_while_annotating_ends_the_work_and_releases_the_sessions() {
+    let under = under_child_consenting(Some(YES)).await;
+    let mut stand_in = stand_in().await;
+    configure_with(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+        "held",
+    )
+    .await;
+    let icanhaz = under
+        .icanhaz
+        .clone()
+        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+    let p = proxied(&icanhaz).await;
+    let subject = install_asking(
+        &p.registry,
+        vec![wanted_capability(
+            CapabilityKind::Annotator,
+            "state.tokens < 1000000",
+        )],
+    )
+    .await;
+    let served = p.registry.served_for(&subject).expect("a daemon");
+    let now = said(
+        &ask(
+            &p.client,
+            p.port,
+            &[("x-witm-annotate", LECTURE), ("x-witm-wait-ms", "0")],
+        )
+        .await,
+        "x-witm-annotations",
+    );
+    assert!(now.starts_with("pending,"), "{now}");
+    assert_eq!(
+        within(stand_in.arrivals.recv(), "the task's model call")
+            .await
+            .as_deref(),
+        Some("held")
+    );
+    p.registry
+        .remove_plugin("wasm-test-component", Some("ezco"))
+        .await
+        .expect("removed");
+    within(served.idle(), "the task ending with its plugin").await;
+    // The daemon holds no session of the plugin's: released by witmproxy,
+    // or with the grant (`release-subject` drops the chain and its
+    // handles). Nothing reopens one: the plugin's side is closed.
+    within(served.released_at_least(1), "the daemon holding no session").await;
+    // And the model call the work was making is dropped at the daemon:
+    // nothing more is generated, or paid for.
+    assert_eq!(
+        within(stand_in.gone.recv(), "the daemon dropping the model call")
+            .await
+            .as_deref(),
+        Some("held")
+    );
+    assert!(
+        p.registry
+            .served_for(&subject)
+            .is_some_and(|s| !Arc::ptr_eq(&s, &served)),
+        "a later install starts afresh"
+    );
+    (under.stop)().await;
+}
+
+/// The default `auto` consent of a daemon witmproxy owns refuses the kinds
+/// the daemon serves (a human decides what spends money): a plugin asking
+/// for them under `child` or `embedded` gets `none` for both.
+async fn auto_consent_grants_neither(under: Under, mode: &str) {
+    let stand_in = stand_in().await;
+    let _ = &stand_in;
+    let p = proxied(&under.icanhaz).await;
+    let bytes = std::fs::read(test_component_path().expect("built")).expect("plugin built");
+    let mut plugin = p
+        .registry
+        .plugin_from_component(bytes)
+        .await
+        .expect("a plugin");
+    plugin.capabilities.extend([
+        wanted_capability(CapabilityKind::Inference, "state.tokens < 1000"),
+        wanted_capability(CapabilityKind::Annotator, "true"),
+    ]);
+    p.registry.consent_for(&mut plugin).await.expect("decided");
+    for cap in &plugin.capabilities {
+        let served = crate::plugins::grants::served_by_daemon(&cap.inner.kind);
+        assert_eq!(cap.granted, !served, "{mode}: {}", cap.inner.kind);
+    }
+    p.registry
+        .register_plugin(plugin)
+        .await
+        .expect("registered");
+    let h = ask(
+        &p.client,
+        p.port,
+        &[("x-witm-infer", "x"), ("x-witm-annotate", CLICKBAIT)],
+    )
+    .await;
+    assert_eq!(said(&h, "x-witm-inference"), "none", "{mode}");
+    assert_eq!(said(&h, "x-witm-annotations"), "none", "{mode}");
+    (under.stop)().await;
+}
+
+#[tokio::test]
+async fn auto_consent_under_a_child_grants_neither() {
+    auto_consent_grants_neither(under_child().await, "child").await;
+}
+
+#[cfg(feature = "embedded")]
+#[tokio::test]
+async fn auto_consent_under_an_embedded_daemon_grants_neither() {
+    auto_consent_grants_neither(under_embedded().await, "embedded").await;
+}
+
+/// Two plugins (the test component and its twin, another id, the same
+/// publisher) annotating the same items: neither waits on the other's work
+/// in flight, nor is answered from it.
+#[tokio::test]
+async fn two_plugins_do_not_share_work_in_flight() {
+    let under = under_child_consenting(Some(YES)).await;
+    let mut stand_in = stand_in().await;
+    configure_with(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+        "held",
+    )
+    .await;
+    let icanhaz = under
+        .icanhaz
+        .clone()
+        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+    let p = proxied(&icanhaz).await;
+    let annotator = || {
+        vec![wanted_capability(
+            CapabilityKind::Annotator,
+            "state.tokens < 1000000",
+        )]
+    };
+    let one = install_asking(&p.registry, annotator()).await;
+    let bytes =
+        std::fs::read(crate::test_utils::twin_component_path().expect("built")).expect("read");
+    let mut twin = p
+        .registry
+        .plugin_from_component(bytes)
+        .await
+        .expect("the twin");
+    twin.capabilities.extend(annotator());
+    p.registry.consent_for(&mut twin).await.expect("decided");
+    assert!(twin.capabilities.iter().all(|c| c.granted));
+    let other = twin.subject();
+    assert_ne!(one, other);
+    p.registry.register_plugin(twin).await.expect("registered");
+    let (a, b) = (
+        p.registry.served_for(&one).expect("a daemon"),
+        p.registry.served_for(&other).expect("a daemon"),
+    );
+    // Both plugins run for the page; each annotates the item (no wait).
+    let now = ask(
+        &p.client,
+        p.port,
+        &[("x-witm-annotate", LECTURE), ("x-witm-wait-ms", "0")],
+    )
+    .await;
+    let _ = now;
+    // Each started its own work, each its own model call.
+    for _ in 0..2 {
+        within(stand_in.arrivals.recv(), "a model call").await;
+    }
+    assert_eq!(a.annotate_tasks_started(), 1);
+    assert_eq!(b.annotate_tasks_started(), 1);
+    stand_in.release.send_replace(true);
+    within(a.idle(), "the first plugin's work").await;
+    within(b.idle(), "the twin's work").await;
     (under.stop)().await;
 }

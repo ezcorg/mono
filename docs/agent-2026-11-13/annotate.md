@@ -650,3 +650,16 @@ for sessions, deadlines and errors, which the two share.
   for the same unseen items are both answered from one task; the lent
   inference grant is held, lent and not handed to the plugin; a
   revocation stops the provider handing the annotator out.
+
+### After the review (through witmproxy)
+
+- Work in flight and a call's dedup are keyed as the store keys an answer:
+  canonical subject and content digest (`annotate_core::prepare`), so one
+  address with two contents is two items.
+- The stored lookup is bounded by `wait-ms` plus two seconds
+  (`STORED_ALLOWANCE`); the background task by its own deadline, and ended
+  when the plugin is removed or replaced.
+- The component's limits (64 items, 16 KiB a part, 256 KiB a call) are
+  checked before sending: `failed` with the reason.
+- `annotation-status.unavailable`: background work that met a revoked
+  annotator grant reads as the synchronous call would.
