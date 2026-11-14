@@ -838,6 +838,9 @@ enum WriteOp {
 struct Unclaimed {
     next: u64,
     waiting: Vec<(u64, tokio::sync::oneshot::Receiver<Result<(), String>>)>,
+    /// The mark taken and not yet claimed, if any: its writes' outcomes are
+    /// kept until claimed, resolved or not.
+    open: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -907,6 +910,19 @@ impl Writer {
         let (done, outcome) = tokio::sync::oneshot::channel();
         {
             let mut unclaimed = self.unclaimed();
+            // Outcomes that landed and that no open mark will claim are
+            // dropped here (host review F11): writes nobody claims (an
+            // inference usage frame's counters) would otherwise grow this
+            // list for the life of the daemon. One still pending is kept, so
+            // a `flush` still waits for it.
+            let open = unclaimed.open;
+            unclaimed.waiting.retain_mut(|(seq, rx)| {
+                open.is_some_and(|mark| *seq >= mark)
+                    || matches!(
+                        rx.try_recv(),
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                    )
+            });
             let seq = unclaimed.next;
             unclaimed.next += 1;
             unclaimed.waiting.push((seq, outcome));
@@ -920,7 +936,10 @@ impl Writer {
     }
 
     fn mark(&self) -> u64 {
-        self.unclaimed().next
+        let mut unclaimed = self.unclaimed();
+        let mark = unclaimed.next;
+        unclaimed.open = Some(mark);
+        mark
     }
 
     /// The outcomes of every write from `mark` on, which the caller claims.
@@ -930,6 +949,7 @@ impl Writer {
         use futures::FutureExt as _;
         let mine: Vec<_> = {
             let mut unclaimed = self.unclaimed();
+            unclaimed.open = None;
             unclaimed.waiting.retain(|(seq, _)| *seq >= mark);
             std::mem::take(&mut unclaimed.waiting)
         };

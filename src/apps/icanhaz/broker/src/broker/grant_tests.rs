@@ -1342,3 +1342,56 @@ fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
         .set_scope_in_place("no-such-token", &EzScope::unrestricted())
         .is_err());
 }
+
+/// Host review (witmproxy half) F11. As found, the writer recorded an
+/// outcome for every write and only a claim pruned them, so writes nobody
+/// claims (`persist_counters` on every inference usage frame) grew the
+/// list without bound. Outcomes are recorded only while a mark is open.
+#[tokio::test]
+async fn unclaimed_write_outcomes_do_not_accumulate() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let store = Arc::new(Mutex::new(declared_store()));
+    GrantStore::restore(&store, &db).await;
+    let token = issue_app(
+        &mut store.lock().unwrap(),
+        provided("witmproxy", "d1", KV),
+        EzScope::unrestricted(),
+        None,
+    )
+    .unwrap();
+    for _ in 0..1000 {
+        store.lock().unwrap().persist_counters(&token);
+    }
+    // Once the writer has caught up, the next write leaves only itself
+    // (and whatever is still in flight) behind. Polled, with a bound: the
+    // state is the writer task's progress, which nothing here can await
+    // without claiming (and a claim prunes, which is what is tested).
+    let waiting = |store: &Arc<Mutex<GrantStore>>| {
+        let g = store.lock().unwrap();
+        let n = g.writer.as_ref().expect("persisting").unclaimed().waiting.len();
+        n
+    };
+    let t = std::time::Instant::now();
+    loop {
+        store.lock().unwrap().persist_counters(&token);
+        let n = waiting(&store);
+        if n < 16 {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "{n} outcomes nobody will claim"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // A mark still hears its own writes.
+    let written = {
+        let mut g = store.lock().unwrap();
+        let mark = g.write_mark();
+        g.rescope(&token, &Narrowing::allow(r#"call.args.key == "x""#))
+            .unwrap();
+        g.writes_since(mark)
+    };
+    written.await.expect("landed");
+}
