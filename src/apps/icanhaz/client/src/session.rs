@@ -398,28 +398,70 @@ impl PinStore for FixedPin {
 /// pins before it connects.
 pub const IDENTITY_FILE: &str = "identity.pub";
 
-/// Read a daemon's identity from `<dir>/identity.pub`. Refused unless the
-/// file is its owner's alone (`0600` or tighter on Unix: being able to read
-/// such a file means the reader is its owner), since anyone who could write
-/// it could name the key witmproxy trusts.
+/// Read a daemon's identity from `<dir>/identity.pub`, believed only from
+/// this process's own uid: see [`read_identity_file_owned_by`].
 pub fn read_identity_file(dir: &std::path::Path) -> anyhow::Result<ezcap::PublicKey> {
+    read_identity_file_owned_by(dir, None).context("read the daemon's identity file")
+}
+
+/// Read a daemon's identity from `<dir>/identity.pub`, refused unless (on
+/// Unix) the open file (`fstat` of what was opened, not a second lookup by
+/// name) is a regular file owned by `owner` (`None`: this process's
+/// effective uid), writable by no group and no one else, in a directory no
+/// group and no one else can write (who can write the directory can
+/// replace the file). Anyone who could write it could name the key the
+/// application trusts. As first built only the mode was checked (review
+/// E9), which proves nothing to a reader running as root.
+pub fn read_identity_file_owned_by(
+    dir: &std::path::Path,
+    owner: Option<u32>,
+) -> anyhow::Result<ezcap::PublicKey> {
+    use std::io::Read as _;
     let path = dir.join(IDENTITY_FILE);
-    let text =
-        std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let mut file =
+        std::fs::File::open(&path).with_context(|| format!("open {}", path.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&path)
-            .with_context(|| format!("stat {}", path.display()))?
-            .permissions()
-            .mode();
+        use std::os::unix::fs::MetadataExt as _;
+        let opened = file
+            .metadata()
+            .with_context(|| format!("stat the open {}", path.display()))?;
         anyhow::ensure!(
-            mode & 0o077 == 0,
-            "{} is readable or writable by others (mode {:o}): not trusted",
+            opened.file_type().is_file(),
+            "{} is not a regular file: not trusted",
+            path.display()
+        );
+        let expected = match owner {
+            Some(uid) => uid,
+            None => crate::own_uid().context("read this process's uid")?,
+        };
+        anyhow::ensure!(
+            opened.uid() == expected,
+            "{} is owned by uid {}, not {expected}: not trusted (name its owner explicitly if \
+             that is who runs the daemon)",
             path.display(),
-            mode & 0o777
+            opened.uid()
+        );
+        anyhow::ensure!(
+            opened.mode() & 0o022 == 0,
+            "{} is writable by its group or by others (mode {:o}): not trusted",
+            path.display(),
+            opened.mode() & 0o777
+        );
+        let parent = std::fs::metadata(dir).with_context(|| format!("stat {}", dir.display()))?;
+        anyhow::ensure!(
+            parent.mode() & 0o022 == 0,
+            "the directory {} is writable by its group or by others (mode {:o}): its \
+             identity file is not trusted",
+            dir.display(),
+            parent.mode() & 0o777
         );
     }
+    #[cfg(not(unix))]
+    let _ = owner;
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .with_context(|| format!("read {}", path.display()))?;
     text.trim()
         .parse()
         .map_err(|e| anyhow::anyhow!("{e}"))

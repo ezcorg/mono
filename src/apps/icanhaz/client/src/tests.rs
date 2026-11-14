@@ -400,3 +400,59 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
         accept.abort();
     }
 }
+
+/// Review E9: the identity file is believed only when it is a regular file
+/// owned by whom it should be (this process's uid, or an owner named
+/// explicitly), writable by nobody else, in a directory nobody else can
+/// write. As found only the mode was checked, and a root witmproxy can read
+/// a `0600` file of anyone's.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_identity_file_is_believed_only_from_its_owner() {
+    use crate::session::{read_identity_file_owned_by, IDENTITY_FILE};
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |p: &std::path::Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).expect("chmod")
+    };
+    let key = ezcap::Keypair::generate().expect("a key").public();
+    let me = crate::own_uid().expect("own uid");
+    let fresh = || {
+        let dir = tempfile::tempdir().expect("tempdir");
+        mode(dir.path(), 0o700);
+        let file = dir.path().join(IDENTITY_FILE);
+        std::fs::write(&file, format!("{key}\n")).expect("write");
+        mode(&file, 0o600);
+        (dir, file)
+    };
+    // As the daemon writes it: believed.
+    let (dir, _file) = fresh();
+    assert_eq!(
+        read_identity_file_owned_by(dir.path(), None).expect("believed"),
+        key
+    );
+    // Owned by someone else than expected.
+    let (dir, _file) = fresh();
+    let err = read_identity_file_owned_by(dir.path(), Some(me.wrapping_add(1)))
+        .expect_err("another owner");
+    assert!(format!("{err:#}").contains("owned by"), "{err:#}");
+    // Writable by its group or by anyone.
+    for m in [0o620, 0o602] {
+        let (dir, file) = fresh();
+        mode(&file, m);
+        let err = read_identity_file_owned_by(dir.path(), None).expect_err("writable");
+        assert!(format!("{err:#}").contains("writable"), "{err:#}");
+    }
+    // In a directory others can write (and so replace the file in).
+    for m in [0o770, 0o777] {
+        let (dir, _file) = fresh();
+        mode(dir.path(), m);
+        let err = read_identity_file_owned_by(dir.path(), None).expect_err("directory");
+        assert!(format!("{err:#}").contains("directory"), "{err:#}");
+    }
+    // Not a regular file.
+    let dir = tempfile::tempdir().expect("tempdir");
+    mode(dir.path(), 0o700);
+    std::fs::create_dir(dir.path().join(IDENTITY_FILE)).expect("mkdir");
+    let err = read_identity_file_owned_by(dir.path(), None).expect_err("a directory");
+    assert!(format!("{err:#}").contains("regular file"), "{err:#}");
+}
