@@ -725,6 +725,14 @@ pub const MAX_LINEAGE_DEPTH: usize = 8;
 /// are a handful; this bounds what one holder can make the store keep.
 pub const MAX_GRANTS_PER_PRINCIPAL: usize = 4096;
 
+/// The most live grants one *connection* of an anonymous caller may hold
+/// (host review F12): every anonymous local program is the one principal
+/// `local`, so without a share per connection one of them could fill that
+/// principal's [`MAX_GRANTS_PER_PRINCIPAL`] and leave the rest refused.
+/// 256 is far more than a command-line session holds, and sixteen
+/// connections' worth fit in the principal's quota.
+pub const MAX_ANONYMOUS_GRANTS_PER_CONNECTION: usize = 256;
+
 /// The live set of issued grants, keyed by their (secret) token. Shared between
 /// the broker (which mints into it) and the capabilities (which `validate`
 /// against it, and `admit` each call through the grant's membrane instance).
@@ -753,6 +761,9 @@ pub struct GrantStore<K: GrantKind = CapabilityKind> {
     /// Budgets that belong to an approval rather than to one grant (see
     /// [`Account`]), by [`account_key`].
     accounts: HashMap<String, Account>,
+    /// The connection each anonymous caller's grant was issued on (F12):
+    /// what [`MAX_ANONYMOUS_GRANTS_PER_CONNECTION`] is counted over.
+    anonymous_on: HashMap<String, u64>,
 }
 
 /// The budget of a remembered approval (a pairing's `(origin, want,
@@ -1486,6 +1497,7 @@ impl<K: GrantKind> GrantStore<K> {
             opaque_keys: HashSet::new(),
             feed: Feed::new(),
             accounts: HashMap::new(),
+            anonymous_on: HashMap::new(),
         }
     }
 
@@ -2037,6 +2049,29 @@ impl<K: GrantKind> GrantStore<K> {
             .count();
         if held >= MAX_GRANTS_PER_PRINCIPAL {
             tracing::info!(principal = %principal.id, held, "grant refused: the principal's quota is full");
+            return Err(Denied::Quota);
+        }
+        Ok(())
+    }
+
+    /// `quota` when connection `conn` of an anonymous caller already holds
+    /// [`MAX_ANONYMOUS_GRANTS_PER_CONNECTION`] live grants. Forgets the
+    /// tokens that are no longer live as it counts.
+    fn within_connection_quota(&mut self, conn: u64) -> Result<(), Denied> {
+        let now = Instant::now();
+        let grants = &self.grants;
+        self.anonymous_on.retain(|token, _| {
+            grants
+                .get(token)
+                .is_some_and(|g| g.expires > now && !g.cancel.is_cancelled())
+        });
+        let held = self.anonymous_on.values().filter(|c| **c == conn).count();
+        if held >= MAX_ANONYMOUS_GRANTS_PER_CONNECTION {
+            tracing::info!(
+                conn,
+                held,
+                "grant refused: the anonymous connection's share is full"
+            );
             return Err(Denied::Quota);
         }
         Ok(())
@@ -3914,7 +3949,13 @@ impl BrokerProvider {
         reason: String,
         pairing: Option<String>,
         application: Option<ForApplication>,
+        anonymous_connection: Option<u64>,
     ) -> Result<Issued, Denied> {
+        // An anonymous caller's share, before anyone is asked (and again at
+        // issue, under the lock, for requests racing each other).
+        if let Some(conn) = anonymous_connection {
+            lock_store(&self.store).within_connection_quota(conn)?;
+        }
         // A `provided` kind outside `request-for`: only one an application
         // serves (provided.md), anyone may ask for, and the daemon names the
         // serving declaration itself. Everything else (a typed kind it does
@@ -4037,6 +4078,7 @@ impl BrokerProvider {
                     None,
                     application.as_ref(),
                     Some(account),
+                    anonymous_connection,
                 );
             }
         }
@@ -4104,6 +4146,7 @@ impl BrokerProvider {
                     new_secret,
                     application.as_ref(),
                     account,
+                    anonymous_connection,
                 )
             }
         }
@@ -4121,15 +4164,22 @@ impl BrokerProvider {
         pairing: Option<String>,
         application: Option<&ForApplication>,
         account: Option<String>,
+        anonymous_connection: Option<u64>,
     ) -> Result<Issued, Denied> {
-        let mut store = self.store.lock().unwrap();
+        let mut store = lock_store(&self.store);
         if application.is_some_and(|a| !(a.still_registered)()) {
             return Err(Denied::NotAuthorized);
+        }
+        if let Some(conn) = anonymous_connection {
+            store.within_connection_quota(conn)?;
         }
         let mark = store.write_mark();
         let token =
             store.issue_under(kind, scope, summary, ttl, holder, via, account.as_deref())?;
         let held = store.held_grant(&token);
+        if let Some(conn) = anonymous_connection {
+            store.anonymous_on.insert(token.clone(), conn);
+        }
         Ok(Issued {
             token,
             pairing,
@@ -4189,15 +4239,25 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             Ok(scope) => scope,
             Err(denied) => return Ok(Err(denied)),
         };
+        let holder = Holder::of(&cx);
+        // Every anonymous caller is one of two shared principals (the
+        // operator's `local`, "a local program"): its share is counted per
+        // connection too (F12).
+        let anonymous_connection = cx.connection().filter(|_| {
+            matches!(holder.principal.kind, PrincipalKind::Peer)
+                && [anonymous_principal().id, loopback_principal().id]
+                    .contains(&holder.principal.id)
+        });
         let issued = self
             .consent_and_issue(
-                Holder::of(&cx),
+                holder,
                 cx.origin().map(str::to_string),
                 want,
                 scope,
                 reason,
                 pairing,
                 None,
+                anonymous_connection,
             )
             .await;
         Ok(issued.map(|i| GrantReply {

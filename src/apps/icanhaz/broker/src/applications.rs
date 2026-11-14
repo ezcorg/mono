@@ -1840,6 +1840,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                     lifetime: GrantStore::<CapabilityKind>::FOREVER,
                     still_registered: Box::new(still),
                 }),
+                None,
             )
             .await;
         let issued = match issued {

@@ -1369,7 +1369,13 @@ async fn unclaimed_write_outcomes_do_not_accumulate() {
     // without claiming (and a claim prunes, which is what is tested).
     let waiting = |store: &Arc<Mutex<GrantStore>>| {
         let g = store.lock().unwrap();
-        let n = g.writer.as_ref().expect("persisting").unclaimed().waiting.len();
+        let n = g
+            .writer
+            .as_ref()
+            .expect("persisting")
+            .unclaimed()
+            .waiting
+            .len();
         n
     };
     let t = std::time::Instant::now();
@@ -1394,4 +1400,50 @@ async fn unclaimed_write_outcomes_do_not_accumulate() {
         g.writes_since(mark)
     };
     written.await.expect("landed");
+}
+
+/// Host review (witmproxy half) F12. Every anonymous local caller is the
+/// one principal `local`, so one process could fill that principal's whole
+/// quota and leave every other local program refused. Each connection of an
+/// anonymous caller now holds at most `MAX_ANONYMOUS_GRANTS_PER_CONNECTION`
+/// live grants; another connection is not affected.
+#[tokio::test]
+async fn one_anonymous_connection_cannot_fill_the_shared_quota() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let provider = BrokerProvider::new(
+        GrantStore::shared(),
+        Consent::AutoApprove,
+        Pairings::shared(),
+    );
+    let shell = || {
+        CapabilityKind::Terminal(TerminalRequest {
+            shell: None,
+            jailed: true,
+        })
+    };
+    let on = |conn: u64| crate::ReqCtx {
+        conn: Some(conn),
+        ..Default::default()
+    };
+    for _ in 0..MAX_ANONYMOUS_GRANTS_PER_CONNECTION {
+        provider
+            .request(on(1), shell(), "r".to_string(), None)
+            .await
+            .unwrap()
+            .expect("within the connection's share");
+    }
+    let over = provider
+        .request(on(1), shell(), "r".to_string(), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(over, Err(Denied::Quota)),
+        "{:?}",
+        over.map(|g| g.token)
+    );
+    assert!(provider
+        .request(on(2), shell(), "r".to_string(), None)
+        .await
+        .unwrap()
+        .is_ok());
 }
