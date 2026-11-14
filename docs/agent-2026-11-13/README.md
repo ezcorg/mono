@@ -241,11 +241,77 @@ stream. No feature work on the lead until 1 and 2 landed.
 
 ## Unfinished
 
-(kept current)
+Known, and not fixed on this branch. Each is in the stream's note or
+SESSION.md with more detail.
+
+- **One declaration for two interfaces (W2).** witmproxy declares its
+  plugin world and `witmproxy:host` together, under one digest. A change
+  to the plugin WIT therefore stops every held `plugin-storage` and
+  `plugins` grant of other programs until they ask again. The fix is
+  several current declarations per application at the daemon.
+- **An owned daemon's default consent refuses inference and annotate**
+  (question 6). With `--plugins-icanhaz child` or `embedded` and no other
+  flag, the YouTube plugin installs and never filters. It needs
+  `--plugins-icanhaz-consent surface` or a daemon the user runs (the tray,
+  or `icanhazd`).
+- **No command lists or revokes grants on a headless daemon**, or shows
+  what a grant has spent: the tray does, the `icanhaz` CLI does not. The
+  live run used a headless daemon with `ICANHAZ_CONSENT=auto`; the tray's
+  half (the prompt, the list under the plugin, narrow, revoke) is shown by
+  its tests and screenshots, not in the same session as the browser.
+- **The review page is on YouTube's origin.** It answers only a top-level
+  navigation, which page scripts cannot make and read; a service worker
+  of the site sees navigations. A plugin page belongs on the proxy's own
+  origin.
+- **The plugin's decision cache is never pruned** (plugin storage has no
+  listing); past witmproxy's 4,096 keys it stops remembering and asks
+  icanhaz, which answers from its own store without a model call.
+- **Mobile YouTube is proven on fixtures only**; the live run was desktop,
+  logged out, search and watch-next. Logged out, the home feed is empty.
+- **Thumbnails are not judged**: the annotator sees text only (title,
+  channel, length, views, description snippet), and much clickbait is in
+  the image.
+- **A caller of a provided interface cannot tell "denied" from
+  "unreachable"**, by design of the refusal; a provider's dropped stream
+  is cut only when the daemon next writes to it.
+- **An anonymous local caller that reconnects gets a fresh share** of the
+  per-connection grant quota (G4).
+- **Not built, as the brief allowed**: personal fit against free-text
+  goals, sharing annotations (signing, exchange), resources and streams
+  over the provided route, an application providing over iroh.
+- **The embedded daemon finds the shipped components in the source tree**:
+  right for a build from this repository, wrong for a packaged binary.
+- **`witm plugin add` before the proxy's first start** makes a database
+  the proxy refuses to open; a running proxy wants a login first
+  (SESSION.md, the live run).
+- **Load-sensitive tests**, each named in SESSION.md: one
+  (`a_restarted_witmproxy_reconciles…`, `database is locked`) failed
+  twice in full gates and passed on the rerun.
+- The browser client's test suite was not updated for component
+  visibility (the daemon's side is tested).
 
 ## What I would do next
 
-(kept current)
+1. A `grants` command for the `icanhaz` CLI (list by holder and plugin,
+   narrow, revoke, spend): everything the tray does, for a headless
+   daemon. Small, and it closes the gap between "revocable at icanhaz"
+   and "revocable at the tray".
+2. Decide question 6, then make the common install one command: an owned
+   daemon that approves its owner's request for inference under a stated
+   budget, or a first-run prompt.
+3. Plugin pages on the proxy's own origin (a `witm` host the proxy
+   answers), with the review page as the first.
+4. Several current declarations per application, so `witmproxy:host`
+   stops moving with the plugin WIT.
+5. Thumbnails to the annotator: `inference` carries text only, so this
+   is an addition to its WIT (image parts), to the budget arithmetic (an
+   image's token cost) and to the rubric.
+6. Personal fit: the second, private pass over stored labels and the
+   user's goals that annotate.md designs.
+7. A busy timeout on the proxy's SQLite pool, and the `witm plugin add`
+   first-run path.
+8. The mobile surface live, logged in (a human's session, not an
+   agent's).
 
 ## Questions for the maintainer
 
