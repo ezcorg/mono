@@ -1443,9 +1443,15 @@ pub async fn load_plugins_from_directory(
 /// Load a single plugin from a .wasm file, with the configuration and scope
 /// narrowing of its sidecar (`<file>.toml`, see [`sidecar`]) when there is one.
 async fn load_plugin_from_file(path: &PathBuf, registry: &Arc<PluginRegistry>) -> Result<String> {
-    let component_bytes = std::fs::read(path)?;
-    let mut plugin = registry.plugin_from_component(component_bytes).await?;
-    if let Some(sidecar_path) = sidecar::apply_beside(&mut plugin, path)? {
+    let component_bytes =
+        std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let mut plugin = registry
+        .plugin_from_component(component_bytes)
+        .await
+        .context("load the component")?;
+    if let Some(sidecar_path) =
+        sidecar::apply_beside(&mut plugin, path).context("apply the sidecar file")?
+    {
         info!("Applied {:?} to {}", sidecar_path, plugin.id());
     }
     // Decided like any install (host review F1): with a daemon, asked

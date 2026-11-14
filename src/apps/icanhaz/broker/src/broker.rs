@@ -4098,7 +4098,7 @@ impl BrokerProvider {
         // A component may be lent grants the requester holds, for what it
         // imports: each must be live and the requester's own.
         if let CapabilityKind::Component(c) = &want {
-            let store = self.store.lock().unwrap();
+            let store = lock_store(&self.store);
             for token in &c.delegated {
                 if !store.held_by(token, &holder) {
                     return Err(Denied::Unsupported(
@@ -4123,7 +4123,10 @@ impl BrokerProvider {
             PrincipalKind::WebOrigin | PrincipalKind::Peer
         ) && !is_anonymous(&principal)
         {
-            let mut hosts = self.hosts.lock().unwrap();
+            let mut hosts = self
+                .hosts
+                .lock()
+                .expect("nothing panics while holding the hosts list");
             if !hosts.is_allowed(&principal.id) {
                 hosts.record_seen(&principal.id, kind);
                 tracing::info!(requester = %principal.id, kind, "request from an unapproved host — recorded, not prompted");
@@ -4162,7 +4165,12 @@ impl BrokerProvider {
         // origin-bound trust. Another want of the same kind, or a wider
         // scope, is a different capability and prompts.
         if let (Some(o), Some(s)) = (origin, pairing.as_deref()) {
-            if self.pairings.lock().unwrap().check(s, o, &want, &scope) {
+            if self
+                .pairings
+                .lock()
+                .expect("nothing panics while holding the pairings")
+                .check(s, o, &want, &scope)
+            {
                 tracing::info!(origin = %o, kind, "paired — consent skipped");
                 // Under the approval's budget, so re-requesting is no way
                 // to fresh counters (host review B4).
@@ -4217,12 +4225,10 @@ impl BrokerProvider {
                 // pairing.
                 let new_secret = if remember {
                     origin.and_then(|o| {
-                        self.pairings.lock().unwrap().remember(
-                            pairing.as_deref(),
-                            o,
-                            &grant,
-                            &scope,
-                        )
+                        self.pairings
+                            .lock()
+                            .expect("nothing panics while holding the pairings")
+                            .remember(pairing.as_deref(), o, &grant, &scope)
                     })
                 } else {
                     None
@@ -4385,12 +4391,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             Ok(extra) => extra,
             Err(denied) => return Ok(Err(denied)),
         };
-        Ok(self.store.lock().unwrap().certify(
-            &token,
-            audience,
-            Duration::from_secs(ttl_secs),
-            extra,
-        ))
+        Ok(lock_store(&self.store).certify(&token, audience, Duration::from_secs(ttl_secs), extra))
     }
 
     async fn redeem(&self, cx: C, cert: String) -> anyhow::Result<Result<GrantReply, Denied>> {
@@ -4427,7 +4428,10 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             PrincipalKind::WebOrigin | PrincipalKind::Peer
         ) && !is_anonymous(&principal)
         {
-            let mut hosts = self.hosts.lock().unwrap();
+            let mut hosts = self
+                .hosts
+                .lock()
+                .expect("nothing panics while holding the hosts list");
             if !hosts.is_allowed(&principal.id) {
                 hosts.record_seen(&principal.id, "consent");
                 return Ok(Err(Denied::NotAuthorized));
@@ -4485,7 +4489,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         token: String,
     ) -> anyhow::Result<Result<bindings::exports::icanhaz::nocap::broker::GrantDetail, Denied>>
     {
-        let inspected = self.store.lock().unwrap().inspect(&token);
+        let inspected = lock_store(&self.store).inspect(&token);
         Ok(inspected.map(|(kind, scope, expires_in, summary)| {
             bindings::exports::icanhaz::nocap::broker::GrantDetail {
                 kind,
@@ -4500,7 +4504,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
     }
 
     async fn locator(&self, _cx: C) -> anyhow::Result<String> {
-        Ok(self.store.lock().unwrap().locator())
+        Ok(lock_store(&self.store).locator())
     }
 
     async fn redeem_at(
@@ -4524,7 +4528,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             }
         };
         let summary = format!("{} @ {}", detail.summary, locator);
-        let adopted = self.store.lock().unwrap().adopt_remote(
+        let adopted = lock_store(&self.store).adopt_remote(
             detail.kind,
             detail.scope,
             summary,
@@ -4539,7 +4543,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
     }
 
     async fn identity(&self, _cx: C) -> anyhow::Result<String> {
-        Ok(self.store.lock().unwrap().identity().to_string())
+        Ok(lock_store(&self.store).identity().to_string())
     }
 
     async fn granted(&self, cx: C) -> anyhow::Result<Vec<GrantInfo>> {
@@ -4547,7 +4551,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         // caller's own principal holds: every principal's grants together
         // would hand any connected page every other origin's tokens.
         let caller = Holder::of(&cx);
-        let store = self.store.lock().unwrap();
+        let store = lock_store(&self.store);
         let now = Instant::now();
         Ok(store
             .grants

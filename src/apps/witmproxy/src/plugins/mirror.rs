@@ -822,10 +822,13 @@ impl Mirror {
                 }
             }
         }
-        self.reopen();
+        // The rebuilt state is published before the mirror is trusted
+        // again (second host review, minor): reopened first, readers could
+        // trust the snapshot from before the reconcile.
         self.lease.answered();
         self.reconciles.fetch_add(1, Ordering::AcqRel);
         self.bump();
+        self.reopen();
     }
 
     /// How many full reconciles the mirror has made (each replaces what it
