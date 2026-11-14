@@ -1656,6 +1656,46 @@ async fn grants_are_held_at_a_daemon_over_iroh() {
     the_daemon_holds_the_plugins_grants(under_iroh().await, "iroh").await;
 }
 
+/// Host review of the iroh stream, item 9: a locator changed to another
+/// node id is refused while the recorded pin names the old one, until
+/// `--plugins-icanhaz-pin` names the new. As found the pin was recorded
+/// under `iroh:<node id>`, so the record for a new locator was always empty
+/// and the change was trusted silently.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn a_changed_iroh_node_id_is_refused_until_pinned() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let before = ezcap::Keypair::generate().expect("a key").public();
+    let after = ezcap::Keypair::generate().expect("a key").public();
+    icanhaz::PinFile::keyed(root.path(), icanhaz::IROH_PIN_SLOT)
+        .set(&before)
+        .expect("recorded");
+    let options = IcanhazOptions {
+        mode: Some(format!("iroh:{after}?addr=127.0.0.1:9")),
+        ..Default::default()
+    };
+    let err = icanhaz::start_with(&options, root.path(), &overrides())
+        .await
+        .err()
+        .expect("another node id than recorded is refused");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains(&format!("--plugins-icanhaz-pin {after}")),
+        "{text}"
+    );
+    // Named explicitly, it is trusted (the daemon is not there: start goes
+    // on, and connects on first use).
+    let pinned = IcanhazOptions {
+        pin: Some(after.to_string()),
+        ..options
+    };
+    assert!(
+        icanhaz::start_with(&pinned, root.path(), &overrides())
+            .await
+            .is_ok()
+    );
+}
+
 /// The locator's node id is the pin: a `--plugins-icanhaz-pin` naming
 /// another refuses to start, before anything is dialled.
 #[cfg(feature = "remote")]

@@ -493,6 +493,11 @@ pub async fn start_for_command(
 /// daemon is the key witmproxy proves in `prove`. A daemon that is not
 /// there yet is not fatal (the first call connects); one that refuses
 /// witmproxy is.
+/// The one record, in [`PINS_FILE`], of the identity of the daemon
+/// witmproxy reaches over iroh.
+#[cfg(feature = "remote")]
+pub const IROH_PIN_SLOT: &str = "iroh";
+
 #[cfg(feature = "remote")]
 async fn connect_iroh(
     locator: &str,
@@ -509,8 +514,12 @@ async fn connect_iroh(
         .transpose()?;
     let identity = icanhaz_client::remote::locator_identity(locator)
         .with_context(|| format!("read --plugins-icanhaz `{locator}`"))?;
-    let address = format!("iroh:{identity}");
-    let pins = PinFile::keyed(instance_root, &address);
+    // One slot for "the remote daemon", whatever its locator says: a record
+    // keyed by the node id itself could only ever hold that node id, so a
+    // locator changed to another one would be trusted silently (host review
+    // of the iroh stream, item 9). Keyed so, a changed node id is refused
+    // until the operator names it with `--plugins-icanhaz-pin`.
+    let pins = PinFile::keyed(instance_root, IROH_PIN_SLOT);
     if let Some(pin) = pin {
         let pin: ezcap::PublicKey = pin
             .trim()
