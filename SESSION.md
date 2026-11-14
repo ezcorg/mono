@@ -1852,3 +1852,28 @@ Found by the hardening round (host review, 2026-11-14):
   round's edits to it were checked by hand with `cargo check -p
   icanhaz-app` (built together with the icanhaz crates). Its tests were not
   run.
+
+Host review 2 (A1, A2), found while fixing:
+
+- `ws://` mode with the tray down at start: the first call that connects
+  registers (nothing pinned yet) under its own deadline (5 s for a settings
+  poll). A call dropped while the human is deciding leaves the tray's prompt
+  pending, and the next poll may raise another. Registering in a task of its
+  own, with the consent deadline, would ask once.
+- `applications.hello` for a name the daemon does not know answers
+  `not-authorized` unsigned, so a client cannot tell "removed at the tray"
+  from "another daemon at this address". witmproxy therefore never
+  re-registers at a pinned address by itself (only once, after
+  `--plugins-icanhaz-repin`). A signed refusal would let it.
+- A daemon's `register` reply is not signed either: on first contact it is
+  trust on first use by design, but the reply's identity is only checked by
+  the `hello` that follows.
+- `host/tests/configuration_daemon.rs` reads the ready line with
+  `split_once(" identity=")` and takes everything before it as the URL: a
+  daemon serving a Unix socket and a TCP port prints both endpoints there.
+- On Windows a child has no Unix socket and listens on loopback TCP; its
+  anonymous surface is reachable by every local account there (not built or
+  tested on Windows).
+- The tray crate (`src-tauri`) gained `ws_unix: None` in its `DaemonConfig`
+  literal; no gate builds it (checked by hand with `cargo check -p
+  icanhaz-app`; its tests were not run).

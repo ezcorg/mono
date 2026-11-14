@@ -188,7 +188,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     let err = session(&squatted, (), "witmproxy", &key, &other)
         .await
         .expect_err("a daemon with another key");
-    assert!(err.to_string().contains("pinned"), "{err:#}");
+    assert!(format!("{err:#}").contains("pinned"), "{err:#}");
     assert!(matches!(
         client::held(&squatted, ()).await.unwrap(),
         Err(Denied::NotAuthorized)
@@ -200,7 +200,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     let err = session(&impostor, (), "witmproxy", &wrong, &d.identity())
         .await
         .expect_err("a wrong application key");
-    assert!(err.to_string().contains("prove"), "{err:#}");
+    assert!(format!("{err:#}").contains("prove"), "{err:#}");
     assert!(client::held(&impostor, ()).await.unwrap().is_err());
 
     // A replayed `prove`: the nonce answered once already.

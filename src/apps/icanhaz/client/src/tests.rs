@@ -256,3 +256,41 @@ async fn a_closed_client_fails_at_once_and_never_dials() {
     assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 0);
     daemon.abort();
 }
+
+/// A session's handshake abandoned at the caller's deadline (the daemon
+/// accepted the WebSocket and never answered `hello`) closes its socket:
+/// nothing unproved stays open, and nothing else was sent on it.
+#[tokio::test]
+async fn a_handshake_abandoned_at_its_deadline_closes_its_socket() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (gone, gone_rx) = tokio::sync::oneshot::channel::<usize>();
+    let daemon = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let (_req, mut ws) = tokio_websockets::ServerBuilder::new()
+            .accept(stream)
+            .await
+            .expect("upgrade");
+        // Read, never answer, until the client goes; count its invocations.
+        let mut ids = std::collections::HashSet::new();
+        while let Some(Ok(msg)) = ws.next().await {
+            let payload = msg.into_payload();
+            if payload.len() >= 4 {
+                ids.insert([payload[0], payload[1], payload[2], payload[3]]);
+            }
+        }
+        let _ = gone.send(ids.len());
+    });
+    let key = ezcap::Keypair::generate().expect("a key");
+    let pin = FixedPin(key.public());
+    let mux = MuxClient::authenticated(&format!("ws://{addr}"), Session::new("notes", key, pin))
+        .expect("url");
+    let r = Client::call(Duration::from_millis(300), mux.establish()).await;
+    assert!(matches!(r, Err(CallError::Deadline(_))), "{r:?}");
+    let invocations = tokio::time::timeout(Duration::from_secs(5), gone_rx)
+        .await
+        .expect("the socket was closed")
+        .expect("the daemon saw it");
+    assert_eq!(invocations, 1, "`hello` alone was sent");
+    daemon.abort();
+}

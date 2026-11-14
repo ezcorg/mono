@@ -138,7 +138,10 @@ where
     C: Invoke,
     C::Context: Clone,
 {
-    match handshake(client, cx, name, keypair, pinned_daemon_key).await? {
+    match handshake(client, cx, name, keypair, pinned_daemon_key)
+        .await
+        .context("run the handshake")?
+    {
         Ok(()) => Ok(()),
         Err(step) => Err(refused(format!("`{}` refused: not-authorized", step.0))),
     }
@@ -172,7 +175,8 @@ where
         Err(Denied::NotAuthorized) => return Ok(Err(NotKnown("hello"))),
         Err(d) => return Err(refused(format!("`hello` refused: {}", denied_text(&d)))),
     };
-    let nonce_d = verify_hello(name, &nonce_a, &hello, pinned)?;
+    let nonce_d =
+        verify_hello(name, &nonce_a, &hello, pinned).context("check the daemon's `hello`")?;
     let signature = keypair.sign_message(PROVE_DOMAIN, &[name.as_bytes(), &nonce_d, &nonce_a]);
     let proved = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
@@ -367,7 +371,10 @@ impl Session {
         {
             Some(pinned) => pinned,
             None => {
-                let identity = self.register_at(client).await?;
+                let identity = self
+                    .register_at(client)
+                    .await
+                    .context("register at the daemon (first contact)")?;
                 self.pins
                     .pin(&identity)
                     .context("pin the daemon's identity")?;
@@ -383,7 +390,8 @@ impl Session {
         };
         let first = handshake(client, (), &self.name, &self.keypair, &pinned)
             .await
-            .map_err(|e| self.hinted(e))?;
+            .map_err(|e| self.hinted(e))
+            .context("run the handshake against the pinned identity")?;
         if first.is_ok() {
             return Ok(());
         }
@@ -402,11 +410,17 @@ impl Session {
             }
             return Err(refused(msg));
         }
-        let identity = self.register_at(client).await?;
+        let identity = self
+            .register_at(client)
+            .await
+            .context("register again at the re-pinned daemon")?;
         if identity != pinned {
             return Err(self.hinted(mismatch(&identity, &pinned)));
         }
-        match handshake(client, (), &self.name, &self.keypair, &pinned).await? {
+        match handshake(client, (), &self.name, &self.keypair, &pinned)
+            .await
+            .context("run the handshake after registering")?
+        {
             Ok(()) => {
                 self.reregister_once.store(false, Ordering::Release);
                 Ok(())

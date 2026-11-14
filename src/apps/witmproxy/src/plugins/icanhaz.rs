@@ -204,7 +204,7 @@ impl PinFile {
 
     /// Pin `identity` for this address, replacing what was pinned.
     pub fn set(&self, identity: &ezcap::PublicKey) -> Result<()> {
-        let mut pins = self.all()?;
+        let mut pins = self.all().context("read the pins to update them")?;
         pins.insert(self.url.clone(), identity.to_string());
         let text = serde_json::to_vec_pretty(&pins).context("encode the pins")?;
         // Written aside and renamed: a crash mid-write leaves the old pins,
@@ -220,7 +220,8 @@ impl PinFile {
 
 impl icanhaz_client::PinStore for PinFile {
     fn pinned(&self) -> Result<Option<ezcap::PublicKey>> {
-        self.all()?
+        self.all()
+            .context("read the pins")?
             .get(&self.url)
             .map(|identity| {
                 identity
@@ -327,7 +328,7 @@ pub(crate) async fn start_with(
             // witmproxy itself connects over the child's Unix socket; a TCP
             // port is served only when the operator names one, for the
             // command line.
-            let tcp = bind(None)?;
+            let tcp = bind(None).context("read the child's TCP listener")?;
             let key = application_key(instance_root).context("load witmproxy's key")?;
             let bin = daemons::daemon_binary(options.bin.as_deref());
             let extra: Vec<(&str, std::ffi::OsString)> = overrides
@@ -335,10 +336,16 @@ pub(crate) async fn start_with(
                 .iter()
                 .map(|key| ("ICANHAZ_DB_KEY", key.into()))
                 .collect();
-            let child =
-                daemons::ChildDaemon::start_with(&bin, &dir, tcp, consent()?, Some(&key), &extra)
-                    .await
-                    .context("start the icanhaz daemon as a child")?;
+            let child = daemons::ChildDaemon::start_with(
+                &bin,
+                &dir,
+                tcp,
+                consent().context("read the child's consent")?,
+                Some(&key),
+                &extra,
+            )
+            .await
+            .context("start the icanhaz daemon as a child")?;
             // The first session now: a child that is not the one started, or
             // will not have witmproxy's key, is a failed start, not a
             // surprise at the first plugin.
@@ -362,10 +369,11 @@ pub(crate) async fn start_with(
                 .db_key
                 .clone()
                 .map(|key| ezdb::KeySource::Provided(ezdb::Key::from(key)));
-            let embedded =
-                daemons::EmbeddedDaemon::start(&dir, bind(None)?, consent()?, key.as_ref())
-                    .await
-                    .context("embed the icanhaz daemon")?;
+            let bind = bind(None).context("read the embedded daemon's listener")?;
+            let consent = consent().context("read the embedded daemon's consent")?;
+            let embedded = daemons::EmbeddedDaemon::start(&dir, bind, consent, key.as_ref())
+                .await
+                .context("embed the icanhaz daemon")?;
             Ok(Some(Running {
                 icanhaz: Icanhaz::new(Client::Local(embedded.client())),
                 daemon: Some(Daemon::Embedded(embedded)),
@@ -479,7 +487,9 @@ impl Icanhaz {
         )
         .await
         .with_context(|| format!("reading {plugin_id}'s configuration from icanhaz"))?;
-        let snapshot = res.map_err(|e| anyhow::anyhow!("icanhaz refused: {e}"))?;
+        let snapshot = res
+            .map_err(|e| anyhow::anyhow!("icanhaz refused: {e}"))
+            .with_context(|| format!("read {plugin_id}'s settings"))?;
         let values = snapshot
             .instances
             .into_iter()

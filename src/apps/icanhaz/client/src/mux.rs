@@ -138,6 +138,24 @@ impl Shared {
     }
 }
 
+/// A socket opened and not yet handed out: killed when this is dropped
+/// unless [`Unadopted::adopt`] was called.
+struct Unadopted(Option<Arc<Shared>>);
+
+impl Unadopted {
+    fn adopt(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unadopted {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0.take() {
+            shared.kill();
+        }
+    }
+}
+
 impl Conn {
     fn is_open(&self) -> bool {
         !self.out.is_closed() && !lock(&self.shared.demux).closed
@@ -171,14 +189,17 @@ fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
             UNIX_HANDSHAKE_URI.to_string(),
         ));
     }
-    Ok((Dial::Tcp(authority_of(url)?), url.to_string()))
+    Ok((
+        Dial::Tcp(authority_of(url).context("read the daemon's ws:// url")?),
+        url.to_string(),
+    ))
 }
 
 /// Whether the daemon address `url` stays on this machine: a `unix:` socket,
 /// or a `ws://` URL whose host is a loopback address literal or `localhost`.
 /// Any other name could resolve anywhere, so it is not loopback here.
 pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
-    let authority = match dial_of(url)?.0 {
+    let authority = match dial_of(url).context("read the daemon's address")?.0 {
         Dial::Unix(_) => return Ok(true),
         Dial::Tcp(authority) => authority,
     };
@@ -195,7 +216,8 @@ pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
 
 /// Split `ws://host[:port][/path]` into what to dial (`host:port`).
 fn authority_of(url: &str) -> anyhow::Result<String> {
-    // TODO: `wss://` (TLS) for a daemon reached beyond loopback; today such a
+    // TODO: `wss://` (TLS, with the daemon's identity pinned) for a daemon
+    // reached beyond loopback, which witmproxy refuses until then; today such a
     // daemon sits behind a tailnet or a TLS terminator that speaks `ws://`.
     let rest = url
         .strip_prefix("ws://")
@@ -229,7 +251,7 @@ impl MuxClient {
     }
 
     fn build(url: &str, session: Option<Arc<Session>>) -> anyhow::Result<Self> {
-        let (dial, uri) = dial_of(url)?;
+        let (dial, uri) = dial_of(url).context("read the daemon's address")?;
         // Validate the whole URL now, not on the first call.
         ClientBuilder::new()
             .uri(&uri)
@@ -354,6 +376,10 @@ impl MuxClient {
         // The session first, on this socket alone, while the slot is still
         // held: no other call can be handed a socket that has not proved who
         // is at the other end and whom it carries.
+        // Until it is handed out, the socket dies with this future: a
+        // handshake that failed, or a call abandoned at its deadline in the
+        // middle of one, leaves no unproved socket running.
+        let pending = Unadopted(Some(Arc::clone(&conn.shared)));
         if let Some(session) = &self.inner.session {
             let on_socket = OnSocket {
                 conn: conn.clone(),
@@ -363,7 +389,6 @@ impl MuxClient {
                 Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
             > = Box::pin(session.establish(&on_socket));
             if let Err(err) = established.await {
-                conn.shared.kill();
                 return Err(err.context(format!(
                     "establish `{}`'s session with the daemon at {}",
                     session.name(),
@@ -371,6 +396,7 @@ impl MuxClient {
                 )));
             }
         }
+        pending.adopt();
         *slot = Some(conn.clone());
         Ok(conn)
     }

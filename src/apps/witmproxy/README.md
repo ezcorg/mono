@@ -150,27 +150,50 @@ witm run --plugins-icanhaz ws://127.0.0.1:7777  # one somebody else runs (the tr
 For `embedded` and `child`:
 
 - `--plugins-icanhaz-dir` holds the daemon's data (default
-  `<instance root>/icanhaz`);
-- `--plugins-icanhaz-bind` is where the `icanhaz` command line reaches it,
-  loopback only (embedded: no listener unless one is named; child: default
-  `127.0.0.1:0`, a free port, logged at start);
+  `<instance root>/icanhaz`, made `0700`);
+- `--plugins-icanhaz-bind` names a loopback TCP port where the `icanhaz`
+  command line reaches it (default: none). A child is always reachable,
+  by its own user only, on the Unix socket `<dir>/icanhazd.sock` (`0600`):
+  `icanhaz … --daemon unix:<dir>/icanhazd.sock`. Where there are no Unix
+  sockets (Windows), a child listens on a free loopback port instead;
 - `--plugins-icanhaz-consent` is how it decides: `auto` (default) approves
   what witmproxy proposes for its plugins and refuses every other request
-  (its port is open to every local process), `surface` asks on a loopback
+  (registering an application included), `surface` asks on a loopback
   approval page, `deny` refuses;
 - `--plugins-icanhaz-bin` (child) names `icanhazd` (default: beside `witm`,
   else on `PATH`). The child exits by itself if witmproxy dies.
 
-An owned daemon serves no browser pages, no WebTransport and no peers, and
-its configuration only to the application that owns it: a local process on
-its port reads no plugin settings. In `child` mode witmproxy is not yet an
-application on the child's socket, so plugin settings stay in witmproxy's
-own database there, as in `off`; consent still goes to the child. The child
-gets only an allowlist of witmproxy's environment (`PATH`, `HOME`, locale,
-proxies, certificates, icanhaz's provider settings), never its secrets. A
-daemon that is not running, stops or stalls never holds up the proxy: every
-call has a deadline, a plugin installed meanwhile gets nothing, and plugins
-keep the settings they had.
+**witmproxy's key, and the daemon's.** witmproxy has an Ed25519 key pair,
+`<instance root>/icanhaz-application.key` (`0600`, beside the CA key,
+generated on first use). A daemon knows witmproxy by its public half, and
+every socket witmproxy opens proves it (`applications.hello`/`prove`)
+against the daemon identity witmproxy pinned, before anything else is sent;
+a daemon that fails gets nothing and is believed in nothing.
+
+- `child`: the child is started with witmproxy's public key
+  (`ICANHAZ_APPLICATION`), so nobody can register the name `witmproxy` there,
+  and witmproxy pins the identity on the child's ready line (read from the
+  pipe of the process it started). A restarted child is pinned afresh.
+- `ws://`: loopback only (`127.0.0.0/8`, `::1`, `localhost`, or a `unix:`
+  path); a daemon elsewhere is refused at start, reach it through an SSH or
+  tailnet forward to loopback. On first contact witmproxy registers at the
+  daemon (the tray asks you, showing witmproxy's key fingerprint, which
+  witmproxy logs too) and pins the identity it answers in
+  `<instance root>/icanhaz-pins.json`. A daemon at that address with another
+  identity is refused, with its identity in the error; if you replaced it on
+  purpose, start witmproxy once with `--plugins-icanhaz-repin <identity>`.
+  witmproxy never re-pins by itself.
+
+Plugin settings live at the daemon in every mode with one, where only
+witmproxy's own session reads and writes them: a local process on the same
+daemon gets none. The scope witmproxy enforces for a capability is never
+wider than the plugin proposed: it is what the plugin proposed met with what
+the daemon approved, and an answer that does not compile here leaves the
+capability ungranted. The child gets only an allowlist of witmproxy's
+environment (`PATH`, `HOME`, locale, proxies, certificates, icanhaz's
+provider settings), never its secrets. A daemon that is not running, stops
+or stalls never holds up the proxy: every call has a deadline, a plugin
+installed meanwhile gets nothing, and plugins keep the settings they had.
 
 `--features embedded` links the daemon (iroh, WebTransport, a PTY, OCI
 clients) into `witm`: a release `witm` grows from 59.2 MB to 81.9 MB

@@ -266,3 +266,133 @@ A fresh reviewer's round, fixed on the same branch:
   invocations carry no connection id, the applications provider's sign of
   the in-process transport, so its resource handles live until the daemon
   stops (TODO in `serve_local_all`).
+
+## Host review 2 (A1, A2)
+
+Two HIGH findings from the second review on the maintainer's host, each
+reproduced by a test first and fixed in its own commit.
+
+### A1. Any local process could become `witmproxy` at a child daemon
+
+**Found.** `Consent::AutoApproveFor(owner)` approved `Want::Application`
+for the owner's name from any caller, witmproxy never registered itself,
+and the child listened on a loopback port. A local process of any user
+connected, called `register("witmproxy", its own key)`, proved it, and was
+witmproxy: it declared, read and rewrote plugin settings, the
+`app:witmproxy` row persisted, and witmproxy's own later registration would
+have been refused. The reproduction (exactly that, against a child
+`icanhaz::start` brought up) passed before the fix.
+
+**Done.**
+
+- witmproxy has an `ezcap::Keypair`, `<instance root>/icanhaz-application.key`,
+  `0600`, generated once. A file, not the database: witmproxy's encrypted
+  database has no table for a secret of its own, `start` runs where no
+  database is open (`witm plugin add` falls back to it), and the CA's private
+  key is already a `0600` file in the same directory, so this adds no new
+  kind of exposure.
+- The child is started with `ICANHAZ_APPLICATION=witmproxy=<public key>`.
+  `register` of a configured name is refused with no prompt in every consent
+  mode, the owner's own key included; `AutoApproveFor` refuses every
+  `Want::Application`.
+- `icanhaz-client` has a session layer: `Session` (name, key, a `PinStore`),
+  `MuxClient::authenticated`. Every socket the mux client opens runs
+  `hello`/`prove` while it holds the lock that hands sockets out, so no other
+  call goes out on a socket before the daemon proved the pinned identity and
+  the socket is bound; a socket that fails is dropped with nothing else sent.
+  The handshake moved here from the broker (which re-exports it), so an
+  application links it without cel-cpp. witmproxy pins the identity on the
+  child's ready line (now parsed into an `ezcap::PublicKey`) and proves its
+  key at start; a child killed and started again is pinned from its new line.
+- Embedded mode is unchanged (the in-memory transport names `witmproxy`).
+
+**The transport.** A child serves its WebSocket on a Unix domain socket,
+`<dir>/icanhazd.sock` (`ICANHAZ_WS_UNIX`): the directory `0700`, the socket
+`0600`, a stale file from a killed child replaced, a live one refused. A TCP
+listener exists only when the operator names `--plugins-icanhaz-bind`. The
+WebSocket handshake and the mux are unchanged over it (tokio-websockets runs
+over any stream); the ready line lists `unix:<path>` first, then `ws://…`
+when there is one. `icanhaz-client` and the `icanhaz` CLI take `unix:/path`
+beside `ws://`. Why a Unix socket rather than an inherited socketpair: a
+socketpair would admit witmproxy alone, but the command line could not reach
+the daemon at all, and every reconnect would need a new pair passed down;
+the socket's file permissions give the same exclusion from other accounts
+and keep `icanhaz --daemon unix:…` working for the same user. Not built:
+Windows has no Unix sockets in tokio; there a child stays on a loopback TCP
+port and relies on the key check (anyone local can connect and probe the
+anonymous surface, but cannot be witmproxy, read its settings, or pass for
+the daemon). Paths longer than a socket address (103 bytes) are refused at
+start with a hint to shorten `--plugins-icanhaz-dir`.
+
+What a local user of another account can reach now: nothing of a child on
+Unix (the kernel refuses `connect` on a `0600` socket in a `0700`
+directory); on a TCP listener the operator named, the anonymous surface
+only (the handshake, `broker` requests that `auto` refuses, the public
+component list), never configuration and never witmproxy's name.
+
+### A2. witmproxy adopted whatever scope the daemon returned
+
+**Found.** `decide` replaced the plugin's scope with the reply's, and in
+`ws://` mode nothing authenticated the daemon: an unauthenticated daemon, a
+process on the tray's port while the tray was down, or a man in the middle
+answered `allow: "true"` and every capability was wide. `MuxClient::conn`
+checked `closed` before taking the slot lock, so a call racing the
+watcher's `close` could redial a dead child's freed port. Both reproductions
+(a stand-in daemon that approves everything `true`/`true`; a race test that
+holds the slot lock and closes between the check and the lock) failed before
+the fix: the wide scope was adopted, and the racing call dialled.
+
+**Done.**
+
+- **Never wider than proposed.** What witmproxy enforces is
+  `ezcap::Scope::meet(proposed, answered)`: both through `Scope::canonical`,
+  then per field over the parse, the contained clause when one contains the
+  other (a human's narrowing keeps the text consent showed), otherwise
+  `(proposed) && (answered)`. An answer that is not its own canonical text,
+  or whose meet `Capability::check_scope` will not compile (the compile
+  registration does, issuing nothing), leaves the capability ungranted.
+- **`ws://` authenticates the daemon.** First contact registers witmproxy
+  (consent at the tray) and pins the identity in
+  `<instance root>/icanhaz-pins.json` (by address, written aside and renamed),
+  logging both fingerprints. Every connect and reconnect proves against the
+  pin first. Another identity is refused, the error naming it and the remedy,
+  `--plugins-icanhaz-repin <identity>`; nothing re-pins by itself. A pinned
+  address whose daemon does not know witmproxy is refused at `hello` with
+  nothing more sent, because re-registering there would hand a registration
+  to whoever answers; right after an explicit re-pin it registers once, and
+  takes the answer only if it is the re-pinned identity. A refusal at start
+  is fatal; a daemon not reachable at start is not (the first call connects).
+- **Beyond loopback is refused** (`127.0.0.0/8`, `::1`, `localhost` and
+  `unix:` paths pass; any other name or address is refused before anything is
+  dialled), naming an SSH or tailnet forward. No
+  `--plugins-icanhaz-insecure-remote`: a forward is one command, and an
+  escape hatch would leave plugin settings and secrets readable, and the bound
+  socket rideable, by anyone on the path. TODO: `wss://` with the pin.
+- **The mux client** re-checks `closed` under the slot lock.
+- With a session in `child` and `ws://` modes, plugin settings are declared
+  and kept at the daemon in every mode with one; a local socket on the same
+  daemon reads and writes none of them (asserted in the modes test body).
+
+**Differs from the brief.** `register` of a configured name is refused even
+with the configured key (the brief's "refused" read literally; nothing
+legitimate registers a configured name). Re-registering at a pinned daemon
+that forgot witmproxy is not automatic (see above). `--plugins-icanhaz` also
+accepts `unix:/path` for a daemon somebody else runs.
+
+### Hostile parties after these changes
+
+- **A local process of the same user** can read witmproxy's key file, as it
+  can read the CA key and the database password: same-user processes are
+  inside the trust boundary, as before. Short of that it can connect to the
+  child's socket as an anonymous client and gets what anonymous local gets
+  ("Who may call what" in `grants.md`): it cannot register `witmproxy`, cannot
+  prove witmproxy's key, cannot read or write plugin settings. It can take a
+  dead child's socket path or a down tray's port, and witmproxy sends it a
+  `hello` and nothing else.
+- **A local process of another user** cannot open a child's Unix socket. On
+  a TCP port (an operator-named bind, Windows, the tray) it is as above: the
+  anonymous surface, refused at every application call, unable to pass for
+  the daemon.
+- **A process on the network path** sees nothing: witmproxy refuses `ws://`
+  beyond loopback, so its traffic to icanhaz never leaves the machine. A
+  forward over SSH or a tailnet is that tunnel's to protect.
