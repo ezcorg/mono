@@ -801,16 +801,35 @@ impl LocalStorageClient {
         self.store.read().await.get(key).cloned()
     }
 
-    /// Delete a key from the store (async)
-    pub async fn delete(&self, key: &str) {
-        if let Some(removed) = self.store.write().await.remove(key) {
-            let freed = (key.len() as u64).saturating_add(removed.len() as u64);
-            let _ = self
-                .bytes_used
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-                    Some(cur.saturating_sub(freed))
-                });
-        }
+    /// Delete a key from the store (async): whether it was there.
+    pub async fn delete(&self, key: &str) -> bool {
+        let Some(removed) = self.store.write().await.remove(key) else {
+            return false;
+        };
+        let freed = (key.len() as u64).saturating_add(removed.len() as u64);
+        let _ = self
+            .bytes_used
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some(cur.saturating_sub(freed))
+            });
+        true
+    }
+
+    /// Every key beginning with `prefix`, sorted (`witmproxy:host`'s
+    /// `plugin-storage.keys`; the plugin's own resource has no such call).
+    /// At most the plugin's key quota of them, under the read lock only for
+    /// the copy.
+    pub async fn keys(&self, prefix: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .store
+            .read()
+            .await
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        keys.sort_unstable();
+        keys
     }
 }
 

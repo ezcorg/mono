@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/// What witmproxy serves to other programs through the icanhaz daemon
+/// (`docs/agent-2026-11-13/provided.md`, "What witmproxy registers, and
+/// why"). Not part of the plugin world (`../world.wit`): a plugin never sees
+/// these; another process does, with a grant the human gave at the daemon.
+///
+/// The daemon's rules for a served interface shape every function here:
+/// freestanding and synchronous, `grant: string` first, a `result` last,
+/// values only. A caller passes its grant's token as `grant`; the daemon
+/// checks it, admits the call against the grant's scope, and forwards it to
+/// witmproxy with `grant` replaced by the call context (who holds the
+/// grant, what it is pinned to). witmproxy acts on that context and on
+/// nothing a caller names.
+package witmproxy:host@0.1.0;
+
+/// One installed plugin's storage: what its `local-storage-client` reads
+/// and writes, with the same quotas.
+///
+/// **The plugin is the grant's pin** (declared pin-required): the subject
+/// `<namespace>/<name>@<publisher fingerprint>` fixed at consent. No
+/// argument names a plugin, so a caller cannot reach another plugin's
+/// storage by asking for it; a pin naming no installed plugin is an error.
+interface plugin-storage {
+    /// The value at `key`, if any.
+    get: func(grant: string, key: string) -> result<option<list<u8>>, string>;
+    /// Write `value` at `key`. An error when the plugin's storage quota
+    /// (keys or bytes) refuses it; nothing was written then.
+    set: func(grant: string, key: string, value: list<u8>) -> result<_, string>;
+    /// Remove `key`: whether it was there.
+    delete: func(grant: string, key: string) -> result<bool, string>;
+    /// Every key beginning with `prefix` (`""` for all), sorted.
+    keys: func(grant: string, prefix: string) -> result<list<string>, string>;
+}
+
+/// The installed plugins, read-only: what a management surface needs
+/// first. Enabling and disabling are a later step with a scope of their own.
+interface plugins {
+    record plugin {
+        /// `<namespace>/<name>`, as its manifest says.
+        id: string,
+        /// The first 16 bytes of the SHA-256 of the key that signed the
+        /// component, in hex: with `id`, the subject a `plugin-storage`
+        /// grant is pinned to (`<id>@<publisher>`).
+        publisher: string,
+        version: string,
+        enabled: bool,
+        /// The kind paths of the capabilities the plugin holds now
+        /// (`witmproxy:plugin/capabilities.local-storage-client`, …).
+        capabilities: list<string>,
+    }
+
+    installed: func(grant: string) -> result<list<plugin>, string>;
+}
+
+/// witmproxy's side: it answers both.
+world provider {
+    export plugin-storage;
+    export plugins;
+}
+
+/// A caller's side (the `icanhaz` command line, tests).
+world caller {
+    import plugin-storage;
+    import plugins;
+}

@@ -87,6 +87,8 @@ pub mod remote;
 /// Scaffolds for authoring capabilities (`icanhaz capability new|wrap`).
 pub mod scaffold;
 pub mod wit_value;
+#[cfg(test)]
+mod wit_value_stubs_tests;
 /// The multiplexed WebSocket client a native program uses to talk to a daemon.
 /// It lives in `icanhaz-client` (what an application embeds without linking
 /// the daemon); re-exported here so the command line and the tests keep

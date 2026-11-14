@@ -1264,6 +1264,11 @@ impl ResolvedCli {
             }
             info!("Number of plugins loaded: {}", registry.plugins().len());
             let registry = Arc::new(registry);
+            // What witmproxy serves other programs through the daemon
+            // (`witmproxy:host`) answers from the registry from now on.
+            if let Some(running) = &icanhaz {
+                running.icanhaz.serve(&registry);
+            }
             // Settings edited at the tray app reach plugins within a few seconds.
             Arc::clone(&registry).spawn_settings_sync(std::time::Duration::from_secs(3));
             // Grants narrowed or revoked there reach them as the feed

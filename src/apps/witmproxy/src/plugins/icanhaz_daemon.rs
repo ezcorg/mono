@@ -335,6 +335,26 @@ impl ChildDaemon {
         owner: Option<&ezcap::Keypair>,
         extra: &[(&str, OsString)],
     ) -> Result<Self> {
+        Self::start_serving(bin, dir, tcp, consent, owner, extra, None).await
+    }
+
+    /// [`ChildDaemon::start_with`], its client answering the daemon's
+    /// forwarded calls with `serving`'s server and declaring its declaration
+    /// on every socket it opens ([`icanhaz_client::MuxClient::serving`],
+    /// [`icanhaz_client::MuxClient::declaring`]). Only with an `owner`: an
+    /// anonymous socket is never sent a call.
+    pub(crate) async fn start_serving(
+        bin: &Path,
+        dir: &Path,
+        tcp: Option<SocketAddr>,
+        consent: ConsentMode,
+        owner: Option<&ezcap::Keypair>,
+        extra: &[(&str, OsString)],
+        serving: Option<(
+            Arc<icanhaz_client::ProvidedServer>,
+            icanhaz_client::applications::Declaration,
+        )>,
+    ) -> Result<Self> {
         // The directory is `0700` (made so if it was not): it holds the
         // store and the socket, and is what keeps other accounts from the
         // socket whatever its own mode.
@@ -477,7 +497,11 @@ impl ChildDaemon {
                     owner.clone(),
                     icanhaz_client::FixedPin(ready.identity),
                 ),
-            ),
+            )
+            .map(|client| match serving {
+                Some((server, declaration)) => client.serving(server).declaring(declaration),
+                None => client,
+            }),
             None => icanhaz_client::MuxClient::lazy(&url),
         }
         .context("the daemon's address")?;

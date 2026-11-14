@@ -45,7 +45,6 @@
 //! on the proxy's path.
 
 use std::path::Path;
-#[cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,6 +65,7 @@ use crate::plugins::capabilities::Capability as PluginCapability;
 use crate::plugins::grants;
 use crate::plugins::icanhaz_daemon::{self as daemons, ConsentMode, Daemon, Mode};
 use crate::plugins::mirror::{Mirror, proposal_of};
+use crate::plugins::provided;
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind;
 use crate::wasm::bindgen::{ActualInput, InputSchema, InputType, UserInput};
 
@@ -95,6 +95,12 @@ pub struct Icanhaz {
     /// `--plugins-inference-timeout-ms`: the bound on one call a plugin
     /// makes on a capability the daemon serves (see [`crate::wasm::served`]).
     inference_timeout: Duration,
+    /// What witmproxy serves other programs through this daemon
+    /// ([`crate::plugins::provided`]), when it does: the handlers answer from
+    /// the registry once [`Icanhaz::serve`] attaches it. `None` over iroh
+    /// (the daemon forwards nothing there yet) and for one-off commands,
+    /// which must not take the route from a running proxy.
+    provided: Option<Arc<provided::Serving>>,
     /// Run with a `request-for` reply's token before the reply is applied
     /// (tests: a revocation racing an install, driven through `decide`).
     #[cfg(test)]
@@ -364,6 +370,7 @@ async fn connect_remote(
     pin: Option<&str>,
     dir: Option<&Path>,
     instance_root: &Path,
+    serve: bool,
 ) -> Result<Icanhaz> {
     // Plain WebSocket is neither encrypted nor bound to the session the
     // handshake proves: beyond this machine, anyone on the path reads the
@@ -426,6 +433,23 @@ async fn connect_remote(
         );
     let client = icanhaz_client::MuxClient::authenticated(url, session)
         .with_context(|| format!("icanhaz url `{url}`"))?;
+    // Serving: declared (with `serve`) on every socket, right after its
+    // session, so the daemon's route follows each reconnect.
+    let provided = if serve {
+        Some(Arc::new(
+            provided::Serving::start()
+                .await
+                .context("serve witmproxy's interfaces")?,
+        ))
+    } else {
+        None
+    };
+    let client = match &provided {
+        Some(serving) => client
+            .serving(serving.server())
+            .declaring(declaration(true)),
+        None => client,
+    };
     // Registration may wait on the human at the tray.
     match Client::call(CONSENT_DEADLINE, client.establish()).await {
         Ok(()) => info!(
@@ -442,7 +466,9 @@ async fn connect_remote(
             "the icanhaz daemon is not reachable yet ({err}); witmproxy connects on first use"
         ),
     }
-    Ok(Icanhaz::new(Client::Mux(client)).with_identity(&identity))
+    Ok(Icanhaz::new(Client::Mux(client))
+        .with_identity(&identity)
+        .with_provided(provided))
 }
 
 /// [`start`], for a one-off command (`witm plugin add`) beside a proxy that
@@ -467,7 +493,10 @@ pub async fn start_for_command(
         if tokio::net::UnixStream::connect(&socket).await.is_ok() {
             info!(socket = %socket.display(), "an icanhaz daemon already serves this data directory; using it");
             let url = format!("unix:{}", socket.display());
-            let running = connect_remote(&url, None, Some(&dir), instance_root)
+            // Not serving: the running proxy serves, and a declare with
+            // `serve` from here would move the daemon's route to this
+            // short-lived socket.
+            let running = connect_remote(&url, None, Some(&dir), instance_root, false)
                 .await
                 .context("connect to the running icanhaz daemon")?;
             let lease = Duration::from_secs(options.lease.unwrap_or(0));
@@ -479,7 +508,8 @@ pub async fn start_for_command(
     }
     #[cfg(not(unix))]
     let _ = mode;
-    start(options, instance_root).await
+    // Nor here: a command serves nothing (see `connect_remote` above).
+    start_serving(options, instance_root, &StartOverrides::default(), false).await
 }
 
 /// A client for the daemon on another machine at `locator`
@@ -554,6 +584,15 @@ async fn connect_iroh(
         .registering(REGISTER_REASON);
     let client = icanhaz_client::remote::IrohClient::new(endpoint, locator, Some(session))
         .with_context(|| format!("read --plugins-icanhaz `{locator}`"))?;
+    // TODO: serve over iroh once the daemon forwards calls on a remote
+    // application's connection; until then the kinds are declared there
+    // without `serve` (`Icanhaz::declare_kinds`).
+    info!(
+        locator,
+        "witmproxy's provided interfaces ({}, {}) are served to a local daemon only, not over iroh",
+        provided::PLUGIN_STORAGE,
+        provided::PLUGINS
+    );
     match Client::call(CONSENT_DEADLINE, client.establish()).await {
         Ok(()) => info!(
             locator,
@@ -577,11 +616,25 @@ pub(crate) async fn start_with(
     instance_root: &Path,
     overrides: &StartOverrides,
 ) -> Result<Option<Running>> {
+    start_serving(options, instance_root, overrides, true).await
+}
+
+/// [`start_with`], serving `witmproxy:host` through the daemon or not
+/// ([`crate::plugins::provided`]): the proxy serves; a one-off command
+/// (`witm plugin add`) must not, since the daemon routes each served
+/// interface to the last session to declare it, and a command's socket
+/// closes when it exits, leaving the running proxy's route pointing at it.
+async fn start_serving(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+    serve: bool,
+) -> Result<Option<Running>> {
     let lease = Duration::from_secs(options.lease.unwrap_or(0));
     let inference_timeout = options
         .inference_timeout_ms
         .map_or(DEFAULT_INFERENCE_TIMEOUT, Duration::from_millis);
-    Ok(start_mode(options, instance_root, overrides)
+    Ok(start_mode(options, instance_root, overrides, serve)
         .await
         .context("bring up the configured mode")?
         .map(|running| Running {
@@ -597,7 +650,18 @@ async fn start_mode(
     options: &IcanhazOptions,
     instance_root: &Path,
     overrides: &StartOverrides,
+    serve: bool,
 ) -> Result<Option<Running>> {
+    let serving = || async {
+        if serve {
+            provided::Serving::start()
+                .await
+                .map(|serving| Some(Arc::new(serving)))
+                .context("serve witmproxy's interfaces")
+        } else {
+            Ok(None)
+        }
+    };
     let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
     let dir = options
         .dir
@@ -618,6 +682,7 @@ async fn start_mode(
                 options.pin.as_deref(),
                 options.dir.as_deref(),
                 instance_root,
+                serve,
             )
             .await
             .context("connect to the icanhaz daemon")?,
@@ -652,13 +717,15 @@ async fn start_mode(
                 .iter()
                 .map(|key| ("ICANHAZ_DB_KEY", key.into()))
                 .collect();
-            let child = daemons::ChildDaemon::start_with(
+            let serving = serving().await?;
+            let child = daemons::ChildDaemon::start_serving(
                 &bin,
                 &dir,
                 tcp,
                 consent().context("read the child's consent")?,
                 Some(&key),
                 &extra,
+                serving.as_ref().map(|s| (s.server(), declaration(true))),
             )
             .await
             .context("start the icanhaz daemon as a child")?;
@@ -675,7 +742,9 @@ async fn start_mode(
             // are declared and kept at the child, where only witmproxy's own
             // session reaches them.
             Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Mux(client)).with_identity(&child.ready().identity),
+                icanhaz: Icanhaz::new(Client::Mux(client))
+                    .with_identity(&child.ready().identity)
+                    .with_provided(serving),
                 daemon: Some(Daemon::Child(child)),
             }))
         }
@@ -690,9 +759,30 @@ async fn start_mode(
             let embedded = daemons::EmbeddedDaemon::start(&dir, bind, consent, key.as_ref())
                 .await
                 .context("embed the icanhaz daemon")?;
+            // Serving over the in-memory transport: its reverse channel,
+            // taken once, and one declare (the pair never reconnects; the
+            // daemon lives and dies with this process).
+            let serving = serving().await?;
+            let local = embedded.client();
+            if let Some(serving) = &serving {
+                serving.hold_local(
+                    local
+                        .serve(serving.server())
+                        .context("serve over the in-memory transport")?,
+                );
+            }
+            let serves = serving.is_some();
+            let icanhaz = Icanhaz::new(Client::Local(local))
+                .with_identity(&embedded.ready().identity)
+                .with_provided(serving);
+            if serves {
+                icanhaz
+                    .declare_kinds()
+                    .await
+                    .context("declare what witmproxy serves to the embedded daemon")?;
+            }
             Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Local(embedded.client()))
-                    .with_identity(&embedded.ready().identity),
+                icanhaz,
                 daemon: Some(Daemon::Embedded(embedded)),
             }))
         }
@@ -734,9 +824,31 @@ impl Icanhaz {
             lease: Duration::ZERO,
             identity: None,
             inference_timeout: DEFAULT_INFERENCE_TIMEOUT,
+            provided: None,
             #[cfg(test)]
             reply_hook: None,
         }
+    }
+
+    /// The same handle, serving what `provided` registers (see the field).
+    pub fn with_provided(mut self, provided: Option<Arc<provided::Serving>>) -> Self {
+        self.provided = provided;
+        self
+    }
+
+    /// Answer the daemon's forwarded calls from `registry`: the installed
+    /// plugins and their storage. A no-op where nothing is served. Until
+    /// this is called, a forwarded call is an error result.
+    pub fn serve(&self, registry: &Arc<crate::plugins::registry::PluginRegistry>) {
+        if let Some(serving) = &self.provided {
+            serving.attach(registry);
+        }
+    }
+
+    /// What serves the daemon's forwarded calls, if anything does (tests).
+    #[cfg(test)]
+    pub(crate) fn provided(&self) -> Option<&Arc<provided::Serving>> {
+        self.provided.as_ref()
     }
 
     /// The same handle, with calls on the capabilities the daemon serves
@@ -914,13 +1026,14 @@ impl Icanhaz {
     // Grants held at the daemon
     // --------------------------------------------------------------------------
 
-    /// Declare witmproxy's plugin kinds at the daemon ([`declaration`]):
-    /// a no-op when these very bytes are declared already. Returns the
-    /// declaration's digest.
+    /// Declare witmproxy's plugin kinds at the daemon ([`declaration`]),
+    /// and what it serves when this handle serves: a no-op when these very
+    /// bytes are declared already. Returns the declaration's digest (the
+    /// same either way: it is the WIT's).
     pub async fn declare_kinds(&self) -> Result<String> {
         Client::call(
             CONTROL_DEADLINE,
-            apps::declare(&self.client, (), &declaration()),
+            apps::declare(&self.client, (), &declaration(self.provided.is_some())),
         )
         .await
         .context("declare witmproxy's plugin kinds at icanhaz")?
@@ -1503,15 +1616,17 @@ fn refusal(denied: Denied) -> anyhow::Error {
     }
 }
 
-/// The plugin world's WIT as a binary package with its dependencies,
-/// generated by `build.rs` from `./wit`.
-pub const PLUGIN_WIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plugin-wit.wasm"));
+/// What witmproxy declares, as a binary WIT package with its dependencies:
+/// the plugin world's capabilities and the interfaces witmproxy serves
+/// (`witmproxy:host`), generated by `build.rs` from `./wit` and
+/// `./wit/host`.
+pub const DECLARED_WIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/declared-wit.wasm"));
 
 /// The provider resources witmproxy serves that a plugin can be granted at
 /// the daemon, by kind path: every one but the logger, which witmproxy
 /// grants itself, and the two the daemon serves (`inference`, `annotator`),
 /// which are asked for as the daemon's own kinds (`wanted`). Each gets an
-/// admission environment at the daemon, built from [`PLUGIN_WIT`].
+/// admission environment at the daemon, built from [`DECLARED_WIT`].
 pub fn provider_kinds() -> Vec<String> {
     [CapabilityKind::LocalStorage, CapabilityKind::Clock]
         .iter()
@@ -1552,13 +1667,20 @@ pub fn event_kinds() -> Vec<String> {
     .collect()
 }
 
-/// What witmproxy declares at the daemon (`applications.declare`).
-pub fn declaration() -> Declaration {
+/// What witmproxy declares at the daemon (`applications.declare`): its
+/// plugin kinds, and with `serving` the interfaces it serves
+/// ([`provided::served`]). The same WIT either way, so the same digest: a
+/// grant decided under one is good under the other.
+pub fn declaration(serving: bool) -> Declaration {
     Declaration {
-        wit: bytes::Bytes::from_static(PLUGIN_WIT),
+        wit: bytes::Bytes::from_static(DECLARED_WIT),
         kinds: provider_kinds(),
         opaque: event_kinds(),
-        serve: Vec::new(),
+        serve: if serving {
+            provided::served()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -2062,7 +2184,7 @@ mod tests {
 
     #[test]
     fn witmproxy_declares_every_provider_but_the_logger_and_every_event_kind() {
-        let declared = declaration();
+        let declared = declaration(true);
         assert_eq!(
             declared.kinds,
             [
@@ -2091,7 +2213,40 @@ mod tests {
                 .iter()
                 .all(|k| k.starts_with("witmproxy:plugin/capabilities.handle-event."))
         );
-        assert!(ezcap::env::resolve_package(&declared.wit).is_ok());
+        let resolve = ezcap::env::resolve_package(&declared.wit).expect("a WIT package");
+        // One package carries both: the plugin capabilities, whole (the
+        // resources' methods are what the daemon's environments are built
+        // from), and the served interfaces.
+        let capabilities =
+            ezcap::env::find_interface(&resolve, "witmproxy:plugin", "capabilities", Some("0.0.9"))
+                .expect("the plugin capabilities");
+        assert!(
+            resolve.interfaces[capabilities]
+                .functions
+                .contains_key("[method]local-storage-client.set"),
+            "with its methods"
+        );
+        for (served, pin) in [(provided::PLUGIN_STORAGE, true), (provided::PLUGINS, false)] {
+            let parts = ezcap::Kind::new(served).parse().expect("a kind");
+            assert!(
+                ezcap::env::find_interface(
+                    &resolve,
+                    &parts.package,
+                    &parts.interface,
+                    parts.version.as_deref()
+                )
+                .is_some(),
+                "{served} is in the declaration"
+            );
+            assert!(
+                declared
+                    .serve
+                    .iter()
+                    .any(|s| s.interface == served && s.pin_required == pin)
+            );
+        }
+        assert!(declaration(false).serve.is_empty());
+        assert_eq!(declaration(false).wit, declared.wit, "one digest");
     }
 
     // --------------------------------------------------------------------------

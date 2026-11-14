@@ -236,6 +236,28 @@ completion in flight and the provider stops handing the resource out. With
 `off` neither exists. An owned daemon's `auto` consent refuses both (a
 human decides what spends money: use `surface`, or the tray's daemon).
 
+**What witmproxy serves: `witmproxy:host`.** With a daemon on this machine
+(`embedded`, `child`, `ws://`, `unix:`), witmproxy also serves two
+interfaces to other programs through it (`wit/host/host.wit`): one installed
+plugin's storage (`witmproxy:host/plugin-storage@0.1.0`: `get`, `set`,
+`delete`, `keys`), and the list of installed plugins
+(`witmproxy:host/plugins@0.1.0`: id, publisher fingerprint, version, enabled,
+the capabilities each holds). A program asks the daemon for a grant (the
+human sees "witmproxy", the interface and, for storage, the plugin); the
+daemon admits each call against it and forwards it over witmproxy's own
+socket, with no listener at witmproxy. The plugin is the storage grant's pin
+(`<namespace>/<name>@<publisher>`), never an argument, so a grant reaches
+one plugin's storage, under that plugin's own quotas. The owned daemon's
+`auto` consent refuses these requests (they are not witmproxy's own): use
+`surface`, or the tray's daemon. Over iroh nothing is served yet. From the
+command line:
+
+```sh
+icanhaz witmproxy plugins --daemon unix:<dir>/icanhazd.sock          # one JSON line each, with its `subject`
+icanhaz witmproxy storage keys --plugin <subject> seen/ --daemon …   # one key per line
+icanhaz witmproxy storage get  --plugin <subject> seen/a --daemon …  # the value's bytes
+```
+
 witmproxy saves its copy in its database: a start with the daemon away
 serves from it (after waiting up to 3 s for the daemon, and saying so in the
 log), and the copy's budget counters survive the restart. The tray does not

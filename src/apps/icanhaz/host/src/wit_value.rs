@@ -2382,6 +2382,113 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(100));
         assert_eq!((v, used), (Value::Bytes(body), bytes.len()));
     }
+
+    // --------------------------------------------------------------------------
+    // Arbitrary bytes
+    // --------------------------------------------------------------------------
+
+    /// Bytes a stranger could send: random, or a valid encoding with bytes
+    /// flipped, cut or extended, or a length prefix claiming far more than
+    /// follows. At most `max` bytes.
+    fn hostile_bytes(rng: &mut Rng, tys: &[Ty], max: usize) -> Vec<u8> {
+        let mut bytes = match rng.below(4) {
+            0 => (0..rng.upto(max)).map(|_| rng.next() as u8).collect(),
+            1 => {
+                // A huge element count, then a little of anything.
+                let mut b = Vec::new();
+                encode_uleb(u64::from(u32::MAX) - rng.below(1000), &mut b);
+                b.extend((0..rng.upto(64)).map(|_| rng.next() as u8));
+                b
+            }
+            _ => {
+                let values: Vec<Value> = tys.iter().map(|t| gen_value(rng, t)).collect();
+                let mut b = encode_all(tys, &values);
+                for _ in 0..rng.upto(4) {
+                    if b.is_empty() {
+                        break;
+                    }
+                    let at = rng.below(b.len() as u64) as usize;
+                    match rng.below(3) {
+                        0 => b[at] ^= 1 << rng.below(8),
+                        1 => b.truncate(at),
+                        _ => b.insert(at, rng.next() as u8),
+                    }
+                }
+                b
+            }
+        };
+        bytes.truncate(max);
+        bytes
+    }
+
+    fn encode_uleb(mut x: u64, out: &mut Vec<u8>) {
+        loop {
+            let b = (x & 0x7f) as u8;
+            x >>= 7;
+            if x == 0 {
+                out.push(b);
+                return;
+            }
+            out.push(b | 0x80);
+        }
+    }
+
+    /// Daemon-side review, open item: the decoder against arbitrary bytes,
+    /// bounded. For random signatures and hostile inputs up to 16 KiB: no
+    /// panic; [`check_values`] agrees with [`decode_values`] (the reply check
+    /// and the parameter decode are one walk); a decode that succeeds
+    /// decodes the same from exactly the bytes it consumed (it looked at
+    /// nothing after them); and the work is linear: each decode finishes
+    /// within a budget proportional to its input (generous, for a loaded
+    /// machine; a quadratic walk over 16 KiB is far past it).
+    #[test]
+    fn arbitrary_bytes_never_panic_and_cost_linear_work() {
+        let seed = seed();
+        let mut rng = Rng(seed ^ 0xA5B1_7E5E);
+        let iterations = 4000;
+        let mut decoded = 0;
+        for i in 0..iterations {
+            let tys: Vec<Ty> = (0..1 + rng.upto(2)).map(|_| gen_ty(&mut rng, 4)).collect();
+            let refs: Vec<&Ty> = tys.iter().collect();
+            let input = hostile_bytes(&mut rng, &tys, 16 * 1024);
+            let started = Instant::now();
+            let outcome = std::panic::catch_unwind(|| decode_values(&refs, &input));
+            let took = started.elapsed();
+            let Ok(outcome) = outcome else {
+                panic!("seed {seed}, case {i}: the decoder panicked on {input:02x?} as {tys:?}");
+            };
+            let budget = Duration::from_millis(20) + Duration::from_micros(20) * input.len() as u32;
+            assert!(
+                took < budget,
+                "seed {seed}, case {i}: {} bytes took {took:?}",
+                input.len()
+            );
+            let checked = check_values(&refs, &input);
+            match &outcome {
+                Ok((values, used)) => {
+                    decoded += 1;
+                    assert_eq!(checked, Ok(*used), "seed {seed}, case {i}");
+                    // Compared by their encodings: a NaN is not equal to
+                    // itself.
+                    let (again, n) = decode_values(&refs, &input[..*used])
+                        .unwrap_or_else(|e| panic!("seed {seed}, case {i}: {e}"));
+                    assert_eq!(n, *used, "seed {seed}, case {i}");
+                    assert_eq!(
+                        encode_all(&tys, &again),
+                        encode_all(&tys, values),
+                        "seed {seed}, case {i}"
+                    );
+                }
+                Err(err) => assert_eq!(checked.as_ref().err(), Some(err), "seed {seed}, case {i}"),
+            }
+        }
+        // Enough of the mutated encodings still decode that the success
+        // branch above is exercised, not only the refusals.
+        assert!(
+            decoded > iterations / 20,
+            "seed {seed}: only {decoded} decoded"
+        );
+    }
 }
 
 /// Host review of provided, item 1: a type's size is bounded by a node budget

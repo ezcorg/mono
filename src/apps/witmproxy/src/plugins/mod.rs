@@ -26,6 +26,7 @@ pub mod icanhaz;
 pub mod icanhaz_daemon;
 pub mod limits;
 pub mod mirror;
+pub mod provided;
 pub mod registry;
 
 #[cfg(test)]
@@ -41,6 +42,9 @@ mod adversarial_tests;
 
 #[cfg(test)]
 mod modes_tests;
+
+#[cfg(test)]
+mod provided_tests;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WitmPlugin {
@@ -111,10 +115,15 @@ impl WitmPlugin {
     /// tray, holds none of its grants and reads none of its storage. Within
     /// the daemon's subject grammar when the id is.
     pub fn subject(&self) -> String {
+        format!("{}@{}", self.id(), self.publisher_fingerprint())
+    }
+
+    /// The publisher half of [`WitmPlugin::subject`]: the first 16 bytes of
+    /// the SHA-256 of the key that signed the component, in hex.
+    pub fn publisher_fingerprint(&self) -> String {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(&self.publickey);
-        let fingerprint: String = hex::encode(digest).chars().take(32).collect();
-        format!("{}@{fingerprint}", self.id())
+        hex::encode(digest).chars().take(32).collect()
     }
 
     /// Refuse a namespace or name with `@` or `:` (second host review, 6):

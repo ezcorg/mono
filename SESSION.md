@@ -2102,3 +2102,34 @@ building it:
   inference and process offers read "root icanhaz:nocap/…").
 - `fmtDur` rounds 59m59s up to "60m"; emoji icons are boxes under Xvfb here
   (no emoji font).
+
+`provided`, witmproxy's side (`witmproxy:host` served through the daemon),
+found while building it:
+
+- Plugin storage breaches are recorded under the plugin id `<unknown>`:
+  `PluginRegistry::local_storage_for` makes each persistent client with
+  `LocalStorageClient::new()`, whose breach recorder is
+  `BreachRecorder::new("<unknown>")`, for a plugin's own writes and for
+  `plugin-storage.set` alike.
+- Plugin storage is in memory only: a restarted witmproxy serves every
+  plugin's storage empty (the restart test says so). A caller of
+  `plugin-storage` cannot tell "never written" from "lost on restart".
+- Every `declare_kinds` (once per plugin decision) re-declares `serve`, so
+  the daemon re-registers the routes and logs "serving" twice per
+  interface each time: correct, noisy.
+- The CLI's `icanhaz witmproxy …` cannot tell a refusal at the daemon's
+  gate from witmproxy not being connected (both "incomplete results"):
+  the diagnostic channel provided.md names as next.
+- A test that waits on a child process with `std::process::Command::output`
+  inside `#[tokio::test]` blocks the runtime witmproxy answers on: the
+  daemon's forward then times out at 10 s. `tokio::process` there.
+- `src/apps/witmproxy/build.rs` printed `rerun-if-changed` for `.git` only,
+  so editing `wit/` did not regenerate the declaration until HEAD moved
+  (fixed here: `rerun-if-changed=wit`); its `../../.git/HEAD` path does not
+  name the repository's `.git` from `src/apps/witmproxy` either.
+- `cargo test -p witmproxy --lib` is flaky under load (load average ~11,
+  another build on the machine): one run in three fails one of the tests
+  with real daemons and ten-second waits (`two_plugins_do_not_share_work_in_flight`,
+  `a_saved_copy_is_its_daemons_and_ages`, `annotate_through_a_child_daemon`,
+  and on the base commit `a_short_lease_fails_closed_and_a_returning_daemon_reconciles`),
+  a different one each time; each passes alone.

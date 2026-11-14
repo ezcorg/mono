@@ -290,6 +290,20 @@ impl PluginRegistry {
             .clone()
     }
 
+    /// The storage of the installed plugin whose subject is `subject`, its
+    /// quotas refreshed from that plugin's limits as an event's are: what
+    /// `witmproxy:host/plugin-storage` serves (see
+    /// [`crate::plugins::provided`]). `None` when no installed plugin is
+    /// that subject, so a grant pinned to a plugin since removed (or never
+    /// installed) reaches no storage, not even an empty one.
+    pub(crate) fn installed_storage(&self, subject: &str) -> Option<LocalStorageClient> {
+        let plugins = self.plugins();
+        let plugin = plugins.values().find(|p| p.subject() == subject)?;
+        let storage = self.local_storage_for(subject);
+        storage.update_limits(&self.limits_for(&plugin.limits));
+        Some(storage)
+    }
+
     /// Forget a removed plugin's storage: a later install starts empty.
     /// Its sessions at the daemon go too (released there, best effort).
     fn clear_storage(&self, subject: &str) {

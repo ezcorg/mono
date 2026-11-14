@@ -397,18 +397,23 @@ async fn main() -> anyhow::Result<()> {
         ("local", &local, "kvapp", &kvapp_digest),
         ("websocket", &mux, "kvws", &kvws_digest),
     ] {
-        let token = provided(app, digest)?;
+        // The daemon forwards at most 16 calls of one grant at once (host
+        // review of provided, 9), so the 32 workers hold a grant per eight:
+        // what is measured is the route, not that cap refusing calls.
+        let tokens: Vec<String> = (0..4)
+            .map(|_| provided(app, digest))
+            .collect::<anyhow::Result<_>>()?;
         let iface = format!("{app}:store/kv@0.1.0");
         for (call, calls) in [("fwd small", CALLS), ("fwd 64 KiB", BODY_CALLS)] {
             for inflight in [1usize, 32] {
                 let r = run_with(calls, inflight, {
                     let client = client.clone();
-                    let token = token.clone();
+                    let tokens = tokens.clone();
                     let iface = iface.clone();
                     let body = body.clone();
-                    move || {
+                    move |worker: usize| {
                         let client = client.clone();
-                        let token = token.clone();
+                        let token = tokens[worker / 8 % tokens.len()].clone();
                         let iface = iface.clone();
                         let body = body.clone();
                         async move { forwarded(&client, &iface, &token, call, body).await }
@@ -468,24 +473,25 @@ async fn forwarded(
     Ok(())
 }
 
-/// `calls` calls of `call`, `inflight` at a time, after a warm-up.
+/// `calls` calls of `call`, `inflight` at a time, after a warm-up; `call`
+/// is told which worker (`0..inflight`) makes it.
 async fn run_with<F, Fut>(calls: usize, inflight: usize, call: F) -> anyhow::Result<Run>
 where
-    F: Fn() -> Fut + Clone + Send + 'static,
+    F: Fn(usize) -> Fut + Clone + Send + 'static,
     Fut: std::future::Future<Output = anyhow::Result<()>> + Send,
 {
     for _ in 0..WARMUP {
-        call().await?;
+        call(0).await?;
     }
     let started = Instant::now();
-    let workers = (0..inflight).map(|_| {
+    let workers = (0..inflight).map(|worker| {
         let call = call.clone();
         let n = calls / inflight;
         tokio::spawn(async move {
             let mut latencies = Vec::with_capacity(n);
             for _ in 0..n {
                 let t = Instant::now();
-                call().await?;
+                call(worker).await?;
                 latencies.push(t.elapsed());
             }
             anyhow::Ok(latencies)

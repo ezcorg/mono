@@ -36,23 +36,23 @@ use crate::{PluginRegistry, Runtime, WitmProxy};
 /// A daemon under test: the client witmproxy uses, a second client standing
 /// in for the human editing plugin settings at the tray, an anonymous local
 /// socket on the same daemon when it serves one, and how to stop the daemon.
-struct Under {
-    icanhaz: Icanhaz,
-    tray: Client,
+pub(super) struct Under {
+    pub(super) icanhaz: Icanhaz,
+    pub(super) tray: Client,
     /// How the tray narrows and revokes grants at this daemon.
-    grants: TrayGrants,
-    stranger: Option<Client>,
+    pub(super) grants: TrayGrants,
+    pub(super) stranger: Option<Client>,
     /// Where a daemon somebody else runs listens (`ws://`), so a test can
     /// put another one there.
-    ws: Option<std::net::SocketAddr>,
-    stop: Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>,
+    pub(super) ws: Option<std::net::SocketAddr>,
+    pub(super) stop: Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>,
     /// How the operator configures this daemon (its inference backends,
     /// the annotate rubric), as the tray or `icanhaz config` would.
-    configure: Configure,
+    pub(super) configure: Configure,
     /// The daemon's process, when witmproxy started it (`child`): what a
     /// test stalls with `SIGSTOP`.
-    pid: Option<u32>,
-    _dir: tempfile::TempDir,
+    pub(super) pid: Option<u32>,
+    pub(super) _dir: tempfile::TempDir,
 }
 
 /// The operator's hand on a daemon's own configuration: over the daemon's
@@ -77,7 +77,7 @@ pub(crate) enum Configure {
 /// `broker.revoke`, both acting at the daemon, whose feed then tells the
 /// witmproxy under test as it would tell it of the tray's.
 #[derive(Clone)]
-enum TrayGrants {
+pub(super) enum TrayGrants {
     Wire(Client),
     #[cfg(feature = "embedded")]
     Store(
@@ -87,7 +87,7 @@ enum TrayGrants {
 }
 
 impl TrayGrants {
-    async fn narrow(&self, token: &str, extra: ezcap::Narrowing) {
+    pub(super) async fn narrow(&self, token: &str, extra: ezcap::Narrowing) {
         match self {
             TrayGrants::Wire(client) => {
                 let scope = icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
@@ -111,7 +111,7 @@ impl TrayGrants {
         }
     }
 
-    async fn revoke(&self, token: &str) {
+    pub(super) async fn revoke(&self, token: &str) {
         match self {
             TrayGrants::Wire(client) => Client::call(
                 CONTROL_DEADLINE,
@@ -132,7 +132,7 @@ impl TrayGrants {
     }
 }
 
-fn icanhazd() -> PathBuf {
+pub(super) fn icanhazd() -> PathBuf {
     let path = std::env::var_os("ICANHAZD")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -150,17 +150,17 @@ fn icanhazd() -> PathBuf {
 /// the machine's keychain.
 const DB_KEY: &str = "modes-tests-key";
 
-fn overrides() -> StartOverrides {
+pub(super) fn overrides() -> StartOverrides {
     StartOverrides {
         db_key: Some(DB_KEY.to_string()),
     }
 }
 
-fn ws_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
+pub(super) fn ws_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
     ready.ws.clone().expect("the daemon serves a WebSocket")
 }
 
-fn unix_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
+pub(super) fn unix_of(ready: &crate::plugins::icanhaz_daemon::Ready) -> String {
     let path = ready
         .unix
         .as_ref()
@@ -189,7 +189,7 @@ async fn under_child() -> Under {
 }
 
 /// [`under_child`], its consent `consent` (`--plugins-icanhaz-consent`).
-async fn under_child_consenting(consent: Option<&str>) -> Under {
+pub(super) async fn under_child_consenting(consent: Option<&str>) -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
         mode: Some("child".to_string()),
@@ -226,7 +226,7 @@ async fn under_child_consenting(consent: Option<&str>) -> Under {
 
 /// A daemon somebody else runs (here `icanhazd` on a loopback port), whose
 /// consent approves what it is asked: the human at the tray saying yes.
-async fn tray_daemon(dir: &std::path::Path) -> ChildDaemon {
+pub(super) async fn tray_daemon(dir: &std::path::Path) -> ChildDaemon {
     ChildDaemon::start_with(
         &icanhazd(),
         dir,
@@ -242,7 +242,7 @@ async fn tray_daemon(dir: &std::path::Path) -> ChildDaemon {
     .expect("icanhazd starts")
 }
 
-fn remote(url: &str) -> IcanhazOptions {
+pub(super) fn remote(url: &str) -> IcanhazOptions {
     IcanhazOptions {
         mode: Some(url.to_string()),
         // Not an owned daemon: these are not read, so not refused.
@@ -255,7 +255,7 @@ fn remote(url: &str) -> IcanhazOptions {
 /// [`remote`], finding the daemon's identity file in `dir` (its data
 /// directory), as for a tray on this machine. Every test names one, so none
 /// reads the machine's own `~/.icanhaz`.
-fn remote_at(url: &str, dir: &std::path::Path) -> IcanhazOptions {
+pub(super) fn remote_at(url: &str, dir: &std::path::Path) -> IcanhazOptions {
     IcanhazOptions {
         dir: Some(dir.to_path_buf()),
         ..remote(url)
@@ -267,7 +267,7 @@ fn remote_at(url: &str, dir: &std::path::Path) -> IcanhazOptions {
 /// there (consent at the tray; the reply signed by that identity) and
 /// records the pin once the daemon proved it; witmproxy is then an
 /// application on its socket, so plugin settings live there.
-async fn under_remote() -> Under {
+pub(super) async fn under_remote() -> Under {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -403,7 +403,7 @@ async fn under_embedded() -> Under {
 
 /// [`under_embedded`], its consent `consent` (`--plugins-icanhaz-consent`).
 #[cfg(feature = "embedded")]
-async fn under_embedded_consenting(consent: Option<&str>) -> Under {
+pub(super) async fn under_embedded_consenting(consent: Option<&str>) -> Under {
     let root = tempfile::tempdir().expect("tempdir");
     let options = IcanhazOptions {
         mode: Some("embedded".to_string()),
@@ -438,7 +438,7 @@ async fn under_embedded_consenting(consent: Option<&str>) -> Under {
     }
 }
 
-async fn install(registry: &PluginRegistry, path: &str, widen_content: bool) -> String {
+pub(super) async fn install(registry: &PluginRegistry, path: &str, widen_content: bool) -> String {
     let bytes = std::fs::read(path).expect("plugin built");
     let mut plugin = registry
         .plugin_from_component(bytes)
@@ -1246,13 +1246,13 @@ async fn a_child_listens_on_loopback_only_and_off_needs_nothing() {
 /// the response), whether it ran for the response at all (`witmproxy: res`)
 /// and whether it rewrote the page (its inbound-content comment).
 #[derive(Debug)]
-struct Probe {
-    storage: Option<String>,
-    response_ran: bool,
-    content_ran: bool,
+pub(super) struct Probe {
+    pub(super) storage: Option<String>,
+    pub(super) response_ran: bool,
+    pub(super) content_ran: bool,
 }
 
-async fn probe(client: &reqwest::Client, port: u16, key: &str) -> Probe {
+pub(super) async fn probe(client: &reqwest::Client, port: u16, key: &str) -> Probe {
     let resp = client
         .get(format!("https://127.0.0.1:{port}/"))
         .header("x-witm-probe", key)
@@ -1313,7 +1313,7 @@ async fn wait_for(mirror: &crate::plugins::mirror::Mirror, what: &str, done: imp
 
 /// A registry deciding through `icanhaz`, its grant feed running, and a
 /// proxy in front of it.
-async fn witmproxy_over(
+pub(super) async fn witmproxy_over(
     icanhaz: &Icanhaz,
     db: crate::db::Db,
     ca: &crate::CertificateAuthority,

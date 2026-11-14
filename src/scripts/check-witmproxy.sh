@@ -20,9 +20,10 @@ make -C src/rust/witmproxy-plugin-noshorts
 # built explicitly so a failure here reads as a build failure, not as a confusing test failure inside the suite
 cargo build --release --target wasm32-wasip2 -p witmproxy-plugin-adversarial
 # The icanhaz modes' tests (plugins/modes_tests.rs) run a daemon: `child` and `ws://` start the `icanhazd` binary, and
-# every daemon serves the shipped capability components.
+# every daemon serves the shipped capability components. The `icanhaz` command line is the second client of what witmproxy
+# serves through the daemon (plugins/provided_tests.rs).
 src/apps/icanhaz/scripts/build-wasm.sh
-cargo build --package icanhaz-host --bin icanhazd
+cargo build --package icanhaz-host --bin icanhazd --bin icanhaz
 cargo test --package witmproxy --lib
 cargo test --package witmproxy --lib --features embedded
 # `remote` alone (`embedded` turns it on too): a daemon over iroh, `icanhazd` with iroh on.

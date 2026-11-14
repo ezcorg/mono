@@ -27,7 +27,10 @@ fn main() {
     ezcap_envs();
     plugin_declaration();
 
-    // Rerun when git HEAD changes
+    // Rerun when the WIT changes (printing any `rerun-if-changed` turns off
+    // cargo's default of rerunning on every change in the package), and
+    // when git HEAD does.
+    println!("cargo:rerun-if-changed=wit");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/refs");
 }
@@ -56,23 +59,52 @@ fn ezcap_envs() {
     );
 }
 
-/// Encode the plugin world's WIT (`./wit`, with its dependencies) as a
-/// binary WIT package: what witmproxy declares at icanhaz
-/// (`applications.declare`), so the daemon builds the same admission
-/// environments for the provider kinds that `ezcap_envs` builds here and
-/// the tray can type-check a narrowing. Generated here rather than at start:
-/// the bytes (and so the declaration's digest) are fixed per build, and a
-/// start needs no WIT on disk.
+/// What witmproxy declares at icanhaz (`applications.declare`), as one
+/// binary WIT package: the plugin world's capabilities (`./wit`), so the
+/// daemon builds the same admission environments for the provider kinds
+/// that `ezcap_envs` builds here and the tray can type-check a narrowing,
+/// and the interfaces witmproxy serves to other programs (`./wit/host`,
+/// `witmproxy:host`). Generated here rather than at start: the bytes (and
+/// so the declaration's digest) are fixed per build, and a start needs no
+/// WIT on disk.
+///
+/// A declaration is one package, and these are two: the plugin world's
+/// (versioned with the plugin ABI, which plugin authors build against) and
+/// `witmproxy:host` (its own version, for callers). So the package encoded
+/// is a third, `witmproxy:declaration`, whose one world imports the plugin
+/// capabilities and exports the served interfaces; an encoded package
+/// carries what its worlds name, whole (resources with their methods), so
+/// the daemon resolves both from it. Keeping `witmproxy:host` out of the
+/// plugin package leaves the plugin world exactly what it was.
 fn plugin_declaration() {
     let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default())
-        .join("plugin-wit.wasm");
+        .join("declared-wit.wasm");
     let mut resolve = wit_parser::Resolve::default();
-    let (package, _) = resolve
+    resolve
         .push_dir(&wit)
         .unwrap_or_else(|e| panic!("plugin WIT: resolving {}: {e:#}", wit.display()));
+    let host = wit.join("host");
+    resolve
+        .push_dir(&host)
+        .unwrap_or_else(|e| panic!("host WIT: resolving {}: {e:#}", host.display()));
+    let package = resolve
+        .push_str("declaration.wit", DECLARATION_WIT)
+        .unwrap_or_else(|e| panic!("declaration WIT: {e:#}"));
     let bytes = wit_component::encode(&resolve, package)
-        .unwrap_or_else(|e| panic!("plugin WIT: encoding the package: {e:#}"));
+        .unwrap_or_else(|e| panic!("declaration WIT: encoding the package: {e:#}"));
     std::fs::write(&out, bytes)
-        .unwrap_or_else(|e| panic!("plugin WIT: writing {}: {e}", out.display()));
+        .unwrap_or_else(|e| panic!("declaration WIT: writing {}: {e}", out.display()));
 }
+
+/// The package [`plugin_declaration`] encodes. The versions are the plugin
+/// world's and `witmproxy:host`'s (a mismatch fails the build here).
+const DECLARATION_WIT: &str = r#"
+package witmproxy:declaration@0.1.0;
+
+world declaration {
+    import witmproxy:plugin/capabilities@0.0.9;
+    export witmproxy:host/plugin-storage@0.1.0;
+    export witmproxy:host/plugins@0.1.0;
+}
+"#;

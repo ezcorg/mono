@@ -410,30 +410,47 @@ serves but proved nothing is never sent a call.
 interface, served by an embedded application over the in-memory transport
 and by an application on a proved WebSocket session, called through the
 daemon by a second client with an unrestricted `provided` grant (`get`, and
-`put` of a 64 KiB `list<u8>`). Each forwarded call is two wRPC invocations.
-**Measured under load** (another build on the machine, load average 21 on
-12 cores, the benchmark at nice -15), so the absolute figures are low for
-every row, the store-component rows included (compare the README's, taken
-on a quiet machine); the WebSocket-to-in-memory ratios of the store rows are
-what they were (small, one at a time: 0.77 now, 0.33 then; 64 KiB: 0.38,
-0.43), so the new mux costs nothing visible. Rerun on a quiet machine.
+`put` of a 64 KiB `list<u8>`; `put` answers a `u32`, so its reply is small,
+unlike the store's 64 KiB `greet`, which answers as much). Each forwarded
+call is two wRPC invocations.
+
+Re-measured on 2026-11-14 for witmproxy's side, on a quiet machine (load
+average 1.5 at the start, 1.6 at the end, 12 cores, normal priority). The
+earlier table was taken under load 21 and is replaced. The 32-in-flight
+forwarded rows had stopped running at all since host review item 9 (16
+calls per grant): the 17th call of one grant failed at once and the
+benchmark with it. Its 32 workers now hold a grant per eight.
 
 | transport | call | in flight | calls/s | p50 | p99 |
 |---|---|---|---|---|---|
-| in-memory | store small | 1 | 10,580 | 22 µs | 92 µs |
-| in-memory | store small | 32 | 25,359 | 810 µs | 5.04 ms |
-| in-memory | store 64 KiB | 1 | 10,736 | 81 µs | 225 µs |
-| WebSocket | store small | 1 | 8,159 | 78 µs | 1.10 ms |
-| WebSocket | store small | 32 | 21,380 | 1.01 ms | 5.74 ms |
-| WebSocket | store 64 KiB | 1 | 4,039 | 228 µs | 373 µs |
-| in-memory | forwarded small | 1 | 17,889 | 44 µs | 257 µs |
-| in-memory | forwarded small | 32 | 19,428 | 1.30 ms | 10.47 ms |
-| in-memory | forwarded 64 KiB | 1 | 9,910 | 86 µs | 224 µs |
-| in-memory | forwarded 64 KiB | 32 | 4,247 | 6.91 ms | 18.18 ms |
-| WebSocket | forwarded small | 1 | 8,062 | 119 µs | 253 µs |
-| WebSocket | forwarded small | 32 | 10,371 | 3.39 ms | 5.11 ms |
-| WebSocket | forwarded 64 KiB | 1 | 4,920 | 170 µs | 477 µs |
-| WebSocket | forwarded 64 KiB | 32 | 4,978 | 5.74 ms | 17.96 ms |
+| in-memory | store small | 1 | 41,014 | 22 µs | 52 µs |
+| in-memory | store small | 32 | 80,595 | 325 µs | 1.40 ms |
+| in-memory | store clause | 1 | 41,113 | 22 µs | 44 µs |
+| in-memory | store clause | 32 | 82,344 | 334 µs | 1.45 ms |
+| in-memory | store 64 KiB | 1 | 15,682 | 60 µs | 108 µs |
+| in-memory | store 64 KiB | 32 | 19,073 | 1.17 ms | 6.86 ms |
+| WebSocket | store small | 1 | 15,218 | 63 µs | 101 µs |
+| WebSocket | store small | 32 | 82,154 | 359 µs | 744 µs |
+| WebSocket | store clause | 1 | 14,803 | 65 µs | 101 µs |
+| WebSocket | store clause | 32 | 78,957 | 380 µs | 729 µs |
+| WebSocket | store 64 KiB | 1 | 8,083 | 120 µs | 168 µs |
+| WebSocket | store 64 KiB | 32 | 23,891 | 1.22 ms | 2.86 ms |
+| in-memory | forwarded small | 1 | 29,663 | 31 µs | 56 µs |
+| in-memory | forwarded small | 32 | 73,172 | 421 µs | 884 µs |
+| in-memory | forwarded 64 KiB | 1 | 15,570 | 62 µs | 102 µs |
+| in-memory | forwarded 64 KiB | 32 | 48,366 | 610 µs | 1.25 ms |
+| WebSocket | forwarded small | 1 | 8,905 | 110 µs | 150 µs |
+| WebSocket | forwarded small | 32 | 63,539 | 483 µs | 851 µs |
+| WebSocket | forwarded 64 KiB | 1 | 5,476 | 180 µs | 229 µs |
+| WebSocket | forwarded 64 KiB | 32 | 27,794 | 1.02 ms | 4.49 ms |
+
+Read so: a forwarded call costs about one more invocation than a store
+call (in-memory small, one at a time: 31 µs against 22 µs; over the
+WebSocket 110 µs against 63 µs, the forward being a second round trip on a
+socket), and under 32 in flight the route keeps within 10 to 25 % of the
+store's throughput for small calls. The 64 KiB forwarded rows beat the
+store's because only the parameters are large there. The "forwarded small
+beats store small" row of the earlier table is gone: it was the load.
 
 ### After the merge with the main branch
 
@@ -514,3 +531,173 @@ killed mid-call) (`db0140de`). **Not done:** the decoder against the
 arbitrary-byte fuzzing (the oracle is still wrpc-wasmtime's codec); the
 benchmark was not re-measured (its rows, above, say they were taken under
 load; the "forwarded small beats store small" row is not to be believed).
+All three were done on witmproxy's side (below); the table above is the
+new one.
+
+## As built (witmproxy's side)
+
+witmproxy registers the two interfaces of "What witmproxy registers, and
+why" with the daemon, serves them over its own connection in every mode
+with a daemon that forwards, and a second client (the `icanhaz` command
+line, or any program with a grant) uses them.
+
+### The WIT
+
+`src/apps/witmproxy/wit/host/host.wit`, package `witmproxy:host@0.1.0`, beside
+the plugin world and outside its directory's package (`wit/` resolves as
+before; plugin authors see nothing new):
+
+- `plugin-storage`: `get(grant, key) -> result<option<list<u8>>, string>`,
+  `set(grant, key, value) -> result<_, string>`,
+  `delete(grant, key) -> result<bool, string>`,
+  `keys(grant, prefix) -> result<list<string>, string>`, declared
+  pin-required;
+- `plugins`: `installed(grant) -> result<list<plugin>, string>`, `plugin`
+  being `{id, publisher, version, enabled, capabilities}`, no pin;
+- worlds `provider` (exports both) and `caller` (imports both).
+
+**One declaration, two packages.** A declaration is one binary WIT package
+and the daemon resolves served interfaces and declared kinds from it. The
+plugin world (`witmproxy:plugin@0.0.9`) and `witmproxy:host` are kept apart
+(their versions move for different readers), so `build.rs` encodes a third,
+`witmproxy:declaration@0.1.0`, whose one world imports
+`witmproxy:plugin/capabilities@0.0.9` and exports both served interfaces: an
+encoded package carries what its worlds name, whole, resources with their
+methods, so the daemon builds the plugin kinds' environments exactly as
+before (`the_daemons_environments_accept_exactly_the_scopes_witmproxys_own_accept`
+still passes, and a unit test checks the methods and the served interfaces
+are in it). The bytes are fixed per build: the same digest on every start,
+with or without `serve`.
+
+### Serving
+
+- `plugins/provided.rs`: the handlers, generated by `wit-bindgen-wrpc` from
+  `wit/host` (`Handler<icanhaz_client::Forwarded>`), on a `ProvidedServer`
+  whose invocations each run on a task (`Serving`). The registry is attached
+  after it exists (`Icanhaz::serve`, called by `witm run` right after the
+  registry is built); a call before then is an error result.
+- **Child and socket modes** (`child`, `ws://`, `unix:`): the client is
+  built `.serving(server).declaring(declaration(true))`, so every socket
+  declares (with `serve`) right after its session, and the route follows a
+  reconnect; witmproxy's `changes` long-poll keeps a socket open.
+- **Embedded**: `LocalClient::serve(server)` and one declare at start (the
+  pair never reconnects).
+- **iroh**: not served (the daemon forwards nothing on a remote
+  application's connection yet); the kinds are declared without `serve`,
+  and start logs once that the provided interfaces are local-only. TODO.
+- **`off`**: no daemon, nothing served.
+- **One-off commands** (`witm plugin add`) serve nothing and declare
+  without `serve`: the route follows the last declaring session, so a
+  command's short-lived socket would otherwise take the running proxy's
+  route and leave it pointing at a closed socket.
+
+**What a handler trusts:** the first argument only, parsed as the daemon's
+`CallContext`; the plugin a storage call acts on is its pin, which must be
+the subject of an installed plugin (`<namespace>/<name>@<fingerprint>`),
+else an error result, never an empty store. Storage calls go through the
+plugin's own `LocalStorageClient` (the one its resource uses), its quotas
+refreshed from the plugin's effective limits as for an event; a `set` over
+quota is an error result (the plugin's own `set` hides that from the
+plugin; a caller holding a human's grant is told). `keys` is new to the
+storage client (sorted, under the read lock only for the copy). A value or
+key list near the daemon's 4 MiB reply cap is refused with a reason rather
+than dropped by the daemon. Each call stops when the daemon resets its
+stream (`Forwarded::reset`, selected on); the daemon bounds what is in
+flight and for how long.
+
+`plugins.installed` lists every installed plugin: its id, the publisher
+fingerprint (the subject's suffix), version, whether enabled, and the kind
+paths of the capabilities it holds now (`capability_status`: held at the
+daemon, within the mirror's lease).
+
+**Consent.** `--plugins-icanhaz-consent auto` (the default for an owned
+daemon) approves only what witmproxy proposes for its own plugins, so it
+refuses every other program's request for `witmproxy:host` (the broker's
+fix for `AutoApproveFor`, above). Another program is granted these only
+under `surface` (the human) or at a daemon somebody else runs (the tray).
+The tests use the test-only `test-yes`.
+
+### The second client
+
+`icanhaz witmproxy storage get|set|delete|keys --plugin <subject> …` and
+`icanhaz witmproxy plugins`, from stubs generated from witmproxy's own WIT.
+Each asks for a grant of the one function (`…plugin-storage@0.1.0.get`,
+pinned to the plugin; `--allow` adds a clause), calls through the daemon,
+prints the result (a value's bytes as stored; keys one per line; plugins one
+JSON line each, with the `subject` to pin), and revokes the grant. Specific
+rather than `icanhaz provided call <interface> <function> [json…]`: a
+generic caller needs the served interface's WIT at the client (the daemon
+gives a caller no application's declaration) and a JSON-to-WIT encoder, and
+these two interfaces are all there is to call today.
+
+### Proof
+
+`plugins/provided_tests.rs`, witmproxy (registry, proxy, the
+`wasm-test-component` storage probe) in the test process, a real `icanhazd`:
+
+- one body under a child daemon, a daemon somebody else runs, and (feature
+  `embedded`) the embedded daemon over the in-memory transport: the plugin
+  writes `seen/a` through the proxy; the second client, granted
+  `plugin-storage` pinned to it, reads `1` back through the daemon, `keys`
+  lists it, `set` lands in the plugin's own storage, `delete` says whether
+  it was there; a grant pinned to another installed plugin reads that
+  plugin's (empty) storage; a pin with the plugin's id under another
+  publisher names no installed plugin (an error result); no function has a
+  parameter but `grant` and a key, value or prefix (read from the declared
+  WIT); a forged call context passed as the token is refused; a grant with
+  no pin is refused at the request; a `get` grant under
+  `call.args.key.startsWith("seen/")` serves `seen/a`, refuses `other`, and
+  covers no `keys`; `plugins.installed` lists the plugin with its
+  publisher, version and held capabilities; a `plugins` grant reads no
+  storage; a grant revoked at the daemon is refused at its next call;
+- witmproxy's socket closed while a call is held in its handler: the
+  caller fails at once (well within the 10 s deadline) and the handler
+  hears the reset; witmproxy started again over the same database: the
+  same grant is served with no step by anyone;
+- a one-off command (`start_for_command`) beside the serving proxy declares
+  its kinds and closes, and the proxy is still the one served (with the
+  command declaring `serve`, the call fails: the route had moved to the
+  closed socket);
+- the command line, against a daemon somebody else runs: `get`, `keys`,
+  `plugins`, and a refusal outside its `--allow`, said as such;
+- `plugins/adversarial_tests.rs` unchanged and passing.
+
+Not tested: the provider gone mid-call in embedded mode (the in-memory
+pair cannot be cut from witmproxy's side, and has no reset frame).
+
+The decoder's open item (`host/src/wit_value_stubs_tests.rs`, and
+`arbitrary_bytes_never_panic_and_cost_linear_work` in `wit_value.rs`): the
+caller stubs generated from `witmproxy:host` encode generated arguments
+(captured at the transport), `wit_value` decodes exactly those bytes to
+the arguments and re-encodes them identically; the same bytes, sent to the
+provider stubs over the in-memory transport as the daemon sends them,
+decode there to the same arguments; the provider stubs' replies (records,
+lists, options, errors, bodies past 64 KiB) decode and check as exactly the
+value returned. And 4,000 hostile inputs (random, mutated encodings, huge
+length prefixes; up to 16 KiB) over random signatures: no panic, the reply
+check agrees with the decode, a decode reads nothing past what it consumed,
+and each finishes within a budget linear in its input.
+
+### What hostile parties can now do that they could not before
+
+- **A hostile plugin:** nothing new it does. `witmproxy:host` is not in the
+  plugin world and not a kind a manifest can ask for. What changed is that
+  its storage is reachable by another process with a grant the human gave,
+  pinned to it: whatever the plugin writes, that process reads (and a
+  plugin cannot tell). It cannot reach another plugin's storage this way.
+- **A hostile local client:** with a grant the human gave (consent shows
+  witmproxy, the kind and the plugin's subject), it can read, write, delete
+  and list that one plugin's storage within the grant's clause, including
+  filling the plugin's quota (the plugin's writes then fail quietly, as
+  they do when it fills its quota itself) and writing values the plugin
+  will believe; with a `plugins` grant, learn which plugins are installed,
+  their publishers, versions and held capability kinds. Without a grant:
+  nothing (refused at the daemon's gate, nothing forwarded); it cannot name
+  another plugin, forge the call context, or reach witmproxy's server (no
+  listener; the daemon's streams only, on witmproxy's proved socket).
+- **A hostile remote peer:** the daemon registers served functions on every
+  transport it runs, iroh included, so a paired peer granted the same by
+  the human can do what a local client can, from another machine; an
+  anonymous remote caller is refused at its first frame, as before.
+  witmproxy itself serves nothing over iroh.
+

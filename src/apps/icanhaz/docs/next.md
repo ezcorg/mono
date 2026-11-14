@@ -104,6 +104,27 @@ repository root), not here.
   record each event kind binds, and member-function support in `ezcap` or a
   migration of every installed clause from `request.host()`; the last is a
   breaking change for plugin authors.
+  `provided` route (`provided.md`) is now the generic half: the daemon
+  serves an interface it does not implement, gates each call against a
+  grant with a WIT-driven decoder (no wasmtime store, values only), and
+  forwards it over a connection the provider opened, the token replaced by
+  a call context. What is missing for a peer: a route whose provider is a
+  remote daemon (an iroh connection rather than an application's session,
+  the remote's certificate as the credential), interfaces with resources
+  (the handle registry spanning two processes), streams and futures (the
+  relay buffers values only), the peer's consent to what a remote may ask
+  of its vault, and a diagnostic channel so a caller can tell "denied"
+  from "unreachable".
+- **What applications serve, beyond what witmproxy serves now.** witmproxy
+  serves `witmproxy:host` (one plugin's storage, the plugin list) through
+  the route, and `icanhaz witmproxy …` uses it. Next: serving over iroh
+  (the daemon forwards nothing on a remote application's connection, so
+  witmproxy declares without `serve` there); a generic `icanhaz provided
+  call <interface> <function> [json…]` (it needs the served WIT at the
+  caller, which the daemon does not hand out, and a JSON-to-WIT encoder);
+  plugin storage that survives a witmproxy restart (it is in memory, and a
+  caller reads it empty after one); enabling and disabling plugins, with a
+  scope of their own.
 
 ## Small and known
 
