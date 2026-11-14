@@ -398,21 +398,25 @@ impl Node {
         self.str_value(text).is_some_and(|s| s == want)
     }
 
-    /// The value of the member named `key`, for an object.
+    /// The value of the member named `key`, for an object. Where the key
+    /// repeats, the last: what a browser's `JSON.parse` keeps, so what the
+    /// page shows (fix round, finding 10).
     pub(crate) fn member(&self, text: &str, key: &str) -> Option<&Node> {
         match &self.kind {
             Kind::Object(members) => members
                 .iter()
+                .rev()
                 .find(|m| m.key.str_eq(text, key))
                 .map(|m| &m.value),
             _ => None,
         }
     }
 
-    /// The index, among an object's members, of the member named `key`.
+    /// The index, among an object's members, of the (last) member named
+    /// `key`.
     pub(crate) fn member_index(&self, text: &str, key: &str) -> Option<usize> {
         match &self.kind {
-            Kind::Object(members) => members.iter().position(|m| m.key.str_eq(text, key)),
+            Kind::Object(members) => members.iter().rposition(|m| m.key.str_eq(text, key)),
             _ => None,
         }
     }

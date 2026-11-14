@@ -456,7 +456,7 @@ impl Feed {
     /// The body to send: the original bytes, untouched, when nothing was
     /// removed or marked; otherwise the payload written back in its
     /// original form (a JSON body, a desktop object literal with `<>&`
-    /// escaped as `<` `>` `&`, or a mobile `\x` string),
+    /// escaped as `\u003c` `\u003e` `\u0026`, or a mobile `\x` string),
     /// with everything outside the payload byte for byte as it came.
     pub fn encode(self) -> Vec<u8> {
         if !self.changed {
@@ -672,7 +672,7 @@ const ASSIGNMENTS: &[&[u8]] = &[
 /// `{` of an object literal, or of the first byte inside a string literal.
 ///
 /// Only an assignment that *opens* a `<script>` element counts. Inside the
-/// payloads YouTube writes `<` as `<` (desktop) or `\x3c` (mobile), so
+/// payloads YouTube writes `<` as `\u003c` (desktop) or `\x3c` (mobile), so
 /// no title or description can fake a `<script>` start, and a hostile title
 /// reading `var ytInitialData = {}` cannot make us edit the wrong thing.
 /// The serverContract script's `JSON.parse(window['ytInitialData'])` is
@@ -782,7 +782,22 @@ impl Walker<'_> {
                 {
                     return;
                 }
+                // A key that repeats is the page's only in its last
+                // occurrence; the earlier ones are not walked.
+                let mut later: HashSet<std::borrow::Cow<'_, str>> = HashSet::new();
+                let shadowed: Vec<bool> = members
+                    .iter()
+                    .rev()
+                    .map(|m| m.key.str_value(self.text).is_some_and(|k| !later.insert(k)))
+                    .collect();
                 for (i, member) in members.iter().enumerate() {
+                    if shadowed
+                        .get(members.len() - 1 - i)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
                     let skip = [SKIPPED_RENDERERS, NOT_FEED]
                         .iter()
                         .any(|names| names.iter().any(|n| member.key.str_eq(self.text, n)));
@@ -831,7 +846,8 @@ impl Walker<'_> {
             return Element::Other;
         };
         let named = |key: &Node, names: &[&str]| names.iter().any(|n| key.str_eq(self.text, n));
-        for (i, member) in members.iter().enumerate() {
+        // Last first: a repeated key is its last occurrence.
+        for (i, member) in members.iter().enumerate().rev() {
             let key = &member.key;
             if let Some(name) = ITEM_RENDERERS.iter().find(|n| key.str_eq(self.text, n)) {
                 return Element::Item(name, vec![json::index(i)]);
@@ -856,7 +872,7 @@ impl Walker<'_> {
             else {
                 continue;
             };
-            for (j, inner_member) in inner.iter().enumerate() {
+            for (j, inner_member) in inner.iter().enumerate().rev() {
                 let key = &inner_member.key;
                 if let Some(name) = ITEM_RENDERERS.iter().find(|n| key.str_eq(self.text, n)) {
                     return Element::Item(

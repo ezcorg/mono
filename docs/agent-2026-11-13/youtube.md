@@ -65,7 +65,7 @@ A new crate beside noshorts, `src/rust/witmproxy-plugin-ytfilter`
 - **Remove** by id: delete from the array; a Shorts shelf left empty goes
   too; continuations and wrappers stay.
 - **Re-encode** in the form it came in: desktop as compact JSON with
-  `<` `>` `&` escaped as YouTube does; mobile back into the `\x` string.
+  `<` `>` `&` escaped as YouTube does (`\u003c` `\u003e` `\u0026`); mobile back into the `\x` string.
   A payload nothing was removed from is returned as the original bytes,
   untouched.
 
@@ -197,7 +197,7 @@ dependencies; `quickcheck` and `serde_json` for tests only):
 - `mark` prefixes the title's first string and every `label` /
   `accessibilityText` in the renderer that begins with the title (2 places
   per item on desktop, 3 on mobile); the prefix is JSON-escaped with `<>&`
-  as `<>&`.
+  as `\u003c` `\u003e` `\u0026`.
 - Against `MANIFEST.json` every fixture's items match (ids in order,
   titles, channels, durations, views, ages, badges, kinds), except, as
   asserted: 12 collections skipped (6 + 4 in the rust search, 1 playlist
