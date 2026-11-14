@@ -223,7 +223,10 @@ installed one's. Reinstalling the same component, or an upgrade by the same
 key that asks for no more, asks nothing again; an upgrade that asks for
 more is asked about, and keeps what it had if refused. Plugins in
 `--plugin-dir` are decided the same way. Removing a plugin releases its
-grants there and clears its storage. With `off`, witmproxy's own store is authoritative, as before.
+grants there and clears its storage, also when `witm plugin remove` runs
+with the proxy down (it reaches the daemon as `witm plugin add` does). A
+daemon that cannot be reached does not stop the removal: the command says
+so on stderr, and the proxy's next start (or reconnect) finishes it there. With `off`, witmproxy's own store is authoritative, as before.
 
 **What the daemon serves: `inference` and `annotator`.** A model and a
 labeller are not served by witmproxy at all: their grants are held at the
@@ -290,8 +293,10 @@ a plugin (or replacing it by another publisher's) revokes every grant other
 programs hold on its storage. One caveat: any change under `wit/` changes
 witmproxy's declaration, and after such an upgrade every grant other
 programs hold on these interfaces stops working until asked for again
-(`provided.md`, "Limits of this design"). From the
-command line:
+(`provided.md`, "Limits of this design"). witmproxy trusts the daemon it
+pinned for who a call is for, so that daemon can reach every
+storage-holding plugin's storage; witmproxy answers at most 64 of its
+calls at once and refuses parameters past 4 MiB. From the command line:
 
 ```sh
 icanhaz witmproxy plugins --daemon unix:<dir>/icanhazd.sock          # one JSON line each, with its `subject`

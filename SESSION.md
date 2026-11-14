@@ -2232,3 +2232,16 @@ Owned consent (`owned` stream), found while building:
   `claude-haiku-5-5` call (one item, default rubric). Run tests that start a
   child with the key unset; `allowed_in_child` passes provider variables
   on by design.
+
+Host review 11 (m73), witmproxy's side, found on the way:
+
+- With the provider key exported in the shell, a test that starts a daemon
+  (`an_owned_daemon_with_no_provider_spends_nothing`) sees a configured
+  provider and fails: the test suite reads the caller's environment.
+  Runs need `env -u ICANHAZ_ANTHROPIC_API_KEY`; the tests could clear it
+  for the daemons they start.
+- `a_huge_manifest_string_does_not_make_the_plugin_list_unreachable`
+  failed once under load with SQLite "database is locked" at
+  `register_plugin` (a 5 MiB row while the mirror saves); passed on
+  reruns. The pool has no busy timeout to ride that out.
+

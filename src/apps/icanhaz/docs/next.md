@@ -136,6 +136,17 @@ repository root), not here.
   stops every held storage grant after an upgrade. A served interface in a
   declaration of its own needs the daemon to keep more than one current
   declaration per application.
+- **Bounds on the daemon's streams at an application** (host review 11,
+  finding 5). witmproxy answers at most 64 forwarded calls at once and
+  decodes no parameters past 4 MiB, but the streams a daemon opens are
+  accepted by the client library (`MuxClient::serving`) under the
+  transport's bounds only (1,024 streams a socket, 4 MiB unread each): a
+  cap at accept belongs there.
+- **A content plugin cannot see an upstream failure** (host review 11,
+  finding 6). The host now fails the client's response when a plugin read
+  a failed upstream body, but the guest's stream still just ends: telling
+  it (an error it can read, so it can stop rewriting early) is a change to
+  the plugin WIT.
 
 ## Small and known
 

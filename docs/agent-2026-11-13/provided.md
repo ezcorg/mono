@@ -774,3 +774,16 @@ the proxy still served). Not added: the reuse branch for embedded, which
 serves no socket a command could find, so a command beside an embedded
 daemon is refused by the data directory's lock, not reused.
 
+## Host review 11 (m73)
+
+The operator's last host review read witmproxy's side as landed with the
+fix round. Each finding verified first, with a test that failed before its
+fix, one commit each, on `wip/m73-provided`.
+
+| # | finding | verified | change |
+|---|---|---|---|
+| 4 | `witm plugin remove` through the database fallback released nothing at the daemon and revoked no grant pinned to the plugin; a failed revoke was never retried. | Yes: the fallback's registry had no daemon client and no loaded plugins (it did not even report what it removed). | The fallback reaches the daemon as `witm plugin add` does; a removal learns each subject from the deleted row, revokes other programs' pinned grants first, then releases witmproxy's own; a daemon that cannot be reached leaves the removal done here and said on stderr. Every reconcile (each start and reconnect) finishes removals the daemon did not hear: a subject witmproxy holds grants for (`applications.held`) that is not in the plugin table, nor being installed in this process, is withdrawn, released and left out of the copy. The daemon has no call listing the pins of other programs' grants, so a subject whose own grants were released but whose pin was not is not found; the order above is what keeps an absent daemon from leaving one so. Tests: removed with the proxy down, its own grants gone, the old storage grant refused at the reinstall, a fresh one empty; removed with the daemon unreachable, reconciled at the next start, then the same. |
+| 5 | A hostile daemon reaches every storage-holding plugin's storage, and witmproxy capped nothing itself. | Yes (access by design; no bound at witmproxy). | Said under "What hostile parties can now do". witmproxy answers at most 64 forwarded calls at once (the 65th is an error result at once) and decodes no call's parameters past 4 MiB (no reply). Tests drive witmproxy's server directly, as such a daemon would. The streams before decoding are the transport's to bound (`next.md`). |
+| 6 | An upstream body error reached the browser as a clean, truncated 200 behind a rewriting plugin. | Yes: the test plugin's rewritten page arrived complete-looking. | Built in the host's content plumbing, no WIT change: the body producer records the failure on the content it was read from, and the content's response ends in an error after whatever the guest wrote. Test: a stand-in upstream failing mid-body behind the buffering test plugin fails the client's read; without a plugin, as before (a 200, then the body fails). The guest still sees only an end (`next.md`). |
+| conv. | Bare `?` in `bench_calls.rs`. | Yes. | `.context()` before every `?` in the file. |
+
