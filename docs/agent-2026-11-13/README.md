@@ -36,6 +36,9 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `d11d289e` | witmproxy reaches icanhaz `embedded`, as a `child`, or by `ws://` URL; `icanhaz-client` (the Rust client an application embeds); the applications interface live in a real daemon; the benchmark | decision 1 and 7 | `src/scripts/check-witmproxy.sh` (runs one proof body in the three modes); `cargo run --release -p icanhaz-host --example bench_calls`; `witm --plugins-icanhaz child` with `icanhazd` beside it | landed; Opus-built; code critique found 10 items, fixed |
 | `28aef870` | `ezcap`: every scope is parsed by `ezcap::canon`; only its canonical text is shown, stored, remembered, conjoined and compiled; containment is structural; the membrane refuses non-canonical text | host review finding 1: CEL `//` comments defeated the textual checks, so a paired origin could widen past consent and a budget clause could be shown and not enforced | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap -p annotate-core -p icanhaz-client --lib canon`; `--test membrane` for the property | landed; reproduced first; gated on main; awaiting host re-review |
 | `4e44b00b` | icanhaz: `configuration` is default deny on every transport; applications reach only their own declarations; built-in ones need a `configuration` grant through `configuration-editor`; annotate's goals and policy are private fields; peers can no longer remove or publish components | host review finding 2: "no origin" was treated as trusted, so any local process or iroh peer could read and rewrite annotate's rubric and the inference backends | `src/scripts/check-icanhaz.sh` (runs `host/tests/configuration_daemon.rs` against a real `icanhazd` and the CLI) | landed; reproduced first; gated on main; awaiting host re-review |
+| `cba0eb01` | a child daemon is started with its owner's public key, serves a `0600` Unix socket in its `0700` data directory, and the owner's name can never be registered over the wire; witmproxy has a key pair and proves itself (and checks the daemon) on every socket | host review A1: any local process could register as "witmproxy" at a child daemon | `src/scripts/check-witmproxy.sh` (`a_stranger_cannot_become_witmproxy_at_the_child` and its neighbours run a real `icanhazd`) | landed; reproduced first; awaiting host re-review |
+| `9c4e22ac` | witmproxy enforces the meet of what a plugin proposed and what the daemon returned, never more; in `ws://` mode it registers once, pins the daemon's identity and proves on every connect; non-loopback `ws://` is refused; the mux client cannot redial after it was closed | host review A2: witmproxy adopted whatever scope a daemon (or whoever held its port) returned | the same script (`a_daemon_cannot_widen_what_a_plugin_proposed`, the pin and re-pin tests) | landed; reproduced first; awaiting host re-review |
+| `6fe7720d` | an abandoned handshake closes its socket; the review note in modes.md | follow-up found while fixing A1 | the client crate's tests | landed |
 
 ## The cut taken
 
@@ -137,8 +140,8 @@ stream. No feature work on the lead until 1 and 2 landed.
 | m49/8 | pending-hello table evicts the oldest | the same round | queued |
 | m49/9 | subjects carry bidi characters to the prompt | the same round | queued |
 | m49/10 | conventions in `applications.rs` | the same round | queued |
-| A1 | any local process can register as "witmproxy" at a child daemon | builder running: key pair, owner given at start and never registrable, session on every connect, a Unix socket for the child | building |
-| A2 | witmproxy adopts whatever scope a daemon returns; daemon not authenticated in `ws://` mode | the same builder: never wider than proposed, identity pinned, non-loopback `ws://` refused | building |
+| A1 | any local process can register as "witmproxy" at a child daemon | `cba0eb01` | landed |
+| A2 | witmproxy adopts whatever scope a daemon returns; daemon not authenticated in `ws://` mode | `9c4e22ac` | landed |
 | A3 | one call's spend is not bounded by the budget | inference builder, after A1 and A2 | queued |
 | A4 | the requester sizes the reservation; a dropped stream keeps it on the provider's day | the same | queued |
 | A5 | a grant's counters are not persisted | the same | queued |
@@ -147,6 +150,16 @@ stream. No feature work on the lead until 1 and 2 landed.
 | A8 | ytfilter removes a mixed shelf whole | the `youtube` stream | queued |
 | A9 | conventions | A1/A2 builder for its files; inference builder for the rest | queued |
 | A10 | the benchmark's subscriber is the best case | said beside the numbers in this document | done |
+| B1 | re-review: float equality (`-0.0 == 0.0`) lets a paired origin skip consent for an always-true scope | second hardening round, its own commit | building |
+| B2 | re-review: left-associative chains overflow the stack; any page can abort the daemon | the same round, its own commit | building |
+| B3 | re-review: canonical text is not a fixed point past about 63 nested parentheses | the same round | building |
+| B4 | re-review: a paired re-request gets a fresh budget | with A3 to A5 | queued |
+| C1 | re-review: an `inference` write grant can point `base_url` at its own server and receive the stored key | the same round, its own commit | building |
+| C2 | re-review: `ICANHAZ_CONSENT=auto` approves configuration grants, peers included | the same round, its own commit | building |
+| C3 | re-review: legacy rows with no recorded application are adopted (the impostor itself was A1) | the same round | building |
+| C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | a question for the maintainer (below): what is intended | open |
+| C5 | re-review: "local" means no origin and no peer key, not loopback, so a non-loopback bind makes a remote non-browser client local | recorded; a question for the maintainer | open |
+| C6 | re-review: page and peer refusals tested only at handler level | the same round | building |
 
 ## Unfinished
 
@@ -164,3 +177,17 @@ stream. No feature work on the lead until 1 and 2 landed.
 2. *Answered 2026-11-14 (m48).* The mirror's lease: the default is `0`,
    trust the copy while the daemon is away; a positive lease is the
    opt-in for fail-closed. grants.md has the reasoning.
+3. The component store over the wire (host re-review, C4): any page or
+   peer can list and download installed components (`components.all`,
+   `components.get`); `add` and `fetch` are open where no install gate is
+   set; `remove`, `publish` and `unpublish` are open to any anonymous
+   local process. Components are code, not authority, and the README
+   says "anyone may add one", but listing and removing are different
+   questions. What is intended? The conservative reading (list and get
+   for holders of a grant on that component or the tray; remove and
+   publish for the tray or a grant) is a contained change once decided.
+4. "Local" (host re-review, C5) means "no origin and no peer key". A
+   daemon bound to a non-loopback address therefore treats a remote
+   non-browser client as the anonymous local principal. Should a
+   non-loopback bind refuse anonymous callers outright (everything they
+   could do would need an application session or a peer key)?
