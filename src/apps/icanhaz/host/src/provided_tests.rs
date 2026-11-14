@@ -567,8 +567,14 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
     let max = crate::provided_serve::MAX_IN_FLIGHT;
     let mut stalls = Vec::new();
-    for _ in 0..max {
-        let caller = caller.clone();
+    // Over four sockets: one anonymous socket has a share of streams below
+    // the provider's cap (host review, item 2), and the 65th call must be
+    // refused by the cap, not by its socket.
+    let callers: Vec<Client> = (0..4)
+        .map(|_| Client::from(MuxClient::lazy(&d.ws_url()).expect("url")))
+        .collect();
+    for i in 0..max {
+        let caller = callers[i % callers.len()].clone();
         let token = token.clone();
         stalls.push(tokio::spawn(async move {
             Client::call(CALL, kv::stall(&caller, (), &token)).await

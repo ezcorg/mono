@@ -533,6 +533,18 @@ type MuxTx = icanhaz_client::wire::StreamTx;
 /// (or, embedded, the process it is embedded in) without bound.
 pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 
+/// How many streams a socket may have open before a session was proved on
+/// it (host review of provided, item 2): anonymous sockets (the command
+/// line, a page, a remote caller doing the handshake) need a few at a time,
+/// and with the per-socket figure 16 of them could hold every stream of
+/// [`MAX_STREAMS_PER_DAEMON`]. Once the socket is bound to an application,
+/// [`MAX_STREAMS_PER_SOCKET`].
+pub const MAX_STREAMS_UNPROVED: usize = 64;
+
+/// How long a stream this daemon answered may wait for its client's `end`
+/// before it is forgotten (item 2).
+pub const STREAM_LINGER: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How many invocations one socket may have refused (a remote anonymous
 /// caller's, see `anonymous_may_call`) before it is closed (access round 3,
 /// E11): a client doing the handshake needs none, a confused one a few.
@@ -713,6 +725,12 @@ async fn serve_ws_mux<S>(
     use icanhaz_client::wire::{self, Delivery, Link, Side};
     let (sink, mut stream) = ws.split();
     let (link, outbound) = Link::new(Side::Daemon, socket_limits());
+    // A small share until a session is proved on the socket (item 2).
+    link.set_stream_cap(MAX_STREAMS_UNPROVED);
+    let mut proved = false;
+    // Streams this daemon answered and the client never ended are
+    // forgotten after a while, so no client holds slots by never ending.
+    let mut sweep = tokio::time::interval(STREAM_LINGER / 2);
     let writer = AbortOnDropHandle::new(tokio::spawn(wire::write_loop(sink, outbound)));
 
     // One connection id per socket: every invocation multiplexed over it shares
@@ -733,12 +751,24 @@ async fn serve_ws_mux<S>(
     let mut refusals = 0usize;
     // Every invocation's task, owned by the socket: they end with it.
     let mut invocations = JoinSet::new();
-    while let Some(msg) = stream.next().await {
+    loop {
+        let msg = tokio::select! {
+            msg = stream.next() => msg,
+            _ = sweep.tick() => {
+                link.expire(STREAM_LINGER);
+                continue;
+            }
+        };
+        let Some(msg) = msg else { break };
         let msg = match msg {
             Ok(m) => m,
             Err(_) => break,
         };
         while invocations.try_join_next().is_some() {}
+        if !proved && socket_app(origin.as_deref(), &sessions, conn_id).is_some() {
+            proved = true;
+            link.set_stream_cap(MAX_STREAMS_PER_SOCKET);
+        }
         if msg.is_close() {
             break;
         }

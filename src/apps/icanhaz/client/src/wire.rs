@@ -168,6 +168,10 @@ struct Entry {
     got_end: bool,
     /// Fired when the stream is reset (either way) or the socket dies.
     reset: CancellationToken,
+    /// When this side ended its direction with `end`: a stream the peer
+    /// opened whose handler is done and whose peer never ends it is
+    /// forgotten after a while ([`Link::expire`]).
+    ended_at: Option<tokio::time::Instant>,
 }
 
 struct Table {
@@ -211,6 +215,8 @@ impl Table {
 pub struct Link {
     side: Side,
     limits: Limits,
+    /// The streams the peer may open now ([`Link::set_stream_cap`]).
+    stream_cap: AtomicUsize,
     table: Mutex<Table>,
     client_lane: Lane,
     daemon_lane: Lane,
@@ -289,6 +295,7 @@ impl Link {
                 tx: daemon_tx,
                 budget: Arc::new(Semaphore::new(budget)),
             },
+            stream_cap: AtomicUsize::new(limits.max_streams),
             limits,
         });
         (link, Outbound { client, daemon })
@@ -394,6 +401,7 @@ impl Link {
                 sent_end: false,
                 got_end: false,
                 reset: CancellationToken::new(),
+                ended_at: None,
             },
             rx,
         )
@@ -513,11 +521,8 @@ impl Link {
             };
         }
         // The peer opens a stream.
-        if table.streams.len() >= self.limits.max_streams {
-            return Delivery::Violation(format!(
-                "more than {} streams open",
-                self.limits.max_streams
-            ));
+        if table.streams.len() >= self.stream_cap() {
+            return Delivery::Violation(format!("more than {} streams open", self.stream_cap()));
         }
         let (entry, rx) = Self::entry();
         let shared = self.take_shared();
@@ -578,9 +583,49 @@ impl Link {
         };
         if !entry.sent_end {
             entry.sent_end = true;
+            entry.ended_at = Some(tokio::time::Instant::now());
             self.control(id, frame(id, END, &[]));
         }
         self.settle(&mut table, id);
+    }
+
+    /// How many streams the peer may have open on this socket from now on
+    /// (at most [`Limits::max_streams`]): a daemon gives an unproved socket
+    /// a small share and raises it once a session is proved.
+    pub fn set_stream_cap(&self, cap: usize) {
+        self.stream_cap
+            .store(cap.min(self.limits.max_streams), Ordering::Release);
+    }
+
+    fn stream_cap(&self) -> usize {
+        self.stream_cap.load(Ordering::Acquire)
+    }
+
+    /// Forget every stream the peer opened whose handler here ended it more
+    /// than `linger` ago and whose peer never ended its side: its slot (on
+    /// this socket and in the shared count) is free again, its id kept as a
+    /// tombstone. A peer that never sends its `end` cannot hold slots for
+    /// good (host review of provided, item 2). Returns how many went.
+    pub fn expire(&self, linger: std::time::Duration) -> usize {
+        let now = tokio::time::Instant::now();
+        let mut table = lock(&self.table);
+        let stale: Vec<u32> = table
+            .streams
+            .iter()
+            .filter(|(id, e)| {
+                !self.side.opens(**id)
+                    && e.sent_end
+                    && !e.got_end
+                    && e.ended_at.is_some_and(|at| at + linger <= now)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &stale {
+            table.streams.remove(id);
+            self.give_shared();
+            table.bury(*id);
+        }
+        stale.len()
     }
 
     /// The read half of `id` went away.
@@ -982,5 +1027,41 @@ mod tests {
         let Stream { tx: mut atx, .. } = accepted_stream;
         let err = atx.write_all(b"late").await.expect_err("writes fail");
         assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+
+    /// A stream the peer opened, answered here, and never ended by the
+    /// peer: forgotten after the linger, its slot given back.
+    #[tokio::test(start_paused = true)]
+    async fn an_answered_stream_the_peer_never_ends_is_forgotten() {
+        let shared = Arc::new(AtomicUsize::new(0));
+        let (daemon, _out) = Link::new(
+            Side::Daemon,
+            Limits {
+                shared: Some((Arc::clone(&shared), 10)),
+                ..Limits::default()
+            },
+        );
+        let mut open = 3u32.to_le_bytes().to_vec();
+        open.extend_from_slice(&[DATA, 1]);
+        let Delivery::Opened { stream, .. } = daemon.deliver(Bytes::from(open)) else {
+            panic!("opened");
+        };
+        // The handler answers and ends; the peer never sends its end.
+        drop(stream);
+        assert_eq!((daemon.live(), shared.load(Ordering::Acquire)), (1, 1));
+        let linger = std::time::Duration::from_secs(30);
+        assert_eq!(daemon.expire(linger), 0, "not before the linger");
+        tokio::time::advance(linger).await;
+        assert_eq!(daemon.expire(linger), 1);
+        assert_eq!((daemon.live(), shared.load(Ordering::Acquire)), (0, 0));
+        // Its late end is harmless.
+        let mut end = 3u32.to_le_bytes().to_vec();
+        end.push(END);
+        assert!(matches!(daemon.deliver(Bytes::from(end)), Delivery::Done));
     }
 }

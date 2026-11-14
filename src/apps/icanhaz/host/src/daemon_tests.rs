@@ -278,8 +278,9 @@ async fn a_stopped_daemon_fails_calls_at_once_and_the_mux_client_is_back_after_a
     forward.task.abort();
 }
 
-/// One socket cannot open invocations without bound: past
-/// `MAX_STREAMS_PER_SOCKET` open at once, the daemon closes it. (And the
+/// One socket cannot open invocations without bound: past its share
+/// (`MAX_STREAMS_UNPROVED` for an anonymous socket, `MAX_STREAMS_PER_SOCKET`
+/// once a session is proved) open at once, the daemon closes it. (And the
 /// daemon answers the mux client's keepalive pings: a socket idle across
 /// several of them is still the same socket.)
 #[tokio::test]
@@ -315,7 +316,9 @@ async fn a_socket_opening_too_many_streams_is_closed() {
         frame.extend_from_slice(&[0, 0, 5]);
         tokio_websockets::Message::binary(bytes::Bytes::from(frame))
     };
-    let cap = crate::serve::MAX_STREAMS_PER_SOCKET as u32;
+    // An anonymous socket's share (host review of provided, item 2); a
+    // socket bound to an application gets `MAX_STREAMS_PER_SOCKET`.
+    let cap = crate::serve::MAX_STREAMS_UNPROVED as u32;
     for id in 1..=cap {
         ws.feed(open(id)).await.expect("send");
     }

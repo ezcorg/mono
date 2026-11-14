@@ -328,3 +328,34 @@ async fn a_control_plane_handler_whose_caller_reset_is_dropped() {
         () = check => {}
     }
 }
+
+/// Host review of provided, item 2: the daemon-wide stream cap could be
+/// hoarded by anonymous sockets (sixteen of them holding 1,024 streams
+/// each, never ending them). A socket nobody proved a session on gets a
+/// small share: one stream past it closes the socket.
+#[tokio::test]
+async fn an_unproved_socket_has_a_small_share_of_streams() {
+    let srv = Arc::new(MuxServer::default());
+    let addr = mux_daemon(srv).await;
+    let mut ws = raw_socket(addr).await;
+    let share = MAX_STREAMS_UNPROVED as u32;
+    // Each frame opens a stream whose invocation header never completes.
+    for id in 1..=share {
+        ws.feed(frame(id, 0, &[0, 5])).await.expect("send");
+    }
+    ws.flush().await.expect("flush");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), ws.next())
+            .await
+            .is_err(),
+        "at its share the socket is still served"
+    );
+    ws.send(frame(share + 1, 0, &[0, 5])).await.expect("send");
+    let next = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .expect("closed promptly");
+    assert!(
+        matches!(next, None | Some(Err(_))) || next.is_some_and(|m| m.is_ok_and(|m| m.is_close())),
+        "one more closes it"
+    );
+}
