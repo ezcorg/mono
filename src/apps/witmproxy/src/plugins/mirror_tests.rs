@@ -369,7 +369,7 @@ fn a_lease_lapses_without_an_answer_and_none_never_does() {
     let old = Lease {
         limit_ms: 1_000,
         start,
-        answered_ms: AtomicU64::new(0),
+        answered_ms: std::sync::atomic::AtomicI64::new(0),
         answered_unix: AtomicU64::new(0),
         closed: std::sync::atomic::AtomicBool::new(false),
     };
@@ -396,7 +396,7 @@ fn past_the_lease_nothing_daemon_held_admits() {
         start: Instant::now()
             .checked_sub(Duration::from_secs(60))
             .expect("the clock is past a minute"),
-        answered_ms: AtomicU64::new(0),
+        answered_ms: std::sync::atomic::AtomicI64::new(0),
         answered_unix: AtomicU64::new(0),
         closed: std::sync::atomic::AtomicBool::new(false),
     });

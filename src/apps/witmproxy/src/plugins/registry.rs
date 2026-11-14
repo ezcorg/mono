@@ -721,6 +721,7 @@ impl PluginRegistry {
             // Saved in witmproxy's database (F8), so a start with the daemon
             // away serves what was last known.
             mirror.save_in(self.db.clone());
+            mirror.of_daemon(icanhaz.identity().map(str::to_string));
             mirror
         });
         self.icanhaz = icanhaz.map(Arc::new);

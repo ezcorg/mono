@@ -90,7 +90,9 @@ pub struct Lease {
     limit_ms: u64,
     start: Instant,
     /// When the daemon last answered, in milliseconds since `start`.
-    answered_ms: AtomicU64,
+    /// Negative when a saved copy was answered before this process started
+    /// (its age is carried over: second host review, 7).
+    answered_ms: std::sync::atomic::AtomicI64,
     /// The same, as wall-clock seconds, for the saved copy (F8).
     answered_unix: AtomicU64,
     /// Set while the mirror cannot be trusted whatever the lease (its feed
@@ -105,7 +107,7 @@ impl Lease {
         Self {
             limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
             start: Instant::now(),
-            answered_ms: AtomicU64::new(0),
+            answered_ms: std::sync::atomic::AtomicI64::new(0),
             answered_unix: AtomicU64::new(0),
             closed: std::sync::atomic::AtomicBool::new(false),
         }
@@ -124,16 +126,39 @@ impl Lease {
     pub fn holds(&self) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (self.limit_ms == 0
-                || self
-                    .now_ms()
+                || i64::try_from(self.now_ms())
+                    .unwrap_or(i64::MAX)
                     .saturating_sub(self.answered_ms.load(Ordering::Acquire))
-                    <= self.limit_ms)
+                    <= i64::try_from(self.limit_ms).unwrap_or(i64::MAX))
     }
 
     /// The daemon answered (a poll, a reconcile): the lease runs from now.
     fn answered(&self) {
-        self.answered_ms.store(self.now_ms(), Ordering::Release);
+        self.answered_ms.store(
+            i64::try_from(self.now_ms()).unwrap_or(i64::MAX),
+            Ordering::Release,
+        );
         self.answered_unix.store(unix_now(), Ordering::Release);
+    }
+
+    /// How long ago the daemon last answered.
+    pub fn answered_age(&self) -> Duration {
+        let now = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        let age = now.saturating_sub(self.answered_ms.load(Ordering::Acquire));
+        Duration::from_millis(u64::try_from(age).unwrap_or(0))
+    }
+
+    /// The daemon last answered `age` ago (a saved copy's): the lease runs
+    /// from then, not from now.
+    fn answered_ago(&self, age: Duration) {
+        let now = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        let age = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+        self.answered_ms
+            .store(now.saturating_sub(age), Ordering::Release);
+        self.answered_unix.store(
+            unix_now().saturating_sub(u64::try_from(age / 1000).unwrap_or(0)),
+            Ordering::Release,
+        );
     }
 }
 
@@ -359,6 +384,9 @@ pub struct Mirror {
     published: arc_swap::ArcSwap<Snapshot>,
     /// Where the copy is saved (witmproxy's database; F8), once set.
     saved_in: Mutex<Option<crate::db::Db>>,
+    /// The identity of the daemon the copy is of (second host review, 7):
+    /// saved with it, and a saved copy of another daemon's is discarded.
+    origin: Mutex<Option<String>>,
     /// Held from before a save's snapshot until its commit, so saves land
     /// in the order their snapshots were taken and an older one never
     /// commits over a newer (second host review, 5).
@@ -388,6 +416,7 @@ impl Mirror {
             closed_why: Mutex::new(None),
             published: arc_swap::ArcSwap::from_pointee(Snapshot::default()),
             saved_in: Mutex::new(None),
+            origin: Mutex::new(None),
             saving: tokio::sync::Mutex::new(()),
         })
     }
@@ -1068,6 +1097,11 @@ struct SavedGrant {
 /// is away is not held up for long.
 pub const FIRST_RECONCILE: Duration = Duration::from_secs(3);
 
+#[cfg(test)]
+pub(crate) fn unix_now_for_test() -> u64 {
+    unix_now()
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1077,6 +1111,19 @@ fn unix_now() -> u64 {
 impl Mirror {
     /// Save the copy in `db` from now on (after each reconcile and feed
     /// round, and after each install's decisions).
+    /// The daemon (by identity) whose grants this copy is of.
+    pub fn of_daemon(&self, identity: Option<String>) {
+        *self.origin.lock().unwrap_or_else(|e| e.into_inner()) = identity;
+    }
+
+    fn origin(&self) -> String {
+        self.origin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_default()
+    }
+
     pub fn save_in(&self, db: crate::db::Db) {
         *self.saved_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(db);
     }
@@ -1162,6 +1209,13 @@ impl Mirror {
         .execute(&mut *tx)
         .await
         .context("save when the daemon last answered")?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO icanhaz_mirror_meta (key, value) VALUES ('identity', ?)",
+        )
+        .bind(self.origin())
+        .execute(&mut *tx)
+        .await
+        .context("save whose copy it is")?;
         tx.commit().await.context("commit the saved copy")?;
         Ok(())
     }
@@ -1178,6 +1232,23 @@ impl Mirror {
         use anyhow::Context as _;
         use icanhaz_broker::broker::GrantKind as _;
         use sqlx::Row as _;
+        // A copy of another daemon's grants (another address, pin, or a
+        // reset store) is not this one's word on anything: discarded.
+        let saved_origin: String =
+            sqlx::query("SELECT value FROM icanhaz_mirror_meta WHERE key = 'identity'")
+                .fetch_optional(&db.pool)
+                .await
+                .context("read whose copy it is")?
+                .and_then(|row| row.try_get::<String, _>("value").ok())
+                .unwrap_or_default();
+        if saved_origin != self.origin() {
+            warn!(saved = %saved_origin, now = %self.origin(), "the saved copy of icanhaz grants is another daemon's; discarded");
+            sqlx::query("DELETE FROM icanhaz_mirror")
+                .execute(&db.pool)
+                .await
+                .context("discard another daemon's copy")?;
+            return Ok(0);
+        }
         let rows = sqlx::query("SELECT token, revision, held, counters FROM icanhaz_mirror")
             .fetch_all(&db.pool)
             .await
@@ -1262,8 +1333,11 @@ impl Mirror {
         if stale {
             self.close("the saved copy is older than the lease; waiting for icanhaz");
         }
+        // The lease runs from when the daemon last answered the copy, not
+        // from this start (second host review, 7).
         if let Some(at) = answered {
-            self.lease.answered_unix.store(at, Ordering::Release);
+            self.lease
+                .answered_ago(Duration::from_secs(now_unix.saturating_sub(at)));
         }
         self.bump();
         Ok(held)
