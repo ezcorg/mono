@@ -788,6 +788,15 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
     pub icanhaz_pin: Option<String>,
 
+    /// embedded, child, ws://, unix:: how many seconds witmproxy's copy of
+    /// its plugins' grants is trusted after icanhaz last answered. The
+    /// default, 0, trusts it for as long as the daemon is away, so a filter
+    /// keeps working through an outage; a positive lease fails closed
+    /// instead: past it, plugins' daemon-held capabilities admit nothing and
+    /// their event capabilities do not match until icanhaz answers again.
+    #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
+    pub icanhaz_lease: Option<u64>,
+
     /// Plugin execution timeout in milliseconds (default: 10000). Set to 0 for no timeout.
     #[arg(
         long = "timeout-ms",
@@ -1378,6 +1387,15 @@ pub struct PluginScopedConfig {
     /// `unix:` socket's directory, or `~/.icanhaz`), else refuses to start.
     #[arg(long = "plugins-icanhaz-pin", env = "PLUGINS_ICANHAZ_PIN")]
     pub icanhaz_pin: Option<String>,
+
+    /// embedded, child, ws://, unix:: how many seconds witmproxy's copy of
+    /// its plugins' grants is trusted after icanhaz last answered. The
+    /// default, 0, trusts it for as long as the daemon is away, so a filter
+    /// keeps working through an outage; a positive lease fails closed
+    /// instead: past it, plugins' daemon-held capabilities admit nothing and
+    /// their event capabilities do not match until icanhaz answers again.
+    #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
+    pub icanhaz_lease: Option<u64>,
 }
 
 impl PluginScopedConfig {
@@ -1396,6 +1414,7 @@ impl PluginScopedConfig {
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
+            lease: self.icanhaz_lease,
         }
     }
 }
@@ -1418,6 +1437,9 @@ pub struct IcanhazOptions {
     /// `--plugins-icanhaz-pin`: the identity to trust for a daemon somebody
     /// else runs.
     pub pin: Option<String>,
+    /// `--plugins-icanhaz-lease`: seconds the mirror is trusted after the
+    /// daemon last answered; unset or `0` for as long as it is away.
+    pub lease: Option<u64>,
 }
 
 impl PluginConfig {
@@ -1430,6 +1452,7 @@ impl PluginConfig {
             bind: self.icanhaz_bind.clone(),
             consent: self.icanhaz_consent.clone(),
             pin: self.icanhaz_pin.clone(),
+            lease: self.icanhaz_lease,
         }
     }
 }

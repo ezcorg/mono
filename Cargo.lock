@@ -13145,6 +13145,8 @@ dependencies = [
  "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wit-bindgen 0.61.1",
+ "wit-component 0.254.0",
+ "wit-parser 0.254.0",
  "wrpc-transport",
  "zeroize",
 ]

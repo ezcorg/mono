@@ -746,14 +746,21 @@ fn a_hundred_host_allow_list_and_a_hundred_narrowings_work() {
                 .is_err()
         );
     }
-    let mut at = mint(&mut m, "true");
+    // A hundred narrowings of one grant, in place (a lineage is at most
+    // `MAX_ANCESTORS` deep since host review m49/5, so a hundred children
+    // is no longer possible; the text grows the same way either way).
+    let at = mint(&mut m, "true");
     for i in 0..100 {
-        at = narrow(
-            &mut m,
-            &at,
-            &Narrowing::allow(format!("call.args.key != 'z{i}'")),
-        );
+        if let Err(e) = m.rescope(&at, &Narrowing::allow(format!("call.args.key != 'z{i}'"))) {
+            panic!("rescope {i}: {e}");
+        }
     }
     assert!(m.admit(&at, &Call::new("get").arg("key", "a")).is_ok());
     assert!(m.admit(&at, &Call::new("get").arg("key", "z42")).is_err());
+    // And a chain of children stops at the bound.
+    let mut child = mint(&mut m, "true");
+    for _ in 0..ezcap::MAX_ANCESTORS {
+        child = narrow(&mut m, &child, &Narrowing::allow("true"));
+    }
+    assert!(m.narrow(&child, &Narrowing::allow("true")).is_err());
 }

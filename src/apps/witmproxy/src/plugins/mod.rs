@@ -12,7 +12,7 @@ use crate::events::Event;
 use crate::{
     Runtime,
     db::{Db, Insert},
-    plugins::capabilities::Capability,
+    plugins::capabilities::{Authority, Capability},
     wasm::bindgen::{
         InputSchema, PluginManifest, UserInput, exports::witmproxy::plugin::witm_plugin::Tag,
         witmproxy::plugin::capabilities::Capability as WitCapability,
@@ -25,6 +25,7 @@ pub mod grants;
 pub mod icanhaz;
 pub mod icanhaz_daemon;
 pub mod limits;
+pub mod mirror;
 pub mod registry;
 
 #[cfg(test)]
@@ -97,15 +98,26 @@ impl WitmPlugin {
     /// minted as membrane instances (type-checking `allow` against their
     /// interface). A scope that does not compile refuses the whole plugin.
     pub fn compile_capability_scope_expressions(
+        self,
+        env: &'static cel_cxx::Env,
+        grants: &grants::Grants,
+    ) -> Result<Self> {
+        self.compile_scopes(env, grants, Authority::Proxy)
+    }
+
+    /// [`WitmPlugin::compile_capability_scope_expressions`] for whoever
+    /// holds the plugin's grants (see [`Authority`]).
+    pub fn compile_scopes(
         mut self,
         env: &'static cel_cxx::Env,
         grants: &grants::Grants,
+        authority: Authority,
     ) -> Result<Self> {
         let id = self.id();
         let compiled = self
             .capabilities
             .iter_mut()
-            .try_for_each(|c| c.compile_scope_expression(env, grants, &id));
+            .try_for_each(|c| c.compile_under(env, grants, &id, authority));
         if let Err(e) = compiled {
             // A plugin whose scopes do not compile is not installed, and
             // holds none of the grants issued for the capabilities before
@@ -131,6 +143,7 @@ impl WitmPlugin {
         runtime: &Runtime,
         env: &'static cel_cxx::Env<'static>,
         grants: &grants::Grants,
+        authority: Authority,
     ) -> Result<Self> {
         // TODO: consider failure modes (invalid/non-compiling component, etc.)
         let component_bytes: Vec<u8> = plugin_row.try_get("component")?;
@@ -226,7 +239,7 @@ impl WitmPlugin {
             });
         }
 
-        plugin = plugin.compile_capability_scope_expressions(env, grants)?;
+        plugin = plugin.compile_scopes(env, grants, authority)?;
         Ok(plugin)
     }
 
@@ -235,6 +248,17 @@ impl WitmPlugin {
         engine: &wasmtime::Engine,
         env: &'static cel_cxx::Env<'static>,
         grants: &grants::Grants,
+    ) -> Result<Vec<Self>> {
+        Self::all_under(db, engine, env, grants, Authority::Proxy).await
+    }
+
+    /// [`WitmPlugin::all`] for whoever holds the plugins' grants.
+    pub async fn all_under(
+        db: &mut Db,
+        engine: &wasmtime::Engine,
+        env: &'static cel_cxx::Env<'static>,
+        grants: &grants::Grants,
+        authority: Authority,
     ) -> Result<Vec<Self>> {
         let rows = query(
             "
@@ -252,7 +276,7 @@ impl WitmPlugin {
 
         let mut plugins = Vec::new();
         for row in rows {
-            match WitmPlugin::from_db_row(row, db, &runtime, env, grants).await {
+            match WitmPlugin::from_db_row(row, db, &runtime, env, grants, authority).await {
                 Ok(plugin) => plugins.push(plugin),
                 Err(e) => {
                     error!(
@@ -281,7 +305,30 @@ impl WitmPlugin {
     /// Whether this plugin handles `event` for anonymous traffic: it is
     /// globally enabled and [`WitmPlugin::matches_scope`].
     pub fn can_handle(&self, event: &dyn Event) -> bool {
-        self.enabled && self.matches_scope(event)
+        self.can_handle_with(event, None)
+    }
+
+    /// [`WitmPlugin::can_handle`], deciding through `mirror` when the
+    /// plugin's grants are held at icanhaz.
+    pub fn can_handle_with(&self, event: &dyn Event, mirror: Option<&mirror::Mirror>) -> bool {
+        self.enabled && self.matches_scope_with(event, mirror)
+    }
+
+    /// [`WitmPlugin::matches_scope`], deciding through `mirror` when the
+    /// plugin's grants are held at icanhaz: an event capability matches when
+    /// the mirror holds a grant for it in force, under its lease, whose
+    /// compiled `when` (the meet of the proposal and the daemon's scope)
+    /// admits the event. Without a mirror, the capability's own program.
+    pub fn matches_scope_with(&self, event: &dyn Event, mirror: Option<&mirror::Mirror>) -> bool {
+        let Some(mirror) = mirror else {
+            return self.matches_scope(event);
+        };
+        let kind = event.capability();
+        let id = self.id();
+        self.capabilities
+            .iter()
+            .filter(|cap| cap.inner.kind == kind && cap.granted)
+            .any(|cap| mirror.event_admits(&id, &cap.inner.kind, event))
     }
 
     /// Whether `event` falls within a granted event capability's scope,

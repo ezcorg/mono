@@ -1257,6 +1257,9 @@ impl ResolvedCli {
             let registry = Arc::new(registry);
             // Settings edited at the tray app reach plugins within a few seconds.
             Arc::clone(&registry).spawn_settings_sync(std::time::Duration::from_secs(3));
+            // Grants narrowed or revoked there reach them as the feed
+            // delivers (the task lives as long as the runtime).
+            drop(registry.spawn_grant_feed());
             Some(registry)
         } else {
             None

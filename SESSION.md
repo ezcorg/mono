@@ -1929,3 +1929,31 @@ Found by the token accounting round (host review A3-A7, B4, 2026-11-14):
 - `Providers::load_day` drops every ledger entry older than yesterday,
   providers' and peers' alike; a completion still settling against one
   then only reaches the store.
+
+Found while building the grants stream's witmproxy half:
+
+- `broker.revoke` returns nothing on the wire, so a bearer never hears that
+  its revocation did not persist (the handler now awaits its own write and
+  the invocation's error is logged at the daemon). A `result` in the WIT
+  would fix it; that is a WIT change for the daemon and its fixtures.
+- A child daemon that dies is never restarted by witmproxy (modes'
+  decision: its client is closed so nobody else on the socket is trusted).
+  With grants held there, plugins then run from the mirror (lease 0) or
+  stop (a lease) until witmproxy restarts. A supervised restart, re-pinned
+  from the new ready line, is the missing piece.
+- A plugin's `Capability.granted` in witmproxy's database is what was
+  decided at install; with a daemon the mirror decides at every call, so a
+  grant revoked at the tray still shows `granted` in witmproxy's API and
+  `witm plugin list`. The API should read the mirror.
+- `witm plugin add` with `--plugins-icanhaz child` starts a second child on
+  the running proxy's data directory (a pre-existing modes issue); with
+  grants at the daemon the two processes race on the store.
+- The mirror finds a plugin's grant by scanning its entries per event and
+  per resource build (tens of entries in practice); an index by (plugin,
+  kind) is a TODO if plugin counts grow.
+- `PluginRegistry::discard_plugin` is now async (it releases at the
+  daemon); a failed install of a brand-new plugin whose release does not
+  reach the daemon leaves grants there that enforce nothing here (no plugin
+  proposes them) until the tray revokes them.
+- The quota of 4,096 live grants per principal is counted by a scan at
+  every issue: fine at today's sizes, linear in the store.

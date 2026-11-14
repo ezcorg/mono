@@ -573,6 +573,10 @@ mod embedded {
         task: tokio_util::task::AbortOnDropHandle<anyhow::Result<()>>,
         client: icanhaz_client::LocalClient,
         ready: Ready,
+        /// The daemon's grant store and pairings: what a tray in this
+        /// process lists, narrows and revokes through.
+        grants: std::sync::Arc<std::sync::Mutex<GrantStore>>,
+        pairings: std::sync::Arc<std::sync::Mutex<Pairings>>,
     }
 
     impl EmbeddedDaemon {
@@ -610,10 +614,11 @@ mod embedded {
             let services = Services::open_in(dir, key)
                 .await
                 .context("open the embedded daemon's store")?;
+            let (grants, pairings) = (GrantStore::shared(), Pairings::shared());
             let mut task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(daemon::run(
                 config,
-                GrantStore::shared(),
-                Pairings::shared(),
+                std::sync::Arc::clone(&grants),
+                std::sync::Arc::clone(&pairings),
                 Hosts::shared(),
                 consent,
                 services,
@@ -648,7 +653,19 @@ mod embedded {
                 task,
                 client,
                 ready,
+                grants,
+                pairings,
             })
+        }
+
+        /// The daemon's grant store, as a tray in this process holds it.
+        pub fn grants(&self) -> &std::sync::Arc<std::sync::Mutex<GrantStore>> {
+            &self.grants
+        }
+
+        /// The daemon's pairings, which the tray's narrow and revoke forget.
+        pub fn pairings(&self) -> &std::sync::Arc<std::sync::Mutex<Pairings>> {
+            &self.pairings
         }
 
         pub fn client(&self) -> icanhaz_client::LocalClient {

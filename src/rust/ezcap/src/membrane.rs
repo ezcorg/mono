@@ -390,10 +390,10 @@ impl Membrane {
     ) -> Result<InstanceId, MembraneError> {
         // The child's ancestors are its parent's plus the parent: refused
         // before anything is compiled or counted.
-        if let Some(parent) = &parent {
-            if self.lineage_ids(parent).len() > MAX_ANCESTORS {
-                return Err(MembraneError::TooDeep);
-            }
+        if let Some(parent) = &parent
+            && self.lineage_ids(parent).len() > MAX_ANCESTORS
+        {
+            return Err(MembraneError::TooDeep);
         }
         let (when, allow) = self.compile(&scope)?;
         let id = InstanceId(format!("i-{}", self.next));

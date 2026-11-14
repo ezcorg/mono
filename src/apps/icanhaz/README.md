@@ -97,7 +97,10 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   asks for grants on behalf of subjects (its plugins), and follows a change
   feed (`changes`, a long-poll) to mirror them. The grants live here: the
   tray lists, narrows in place and revokes them, and they survive a restart.
-  A page or a peer never binds a session.
+  A page or a peer never binds a session. A subject is an identifier,
+  `[A-Za-z0-9@/_.:+-]{1,128}` (what a plugin id is), never free text.
+  witmproxy holds its plugins' grants here this way in every mode with a
+  daemon (see its README).
 
 ## Repository layout
 
@@ -170,7 +173,11 @@ sends `temperature` (current Claude models refuse a non-default one).
 
 Grants persist when a certificate names them or an application holds them,
 through one ordered writer: a revocation lands after the issue it revokes,
-and the tray's revoke and narrow answer once the change is on disk. A
+and the tray's revoke and narrow answer once the change is on disk. Each
+operation hears whether its own writes landed, and only its own: a failure
+is never reported to whoever wrote next. A grant is narrowed at most eight
+times below its root (`narrow`, `redeem`), and one principal holds at most
+4,096 live grants (`quota` past that). A
 persisted grant whose environment is gone (a declaration removed, a scope
 that no longer compiles) is dropped at restore, never kept unscoped.
 

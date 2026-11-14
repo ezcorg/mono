@@ -39,9 +39,76 @@ use crate::{PluginRegistry, Runtime, WitmProxy};
 struct Under {
     icanhaz: Icanhaz,
     tray: Client,
+    /// How the tray narrows and revokes grants at this daemon.
+    grants: TrayGrants,
     stranger: Option<Client>,
+    /// Where a daemon somebody else runs listens (`ws://`), so a test can
+    /// put another one there.
+    ws: Option<std::net::SocketAddr>,
     stop: Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>,
     _dir: tempfile::TempDir,
+}
+
+/// The tray's narrow and revoke, at the daemon. An embedded daemon's grant
+/// store is in this process, and the tray holds it (`rescope_and_unpair`,
+/// `revoke_and_unpair`, what the tray app calls). A child or a daemon
+/// somebody else runs is another process: there the stand-in is a second
+/// session of witmproxy's (`applications.restrict`) and the bearer's
+/// `broker.revoke`, both acting at the daemon, whose feed then tells the
+/// witmproxy under test as it would tell it of the tray's.
+enum TrayGrants {
+    Wire(Client),
+    #[cfg(feature = "embedded")]
+    Store(
+        Arc<std::sync::Mutex<icanhaz_broker::broker::GrantStore>>,
+        Arc<std::sync::Mutex<icanhaz_broker::broker::Pairings>>,
+    ),
+}
+
+impl TrayGrants {
+    async fn narrow(&self, token: &str, extra: ezcap::Narrowing) {
+        match self {
+            TrayGrants::Wire(client) => {
+                let scope = icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
+                    when: extra.when.unwrap_or_else(|| "true".to_string()),
+                    allow: extra.allow.unwrap_or_else(|| "true".to_string()),
+                };
+                let narrowed = Client::call(
+                    CONTROL_DEADLINE,
+                    icanhaz_client::applications::restrict(client, (), token, &scope),
+                )
+                .await
+                .expect("the tray reaches the daemon");
+                assert!(narrowed.is_ok(), "narrowed: {narrowed:?}");
+            }
+            #[cfg(feature = "embedded")]
+            TrayGrants::Store(grants, pairings) => {
+                icanhaz_broker::broker::rescope_and_unpair(grants, pairings, token, &extra)
+                    .await
+                    .expect("narrowed");
+            }
+        }
+    }
+
+    async fn revoke(&self, token: &str) {
+        match self {
+            TrayGrants::Wire(client) => Client::call(
+                CONTROL_DEADLINE,
+                icanhaz_client::broker::revoke(client, (), token),
+            )
+            .await
+            .expect("the tray reaches the daemon"),
+            #[cfg(feature = "embedded")]
+            TrayGrants::Store(grants, pairings) => {
+                assert!(
+                    icanhaz_broker::broker::revoke_and_unpair(grants, pairings, token)
+                        .await
+                        .expect("revoked"),
+                    "it was live"
+                );
+            }
+        }
+    }
 }
 
 fn icanhazd() -> PathBuf {
@@ -116,7 +183,9 @@ async fn under_child() -> Under {
     Under {
         icanhaz: running.icanhaz,
         tray: as_witmproxy(root.path(), daemon.ready()),
+        grants: TrayGrants::Wire(as_witmproxy(root.path(), daemon.ready())),
         stranger: Some(Client::mux(&unix_of(daemon.ready())).expect("url")),
+        ws: None,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
     }
@@ -186,17 +255,26 @@ async fn under_remote() -> Under {
         "the proved identity is recorded: {pins}"
     );
     let key = icanhaz::application_key(&root).expect("witmproxy's key");
-    let tray = Client::Mux(
-        MuxClient::authenticated(
-            &url,
-            Session::new(APPLICATION, key, FixedPin(daemon.ready().identity)),
+    let tray = || {
+        Client::Mux(
+            MuxClient::authenticated(
+                &url,
+                Session::new(APPLICATION, key.clone(), FixedPin(daemon.ready().identity)),
+            )
+            .expect("url"),
         )
-        .expect("url"),
-    );
+    };
     Under {
         icanhaz: running.icanhaz,
-        tray,
+        tray: tray(),
+        grants: TrayGrants::Wire(tray()),
         stranger: Some(Client::mux(&url).expect("url")),
+        ws: Some(
+            url.trim_start_matches("ws://")
+                .trim_end_matches('/')
+                .parse()
+                .expect("an address"),
+        ),
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: dir,
     }
@@ -217,9 +295,18 @@ async fn under_embedded() -> Under {
         .expect("not off");
     let daemon = running.daemon.expect("witmproxy owns it");
     assert_eq!(daemon.ready().ws, None, "no listener unless one is named");
+    let crate::plugins::icanhaz_daemon::Daemon::Embedded(embedded) = &daemon else {
+        panic!("an embedded daemon")
+    };
+    let grants = TrayGrants::Store(
+        Arc::clone(embedded.grants()),
+        Arc::clone(embedded.pairings()),
+    );
     Under {
         tray: running.icanhaz.client().clone(),
+        grants,
         stranger: None,
+        ws: None,
         icanhaz: running.icanhaz,
         stop: Box::new(move || Box::pin(daemon.stop())),
         _dir: root,
@@ -386,7 +473,7 @@ async fn stop_and_see_calls_fail(
         registry.consent_for(&mut noop).await.is_err(),
         "nothing is granted by a daemon that is not there"
     );
-    registry.discard_plugin(noop);
+    registry.discard_plugin(noop).await;
     assert!(
         t.elapsed() < Duration::from_secs(5),
         "failed promptly: {:?}",
@@ -789,7 +876,12 @@ async fn a_daemon_with_another_identity_at_the_pinned_address_is_refused_until_p
     }];
     assert!(
         pinned_elsewhere
-            .decide("@ezco/noop", "log", &mut caps, |_, _| Ok(()))
+            .decide(
+                &crate::plugins::mirror::for_tests(),
+                "@ezco/noop",
+                "log",
+                &mut caps
+            )
             .await
             .is_err()
     );
@@ -975,7 +1067,12 @@ async fn a_local_tray_is_reached_over_its_unix_socket() {
     }];
     running
         .icanhaz
-        .decide("@ezco/noshorts", "r", &mut caps, |_, _| Ok(()))
+        .decide(
+            &crate::plugins::mirror::for_tests(),
+            "@ezco/noshorts",
+            "r",
+            &mut caps,
+        )
         .await
         .expect("reachable");
     assert!(caps[0].granted);
@@ -1009,4 +1106,541 @@ async fn a_child_listens_on_loopback_only_and_off_needs_nothing() {
             .expect("off reads no daemon option")
             .is_none()
     );
+}
+
+// ==============================================================================
+// The grants witmproxy holds at the daemon
+// ==============================================================================
+
+/// What one request through the proxy says the test plugin did: its storage
+/// probe's outcome (`x-witm-storage`, absent when the plugin did not run for
+/// the response), whether it ran for the response at all (`witmproxy: res`)
+/// and whether it rewrote the page (its inbound-content comment).
+#[derive(Debug)]
+struct Probe {
+    storage: Option<String>,
+    response_ran: bool,
+    content_ran: bool,
+}
+
+async fn probe(client: &reqwest::Client, port: u16, key: &str) -> Probe {
+    let resp = client
+        .get(format!("https://127.0.0.1:{port}/"))
+        .header("x-witm-probe", key)
+        .send()
+        .await
+        .expect("the proxy answers");
+    assert!(resp.status().is_success(), "{}", resp.status());
+    let header = |name: &str| {
+        resp.headers()
+            .get(name)
+            .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+    };
+    let storage = header("x-witm-storage");
+    let response_ran = header("witmproxy").as_deref() == Some("res");
+    let body = resp.text().await.expect("a body");
+    Probe {
+        storage,
+        response_ran,
+        content_ran: body.contains("Processed by `wasm-test-component`"),
+    }
+}
+
+/// Wait (at most ten seconds) until `done` holds of the mirror, waking on
+/// each change it makes: no sleeps.
+async fn wait_for(mirror: &crate::plugins::mirror::Mirror, what: &str, done: impl Fn() -> bool) {
+    let mut changes = mirror.subscribe();
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while !done() {
+            changes.changed().await.expect("the mirror lives");
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "the mirror never saw: {what}");
+}
+
+/// A registry deciding through `icanhaz`, its grant feed running, and a
+/// proxy in front of it.
+async fn witmproxy_over(
+    icanhaz: &Icanhaz,
+    db: crate::db::Db,
+    ca: &crate::CertificateAuthority,
+    config: crate::config::AppConfig,
+) -> (Arc<PluginRegistry>, WitmProxy, tokio::task::JoinHandle<()>) {
+    let mut registry =
+        PluginRegistry::new(db, Runtime::try_default().expect("runtime")).expect("registry");
+    registry.set_icanhaz(Some(icanhaz.clone()));
+    registry.load_plugins().await.expect("plugins load");
+    let registry = Arc::new(registry);
+    let feed = registry.spawn_grant_feed().expect("a daemon, so a feed");
+    let mut proxy = WitmProxy::new(ca.clone(), Some(Arc::clone(&registry)), config);
+    proxy.start().await.expect("proxy starts");
+    (registry, proxy, feed)
+}
+
+/// The proof body, in each mode with a daemon. A plugin is called in a loop
+/// through the proxy while, at the daemon, its storage grant is narrowed
+/// (its next out-of-scope call is `denied` with the scope's sentence, an
+/// in-scope one passes) and revoked (`unavailable`), a narrowing of an event
+/// grant whose `when` does not compile here disables it, and an event grant
+/// is revoked (the plugin stops being run for those events). Each delay from
+/// the change at the daemon to the mirror holding it is measured and
+/// printed. Then: a revocation that races an install, what a local process
+/// without the key can see, and the daemon going away with the default
+/// lease (the plugin keeps working from the mirror, the proxy answers).
+async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
+    use crate::plugins::mirror::Mirror;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db, &ca, config).await;
+    let mirror: Arc<Mirror> = Arc::clone(registry.mirror().expect("a mirror"));
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
+    let port = target.listen_addr().port();
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),
+        Protocol::Http2,
+    )
+    .await;
+    let storage = CapabilityKind::LocalStorage;
+    let response = CapabilityKind::HandleEvent(EventKind::Response);
+    let content = CapabilityKind::HandleEvent(EventKind::InboundContent);
+    let token_of = |kind: &CapabilityKind| mirror.held_for(&id, kind).expect("held").0;
+
+    // Called in a loop, and every call in scope passes.
+    for i in 0..3 {
+        let p = probe(&client, port, &format!("in/{i}")).await;
+        assert_eq!(p.storage.as_deref(), Some("ok"), "{p:?}");
+        assert!(p.response_ran && p.content_ran, "{p:?}");
+    }
+
+    // Narrowed at the daemon.
+    let t = Instant::now();
+    under
+        .grants
+        .narrow(
+            &token_of(&storage),
+            ezcap::Narrowing::allow(r#"call.args.key.startsWith("in/")"#),
+        )
+        .await;
+    wait_for(&mirror, "the narrowing", || {
+        mirror
+            .enforced_scope(&id, &storage)
+            .is_some_and(|s| s.allow.contains("in/"))
+    })
+    .await;
+    let narrowed = t.elapsed();
+    let p = probe(&client, port, "out/1").await;
+    let denied = p.storage.expect("the plugin ran");
+    assert!(
+        denied.starts_with("denied: ") && denied.contains("in/"),
+        "the scope's sentence: {denied}"
+    );
+    assert_eq!(
+        probe(&client, port, "in/9").await.storage.as_deref(),
+        Some("ok")
+    );
+
+    // Revoked at the daemon.
+    let t = Instant::now();
+    under.grants.revoke(&token_of(&storage)).await;
+    wait_for(&mirror, "the revocation", || {
+        !mirror.enforces(&id, &storage)
+    })
+    .await;
+    let revoked = t.elapsed();
+    assert_eq!(
+        probe(&client, port, "in/10").await.storage.as_deref(),
+        Some("unavailable")
+    );
+
+    // A narrowing whose `when` does not compile against witmproxy's event
+    // environment disables the capability: the plugin no longer runs for
+    // responses.
+    let t = Instant::now();
+    under
+        .grants
+        .narrow(
+            &token_of(&response),
+            ezcap::Narrowing::when("nonsense.x == 1"),
+        )
+        .await;
+    wait_for(&mirror, "the uncompilable narrowing", || {
+        !mirror.enforces(&id, &response)
+    })
+    .await;
+    let disabled = t.elapsed();
+    let p = probe(&client, port, "in/11").await;
+    assert!(!p.response_ran && p.storage.is_none(), "{p:?}");
+
+    // An event capability revoked: the plugin stops being run for content.
+    assert!(probe(&client, port, "in/12").await.content_ran);
+    let t = Instant::now();
+    under.grants.revoke(&token_of(&content)).await;
+    wait_for(&mirror, "the event revocation", || {
+        !mirror.enforces(&id, &content)
+    })
+    .await;
+    let event_revoked = t.elapsed();
+    assert!(!probe(&client, port, "in/13").await.content_ran);
+
+    println!(
+        "revocation delay at the daemon to the mirror ({mode}): narrowed {narrowed:?}, \
+         revoked {revoked:?}, `when` disabled {disabled:?}, event revoked {event_revoked:?}"
+    );
+    for delay in [narrowed, revoked, disabled, event_revoked] {
+        assert!(delay < Duration::from_secs(2), "{delay:?}");
+    }
+
+    // A revocation racing an install: the feed delivers it before the
+    // `request-for` reply is applied (the daemon half's after-issue hook,
+    // at the other end), and the reply then mirrors nothing.
+    let racer = "@ezco/racer";
+    mirror.set_proposals(
+        racer,
+        &[crate::plugins::capabilities::Capability {
+            inner: crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability {
+                kind: storage,
+                scope: crate::wasm::bindgen::ezco::ezcap::types::Scope {
+                    when: "true".to_string(),
+                    allow: "true".to_string(),
+                },
+            },
+            granted: true,
+            when: None,
+            token: None,
+        }],
+    );
+    let reply = under
+        .icanhaz
+        .request_for(racer, &storage, &ezcap::Scope::unrestricted(), "race")
+        .await
+        .expect("answers")
+        .expect("approved");
+    under.grants.revoke(&reply.token).await;
+    wait_for(&mirror, "the racing revocation", || {
+        mirror.is_revoked(&reply.token)
+    })
+    .await;
+    mirror.apply_reply(reply).await;
+    assert!(!mirror.enforces(racer, &storage), "not mirrored");
+
+    // A local process without witmproxy's key: past the handshake every
+    // `applications` call is refused, plugin settings are out of reach,
+    // and `broker.granted` lists none of witmproxy's grants.
+    let tokens: Vec<String> = [&response, &content]
+        .into_iter()
+        .chain([&CapabilityKind::HandleEvent(EventKind::Request)])
+        .filter_map(|k| mirror.held_for(&id, k).map(|(t, _)| t))
+        .collect();
+    assert!(!tokens.is_empty());
+    if let Some(stranger) = &under.stranger {
+        use icanhaz_client::applications as apps;
+        let held = Client::call(CONTROL_DEADLINE, apps::held(stranger, ()))
+            .await
+            .expect("reached");
+        assert!(
+            matches!(held, Err(icanhaz_client::broker::Denied::NotAuthorized)),
+            "{held:?}"
+        );
+        let asked = Client::call(
+            CONTROL_DEADLINE,
+            apps::request_for(
+                stranger,
+                (),
+                &id,
+                &icanhaz_client::bindings::broker::icanhaz::nocap::types::CapabilityKind::Provided(
+                    icanhaz_client::bindings::broker::icanhaz::nocap::types::ProvidedRequest {
+                        kind: icanhaz::kind_path(&storage),
+                        app: APPLICATION.to_string(),
+                        pinned: Some(id.clone()),
+                        declaration: None,
+                    },
+                ),
+                &icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
+                    when: "true".to_string(),
+                    allow: "true".to_string(),
+                },
+                "i am witmproxy",
+            ),
+        )
+        .await
+        .expect("reached");
+        assert!(
+            matches!(asked, Err(icanhaz_client::broker::Denied::NotAuthorized)),
+            "{asked:?}"
+        );
+        for token in &tokens {
+            let restricted = Client::call(
+                CONTROL_DEADLINE,
+                apps::restrict(
+                    stranger,
+                    (),
+                    token,
+                    &icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
+                        when: "false".to_string(),
+                        allow: "true".to_string(),
+                    },
+                ),
+            )
+            .await
+            .expect("reached");
+            assert!(restricted.is_err(), "{restricted:?}");
+        }
+        let settings = Client::call(
+            CONTROL_DEADLINE,
+            configuration::configured(stranger, (), &icanhaz::owner_prefix(&id)),
+        )
+        .await
+        .expect("reached");
+        assert!(settings.is_err(), "{settings:?}");
+        let granted = Client::call(
+            CONTROL_DEADLINE,
+            icanhaz_client::broker::granted(stranger, ()),
+        )
+        .await
+        .expect("reached");
+        assert!(
+            !granted.iter().any(|g| tokens.contains(&g.id)),
+            "witmproxy's grants are not the stranger's: {granted:?}"
+        );
+    }
+
+    // Reinstalled (what was revoked is asked for again), then the daemon
+    // goes away. With the default lease the plugin's locally served
+    // capabilities keep working from the mirror, and the proxy answers.
+    install(&registry, &test_component_path().expect("built"), true).await;
+    let p = probe(&client, port, "in/14").await;
+    assert_eq!(p.storage.as_deref(), Some("ok"), "{p:?}");
+    let held_before = mirror.held_for(&id, &storage).expect("held").0;
+    (under.stop)().await;
+    let p = probe(&client, port, "in/15").await;
+    assert_eq!(p.storage.as_deref(), Some("ok"), "kept working: {p:?}");
+    assert!(p.response_ran && p.content_ran, "{p:?}");
+
+    // A daemon with another identity where it was: refused, and nothing
+    // from it is adopted (the mirror is as it was, and still serves).
+    if let Some(addr) = under.ws {
+        let impostor_dir = tempfile::tempdir().expect("tempdir");
+        let impostor = tray_daemon_on(impostor_dir.path(), addr).await;
+        let refused = under.icanhaz.held().await.expect_err("another identity");
+        assert!(icanhaz_client::session::is_refused(&refused), "{refused:#}");
+        assert_eq!(mirror.held_for(&id, &storage).expect("held").0, held_before);
+        assert_eq!(
+            probe(&client, port, "in/16").await.storage.as_deref(),
+            Some("ok")
+        );
+        impostor.stop().await;
+    }
+    feed.abort();
+    proxy.shutdown().await;
+    target.shutdown().await;
+}
+
+/// A daemon somebody else runs, at `addr`, deciding `auto`.
+async fn tray_daemon_on(dir: &std::path::Path, addr: std::net::SocketAddr) -> ChildDaemon {
+    ChildDaemon::start_with(
+        &icanhazd(),
+        dir,
+        Some(addr),
+        ConsentMode::Auto,
+        None,
+        &[
+            ("ICANHAZ_DB_KEY", DB_KEY.into()),
+            ("ICANHAZ_CONSENT", "auto".into()),
+        ],
+    )
+    .await
+    .expect("icanhazd starts")
+}
+
+#[tokio::test]
+async fn grants_are_held_at_a_child_daemon() {
+    the_daemon_holds_the_plugins_grants(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn grants_are_held_at_a_daemon_somebody_else_runs() {
+    the_daemon_holds_the_plugins_grants(under_remote().await, "ws://").await;
+}
+
+#[cfg(feature = "embedded")]
+#[tokio::test]
+async fn grants_are_held_at_an_embedded_daemon() {
+    the_daemon_holds_the_plugins_grants(under_embedded().await, "embedded").await;
+}
+
+/// With a short lease (`--plugins-icanhaz-lease 1`), a daemon that goes away
+/// takes the plugin's daemon-held capabilities with it after the lease (its
+/// storage is `unavailable`, its event capabilities stop matching), while
+/// the proxy keeps answering; when the daemon is back the feed reconciles
+/// and they come back, without reinstalling the plugin. This test waits on
+/// the lease itself: up to five seconds, polling every 100 ms, for the
+/// lapse to show.
+#[tokio::test]
+async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let daemon = tray_daemon(&tray_dir).await;
+    let url = ws_of(daemon.ready());
+    let addr: std::net::SocketAddr = url.trim_start_matches("ws://").parse().expect("addr");
+    let options = IcanhazOptions {
+        lease: Some(1),
+        ..remote_at(&url, &tray_dir)
+    };
+    let running = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("a url is a mode")
+        .expect("not off");
+    assert_eq!(running.icanhaz.lease(), Duration::from_secs(1));
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&running.icanhaz, db, &ca, config).await;
+    let mirror = Arc::clone(registry.mirror().expect("a mirror"));
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
+    let port = target.listen_addr().port();
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),
+        Protocol::Http2,
+    )
+    .await;
+    assert_eq!(
+        probe(&client, port, "a").await.storage.as_deref(),
+        Some("ok")
+    );
+
+    daemon.stop().await;
+    let lapsed = Instant::now();
+    let mut p = probe(&client, port, "b").await;
+    while p.response_ran && lapsed.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        p = probe(&client, port, "b").await;
+    }
+    assert!(
+        !p.response_ran && !p.content_ran && p.storage.is_none(),
+        "past the lease the plugin's event capabilities match nothing: {p:?}"
+    );
+    let admission = mirror.provider_admission(&id, &CapabilityKind::LocalStorage);
+    assert!(matches!(
+        crate::wasm::admit_for_test(&admission, "get", vec![("key", "b".into())], 0),
+        Err(crate::wasm::bindgen::ezco::ezcap::types::CapabilityError::Unavailable)
+    ));
+
+    // Back, on the same address with the same store: reconciled, and the
+    // capabilities are back without a reinstall.
+    let reconciles = mirror.reconciles();
+    let back = tray_daemon_on(&tray_dir, addr).await;
+    wait_for(&mirror, "a reconcile with the returning daemon", || {
+        mirror.reconciles() > reconciles
+    })
+    .await;
+    let p = probe(&client, port, "c").await;
+    assert_eq!(p.storage.as_deref(), Some("ok"), "{p:?}");
+    feed.abort();
+    proxy.shutdown().await;
+    target.shutdown().await;
+    back.stop().await;
+}
+
+/// witmproxy restarted with its daemon's data (a child here, started again
+/// over the same directory, refusing every consent): the plugin's grants
+/// are reconciled from `held()` with no second consent. Restarted over a
+/// daemon whose store was wiped: its capabilities stay ungranted.
+#[tokio::test]
+async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let root = tempfile::tempdir().expect("tempdir");
+    let child = |consent: &str| IcanhazOptions {
+        mode: Some("child".to_string()),
+        bin: Some(icanhazd()),
+        consent: Some(consent.to_string()),
+        ..Default::default()
+    };
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
+    let port = target.listen_addr().port();
+
+    let first = icanhaz::start_with(&child("auto"), root.path(), &overrides())
+        .await
+        .expect("starts")
+        .expect("not off");
+    let (registry, mut proxy, feed) =
+        witmproxy_over(&first.icanhaz, db.clone(), &ca, config.clone()).await;
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let held_first = registry
+        .mirror()
+        .expect("a mirror")
+        .held_for(&id, &CapabilityKind::LocalStorage)
+        .expect("held")
+        .0;
+    feed.abort();
+    proxy.shutdown().await;
+    drop(registry);
+    first.daemon.expect("owned").stop().await;
+
+    // Again, over the same data; the daemon now refuses every consent.
+    let again = icanhaz::start_with(&child("deny"), root.path(), &overrides())
+        .await
+        .expect("starts")
+        .expect("not off");
+    let (registry, mut proxy, feed) =
+        witmproxy_over(&again.icanhaz, db.clone(), &ca, config.clone()).await;
+    let mirror = Arc::clone(registry.mirror().expect("a mirror"));
+    wait_for(&mirror, "the reconciled grants", || {
+        mirror.enforces(&id, &CapabilityKind::LocalStorage)
+    })
+    .await;
+    assert_eq!(
+        mirror
+            .held_for(&id, &CapabilityKind::LocalStorage)
+            .expect("held")
+            .0,
+        held_first,
+        "the same grant, not a second consent"
+    );
+    let client = create_client(
+        ca.clone(),
+        &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),
+        Protocol::Http2,
+    )
+    .await;
+    let p = probe(&client, port, "a").await;
+    assert_eq!(p.storage.as_deref(), Some("ok"), "{p:?}");
+    feed.abort();
+    proxy.shutdown().await;
+    drop(registry);
+    again.daemon.expect("owned").stop().await;
+
+    // Over a wiped daemon: nothing is held, so nothing is granted.
+    std::fs::remove_dir_all(root.path().join("icanhaz")).expect("wiped");
+    let wiped = icanhaz::start_with(&child("auto"), root.path(), &overrides())
+        .await
+        .expect("starts")
+        .expect("not off");
+    let (registry, mut proxy, feed) = witmproxy_over(&wiped.icanhaz, db, &ca, config).await;
+    let mirror = Arc::clone(registry.mirror().expect("a mirror"));
+    wait_for(&mirror, "a reconcile", || mirror.reconciles() > 0).await;
+    assert!(!mirror.enforces(&id, &CapabilityKind::LocalStorage));
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.proxy_listen_addr().expect("bound")),
+        Protocol::Http2,
+    )
+    .await;
+    let p = probe(&client, port, "b").await;
+    assert!(
+        !p.response_ran && p.storage.is_none() && !p.content_ran,
+        "fail closed: {p:?}"
+    );
+    feed.abort();
+    proxy.shutdown().await;
+    target.shutdown().await;
+    wiped.daemon.expect("owned").stop().await;
 }

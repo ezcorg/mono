@@ -54,6 +54,17 @@ pub enum Admission {
         token: String,
         caller: ezcap::Caller,
     },
+    /// Every call is admitted through a grant witmproxy holds at icanhaz, in
+    /// its copy (see [`crate::plugins::mirror`]): under the copy's lease, then
+    /// against the grant's `allow` as the daemon holds it, met with what the
+    /// plugin proposed. A lapsed lease, or a grant revoked since, is
+    /// `Unavailable`.
+    Mirrored {
+        grants: Grants,
+        token: String,
+        caller: ezcap::Caller,
+        lease: Arc<crate::plugins::mirror::Lease>,
+    },
     /// No grant backs the resource: the capability was granted but its scope
     /// was never compiled into the store, or the resource was built outside
     /// the registry. Every call is `Unavailable`.
@@ -67,6 +78,24 @@ pub enum Admission {
 }
 
 impl Admission {
+    /// Admission through a daemon-held grant's copy, under `lease`.
+    pub fn mirrored(
+        grants: Grants,
+        token: String,
+        plugin_id: &str,
+        lease: Arc<crate::plugins::mirror::Lease>,
+    ) -> Self {
+        Self::Mirrored {
+            grants,
+            token,
+            caller: ezcap::Caller {
+                plugin: Some(plugin_id.to_string()),
+                ..Default::default()
+            },
+            lease,
+        }
+    }
+
     pub fn new(grants: Grants, token: String, plugin_id: &str) -> Self {
         Self::Granted {
             grants,
@@ -94,6 +123,18 @@ fn admit(
             token,
             caller,
         } => (grants, token, caller),
+        Admission::Mirrored {
+            grants,
+            token,
+            caller,
+            lease,
+        } => {
+            // One atomic load and a clock read: no lock, no await.
+            if !lease.holds() {
+                return Err(CapabilityError::Unavailable);
+            }
+            (grants, token, caller)
+        }
         Admission::Denied => return Err(CapabilityError::Unavailable),
         #[cfg(test)]
         Admission::Unchecked => return Ok(()),
@@ -107,6 +148,17 @@ fn admit(
         Err(Denied::OutOfScope(sentences)) => Err(CapabilityError::Denied(sentences)),
         Err(_) => Err(CapabilityError::Unavailable),
     }
+}
+
+/// [`admit`], for tests elsewhere in the crate (the mirror's).
+#[cfg(test)]
+pub(crate) fn admit_for_test(
+    admission: &Admission,
+    method: &str,
+    args: Vec<(&str, ezcap::Val)>,
+    bytes: i64,
+) -> Result<(), CapabilityError> {
+    admit(admission, method, args, bytes)
 }
 
 /// A capability provider that holds the capability instances granted to a plugin.
@@ -181,6 +233,9 @@ impl CapabilityProvider {
     ///
     /// `grants` is the registry's grant store and `plugin_id` the caller:
     /// each minted resource admits its calls through the capability's grant.
+    /// With a daemon (`mirror`), every provider capability but the logger
+    /// admits through the grant the mirror holds for it, whatever its
+    /// `token` says; the logger is witmproxy's own grant either way.
     /// A provider capability that is granted but holds no grant (its scope
     /// was never compiled into the store) still gets its resource, and that
     /// resource refuses every call as `Unavailable`; it is never admitted
@@ -192,14 +247,18 @@ impl CapabilityProvider {
         breaches: Arc<BreachRecorder>,
         grants: &Grants,
         plugin_id: &str,
+        mirror: Option<&crate::plugins::mirror::Mirror>,
     ) -> Self {
         let mut provider = CapabilityProvider::new();
         for cap in capabilities {
             if !cap.granted {
                 continue;
             }
-            let adm = match (grants::tag_of(&cap.inner.kind), &cap.token) {
-                (Some(_), Some(token)) => {
+            let adm = match (grants::tag_of(&cap.inner.kind), &cap.token, mirror) {
+                (Some(_), _, Some(mirror)) if cap.inner.kind != CapabilityKind::Logger => {
+                    mirror.provider_admission(plugin_id, &cap.inner.kind)
+                }
+                (Some(_), Some(token), _) => {
                     Admission::new(Arc::clone(grants), token.clone(), plugin_id)
                 }
                 _ => Admission::Denied,
@@ -1543,6 +1602,7 @@ mod admission_tests {
                 BreachRecorder::new("ezco/test"),
                 &grants,
                 "ezco/test",
+                None,
             )
         };
         let provider = build(&caps);

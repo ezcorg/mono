@@ -25,6 +25,7 @@ fn main() {
     }
 
     ezcap_envs();
+    plugin_declaration();
 
     // Rerun when git HEAD changes
     println!("cargo:rerun-if-changed=../../.git/HEAD");
@@ -55,4 +56,25 @@ fn ezcap_envs() {
             ("clock", &["witmproxy:plugin/capabilities.clock-client"]),
         ],
     );
+}
+
+/// Encode the plugin world's WIT (`./wit`, with its dependencies) as a
+/// binary WIT package: what witmproxy declares at icanhaz
+/// (`applications.declare`), so the daemon builds the same admission
+/// environments for the provider kinds that `ezcap_envs` builds here and
+/// the tray can type-check a narrowing. Generated here rather than at start:
+/// the bytes (and so the declaration's digest) are fixed per build, and a
+/// start needs no WIT on disk.
+fn plugin_declaration() {
+    let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default())
+        .join("plugin-wit.wasm");
+    let mut resolve = wit_parser::Resolve::default();
+    let (package, _) = resolve
+        .push_dir(&wit)
+        .unwrap_or_else(|e| panic!("plugin WIT: resolving {}: {e:#}", wit.display()));
+    let bytes = wit_component::encode(&resolve, package)
+        .unwrap_or_else(|e| panic!("plugin WIT: encoding the package: {e:#}"));
+    std::fs::write(&out, bytes)
+        .unwrap_or_else(|e| panic!("plugin WIT: writing {}: {e}", out.display()));
 }

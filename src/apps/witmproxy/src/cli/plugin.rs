@@ -475,7 +475,7 @@ impl PluginHandler {
         // What it gets of what it wants: the human's call at the icanhaz tray
         // app when one is configured, everything as proposed otherwise.
         if let Err(e) = registry.consent_for(&mut plugin).await {
-            registry.discard_plugin(plugin);
+            registry.discard_plugin(plugin).await;
             return Err(e);
         }
 

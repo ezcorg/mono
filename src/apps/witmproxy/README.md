@@ -135,10 +135,13 @@ witm plugin add ./path/to/component.wasm # add a local plugin
 ### Who decides what a plugin gets: icanhaz
 
 A plugin's manifest proposes its capabilities and their scopes. With
-`--plugins-icanhaz` set, each one is put to a human at
-[icanhaz](../icanhaz/README.md), who may narrow it, and the plugin's settings
-are edited there too (the tray app, or `icanhaz config`); witmproxy reads
-them back within seconds. Where the daemon runs:
+`--plugins-icanhaz` set, witmproxy is an *application* at
+[icanhaz](../icanhaz/README.md): it asks for each capability on the plugin's
+behalf, a human decides there (and may narrow it), and the daemon **holds**
+the grant, so the tray lists, narrows and revokes it, and it outlives a
+restart of either side. The plugin's settings are edited there too (the tray
+app, or `icanhaz config`); witmproxy reads them back within seconds. Where
+the daemon runs:
 
 ```sh
 witm run --plugins-icanhaz off                  # the default: plugins get what they propose
@@ -196,12 +199,37 @@ a daemon that fails gets nothing and is believed in nothing.
   and start witmproxy with `--plugins-icanhaz-pin <identity>`. witmproxy
   never re-pins by itself.
 
+**Where grants live.** In every mode with a daemon, a plugin's local
+storage, clock and annotator capabilities and its event capabilities are
+grants the daemon holds for witmproxy, one per capability, for the plugin
+(the tray shows `<plugin id> (witmproxy)`). witmproxy declares its plugin
+kinds there by WIT, so the daemon type-checks a narrowing as witmproxy would;
+event scopes run over witmproxy's own event environment and are checked
+here. The logger is witmproxy's own to grant and is never sent. Calls are
+still admitted in-process, from witmproxy's copy of what the daemon holds,
+which follows a change feed: a narrowing or a revocation at the tray reaches
+the plugin's next call in about 15 ms on loopback. A narrowing whose `when`
+does not compile here disables the capability. Reinstalling a plugin with
+the same manifest asks nothing again; removing it releases its grants
+there. With `off`, witmproxy's own store is authoritative, as before.
+
+**While the daemon is away** (`--plugins-icanhaz-lease <seconds>`): by
+default (`0`) the copy is trusted for as long as the daemon is unreachable,
+so a filtering plugin keeps working through an outage (it only covers what
+witmproxy serves in-process; what the daemon serves fails until it is back).
+A positive lease fails closed instead: that many seconds after icanhaz last
+answered, the plugins' daemon-held capabilities admit nothing and their
+event capabilities match nothing, while the proxy keeps answering. Either
+way, when the daemon is back witmproxy reconciles with everything it holds
+there before trusting anything new; a daemon whose store was wiped holds
+nothing, so nothing is granted.
+
 Plugin settings live at the daemon in every mode with one, where only
 witmproxy's own session reads and writes them: a local process on the same
-daemon gets none. The scope witmproxy enforces for a capability is never
-wider than the plugin proposed: it is what the plugin proposed met with what
-the daemon approved, and an answer that does not compile here leaves the
-capability ungranted. The child gets only an allowlist of witmproxy's
+daemon gets none, and cannot see, ask for or narrow witmproxy's grants. The
+scope witmproxy enforces for a capability is never wider than the plugin
+proposed: it is what the plugin proposed met with what the daemon holds, and
+a scope that does not compile here leaves the capability ungranted. The child gets only an allowlist of witmproxy's
 environment (`PATH`, `HOME`, locale, proxies, certificates, icanhaz's
 provider settings), never its secrets. A daemon that is not running, stops
 or stalls never holds up the proxy: every call has a deadline, a plugin

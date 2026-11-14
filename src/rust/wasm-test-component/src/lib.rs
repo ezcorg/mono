@@ -60,6 +60,16 @@ impl Guest for Component {
                         when: "content.content_type() == 'text/html'".to_string(),
                         allow: "true".into(),
                     }
+                },
+                // For the grant tests: a response to a request carrying
+                // `x-witm-probe: <key>` writes that key, and says how the
+                // call went in `x-witm-storage`.
+                Capability {
+                    kind: CapabilityKind::LocalStorage,
+                    scope: Scope {
+                        when: "true".to_string(),
+                        allow: "true".into(),
+                    }
                 }
             ],
             license: "MIT".to_string(),
@@ -82,7 +92,7 @@ impl GuestPlugin for PluginInstance {
     async fn handle(
         &self,
         ev: Event,
-        _cp: CapabilityProvider,
+        cp: CapabilityProvider,
     ) -> Result<Option<Event>, PluginError> {
         match ev {
             Event::Request(req) => {
@@ -111,6 +121,12 @@ impl GuestPlugin for PluginInstance {
                 let headers = old_headers.clone();
                 let val = "res".as_bytes().to_vec();
                 headers.set("witmproxy", &[val]).unwrap();
+                if let Some(key) = probe_key(&request.headers) {
+                    let outcome = probe_storage(&cp, key).await;
+                    headers
+                        .set("x-witm-storage", &[outcome.into_bytes()])
+                        .unwrap();
+                }
 
                 let (_, result_rx) = wit_future::new(|| Ok(()));
                 let (body, trailers) = Response::consume_body(response, result_rx);
@@ -144,6 +160,29 @@ impl GuestPlugin for PluginInstance {
             }
             Event::Timer(ctx) => Ok(Some(Event::Timer(ctx))),
         }
+    }
+}
+
+/// The key a request asks the storage probe to write, if it asks.
+fn probe_key(headers: &[(String, Vec<String>)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-witm-probe"))
+        .and_then(|(_, values)| values.first().cloned())
+}
+
+/// Write `key` through the local-storage capability and say how it went:
+/// `ok`, `denied: <the scope as sentences>`, `unavailable`, or `none` when
+/// the provider handed out no storage at all.
+async fn probe_storage(cp: &CapabilityProvider, key: String) -> String {
+    use crate::ezco::ezcap::types::CapabilityError;
+    let Some(storage) = cp.local_storage().await else {
+        return "none".to_string();
+    };
+    match storage.set(key, b"1".to_vec()).await {
+        Ok(()) => "ok".to_string(),
+        Err(CapabilityError::Denied(sentences)) => format!("denied: {sentences}"),
+        Err(CapabilityError::Unavailable) => "unavailable".to_string(),
     }
 }
 

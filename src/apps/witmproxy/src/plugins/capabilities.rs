@@ -9,6 +9,20 @@ use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
 };
 use icanhaz_broker::broker::{GrantStore, denied_text};
 
+/// Who holds a plugin's grants, which decides what compiling its scopes does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Authority {
+    /// witmproxy itself (`--plugins-icanhaz off`): compiling issues the
+    /// provider grants in the registry's store and keeps each event
+    /// capability's `when` program on the capability.
+    Proxy,
+    /// The icanhaz daemon: compiling only checks each scope (it is what is
+    /// proposed), and issues the logger alone, which witmproxy grants itself.
+    /// What admits calls and events is the mirror of what the daemon holds
+    /// ([`crate::plugins::mirror`]), never anything kept on the capability.
+    Daemon,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Capability {
     pub inner: WitCapability,
@@ -64,6 +78,21 @@ impl Capability {
         grants: &Grants,
         plugin_id: &str,
     ) -> Result<()> {
+        self.compile_under(env, grants, plugin_id, Authority::Proxy)
+    }
+
+    /// [`Capability::compile_scope_expression`] for whoever holds the
+    /// plugin's grants. Under [`Authority::Daemon`] a scope is checked, not
+    /// issued: an event `when` is compiled and dropped (so nothing here can
+    /// admit an event the mirror does not), a provider `allow` is checked
+    /// against the kind's membrane, and only the logger is issued.
+    pub fn compile_under(
+        &mut self,
+        env: &Env<'static>,
+        grants: &Grants,
+        plugin_id: &str,
+        authority: Authority,
+    ) -> Result<()> {
         // The scope entry (`ezcap::Scope::canonical`): the manifest's text is
         // parsed and printed back in canonical form, which is what is
         // compiled, issued and shown from here on; a clause with no canonical
@@ -77,9 +106,29 @@ impl Capability {
         .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
         self.inner.scope.when = canonical.when;
         self.inner.scope.allow = canonical.allow;
+        let held_elsewhere =
+            authority == Authority::Daemon && self.inner.kind != CapabilityKind::Logger;
         match grants::tag_of(&self.inner.kind) {
+            None if held_elsewhere => {
+                env.compile(&self.inner.scope.when)
+                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
+                self.when = None;
+            }
             None => {
                 self.when = Some(env.compile(&self.inner.scope.when)?);
+            }
+            Some(_) if held_elsewhere => {
+                let scope = ezcap::Scope {
+                    when: "true".to_string(),
+                    allow: self.inner.scope.allow.clone(),
+                };
+                let mut store = grants::lock(grants);
+                if let Some(old) = self.token.take() {
+                    store.revoke(&old);
+                }
+                store
+                    .check_scope(&PluginKind(self.inner.kind), &scope)
+                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))?;
             }
             Some(_) => {
                 let mut store = grants::lock(grants);

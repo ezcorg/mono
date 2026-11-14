@@ -13,7 +13,9 @@ use wasmtime_wasi_http::WasiHttpView;
 use wasmtime_wasi_http::p3::Request as WasiRequest;
 
 use crate::db::tenants::{Tenant, TenantPluginConfig, TenantPluginOverride};
+use crate::plugins::capabilities::Authority;
 use crate::plugins::limits::{BreachRecorder, LimitOverrides, RecoveryPolicy, ResolvedLimits};
+use crate::plugins::mirror::Mirror;
 use crate::proxy::tenant::TenantContext;
 use crate::wasm::Logger;
 use crate::wasm::bindgen::exports::witmproxy::plugin::witm_plugin::PluginError as GuestPluginError;
@@ -56,11 +58,15 @@ pub struct PluginRegistry {
     /// The grant store every plugin's provider capabilities are issued in (see
     /// [`crate::plugins::grants`]).
     grants: crate::plugins::grants::Grants,
-    /// The icanhaz daemon (see [`crate::plugins::icanhaz`]): install-time
-    /// consent and plugin settings are decided and edited at its tray app.
-    /// `None` grants every wanted capability as proposed and reads settings
-    /// from witmproxy's own database.
+    /// The icanhaz daemon (see [`crate::plugins::icanhaz`]): plugins'
+    /// grants are held there and decided at its tray app, and their settings
+    /// edited there. `None` grants every wanted capability as proposed in
+    /// `grants` and reads settings from witmproxy's own database.
     icanhaz: Option<Arc<crate::plugins::icanhaz::Icanhaz>>,
+    /// With a daemon, witmproxy's copy of the grants it holds there, which
+    /// admits every call and event of a daemon-held capability (see
+    /// [`crate::plugins::mirror`]). `None` without one.
+    mirror: Option<Arc<Mirror>>,
     /// The settings revision last applied per plugin id, for the poll.
     settings_seen: Mutex<HashMap<String, u64>>,
     /// One persistent local-storage client per plugin id, so `set` survives
@@ -171,6 +177,7 @@ impl PluginRegistry {
             env,
             grants: crate::plugins::grants::shared()?,
             icanhaz: None,
+            mirror: None,
             settings_seen: Mutex::new(HashMap::new()),
             local_storage: Mutex::new(HashMap::new()),
             instance_pre_cache: Mutex::new(HashMap::new()),
@@ -289,6 +296,11 @@ impl PluginRegistry {
     /// in-flight snapshot still makes on an old token is refused. Returns the
     /// outgoing plugin, if there was one.
     fn replace_plugin(&self, id: &str, incoming: Option<WitmPlugin>) -> Option<Arc<WitmPlugin>> {
+        // What it proposes is the other side of every meet the mirror makes
+        // for its daemon-held grants.
+        if let (Some(mirror), Some(plugin)) = (&self.mirror, &incoming) {
+            mirror.set_proposals(id, &plugin.capabilities);
+        }
         let mut outgoing = None;
         self.mutate_plugins(|map| {
             outgoing = match incoming {
@@ -316,15 +328,73 @@ impl PluginRegistry {
     /// refused or failed after [`PluginRegistry::plugin_from_component`]
     /// compiled its scopes into the grant store. Its grants are revoked, so
     /// an install that never completed leaves nothing behind.
-    pub fn discard_plugin(&self, plugin: WitmPlugin) {
+    ///
+    /// With a daemon: when no plugin of that id is installed, what the
+    /// daemon issued during the failed install is released there
+    /// (`release-subject`, best effort: a daemon that is not answering is
+    /// why many installs fail, and the grants then enforce nothing here,
+    /// since nothing proposes them). When one is installed (a failed
+    /// upgrade), its own proposals are put back and its grants kept.
+    pub async fn discard_plugin(&self, plugin: WitmPlugin) {
         self.revoke_grants_of(&plugin);
+        let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
+            return;
+        };
+        let id = plugin.id();
+        match self.plugins().get(&id) {
+            Some(installed) => mirror.set_proposals(&id, &installed.capabilities),
+            None => {
+                mirror.forget_subject(&id);
+                match icanhaz.release_subject(&id).await {
+                    Ok(Ok(n)) => debug!("released {n} grants of {id}, which was not installed"),
+                    Ok(Err(denied)) => warn!(
+                        "icanhaz refused to release {id}'s grants: {}",
+                        icanhaz_broker::broker::denied_text(&denied)
+                    ),
+                    Err(err) => debug!("could not release {id}'s grants at icanhaz: {err:#}"),
+                }
+            }
+        }
+    }
+
+    /// Who holds plugins' grants: the daemon when there is one.
+    fn authority(&self) -> Authority {
+        match self.mirror {
+            Some(_) => Authority::Daemon,
+            None => Authority::Proxy,
+        }
+    }
+
+    /// The mirror of what witmproxy holds at icanhaz, with a daemon.
+    pub fn mirror(&self) -> Option<&Arc<Mirror>> {
+        self.mirror.as_ref()
+    }
+
+    /// Follow what witmproxy holds at the daemon ([`crate::plugins::mirror::follow`]):
+    /// the one feed task for the registry's connection. `None` with no
+    /// daemon. The task runs until the returned handle is aborted (or the
+    /// runtime stops).
+    pub fn spawn_grant_feed(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
+            return None;
+        };
+        Some(tokio::spawn(crate::plugins::mirror::follow(
+            Arc::clone(mirror),
+            (**icanhaz).clone(),
+        )))
     }
 
     pub async fn load_plugins(&self) -> Result<()> {
         // `WitmPlugin::all` takes `&mut Db` but only needs the (Clone) pool.
         let mut db = self.db.clone();
-        let mut plugins =
-            WitmPlugin::all(&mut db, &self.runtime.engine, self.env, &self.grants).await?;
+        let mut plugins = WitmPlugin::all_under(
+            &mut db,
+            &self.runtime.engine,
+            self.env,
+            &self.grants,
+            self.authority(),
+        )
+        .await?;
         // Every plugin's settings at once, under one deadline: a daemon that
         // stalls holds start-up for `STARTUP_SYNC`, not that per plugin. A
         // plugin not synced by then starts with the values it has, and the
@@ -441,7 +511,7 @@ impl PluginRegistry {
 
         let plugin = WitmPlugin::from(guest_result)
             .with_component(component, component_bytes)
-            .compile_capability_scope_expressions(self.env, &self.grants)?;
+            .compile_scopes(self.env, &self.grants, self.authority())?;
         Ok(plugin)
     }
 
@@ -455,35 +525,35 @@ impl PluginRegistry {
     /// thinks it is testing.
     #[cfg(test)]
     pub(crate) async fn register_plugin_for_test(&self, plugin: WitmPlugin) -> Result<()> {
-        let plugin = plugin.compile_capability_scope_expressions(self.env, &self.grants)?;
+        let plugin = plugin.compile_scopes(self.env, &self.grants, self.authority())?;
         self.register_plugin(plugin).await
     }
 
-    /// Route install-time consent and plugin settings through an icanhaz daemon.
+    /// Hold plugins' grants and settings at an icanhaz daemon: from now on
+    /// every daemon-held capability admits through a mirror of what the
+    /// daemon holds, trusted for the daemon handle's lease. Call before
+    /// plugins are loaded, and spawn the feed
+    /// ([`PluginRegistry::spawn_grant_feed`]) to keep the mirror current.
     pub fn set_icanhaz(&mut self, icanhaz: Option<crate::plugins::icanhaz::Icanhaz>) {
+        self.mirror = icanhaz
+            .as_ref()
+            .map(|icanhaz| Mirror::new(Arc::clone(&self.grants), self.env, icanhaz.lease()));
         self.icanhaz = icanhaz.map(Arc::new);
     }
 
     /// Decide what a freshly parsed plugin gets of what it wants: through the
-    /// configured daemon (the human, at the tray app), else everything as
-    /// proposed. Call before [`PluginRegistry::register_plugin`].
+    /// configured daemon (the human, at the tray app; the grants are then
+    /// held there and mirrored here), else everything as proposed. Call
+    /// before [`PluginRegistry::register_plugin`].
     pub async fn consent_for(&self, plugin: &mut WitmPlugin) -> Result<()> {
         let id = plugin.id();
-        match &self.icanhaz {
-            Some(icanhaz) => {
-                // An answered scope is granted only if it compiles here as
-                // registration will compile it.
-                let (env, grants) = (self.env, &self.grants);
+        match (&self.icanhaz, &self.mirror) {
+            (Some(icanhaz), Some(mirror)) => {
                 icanhaz
-                    .decide(
-                        &id,
-                        &plugin.description,
-                        &mut plugin.capabilities,
-                        |cap, scope| cap.check_scope(env, grants, scope),
-                    )
+                    .decide(mirror, &id, &plugin.description, &mut plugin.capabilities)
                     .await
             }
-            None => {
+            _ => {
                 plugin
                     .capabilities
                     .iter_mut()
@@ -607,7 +677,7 @@ impl PluginRegistry {
         // manifest's version; without this the stale program would keep
         // deciding which events the plugin sees. (On failure it revokes
         // whatever it issued.)
-        let plugin = plugin.compile_capability_scope_expressions(self.env, &self.grants)?;
+        let plugin = plugin.compile_scopes(self.env, &self.grants, self.authority())?;
         // Upsert the given plugin into the database (`Insert` takes `&mut Db`
         // but only needs the Clone pool). A plugin that is not in the
         // database is not installed, so its grants go too.
@@ -682,8 +752,15 @@ impl PluginRegistry {
                 .fetch_one(&self.db.pool)
                 .await?;
         let mut db = self.db.clone();
-        let reloaded =
-            WitmPlugin::from_db_row(row, &mut db, &self.runtime, self.env, &self.grants).await?;
+        let reloaded = WitmPlugin::from_db_row(
+            row,
+            &mut db,
+            &self.runtime,
+            self.env,
+            &self.grants,
+            self.authority(),
+        )
+        .await?;
         self.replace_plugin(&reloaded.id(), Some(reloaded));
         Ok(Configured::Updated)
     }
@@ -713,8 +790,15 @@ impl PluginRegistry {
                 .fetch_one(&self.db.pool)
                 .await?;
         let mut db = self.db.clone();
-        let plugin =
-            WitmPlugin::from_db_row(row, &mut db, &self.runtime, self.env, &self.grants).await?;
+        let plugin = WitmPlugin::from_db_row(
+            row,
+            &mut db,
+            &self.runtime,
+            self.env,
+            &self.grants,
+            self.authority(),
+        )
+        .await?;
         // The cached InstancePre (if any) stays valid: it was resolved from a
         // component compiled from the same bytes on the same engine. The
         // grants are not: the reloaded copy holds fresh ones, and the old
@@ -757,6 +841,23 @@ impl PluginRegistry {
             let mut cache = Self::lock_cache(&self.instance_pre_cache);
             for plugin_id in &removed_plugin_ids {
                 cache.remove(plugin_id);
+            }
+        }
+        // Release what the daemon holds for it: its authority goes with it
+        // there too (the mirror stops enforcing it at once; the feed's
+        // revocations follow). A daemon that does not answer leaves the
+        // grants held there, enforcing nothing here, for the tray to revoke.
+        if let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) {
+            for plugin_id in &removed_plugin_ids {
+                mirror.forget_subject(plugin_id);
+                match icanhaz.release_subject(plugin_id).await {
+                    Ok(Ok(n)) => info!("released {n} grants of {plugin_id} at icanhaz"),
+                    Ok(Err(denied)) => warn!(
+                        "icanhaz refused to release {plugin_id}'s grants: {}",
+                        icanhaz_broker::broker::denied_text(&denied)
+                    ),
+                    Err(err) => warn!("could not release {plugin_id}'s grants at icanhaz: {err:#}"),
+                }
             }
         }
         // Withdraw its settings form from the tray app. The saved values stay
@@ -1010,7 +1111,13 @@ impl PluginRegistry {
         event: &dyn Event,
         executed_plugins: &HashSet<String>,
     ) -> Option<Arc<WitmPlugin>> {
-        Self::find_first_unexecuted_in(&self.plugins(), event, executed_plugins, None)
+        Self::find_first_unexecuted_in(
+            &self.plugins(),
+            event,
+            executed_plugins,
+            None,
+            self.mirror.as_deref(),
+        )
     }
 
     /// Snapshot-based lookup so a whole event chain sees one consistent view.
@@ -1021,10 +1128,13 @@ impl PluginRegistry {
         event: &dyn Event,
         executed_plugins: &HashSet<String>,
         effective: Option<&HashSet<String>>,
+        mirror: Option<&Mirror>,
     ) -> Option<Arc<WitmPlugin>> {
         plugins
             .values()
-            .find(|p| !executed_plugins.contains(&p.id()) && Self::runs_for(p, event, effective))
+            .find(|p| {
+                !executed_plugins.contains(&p.id()) && Self::runs_for(p, event, effective, mirror)
+            })
             .cloned()
     }
 
@@ -1037,10 +1147,11 @@ impl PluginRegistry {
         plugin: &WitmPlugin,
         event: &dyn Event,
         effective: Option<&HashSet<String>>,
+        mirror: Option<&Mirror>,
     ) -> bool {
         match effective {
-            Some(set) => set.contains(&plugin.id()) && plugin.matches_scope(event),
-            None => plugin.can_handle(event),
+            Some(set) => set.contains(&plugin.id()) && plugin.matches_scope_with(event, mirror),
+            None => plugin.can_handle_with(event, mirror),
         }
     }
 
@@ -1048,7 +1159,10 @@ impl PluginRegistry {
     /// globally enabled plugins, as [`PluginRegistry::can_handle_for`] would
     /// answer for [`TenantContext::anonymous`], without a database round trip.
     pub fn can_handle(&self, event: &dyn Event) -> bool {
-        self.plugins().values().any(|p| p.can_handle(event))
+        let mirror = self.mirror.as_deref();
+        self.plugins()
+            .values()
+            .any(|p| p.can_handle_with(event, mirror))
     }
 
     /// Whether any plugin handles `event` for `tenant`. For a CONNECT this is
@@ -1068,7 +1182,7 @@ impl PluginRegistry {
         let plugins = self.plugins();
         let in_scope: HashSet<String> = plugins
             .values()
-            .filter(|p| p.matches_scope(event))
+            .filter(|p| p.matches_scope_with(event, self.mirror.as_deref()))
             .map(|p| p.id())
             .collect();
         async move {
@@ -1264,7 +1378,7 @@ impl PluginRegistry {
             .map(|p| Self::effective_plugins_in(&plugins, &p.overrides));
         let any_plugins = plugins
             .values()
-            .any(|p| Self::runs_for(p, &*event, effective.as_ref()));
+            .any(|p| Self::runs_for(p, &*event, effective.as_ref(), self.mirror.as_deref()));
         if !any_plugins {
             debug!(
                 "No plugins with matching capability and scope; skipping plugin processing for event of kind: {:?}",
@@ -1289,6 +1403,7 @@ impl PluginRegistry {
             &*current_event,
             &executed_plugins,
             effective.as_ref(),
+            self.mirror.as_deref(),
         ) {
             tracing::info!(
                 plugin.id = %plugin.id(),
@@ -1372,6 +1487,7 @@ impl PluginRegistry {
                 self.breaches_for(&plugin_id),
                 &self.grants,
                 plugin_id.as_str(),
+                self.mirror.as_deref(),
             );
             let cap_resource = store.data_mut().table.push(provider)?;
             // The tenant's values over the global ones; the global ones alone
@@ -2077,7 +2193,7 @@ mod tests {
             .collect();
         assert_eq!(tokens.len(), 2);
         assert!(tokens.iter().all(|t| live(&registry, t)));
-        registry.discard_plugin(plugin);
+        registry.discard_plugin(plugin).await;
         assert!(tokens.iter().all(|t| !live(&registry, t)));
         Ok(())
     }

@@ -508,7 +508,7 @@ async fn upsert_plugin(
         warn!("Consent for plugin failed: {}", e);
         // Parsing compiled its scopes into the grant store; a plugin that is
         // not installed holds nothing there.
-        registry.discard_plugin(plugin);
+        registry.discard_plugin(plugin).await;
         res.status_code(salvo::http::StatusCode::BAD_GATEWAY);
         res.render(salvo::writing::Text::Plain(format!(
             "Could not decide the plugin's capabilities: {}",

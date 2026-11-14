@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! icanhaz, as witmproxy uses it: install-time consent and plugin
-//! configuration, both decided and edited at the daemon.
+//! icanhaz, as witmproxy uses it: its plugins' capability grants and their
+//! configuration, both held and edited at the daemon.
 //!
-//! **Consent.**
+//! **Grants.**
 //! A plugin's manifest says what it *wants* (its capabilities and the scopes
 //! it proposes); whether it *gets* them is a human's decision. With an
-//! icanhaz daemon configured (`--plugins-icanhaz`), every wanted capability
-//! is put to the human there, where every other grant on the machine is
-//! decided: the kind by path, the scope as sentences, the reason from the
-//! manifest. The human may append clauses. icanhaz issues nothing; the
-//! approved scope comes back and witmproxy enforces it in its own grant
-//! store, type-checking it against the capability's interface as it does
-//! any scope.
+//! icanhaz daemon configured (`--plugins-icanhaz`), witmproxy is an
+//! *application* there: it declares its plugin kinds by WIT
+//! ([`Icanhaz::declare_kinds`]) and asks for every wanted capability on the
+//! plugin's behalf ([`Icanhaz::decide`], `applications.request-for`), so the
+//! human decides where every other grant on the machine is decided (the
+//! kind by path, the scope as sentences, the reason from the manifest), and
+//! the daemon *holds* what was approved: the tray lists, narrows and revokes
+//! it, and it outlives a restart of either side. witmproxy keeps a copy and
+//! admits calls from it in-process ([`crate::plugins::mirror`]), never wider
+//! than the plugin proposed. The logger is granted by witmproxy itself and
+//! never asked for.
 //!
 //! Without a daemon (`off`), every wanted capability is granted as
-//! proposed: a single-user proxy that trusts what it installs.
+//! proposed, in witmproxy's own store: a single-user proxy that trusts what
+//! it installs.
 //!
 //! **Configuration.** A plugin's manifest declares its settings as an
 //! `ezco:ezcap/forms` schema. With a daemon, witmproxy declares that schema
@@ -44,13 +49,20 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use icanhaz_broker::broker::denied_text;
-use icanhaz_client::bindings::broker::ezco::ezcap::types::{Capability, Scope};
-use icanhaz_client::{CONTROL_DEADLINE, Client, broker as client, configuration};
+use icanhaz_client::applications::{
+    self as apps, ChangeBatch, Cursor, Declaration, HeldGrant, Holdings,
+};
+use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope;
+use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
+    CapabilityKind as WireKind, Denied, ProvidedRequest,
+};
+use icanhaz_client::{CONTROL_DEADLINE, Client, configuration};
 use tracing::{info, warn};
 
 use crate::config::IcanhazOptions;
 use crate::plugins::capabilities::Capability as PluginCapability;
 use crate::plugins::icanhaz_daemon::{self as daemons, ConsentMode, Daemon, Mode};
+use crate::plugins::mirror::{Mirror, proposal_of};
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::CapabilityKind;
 use crate::wasm::bindgen::{ActualInput, InputSchema, InputType, UserInput};
 
@@ -61,10 +73,13 @@ const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
 
 /// witmproxy's handle on the icanhaz daemon, wherever it runs. Cheap to clone.
 /// witmproxy is an application at that daemon (in-process, or by its key on
-/// every socket), so plugin settings live there.
+/// every socket), so plugin grants and settings live there.
 #[derive(Clone, Debug)]
 pub struct Icanhaz {
     client: Client,
+    /// `--plugins-icanhaz-lease`: how long the mirror is trusted after the
+    /// daemon last answered (zero: for as long as it is away).
+    lease: Duration,
 }
 
 /// A configured daemon: the handle, and the daemon itself when witmproxy
@@ -392,6 +407,20 @@ pub(crate) async fn start_with(
     instance_root: &Path,
     overrides: &StartOverrides,
 ) -> Result<Option<Running>> {
+    let lease = Duration::from_secs(options.lease.unwrap_or(0));
+    Ok(start_mode(options, instance_root, overrides)
+        .await?
+        .map(|running| Running {
+            icanhaz: running.icanhaz.with_lease(lease),
+            daemon: running.daemon,
+        }))
+}
+
+async fn start_mode(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+) -> Result<Option<Running>> {
     let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
     let dir = options
         .dir
@@ -502,9 +531,35 @@ pub struct Settings {
 }
 
 impl Icanhaz {
-    /// A handle over `client`; plugin settings live at that daemon.
+    /// A handle over `client`; plugin grants and settings live at that
+    /// daemon. No lease: the mirror is trusted while the daemon is away.
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            lease: Duration::ZERO,
+        }
+    }
+
+    /// The same handle, with the mirror trusted for `lease` after the
+    /// daemon last answered (`--plugins-icanhaz-lease`; zero for always).
+    pub fn with_lease(mut self, lease: Duration) -> Self {
+        self.lease = lease;
+        self
+    }
+
+    /// The mirror's lease (zero: none).
+    pub fn lease(&self) -> Duration {
+        self.lease
+    }
+
+    /// How many sockets the client opened so far, for a mux client: the
+    /// feed reconciles whenever this moves. `None` for a transport that
+    /// does not reconnect.
+    pub fn sockets_opened(&self) -> Option<u64> {
+        match &self.client {
+            Client::Mux(mux) => Some(mux.sockets_opened()),
+            _ => None,
+        }
     }
 
     /// A plain wRPC/TCP serve (tests).
@@ -516,21 +571,6 @@ impl Icanhaz {
     /// next stream's grant feed).
     pub fn client(&self) -> &Client {
         &self.client
-    }
-
-    async fn ask(
-        &self,
-        capability: &Capability,
-        summary: &str,
-        reason: &str,
-        requester: &str,
-    ) -> Result<Result<client::Approval, client::Denied>> {
-        Client::call(
-            CONSENT_DEADLINE,
-            client::consent(&self.client, (), capability, summary, reason, requester),
-        )
-        .await
-        .context("ask icanhaz for consent")
     }
 
     /// Declare a plugin's settings schema at the daemon, so the tray app
@@ -594,74 +634,216 @@ impl Icanhaz {
         })
     }
 
-    /// Put every capability `plugin_id` wants to the human, one by one. A
-    /// denial leaves it ungranted. An approval grants it with the scope
-    /// witmproxy can enforce of the answer: the **meet** of what the plugin
-    /// proposed and what came back ([`ezcap::Scope::meet`]), for `when` and
-    /// `allow` alike, so no answer, from a human who narrowed it or from a
-    /// daemon that is not what it should be, makes a grant wider than the
-    /// plugin asked. An answer with no canonical form, or whose meet `check`
-    /// (compiling it as witmproxy will) refuses, leaves it ungranted. A
-    /// daemon that cannot be reached is an error: nothing is granted by
-    /// accident.
+    // --------------------------------------------------------------------------
+    // Grants held at the daemon
+    // --------------------------------------------------------------------------
+
+    /// Declare witmproxy's plugin kinds at the daemon ([`declaration`]):
+    /// a no-op when these very bytes are declared already. Returns the
+    /// declaration's digest.
+    pub async fn declare_kinds(&self) -> Result<String> {
+        Client::call(
+            CONTROL_DEADLINE,
+            apps::declare(&self.client, (), &declaration()),
+        )
+        .await
+        .context("declare witmproxy's plugin kinds at icanhaz")?
+        .map_err(|denied| anyhow::anyhow!("icanhaz refused: {}", denied_text(&denied)))
+        .context("declare witmproxy's plugin kinds")
+    }
+
+    /// Ask for `kind` on `subject`'s behalf under `scope`: consent at the
+    /// daemon, which may wait on a human. The daemon's refusal is the inner
+    /// `Err`; no answer at all is the outer.
+    pub async fn request_for(
+        &self,
+        subject: &str,
+        kind: &CapabilityKind,
+        scope: &ezcap::Scope,
+        reason: &str,
+    ) -> Result<Result<HeldGrant, Denied>> {
+        let want = WireKind::Provided(ProvidedRequest {
+            kind: kind_path(kind),
+            app: daemons::APPLICATION.to_string(),
+            pinned: Some(subject.to_string()),
+            declaration: None,
+        });
+        let scope = Scope {
+            when: scope.when.clone(),
+            allow: scope.allow.clone(),
+        };
+        Client::call(
+            CONSENT_DEADLINE,
+            apps::request_for(&self.client, (), subject, &want, &scope, reason),
+        )
+        .await
+        .with_context(|| format!("ask icanhaz for {} for {subject}", kind_path(kind)))
+    }
+
+    /// Tighten a held grant in place (`applications.restrict`): what a
+    /// narrowing from witmproxy's own UI or API is.
+    pub async fn restrict(
+        &self,
+        token: &str,
+        extra: &ezcap::Scope,
+    ) -> Result<Result<HeldGrant, Denied>> {
+        let extra = Scope {
+            when: extra.when.clone(),
+            allow: extra.allow.clone(),
+        };
+        Client::call(
+            CONTROL_DEADLINE,
+            apps::restrict(&self.client, (), token, &extra),
+        )
+        .await
+        .context("narrow a grant at icanhaz")
+    }
+
+    /// Release one held grant.
+    pub async fn release(&self, token: &str) -> Result<Result<bool, Denied>> {
+        Client::call(CONTROL_DEADLINE, apps::release(&self.client, (), token))
+            .await
+            .context("release a grant at icanhaz")
+    }
+
+    /// Release everything held for `subject` (a plugin removed).
+    pub async fn release_subject(&self, subject: &str) -> Result<Result<u32, Denied>> {
+        Client::call(
+            CONTROL_DEADLINE,
+            apps::release_subject(&self.client, (), subject),
+        )
+        .await
+        .with_context(|| format!("release {subject}'s grants at icanhaz"))
+    }
+
+    /// Everything witmproxy holds, with the feed's cursor read with it.
+    pub async fn held(&self) -> Result<Holdings> {
+        Client::call(CONTROL_DEADLINE, apps::held(&self.client, ()))
+            .await
+            .context("read what witmproxy holds at icanhaz")?
+            .map_err(|denied| anyhow::anyhow!("icanhaz refused: {}", denied_text(&denied)))
+            .context("read what witmproxy holds")
+    }
+
+    /// The changes after `after`, waiting up to `wait` for one.
+    pub async fn changes(&self, after: &Cursor, wait: Duration) -> Result<ChangeBatch> {
+        let wait_ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
+        Client::call(
+            wait + CONTROL_DEADLINE,
+            apps::changes(&self.client, (), Some(after.clone()), wait_ms),
+        )
+        .await
+        .context("follow witmproxy's grants at icanhaz")?
+        .map_err(|denied| anyhow::anyhow!("icanhaz refused: {}", denied_text(&denied)))
+        .context("follow witmproxy's grants")
+    }
+
+    /// Get `plugin_id` what it wants, as far as the human at the daemon
+    /// approves, one capability at a time, and record what was decided in
+    /// each capability's `granted`.
+    ///
+    /// - The logger is witmproxy's own to grant (decision 4): granted, and
+    ///   never sent.
+    /// - A capability the daemon already holds for this plugin at a scope
+    ///   containing the proposal (a reinstall of the same manifest) is
+    ///   kept, with no second consent. One held narrower is released first
+    ///   and asked for again: anything wider is a new consent.
+    /// - Otherwise `request-for`; the reply goes through
+    ///   [`Mirror::apply_reply`] like any change, so a revocation the feed
+    ///   delivered first wins. What the mirror then enforces is the meet of
+    ///   the proposal and the daemon's scope, never wider than proposed.
+    /// - A refusal leaves the capability ungranted; a daemon that does not
+    ///   answer is an error, and nothing is granted by accident.
     pub async fn decide(
         &self,
+        mirror: &Mirror,
         plugin_id: &str,
         reason: &str,
         capabilities: &mut [PluginCapability],
-        check: impl Fn(&PluginCapability, &ezcap::Scope) -> Result<()>,
     ) -> Result<()> {
+        mirror.set_proposals(plugin_id, capabilities);
+        self.declare_kinds()
+            .await
+            .context("declare the plugin kinds before asking")?;
         for cap in capabilities.iter_mut() {
-            // What is asked is the proposal's canonical text, as it is what
-            // the answer is met with.
-            let proposed = match (ezcap::Scope {
-                when: cap.inner.scope.when.clone(),
-                allow: cap.inner.scope.allow.clone(),
-            })
-            .canonical()
-            {
-                Ok(proposed) => proposed,
-                Err(err) => {
-                    warn!(plugin = plugin_id, kind = %kind_path(&cap.inner.kind), %err, "capability not asked for: its proposed scope has no canonical form");
+            let kind = cap.inner.kind;
+            let proposed = match proposal_of(cap) {
+                None => {
+                    cap.granted = true;
+                    continue;
+                }
+                Some(Ok(proposed)) => proposed,
+                Some(Err(err)) => {
+                    warn!(plugin = plugin_id, kind = %kind_path(&kind), %err, "capability not asked for: its proposed scope has no canonical form");
                     cap.granted = false;
                     continue;
                 }
             };
-            let capability = Capability {
-                kind: kind_path(&cap.inner.kind),
-                scope: Scope {
-                    when: proposed.when.clone(),
-                    allow: proposed.allow.clone(),
-                },
-            };
-            let summary = format!("{} for {plugin_id}", describe(&cap.inner.kind));
+            if let Some((token, held)) = mirror.held_for(plugin_id, &kind) {
+                if held.contains(&proposed) {
+                    // Proposed narrower than held now (a sidecar's clause,
+                    // an upgrade asking less): narrowed at the daemon too,
+                    // so what the tray shows is what is enforced.
+                    if held != proposed {
+                        let extra = ezcap::Scope {
+                            when: if held.when == proposed.when {
+                                "true".to_string()
+                            } else {
+                                proposed.when.clone()
+                            },
+                            allow: if held.allow == proposed.allow {
+                                "true".to_string()
+                            } else {
+                                proposed.allow.clone()
+                            },
+                        };
+                        match self.restrict(&token, &extra).await? {
+                            Ok(narrowed) => {
+                                mirror.apply_reply(narrowed).await;
+                            }
+                            Err(denied) => {
+                                warn!(plugin = plugin_id, kind = %kind_path(&kind), why = %denied_text(&denied), "could not narrow the held grant at icanhaz; the mirror enforces the proposal regardless")
+                            }
+                        }
+                    }
+                    cap.granted = mirror.enforces(plugin_id, &kind);
+                    info!(plugin = plugin_id, kind = %kind_path(&kind), granted = cap.granted, "capability already held at icanhaz");
+                    continue;
+                }
+                // Held narrower than proposed now: asking for more is a new
+                // consent, once the old grant is gone.
+                match self
+                    .release(&token)
+                    .await
+                    .context("release the narrower grant")?
+                {
+                    Ok(_) => mirror.released(&token),
+                    Err(denied) => anyhow::bail!(
+                        "icanhaz refused to release {plugin_id}'s {}: {}",
+                        kind_path(&kind),
+                        denied_text(&denied)
+                    ),
+                }
+            }
+            // What the human reads beside the kind and the scope: what it
+            // is, and what the plugin says it is for.
+            let why = format!("{} ({reason})", describe(&kind));
             match self
-                .ask(&capability, &summary, reason, daemons::APPLICATION)
+                .request_for(plugin_id, &kind, &proposed, &why)
                 .await
-                .with_context(|| format!("ask icanhaz about {}", capability.kind))?
+                .with_context(|| format!("ask icanhaz about {}", kind_path(&kind)))?
             {
-                Ok(approval) => {
-                    let answered = ezcap::Scope {
-                        when: approval.scope.when,
-                        allow: approval.scope.allow,
-                    };
-                    match enforceable(&proposed, &answered)
-                        .and_then(|scope| check(cap, &scope).map(|()| scope))
-                    {
-                        Ok(scope) => {
-                            info!(plugin = plugin_id, kind = %capability.kind, "capability approved");
-                            cap.granted = true;
-                            cap.inner.scope.when = scope.when;
-                            cap.inner.scope.allow = scope.allow;
-                        }
-                        Err(err) => {
-                            warn!(plugin = plugin_id, kind = %capability.kind, err = %format!("{err:#}"), "capability approved with a scope witmproxy cannot enforce; left ungranted");
-                            cap.granted = false;
-                        }
+                Ok(held) => {
+                    mirror.apply_reply(held).await;
+                    cap.granted = mirror.enforces(plugin_id, &kind);
+                    if cap.granted {
+                        info!(plugin = plugin_id, kind = %kind_path(&kind), "capability approved and held at icanhaz");
+                    } else {
+                        warn!(plugin = plugin_id, kind = %kind_path(&kind), "capability approved with a scope witmproxy cannot enforce, or revoked already; left ungranted");
                     }
                 }
                 Err(denied) => {
-                    info!(plugin = plugin_id, kind = %capability.kind, why = %denied_text(&denied), "capability refused");
+                    info!(plugin = plugin_id, kind = %kind_path(&kind), why = %denied_text(&denied), "capability refused");
                     cap.granted = false;
                 }
             }
@@ -670,19 +852,48 @@ impl Icanhaz {
     }
 }
 
-/// What witmproxy enforces of an approval: the meet of the proposal and the
-/// answer, once the answer is its own canonical text (a daemon's broker
-/// answers in canonical text; anything else is not a broker's answer).
-fn enforceable(proposed: &ezcap::Scope, answered: &ezcap::Scope) -> Result<ezcap::Scope> {
-    anyhow::ensure!(
-        answered.is_canonical(),
-        "the answered scope is not canonical: when `{}`, allow `{}`",
-        answered.when,
-        answered.allow
-    );
-    proposed
-        .meet(answered)
-        .context("meet the proposed scope with the answered one")
+/// The plugin world's WIT as a binary package with its dependencies,
+/// generated by `build.rs` from `./wit`.
+pub const PLUGIN_WIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plugin-wit.wasm"));
+
+/// The provider resources a plugin can be granted at the daemon, by kind
+/// path: every one but the logger, which witmproxy grants itself. Each gets
+/// an admission environment at the daemon, built from [`PLUGIN_WIT`].
+pub fn provider_kinds() -> Vec<String> {
+    [
+        CapabilityKind::LocalStorage,
+        CapabilityKind::Clock,
+        CapabilityKind::Annotator,
+    ]
+    .iter()
+    .map(kind_path)
+    .collect()
+}
+
+/// The event kinds, by kind path: opaque at the daemon (their `when` runs
+/// over witmproxy's event environment, which the daemon does not have).
+pub fn event_kinds() -> Vec<String> {
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
+    [
+        EventKind::Connect,
+        EventKind::Request,
+        EventKind::Response,
+        EventKind::InboundContent,
+        EventKind::Timer,
+    ]
+    .into_iter()
+    .map(|event| kind_path(&CapabilityKind::HandleEvent(event)))
+    .collect()
+}
+
+/// What witmproxy declares at the daemon (`applications.declare`).
+pub fn declaration() -> Declaration {
+    Declaration {
+        wit: bytes::Bytes::from_static(PLUGIN_WIT),
+        kinds: provider_kinds(),
+        opaque: event_kinds(),
+        serve: Vec::new(),
+    }
 }
 
 use icanhaz_client::bindings::configuration::ezco::ezcap::forms as wire_forms;
@@ -785,24 +996,84 @@ fn describe(kind: &CapabilityKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
-    use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
-        Capability as WitCapability, EventKind,
-    };
-    use icanhaz_broker::approve::{Approval, PendingConsent};
-    use icanhaz_broker::broker::{BrokerProvider, Consent, GrantStore, Pairings, Want, serve_tcp};
+    use icanhaz_broker::broker::{BrokerProvider, Consent, GrantStore, Pairings};
     use icanhaz_broker::configuration::{Registry, Value};
     use icanhaz_broker::configuration_serve::{ConfigurationProvider, serve_tcp_all};
     use icanhaz_broker::store::Store;
     use std::sync::Arc;
     use tokio::net::TcpListener;
 
-    fn cap(kind: CapabilityKind, allow: &str) -> PluginCapability {
+    use crate::plugins::grants::{self, PluginKind};
+    use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability as WitCapability;
+    use icanhaz_broker::applications::{Applications, serve_tcp_session};
+    use icanhaz_broker::approve::{Approval, PendingConsent};
+    use icanhaz_broker::broker::Want;
+
+    /// A daemon in this process, over loopback TCP, where witmproxy is a
+    /// configured application with a session bound (the listener stands for
+    /// one socket; see `serve_tcp_session`), deciding by `consent`.
+    struct InProcess {
+        icanhaz: Icanhaz,
+        grants: Arc<std::sync::Mutex<GrantStore>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    async fn in_process(consent: Consent) -> InProcess {
+        const CHANNEL: &str = "in-process-test-socket";
+        let grants = GrantStore::shared();
+        let broker = BrokerProvider::new(grants.clone(), consent, Pairings::shared());
+        let sessions = icanhaz_broker::AppSessions::new();
+        let apps = Applications::new(broker.clone(), sessions.clone());
+        let key = ezcap::Keypair::generate().expect("a key");
+        apps.configure(daemons::APPLICATION, key.public())
+            .expect("configured");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let template = icanhaz_broker::ReqCtx {
+            conn: Some(icanhaz_broker::next_connection()),
+            channel: Some(CHANNEL.to_string()),
+            ..Default::default()
+        };
+        let task = tokio::spawn(async move {
+            let _ = serve_tcp_session(listener, template, sessions, broker, apps).await;
+        });
+        let socket = wrpc_transport::tcp::Client::from(addr);
+        let identity = grants.lock().expect("lock").identity();
+        // The serve registers its handlers before it accepts: retry the
+        // handshake until it answers.
+        let mut last = None;
+        for _ in 0..200 {
+            match icanhaz_broker::applications::session(
+                &socket,
+                (),
+                daemons::APPLICATION,
+                &key,
+                &identity,
+                CHANNEL,
+            )
+            .await
+            {
+                Ok(()) => {
+                    return InProcess {
+                        icanhaz: Icanhaz::tcp(addr),
+                        grants,
+                        task,
+                    };
+                }
+                Err(err) => last = Some(err),
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the in-process daemon never came up: {last:?}");
+    }
+
+    fn cap(kind: CapabilityKind, when: &str, allow: &str) -> PluginCapability {
         PluginCapability {
             inner: WitCapability {
                 kind,
                 scope: ScopeWire {
-                    when: "true".to_string(),
+                    when: when.to_string(),
                     allow: allow.to_string(),
                 },
             },
@@ -812,283 +1083,261 @@ mod tests {
         }
     }
 
-    async fn broker(consent: Consent) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let provider = BrokerProvider::new(GrantStore::shared(), consent, Pairings::shared());
-        let task = tokio::spawn(async move {
-            let _ = serve_tcp(listener, provider).await;
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        (addr, task)
-    }
-
-    /// A stand-in daemon whose `consent` approves everything it is asked,
-    /// with the scope `allow` (and `when` `true`), whatever was proposed:
-    /// an unauthenticated daemon, a squatter on the tray's port, a man in
-    /// the middle. Plain wRPC/TCP, served by hand: no broker would answer
-    /// wider than it was asked.
-    async fn stand_in(
-        when: &'static str,
-        allow: &'static str,
-    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-        use futures::StreamExt as _;
-        use wrpc_transport::ServeExt as _;
-        type Srv = wrpc_transport::Server<
-            (),
-            tokio::net::tcp::OwnedReadHalf,
-            tokio::net::tcp::OwnedWriteHalf,
-        >;
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let srv = Arc::new(Srv::default());
-        let invocations = srv
-            .serve_values::<(Capability, String, String, String), (Result<client::Approval, client::Denied>,)>(
-                "icanhaz:nocap/broker@0.1.0",
-                "consent",
-                Arc::from([]),
-            )
-            .await
-            .expect("serve consent");
-        let task = tokio::spawn(async move {
-            let answer = tokio::spawn(async move {
-                let mut invocations = std::pin::pin!(invocations);
-                while let Some(Ok(((), _asked, _rx, reply))) = invocations.next().await {
-                    tokio::spawn(async move {
-                        let _ = reply((Ok(client::Approval {
-                            scope: Scope {
-                                when: when.to_string(),
-                                allow: allow.to_string(),
-                            },
-                            ttl_secs: 60,
-                            remember: true,
-                        }),))
-                        .await;
-                    });
-                }
-            });
-            while let Ok((stream, _)) = listener.accept().await {
-                let (rx, tx) = stream.into_split();
-                let _ = srv.accept((), tx, rx).await;
-            }
-            answer.abort();
-        });
-        (addr, task)
-    }
-
-    /// No local check: what `decide` does with the reply alone.
-    fn anything(_: &PluginCapability, _: &ezcap::Scope) -> Result<()> {
-        Ok(())
-    }
-
-    /// Host review 2, A2. As found, `decide` replaced the plugin's scope with
-    /// the reply's: a daemon answering `true` for everything turned a plugin
-    /// that proposed `seen/` keys only into one with every key. Now what is
-    /// enforced is the meet of the proposal and the reply.
+    /// The daemon type-checks provider scopes against environments it built
+    /// from the WIT witmproxy declared; witmproxy against the ones its build
+    /// script generated. The same scopes, issued both ways, are accepted and
+    /// refused alike.
     #[tokio::test]
-    async fn a_reply_wider_than_the_proposal_yields_the_proposal() {
-        let (addr, server) = stand_in("true", "true").await;
-        let mut caps = vec![
-            cap(
+    async fn the_daemons_environments_accept_exactly_the_scopes_witmproxys_own_accept() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        daemon.icanhaz.declare_kinds().await.expect("declared");
+        let local = grants::builtin().expect("the built-in environments");
+        let cases: &[(CapabilityKind, &[&str])] = &[
+            (
                 CapabilityKind::LocalStorage,
-                r#"call.args.key.startsWith("seen/")"#,
+                &[
+                    r#"call.args.key.startsWith("seen/")"#,
+                    "size(call.args.value) < 1024",
+                    r#"call.method == "get""#,
+                    "state.calls < 10 && state.bytes < 4096",
+                    r#"caller.plugin == "@ezco/noshorts""#,
+                    "call.bytes < 100",
+                    "call.args.nope == 1",
+                    "call.args.key > 3",
+                    r#"call.args.message == "x""#,
+                    "state.nope < 1",
+                ],
             ),
-            cap(CapabilityKind::HandleEvent(EventKind::Request), "true"),
+            (
+                CapabilityKind::Clock,
+                &[
+                    "state.calls < 10",
+                    r#"call.method == "now-seconds""#,
+                    r#"call.args.key == "x""#,
+                ],
+            ),
+            (
+                CapabilityKind::Annotator,
+                &["state.calls < 5", "call.args.nope == 1"],
+            ),
         ];
-        caps[1].inner.scope.when = r#"request.host() == "a.example""#.to_string();
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "remember seen posts", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert!(caps.iter().all(|c| c.granted));
-        assert_eq!(
-            caps[0].inner.scope.allow, r#"call.args.key.startsWith("seen/")"#,
-            "not the wide `true`"
-        );
-        assert_eq!(caps[1].inner.scope.when, r#"request.host() == "a.example""#);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn a_narrower_or_unrelated_reply_is_met_and_a_bad_one_grants_nothing() {
-        let proposed = || {
-            vec![cap(
-                CapabilityKind::LocalStorage,
-                r#"call.args.key.startsWith("seen/")"#,
-            )]
-        };
-        // Narrower: the reply, as the human appended to the proposal.
-        let (addr, server) = stand_in(
-            "true",
-            r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 64)"#,
-        )
-        .await;
-        let mut caps = proposed();
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "r", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert!(caps[0].granted);
-        assert_eq!(
-            caps[0].inner.scope.allow,
-            r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 64)"#
-        );
-        server.abort();
-
-        // Unrelated: both, conjoined.
-        let (addr, server) = stand_in("true", r#"call.args.key == "x""#).await;
-        let mut caps = proposed();
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "r", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert_eq!(
-            caps[0].inner.scope.allow,
-            r#"(call.args.key.startsWith("seen/")) && (call.args.key == "x")"#
-        );
-        server.abort();
-
-        // Not canonical (a comment that would hide a disjunction from a
-        // textual check): ungranted, the proposal kept.
-        let (addr, server) = stand_in("true", "true // ) || (true").await;
-        let mut caps = proposed();
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "r", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert!(!caps[0].granted);
-        assert_eq!(
-            caps[0].inner.scope.allow,
-            r#"call.args.key.startsWith("seen/")"#
-        );
-        server.abort();
-
-        // Canonical but not compiling locally (the check refuses it):
-        // ungranted.
-        let (addr, server) = stand_in("true", "call.args.nonsense == 1").await;
-        let mut caps = proposed();
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "r", &mut caps, |_, scope| {
-                anyhow::ensure!(!scope.allow.contains("nonsense"), "no such argument");
-                Ok(())
-            })
-            .await
-            .expect("reachable");
-        assert!(!caps[0].granted);
-        server.abort();
-    }
-
-    /// Re-review D3: the meet is only as sound as containment. With float
-    /// literals compared as numbers, `1.0 / 0.0` "contained" `1.0 / -0.0`
-    /// and the wider answer (`x < +inf`, against the proposed `x < -inf`)
-    /// was enforced. Both sides are kept now.
-    #[tokio::test]
-    async fn a_signed_zero_does_not_make_a_wider_answer_contained() {
-        let (addr, server) = stand_in("true", "x < 1.0 / 0.0").await;
-        let mut caps = vec![cap(CapabilityKind::LocalStorage, "x < 1.0 / -0.0")];
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noshorts", "r", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert!(caps[0].granted);
-        let proposed = ezcap::canon::parse("x < 1.0 / -0.0").expect("parses");
-        let enforced = ezcap::canon::parse(&caps[0].inner.scope.allow).expect("parses");
+        let (mut accepted, mut refused) = (0, 0);
+        for (kind, scopes) in cases {
+            for allow in *scopes {
+                let scope = ezcap::Scope::allow(*allow);
+                let here = local.check_scope(&PluginKind(*kind), &scope);
+                let there = daemon
+                    .icanhaz
+                    .request_for("@ezco/agreement", kind, &scope, "agreement")
+                    .await
+                    .expect("the daemon answers");
+                assert_eq!(
+                    here.is_ok(),
+                    there.is_ok(),
+                    "{kind} `{allow}`: here {here:?}, at the daemon {there:?}"
+                );
+                if here.is_ok() {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                    assert!(
+                        matches!(there, Err(Denied::InvalidScope(_))),
+                        "{kind} `{allow}`: {there:?}"
+                    );
+                }
+            }
+        }
         assert!(
-            ezcap::canon::contains(&proposed, &enforced),
-            "never wider than proposed: {}",
-            caps[0].inner.scope.allow
+            accepted >= 6 && refused >= 5,
+            "{accepted} accepted, {refused} refused"
         );
-        assert_ne!(
-            caps[0].inner.scope.allow,
-            ezcap::canon::canonical("x < 1.0 / 0.0").expect("parses")
-        );
-        server.abort();
+        daemon.task.abort();
     }
 
+    /// The human at the daemon approves one capability with a clause of
+    /// their own and refuses another; the logger is never asked for. What
+    /// the daemon issued is held there, and the mirror enforces the
+    /// narrowed scope.
     #[tokio::test]
     async fn the_human_approves_narrows_or_refuses_each_wanted_capability() {
         let pending = PendingConsent::with_notifier(|_| {});
-        let (addr, server) = broker(Consent::Surface(pending.clone())).await;
-        // The human: approve storage with an extra clause, refuse the clock.
+        let daemon = in_process(Consent::Surface(pending.clone())).await;
         let human = {
             let pending = pending.clone();
             tokio::spawn(async move {
-                let mut seen = 0;
-                while seen < 2 {
+                let mut seen = Vec::new();
+                while seen.len() < 2 {
                     let Some(req) = pending.list().pop() else {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                         continue;
                     };
-                    seen += 1;
-                    let Want::Foreign { kind, summary } = &req.want else {
-                        panic!("expected a foreign want")
+                    let Want::Native(icanhaz_broker::broker::CapabilityKind::Provided(p)) =
+                        &req.want
+                    else {
+                        panic!("expected a provided kind, got {:?}", req.want)
                     };
-                    assert_eq!(req.requester, "witmproxy");
-                    assert!(summary.ends_with("for @ezco/noshorts"), "{summary}");
-                    let decision = if kind.ends_with("local-storage-client") {
-                        Some(Approval {
-                            grant: None,
-                            narrowing: Some(ezcap::Narrowing::allow("size(call.args.key) < 64")),
-                            via: Vec::new(),
-                            remember: false,
-                            ttl_secs: 60,
-                        })
-                    } else {
-                        None
-                    };
+                    assert_eq!(p.app, "witmproxy");
+                    assert_eq!(p.pinned.as_deref(), Some("@ezco/noshorts"));
+                    let decision = p.kind.ends_with("local-storage-client").then(|| Approval {
+                        grant: None,
+                        narrowing: Some(ezcap::Narrowing::allow("size(call.args.key) < 64")),
+                        via: Vec::new(),
+                        remember: false,
+                        ttl_secs: 60,
+                    });
+                    seen.push(p.kind.clone());
                     pending.resolve(&req.id, decision);
                 }
+                seen
             })
         };
-        let consent = Icanhaz::tcp(addr);
+        let mirror = crate::plugins::mirror::for_tests();
         let mut caps = vec![
             cap(
                 CapabilityKind::LocalStorage,
+                "true",
                 r#"call.args.key.startsWith("seen/")"#,
             ),
-            cap(CapabilityKind::Clock, "true"),
+            cap(CapabilityKind::Clock, "true", "true"),
+            cap(CapabilityKind::Logger, "true", "true"),
         ];
-        consent
-            .decide("@ezco/noshorts", "remember seen posts", &mut caps, anything)
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", "remember seen posts", &mut caps)
             .await
-            .expect("broker reachable");
-        human.await.expect("human task");
+            .expect("the daemon answers");
+        let asked = human.await.expect("the human");
+        assert!(!asked.iter().any(|k| k.ends_with("logger")), "{asked:?}");
         assert!(caps[0].granted);
         assert_eq!(
-            caps[0].inner.scope.allow,
+            mirror
+                .enforced_scope("@ezco/noshorts", &CapabilityKind::LocalStorage)
+                .expect("enforced")
+                .allow,
             r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 64)"#
         );
-        assert!(!caps[1].granted);
-        server.abort();
+        assert!(!caps[1].granted, "refused");
+        assert!(caps[2].granted, "the logger is witmproxy's to grant");
+        let held = daemon.icanhaz.held().await.expect("held");
+        assert_eq!(held.grants.len(), 1, "one grant held at the daemon");
+        assert!(daemon.grants.lock().expect("lock").active_grants().len() == 1);
+        daemon.task.abort();
+    }
+
+    /// The same manifest installed again is not asked about again; a wider
+    /// proposal is a new consent, after the narrower grant is released.
+    #[tokio::test]
+    async fn a_reinstall_reuses_what_is_held_and_a_wider_proposal_asks_again() {
+        let daemon = in_process(Consent::AutoApprove).await;
+        let mirror = crate::plugins::mirror::for_tests();
+        let storage = || {
+            cap(
+                CapabilityKind::LocalStorage,
+                "true",
+                r#"call.args.key.startsWith("seen/")"#,
+            )
+        };
+        let mut caps = vec![storage()];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", "r", &mut caps)
+            .await
+            .expect("answers");
+        let first = mirror
+            .held_for("@ezco/noshorts", &CapabilityKind::LocalStorage)
+            .expect("held")
+            .0;
+        let mut again = vec![storage()];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", "r", &mut again)
+            .await
+            .expect("answers");
+        assert!(again[0].granted);
+        assert_eq!(
+            mirror
+                .held_for("@ezco/noshorts", &CapabilityKind::LocalStorage)
+                .expect("held")
+                .0,
+            first,
+            "the same grant"
+        );
+        // Proposed narrower than held: narrowed at the daemon, in place.
+        let mut narrower = vec![cap(
+            CapabilityKind::LocalStorage,
+            "true",
+            r#"(call.args.key.startsWith("seen/")) && (size(call.args.key) < 9)"#,
+        )];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", "r", &mut narrower)
+            .await
+            .expect("answers");
+        assert!(narrower[0].granted);
+        let held = daemon.icanhaz.held().await.expect("held");
+        assert_eq!(held.grants.len(), 1);
+        assert_eq!(
+            held.grants[0].token, first,
+            "the same grant, narrowed in place"
+        );
+        assert!(
+            held.grants[0]
+                .scope
+                .allow
+                .contains("size(call.args.key) < 9"),
+            "{:?}",
+            held.grants[0].scope
+        );
+        let mut wider = vec![cap(CapabilityKind::LocalStorage, "true", "true")];
+        daemon
+            .icanhaz
+            .decide(&mirror, "@ezco/noshorts", "r", &mut wider)
+            .await
+            .expect("answers");
+        let (second, _) = mirror
+            .held_for("@ezco/noshorts", &CapabilityKind::LocalStorage)
+            .expect("held");
+        assert_ne!(second, first, "asked again");
+        assert!(mirror.is_revoked(&first), "the narrower one released");
+        assert_eq!(daemon.icanhaz.held().await.expect("held").grants.len(), 1);
+        daemon.task.abort();
     }
 
     #[tokio::test]
-    async fn an_auto_approving_broker_grants_as_proposed_and_an_unreachable_one_is_an_error() {
-        let (addr, server) = broker(Consent::AutoApprove).await;
-        let mut caps = vec![cap(CapabilityKind::HandleEvent(EventKind::Request), "true")];
-        Icanhaz::tcp(addr)
-            .decide("@ezco/noop", "see requests", &mut caps, anything)
-            .await
-            .expect("reachable");
-        assert!(caps[0].granted);
-        server.abort();
-        assert_eq!(
-            kind_path(&caps[0].inner.kind),
-            "witmproxy:plugin/capabilities.handle-event.request"
-        );
-
+    async fn an_unreachable_daemon_is_an_error_and_grants_nothing() {
         let dead: std::net::SocketAddr = "127.0.0.1:1".parse().expect("addr");
-        let mut caps = vec![cap(CapabilityKind::Logger, "true")];
+        let mirror = crate::plugins::mirror::for_tests();
+        let mut caps = vec![cap(CapabilityKind::LocalStorage, "true", "true")];
         assert!(
             Icanhaz::tcp(dead)
-                .decide("@ezco/noop", "log", &mut caps, anything)
+                .decide(&mirror, "@ezco/noop", "store", &mut caps)
                 .await
                 .is_err()
         );
-        assert!(
-            !caps[0].granted,
-            "nothing granted when the broker is unreachable"
+        assert!(!caps[0].granted);
+        assert!(!mirror.enforces("@ezco/noop", &CapabilityKind::LocalStorage));
+    }
+
+    #[test]
+    fn witmproxy_declares_every_provider_but_the_logger_and_every_event_kind() {
+        let declared = declaration();
+        assert_eq!(
+            declared.kinds,
+            [
+                "witmproxy:plugin/capabilities.local-storage-client",
+                "witmproxy:plugin/capabilities.clock-client",
+                "witmproxy:plugin/capabilities.annotator-client",
+            ]
         );
+        assert!(!declared.kinds.iter().any(|k| k.ends_with("logger")));
+        assert_eq!(declared.opaque.len(), 5);
+        assert!(
+            declared
+                .opaque
+                .iter()
+                .all(|k| k.starts_with("witmproxy:plugin/capabilities.handle-event."))
+        );
+        assert!(ezcap::env::resolve_package(&declared.wit).is_ok());
     }
 
     #[tokio::test]

@@ -782,3 +782,102 @@ component's hash can still name it in a grant request. The daemon's answers
 there differ (a consent prompt, against `no-provider` for a hash it does
 not hold), so the existence of a private component can be probed that way.
 The human decides at consent.
+
+- **C5** ("local" means no origin and no peer key, not loopback) is
+  recorded for the maintainer, with the one-line fix, in SESSION.md.
+
+## As built (witmproxy half)
+
+What differs from "In witmproxy" above, and why.
+
+- **The declaration is built at compile time.** `build.rs` encodes
+  `wit/` (the plugin world with its dependencies) as a binary WIT package
+  beside the ezcap environments; the bytes, and so the digest, are fixed
+  per build and a start needs no WIT on disk. `kinds` are local storage,
+  clock and annotator (not the logger); `opaque` the five event kinds
+  (`…capabilities.handle-event.<event>`). witmproxy declares on every
+  reconcile and before every install (a no-op for the same bytes). A test
+  issues the same scopes through the daemon's environments and through
+  witmproxy's own and finds them accepted and refused alike.
+- **What is asked.** A provider capability is asked with `when: "true"`
+  and the manifest's `allow`; an event capability with the manifest's
+  `when` and `allow: "true"` (each field is what that kind evaluates). The
+  consent reason is the capability's description and the plugin's.
+- **A reinstall asks nothing again.** A capability the daemon already holds
+  for the plugin at a scope containing the proposal is kept (and, when the
+  proposal is narrower, narrowed there with `restrict`, so the tray shows
+  what is enforced); one held narrower is released and asked for again.
+  witmproxy has no UI or API that edits a capability's scope beyond the
+  sidecar file, which narrows the proposal before install, so that is the
+  re-scoping path.
+- **The mirror binds by plugin and kind, not by a token on the
+  capability.** `Capability` and `WitmPlugin` keep their fields (the
+  adversarial suite builds them literally and must stay unchanged), and a
+  plugin loaded from witmproxy's database after a restart has no token to
+  carry: the resource built for each event, and each event match, asks the
+  mirror for the grant it holds for (plugin id, kind path). With a daemon,
+  compiling a plugin's scopes only checks them and issues the logger;
+  nothing kept on the capability can admit a call or an event.
+- **`GrantStore::adopt` and `set_scope_in_place`** (broker crate): adopt
+  under the daemon's token; move to an absolute scope with counters kept
+  (`ezcap::Membrane::set_scope`). The mirror enforces
+  `Scope::meet(proposed, daemon's)`, recomputed when either changes; for an
+  event the compiled `when` is held in the mirror, and one that does not
+  compile against the event environment disables the capability with a
+  warning.
+- **The reconcile race is closed by a gate, not by revisions.** A
+  `request-for` reply applied between `held()` being read and being applied
+  would be revoked as not held. The design's answer (compare with the
+  cursor's revision) fails open against a daemon whose store was wiped:
+  its revisions restart below the mirror's, so stale grants would survive
+  the reconcile. Instead a reconcile holds an async gate from before it
+  reads `held` until it has applied it, a reply is applied under the same
+  gate, and a reconcile then revokes every grant the daemon did not list.
+  Tombstones are dropped at each reconcile (its snapshot accounts for them)
+  and made again for what it revokes.
+- **Reconnects** are seen by the mux client's socket count: a batch that
+  arrives on a socket other than the one the reconcile read on is dropped
+  and the feed reconciles first. Errors back off from 100 ms to 2 s.
+- **The lease.** `--plugins-icanhaz-lease` (both config structs), default
+  `0`. The long-poll waits 10 s, or half the lease when that is shorter, so
+  an idle daemon answers within it. A batch that arrives after the lease
+  lapsed is not applied: the feed reconciles first, and only a reconcile or
+  an answered poll within the lease renews it. The check on the admission
+  path is one atomic load and a monotonic clock read.
+- **Expiry** is the store's own (`adopt` with the remaining life) for
+  provider grants and the mirror's monotonic clock for event grants.
+- **Removal** is `release-subject`; a failed install of a new plugin
+  releases what it was issued, best effort (`discard_plugin` is now async).
+- **Tests and the tray.** An embedded daemon's grant store is in the test's
+  process, and the test narrows and revokes through it as the tray does
+  (`rescope_and_unpair`, `revoke_and_unpair`). A child or `ws://` daemon is
+  another process: there the tray's stand-in is a second witmproxy session
+  (`restrict`) and the bearer's `broker.revoke`, acting at the daemon. The
+  install race is driven from witmproxy's side: a `request-for` reply is
+  held back until the feed has delivered the grant's revocation, then
+  applied, and mirrors nothing.
+- **A child that dies is not restarted** (the modes decision stands), so
+  "a restarted child" is witmproxy restarted over the same daemon data:
+  reconciled from `held()`, with the daemon now refusing every consent to
+  show none is asked. Over a wiped daemon directory nothing is held and
+  nothing is granted. A `ws://` daemon restarted on its port is reconciled
+  by the running witmproxy.
+- **Measured** on this VM, from the change at the daemon to the mirror
+  holding it (the plugin's next call sees it), including the tray's own
+  call and its write: child 13 to 20 ms, `ws://` 13 to 18 ms on a quiet
+  machine; with another build running, child 49 to 67 ms, `ws://` 52 to
+  69 ms, embedded 47 to 78 ms. The test asserts under 2 s and prints the
+  figures.
+- **Host review m49/5, 6, 9, 10** (broker crate, each with a test that
+  failed first): a grant is narrowed at most 8 times below its root and the
+  membrane allows at most 9 ancestors; a principal holds at most 4,096 live
+  grants; every write reports to the operation that made it (a mark taken
+  and the writes since it claimed under one hold of the lock), with
+  `broker.revoke` awaiting its own write (the WIT returns nothing, so its
+  failure is the invocation's error, logged at the daemon); a subject is
+  `[A-Za-z0-9@/_.:+-]{1,128}`; `applications.rs` locks through helpers
+  that `expect` with the reason, and its `?`s carry context.
+- **"A grant narrowed a hundred times"** (re-review B3, above) now means a
+  hundred narrowings *in place* (`rescope`, `restrict`, the tray's
+  narrow): a chain of a hundred child grants is refused at the ninth by
+  m49/5. `ezcap`'s membrane test was changed to say so.

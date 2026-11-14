@@ -1,0 +1,819 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The mirror: witmproxy's copy of the grants it holds at icanhaz.
+//!
+//! With a daemon (`--plugins-icanhaz` anything but `off`), a plugin's
+//! capabilities are grants the daemon issues to witmproxy *for* the plugin
+//! (`applications.request-for`, the plugin id as the subject), so the tray
+//! lists, narrows and revokes them and a restart of either side keeps them.
+//! Calls are still admitted here, in-process, from a copy: the registry's
+//! [`GrantStore`] holds every provider
+//! grant under the daemon's token, and this module holds the compiled `when`
+//! of every event grant. A call never waits on the daemon.
+//!
+//! **One way in.** [`Mirror::apply`] is the only way a daemon-held grant
+//! changes here, whether the state came from `request-for`'s reply, from
+//! `restrict`, from a reconcile (`held`) or from the feed (`changes`):
+//!
+//! - a state older than what the mirror has for that token is ignored, and
+//!   a token that was revoked stays revoked (its tombstone outlives every
+//!   later state until the next full reconcile), so a revocation the feed
+//!   delivered before a reply cannot be undone by the reply;
+//! - `current` for an unknown token adopts it under the daemon's token; for
+//!   a known one it moves the copy to the daemon's absolute scope in place,
+//!   counters kept;
+//! - `revoked` revokes the copy and leaves the tombstone.
+//!
+//! **Never wider than proposed.** What is enforced is the meet of what the
+//! plugin proposed and what the daemon holds ([`ezcap::Scope::meet`], host
+//! review A2), recomputed whenever either changes. A state whose scope is
+//! not canonical, whose meet does not compile here, or that names a kind or
+//! a pin witmproxy did not ask for, enforces nothing (fail closed) and says
+//! why in the log. A grant for a plugin witmproxy does not know (yet) is
+//! kept, enforcing nothing, and left alone at the daemon: an empty database,
+//! or a second witmproxy under the name, must not release what the human
+//! approved.
+//!
+//! **The lease.** [`Lease`] says whether the copy is trusted now. By default
+//! (`--plugins-icanhaz-lease 0`, the maintainer's decision) it always is:
+//! the mirror serves only what witmproxy serves in-process, and a filter
+//! that goes silent whenever the daemon is away is the worse failure. A
+//! positive lease is the opt-in for fail-closed: past it since the last
+//! answered poll, every daemon-held grant admits nothing and no event
+//! capability matches, until a reconcile succeeds. The check is one atomic
+//! load and a monotonic clock read, on every admission.
+//!
+//! **The feed** ([`follow`]) is one task per connection: declare, reconcile
+//! from `held` under the reconcile gate, then long-poll `changes`; `lost`,
+//! a new socket, an error or a lapsed lease means reconcile again before
+//! anything new is applied.
+//!
+//! The logger is not here: witmproxy grants it itself, in the store alone,
+//! and never sends it to the daemon (decision 4 of the mission).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use cel_cxx::{Activation, Env, Program};
+use icanhaz_broker::broker::{GrantStore, denied_text};
+use icanhaz_client::applications::{HeldGrant, Holdings, State as HeldState};
+use icanhaz_client::bindings::broker::icanhaz::nocap::types::CapabilityKind as WireKind;
+use tracing::{debug, info, warn};
+
+use crate::events::Event;
+use crate::plugins::capabilities::Capability;
+use crate::plugins::grants::{self, Grants, PluginKind};
+use crate::plugins::icanhaz::{Icanhaz, kind_path};
+use crate::plugins::icanhaz_daemon::APPLICATION;
+use crate::wasm::Admission;
+use crate::wasm::bindgen::witmproxy::plugin::capabilities::{CapabilityKind, EventKind};
+
+// ==============================================================================
+// The lease
+// ==============================================================================
+
+/// Whether the mirror is trusted now: always with no lease, else for `limit`
+/// after the last poll the daemon answered. Read on every admission, so it
+/// is lock-free: an atomic of milliseconds since the mirror was made.
+#[derive(Debug)]
+pub struct Lease {
+    /// `0`: the mirror is trusted for as long as the daemon is away.
+    limit_ms: u64,
+    start: Instant,
+    /// When the daemon last answered, in milliseconds since `start`.
+    answered_ms: AtomicU64,
+}
+
+impl Lease {
+    /// A lease of `limit` (`Duration::ZERO` for none).
+    pub fn new(limit: Duration) -> Self {
+        Self {
+            limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
+            start: Instant::now(),
+            answered_ms: AtomicU64::new(0),
+        }
+    }
+
+    /// The configured lease; zero for none.
+    pub fn limit(&self) -> Duration {
+        Duration::from_millis(self.limit_ms)
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Whether daemon-held grants admit anything right now.
+    pub fn holds(&self) -> bool {
+        self.limit_ms == 0
+            || self
+                .now_ms()
+                .saturating_sub(self.answered_ms.load(Ordering::Acquire))
+                <= self.limit_ms
+    }
+
+    /// The daemon answered (a poll, a reconcile): the lease runs from now.
+    fn answered(&self) {
+        self.answered_ms.store(self.now_ms(), Ordering::Release);
+    }
+}
+
+// ==============================================================================
+// What the mirror holds
+// ==============================================================================
+
+/// One daemon token as the mirror last heard of it.
+struct Entry {
+    revision: u64,
+    /// `None`: revoked (a tombstone, until the next full reconcile).
+    held: Option<Held>,
+}
+
+/// A live grant the daemon holds for witmproxy.
+struct Held {
+    /// The plugin it is for (`None`: witmproxy's own; nothing here uses it).
+    subject: Option<String>,
+    /// The plugin capability it is, when it is one witmproxy asked for: a
+    /// `provided` kind of witmproxy's, pinned to its own subject.
+    kind: Option<CapabilityKind>,
+    /// The scope the daemon holds it at, as the daemon said it.
+    daemon: ezcap::Scope,
+    /// When it lapses, on this process's monotonic clock.
+    expires: Option<Instant>,
+    enforced: Enforced,
+}
+
+/// What a held grant admits here.
+enum Enforced {
+    /// Nothing: no plugin proposes it, or it does not meet what one did.
+    Nothing,
+    /// A provider capability, adopted in the grant store under the daemon's
+    /// token.
+    Provider,
+    /// An event capability: its `when` compiled against the event
+    /// environment.
+    Event(Program<'static>),
+}
+
+#[derive(Default)]
+struct State {
+    entries: HashMap<String, Entry>,
+    /// What each plugin proposed, by plugin id and kind path: the other side
+    /// of every meet.
+    proposals: HashMap<(String, String), ezcap::Scope>,
+}
+
+/// The scope witmproxy asks the daemon for, for one capability: the
+/// manifest's canonical text, `when` alone for an event (what decides
+/// whether the plugin runs) and `allow` alone for a provider (`when` has no
+/// event to bind to). `None` for the logger, which is never asked for.
+pub fn proposal_of(cap: &Capability) -> Option<Result<ezcap::Scope, ezcap::types::ScopeError>> {
+    let scope = match &cap.inner.kind {
+        CapabilityKind::Logger => return None,
+        CapabilityKind::HandleEvent(_) => ezcap::Scope {
+            when: cap.inner.scope.when.clone(),
+            allow: "true".to_string(),
+        },
+        _ => ezcap::Scope {
+            when: "true".to_string(),
+            allow: cap.inner.scope.allow.clone(),
+        },
+    };
+    Some(scope.canonical())
+}
+
+/// The plugin capability a kind path names ([`kind_path`]'s inverse).
+fn kind_of_path(path: &str) -> Option<CapabilityKind> {
+    let events = [
+        EventKind::Connect,
+        EventKind::Request,
+        EventKind::Response,
+        EventKind::InboundContent,
+        EventKind::Timer,
+    ];
+    [
+        CapabilityKind::Annotator,
+        CapabilityKind::LocalStorage,
+        CapabilityKind::Clock,
+    ]
+    .into_iter()
+    .chain(events.into_iter().map(CapabilityKind::HandleEvent))
+    .find(|kind| kind_path(kind) == path)
+}
+
+impl Held {
+    fn of(grant: &HeldGrant) -> Self {
+        // A plugin capability is a `provided` kind witmproxy declared,
+        // pinned to the very plugin it is held for. Anything else (a kind
+        // the daemon serves, another application's, a pin to another
+        // plugin) is not one witmproxy serves from here.
+        let kind = match &grant.kind {
+            WireKind::Provided(p)
+                if p.app == APPLICATION
+                    && p.pinned.is_some()
+                    && p.pinned.as_deref() == grant.subject.as_deref() =>
+            {
+                kind_of_path(&p.kind)
+            }
+            _ => None,
+        };
+        Held {
+            subject: grant.subject.clone(),
+            kind,
+            daemon: ezcap::Scope {
+                when: grant.scope.when.clone(),
+                allow: grant.scope.allow.clone(),
+            },
+            expires: grant
+                .expires_in_secs
+                .map(|secs| Instant::now() + Duration::from_secs(secs)),
+            enforced: Enforced::Nothing,
+        }
+    }
+
+    fn live(&self, now: Instant) -> bool {
+        self.expires.is_none_or(|at| at > now)
+    }
+
+    fn is(&self, subject: &str, kind: &CapabilityKind) -> bool {
+        self.subject.as_deref() == Some(subject) && self.kind.as_ref() == Some(kind)
+    }
+}
+
+/// What a held grant should admit, before it is put in place.
+enum Target {
+    Provider(CapabilityKind, String, ezcap::Scope),
+    Event(Program<'static>),
+}
+
+// ==============================================================================
+// The mirror
+// ==============================================================================
+
+/// witmproxy's copy of what it holds at the daemon. Shared (`Arc`) between
+/// the registry, every resource it builds and the feed.
+pub struct Mirror {
+    grants: Grants,
+    env: &'static Env<'static>,
+    lease: Arc<Lease>,
+    state: Mutex<State>,
+    /// Held by a reconcile from before it reads `held` until it has applied
+    /// it, and by a `request-for` reply while it is applied: a reply that
+    /// arrived after `held` was read and before it was applied would
+    /// otherwise be revoked as "not held".
+    gate: tokio::sync::Mutex<()>,
+    /// Bumped on every change, for whoever waits on one (tests).
+    changed: tokio::sync::watch::Sender<u64>,
+    /// How many reconciles have completed.
+    reconciles: AtomicU64,
+}
+
+impl std::fmt::Debug for Mirror {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mirror")
+            .field("lease", &self.lease)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Mirror {
+    /// A mirror adopting into `grants` and compiling event scopes against
+    /// `env`, trusted for `lease` after each answered poll (zero: always).
+    pub fn new(grants: Grants, env: &'static Env<'static>, lease: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            grants,
+            env,
+            lease: Arc::new(Lease::new(lease)),
+            state: Mutex::new(State::default()),
+            gate: tokio::sync::Mutex::new(()),
+            changed: tokio::sync::watch::channel(0).0,
+            reconciles: AtomicU64::new(0),
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        // Its tables are replaced whole by each change; a panic while it is
+        // held leaves at worst one stale entry, which the next reconcile
+        // replaces. The grant store under it is not recovered (see
+        // `lock_store`).
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn bump(&self) {
+        self.changed.send_modify(|n| *n += 1);
+    }
+
+    /// The lease every daemon-held grant admits under.
+    pub fn lease(&self) -> &Arc<Lease> {
+        &self.lease
+    }
+
+    /// A receiver that sees every change the mirror makes.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    // --------------------------------------------------------------------------
+    // The one way in
+    // --------------------------------------------------------------------------
+
+    /// Apply `state` for `token` at `revision` (see the module's rules).
+    /// Returns whether anything changed.
+    pub fn apply(&self, token: &str, revision: u64, state: HeldState) -> bool {
+        let changed = {
+            let mut st = self.state();
+            self.apply_locked(&mut st, token, revision, state)
+        };
+        if changed {
+            self.bump();
+        }
+        changed
+    }
+
+    /// [`Mirror::apply`] for a reply (`request-for`, `restrict`), under the
+    /// reconcile gate: a reconcile holds it from reading `held` until it
+    /// has applied it.
+    pub async fn apply_reply(&self, grant: HeldGrant) -> bool {
+        let _gate = self.gate.lock().await;
+        let (token, revision) = (grant.token.clone(), grant.revision);
+        self.apply(&token, revision, HeldState::Current(grant))
+    }
+
+    fn apply_locked(&self, st: &mut State, token: &str, revision: u64, state: HeldState) -> bool {
+        let previous = match st.entries.remove(token) {
+            // Revoked is final.
+            Some(entry) if entry.held.is_none() => {
+                st.entries.insert(token.to_string(), entry);
+                return false;
+            }
+            // Older than (or as old as) what is here: ignored.
+            Some(entry) if entry.revision >= revision => {
+                st.entries.insert(token.to_string(), entry);
+                return false;
+            }
+            other => other.and_then(|e| e.held),
+        };
+        let held = match state {
+            HeldState::Revoked => {
+                if let Some(previous) = previous {
+                    self.unenforce(token, &previous.enforced);
+                }
+                None
+            }
+            HeldState::Current(grant) => {
+                let mut held = Held::of(&grant);
+                if let Some(previous) = previous {
+                    // What is in place moves, rather than being replaced:
+                    // a provider copy keeps its counters.
+                    held.enforced = previous.enforced;
+                }
+                self.enforce(&st.proposals, token, &mut held);
+                Some(held)
+            }
+        };
+        st.entries
+            .insert(token.to_string(), Entry { revision, held });
+        true
+    }
+
+    /// Put `held` in force as the meet of its proposal and the daemon's
+    /// scope, or take it out of force (fail closed) and say why.
+    fn enforce(
+        &self,
+        proposals: &HashMap<(String, String), ezcap::Scope>,
+        token: &str,
+        held: &mut Held,
+    ) {
+        let target = self.target(proposals, held);
+        let was_provider = matches!(held.enforced, Enforced::Provider);
+        held.enforced = match target {
+            Ok(Target::Provider(kind, subject, scope)) => {
+                let mut store = grants::lock(&self.grants);
+                let done = if was_provider {
+                    store.set_scope_in_place(token, &scope)
+                } else {
+                    let ttl = held
+                        .expires
+                        .map_or(GrantStore::<PluginKind>::FOREVER, |at| {
+                            at.saturating_duration_since(Instant::now())
+                        });
+                    store.adopt(
+                        token,
+                        PluginKind(kind),
+                        scope,
+                        format!("{kind} ({subject}), held at icanhaz"),
+                        ttl,
+                        grants::principal(&subject),
+                    )
+                };
+                match done {
+                    Ok(()) => Enforced::Provider,
+                    Err(denied) => {
+                        if was_provider {
+                            store.revoke(token);
+                        }
+                        warn!(plugin = %subject, %kind, why = %denied_text(&denied), "a capability held at icanhaz cannot be enforced here; it admits nothing");
+                        Enforced::Nothing
+                    }
+                }
+            }
+            Ok(Target::Event(program)) => {
+                self.unenforce(token, &held.enforced);
+                Enforced::Event(program)
+            }
+            Err(why) => {
+                self.unenforce(token, &held.enforced);
+                match (&held.subject, &held.kind) {
+                    (Some(subject), Some(kind)) => {
+                        warn!(plugin = %subject, %kind, %why, "a capability held at icanhaz is disabled here")
+                    }
+                    _ => debug!(%why, "a grant held at icanhaz is not one witmproxy serves"),
+                }
+                Enforced::Nothing
+            }
+        };
+    }
+
+    /// Take a provider copy out of the store (an event's goes with its
+    /// entry).
+    fn unenforce(&self, token: &str, enforced: &Enforced) {
+        if matches!(enforced, Enforced::Provider) {
+            grants::lock(&self.grants).revoke(token);
+        }
+    }
+
+    /// What `held` should admit: the meet of the proposal and the daemon's
+    /// scope, compiled. `Err` says why it admits nothing.
+    fn target(
+        &self,
+        proposals: &HashMap<(String, String), ezcap::Scope>,
+        held: &Held,
+    ) -> Result<Target, String> {
+        let (Some(subject), Some(kind)) = (&held.subject, &held.kind) else {
+            return Err("not a plugin capability witmproxy asked for".to_string());
+        };
+        let Some(proposed) = proposals.get(&(subject.clone(), kind_path(kind))) else {
+            return Err("no installed plugin proposes it".to_string());
+        };
+        if !held.daemon.is_canonical() {
+            return Err(format!(
+                "the daemon's scope is not canonical: when `{}`, allow `{}`",
+                held.daemon.when, held.daemon.allow
+            ));
+        }
+        let met = proposed
+            .meet(&held.daemon)
+            .map_err(|e| format!("the scopes do not meet: {e}"))?;
+        match kind {
+            CapabilityKind::HandleEvent(_) => {
+                self.env.compile(&met.when).map(Target::Event).map_err(|e| {
+                    format!(
+                        "its `when` does not compile against witmproxy's event environment: {e}"
+                    )
+                })
+            }
+            _ => Ok(Target::Provider(
+                *kind,
+                subject.clone(),
+                ezcap::Scope {
+                    when: "true".to_string(),
+                    allow: met.allow,
+                },
+            )),
+        }
+    }
+
+    /// Replace everything with `holdings`, as one change: the daemon's word
+    /// on what witmproxy holds, read at its cursor. Tombstones from before
+    /// go (the snapshot accounts for every revocation before it); every
+    /// grant held here that the daemon does not hold is revoked, leaving a
+    /// tombstone. Called by the feed with the reconcile gate held.
+    fn reconcile_locked(&self, holdings: Holdings) {
+        {
+            let mut st = self.state();
+            st.entries.retain(|_, e| e.held.is_some());
+            let live: HashSet<String> = holdings.grants.iter().map(|g| g.token.clone()).collect();
+            for grant in holdings.grants {
+                let (token, revision) = (grant.token.clone(), grant.revision);
+                self.apply_locked(&mut st, &token, revision, HeldState::Current(grant));
+            }
+            let gone: Vec<String> = st
+                .entries
+                .keys()
+                .filter(|t| !live.contains(*t))
+                .cloned()
+                .collect();
+            for token in gone {
+                if let Some(entry) = st.entries.get_mut(&token) {
+                    if let Some(held) = entry.held.take() {
+                        if let (Some(subject), Some(kind)) = (&held.subject, &held.kind) {
+                            info!(plugin = %subject, %kind, "the daemon no longer holds this capability; ungranted");
+                        }
+                        self.unenforce(&token, &held.enforced);
+                    }
+                    entry.revision = entry.revision.max(holdings.cursor.revision);
+                }
+            }
+        }
+        self.lease.answered();
+        self.reconciles.fetch_add(1, Ordering::AcqRel);
+        self.bump();
+    }
+
+    /// How many full reconciles the mirror has made (each replaces what it
+    /// holds with what the daemon said it holds).
+    pub fn reconciles(&self) -> u64 {
+        self.reconciles.load(Ordering::Acquire)
+    }
+
+    // --------------------------------------------------------------------------
+    // What plugins proposed
+    // --------------------------------------------------------------------------
+
+    /// What plugin `subject` proposes, replacing what it proposed before
+    /// (an install, a reload), and every grant held for it met with it again.
+    pub fn set_proposals(&self, subject: &str, caps: &[Capability]) {
+        {
+            let mut st = self.state();
+            st.proposals.retain(|(s, _), _| s != subject);
+            for cap in caps {
+                if let Some(Ok(scope)) = proposal_of(cap) {
+                    st.proposals
+                        .insert((subject.to_string(), kind_path(&cap.inner.kind)), scope);
+                }
+            }
+            self.reenforce(&mut st, subject);
+        }
+        self.bump();
+    }
+
+    /// Forget what `subject` proposed (a plugin removed): what is held for
+    /// it enforces nothing from now on.
+    pub fn forget_subject(&self, subject: &str) {
+        {
+            let mut st = self.state();
+            st.proposals.retain(|(s, _), _| s != subject);
+            self.reenforce(&mut st, subject);
+        }
+        self.bump();
+    }
+
+    fn reenforce(&self, st: &mut State, subject: &str) {
+        let State { entries, proposals } = st;
+        for (token, entry) in entries.iter_mut() {
+            if let Some(held) = entry.held.as_mut()
+                && held.subject.as_deref() == Some(subject)
+            {
+                self.enforce(proposals, token, held);
+            }
+        }
+    }
+
+    /// Revoke `token` here at once (witmproxy released it at the daemon;
+    /// the feed will say so too, and is ignored then).
+    pub fn released(&self, token: &str) {
+        {
+            let mut st = self.state();
+            if let Some(entry) = st.entries.get_mut(token)
+                && let Some(held) = entry.held.take()
+            {
+                self.unenforce(token, &held.enforced);
+            }
+        }
+        self.bump();
+    }
+
+    // --------------------------------------------------------------------------
+    // Reading it
+    // --------------------------------------------------------------------------
+
+    /// The live grant for `subject`'s `kind` that the mirror would admit
+    /// through, if any: the most recent.
+    fn best<'a>(
+        st: &'a State,
+        subject: &str,
+        kind: &CapabilityKind,
+    ) -> Option<(&'a str, &'a Held)> {
+        let now = Instant::now();
+        st.entries
+            .iter()
+            .filter_map(|(t, e)| e.held.as_ref().map(|h| (t, e.revision, h)))
+            .filter(|(_, _, h)| h.is(subject, kind) && h.live(now))
+            .max_by_key(|(_, revision, h)| (!matches!(h.enforced, Enforced::Nothing), *revision))
+            .map(|(t, _, h)| (t.as_str(), h))
+    }
+
+    /// The token and daemon scope of the grant held for `subject`'s `kind`,
+    /// enforced or not.
+    pub fn held_for(&self, subject: &str, kind: &CapabilityKind) -> Option<(String, ezcap::Scope)> {
+        let st = self.state();
+        Self::best(&st, subject, kind).map(|(t, h)| (t.to_string(), h.daemon.clone()))
+    }
+
+    /// Whether a grant for `subject`'s `kind` admits anything here now
+    /// (the lease aside).
+    pub fn enforces(&self, subject: &str, kind: &CapabilityKind) -> bool {
+        let st = self.state();
+        Self::best(&st, subject, kind)
+            .is_some_and(|(_, h)| !matches!(h.enforced, Enforced::Nothing))
+    }
+
+    /// The scope enforced here for `subject`'s `kind`, if one is (tests and
+    /// the log).
+    pub fn enforced_scope(&self, subject: &str, kind: &CapabilityKind) -> Option<ezcap::Scope> {
+        let st = self.state();
+        let (_, held) = Self::best(&st, subject, kind)?;
+        let proposed = st.proposals.get(&(subject.to_string(), kind_path(kind)))?;
+        match held.enforced {
+            Enforced::Nothing => None,
+            _ => proposed.meet(&held.daemon).ok(),
+        }
+    }
+
+    /// Whether `token` is a tombstone (revoked, not yet reconciled away).
+    pub fn is_revoked(&self, token: &str) -> bool {
+        self.state()
+            .entries
+            .get(token)
+            .is_some_and(|e| e.held.is_none())
+    }
+
+    /// How the resource for `subject`'s provider `kind` admits its calls:
+    /// through the grant the mirror holds for it, under the lease, or not
+    /// at all.
+    pub fn provider_admission(&self, subject: &str, kind: &CapabilityKind) -> Admission {
+        let st = self.state();
+        match Self::best(&st, subject, kind) {
+            Some((token, held)) if matches!(held.enforced, Enforced::Provider) => {
+                Admission::mirrored(
+                    Arc::clone(&self.grants),
+                    token.to_string(),
+                    subject,
+                    Arc::clone(&self.lease),
+                )
+            }
+            _ => Admission::Denied,
+        }
+    }
+
+    /// Whether `subject`'s event capability of `kind` admits `event`: the
+    /// lease holds, a grant for it is in force, and its compiled `when`
+    /// evaluates to `true` for the event.
+    pub fn event_admits(&self, subject: &str, kind: &CapabilityKind, event: &dyn Event) -> bool {
+        if !self.lease.holds() {
+            return false;
+        }
+        let program = {
+            let st = self.state();
+            match Self::best(&st, subject, kind) {
+                Some((_, held)) => match &held.enforced {
+                    Enforced::Event(program) => program.clone(),
+                    _ => return false,
+                },
+                None => return false,
+            }
+        };
+        let Some(activation) = event.bind_cel_activation(Activation::new()) else {
+            return false;
+        };
+        matches!(program.evaluate(activation), Ok(cel_cxx::Value::Bool(true)))
+    }
+}
+
+// ==============================================================================
+// The feed
+// ==============================================================================
+
+/// How long a `changes` long-poll waits for news: ten seconds, or half the
+/// lease when that is shorter, so an idle but healthy daemon answers well
+/// within the lease.
+pub fn poll_wait(lease: Duration) -> Duration {
+    const WAIT: Duration = Duration::from_secs(10);
+    if lease.is_zero() {
+        WAIT
+    } else {
+        WAIT.min(lease / 2).max(Duration::from_millis(50))
+    }
+}
+
+/// Follow what witmproxy holds at the daemon behind `icanhaz`, forever: the
+/// task one connection gets. Each round declares the plugin kinds (a no-op
+/// at a daemon that has them), reconciles from `held` under the gate, then
+/// long-polls `changes` from the cursor `held` returned, applying each
+/// batch. It reconciles again, before applying anything new, when the
+/// daemon says the cursor is `lost`, when a call fails, when the client is
+/// on a socket it was not on at the reconcile, and when the lease lapsed
+/// while it waited. Failures back off up to two seconds; every call is
+/// bounded, so a daemon that stalls costs a round, never a hang.
+pub async fn follow(mirror: Arc<Mirror>, icanhaz: Icanhaz) {
+    let mut backoff = Duration::from_millis(100);
+    loop {
+        match reconcile(&mirror, &icanhaz).await {
+            Ok((cursor, socket)) => {
+                backoff = Duration::from_millis(100);
+                follow_from(&mirror, &icanhaz, cursor, socket).await;
+            }
+            Err(err) => {
+                debug!("icanhaz grant reconcile failed: {err:#}");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+/// One reconcile: declare, then `held` applied under the gate. Returns the
+/// cursor to follow from and the socket it was read on.
+async fn reconcile(
+    mirror: &Mirror,
+    icanhaz: &Icanhaz,
+) -> anyhow::Result<(icanhaz_client::applications::Cursor, Option<u64>)> {
+    use anyhow::Context as _;
+    icanhaz
+        .declare_kinds()
+        .await
+        .context("declare witmproxy's plugin kinds")?;
+    let _gate = mirror.gate.lock().await;
+    let socket = icanhaz.sockets_opened();
+    let holdings = icanhaz.held().await.context("read what witmproxy holds")?;
+    if icanhaz.sockets_opened() != socket {
+        anyhow::bail!("the socket changed while reading what witmproxy holds");
+    }
+    let cursor = holdings.cursor.clone();
+    debug!(
+        grants = holdings.grants.len(),
+        revision = cursor.revision,
+        "reconciled with icanhaz"
+    );
+    mirror.reconcile_locked(holdings);
+    Ok((cursor, socket))
+}
+
+/// Long-poll from `cursor` until something calls for a reconcile.
+async fn follow_from(
+    mirror: &Mirror,
+    icanhaz: &Icanhaz,
+    mut cursor: icanhaz_client::applications::Cursor,
+    socket: Option<u64>,
+) {
+    let wait = poll_wait(mirror.lease.limit());
+    loop {
+        let batch = match icanhaz.changes(&cursor, wait).await {
+            Ok(batch) => batch,
+            Err(err) => {
+                debug!("icanhaz grant feed: {err:#}; reconciling");
+                return;
+            }
+        };
+        // A new socket may be a daemon that restarted, and nothing from it
+        // is applied before a reconcile has said what it holds.
+        if icanhaz.sockets_opened() != socket {
+            debug!("icanhaz grant feed: a new socket; reconciling");
+            return;
+        }
+        if batch.lost {
+            debug!("icanhaz grant feed: the cursor was lost; reconciling");
+            return;
+        }
+        // The answer came after the lease lapsed: what was missed in
+        // between is not known, so it is not trusted until a reconcile.
+        if !mirror.lease.holds() {
+            debug!("icanhaz grant feed: the lease lapsed; reconciling");
+            return;
+        }
+        let mut changed = false;
+        {
+            let mut st = mirror.state();
+            for change in batch.changes {
+                changed |=
+                    mirror.apply_locked(&mut st, &change.token, change.revision, change.state);
+            }
+        }
+        cursor = batch.cursor;
+        mirror.lease.answered();
+        if changed {
+            mirror.bump();
+        }
+    }
+}
+
+/// A mirror over the built-in environments and a fresh event environment,
+/// with no lease: what tests that need one decide through.
+#[cfg(test)]
+pub(crate) fn for_tests() -> Arc<Mirror> {
+    let env = crate::wasm::bindgen::witmproxy::plugin::capabilities::Event::register(
+        Env::builder().with_standard(true),
+    )
+    .and_then(|builder| Ok(builder.build()?))
+    .expect("the event environment builds");
+    Mirror::new(
+        grants::shared().expect("the built-in environments"),
+        Box::leak(Box::new(env)),
+        Duration::ZERO,
+    )
+}
+
+#[cfg(test)]
+#[path = "mirror_tests.rs"]
+mod tests;
