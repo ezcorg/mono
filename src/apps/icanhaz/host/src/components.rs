@@ -606,6 +606,21 @@ impl ComponentsProvider {
     }
 }
 
+/// What "local hosts only" means, decided by what the transport proved: no
+/// origin (not a page) **and** no peer key (not an iroh peer). An iroh peer
+/// has no origin, so the origin alone let one remove and publish. A local
+/// process may (the command line's `capability remove`/`publish`): it can
+/// already write the store directory these act on.
+fn machine_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
+    if let Some(o) = cx.origin() {
+        return Err(format!("{what} is for this machine, not pages ({o})"));
+    }
+    if cx.peer().is_some() {
+        return Err(format!("{what} is for this machine, not peers"));
+    }
+    Ok(())
+}
+
 fn summary(info: &ComponentInfo) -> crate::broker::ComponentSummary {
     crate::broker::ComponentSummary {
         hash: info.hash.clone(),
@@ -683,10 +698,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
     }
 
     async fn remove(&self, cx: C, hash: String) -> anyhow::Result<Result<bool, String>> {
-        if let Some(o) = cx.origin() {
-            return Ok(Err(format!(
-                "removing components is for local hosts, not pages ({o})"
-            )));
+        if let Err(e) = machine_only(&cx, "removing components") {
+            return Ok(Err(e));
         }
         Ok(self
             .components
@@ -701,10 +714,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
         hash: String,
         reference: String,
     ) -> anyhow::Result<Result<PublishedWire, String>> {
-        if let Some(o) = cx.origin() {
-            return Ok(Err(format!(
-                "publishing is for local hosts, not pages ({o})"
-            )));
+        if let Err(e) = machine_only(&cx, "publishing") {
+            return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
             return Ok(Err(
@@ -719,10 +730,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
     }
 
     async fn unpublish(&self, cx: C, reference: String) -> anyhow::Result<Result<bool, String>> {
-        if let Some(o) = cx.origin() {
-            return Ok(Err(format!(
-                "publishing is for local hosts, not pages ({o})"
-            )));
+        if let Err(e) = machine_only(&cx, "publishing") {
+            return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
             return Ok(Err("this daemon serves no registry".to_string()));
@@ -1038,6 +1047,53 @@ mod tests {
 
     /// Installing is for the local user and approved hosts: a page from an
     /// unapproved origin cannot add or fetch, and a local caller can.
+    /// (Removing and publishing: `a_peer_neither_removes_nor_publishes`.)
+    /// Host review, item 2's audit: "local hosts only" was decided by the
+    /// absence of an origin, which an iroh peer has too. A peer and a page
+    /// are refused `remove`, `publish` and `unpublish`; a local caller is
+    /// not.
+    #[tokio::test]
+    async fn a_peer_neither_removes_nor_publishes() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ComponentStore::new(dir.path().to_path_buf(), None));
+        let provider = ComponentsProvider::new(store);
+        let peer = crate::ReqCtx {
+            peer: Some(ezcap::Keypair::generate().expect("key").public()),
+            ..Default::default()
+        };
+        let page = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
+            ..Default::default()
+        };
+        let refused =
+            |r: &Result<bool, String>| matches!(r, Err(e) if e.contains("for this machine"));
+        for cx in [peer, page] {
+            assert!(refused(
+                &provider
+                    .remove(cx.clone(), "sha256:00".into())
+                    .await
+                    .unwrap()
+            ));
+            assert!(refused(
+                &provider.unpublish(cx.clone(), "a:b".into()).await.unwrap()
+            ));
+            let published = provider
+                .publish(cx, "sha256:00".into(), "a:b".into())
+                .await
+                .unwrap();
+            assert!(matches!(&published, Err(e) if e.contains("for this machine")));
+        }
+        let local = provider
+            .remove(crate::ReqCtx::default(), "sha256:00".into())
+            .await
+            .unwrap();
+        assert!(
+            !refused(&local),
+            "a local caller gets past the gate: {local:?}"
+        );
+    }
+
     #[tokio::test]
     async fn installing_is_gated_by_requester() {
         use bindings::exports::icanhaz::nocap::components::Handler as _;

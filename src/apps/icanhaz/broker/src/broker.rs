@@ -49,8 +49,8 @@ use bindings::exports::icanhaz::nocap::broker::Audience as AudienceWire;
 /// from [`ezcap::Scope`], which the store works with.
 use bindings::ezco::ezcap::types::Scope as ScopeWire;
 pub use bindings::icanhaz::nocap::types::{
-    CapabilityKind, ComponentRequest, FsRequest, FsRights, InferenceRequest, PathGrant,
-    ProcessRequest, ProvidedRequest, TerminalRequest,
+    CapabilityKind, ComponentRequest, ConfigurationRequest, FsRequest, FsRights, InferenceRequest,
+    PathGrant, ProcessRequest, ProvidedRequest, TerminalRequest,
 };
 use bindings::icanhaz::nocap::types::{Denied, GrantInfo};
 use bindings::icanhaz::nocap::types::{Endpoint, SocketRequest, Transport};
@@ -937,6 +937,9 @@ fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
         CapabilityKind::Provided(p) => {
             json!({"provided": {"kind": p.kind, "app": p.app, "pinned": p.pinned, "declaration": p.declaration}})
         }
+        CapabilityKind::Configuration(c) => {
+            json!({"configuration": {"capability": c.capability, "write": c.write}})
+        }
     }
 }
 
@@ -1038,6 +1041,12 @@ fn kind_from_json(v: &serde_json::Value) -> Option<CapabilityKind> {
             declaration: str_of(p, "declaration"),
         }));
     }
+    if let Some(c) = v.get("configuration") {
+        return Some(CapabilityKind::Configuration(ConfigurationRequest {
+            capability: str_of(c, "capability")?,
+            write: c.get("write").and_then(|b| b.as_bool()).unwrap_or(false),
+        }));
+    }
     None
 }
 
@@ -1127,6 +1136,19 @@ impl GrantStore<CapabilityKind> {
 
     /// Validate a token is a live **inference** grant and return its
     /// `inference-request` (the models it may use; empty = any configured).
+    /// The gate for `configuration-editor`: a live `configuration` grant,
+    /// and which declaration it names, read-only or writable.
+    pub fn validate_configuration(&self, token: &str) -> Result<ConfigurationRequest, Denied> {
+        let grant = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
+        if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
+            return Err(Denied::Revoked);
+        }
+        match &grant.kind {
+            CapabilityKind::Configuration(req) => Ok(req.clone()),
+            _ => Err(Denied::NotAuthorized),
+        }
+    }
+
     pub fn validate_inference(&self, token: &str) -> Result<InferenceRequest, Denied> {
         let grant = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
         if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
@@ -2964,6 +2986,7 @@ fn kind_tag(want: &CapabilityKind) -> &'static str {
         CapabilityKind::Inference(_) => "inference",
         CapabilityKind::Component(_) => "component",
         CapabilityKind::Provided(_) => "provided",
+        CapabilityKind::Configuration(_) => "configuration",
     }
 }
 
@@ -3044,6 +3067,11 @@ fn summarize(want: &CapabilityKind) -> String {
             Some(pinned) => format!("{} for {pinned} (provided by {})", p.kind, p.app),
             None => format!("{} (provided by {})", p.kind, p.app),
         },
+        // What the consent prompt says the grant does, in those words.
+        CapabilityKind::Configuration(c) if c.write => {
+            format!("change the settings of {}", c.capability)
+        }
+        CapabilityKind::Configuration(c) => format!("read the settings of {}", c.capability),
     }
 }
 
@@ -3143,6 +3171,11 @@ fn narrow(original: &CapabilityKind, requested: &CapabilityKind) -> CapabilityKi
                     .cloned()
                     .collect()
             },
+        }),
+        // The declaration is fixed; writing can be turned off, never on.
+        (Configuration(orig), Configuration(req)) => Configuration(ConfigurationRequest {
+            capability: orig.capability.clone(),
+            write: orig.write && req.write,
         }),
         // Sockets aren't served yet (no provider); pass through unchanged. Any
         // kind mismatch ⇒ the original — the category can't be changed here.
@@ -4801,6 +4834,18 @@ mod tests {
         assert!(decides(provided("witmproxy")).await);
         assert!(!decides(provided("notes")).await);
         assert!(!decides(Want::Native(terminal_want())).await);
+        // Host review, item 2: an owned daemon never hands out its own
+        // configuration, its owner asking or not, read or write.
+        for write in [false, true] {
+            let configuration = Want::Native(CapabilityKind::Configuration(ConfigurationRequest {
+                capability: "annotate".to_string(),
+                write,
+            }));
+            assert!(
+                !decides(configuration).await,
+                "configuration (write: {write})"
+            );
+        }
         let register = |name: &str| Want::Application {
             name: name.to_string(),
             fingerprint: "f".to_string(),

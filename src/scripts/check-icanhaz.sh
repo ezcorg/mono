@@ -13,3 +13,5 @@ if [ "$LINT" = 1 ]; then
 fi
 src/apps/icanhaz/scripts/build-wasm.sh
 cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --lib
+# The configuration gate against a real `icanhazd` process and the `icanhaz` command line (host review, item 2).
+cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon

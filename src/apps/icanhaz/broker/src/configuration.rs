@@ -100,6 +100,14 @@ pub struct Field {
     pub optional: bool,
     pub default: Option<Value>,
     pub description: Option<String>,
+    /// The user's own, daemon-side: the value is returned only in-process,
+    /// to the tray (the user's own channel, where it is ordinary text) and
+    /// to the owning component through `settings.get`. Every wire reply
+    /// leaves it out, as it leaves out a secret, and no log line or error
+    /// carries it. Not part of the shared `forms` WIT: a declaration made
+    /// over the wire never has one.
+    #[serde(default)]
+    pub private: bool,
 }
 
 impl Field {
@@ -110,7 +118,20 @@ impl Field {
             optional: false,
             default: None,
             description: Some(description.to_string()),
+            private: false,
         }
+    }
+
+    /// See [`Field::private`].
+    pub fn private(mut self) -> Self {
+        self.private = true;
+        self
+    }
+
+    /// Whether a wire reply leaves this field's value out: a secret, or a
+    /// private value.
+    pub fn masked(&self) -> bool {
+        self.private || matches!(self.input_type, InputType::Secret)
     }
 
     pub fn optional(mut self) -> Self {
@@ -149,6 +170,11 @@ pub struct Declared {
     /// Shown with the form.
     #[serde(default)]
     pub description: Option<String>,
+    /// The application that declared it over the wire (`None` for the
+    /// daemon's own declarations). Only that application's session may read
+    /// or change it; recorded by the daemon, never taken from the caller.
+    #[serde(default)]
+    pub application: Option<String>,
 }
 
 /// The instance name a `single` declaration's one instance has.
@@ -163,6 +189,7 @@ impl Declared {
             single: false,
             fields,
             description: None,
+            application: None,
         }
     }
 
@@ -197,6 +224,23 @@ impl Declared {
             out.push((name, values));
         }
         Ok(out)
+    }
+
+    /// Every instance's values with the masked fields ([`Field::masked`])
+    /// left out: what a `configuration` grant reads.
+    pub async fn masked_values(&self, store: &Store) -> Result<Vec<(String, Vec<UserInput>)>> {
+        Ok(self
+            .values(store)
+            .await?
+            .into_iter()
+            .map(|(name, values)| {
+                let shown = values
+                    .into_iter()
+                    .filter(|u| self.field(&u.name).is_some_and(|f| !f.masked()))
+                    .collect();
+                (name, shown)
+            })
+            .collect())
     }
 
     fn field(&self, name: &str) -> Option<&Field> {
@@ -234,11 +278,13 @@ impl Declared {
                 bail!("`{}` is not a declared input", input.name);
             };
             if !input.value.fits(&field.input_type) {
-                bail!(
-                    "`{}` is not a valid value for `{}`",
-                    describe(&input.value),
-                    field.name
-                );
+                // A masked field's value is not echoed, even the caller's own.
+                let shown = if field.masked() {
+                    "that value".to_string()
+                } else {
+                    format!("`{}`", describe(&input.value))
+                };
+                bail!("{shown} is not a valid value for `{}`", field.name);
             }
         }
         let mut rows = Vec::with_capacity(self.fields.len());
@@ -252,7 +298,15 @@ impl Declared {
                 .iter()
                 .find(|(n, _)| *n == field.name)
                 .map(|(_, v)| v.clone())
-                .filter(|_| matches!(field.input_type, InputType::Secret));
+                // A secret left blank keeps the stored one, as the tray's
+                // form always has; a private value left *out* does too (a
+                // grant holder never read it, so cannot send it back), while
+                // a private value sent blank clears it (the tray, which
+                // shows it, sends every field).
+                .filter(|_| {
+                    matches!(field.input_type, InputType::Secret)
+                        || (field.private && !inputs.iter().any(|i| i.name == field.name))
+                });
             match supplied.or(kept).or_else(|| field.default.clone()) {
                 Some(value) => rows.push((field.name.clone(), value)),
                 None if field.optional => {}
@@ -394,6 +448,11 @@ impl Registry {
         out
     }
 
+    /// Whether `capability` is one of this host's own declarations.
+    pub fn is_builtin(&self, capability: &str) -> bool {
+        self.builtin.iter().any(|b| b.capability == capability)
+    }
+
     pub async fn find(&self, capability: &str) -> Option<Declared> {
         self.declared()
             .await
@@ -412,6 +471,16 @@ impl Registry {
         }
         if declared.capability.trim().is_empty() || declared.owner_prefix.trim().is_empty() {
             bail!("a declaration needs a capability and an owner prefix");
+        }
+        // No declaration may sit on (or inside) a built-in one's rows.
+        if self.builtin.iter().any(|b| {
+            declared.owner_prefix.starts_with(&b.owner_prefix)
+                || b.owner_prefix.starts_with(&declared.owner_prefix)
+        }) {
+            bail!(
+                "`{}` overlaps this host's own configuration",
+                declared.owner_prefix
+            );
         }
         let store = self.writable()?;
         store
@@ -630,6 +699,7 @@ mod tests {
                 Field::new("token", InputType::Secret, "auth").optional(),
             ],
             description: Some("Hides shorts".into()),
+            application: Some("witmproxy".into()),
         };
         registry.declare(&plugin).await.unwrap();
         let listed = registry.declared().await;

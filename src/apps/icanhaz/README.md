@@ -264,12 +264,38 @@ The URL it prints is the editor demo (`web/editor-demo.html`, served by
 hash, and shows the consent card with where it came from. The browser suite
 runs the same flow: its harness starts a publisher beside the test daemon.
 
-Configuration from the command line, for scripts and headless daemons:
+### Configuration
+
+The tray edits every declared configuration in-process. Over the wire,
+configuration is **default deny**: a page, an iroh peer and an anonymous
+local process are refused every `icanhaz:nocap/configuration` call, however
+they connect. What answers:
+
+- an **application session** (the `applications` handshake on a socket, or
+  the in-process transport), for the declarations *that application* made:
+  it declares under its own name (`witmproxy:…`, owner prefix `witmproxy/…`),
+  and only it reads them back (secrets included: it is their consumer) or
+  changes them;
+- the holder of a **`configuration` grant** for one of the daemon's own
+  declarations (`annotate`, `inference`, `registries`, `registry`), through
+  `icanhaz:nocap/configuration-editor`. It is requested like any grant
+  (`capability-kind::configuration({capability, write})`; consent reads
+  "read the settings of annotate" or "change the settings of annotate"),
+  listed, narrowed (`call.method`, `call.args.instance`) and revoked like
+  any grant. A read leaves secret and private values out (annotate's
+  `goals` and `policy` are private); only a `write` grant changes anything,
+  and a secret or private value it leaves out is kept. An owned daemon's
+  `AutoApproveFor(owner)` never grants one.
+
+From the command line, for scripts and headless daemons, `icanhaz` asks the
+daemon for the grant it needs (the daemon's consent decides, as for any
+request), uses it once and gives it back:
 
 ```sh
 icanhaz capability configure registry default username=me password:secret=pw   # the served registry's credential
 icanhaz capability configure registries ghcr.io username=me password:secret=tok # a credential for another registry
 icanhaz capability unconfigure registries ghcr.io
+icanhaz capability settings annotate                                            # a read grant: secrets and private values left out
 ```
 
 The `icanhaz` command talks to a daemon over its multiplexed WebSocket, the
@@ -295,7 +321,8 @@ whose `rubric()` names the criteria in force. The logic is the plain library
   (`annotate`, one instance, edited in the tray or with `icanhaz capability
   configure annotate default …`): `labels`, `heuristics`, `rules`, `model`
   (the public criteria, hashed into `rubric.version`), `batch`, `policy` and
-  `goals` (private: never in a prompt or a stored record), `shared-store`.
+  `goals` (private: never in a prompt or a stored record, and left out of
+  every wire reply, a `configuration` grant's included), `shared-store`.
 - `icanhaz:nocap/state`: annotations stored canonically under
   `a/<rubric version>/<sha256(subject)>/<content digest>` in the caller's
   `holder` space (or, with `shared-store` on, the provider's), a sixty-second

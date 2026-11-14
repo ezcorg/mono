@@ -37,6 +37,19 @@ interface types {
     /// and shown here, and held here, so the tray lists, narrows and revokes
     /// it. Appended last: the cases above keep their wire values.
     provided(provided-request),
+    /// Read, or change, the settings of one of the daemon's own
+    /// declarations (`annotate`, `inference`, `registries`, `registry`)
+    /// through `configuration-editor`. Requested like any grant, shown at
+    /// consent as "read" or "change the settings of <capability>", listed
+    /// and revoked like any grant. Appended last, as `provided` was.
+    configuration(configuration-request),
+  }
+
+  /// One built-in declaration, read-only or writable. Its scope runs over
+  /// `configuration-editor` (`call.method`, `call.args.instance`).
+  record configuration-request {
+    capability: string,
+    write: bool,
   }
 
   record provided-request {

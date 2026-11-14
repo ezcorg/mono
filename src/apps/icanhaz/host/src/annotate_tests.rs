@@ -1164,7 +1164,6 @@ async fn the_command_line_annotates_through_a_running_daemon() {
     config.root = dir.path().join("root");
     config.ws_bind = Some("127.0.0.1:0".to_string());
     config.consent_label = "auto (test)".to_string();
-    config.configuration_for_applications_only = false;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     config.ready = Some(ready_tx);
     let daemon = tokio::spawn(crate::daemon::run(

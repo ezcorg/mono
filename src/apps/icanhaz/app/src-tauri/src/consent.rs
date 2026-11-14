@@ -176,6 +176,14 @@ impl From<&CapabilityKind> for CapabilityDto {
                 app: p.app.clone(),
                 pinned: p.pinned.clone(),
             },
+            // Shown as its sentence ("change the settings of annotate"), with
+            // nothing to edit: the declaration is fixed, and approving as
+            // requested is the only choice (a read grant is asked for as
+            // one). The window renders a foreign kind exactly that way.
+            CapabilityKind::Configuration(_) => CapabilityDto::Foreign {
+                path: "configuration".to_string(),
+                summary: icanhaz_host::broker::GrantKind::summarize(k),
+            },
         }
     }
 }

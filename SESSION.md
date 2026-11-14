@@ -1836,3 +1836,19 @@ Found by the hardening round (host review, 2026-11-14):
 - The profile's recogniser still tokenises canonical text (it does not
   read `\u` escapes, so such a conjunct renders raw); rendering straight
   from the `canon` AST would drop the second tokenizer.
+- witmproxy's `ws://` mode now keeps plugin settings in witmproxy (as
+  `child` already did): every daemon serves configuration to application
+  sessions only, and witmproxy does not run the `applications` handshake on
+  its socket yet. Both modes have a `TODO(grants stream)` for it.
+- A `configuration` grant is a bearer token like every other: whoever holds
+  it may use it from any transport, a peer included. Binding grants to the
+  principal they were issued to would be a broker-wide change.
+- `components.remove`/`publish`/`unpublish` stay open to anonymous local
+  callers (the command line uses them); any local process can remove a
+  component from the store.
+- The tray shows a `configuration` request as a foreign kind (path
+  `configuration`, its sentence), with nothing to edit; the window has no
+  card of its own for it. No gate builds the tray crate (`src-tauri`); this
+  round's edits to it were checked by hand with `cargo check -p
+  icanhaz-app` (built together with the icanhaz crates). Its tests were not
+  run.

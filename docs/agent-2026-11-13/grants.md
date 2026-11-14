@@ -548,3 +548,66 @@ What differs from the design above, and why.
 - **Declarations** are checked, installed and recorded under one lock, and
   an environment already installed under a key is never replaced.
 - `serve_tcp_session` is behind `cfg(test)` or the `test-helpers` feature.
+
+## Host review (2026-11-14)
+
+An independent review on the maintainer's host found ten items; the
+maintainer raised the bar for the first two (an amendment to the round's
+brief). What was done for each:
+
+1. **CEL `//` comments defeated the textual scope checks.** Fixed by
+   deciding over a parse, not by another textual rule: `ezcap::canon`
+   parses every scope and prints one canonical text, which is what is
+   shown, stored, remembered, conjoined and compiled (see "Hostile
+   parties"). Reproduced first at the `ezcap` level and through
+   `request-scoped` with a pairing, `narrow`, `restrict`, `certify` and
+   `request-for` (opaque and typed); a table test over every store entry
+   point; a property test over the real membrane. What `ezcap::canon`
+   refuses (its grammar audit, each with the reason in the error): `//`
+   comments; the optional syntax (`.?`, `[?`, `?k: v` map entries);
+   message construction (`Type{f: v}`); leading-dot and backtick-escaped
+   identifiers; CEL's reserved words as identifiers; escapes outside CEL's
+   list (`\u`/`\U` in bytes, malformed digits, surrogates); a newline in a
+   single-quoted literal; unterminated literals; whitespace other than
+   space, tab, CR, LF and form feed (Unicode spaces are not skipped); an
+   integer out of range or a double that overflows; a trailing comma in
+   call arguments; nesting deeper than 128. Raw, triple-quoted, bytes, hex
+   and `u` literals and macros parse, and print in one canonical spelling.
+2. **Configuration over the wire was unauthenticated.** Default deny, and
+   explicit grants (the amendment's design; the brief's operator key was
+   not built): an application session for its own declarations, a
+   `configuration` grant through `configuration-editor` for the daemon's;
+   annotate's `goals` and `policy` private. Reproduced first; tested in
+   process and against a real `icanhazd` with the `icanhaz` CLI
+   (`host/tests/configuration_daemon.rs`).
+
+### Who may call what, by transport
+
+"Local" below means **anonymous local**: no origin, no peer key, not an
+application. A context with no origin is not thereby trusted; every
+decision is by the principal the transport proved.
+
+| Interface | Function | Who may call it now | What decides |
+| --- | --- | --- | --- |
+| `configuration` | `declare` | an application session, under `<app>:` / `<app>/` only | `ConfigurationProvider::caller`; the name and prefix rule; no overlap with a built-in prefix |
+| `configuration` | `undeclare`, `configured`, `configure`, `unconfigure` | the application that declared it | the recorded `Declared::application` |
+| `configuration` | (any) | never a page, a peer or anonymous local | `caller` refuses an origin, a peer key, or no application |
+| `configuration-editor` | `get` | a live `configuration` grant for a built-in declaration; secrets and private values left out | `validate_configuration`, the grant's scope (`admit`) |
+| `configuration-editor` | `set`, `remove` | the same, a `write` grant | as above, plus `write` |
+| `broker` | `request`, `request-scoped` | anyone; pages and peers only from approved hosts | consent; `Hosts` for origins and peers; scopes through `canonical_scope` |
+| `broker` | `granted` | anyone, for what its own principal holds | `Holder` (kind and id) |
+| `broker` | `narrow`, `certify`, `inspect`, `revoke` | the bearer of the token | the token; narrowing appends canonical clauses only |
+| `broker` | `redeem` | the audience the certificate names | `Verified::admits` against what the transport proved |
+| `applications` | `hello`, `prove`, `register` | anonymous local (to start a handshake); never a page or a peer | the handshake refuses an origin or a peer key |
+| `applications` | everything else | an application session | `AppSessions` |
+| `components` | `add`, `fetch` | anonymous local, applications; pages and peers from approved hosts | the install gate over the principal (`Hosts`) |
+| `components` | `remove`, `publish`, `unpublish` | anonymous local, applications; **never a page or a peer** (a peer was let through: fixed) | `machine_only`: no origin **and** no peer key |
+| `components` | `all`, `get`, `published` | anyone | public by design: components are shared over iroh by hash |
+| capability routers (filesystem, process, terminal, watch, workspace, inference, annotate, store components) | every function | the bearer of a live grant of that kind | the grant token and its membrane |
+| `resources` | `drop` | the connection that holds the handle | the handle's connection id |
+
+Anonymous local is allowed where the command line needs it (`components`
+add, remove and publish; requesting grants; starting a handshake). A local
+process can already write the files these act on, so refusing it would
+protect nothing; it cannot reach configuration, an application's grants or
+another principal's holdings.

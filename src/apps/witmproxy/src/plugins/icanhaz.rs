@@ -102,8 +102,12 @@ pub(crate) async fn start_with(
     };
     match mode {
         Mode::Off => Ok(None),
+        // TODO(grants stream): as for `child` below, witmproxy is not an
+        // application on this socket yet, and every daemon now serves
+        // configuration to an application session alone (icanhaz's host
+        // review), so plugin settings stay in witmproxy's own database.
         Mode::Remote(url) => Ok(Some(Running {
-            icanhaz: Icanhaz::connect(&url)?,
+            icanhaz: Icanhaz::connect(&url)?.settings_here(),
             daemon: None,
         })),
         Mode::Child => {
@@ -122,7 +126,7 @@ pub(crate) async fn start_with(
                 .context("start the icanhaz daemon as a child")?;
             // TODO(grants stream): witmproxy is not yet an application on
             // the child's socket (the authenticated handshake comes next),
-            // and the child serves its configuration to applications only,
+            // and a daemon serves its configuration to applications only,
             // so plugin settings stay in witmproxy's own database for now.
             Ok(Some(Running {
                 icanhaz: Icanhaz::new(Client::Mux(child.client())).settings_here(),
@@ -569,6 +573,12 @@ mod tests {
             listener,
             provider,
             ConfigurationProvider::new(Arc::clone(&registry)),
+            // witmproxy as an application session: configuration answers
+            // only the application that declared.
+            icanhaz_broker::ReqCtx {
+                app: Some("witmproxy".to_string()),
+                ..Default::default()
+            },
         ));
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 

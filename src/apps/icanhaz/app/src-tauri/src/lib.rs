@@ -89,9 +89,6 @@ fn daemon_config() -> DaemonConfig {
         local: Vec::new(),
         ready: None,
         app_sessions: icanhaz_host::AppSessions::new(),
-        // The tray is the human's own daemon: its settings surface and the
-        // command line configure through it.
-        configuration_for_applications_only: false,
         // Filled in by `run`, which can report a malformed variable in the
         // window rather than crash.
         applications: Vec::new(),

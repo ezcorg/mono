@@ -97,8 +97,9 @@ async fn under_child() -> Under {
     }
 }
 
-/// `ws://`: a daemon somebody else runs (here `icanhazd` with its
-/// configuration open, as the tray's is), reached through `start`.
+/// `ws://`: a daemon somebody else runs (here `icanhazd`), reached through
+/// `start`. Its configuration is for application sessions, which witmproxy
+/// is not on this socket yet, so plugin settings stay in witmproxy.
 async fn under_remote() -> Under {
     let dir = tempfile::tempdir().expect("tempdir");
     let daemon = ChildDaemon::start_with(
@@ -106,10 +107,7 @@ async fn under_remote() -> Under {
         dir.path(),
         ANY_LOOPBACK_PORT,
         ConsentMode::Auto,
-        &[
-            ("ICANHAZ_DB_KEY", DB_KEY.into()),
-            ("ICANHAZ_CONFIGURATION_APPLICATIONS_ONLY", "0".into()),
-        ],
+        &[("ICANHAZ_DB_KEY", DB_KEY.into())],
     )
     .await
     .expect("icanhazd starts");

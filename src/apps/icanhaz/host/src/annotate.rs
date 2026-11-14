@@ -84,13 +84,18 @@ pub fn declared() -> Declared {
                 InputType::Str,
                 "Your verdict, private. One per line, `not-worth-it: clickbait >= 700` or `worth-it: nourishing >= 800`; the first line that matches decides, else undecided. Never sent to a model or stored with an annotation.",
             )
-            .default(text(rubric::DEFAULT_POLICY)),
+            .default(text(rubric::DEFAULT_POLICY))
+            // The user's own (see `Field::private`): ordinary text in the
+            // tray's form and to the component's `settings.get`, left out
+            // of every wire reply, a `configuration` grant's included.
+            .private(),
             Field::new(
                 "goals",
                 InputType::Str,
                 "Private. Your goals and preferences, in your words. Kept here; not yet sent anywhere.",
             )
-            .optional(),
+            .optional()
+            .private(),
             Field::new(
                 "shared-store",
                 InputType::Boolean,

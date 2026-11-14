@@ -5,8 +5,11 @@ package icanhaz:nocap@0.1.0;
 /// `ezco:ezcap/forms` schema; the icanhaz tray app renders it beside every
 /// other capability's; the values land in the daemon's store under the
 /// declaration's owner prefix; the declaring host reads them back, secrets
-/// included, since it is their consumer. Local hosts only: a browser origin
-/// is refused every call.
+/// included, since it is their consumer. Over the wire only an application
+/// session (established by `applications.hello`/`prove`, or the in-process
+/// transport) may call it, and only for declarations that application made:
+/// a page, a peer and an anonymous local process are refused every call. The
+/// daemon's own declarations are reached through `configuration-editor`.
 interface configuration {
   use ezco:ezcap/forms@0.1.0.{ input-schema, user-input };
 
@@ -46,15 +49,36 @@ interface configuration {
   /// Every instance under `owner-prefix`, values unmasked, and the revision.
   configured: func(owner-prefix: string) -> result<snapshot, string>;
 
-  /// Set one configured instance of `capability` from the daemon's own
-  /// declarations or another host's (the tray's form, from the command
-  /// line). A blank secret keeps the stored one. Local hosts only.
+  /// Set one configured instance of one of the caller's own declarations.
+  /// A blank secret keeps the stored one.
   configure: func(capability: string, instance: string, inputs: list<user-input>) -> result<_, string>;
-  /// Remove one configured instance. Local hosts only.
+  /// Remove one configured instance of one of the caller's own declarations.
   unconfigure: func(capability: string, instance: string) -> result<bool, string>;
+}
+
+/// The daemon's own declarations (`annotate`, `inference`, `registries`,
+/// `registry`) for whoever holds a `configuration` grant naming one: the
+/// command line's `capability configure`, say. Over the wire nothing else
+/// reaches them; the tray edits them in-process. Every function takes the
+/// grant first and acts on the declaration it names.
+interface configuration-editor {
+  use ezco:ezcap/forms@0.1.0.{ user-input };
+  use configuration.{ snapshot };
+
+  /// Every instance of the grant's declaration. Secret and private values
+  /// are left out (masked): a grant reads what a person could read over
+  /// their shoulder, not the keys or the private criteria.
+  get: func(grant: string) -> result<snapshot, string>;
+  /// Set one instance from `inputs` (a `write` grant). A blank or omitted
+  /// secret, or private value, keeps the stored one.
+  set: func(grant: string, instance: string, inputs: list<user-input>) -> result<_, string>;
+  /// Remove one instance (a `write` grant).
+  remove: func(grant: string, instance: string) -> result<bool, string>;
 }
 
 world configuration-wrpc {
   import configuration;
   export configuration;
+  import configuration-editor;
+  export configuration-editor;
 }

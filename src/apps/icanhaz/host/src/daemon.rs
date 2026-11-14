@@ -75,11 +75,6 @@ pub struct DaemonConfig {
     /// Which application each WebSocket connection was established as;
     /// shared with whatever binds them (the authenticated handshake).
     pub app_sessions: AppSessions,
-    /// Serve `icanhaz:nocap/configuration` to applications only (see
-    /// `ConfigurationProvider::applications_only`): what a daemon an
-    /// application owns does, as its configuration holds that application's
-    /// settings and its port is open to every local process.
-    pub configuration_for_applications_only: bool,
     /// Native applications registered from configuration
     /// (`ICANHAZ_APPLICATION=<name>=<public key>,…`): known without a
     /// prompt, and not persisted, so the configuration stays the authority.
@@ -127,7 +122,6 @@ impl DaemonConfig {
             local: Vec::new(),
             ready: None,
             app_sessions: AppSessions::new(),
-            configuration_for_applications_only: true,
             applications: Vec::new(),
         }
     }
@@ -481,9 +475,12 @@ pub async fn run(
     let process = ProcessProvider::new(grants.clone());
     let workspace = WorkspaceProvider::new(config.root.clone(), grants.clone());
     let watch = WatchProvider::new(config.root.clone(), grants.clone());
+    // One gate for configuration on every daemon, owned or not (see
+    // `configuration_serve`): an application session for its own
+    // declarations, a `configuration` grant for the daemon's.
     let configuration = services
         .configuration_provider()
-        .applications_only(config.configuration_for_applications_only);
+        .with_grants(grants.clone());
     let components = services.components_provider();
     let registry_store = services.store.clone();
     let Services {

@@ -24,8 +24,18 @@ The maintainer's sentence has two halves, and they have different owners:
   about the content. Two people with the same criteria and model should
   get the same answer, so it can be cached, signed and exchanged.
 - **A verdict under private preferences** ("my goals"): *is it worth my
-  time?* A statement about me. It never leaves the daemon and is never in
-  a record that could be shared.
+  time?* A statement about me. It is never in a record that could be
+  shared, and it leaves the daemon only to the user's own tray. Until the
+  host review (2026-11-14) that was not enforced: any local process, or an
+  iroh peer, could read annotate's configuration over
+  `icanhaz:nocap/configuration`, goals included. What enforces it now:
+  `goals` and `policy` are **private** fields of the declaration
+  (`Field::private`, daemon-side); the configuration gate answers the
+  daemon's own declarations only to the holder of a `configuration` grant
+  (`configuration-editor`), whose reads leave private values out; every
+  wire reply, error and log line leaves them out
+  (`owned_state::private_tests`); only the tray (in-process) and the
+  annotate component's `settings.get` read them.
 
 So the model call that produces labels contains **only public criteria**.
 The user's goals are never in a prompt whose output is stored in a

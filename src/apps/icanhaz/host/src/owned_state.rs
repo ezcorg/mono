@@ -302,3 +302,134 @@ impl OwnedState {
         });
     }
 }
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+    use crate::broker::{anonymous_principal, ConfigurationRequest};
+    use crate::configuration::Value;
+    use crate::configuration_serve::bindings::exports::icanhaz::nocap::configuration_editor::Handler as _;
+    use crate::configuration_serve::ConfigurationProvider;
+
+    /// Every log line, at every level, from every crate, in one buffer.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Host review, item 2: annotate's `goals` and `policy` are the user's.
+    /// Saving them (the tray), loading them (the tray's listing, the
+    /// component's `settings.get`, a `configuration` grant's read) and a
+    /// refused save put none of them in a log line or an error string; the
+    /// grant's read leaves them out; the tray and the component see them.
+    #[tokio::test]
+    async fn saving_and_loading_the_goals_logs_none_of_them() {
+        const GOALS: &str = "goals-only-i-should-know-7c1f";
+        const POLICY: &str = "worth-it: policy-only-i-should-know-9b2e >= 1";
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .unwrap();
+        let registry = Arc::new(crate::configuration::Registry::new(
+            Some(store.clone()),
+            vec![crate::annotate::declared()],
+        ));
+        let text = |s: &str| Value::Str(s.to_string());
+        registry
+            .configure(
+                crate::annotate::NAME,
+                "default",
+                &[
+                    UserInput {
+                        name: "goals".into(),
+                        value: text(GOALS),
+                    },
+                    UserInput {
+                        name: "policy".into(),
+                        value: text(POLICY),
+                    },
+                    UserInput {
+                        name: "model".into(),
+                        value: text("echo"),
+                    },
+                ],
+            )
+            .await
+            .expect("the tray saves");
+        // A refused save does not echo the value.
+        let refused = registry
+            .configure(
+                crate::annotate::NAME,
+                "default",
+                &[UserInput {
+                    name: "goals".into(),
+                    value: Value::Secret(GOALS.into()),
+                }],
+            )
+            .await
+            .expect_err("a secret is not a goal");
+        assert!(!format!("{refused:#}").contains(GOALS), "{refused:#}");
+
+        // The tray's own listing shows them (the user's channel).
+        let listing = format!("{:?}", registry.configuration().await.unwrap());
+        assert!(listing.contains(GOALS));
+        // The component's `settings.get` reads them.
+        let owned = OwnedState::new(
+            store,
+            Arc::new(ComponentStore::new(dir.path().join("components"), None)),
+            Some(Arc::clone(&registry)),
+        );
+        let owner = Owner {
+            name: crate::annotate::NAME.to_string(),
+            holder: "holder/peer/local".to_string(),
+            shipped: true,
+        };
+        let settings = owned.settings(&owner).await.unwrap();
+        assert!(settings.iter().any(|u| u.value == text(GOALS)));
+        // A grant's read leaves them out.
+        let grants = GrantStore::shared();
+        let token = grants.lock().unwrap().issue(
+            CapabilityKind::Configuration(ConfigurationRequest {
+                capability: crate::annotate::NAME.into(),
+                write: false,
+            }),
+            "t".into(),
+            std::time::Duration::from_secs(60),
+            anonymous_principal(),
+        );
+        let provider = ConfigurationProvider::new(Arc::clone(&registry)).with_grants(grants);
+        let read = provider
+            .get(crate::ReqCtx::default(), token)
+            .await
+            .unwrap()
+            .expect("a read grant reads");
+        let shown = format!("{read:?}");
+        assert!(
+            shown.contains("echo") && !shown.contains(GOALS) && !shown.contains("policy-only"),
+            "{shown}"
+        );
+
+        let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            !logs.contains(GOALS) && !logs.contains("policy-only"),
+            "{logs}"
+        );
+    }
+}

@@ -198,7 +198,6 @@ async fn main() -> anyhow::Result<()> {
         local: Vec::new(),
         ready: Some(ready_tx),
         app_sessions: AppSessions::new(),
-        configuration_for_applications_only: flag("ICANHAZ_CONFIGURATION_APPLICATIONS_ONLY", false),
         applications: match std::env::var("ICANHAZ_APPLICATION") {
             Ok(spec) => parse_applications(&spec).context("invalid ICANHAZ_APPLICATION")?,
             Err(_) => Vec::new(),

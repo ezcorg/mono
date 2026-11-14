@@ -18,7 +18,7 @@ use anyhow::{bail, Context as _};
 use clap::{Parser, Subcommand};
 
 use icanhaz_host::components::{self, client as components_client};
-use icanhaz_host::configuration_serve::client as configuration_client;
+use icanhaz_host::configuration_serve::bindings::icanhaz::nocap::configuration_editor as editor_client;
 use icanhaz_host::scaffold::{self, WorldSpec};
 
 #[derive(Parser)]
@@ -117,7 +117,17 @@ async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
 
 #[derive(Subcommand)]
 enum Capability {
+    /// Read one of the daemon's own declarations, secrets and private
+    /// values left out: `icanhaz capability settings annotate`. Asks the
+    /// daemon for a read grant first.
+    Settings {
+        capability: String,
+        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
+        daemon: String,
+    },
     /// Set one configured instance: `icanhaz capability configure registry default username=theo password:secret=pw`.
+    /// Asks the daemon for a `configuration` grant first (consent at the
+    /// daemon, "change the settings of registry").
     /// A value is `key=value` (text), or typed as `key:secret=`, `key:boolean=`,
     /// `key:number=`, `key:select=`.
     Configure {
@@ -242,6 +252,45 @@ enum Capability {
 
 async fn ws(daemon: &str) -> anyhow::Result<icanhaz_host::ws_client::MuxClient> {
     icanhaz_host::ws_client::MuxClient::connect(daemon).await
+}
+
+/// Ask the daemon for a `configuration` grant on `capability` (one of its
+/// own declarations): consent at the daemon decides, as for any request,
+/// and the prompt reads "read" or "change the settings of <capability>".
+/// Over the wire nothing else reaches the daemon's own configuration; the
+/// command line is a local process like any other.
+async fn configuration_grant(
+    client: &icanhaz_host::ws_client::MuxClient,
+    capability: &str,
+    write: bool,
+) -> anyhow::Result<String> {
+    use icanhaz_host::broker::{client as broker_client, CapabilityKind, ConfigurationRequest};
+    let want = CapabilityKind::Configuration(ConfigurationRequest {
+        capability: capability.to_string(),
+        write,
+    });
+    let reason = if write {
+        "icanhaz capability configure"
+    } else {
+        "icanhaz capability settings"
+    };
+    match broker_client::request(client, (), &want, reason, None)
+        .await
+        .context("asking the daemon for a configuration grant")?
+    {
+        Ok(grant) => Ok(grant.token),
+        Err(denied) => bail!(
+            "the daemon did not grant access to {capability}'s settings: {}",
+            icanhaz_host::broker::denied_text(&denied)
+        ),
+    }
+}
+
+/// Give a one-use grant back. A failure only leaves it to lapse on its own.
+async fn release(client: &icanhaz_host::ws_client::MuxClient, grant: &str) {
+    if let Err(e) = icanhaz_host::broker::client::revoke(client, (), grant).await {
+        tracing::warn!(error = %e, "the configuration grant was not revoked; it lapses on its own");
+    }
 }
 
 fn print_info(info: &components::ComponentInfo, json: bool) -> anyhow::Result<()> {
@@ -379,9 +428,12 @@ async fn main() -> anyhow::Result<()> {
                 });
             }
             let client = ws(&daemon).await?;
-            match configuration_client::configure(&client, (), &capability, &instance, &inputs)
-                .await?
-            {
+            let grant = configuration_grant(&client, &capability, true).await?;
+            let res = editor_client::set(&client, (), &grant, &instance, &inputs)
+                .await
+                .context("calling configuration-editor.set");
+            release(&client, &grant).await;
+            match res? {
                 Ok(()) => println!("configured {capability} {instance}"),
                 Err(e) => bail!("{e}"),
             }
@@ -392,10 +444,32 @@ async fn main() -> anyhow::Result<()> {
             daemon,
         } => {
             let client = ws(&daemon).await?;
-            match configuration_client::unconfigure(&client, (), &capability, &instance).await? {
+            let grant = configuration_grant(&client, &capability, true).await?;
+            let res = editor_client::remove(&client, (), &grant, &instance)
+                .await
+                .context("calling configuration-editor.remove");
+            release(&client, &grant).await;
+            match res? {
                 Ok(true) => println!("removed {capability} {instance}"),
                 Ok(false) => println!("{capability} {instance} was not configured"),
                 Err(e) => bail!("{e}"),
+            }
+        }
+        Capability::Settings { capability, daemon } => {
+            let client = ws(&daemon).await?;
+            let grant = configuration_grant(&client, &capability, false).await?;
+            let res = editor_client::get(&client, (), &grant)
+                .await
+                .context("calling configuration-editor.get");
+            release(&client, &grant).await;
+            let snapshot = match res? {
+                Ok(snapshot) => snapshot,
+                Err(e) => bail!("{e}"),
+            };
+            for instance in snapshot.instances {
+                for value in instance.values {
+                    println!("{}\t{}\t{:?}", instance.name, value.name, value.value);
+                }
             }
         }
         Capability::Publish {

@@ -276,10 +276,9 @@ impl ChildDaemon {
             .env("ICANHAZ_IROH", "0")
             .env("ICANHAZ_BROWSERS", "0")
             .env("ICANHAZ_EXIT_WITH_PARENT", "1")
-            .env("ICANHAZ_CONSENT", consent.icanhazd())
-            // Its configuration holds witmproxy's plugins' settings; nobody
-            // on the loopback port but an application may read it.
-            .env("ICANHAZ_CONFIGURATION_APPLICATIONS_ONLY", "1");
+            // Its configuration holds witmproxy's plugins' settings; every
+            // daemon serves it to the declaring application's session alone.
+            .env("ICANHAZ_CONSENT", consent.icanhazd());
         for (name, value) in extra {
             cmd.env(name, value);
         }

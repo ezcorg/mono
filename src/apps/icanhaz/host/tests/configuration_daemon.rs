@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Host review, item 2, against a real daemon process: `icanhazd` started
+//! by the test (its own data directory, a free WebSocket port, consent
+//! `auto`), reached over its loopback WebSocket as any local process would,
+//! and the `icanhaz` command line run against it. Every refused path the
+//! configuration gate promises, tried:
+//!
+//! - a local process with no grant reads and writes nothing;
+//! - a read grant cannot write;
+//! - a grant for `inference` cannot touch `annotate`;
+//! - a revoked grant stops working;
+//! - an application reads its own declaration and not another's;
+//! - the command line configures through a grant it asks for, and reads
+//!   back with the private values left out.
+//!
+//! An iroh peer is refused by the same gate before anything is read
+//! (`configuration_serve`'s tests try a peer context; the daemon serves
+//! iroh only when told to, and prints no endpoint address to dial).
+//!
+//! Needs the shipped capability components built
+//! (`src/apps/icanhaz/scripts/build-wasm.sh`), as the daemon serves them.
+#![allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use icanhaz_host::broker::{client as broker, CapabilityKind, ConfigurationRequest};
+use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::{
+    ActualInput, InputSchema, InputType, UserInput,
+};
+use icanhaz_host::configuration_serve::bindings::icanhaz::nocap::configuration::Declared;
+use icanhaz_host::configuration_serve::bindings::icanhaz::nocap::configuration_editor as editor;
+use icanhaz_host::configuration_serve::client as configuration;
+use icanhaz_host::ws_client::MuxClient;
+use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+const DB_KEY: &str = "configuration-daemon-test-key";
+
+struct Daemon {
+    child: tokio::process::Child,
+    url: String,
+    identity: ezcap::PublicKey,
+}
+
+/// Start `icanhazd` in `dir`, knowing `applications` by their keys.
+async fn start(dir: &Path, applications: &[(&str, &ezcap::Keypair)]) -> Daemon {
+    let spec = applications
+        .iter()
+        .map(|(name, key)| format!("{name}={}", key.public()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_icanhazd"));
+    cmd.env("ICANHAZ_DATA_DIR", dir)
+        .env("ICANHAZ_WS_BIND", "127.0.0.1:0")
+        .env("ICANHAZ_WT_BIND", "none")
+        .env("ICANHAZ_IROH", "0")
+        .env("ICANHAZ_BROWSERS", "0")
+        .env("ICANHAZ_CONSENT", "auto")
+        .env("ICANHAZ_DB_KEY", DB_KEY)
+        .env("ICANHAZ_PAIRINGS", dir.join("pairings.json"))
+        .env("ICANHAZ_HOSTS", dir.join("hosts.json"))
+        .env("HOME", dir)
+        .env(
+            "ICANHAZ_CAPABILITIES_DIR",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities"),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if !spec.is_empty() {
+        cmd.env("ICANHAZ_APPLICATION", spec);
+    }
+    let mut child = cmd.spawn().expect("icanhazd starts");
+    let stdout = child.stdout.take().expect("piped");
+    let mut lines = BufReader::new(stdout).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(120), async {
+        while let Some(line) = lines.next_line().await.expect("read stdout") {
+            if let Some(rest) = line.strip_prefix("ICANHAZ_READY ") {
+                return rest.to_string();
+            }
+        }
+        panic!("icanhazd exited before it was ready");
+    })
+    .await
+    .expect("icanhazd ready within two minutes");
+    // Keep draining stdout so the daemon never blocks on a full pipe.
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    let (url, identity) = ready.split_once(" identity=").expect("ready line");
+    Daemon {
+        child,
+        url: url.to_string(),
+        identity: identity.parse().expect("identity"),
+    }
+}
+
+async fn connect(d: &Daemon) -> MuxClient {
+    MuxClient::connect(&d.url).await.expect("connect")
+}
+
+fn text(name: &str, v: &str) -> UserInput {
+    UserInput {
+        name: name.to_string(),
+        value: ActualInput::Str(v.to_string()),
+    }
+}
+
+async fn grant(client: &MuxClient, capability: &str, write: bool) -> String {
+    let want = CapabilityKind::Configuration(ConfigurationRequest {
+        capability: capability.to_string(),
+        write,
+    });
+    broker::request(client, (), &want, "test", None)
+        .await
+        .expect("invoke")
+        .expect("granted (consent auto)")
+        .token
+}
+
+/// The model annotate is configured with, read through a fresh read grant.
+async fn annotate_model(client: &MuxClient) -> Option<String> {
+    let read = grant(client, "annotate", false).await;
+    let snapshot = editor::get(client, (), &read).await.unwrap().expect("read");
+    snapshot
+        .instances
+        .iter()
+        .flat_map(|i| i.values.iter())
+        .find(|u| u.name == "model")
+        .map(|u| format!("{:?}", u.value))
+}
+
+fn cli(d: &Daemon, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_icanhaz"))
+        .args(args)
+        .arg("--daemon")
+        .arg(&d.url)
+        .output()
+        .expect("icanhaz runs")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let alpha = ezcap::Keypair::generate().expect("key");
+    let beta = ezcap::Keypair::generate().expect("key");
+    let mut daemon = start(dir.path(), &[("alpha", &alpha), ("beta", &beta)]).await;
+
+    // A local process with no grant: nothing of annotate's, read or write,
+    // and the editor wants a grant.
+    let local = connect(&daemon).await;
+    let read = configuration::configured(&local, (), "annotate/")
+        .await
+        .unwrap();
+    assert!(
+        matches!(&read, Err(e) if e.starts_with("not-authorized")),
+        "{read:?}"
+    );
+    let write =
+        configuration::configure(&local, (), "annotate", "default", &[text("model", "big")])
+            .await
+            .unwrap();
+    assert!(write.is_err(), "{write:?}");
+    let removed = configuration::unconfigure(&local, (), "annotate", "default")
+        .await
+        .unwrap();
+    assert!(removed.is_err());
+    assert!(editor::get(&local, (), "no-such-grant")
+        .await
+        .unwrap()
+        .is_err());
+
+    // The command line asks for a write grant and configures; a read shows
+    // the model and leaves the goals out.
+    let out = cli(
+        &daemon,
+        &[
+            "capability",
+            "configure",
+            "annotate",
+            "default",
+            "model=small",
+            "goals=mine-alone-3f9a",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = cli(&daemon, &["capability", "settings", "annotate"]);
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(shown.contains("small"), "{shown}");
+    assert!(
+        !shown.contains("mine-alone"),
+        "the goals are private: {shown}"
+    );
+
+    // A read grant cannot write.
+    let read = grant(&local, "annotate", false).await;
+    let refused = editor::set(&local, (), &read, "default", &[text("model", "big")])
+        .await
+        .unwrap();
+    assert!(
+        matches!(&refused, Err(e) if e.starts_with("not-authorized")),
+        "{refused:?}"
+    );
+    assert!(editor::remove(&local, (), &read, "default")
+        .await
+        .unwrap()
+        .is_err());
+
+    // A grant for inference does not reach annotate: whatever it writes is
+    // inference's, and annotate's model is unchanged.
+    let before = annotate_model(&local).await;
+    let inference = grant(&local, "inference", true).await;
+    let _ = editor::set(&local, (), &inference, "default", &[text("model", "big")])
+        .await
+        .unwrap();
+    let _ = editor::remove(&local, (), &inference, "default")
+        .await
+        .unwrap();
+    assert_eq!(annotate_model(&local).await, before);
+    assert!(before.is_some_and(|m| m.contains("small")));
+
+    // A revoked grant stops working.
+    let write = grant(&local, "annotate", true).await;
+    assert!(
+        editor::set(&local, (), &write, "default", &[text("model", "medium")])
+            .await
+            .unwrap()
+            .is_ok()
+    );
+    broker::revoke(&local, (), &write).await.expect("revoke");
+    let after = editor::set(&local, (), &write, "default", &[text("model", "big")])
+        .await
+        .unwrap();
+    assert!(after.is_err(), "{after:?}");
+
+    // An application reads its own declaration and not another's.
+    let a = connect(&daemon).await;
+    icanhaz_host::applications::session(&a, (), "alpha", &alpha, &daemon.identity)
+        .await
+        .expect("alpha's session");
+    let b = connect(&daemon).await;
+    icanhaz_host::applications::session(&b, (), "beta", &beta, &daemon.identity)
+        .await
+        .expect("beta's session");
+    let declared = Declared {
+        capability: "alpha:settings".to_string(),
+        instance_noun: "configuration".to_string(),
+        owner_prefix: "alpha/settings/".to_string(),
+        single: true,
+        fields: vec![InputSchema {
+            name: "token".to_string(),
+            input_type: InputType::Secret,
+            optional: true,
+            default: None,
+            description: None,
+        }],
+        description: None,
+    };
+    configuration::declare(&a, (), &declared)
+        .await
+        .unwrap()
+        .expect("alpha declares");
+    // A local process cannot declare at all.
+    assert!(configuration::declare(&local, (), &declared)
+        .await
+        .unwrap()
+        .is_err());
+    let secret = UserInput {
+        name: "token".to_string(),
+        value: ActualInput::Secret("alpha-secret".to_string()),
+    };
+    configuration::configure(&a, (), "alpha:settings", "", &[secret])
+        .await
+        .unwrap()
+        .expect("alpha configures its own");
+    let own = configuration::configured(&a, (), "alpha/settings/")
+        .await
+        .unwrap()
+        .expect("its own");
+    assert!(
+        format!("{own:?}").contains("alpha-secret"),
+        "the consumer reads its secret"
+    );
+    for who in [&b, &local] {
+        assert!(configuration::configured(who, (), "alpha/settings/")
+            .await
+            .unwrap()
+            .is_err());
+        assert!(configuration::configure(who, (), "alpha:settings", "", &[])
+            .await
+            .unwrap()
+            .is_err());
+        assert!(configuration::undeclare(who, (), "alpha:settings")
+            .await
+            .unwrap()
+            .is_err());
+    }
+    // Nor does an application session reach the daemon's own.
+    assert!(configuration::configured(&a, (), "annotate/")
+        .await
+        .unwrap()
+        .is_err());
+
+    daemon.child.kill().await.expect("stop icanhazd");
+}
