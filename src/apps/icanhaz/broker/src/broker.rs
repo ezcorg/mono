@@ -3590,14 +3590,14 @@ impl Hosts {
         }
     }
 
-    /// May `origin` initiate requests? Strict ⇒ must be approved; else empty allowlist
-    /// is permissive.
     /// Whether the human approved `origin` by name: unlike
     /// [`Hosts::is_allowed`], an empty list approves nobody.
     pub fn is_approved(&self, origin: &str) -> bool {
         self.allowed.contains(origin)
     }
 
+    /// May `origin` initiate requests? Strict ⇒ must be approved; else empty allowlist
+    /// is permissive.
     pub fn is_allowed(&self, origin: &str) -> bool {
         if self.strict {
             self.allowed.contains(origin)
@@ -3699,16 +3699,10 @@ pub struct BrokerProvider {
 pub type ServesHook = Arc<dyn Fn(&ProvidedRequest) -> Result<String, Denied> + Send + Sync>;
 
 impl BrokerProvider {
-    /// The host allowlist's gate, for a requester that is not a broker
-    /// request (an application registering over iroh): `true` when the
-    /// principal is not gated (the anonymous local peer, an application) or
-    /// the human approved it **by name** (an empty, permissive list approves
-    /// no one here: registering an application from another machine is
-    /// never a default); otherwise its attempt is recorded for the review
-    /// list, with `what` it asked for, and no prompt fires.
     /// The host allowlist as every peer request meets it
     /// ([`Hosts::is_allowed`]: permissive while the list is empty and the
-    /// daemon is not strict), recording a refused attempt for review.
+    /// daemon is not strict), recording a refused attempt for review: what
+    /// an application session over iroh passes at `prove`.
     pub fn host_allows(&self, principal: &Principal, what: &str) -> bool {
         let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
         if hosts.is_allowed(&principal.id) {
@@ -3719,6 +3713,13 @@ impl BrokerProvider {
         false
     }
 
+    /// The host allowlist's gate, for a requester that is not a broker
+    /// request (an application registering over iroh): `true` when the
+    /// principal is not gated (the anonymous local peer, an application) or
+    /// the human approved it **by name** (an empty, permissive list approves
+    /// no one here: registering an application from another machine is
+    /// never a default); otherwise its attempt is recorded for the review
+    /// list, with `what` it asked for, and no prompt fires.
     pub fn host_admits(&self, principal: &Principal, what: &str) -> bool {
         if !matches!(
             principal.kind,
