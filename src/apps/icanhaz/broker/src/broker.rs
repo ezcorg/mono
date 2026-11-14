@@ -4131,6 +4131,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         provider
             .request(
@@ -4171,6 +4172,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         assert!(provider.granted(stranger).await.unwrap().is_empty());
     }
@@ -4290,6 +4292,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
 
         // Approve once to pair the origin for `terminal`; a fresh secret comes back.
@@ -4338,6 +4341,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         assert!(denier
             .request(other, terminal_want(), "n".to_string(), Some(secret))
@@ -4389,6 +4393,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -4499,6 +4504,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -5007,6 +5013,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
 
         // Unapproved: refused *before* consent (even AutoApprove can't grant), and recorded.

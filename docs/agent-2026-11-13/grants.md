@@ -713,5 +713,16 @@ another principal's holdings.
   runs together with `ezcap`'s membrane tests (the property test is now
   gated).
 - **Style.** The CLI's `?`s carry `.context()`.
-- **C5** ("local" means no origin and no peer key, not loopback) is
-  recorded for the maintainer, with the one-line fix, in SESSION.md.
+- **C5** ("local" meant no origin and no peer key, not loopback). Fixed,
+  as the maintainer decided. The anonymous principal is local only on a
+  Unix socket, the in-process transport, or from a loopback peer address.
+  `ReqCtx::remote` carries what the transport knows: WebSocket from the
+  connection's address pair, WebTransport from the session's peer, iroh
+  always remote. A remote anonymous caller may start the application
+  handshake (`applications.hello` and `prove`) and nothing else:
+  `serve::anonymous_may_call` is the one decision. The WebSocket mux
+  reads each such invocation's target from its first frame and ends the
+  refused ones unanswered; WebTransport, which runs no handshake, drops
+  the session. `components.remove`, `publish` and `unpublish` are the
+  operator's: refused to pages, peers and applications. Tested against
+  `icanhazd` bound to this machine's own non-loopback interface address.

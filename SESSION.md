@@ -1885,7 +1885,7 @@ Found by the second hardening round (host re-review, 2026-11-14):
   `components.all`. Since C4 a page sees only published components, so
   those assertions need the component published first (or to check
   through the daemon's own listing). Not run here: it needs a browser.
-- C5 (recorded for the maintainer; not changed): "anonymous local" is
+- C5 (since fixed on `wip/visibility`; this note was the proposal): "anonymous local" is
   decided as "no origin and no peer key", not "loopback". A WebSocket
   listener bound to a non-loopback address (`ICANHAZ_WS_BIND=0.0.0.0:…`)
   therefore treats every LAN caller without an `Origin` as local. A

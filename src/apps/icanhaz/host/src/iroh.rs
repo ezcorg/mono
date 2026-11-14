@@ -21,6 +21,11 @@ pub fn iroh_ctx(conn: &iroh::endpoint::Connection) -> crate::ReqCtx {
         peer: Some(ezcap::PublicKey::from_bytes(*conn.remote_id().as_bytes())),
         conn: Some(crate::next_connection()),
         app: None,
+        // An iroh connection may be direct or relayed, and its address says
+        // nothing reliable about the machine: a peer is never the local
+        // operator. (It always carries a peer key, so it is never the
+        // anonymous principal either.)
+        remote: true,
     }
 }
 

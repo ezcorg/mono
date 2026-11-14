@@ -635,6 +635,18 @@ fn machine_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
     if cx.peer().is_some() {
         return Err(format!("{what} is for this machine, not peers"));
     }
+    // An application is not the operator (C5, the maintainer's rule): the
+    // store's code is the operator's to remove and publish.
+    if let Some(app) = cx.application() {
+        return Err(format!(
+            "{what} is for the operator, not applications ({app})"
+        ));
+    }
+    // Nor is an anonymous caller from another machine (the transports
+    // refuse it before this; said here too).
+    if cx.remote() {
+        return Err(format!("{what} is for this machine"));
+    }
     Ok(())
 }
 
@@ -1088,9 +1100,14 @@ mod tests {
             origin: Some("https://evil.example".to_string()),
             ..Default::default()
         };
-        let refused =
-            |r: &Result<bool, String>| matches!(r, Err(e) if e.contains("for this machine"));
-        for cx in [peer, page] {
+        // C5: an application session is not the operator either.
+        let application = crate::ReqCtx {
+            app: Some("witmproxy".to_string()),
+            conn: Some(crate::next_connection()),
+            ..Default::default()
+        };
+        let refused = |r: &Result<bool, String>| matches!(r, Err(e) if e.contains("for this machine") || e.contains("for the operator"));
+        for cx in [peer, page, application] {
             assert!(refused(
                 &provider
                     .remove(cx.clone(), "sha256:00".into())
@@ -1104,7 +1121,9 @@ mod tests {
                 .publish(cx, "sha256:00".into(), "a:b".into())
                 .await
                 .unwrap();
-            assert!(matches!(&published, Err(e) if e.contains("for this machine")));
+            assert!(
+                matches!(&published, Err(e) if e.contains("for this machine") || e.contains("for the operator"))
+            );
         }
         let local = provider
             .remove(crate::ReqCtx::default(), "sha256:00".into())
@@ -1250,6 +1269,7 @@ mod tests {
             peer: None,
             conn: None,
             app: None,
+            remote: false,
         };
         let refused = provider
             .add(page.clone(), greeter.clone().into(), None)

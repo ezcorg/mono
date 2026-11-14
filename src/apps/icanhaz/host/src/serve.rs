@@ -475,6 +475,71 @@ fn a_socket_with_an_origin_is_never_an_application() {
     );
 }
 
+// ==============================================================================
+// Who is local (the host review's C5)
+// ==============================================================================
+//
+// The anonymous principal (no origin, no peer key, no application session)
+// is the local operator: the command line on this machine. It counts as
+// local only when the connection is: a Unix socket, the in-process
+// transport, or a TCP/QUIC peer whose address is loopback. A daemon bound to
+// a non-loopback address otherwise took any program on the network without
+// an `Origin` for the operator. Any other anonymous caller is refused on
+// every interface; the one thing it may do is start the application
+// handshake, so a registered application can establish a session over a
+// remote socket and be served as itself.
+
+/// Whether `channel` (`icanhaz_client::session::Channel`'s text) is a
+/// connection from this machine: a Unix socket, or TCP from a loopback
+/// address (IPv4-mapped IPv6 included). Anything unreadable is remote.
+pub fn channel_is_local(channel: &str) -> bool {
+    if channel.starts_with("unix:") {
+        return true;
+    }
+    channel
+        .strip_prefix("tcp:")
+        .and_then(|rest| rest.split_once('>'))
+        .and_then(|(peer, _)| peer.parse::<SocketAddr>().ok())
+        .is_some_and(|peer| peer.ip().to_canonical().is_loopback())
+}
+
+/// The one decision: may this invocation (`instance#name`) be served to
+/// the caller `cx` proves? Everyone but a remote anonymous caller, yes (the
+/// handlers decide the rest); that one, only the application handshake.
+pub fn anonymous_may_call(cx: &ReqCtx, instance: &str, name: &str) -> bool {
+    let anonymous = cx.origin.is_none() && cx.peer.is_none() && cx.app.is_none();
+    if !(anonymous && cx.remote) {
+        return true;
+    }
+    instance.starts_with("icanhaz:nocap/applications@") && matches!(name, "hello" | "prove")
+}
+
+/// The instance and function a wRPC invocation names, read from its first
+/// frame (the header: a version byte `0`, then two length-prefixed names).
+/// `None` when the frame does not hold a whole header; the caller then
+/// refuses whoever it would have to judge by it.
+fn invocation_target(first: &[u8]) -> Option<(String, String)> {
+    fn leb128(bytes: &[u8]) -> Option<(usize, &[u8])> {
+        let mut value = 0usize;
+        for (i, b) in bytes.iter().enumerate().take(5) {
+            value |= usize::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return Some((value, bytes.get(i + 1..)?));
+            }
+        }
+        None
+    }
+    fn name(bytes: &[u8]) -> Option<(String, &[u8])> {
+        let (len, rest) = leb128(bytes)?;
+        let text = std::str::from_utf8(rest.get(..len)?).ok()?;
+        Some((text.to_string(), rest.get(len..)?))
+    }
+    let rest = first.strip_prefix(&[0u8])?;
+    let (instance, rest) = name(rest)?;
+    let (func, _) = name(rest)?;
+    Some((instance, func))
+}
+
 /// Demux one accepted WebSocket into many concurrent wRPC invocations. A single writer task
 /// serializes every virtual stream's output back onto the socket; the read loop routes inbound
 /// frames to per-id channels, spawning `srv.accept` the first time it sees an id.
@@ -517,6 +582,11 @@ async fn serve_ws_mux<S>(
     let live = Arc::new(());
     // id -> the sender feeding that invocation's read half.
     let mut feeders: HashMap<u32, mpsc::UnboundedSender<io::Result<Bytes>>> = HashMap::new();
+    // Invocations refused at their first frame (see `anonymous_may_call`):
+    // their later frames are dropped, not taken for new invocations.
+    let mut refused: HashSet<u32> = HashSet::new();
+    // Whether the socket's peer is on another machine (C5).
+    let remote = !channel_is_local(&channel);
     while let Some(msg) = stream.next().await {
         let msg = match msg {
             Ok(m) => m,
@@ -539,6 +609,8 @@ async fn serve_ws_mux<S>(
             MUX_DATA => {
                 if let Some(feed) = feeders.get(&id) {
                     let _ = feed.send(Ok(body));
+                } else if refused.contains(&id) {
+                    // The rest of a refused invocation: dropped unread.
                 } else {
                     // First frame for this id → a new invocation, unless the
                     // socket already has its fill: then the socket goes.
@@ -549,6 +621,40 @@ async fn serve_ws_mux<S>(
                             "WebSocket closed: more than {MAX_STREAMS_PER_SOCKET} streams open"
                         );
                         break;
+                    }
+                    // Read per invocation: a handshake on the socket may bind
+                    // it after the first calls.
+                    let cx = ReqCtx {
+                        channel: Some(channel.clone()),
+                        origin: origin.clone(),
+                        peer: None,
+                        conn,
+                        app: socket_app(origin.as_deref(), &sessions, conn_id),
+                        remote,
+                    };
+                    // A remote anonymous caller gets the handshake and
+                    // nothing else (C5): the invocation is ended unanswered,
+                    // which its client reads as a failed call.
+                    // (Only that caller's invocations are read for their
+                    // target: everyone else's go to the server untouched.)
+                    let judged = cx.remote && cx.origin.is_none() && cx.app.is_none();
+                    let target = judged.then(|| invocation_target(&body)).flatten();
+                    let admitted = !judged
+                        || target.as_ref().is_some_and(|(instance, name)| {
+                            anonymous_may_call(&cx, instance, name)
+                        });
+                    if !admitted {
+                        tracing::info!(
+                            conn = conn_id,
+                            ?target,
+                            "refused: an anonymous caller from another machine"
+                        );
+                        refused.insert(id);
+                        let mut end = Vec::with_capacity(5);
+                        end.extend_from_slice(&id.to_le_bytes());
+                        end.push(MUX_END);
+                        let _ = out_tx.send(Message::binary(Bytes::from(end)));
+                        continue;
                     }
                     // Feed it, then spawn accept.
                     let (feed, feed_rx) = mpsc::unbounded_channel::<io::Result<Bytes>>();
@@ -562,15 +668,6 @@ async fn serve_ws_mux<S>(
                         _live: Arc::clone(&live),
                     };
                     let srv = Arc::clone(&srv);
-                    // Read per invocation: a handshake on the socket may bind
-                    // it after the first calls.
-                    let cx = ReqCtx {
-                        channel: Some(channel.clone()),
-                        origin: origin.clone(),
-                        peer: None,
-                        conn,
-                        app: socket_app(origin.as_deref(), &sessions, conn_id),
-                    };
                     tokio::spawn(async move {
                         if let Err(err) = srv.accept(cx, tx, rx).await {
                             tracing::error!(?err, id, "WS mux invocation failed");
@@ -581,6 +678,7 @@ async fn serve_ws_mux<S>(
             MUX_END => {
                 // Client half-closed its input: drop the feeder → the read half hits EOF.
                 feeders.remove(&id);
+                refused.remove(&id);
             }
             _ => {}
         }
@@ -892,6 +990,7 @@ pub async fn serve_local_all(
                     peer: None,
                     conn: None,
                     app: Some(app.clone()),
+                    remote: false,
                 };
                 // Accept off the loop: reading the invocation's header waits
                 // on the client, and one slow client must not hold up the next.
@@ -1028,21 +1127,29 @@ pub async fn serve_webtransport_all(
                         // One connection id per session; its streams share it.
                         let id = crate::next_connection();
                         conn_id = Some(id);
+                        let template = ReqCtx {
+                            channel: None,
+                            origin: origin.clone(),
+                            peer: None,
+                            conn: Some(id),
+                            app: None,
+                            remote: !conn.remote_address().ip().to_canonical().is_loopback(),
+                        };
+                        // C5: an anonymous caller from another machine is
+                        // refused. WebTransport runs no application
+                        // handshake, so there is nothing it may call.
+                        if !anonymous_may_call(&template, "", "") {
+                            tracing::info!(
+                                peer = %conn.remote_address(),
+                                "WebTransport refused: an anonymous caller from another machine"
+                            );
+                            anyhow::bail!("refused: anonymous and not local");
+                        }
                         loop {
                             let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;
-                            srv.accept(
-                                ReqCtx {
-                                    channel: None,
-                                    origin: origin.clone(),
-                                    peer: None,
-                                    conn: Some(id),
-                                    app: None,
-                                },
-                                tx,
-                                rx,
-                            )
-                            .await
-                            .context("serve wRPC stream")?;
+                            srv.accept(template.clone(), tx, rx)
+                                .await
+                                .context("serve wRPC stream")?;
                         }
                         #[allow(unreachable_code)]
                         anyhow::Ok(())
@@ -1069,4 +1176,86 @@ pub async fn serve_webtransport_all(
         registered,
     )
     .await
+}
+
+#[cfg(test)]
+mod locality_tests {
+    use super::*;
+
+    /// C5's one decision, case by case, and the readings it rests on.
+    #[test]
+    fn only_a_local_anonymous_caller_is_the_operator() {
+        assert!(channel_is_local("unix:/run/icanhazd.sock"));
+        assert!(channel_is_local("tcp:127.0.0.1:5000>127.0.0.1:7777"));
+        assert!(channel_is_local("tcp:[::1]:5000>[::1]:7777"));
+        assert!(channel_is_local("tcp:[::ffff:127.0.0.1]:5000>[::1]:7777"));
+        assert!(!channel_is_local("tcp:10.0.0.2:5000>10.0.0.1:7777"));
+        assert!(!channel_is_local("tcp:nonsense"));
+        assert!(!channel_is_local(""));
+        let remote = ReqCtx {
+            remote: true,
+            ..Default::default()
+        };
+        assert!(!anonymous_may_call(
+            &remote,
+            "icanhaz:nocap/broker@0.1.0",
+            "granted"
+        ));
+        assert!(!anonymous_may_call(
+            &remote,
+            "icanhaz:nocap/applications@0.1.0",
+            "register"
+        ));
+        assert!(anonymous_may_call(
+            &remote,
+            "icanhaz:nocap/applications@0.1.0",
+            "hello"
+        ));
+        assert!(anonymous_may_call(
+            &remote,
+            "icanhaz:nocap/applications@0.1.0",
+            "prove"
+        ));
+        let app = ReqCtx {
+            app: Some("witmproxy".into()),
+            ..remote.clone()
+        };
+        assert!(anonymous_may_call(
+            &app,
+            "icanhaz:nocap/broker@0.1.0",
+            "granted"
+        ));
+        let page = ReqCtx {
+            origin: Some("https://a.example".into()),
+            ..remote.clone()
+        };
+        assert!(
+            anonymous_may_call(&page, "icanhaz:nocap/broker@0.1.0", "request"),
+            "a page is judged by the handlers"
+        );
+        assert!(anonymous_may_call(
+            &ReqCtx::default(),
+            "icanhaz:nocap/broker@0.1.0",
+            "granted"
+        ));
+    }
+
+    #[test]
+    fn the_invocation_header_is_read_from_the_first_frame() {
+        let mut frame = vec![0u8];
+        for name in ["icanhaz:nocap/broker@0.1.0", "granted"] {
+            frame.push(u8::try_from(name.len()).expect("short"));
+            frame.extend_from_slice(name.as_bytes());
+        }
+        frame.extend_from_slice(b"params");
+        assert_eq!(
+            invocation_target(&frame),
+            Some((
+                "icanhaz:nocap/broker@0.1.0".to_string(),
+                "granted".to_string()
+            ))
+        );
+        assert_eq!(invocation_target(&frame[..10]), None, "a cut header");
+        assert_eq!(invocation_target(&[1, 0, 0]), None, "another version");
+    }
 }

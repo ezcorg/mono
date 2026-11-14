@@ -2944,6 +2944,7 @@ mod tests {
                         peer: None,
                         conn: Some(conn),
                         app: None,
+                        remote: false,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }
@@ -3059,6 +3060,7 @@ mod tests {
                         peer: None,
                         conn: Some(conn),
                         app: None,
+                        remote: false,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }

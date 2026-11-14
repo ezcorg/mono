@@ -479,3 +479,94 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
 
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// This machine's address on its outbound interface, if it has one that
+/// is not loopback: the source address the kernel would pick for a packet
+/// to a private-range address. A UDP "connect" sends nothing.
+fn non_loopback_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("10.255.255.255:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// Host review C5 (the maintainer's rule): the anonymous principal (no
+/// origin, no peer key, no application session) is local only on a Unix
+/// socket or from a loopback peer address. A daemon bound to a
+/// non-loopback address refuses a remote anonymous caller on every
+/// interface; it may still start the application handshake, and an
+/// application session it establishes is served.
+///
+/// The daemon is bound to this machine's own non-loopback interface
+/// address, and the client dials it there, so the daemon sees a
+/// non-loopback peer address: the real accept path, not a constructed
+/// context.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
+    let Some(ip) = non_loopback_address() else {
+        panic!("this test needs a non-loopback interface address");
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let alpha = ezcap::Keypair::generate().expect("key");
+    let bind = std::net::SocketAddr::new(ip, 0).to_string();
+    let mut daemon = start_with(
+        dir.path(),
+        &[("alpha", &alpha)],
+        &[("ICANHAZ_WS_BIND", &bind)],
+    )
+    .await;
+    assert!(daemon.url.contains(&ip.to_string()), "{}", daemon.url);
+
+    let stranger = connect(&daemon).await;
+    let call = Duration::from_secs(10);
+    let granted = tokio::time::timeout(call, broker::granted(&stranger, ()))
+        .await
+        .expect("answered");
+    assert!(
+        granted.is_err(),
+        "broker.granted served a remote anonymous caller: {granted:?}"
+    );
+    let want = CapabilityKind::Configuration(ConfigurationRequest {
+        capability: "annotate".to_string(),
+        write: false,
+    });
+    let asked = tokio::time::timeout(call, broker::request(&stranger, (), &want, "r", None))
+        .await
+        .expect("answered");
+    assert!(asked.is_err(), "broker.request served: {asked:?}");
+    let listed = tokio::time::timeout(call, icanhaz_host::components::client::all(&stranger, ()))
+        .await
+        .expect("answered");
+    assert!(listed.is_err(), "components.all served: {listed:?}");
+    let removed = tokio::time::timeout(
+        call,
+        icanhaz_host::components::client::remove(&stranger, (), "sha256:00"),
+    )
+    .await
+    .expect("answered");
+    assert!(removed.is_err(), "components.remove served: {removed:?}");
+    let read = tokio::time::timeout(call, configuration::configured(&stranger, (), "annotate/"))
+        .await
+        .expect("answered");
+    assert!(read.is_err(), "configuration served: {read:?}");
+
+    // The application handshake is open to it, and the session it
+    // establishes is served like any application's.
+    let app = connect(&daemon).await;
+    icanhaz_host::applications::session(
+        &app,
+        (),
+        "alpha",
+        &alpha,
+        &daemon.identity,
+        &app.channel().await.expect("the socket"),
+    )
+    .await
+    .expect("alpha's session over a remote socket");
+    let held = tokio::time::timeout(call, broker::granted(&app, ()))
+        .await
+        .expect("answered");
+    assert!(held.is_ok(), "the session is refused: {held:?}");
+
+    daemon.child.kill().await.expect("stop icanhazd");
+}
