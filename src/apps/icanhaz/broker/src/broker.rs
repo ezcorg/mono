@@ -2625,10 +2625,7 @@ impl<K: GrantKind> GrantStore<K> {
             if let Some(conn) = self.anonymous_on.get(&at) {
                 return Some(*conn);
             }
-            match self.grants.get(&at).and_then(|g| g.parent.clone()) {
-                Some(parent) => at = parent,
-                None => return None,
-            }
+            at = self.grants.get(&at).and_then(|g| g.parent.clone())?;
         }
         None
     }
