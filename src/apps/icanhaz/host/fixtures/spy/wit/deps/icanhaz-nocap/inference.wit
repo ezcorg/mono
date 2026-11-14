@@ -34,8 +34,13 @@ package icanhaz:nocap@0.1.0;
 /// reservations of those already in flight. The usage frame corrects the
 /// charge to the real figure. A stream that ends without one (the caller
 /// dropped it, the grant was revoked, the provider failed, or the provider
-/// reported no usage) is charged the input reservation and the output
-/// generated until then (its bytes over 3), at most the reservation.
+/// reported no usage) is charged, for input and output each, the most of
+/// the estimate and what the provider reported until then: the input
+/// reservation or the input the provider reported (Anthropic reports it
+/// before any output), and a token a byte of the output generated (at most
+/// the output reserved) or the output reported. A caller that goes away
+/// ends the provider's request at once, so a model is not paid to go on
+/// after it.
 ///
 /// The clause is evaluated with the call's own reservation already counted,
 /// on the grant, on every grant it was narrowed from, and on the day: a

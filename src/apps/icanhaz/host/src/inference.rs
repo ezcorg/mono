@@ -27,10 +27,11 @@
 //! so a requester cannot size its own reservation without bound. The usage
 //! frame corrects both counters to the real figure. A stream that ends any
 //! other way (the caller gone, the grant revoked, a provider error, no usage
-//! frame) is charged its input estimate and the output generated until
-//! then: near what the provider billed, rather than a reservation nothing
-//! was spent on. The provider's day total is written back to the store at
-//! both steps, so `state.day_tokens` holds across restarts; a grant's own
+//! frame) is charged, for input and output each, the most of its estimate
+//! and what the provider reported so far, and a caller going away ends the
+//! provider's request at once: not less than the provider billed, rather
+//! than a reservation nothing was spent on. The provider's day total is
+//! written back to the store at both steps, so `state.day_tokens` holds across restarts; a grant's own
 //! counters are written with the grant at settlement when the grant
 //! persists (`GrantStore::persist_counters`), so its `state.tokens` does
 //! too. A daemon stopped mid-call loses that call's charge.
@@ -41,7 +42,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use wit_bindgen_wrpc::bytes::Bytes;
 
 use crate::broker::{denied_text, AdmitCall, GrantStore};
-use crate::providers::{Frame, Providers, Request, DEFAULT_MAX_OUTPUT};
+use crate::providers::{Frame, Progress, Providers, Request, DEFAULT_MAX_OUTPUT};
 use crate::raw::ClientRequest;
 use crate::store::today;
 
@@ -135,46 +136,48 @@ impl InferenceProvider {
         provider: &crate::providers::ProviderConfig,
         req: Request,
     ) -> crate::session::ByteStream {
-        let unseen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let frames = self.providers.complete(provider, req, unseen.clone());
-        self.relay(frames, unseen, hold)
+        let progress = Arc::new(Progress::default());
+        let frames = self.providers.complete(provider, req, progress.clone());
+        self.relay(frames, progress, hold)
     }
 
     /// Pass a provider's frames on as bytes, settling `hold` exactly once:
     /// a usage frame with a real figure corrects the reservation to it;
     /// every other ending (a provider error, a usage frame reporting
     /// nothing, the caller gone, the stream ended with no usage frame) is
-    /// charged the input estimate and the output generated so far
-    /// ([`Hold::settle_estimate`]). The caller going away is seen at the next
-    /// frame, which fails to send; the provider's stream is then dropped with
-    /// the rest unread, and that frame, generated and billed all the same,
-    /// is counted.
+    /// charged the most of the estimate and what the provider reported so
+    /// far ([`Hold::settle_estimate`]).
     ///
-    /// What was generated is the text relayed plus `unseen`, which the
-    /// provider advances for output no frame carries (thinking, a tool
-    /// call's JSON as it streams; see `Providers::complete`). A tool-call
-    /// frame is not counted again: its bytes were counted as they streamed.
+    /// The caller going away is watched for itself, not only seen when a
+    /// frame fails to send: thinking emits no frames, so a relay waiting
+    /// for the next one would wait while the model is paid to think. On
+    /// it, the provider's stream is dropped first (its task then drops the
+    /// HTTP request, see `Providers::complete`), and the hold settled with
+    /// what had been reported by then.
+    ///
+    /// What was generated is the text relayed plus `progress.unseen`, which
+    /// the provider advances for output no frame carries (thinking, a tool
+    /// call's JSON as it streams). A tool-call frame is not counted again:
+    /// its bytes were counted as they streamed.
     fn relay(
         &self,
         frames: impl futures::Stream<Item = Frame> + Send + 'static,
-        unseen: Arc<std::sync::atomic::AtomicUsize>,
+        progress: Arc<Progress>,
         hold: Hold,
     ) -> crate::session::ByteStream {
-        let revocation = self
-            .store
-            .lock()
-            .expect("the grant store lock is not poisoned: no holder panics while holding it")
-            .revocation(&hold.token);
+        let revocation = self.store.lock().expect(POISON).revocation(&hold.token);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         tokio::spawn(async move {
             let mut frames = Box::pin(frames);
-            // Output bytes relayed as text; `unseen` has the rest.
+            // Output bytes relayed as text; `progress.unseen` has the rest.
             let mut relayed = 0usize;
-            let generated = |relayed: usize| {
-                relayed.saturating_add(unseen.load(std::sync::atomic::Ordering::Relaxed))
-            };
             let mut settled = false;
-            while let Some(frame) = frames.next().await {
+            loop {
+                let frame = tokio::select! {
+                    frame = frames.next() => frame,
+                    () = tx.closed() => break,
+                };
+                let Some(frame) = frame else { break };
                 // Settled before the ending frame is passed on, so a caller
                 // that has read it sees the counters it implies.
                 match &frame {
@@ -186,7 +189,7 @@ impl InferenceProvider {
                     }
                     // No real figure: a server that does not report usage.
                     Frame::Usage { .. } | Frame::Error(_) => {
-                        hold.settle_estimate(generated(relayed)).await;
+                        hold.settle_estimate(relayed, &progress).await;
                         settled = true;
                     }
                 }
@@ -195,8 +198,9 @@ impl InferenceProvider {
                     break;
                 }
             }
+            drop(frames);
             if !settled {
-                hold.settle_estimate(generated(relayed)).await;
+                hold.settle_estimate(relayed, &progress).await;
             }
         });
         crate::session::grant_scoped(Box::pin(UnboundedReceiverStream::new(rx)), revocation, ())
@@ -628,17 +632,30 @@ impl Hold {
 
     /// A stream that ends with no real figure (the caller went away, the
     /// grant was revoked, the provider failed, or it reported no usage):
-    /// charge the input estimate and the output generated so far,
-    /// `generated` bytes over 3 rounded up (the input's rule, on the high
-    /// side), at most the output reserved. Keeping the whole reservation
-    /// instead let a holder pin the provider's day for every other grant by
-    /// asking for a large `max-tokens` and dropping each stream at once.
-    async fn settle_estimate(&self, generated: usize) {
-        let output = i64::try_from(generated.div_ceil(3))
+    /// charge, for input and for output each, the most of the estimate and
+    /// what the provider reported so far. The input estimate is the
+    /// reservation's (an upper bound, see [`Reservation`]); the output
+    /// estimate is a token a byte of what was generated (`relayed` text
+    /// and `progress.unseen`), at most the output reserved. The provider's
+    /// figures (Anthropic's `message_start` input, any output reported)
+    /// count even where they pass the reservation: they are what it bills.
+    /// Keeping the whole reservation instead let a holder pin the
+    /// provider's day by asking for a large `max-tokens` and dropping each
+    /// stream at once.
+    async fn settle_estimate(&self, relayed: usize, progress: &Progress) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let generated = relayed.saturating_add(progress.unseen.load(Relaxed));
+        let estimated_output = i64::try_from(generated)
             .unwrap_or(i64::MAX)
             .min(self.reservation.output);
-        let charge = self.reservation.input.saturating_add(output);
-        self.adjust(charge - self.reservation.total()).await;
+        let reported = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let input = self
+            .reservation
+            .input
+            .max(reported(progress.input.load(Relaxed)));
+        let output = estimated_output.max(reported(progress.output.load(Relaxed)));
+        self.adjust(input.saturating_add(output) - self.reservation.total())
+            .await;
     }
 
     /// Settle: charge `delta` (negative to give back) to the grant's lineage
@@ -1137,7 +1154,7 @@ mod tests {
     ) -> (
         tokio::sync::mpsc::UnboundedSender<Frame>,
         crate::session::ByteStream,
-        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<Progress>,
     ) {
         let me = InferenceProvider::new(grants.clone(), echo());
         let day = today();
@@ -1152,9 +1169,9 @@ mod tests {
             )
             .expect("admitted");
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
-        let unseen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let out = me.relay(UnboundedReceiverStream::new(rx), unseen.clone(), hold);
-        (tx, out, unseen)
+        let progress = Arc::new(Progress::default());
+        let out = me.relay(UnboundedReceiverStream::new(rx), progress.clone(), hold);
+        (tx, out, progress)
     }
 
     /// Host review A4: a caller that goes away before the usage frame is
@@ -1172,21 +1189,25 @@ mod tests {
         frames.send(Frame::Text("hello ".to_string())).unwrap();
         out.next().await.expect("the first delta");
         drop(out);
-        // The relay finds the caller gone at the next frame and stops
-        // reading, dropping the provider's stream. That frame was generated
-        // (and billed) all the same, so it counts.
-        let _ = frames.send(Frame::Text("there".to_string()));
+        // The relay sees the caller go (not only at the next frame) and
+        // drops the provider's stream; nothing after is read.
+        tokio::time::timeout(Duration::from_secs(10), frames.closed())
+            .await
+            .expect("the relay stops");
         let _ = frames.send(Frame::Usage {
             input_tokens: 2,
             output_tokens: 2,
         });
-        tokio::time::timeout(Duration::from_secs(10), frames.closed())
-            .await
-            .expect("the relay stops");
         // Settling runs as the relay ends; wait for it.
-        tokio::task::yield_now().await;
-        // The input reservation and "hello there" (11 bytes: 4).
-        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 4);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while counter(&grants, &token, "tokens") == HELLO_RESERVED {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("settled");
+        // The input reservation and "hello " (6 bytes, a token a byte).
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 6);
     }
 
     /// A stream that ends with no usage frame, or with a usage frame that
@@ -1200,7 +1221,7 @@ mod tests {
         frames.send(Frame::Text("hello".to_string())).unwrap();
         drop(frames);
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 2);
+        assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 5);
 
         let (frames, out) = held(&grants, &token).await;
         frames
@@ -1212,7 +1233,7 @@ mod tests {
         drain(out).await;
         assert_eq!(
             counter(&grants, &token, "tokens"),
-            HELLO_INPUT + 2 + HELLO_INPUT
+            HELLO_INPUT + 5 + HELLO_INPUT
         );
     }
 
@@ -1232,16 +1253,16 @@ mod tests {
         frames.send(Frame::Text("hello".to_string())).unwrap();
         frames.send(Frame::Error("reset".to_string())).unwrap();
         drain(out).await;
-        assert_eq!(counter(&grants, &token, "tokens"), 2 * HELLO_INPUT + 2);
+        assert_eq!(counter(&grants, &token, "tokens"), 2 * HELLO_INPUT + 5);
 
-        // 300 bytes would be 100 tokens, but only 10 were reserved.
+        // 300 bytes would be 300 tokens, but only 10 were reserved.
         let (frames, out) = held(&grants, &token).await;
         frames.send(Frame::Text("x".repeat(300))).unwrap();
         drop(frames);
         drain(out).await;
         assert_eq!(
             counter(&grants, &token, "tokens"),
-            2 * HELLO_INPUT + 2 + HELLO_RESERVED
+            2 * HELLO_INPUT + 5 + HELLO_RESERVED
         );
     }
 
@@ -1252,8 +1273,10 @@ mod tests {
         let grants = GrantStore::shared();
         let token = inference_grant(&grants, "state.tokens < 100000");
         let (frames, out, unseen) = held_counting(&grants, &token).await;
-        // 21 bytes of thinking: 7 tokens.
-        unseen.fetch_add(21, std::sync::atomic::Ordering::Relaxed);
+        // 7 bytes of thinking: 7 tokens.
+        unseen
+            .unseen
+            .fetch_add(7, std::sync::atomic::Ordering::Relaxed);
         frames.send(Frame::Error("overloaded".to_string())).unwrap();
         drain(out).await;
         assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 7);
@@ -1402,7 +1425,6 @@ mod tests {
     // --------------------------------------------------------------------------
 
     /// What the stand-in backend does with one request.
-    #[allow(dead_code)] // `Keep` arrives with the E2 tests.
     enum Script {
         /// Answer with these SSE `data:` payloads, then close.
         Answer(Vec<String>),
@@ -1416,7 +1438,6 @@ mod tests {
     /// and keep generating after the caller left. `script` sees each
     /// request's JSON body. `closed` is set once a `Keep` answer's client
     /// has gone away.
-    #[allow(dead_code)] // `closed` arrives with the E2 tests.
     struct StandIn {
         config: ProviderConfig,
         closed: Arc<std::sync::atomic::AtomicBool>,
@@ -1622,5 +1643,87 @@ mod tests {
         let mut at_cap = alternating(MAX_MESSAGES);
         at_cap.model = "echo".to_string();
         drain(complete(token.clone(), at_cap).await.expect("at the cap")).await;
+    }
+
+    fn stand_in_request(max_tokens: u32) -> ClientRequest {
+        ClientRequest {
+            model: "stand-in".to_string(),
+            ..request(HELLO, max_tokens)
+        }
+    }
+
+    /// Host review E2: a stream dropped after `message_start` is charged the
+    /// input the provider reported there, not the (smaller) reservation's
+    /// estimate; and dropping it stops the provider's body, so a model that
+    /// keeps thinking is not paid for after the caller left.
+    #[tokio::test]
+    async fn a_stream_dropped_after_message_start_is_charged_the_reported_input_and_stops() {
+        let backend = stand_in(|_| {
+            Script::Keep(vec![
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":50000,"output_tokens":1}}}"#.to_string(),
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}"#.to_string(),
+                r#"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"and more"}}"#.to_string(),
+            ])
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+
+        let mut out = complete(token.clone(), stand_in_request(10))
+            .await
+            .expect("admitted");
+        tokio::time::timeout(Duration::from_secs(10), out.next())
+            .await
+            .expect("the first delta comes")
+            .expect("a frame");
+        drop(out);
+
+        // The provider's body is dropped: the stand-in sees its client go.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !backend.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the provider stopped being read");
+        // Settled at the reported input, and at most the output reserved.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter(&grants, &token, "tokens") == HELLO_RESERVED {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("settled");
+        let charged = counter(&grants, &token, "tokens");
+        assert!(
+            (50_000..=50_000 + 10).contains(&charged),
+            "charged {charged}"
+        );
+    }
+
+    /// Host review E2: a provider error after `message_start` is charged
+    /// the input reported there when it is more than the reservation's.
+    #[tokio::test]
+    async fn a_provider_error_after_message_start_is_charged_the_reported_input() {
+        let backend = stand_in(|_| {
+            Script::Answer(vec![
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":5000,"output_tokens":3}}}"#.to_string(),
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.to_string(),
+            ])
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        drain(
+            complete(token.clone(), stand_in_request(10))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        assert_eq!(counter(&grants, &token, "tokens"), 5000 + 3);
     }
 }

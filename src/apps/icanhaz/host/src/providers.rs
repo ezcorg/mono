@@ -18,7 +18,7 @@
 //! environment entries let a headless daemon serve inference with no store.
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, RwLock};
 
 use futures::Stream;
@@ -72,6 +72,18 @@ pub struct ProviderConfig {
     /// One figure for the backend's every model (TODO: per model, when a
     /// backend serves models with very different limits).
     pub max_output: u32,
+}
+
+/// What a provider task has reported beside its frames (see
+/// [`Providers::complete`]).
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// Output bytes generated that no frame carries.
+    pub unseen: AtomicUsize,
+    /// Input tokens the provider reported (0 until it does).
+    pub input: AtomicU64,
+    /// Output tokens the provider reported so far.
+    pub output: AtomicU64,
 }
 
 /// [`ProviderConfig::max_output`] when the configuration leaves it unset.
@@ -536,29 +548,46 @@ impl Providers {
     /// Stream a completion through `provider`. The stream always ends with
     /// either a `Usage` or an `Error` frame.
     ///
-    /// `unseen` counts the output bytes the model generated that no frame
-    /// carries (yet): thinking, and a tool call's name and JSON while it
-    /// streams (the call is emitted whole at its end). It is billed output
-    /// all the same, so a stream that ends without a usage figure is charged
-    /// for it (`inference::Hold::settle_estimate`). Reported beside the
-    /// frames rather than as a frame, so the wire format does not change.
+    /// `progress` is what the provider has said or done that no frame
+    /// carries yet, for a stream that ends without a usage frame
+    /// (`inference::Hold::settle_estimate`): the output bytes generated
+    /// that no frame carries (thinking, a tool call's name and JSON while
+    /// it streams), and the input and output tokens the provider reported
+    /// so far (Anthropic's `message_start` gives the real input before any
+    /// output). Reported beside the frames rather than as a frame, so the
+    /// wire format does not change.
+    ///
+    /// When the stream is dropped the request is dropped with it (the
+    /// connection closed, mid-body or before the response): a model that
+    /// keeps thinking after the caller left is not read, and is not paid
+    /// for, past the moment the receiver goes.
     pub fn complete(
         &self,
         provider: &ProviderConfig,
         request: Request,
-        unseen: Arc<AtomicUsize>,
+        progress: Arc<Progress>,
     ) -> impl Stream<Item = Frame> + Send + 'static {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
         let http = self.http.clone();
         let provider = provider.clone();
         tokio::spawn(async move {
-            let result = match provider.kind {
-                // The loopback generates nothing it does not send.
-                ProviderKind::Echo => echo::run(&request, &tx),
-                ProviderKind::OpenAi => openai::run(&http, &provider, &request, &tx, &unseen).await,
-                ProviderKind::Anthropic => {
-                    anthropic::run(&http, &provider, &request, &tx, &unseen).await
+            let run = async {
+                match provider.kind {
+                    // The loopback generates nothing it does not send.
+                    ProviderKind::Echo => echo::run(&request, &tx),
+                    ProviderKind::OpenAi => {
+                        openai::run(&http, &provider, &request, &tx, &progress).await
+                    }
+                    ProviderKind::Anthropic => {
+                        anthropic::run(&http, &provider, &request, &tx, &progress).await
+                    }
                 }
+            };
+            // A frame send fails only at the next frame; thinking emits
+            // none, so the receiver going away is watched for itself.
+            let result = tokio::select! {
+                result = run => result,
+                () = tx.closed() => return,
             };
             if let Err(e) = result {
                 let _ = tx.send(Frame::Error(e));
@@ -654,7 +683,7 @@ mod echo {
 mod openai {
     use super::{sse, Frame, ProviderConfig, Request, Sink, ToolCall};
     use futures::StreamExt as _;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
 
     fn schema(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({"type": "object"}))
@@ -806,7 +835,7 @@ mod openai {
         provider: &ProviderConfig,
         request: &Request,
         tx: &Sink,
-        unseen: &AtomicUsize,
+        progress: &super::Progress,
     ) -> Result<(), String> {
         let url = format!(
             "{}/chat/completions",
@@ -833,7 +862,7 @@ mod openai {
             let chunk = chunk.map_err(|e| format!("{}: {e}", provider.name))?;
             for data in parser.push(&String::from_utf8_lossy(&chunk)) {
                 let frames = frames(&mut state, &data);
-                unseen.store(state.unseen, Ordering::Relaxed);
+                progress.unseen.store(state.unseen, Ordering::Relaxed);
                 for frame in frames {
                     saw_usage |= matches!(frame, Frame::Usage { .. });
                     if tx.send(frame).is_err() {
@@ -863,7 +892,7 @@ mod openai {
 mod anthropic {
     use super::{sse, Frame, ProviderConfig, Request, Sink, ToolCall};
     use futures::StreamExt as _;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
 
     fn json_or_object(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({}))
@@ -977,6 +1006,10 @@ mod anthropic {
                     .pointer("/message/usage/input_tokens")
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0);
+                state.output = v
+                    .pointer("/message/usage/output_tokens")
+                    .and_then(|n| n.as_u64())
+                    .unwrap_or(0);
                 Vec::new()
             }
             Some("content_block_start") => {
@@ -1060,7 +1093,7 @@ mod anthropic {
         provider: &ProviderConfig,
         request: &Request,
         tx: &Sink,
-        unseen: &AtomicUsize,
+        progress: &super::Progress,
     ) -> Result<(), String> {
         let url = format!("{}/v1/messages", provider.base_url.trim_end_matches('/'));
         let resp = http
@@ -1083,7 +1116,9 @@ mod anthropic {
             let chunk = chunk.map_err(|e| format!("{}: {e}", provider.name))?;
             for data in parser.push(&String::from_utf8_lossy(&chunk)) {
                 let frames = frames(&mut state, &data);
-                unseen.store(state.unseen, Ordering::Relaxed);
+                progress.unseen.store(state.unseen, Ordering::Relaxed);
+                progress.input.store(state.input, Ordering::Relaxed);
+                progress.output.store(state.output, Ordering::Relaxed);
                 for frame in frames {
                     let done = matches!(frame, Frame::Usage { .. } | Frame::Error(_));
                     if tx.send(frame).is_err() || done {
@@ -1404,7 +1439,7 @@ mod tests {
                     system: None,
                     ..Default::default()
                 },
-                Arc::new(AtomicUsize::new(0)),
+                Arc::new(Progress::default()),
             )
             .collect()
             .await;
