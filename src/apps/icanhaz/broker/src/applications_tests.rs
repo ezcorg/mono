@@ -3293,3 +3293,45 @@ async fn a_peers_hello_does_not_enumerate_names() {
     // The application's own key is answered.
     assert!(hello("witmproxy", owner.public()).await.is_ok());
 }
+
+/// Host review of the iroh stream, item 7: a peer's `register` passes the
+/// host gate on the peer's own key, session or not. As found it gated on
+/// the context's principal, which for a peer with a bound session is the
+/// application (never gated), so a remote session registered more names and
+/// raised prompts at will.
+#[tokio::test]
+async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    // Consent `deny`: a prompt would answer `user-rejected`.
+    let mut d = Daemon::new(Consent::AutoDeny);
+    let key = ezcap::Keypair::generate().unwrap();
+    d.apps.configure_remote("witmproxy", key.public()).unwrap();
+    prove_as_peer(&d, "witmproxy", &key).await.expect("bound");
+    let cx = ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some(icanhaz_client::session::Channel::iroh(
+            &key.public(),
+            &d.identity(),
+        )),
+        peer: Some(key.public()),
+        app: Some("witmproxy".to_string()),
+        remote: true,
+        ..Default::default()
+    };
+    let more = d
+        .apps
+        .register(
+            cx,
+            "another".to_string(),
+            key.public().to_string(),
+            "more".to_string(),
+            Bytes::from_static(&[2; NONCE_LEN]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(more, Err(Denied::NotAuthorized)),
+        "refused at the gate, no prompt: {more:?}"
+    );
+    let _ = &mut d;
+}

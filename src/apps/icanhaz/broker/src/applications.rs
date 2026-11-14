@@ -1653,13 +1653,17 @@ impl<C: AsOrigin + Send + Sync + 'static>
         }
         // A peer the human has not approved as a host raises no prompt: its
         // attempt is recorded for the review list, as any peer request is.
-        if cx.peer().is_some()
-            && !self.inner.broker.host_admits(
-                &crate::broker::principal_of(&cx),
+        // Gated on the peer's own key, whatever session its connection
+        // holds (host review of the iroh stream, item 7: the context's
+        // principal is the application once a session is bound, and an
+        // application is never gated).
+        if let Some(peer) = cx.peer() {
+            if !self.inner.broker.host_admits(
+                &crate::broker::peer_principal(peer),
                 "registering an application",
-            )
-        {
-            return Ok(Err(Denied::NotAuthorized));
+            ) {
+                return Ok(Err(Denied::NotAuthorized));
+            }
         }
         // Registered over iroh: it may bind over iroh, which the prompt says
         // (a socket's registration is local-only).
@@ -1669,7 +1673,14 @@ impl<C: AsOrigin + Send + Sync + 'static>
             fingerprint: fingerprint(&key),
             remote,
         };
-        let requester = crate::broker::principal_label_of(&cx);
+        // A peer's registration is labelled by the peer that asked, not by
+        // whatever application its connection holds.
+        let requester = match cx.peer() {
+            Some(peer) => crate::broker::peer_principal(peer)
+                .display_name
+                .unwrap_or_else(|| peer.to_string()),
+            None => crate::broker::principal_label_of(&cx),
+        };
         if !self.inner.broker.ask(&want, &reason, &requester).await {
             return Ok(Err(Denied::UserRejected));
         }
