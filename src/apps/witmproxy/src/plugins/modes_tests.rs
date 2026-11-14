@@ -483,11 +483,13 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     // noshorts rewrites the page and declares settings.
     install(&registry, &test_component_path().expect("built"), false).await;
     let id = install(&registry, &noshorts_plugin_path().expect("built"), true).await;
+    // Its settings are keyed by its subject (id and publisher key).
+    let settings_key = registry.plugins().get(&id).expect("installed").subject();
 
     // Its settings are declared at the daemon, where they live: witmproxy
     // is an application there. A local process on the same daemon reads
     // and writes none of them.
-    let prefix = icanhaz::owner_prefix(&id);
+    let prefix = icanhaz::owner_prefix(&settings_key);
     let declared = Client::call(
         CONTROL_DEADLINE,
         configuration::configured(&under.tray, (), &prefix),
@@ -511,7 +513,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
             configuration::configure(
                 stranger,
                 (),
-                &icanhaz::capability_name(&id),
+                &icanhaz::capability_name(&settings_key),
                 "",
                 &[UserInput {
                     name: "hide_shorts_ui".to_string(),
@@ -544,7 +546,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
         configuration::configure(
             &under.tray,
             (),
-            &icanhaz::capability_name(&id),
+            &icanhaz::capability_name(&settings_key),
             "",
             &[UserInput {
                 name: "hide_shorts_ui".to_string(),
@@ -1544,7 +1546,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         }
         let settings = Client::call(
             CONTROL_DEADLINE,
-            configuration::configured(stranger, (), &icanhaz::owner_prefix(&id)),
+            configuration::configured(stranger, (), &icanhaz::owner_prefix(&subject)),
         )
         .await
         .expect("reached");

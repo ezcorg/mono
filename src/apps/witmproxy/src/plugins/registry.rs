@@ -548,6 +548,29 @@ impl PluginRegistry {
         // plugin not synced by then starts with the values it has, and the
         // settings poll declares and reads it later.
         let syncs = plugins.iter_mut().map(|plugin| async move {
+            // Installed before settings were keyed by publisher: declared
+            // under the subject first, then moved there (second host review,
+            // 2). Best effort; a failure leaves them where they were.
+            if let (Some(icanhaz), false) = (self.settings_daemon(), plugin.input_schema.is_empty())
+            {
+                let subject = plugin.subject();
+                let moved = async {
+                    icanhaz
+                        .declare(&subject, &plugin.description, &plugin.input_schema)
+                        .await
+                        .context("declare under the subject")?;
+                    icanhaz
+                        .migrate_settings(&plugin.id(), &subject)
+                        .await
+                        .context("move the settings")
+                };
+                if let Err(err) = moved.await {
+                    debug!(
+                        "settings of {} not moved to its subject: {err:#}",
+                        plugin.id()
+                    );
+                }
+            }
             if let Err(err) = self.sync_settings(plugin).await {
                 warn!(
                     "could not sync settings for {} from icanhaz: {err:#}",
@@ -751,15 +774,22 @@ impl PluginRegistry {
         if plugin.input_schema.is_empty() {
             return Ok(());
         }
-        let id = plugin.id();
+        // Keyed by the subject, the id and the publisher key (second host
+        // review, 2): another publisher under the same id declares and reads
+        // a declaration of its own, never the installed plugin's.
+        let subject = plugin.subject();
         icanhaz
-            .declare(&id, &plugin.description, &plugin.input_schema)
-            .await?;
-        let settings = icanhaz.settings(&id).await?;
+            .declare(&subject, &plugin.description, &plugin.input_schema)
+            .await
+            .context("declare the plugin's settings")?;
+        let settings = icanhaz
+            .settings(&subject)
+            .await
+            .context("read the plugin's settings")?;
         if let Some(values) = settings.values {
             plugin.configuration = values;
         }
-        Self::lock_seen(&self.settings_seen).insert(id, settings.revision);
+        Self::lock_seen(&self.settings_seen).insert(subject, settings.revision);
         Ok(())
     }
 
@@ -807,7 +837,8 @@ impl PluginRegistry {
             }
             // Never synced (the daemon was not there at start-up, or did not
             // answer in time): declare it and read its values now.
-            if !Self::lock_seen(&self.settings_seen).contains_key(id) {
+            let subject = plugin.subject();
+            if !Self::lock_seen(&self.settings_seen).contains_key(&subject) {
                 let mut updated = (**plugin).clone();
                 match self.sync_settings(&mut updated).await {
                     Ok(()) => self.mutate_plugins(|map| {
@@ -817,14 +848,14 @@ impl PluginRegistry {
                 }
                 continue;
             }
-            let settings = match icanhaz.settings(id).await {
+            let settings = match icanhaz.settings(&subject).await {
                 Ok(s) => s,
                 Err(err) => {
                     debug!("settings poll for {id} failed: {err:#}");
                     continue;
                 }
             };
-            let seen = Self::lock_seen(&self.settings_seen).get(id).copied();
+            let seen = Self::lock_seen(&self.settings_seen).get(&subject).copied();
             if seen == Some(settings.revision) {
                 continue;
             }
@@ -839,7 +870,7 @@ impl PluginRegistry {
                     map.insert(id.clone(), Arc::new(updated));
                 });
             }
-            Self::lock_seen(&self.settings_seen).insert(id.clone(), settings.revision);
+            Self::lock_seen(&self.settings_seen).insert(subject, settings.revision);
         }
     }
 
@@ -1051,7 +1082,7 @@ impl PluginRegistry {
         // in the daemon's store until removed there: they may hold a key the
         // user wants back on reinstall.
         if let Some(icanhaz) = self.settings_daemon() {
-            for plugin_id in &removed_plugin_ids {
+            for plugin_id in &removed_subjects {
                 Self::lock_seen(&self.settings_seen).remove(plugin_id);
                 if let Err(err) = icanhaz.undeclare(plugin_id).await {
                     warn!("could not withdraw {plugin_id}'s configuration at icanhaz: {err:#}");

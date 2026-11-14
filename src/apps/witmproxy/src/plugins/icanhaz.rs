@@ -787,6 +787,50 @@ impl Icanhaz {
         res.map_err(|e| anyhow::anyhow!("icanhaz refused the declaration: {e}"))
     }
 
+    /// Move an installed plugin's settings from where they were kept before
+    /// they were keyed by publisher (its id) to its subject (second host
+    /// review, 2), once: only when the subject has none and the id has
+    /// some, which are then written under the subject and the id's
+    /// declaration withdrawn. For plugins loaded from witmproxy's database
+    /// (the ones installed before), never for a new install, which may be
+    /// another publisher's. Returns whether anything moved.
+    pub async fn migrate_settings(&self, old_id: &str, subject: &str) -> Result<bool> {
+        let current = self
+            .settings(subject)
+            .await
+            .context("read the settings under the subject")?;
+        if current.values.is_some() {
+            return Ok(false);
+        }
+        // Nothing declared under the id is the usual case: nothing to move.
+        let Ok(old) = self.settings(old_id).await else {
+            return Ok(false);
+        };
+        let Some(values) = old.values else {
+            return Ok(false);
+        };
+        let wire: Vec<WireUserInput> = values
+            .iter()
+            .map(|u| WireUserInput {
+                name: u.name.clone(),
+                value: input_to_wire(&u.value),
+            })
+            .collect();
+        Client::call(
+            CONTROL_DEADLINE,
+            configuration::configure(&self.client, (), &capability_name(subject), "", &wire),
+        )
+        .await
+        .context("write the settings under the subject")?
+        .map_err(|e| anyhow::anyhow!("icanhaz refused: {e}"))
+        .context("move the settings")?;
+        self.undeclare(old_id)
+            .await
+            .context("withdraw the settings kept under the id")?;
+        info!(plugin = old_id, %subject, "moved the plugin's settings to its publisher's key");
+        Ok(true)
+    }
+
     /// Withdraw a plugin's schema (when it is deleted).
     pub async fn undeclare(&self, plugin_id: &str) -> Result<()> {
         let name = capability_name(plugin_id);
@@ -2232,6 +2276,98 @@ mod tests {
         ));
         feed.abort();
         daemon.task.abort();
+    }
+
+    /// Second host review, 2. As found, plugin settings were keyed by the
+    /// plugin-chosen id: another publisher's plugin under an installed id
+    /// received the installed one's saved settings (secrets included) and
+    /// overwrote its schema at the tray. Settings are keyed by the subject.
+    #[tokio::test]
+    async fn settings_are_the_publishers_not_the_ids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store");
+        let config = Arc::new(Registry::new(Some(store), Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let provider = BrokerProvider::new(
+            GrantStore::shared(),
+            Consent::AutoApprove,
+            Pairings::shared(),
+        );
+        let server = tokio::spawn(serve_tcp_all(
+            listener,
+            provider,
+            ConfigurationProvider::new(Arc::clone(&config)),
+            icanhaz_broker::ReqCtx {
+                app: Some("witmproxy".to_string()),
+                ..Default::default()
+            },
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (mut registry, _rdir) = crate::test_utils::create_plugin_registry()
+            .await
+            .expect("a registry");
+        registry.set_icanhaz(Some(Icanhaz::tcp(addr)));
+        let bytes =
+            std::fs::read(crate::test_utils::noshorts_plugin_path().expect("built")).expect("read");
+        let mut installed = registry
+            .plugin_from_component(bytes)
+            .await
+            .expect("a plugin");
+        assert!(
+            !installed.input_schema.is_empty(),
+            "noshorts declares settings"
+        );
+        registry
+            .sync_settings(&mut installed)
+            .await
+            .expect("declared");
+        let declared = config.declared().await;
+        let victims = declared
+            .iter()
+            .find(|d| d.capability.starts_with("witmproxy:"))
+            .expect("declared")
+            .capability
+            .clone();
+        config
+            .configure(
+                &victims,
+                "",
+                &[icanhaz_broker::configuration::UserInput {
+                    name: "hide_shorts_ui".into(),
+                    value: Value::Boolean(false),
+                }],
+            )
+            .await
+            .expect("the tray saves");
+
+        // Another publisher, the same id.
+        let mut impostor = installed.clone();
+        impostor.publickey = vec![7; 32];
+        impostor.configuration = Vec::new();
+        registry.sync_settings(&mut impostor).await.expect("synced");
+        assert!(
+            impostor.configuration.is_empty(),
+            "the installed plugin's settings are not the impostor's: {:?}",
+            impostor.configuration.len()
+        );
+        let after = config.declared().await;
+        assert!(
+            after.iter().any(|d| d.capability == victims),
+            "the installed plugin's declaration stands"
+        );
+        assert_eq!(
+            after
+                .iter()
+                .filter(|d| d.capability.starts_with("witmproxy:"))
+                .count(),
+            2,
+            "one declaration per publisher"
+        );
+        server.abort();
     }
 
     /// F1: a `.wasm` in `--plugin-dir` is decided like any install.
