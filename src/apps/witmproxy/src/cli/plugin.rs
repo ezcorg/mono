@@ -712,7 +712,7 @@ impl PluginHandler {
         drop(db_password);
         db.migrate().await?;
 
-        remove_directly(
+        let removal = remove_directly(
             &self.config.icanhaz(),
             &self.instance.root(),
             db,
@@ -721,6 +721,16 @@ impl PluginHandler {
         )
         .await
         .context("remove the plugin")?;
+        for subject in &removal.unreleased {
+            eprintln!(
+                "{subject} was removed here, but icanhaz could not be told: its grants there \
+                 (and other programs' grants on its storage) could not be released, and will \
+                 be when the proxy next starts or reconnects to icanhaz"
+            );
+        }
+        if removal.removed.is_empty() {
+            eprintln!("no plugin named {plugin_name} is installed");
+        }
         Ok(())
     }
 }
@@ -730,24 +740,75 @@ impl PluginHandler {
 pub(crate) struct DirectRemoval {
     /// The plugin ids removed.
     pub(crate) removed: Vec<String>,
-    /// Subjects whose grants the daemon could not be told about.
+    /// Subjects whose grants the daemon could not be told about: the next
+    /// start (or reconnect) of the proxy finishes them there.
     pub(crate) unreleased: Vec<String>,
 }
 
-/// `witm plugin remove` with no proxy to ask: the plugin goes from `db`.
+/// `witm plugin remove` with no proxy to ask: the plugin goes from `db`,
+/// and from the daemon too (host review 11, finding 4), reached as `witm
+/// plugin add` reaches it ([`crate::plugins::icanhaz::start_for_command`]):
+/// what witmproxy holds for it is released and other programs' grants
+/// pinned to it are revoked, so a later install of the same subject is
+/// asked about again. A daemon that cannot be reached does not stop the
+/// removal: it happens here, the subjects it could not finish are returned
+/// (and said on stderr by the command), and the proxy's next reconcile
+/// finishes them.
 pub(crate) async fn remove_directly(
-    _icanhaz: &crate::config::IcanhazOptions,
-    _instance_root: &std::path::Path,
+    icanhaz: &crate::config::IcanhazOptions,
+    instance_root: &std::path::Path,
     db: Db,
     name: &str,
     namespace: Option<&str>,
 ) -> Result<DirectRemoval> {
-    let runtime = Runtime::try_default()?;
-    let registry = PluginRegistry::new(db, runtime)?;
-    let removed = registry.remove_plugin(name, namespace).await?;
+    let runtime = Runtime::try_default().context("make the plugin runtime")?;
+    let mut registry = PluginRegistry::new(db, runtime).context("open the plugin registry")?;
+    let running = match crate::plugins::icanhaz::start_for_command(icanhaz, instance_root).await {
+        Ok(running) => running,
+        Err(err) => {
+            warn!("icanhaz cannot be reached: {err:#}");
+            // A daemon is configured and could not even be set up.
+            return remove_locally(&registry, name, namespace, true).await;
+        }
+    };
+    let Some(running) = running else {
+        // `off`: there is no daemon to tell.
+        return remove_locally(&registry, name, namespace, false).await;
+    };
+    registry.set_icanhaz(Some(running.icanhaz.clone()));
+    let removal = registry
+        .remove_plugin_reporting(name, namespace)
+        .await
+        .context("remove the plugin")?;
+    // A daemon started for this command stops with it.
+    if let Some(daemon) = running.daemon {
+        daemon.stop().await;
+    }
     Ok(DirectRemoval {
-        removed,
-        unreleased: Vec::new(),
+        removed: removal.removed,
+        unreleased: removal.unreleased,
+    })
+}
+
+/// The removal with no daemon client: every removed subject is unreleased
+/// when a daemon is configured (`daemon_configured`).
+async fn remove_locally(
+    registry: &PluginRegistry,
+    name: &str,
+    namespace: Option<&str>,
+    daemon_configured: bool,
+) -> Result<DirectRemoval> {
+    let removal = registry
+        .remove_plugin_reporting(name, namespace)
+        .await
+        .context("remove the plugin")?;
+    Ok(DirectRemoval {
+        removed: removal.removed,
+        unreleased: if daemon_configured {
+            removal.subjects
+        } else {
+            Vec::new()
+        },
     })
 }
 

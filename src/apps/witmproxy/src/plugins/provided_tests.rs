@@ -1075,10 +1075,13 @@ impl Stopped {
             )
             .expect("url"),
         );
-        let held = Client::call(CONTROL_DEADLINE, icanhaz_client::applications::held(&tray, ()))
-            .await
-            .expect("the daemon answers")
-            .expect("held");
+        let held = Client::call(
+            CONTROL_DEADLINE,
+            icanhaz_client::applications::held(&tray, ()),
+        )
+        .await
+        .expect("the daemon answers")
+        .expect("held");
         held.grants
             .iter()
             .filter(|g| g.subject.as_deref() == Some(subject))
@@ -1120,7 +1123,11 @@ impl Stopped {
         let subject = registry.plugins().get(&again).expect("installed").subject();
         assert_eq!(subject, self.plugin.subject());
         refused(
-            Client::call(CALL, plugin_storage::get(&self.stranger, (), &self.old, "k")).await,
+            Client::call(
+                CALL,
+                plugin_storage::get(&self.stranger, (), &self.old, "k"),
+            )
+            .await,
             "another program's grant on the removed plugin, at its reinstall",
             &self.stranger,
             &self.up,

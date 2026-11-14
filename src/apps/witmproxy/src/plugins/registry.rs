@@ -45,6 +45,19 @@ pub enum Configured {
 /// How long start-up waits for icanhaz to sync every plugin's settings.
 const STARTUP_SYNC: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What [`PluginRegistry::remove_plugin_reporting`] removed.
+#[derive(Debug)]
+pub struct Removal {
+    /// The plugin ids removed.
+    pub removed: Vec<String>,
+    /// Their subjects.
+    pub subjects: Vec<String>,
+    /// Subjects whose grants the daemon could not be told to release or
+    /// revoke (it did not answer, or refused): finished at the next
+    /// reconcile.
+    pub unreleased: Vec<String>,
+}
+
 pub struct PluginRegistry {
     /// Copy-on-write plugin map: readers take an `Arc` snapshot and never hold
     /// a lock across guest execution; mutators clone the map, apply the change,
@@ -465,6 +478,9 @@ impl PluginRegistry {
     /// the installed version's proposal, so never wider than that.
     pub async fn discard_plugin(&self, plugin: WitmPlugin) {
         self.revoke_grants_of(&plugin);
+        if let Some(mirror) = &self.mirror {
+            mirror.installed(&plugin.subject());
+        }
         let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
             return;
         };
@@ -799,6 +815,10 @@ impl PluginRegistry {
         plugin.check_id().context("check the plugin's id")?;
         match (&self.icanhaz, &self.mirror) {
             (Some(icanhaz), Some(mirror)) => {
+                // Until it is registered or discarded, what it is granted at
+                // the daemon is an install's, not a removed plugin's for the
+                // next reconcile to release (`mirror::withdraw_uninstalled`).
+                mirror.installing(&plugin.subject());
                 // What may be kept without asking (F1): only what this very
                 // publisher's installed plugin holds.
                 let subject = plugin.subject();
@@ -957,7 +977,18 @@ impl PluginRegistry {
         }
     }
 
-    pub async fn register_plugin(&self, mut plugin: WitmPlugin) -> Result<()> {
+    pub async fn register_plugin(&self, plugin: WitmPlugin) -> Result<()> {
+        let subject = plugin.subject();
+        let registered = self.register_installing(plugin).await;
+        // In the database now (or not installed at all): either way no
+        // longer an install in progress.
+        if let Some(mirror) = &self.mirror {
+            mirror.installed(&subject);
+        }
+        registered
+    }
+
+    async fn register_installing(&self, mut plugin: WitmPlugin) -> Result<()> {
         // Its settings live at the daemon when one is configured.
         if let Err(e) = self.sync_settings(&mut plugin).await {
             self.revoke_grants_of(&plugin);
@@ -1121,38 +1152,53 @@ impl PluginRegistry {
     }
 
     pub async fn remove_plugin(&self, name: &str, namespace: Option<&str>) -> Result<Vec<String>> {
-        // Delete from database and get the deleted records using RETURNING
-        let deleted_plugins: Vec<(String, String)> = if let Some(namespace) = namespace {
-            // Delete specific plugin with namespace
+        Ok(self.remove_plugin_reporting(name, namespace).await?.removed)
+    }
+
+    /// [`PluginRegistry::remove_plugin`], saying which removed subjects the
+    /// daemon could not be told about.
+    pub async fn remove_plugin_reporting(
+        &self,
+        name: &str,
+        namespace: Option<&str>,
+    ) -> Result<Removal> {
+        // Delete from the database, and learn from the deleted rows who each
+        // plugin was: its subject is its id and publisher key, so a removal
+        // by a process that never loaded the plugins (`witm plugin remove`
+        // with no proxy running) still knows whose grants to release.
+        let deleted_plugins: Vec<(String, String, Vec<u8>)> = if let Some(namespace) = namespace {
             sqlx::query_as(
-                "DELETE FROM plugins WHERE namespace = ? AND name = ? RETURNING namespace, name",
+                "DELETE FROM plugins WHERE namespace = ? AND name = ? \
+                 RETURNING namespace, name, publickey",
             )
             .bind(namespace)
             .bind(name)
             .fetch_all(&self.db.pool)
-            .await?
+            .await
+            .context("delete the plugin")?
         } else {
-            // Delete all plugins with this name regardless of namespace
-            sqlx::query_as("DELETE FROM plugins WHERE name = ? RETURNING namespace, name")
-                .bind(name)
-                .fetch_all(&self.db.pool)
-                .await?
+            // Every plugin with this name regardless of namespace.
+            sqlx::query_as(
+                "DELETE FROM plugins WHERE name = ? RETURNING namespace, name, publickey",
+            )
+            .bind(name)
+            .fetch_all(&self.db.pool)
+            .await
+            .context("delete the plugin")?
         };
 
-        // Build list of plugin IDs that were removed and remove from the
-        // in-memory registry, revoking each one's grants.
+        // Out of the in-memory registry (revoking each one's grants there),
+        // and its storage with it (F1): a later install, by this publisher
+        // or another, starts empty.
         let mut removed_plugin_ids = Vec::new();
         let mut removed_subjects = Vec::new();
-        for (ns, n) in &deleted_plugins {
+        for (ns, n, key) in &deleted_plugins {
             let plugin_id = WitmPlugin::make_id(ns, n);
-            if let Some(removed) = self.replace_plugin(&plugin_id, None) {
-                // Its storage goes with it (F1): a later install, by this
-                // publisher or another, starts empty.
-                let subject = removed.subject();
-                self.clear_storage(&subject);
-                removed_subjects.push(subject);
-                removed_plugin_ids.push(plugin_id);
-            }
+            self.replace_plugin(&plugin_id, None);
+            let subject = crate::plugins::subject_of(ns, n, key);
+            self.clear_storage(&subject);
+            removed_subjects.push(subject);
+            removed_plugin_ids.push(plugin_id);
         }
         // Drop the cached InstancePre so a reloaded component isn't
         // instantiated from a stale resolution.
@@ -1162,22 +1208,37 @@ impl PluginRegistry {
                 cache.remove(plugin_id);
             }
         }
-        // Release what the daemon holds for it: its authority goes with it
-        // there too (the mirror stops enforcing it at once; the feed's
-        // revocations follow). A daemon that does not answer leaves the
-        // grants held there, enforcing nothing here, for the tray to revoke.
+        // At the daemon: other programs' grants pinned to it are revoked
+        // first, then what witmproxy holds for it is released. In that
+        // order, a daemon that stops answering between the two still holds
+        // something for the subject, which is what the next reconcile looks
+        // for (`mirror::withdraw_uninstalled`): a removal the daemon did not
+        // hear is finished there, at the next start or reconnect.
+        let mut unreleased = Vec::new();
         if let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) {
-            for plugin_id in &removed_subjects {
-                mirror.forget_subject(plugin_id);
-                match icanhaz.release_subject(plugin_id).await {
-                    Ok(Ok(n)) => info!("released {n} grants of {plugin_id} at icanhaz"),
-                    Ok(Err(denied)) => warn!(
-                        "icanhaz refused to release {plugin_id}'s grants: {}",
-                        icanhaz_broker::broker::denied_text(&denied)
-                    ),
-                    Err(err) => warn!("could not release {plugin_id}'s grants at icanhaz: {err:#}"),
+            for subject in &removed_subjects {
+                mirror.forget_subject(subject);
+                let withdrawn = icanhaz.withdraw_pin(subject).await;
+                let released = match icanhaz.release_subject(subject).await {
+                    Ok(Ok(n)) => {
+                        info!("released {n} grants of {subject} at icanhaz");
+                        true
+                    }
+                    Ok(Err(denied)) => {
+                        warn!(
+                            "icanhaz refused to release {subject}'s grants: {}",
+                            icanhaz_broker::broker::denied_text(&denied)
+                        );
+                        false
+                    }
+                    Err(err) => {
+                        warn!("could not release {subject}'s grants at icanhaz: {err:#}");
+                        false
+                    }
+                };
+                if !(withdrawn && released) {
+                    unreleased.push(subject.clone());
                 }
-                icanhaz.withdraw_pin(plugin_id).await;
             }
         }
         // Withdraw its settings form from the tray app. The saved values stay
@@ -1192,7 +1253,11 @@ impl PluginRegistry {
             }
         }
 
-        Ok(removed_plugin_ids)
+        Ok(Removal {
+            removed: removed_plugin_ids,
+            subjects: removed_subjects,
+            unreleased,
+        })
     }
 
     /// A store for host-side event data, carrying the *global* limits: this

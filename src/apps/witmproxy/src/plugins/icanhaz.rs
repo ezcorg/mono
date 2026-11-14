@@ -1132,23 +1132,34 @@ impl Icanhaz {
     /// keeps those grants, which then reach no storage (no installed plugin
     /// is that subject) until the plugin is installed again, and the tray
     /// can revoke them.
-    pub async fn withdraw_pin(&self, subject: &str) {
+    /// Whether the daemon did it.
+    pub async fn withdraw_pin(&self, subject: &str) -> bool {
         match Client::call(
             CONTROL_DEADLINE,
             apps::revoke_pinned(&self.client, (), subject),
         )
         .await
         {
-            Ok(Ok(0)) => {}
-            Ok(Ok(n)) => info!("revoked {n} grants other programs held on {subject}"),
-            Ok(Err(denied)) => warn!(
-                "icanhaz refused to revoke the grants pinned to {subject}: {}",
-                denied_text(&denied)
-            ),
-            Err(err) => warn!(
-                "could not revoke the grants pinned to {subject} at icanhaz: {err:#}; they reach \
-                 nothing until it is installed again"
-            ),
+            Ok(Ok(0)) => true,
+            Ok(Ok(n)) => {
+                info!("revoked {n} grants other programs held on {subject}");
+                true
+            }
+            Ok(Err(denied)) => {
+                warn!(
+                    "icanhaz refused to revoke the grants pinned to {subject}: {}",
+                    denied_text(&denied)
+                );
+                false
+            }
+            Err(err) => {
+                warn!(
+                    "could not revoke the grants pinned to {subject} at icanhaz: {err:#}; they \
+                     reach nothing until it is installed again, and the next reconcile revokes \
+                     them"
+                );
+                false
+            }
         }
     }
 

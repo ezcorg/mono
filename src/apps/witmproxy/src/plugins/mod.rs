@@ -47,6 +47,37 @@ mod modes_tests;
 #[cfg(test)]
 mod provided_tests;
 
+/// [`WitmPlugin::subject`] of the plugin `namespace`/`name` signed by
+/// `publickey`, from its database row alone.
+pub fn subject_of(namespace: &str, name: &str, publickey: &[u8]) -> String {
+    format!(
+        "{}@{}",
+        WitmPlugin::make_id(namespace, name),
+        fingerprint_of(publickey)
+    )
+}
+
+fn fingerprint_of(publickey: &[u8]) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(publickey);
+    hex::encode(digest).chars().take(32).collect()
+}
+
+/// The subjects of every plugin in `db`'s plugin table: what is installed,
+/// whether or not it loaded in this process (a plugin that failed to load
+/// is still installed, and keeps what it holds at the daemon).
+pub async fn installed_subjects(db: &Db) -> Result<std::collections::HashSet<String>> {
+    let rows: Vec<(String, String, Vec<u8>)> =
+        sqlx::query_as("SELECT namespace, name, publickey FROM plugins")
+            .fetch_all(&db.pool)
+            .await
+            .context("read the installed plugins")?;
+    Ok(rows
+        .iter()
+        .map(|(namespace, name, key)| subject_of(namespace, name, key))
+        .collect())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WitmPlugin {
     pub namespace: String,
@@ -116,15 +147,13 @@ impl WitmPlugin {
     /// tray, holds none of its grants and reads none of its storage. Within
     /// the daemon's subject grammar when the id is.
     pub fn subject(&self) -> String {
-        format!("{}@{}", self.id(), self.publisher_fingerprint())
+        subject_of(&self.namespace, &self.name, &self.publickey)
     }
 
     /// The publisher half of [`WitmPlugin::subject`]: the first 16 bytes of
     /// the SHA-256 of the key that signed the component, in hex.
     pub fn publisher_fingerprint(&self) -> String {
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(&self.publickey);
-        hex::encode(digest).chars().take(32).collect()
+        fingerprint_of(&self.publickey)
     }
 
     /// Refuse a namespace or name with `@` or `:` (second host review, 6):

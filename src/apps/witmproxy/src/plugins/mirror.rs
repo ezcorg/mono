@@ -417,6 +417,10 @@ pub struct Mirror {
     /// in the order their snapshots were taken and an older one never
     /// commits over a newer (second host review, 5).
     saving: tokio::sync::Mutex<()>,
+    /// Subjects being installed in this process (asked about, not yet in
+    /// the database): what they already hold at the daemon is theirs, not a
+    /// removed plugin's left behind (see [`withdraw_uninstalled`]).
+    installing: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for Mirror {
@@ -444,7 +448,25 @@ impl Mirror {
             saved_in: Mutex::new(None),
             origin: Mutex::new(None),
             saving: tokio::sync::Mutex::new(()),
+            installing: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// `subject` is being installed: what it holds is not to be released as
+    /// a removed plugin's until [`Mirror::installed`].
+    pub fn installing(&self, subject: &str) {
+        self.installing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(subject.to_string());
+    }
+
+    /// `subject`'s install ended (registered, or discarded).
+    pub fn installed(&self, subject: &str) {
+        self.installing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(subject);
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1743,10 +1765,93 @@ async fn reconcile(
         revision = cursor.revision,
         "reconciled with icanhaz"
     );
+    // Removals the daemon did not hear are finished before the copy is
+    // rebuilt, and their grants left out of it: the copy never adopts what
+    // was just released (a reinstall right after would reuse it).
+    let held: HashSet<String> = holdings
+        .grants
+        .iter()
+        .filter_map(|g| g.subject.clone())
+        .collect();
+    let withdrawn = withdraw_uninstalled(mirror, icanhaz, held).await;
+    let mut holdings = holdings;
+    holdings
+        .grants
+        .retain(|g| !g.subject.as_ref().is_some_and(|s| withdrawn.contains(s)));
     mirror.reconcile_locked(holdings);
     drop(_gate);
     mirror.save().await;
     Ok((cursor, socket))
+}
+
+/// After each reconcile (each start, each reconnect, since witmproxy
+/// declares on every socket): finish at the daemon any removal it did not
+/// hear (host review 11, finding 4). A subject witmproxy still holds grants
+/// for that is not an installed plugin (not in the database, and not being
+/// installed here) was removed while the daemon was away, or by a process
+/// that could not reach it: other programs' grants pinned to it are revoked
+/// (`revoke-pinned`) and then what witmproxy holds for it released
+/// (`release-subject`), in that order, so a failure leaves the subject held
+/// and the next reconcile tries again.
+///
+/// What is used to find them: `applications.held` (what witmproxy holds,
+/// by subject), as the daemon has no call listing the pins of other
+/// programs' grants. A subject whose own grants were all released but
+/// whose pin was not withdrawn is not found this way; the order above is
+/// what keeps that from happening when the daemon is simply away.
+///
+/// Returns the subjects released, whose grants the caller leaves out of the
+/// copy. Run under the mirror's gate; it costs one database read when there
+/// is nothing to do.
+async fn withdraw_uninstalled(
+    mirror: &Mirror,
+    icanhaz: &Icanhaz,
+    held: HashSet<String>,
+) -> HashSet<String> {
+    let mut withdrawn = HashSet::new();
+    let Some(db) = mirror
+        .saved_in
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    else {
+        return withdrawn;
+    };
+    // The installs in progress first, then the database: an install that
+    // ends between the two was written to the database before it ended.
+    let installing = mirror
+        .installing
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let installed = match crate::plugins::installed_subjects(&db).await {
+        Ok(installed) => installed,
+        Err(err) => {
+            warn!("could not read the installed plugins to reconcile removals: {err:#}");
+            return withdrawn;
+        }
+    };
+    for subject in held
+        .iter()
+        .filter(|s| !installed.contains(*s) && !installing.contains(*s))
+    {
+        info!("{subject} is not installed: withdrawing it at icanhaz");
+        if !icanhaz.withdraw_pin(subject).await {
+            continue;
+        }
+        match icanhaz.release_subject(subject).await {
+            Ok(Ok(n)) => {
+                info!("released {n} grants of {subject}, which is not installed");
+                withdrawn.insert(subject.clone());
+            }
+            Ok(Err(denied)) => warn!(
+                "icanhaz refused to release {subject}'s grants: {}",
+                denied_text(&denied)
+            ),
+            Err(err) => warn!("could not release {subject}'s grants at icanhaz: {err:#}"),
+        }
+    }
+    withdrawn
 }
 
 /// Long-poll from `cursor` until something calls for a reconcile.
