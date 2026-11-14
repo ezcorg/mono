@@ -660,3 +660,82 @@ would have said `user-rejected`); the daemon killed mid-call is
 `Unreachable`. In witmproxy (`--features remote`): the modes test body and
 the grants test body over `iroh:`, and a pin that disagrees with the
 locator refusing to start.
+
+### Host review
+
+The host reviewed `711c429e`: daemon pinning, the peer-to-application
+binding and locality held; ten findings, each verified and fixed with a
+test that failed first (items 8 and 10 are themselves about tests and
+conventions).
+
+1. **One silent peer blocked every iroh connection**: the accept loop
+   awaited each QUIC handshake. Each handshake now runs in its own task,
+   under 5 s, at most 64 at once (past that a new attempt is refused at
+   once).
+2. **Local applications were bindable over iroh with no opt-in**: a copy
+   of witmproxy's key file bound from anywhere. Remote binding is now
+   opt-in per application, default no (the operator's decision): set by
+   registering over iroh (the prompt says "to connect from another
+   machine"), by `ICANHAZ_APPLICATION=<name>=<key>,remote`, or at the tray
+   (`Applications::set_remote`, the command `set_application_remote`; the
+   window's switch is later). Rows from before read local-only. `prove`
+   from a peer also passes the host allowlist on its node id. A remote
+   session's prompts read `witmproxy (remote)`, `noshorts (witmproxy, remote)`.
+3. **No resource bounds on the iroh path.** The daemon's endpoint: 8
+   streams per connection before its session binds, 64 after; no
+   unidirectional streams; 1 MiB per stream and 8 MiB per connection in
+   flight; a 30 s idle timeout. At most 256 connections, 4 per peer. Each
+   stream's header read under the parameters' deadline (10 s). A reset
+   token per stream, fired when the caller stops the stream or the
+   connection goes, so `drive` drops the handler; at most 4,096 handlers
+   per transport. The hosts review list keeps 256 hosts. Connection,
+   refusal and bad-stream logs at most once a second.
+4. **Both endpoints asked the router to open a port.** One builder for
+   both (`icanhaz_client::remote::endpoint_builder`): `Minimal` (no relays,
+   no address lookup) and the port mapper disabled in configuration (not
+   by building iroh without `portmapper`: the vendored
+   `wrpc-transport-iroh` depends on iroh with default features, and
+   feature unification would turn it back on). `ICANHAZ_IROH_BIND` and
+   `--plugins-icanhaz-iroh-bind` pin each endpoint to one address. iroh's
+   net report still exists and, with no relays, does nothing.
+5. **A hostile pinned daemon could exhaust the client.** The client's
+   endpoint admits no incoming streams, caps 1 MiB per stream and 8 MiB
+   per connection in flight; any establish error counts as a failed dial
+   (no new dial for 5 s); a connection is counted (for the mirror's
+   reconcile) only once its session binds. No cap per decoded result: the
+   windows and the call's deadline bound it.
+6. **A peer's `hello` enumerated names.** It is answered only for the
+   application whose key the peer is and that may bind remotely; every
+   other name gets the same `not-authorized` as an unknown one.
+7. **A remote session skipped the host gate to register more names.** The
+   gate is on the peer principal from the peer key, and the prompt names
+   the peer.
+8. **The tests did not isolate the new checks.** The two-process test now
+   gives the stranger a name of its own (`other`): `hello` for `notes`
+   under its key is refused; a proof right in all but the channel is
+   refused, and the same over its own channel binds. Since item 6, "the
+   peer is the application's key" is checked at `hello` first; the check
+   in `prove` remains, and no test can reach it alone any more.
+9. **The recorded-pin check could never fire.** The record is one slot,
+   `iroh` ("the remote daemon"), so a locator changed to another node id
+   is refused until `--plugins-icanhaz-pin` names it.
+10. Each host gate (`is_allowed`/`is_approved`, `host_allows`/`host_admits`)
+    has its own doc comment; the test file uses `expect`.
+
+Also from the stream's own list: a daemon that stops (`DaemonConfig::shutdown`,
+which `icanhazd` cancels when its parent goes) closes its iroh endpoint
+first, so a remote application learns at once rather than at its 3 s
+idle timeout.
+
+**Hostile peer, after the review.** A peer that is not an application
+allowed to bind remotely can dial the daemon (a public endpoint), finish at
+most a bounded number of handshakes and connections (64 handshakes in all,
+4 connections of its own, 8 streams on each), and learns nothing from
+`hello`: it is refused the same for every name. It cannot bind with a copy
+of a local application's key (local-only unless the operator said
+otherwise), cannot register without being approved by name (unapproved
+attempts are recorded, 256 at most, with no prompt), and once it holds a
+session still cannot register further names without that approval. Its
+abandoned calls are dropped, its silent streams closed at 10 s, its silent
+handshakes at 5 s. Neither end asks a router for a port, so a daemon is
+reachable only where its own address is.

@@ -2039,3 +2039,13 @@ Inference and annotate through witmproxy (the `inference-w` stream), found while
   pass) with `database is locked` at `register_plugin`; it passed in the
   other two passes and three times alone. A SQLite busy timeout on the
   test database, or one connection, would rule it out.
+
+Host review of the iroh stream (items 1 to 10), found while fixing:
+
+- Since item 6 the peer-is-the-key check in `prove` cannot be reached by
+  any test alone (`hello` refuses first); it stays as depth.
+- The tray's switch for `set_application_remote` is not in the window yet.
+- The client has no cap per decoded result over iroh; the QUIC windows
+  and the call deadline bound it.
+- The headless daemon's host list is still permissive while empty for
+  ordinary peer requests; only registration needs approval by name.

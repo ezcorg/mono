@@ -236,6 +236,15 @@ holdings, no configuration, no `prove` under another key), may register
 only its own key, and only once the human approved it as a host (an
 unapproved attempt is recorded for review, with no prompt); an
 application over iroh is never local (nothing reserved to the operator).
+Binding over iroh is **opt-in per application**, default no: an
+application registered over iroh may (the prompt says so), one given at
+start may with `ICANHAZ_APPLICATION=<name>=<key>,remote`, any other only
+once allowed at the tray; so a copy of a local application's key file is
+no network credential. The iroh endpoint uses no relays, no address lookup
+and no port mapper (`ICANHAZ_IROH_BIND` pins its address), and bounds what a
+peer may hold: 64 handshakes in progress, 256 connections (4 per peer), 8
+streams per connection before a session (64 after), 1 MiB per stream and
+8 MiB per connection in flight.
 
 An application can also **serve** an interface through the daemon
 (`docs/agent-2026-11-13/provided.md`): it declares, in
