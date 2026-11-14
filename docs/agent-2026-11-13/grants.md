@@ -394,6 +394,28 @@ in SESSION.md: `configuration.configured` is readable by any local
 process (plugin settings, secrets included); `process` and `terminal`
 spawn with the daemon's environment.
 
+## Code critique (daemon half)
+
+One fresh Opus reviewer read the diff against this note, read-only. All
+of it was fixed in one round ("After the review" below has how).
+
+| # | finding | kind |
+|---|---|---|
+| 1 | A bound session outlived `remove` and passed again once the name was re-registered with another key. | security |
+| 2 | Grants held by an application no longer registered survived a restart; the next registrant of the name got them from `held`. | security |
+| 3 | A `request-for` waiting at consent still issued after the application was removed. | security |
+| 4 | `broker.request` accepted `provided` kinds, with a declaration digest the requester chose. | security |
+| 5 | A failed write still answered as durable. | correctness |
+| 6 | Budget lineage was lost at restore: each restored child had a budget of its own. | correctness |
+| 7 | A configured key differing from the stored one inherited the old registration's grants. | security |
+| 8 | A new registrant could read its predecessor's change log. | security |
+| 9 | Two identical `declare` calls in parallel could replace a membrane. | correctness |
+| 10 | The test helper that gives every TCP connection one connection id was public. | security footgun |
+| 11 | The pending-hello table's order list drifted; a closed socket's hello was kept. | correctness |
+| 12 | Four tests passed for the wrong reason (the signature check itself was never exercised; the long-poll's wake path could go untested; the lineage test passed through the revoke cascade; the race test was trivially true). | tests |
+| 13 | A panic on bad environment input in the tray; stale and missing docs; dropped delete errors. | maintainability |
+| 14 | Revisions restarted at zero per process, which would have made a mirror's tombstones swallow restored grants; `held` returned no cursor. | for the next half |
+
 ## As built (daemon half)
 
 What differs from the design above, and why.

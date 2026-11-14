@@ -14,7 +14,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | stream | state | note |
 |---|---|---|
 | `modes`: witmproxy reaches icanhaz in-process, as a child, or by URL | building | [modes.md](modes.md) |
-| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | design critiqued and revised; daemon half building | [grants.md](grants.md) |
+| `grants`: plugin grants issued, listed, narrowed, revoked at the daemon | daemon half landed (critiqued, fixed); witmproxy half waits on `modes` | [grants.md](grants.md) |
 | `inference`: icanhaz inference for witmproxy plugins | not started | |
 | `annotate`: a labelling capability icanhaz provides | design critiqued and revised | [annotate.md](annotate.md) |
 | `youtube`: the plugin | fixtures being captured | |
@@ -26,6 +26,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 |---|---|---|---|---|
 | `051ae680` | the review document and four design notes | designs before code | read them | written |
 | `ab7afc25` | `grants`, `provided`, `annotate` revised after one critique each | each note ends with the findings and what changed; the largest: applications authenticate with keys both ways and no secret crosses the wire; budgets belong to a narrowing lineage; the user's goals never enter the prompt that makes shareable labels | read the "Critique" tables | written |
+| `1191d51c` | `ezcap`: a budget belongs to the lineage it was narrowed from; rescope in place | `broker.narrow(token, true)` reset `state.tokens`: any holder could refresh its own budget | `cargo test -p icanhaz-host -p icanhaz-broker -p ezcap --lib lineage` | landed; Opus-built, critiqued |
+| `9ea093ce` | icanhaz: an application registers by key, proves itself per connection, declares kinds by WIT, and holds its and its subjects' grants at the daemon, with a change feed and ordered persistence (`icanhaz:nocap/applications`, the `provided` kind) | decision 2: grants live at icanhaz | `src/scripts/check-icanhaz.sh`; the tests in `broker/src/applications_tests.rs` are the refusals, one by one | landed (daemon half); Opus-built; code critique found 4 security bugs, fixed |
 
 ## The cut taken
 
