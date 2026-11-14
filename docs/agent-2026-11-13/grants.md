@@ -1034,3 +1034,47 @@ with a test that failed before its fix unless said otherwise.
   tests added for a refused upgrade, the command's fallback, a command
   beside a running child, and the same id under another key.
 - **F14.** `.context()` on every `?` named.
+
+### Second part: the review of the review-round fixes
+
+The host reviewed `334733b6` to `8757fce5`: the subject, the keyed
+grants and storage, load-before-feed and snapshot admission sound; ten
+findings. Each test failed before its fix unless said.
+
+1. **Removing witmproxy at the tray revoked nothing in a running proxy.**
+   A `not-authorized` from the daemon (over a session that proved its
+   identity, or in process) is now its word that witmproxy holds nothing
+   there: the feed reconciles the mirror to empty, whatever the lease, and
+   saves it. At the daemon, a `changes` woken by a removal answers
+   `not-authorized`.
+2. **Plugin settings were keyed by the plugin-chosen id.** Declared, read,
+   polled and withdrawn by subject; an installed plugin's settings kept
+   under its id are moved to its subject once, at load (never for a new
+   install). witmproxy's own database holds one plugin per id, and an
+   install under another key replaces its rows with the newcomer's (none).
+3. **A refused capability came back after a restart.** A grant held for a
+   subject nothing installed has is released before asking; only granted
+   capabilities are proposed to the mirror; `from_db_row` replaces the
+   manifest's capabilities with the decided ones instead of appending.
+4. **The anonymous per-connection share was bypassed** through `narrow`
+   and `redeem`: a grant has at most 64 live children, and children and
+   redemptions count against the anonymous caller's connection. Not done:
+   reconnecting still gives a fresh share of 256, bounded only by the
+   principal's 4,096; closing that needs anonymous grants tied to their
+   connection's life, a change of what a command-line grant is.
+5. **Mirror saves were unordered** and `witm plugin add` reset budgets: one
+   async mutex from before a save's snapshot to its commit; the command
+   loads the saved copy before reconciling. (Ordering is not tested apart.)
+6. **The prompt could mislead about the publisher.** `@` and `:` are
+   refused in a namespace or name; the reason starts with witmproxy's
+   words: the publisher key's fingerprint, and "replaces <id>, different
+   publisher" when so. The fingerprint is in the reason text: the wire
+   record has no field for it without a WIT change.
+7. **The saved copy's origin and age were not checked.** It records the
+   daemon's identity and is discarded under another; the lease clock is
+   back-dated by its age. The test was written with the change.
+8. to 10.: not done in this session (see the report).
+
+Conventions: the plugin-dir load's `?`s carry context; the broker's
+handlers lock through `lock_store` and `expect`; a reconcile publishes its
+snapshot before reopening the mirror.
