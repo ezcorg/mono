@@ -702,16 +702,15 @@ impl ComponentsProvider {
             // No gate set: this machine only (the daemon always sets one;
             // an embedder that forgot must not get a store any page or
             // peer can put code in). The second host review's C4.
-            None => machine_only(cx, "adding components"),
+            None => operator_only(cx, "adding components"),
         }
     }
 
-    /// Whether a page or a peer may see `hash`: only when it is published
-    /// in this daemon's registry. Listing and downloading published
-    /// components is what an `iroh:` source is for; everything else in the
-    /// store is this machine's (C4).
+    /// Whether `cx` may see `hash`: the operator sees everything the store
+    /// holds; anyone else (a page, a peer, an application, a loopback
+    /// program) only a `shared` component.
     async fn shown_to(&self, cx: &impl AsOrigin, hash: &str) -> bool {
-        if machine_only(cx, "").is_ok() {
+        if operator_only(cx, "").is_ok() {
             // The operator sees everything the store holds.
             return true;
         }
@@ -725,7 +724,7 @@ impl ComponentsProvider {
     }
 
     /// The gate of `set-visibility`: the operator (this machine's
-    /// anonymous caller, see `machine_only`) presenting a live
+    /// anonymous caller, see `operator_only`) presenting a live
     /// `configuration` grant for `components` with `write`. Pages, peers
     /// and applications are refused whatever they hold: visibility is the
     /// operator's to set.
@@ -735,7 +734,7 @@ impl ComponentsProvider {
         grant: &str,
         hash: &str,
     ) -> Result<(), String> {
-        machine_only(cx, "setting a component's visibility")?;
+        operator_only(cx, "setting a component's visibility")?;
         let Some(grants) = &self.grants else {
             return Err("not-authorized: this serve checks no grants".to_string());
         };
@@ -826,29 +825,30 @@ impl ComponentsProvider {
     }
 }
 
-/// What "local hosts only" means, decided by what the transport proved: no
-/// origin (not a page) **and** no peer key (not an iroh peer). An iroh peer
-/// has no origin, so the origin alone let one remove and publish. A local
-/// process may (the command line's `capability remove`/`publish`): it can
-/// already write the store directory these act on.
-fn machine_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
+/// The operator's, and nobody else's (access round 3, the operator's
+/// decision): the tray in-process, or an anonymous caller on the daemon's
+/// `0600` Unix socket from the daemon's own uid ([`AsOrigin::is_operator`]).
+/// A page, a peer, an application and an anonymous program on loopback TCP
+/// (another account, anything forwarded into loopback) are refused, the
+/// last with the hint that the operator's connection is the socket.
+fn operator_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
     if let Some(o) = cx.origin() {
-        return Err(format!("{what} is for this machine, not pages ({o})"));
+        return Err(format!("{what} is the operator's, not pages' ({o})"));
     }
     if cx.peer().is_some() {
-        return Err(format!("{what} is for this machine, not peers"));
+        return Err(format!("{what} is the operator's, not peers'"));
     }
-    // An application is not the operator (C5, the maintainer's rule): the
-    // store's code is the operator's to remove and publish.
     if let Some(app) = cx.application() {
         return Err(format!(
-            "{what} is for the operator, not applications ({app})"
+            "{what} is the operator's, not applications' ({app})"
         ));
     }
-    // Nor is an anonymous caller from another machine (the transports
-    // refuse it before this; said here too).
-    if cx.remote() {
-        return Err(format!("{what} is for this machine"));
+    if !cx.is_operator() {
+        return Err(format!(
+            "{what} is the operator's: connect over the daemon's Unix socket \
+             (`icanhazd.sock` in its data directory, the `icanhaz` default); \
+             a loopback TCP connection has a local program's rights"
+        ));
     }
     Ok(())
 }
@@ -966,7 +966,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
     }
 
     async fn remove(&self, cx: C, hash: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = machine_only(&cx, "removing components") {
+        if let Err(e) = operator_only(&cx, "removing components") {
             return Ok(Err(e));
         }
         Ok(self
@@ -982,7 +982,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
         hash: String,
         reference: String,
     ) -> anyhow::Result<Result<PublishedWire, String>> {
-        if let Err(e) = machine_only(&cx, "publishing") {
+        if let Err(e) = operator_only(&cx, "publishing") {
             return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
@@ -998,7 +998,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
     }
 
     async fn unpublish(&self, cx: C, reference: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = machine_only(&cx, "publishing") {
+        if let Err(e) = operator_only(&cx, "publishing") {
             return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
@@ -1145,7 +1145,7 @@ mod tests {
         let provider = ComponentsProvider::new(Arc::clone(&store));
         let refused = provider
             .add(
-                crate::ReqCtx::default(),
+                crate::ReqCtx::operator(),
                 Bytes::from(workspace.clone()),
                 None,
             )
@@ -1158,7 +1158,7 @@ mod tests {
             .expect("reader.wasm fixture");
         assert!(check_brought_imports(&validate(&reader).unwrap().imports).is_ok());
         assert!(provider
-            .add(crate::ReqCtx::default(), Bytes::from(reader), None)
+            .add(crate::ReqCtx::operator(), Bytes::from(reader), None)
             .await
             .expect("wrpc ok")
             .is_ok());
@@ -1340,8 +1340,11 @@ mod tests {
             conn: Some(crate::next_connection()),
             ..Default::default()
         };
-        let refused = |r: &Result<bool, String>| matches!(r, Err(e) if e.contains("for this machine") || e.contains("for the operator"));
-        for cx in [peer, page, application] {
+        let refused =
+            |r: &Result<bool, String>| matches!(r, Err(e) if e.contains("the operator's"));
+        // Access round 3: nor an anonymous program on loopback TCP.
+        let loopback = crate::ReqCtx::default();
+        for cx in [peer, page, application, loopback] {
             assert!(refused(
                 &provider
                     .remove(cx.clone(), "sha256:00".into())
@@ -1355,12 +1358,10 @@ mod tests {
                 .publish(cx, "sha256:00".into(), "a:b".into())
                 .await
                 .unwrap();
-            assert!(
-                matches!(&published, Err(e) if e.contains("for this machine") || e.contains("for the operator"))
-            );
+            assert!(matches!(&published, Err(e) if e.contains("the operator's")));
         }
         let local = provider
-            .remove(crate::ReqCtx::default(), "sha256:00".into())
+            .remove(crate::ReqCtx::operator(), "sha256:00".into())
             .await
             .unwrap();
         assert!(
@@ -1393,7 +1394,7 @@ mod tests {
         let grants = crate::broker::GrantStore::shared();
         let provider = ComponentsProvider::new(Arc::clone(&store)).with_grants(Arc::clone(&grants));
         let hash = provider
-            .add(crate::ReqCtx::default(), greeter.into(), None)
+            .add(crate::ReqCtx::operator(), greeter.into(), None)
             .await
             .unwrap()
             .expect("the local user adds")
@@ -1401,8 +1402,12 @@ mod tests {
         (dir, store, provider, grants, hash)
     }
 
-    fn callers() -> [(&'static str, crate::ReqCtx); 3] {
+    fn callers() -> [(&'static str, crate::ReqCtx); 4] {
         [
+            // An anonymous program on loopback TCP (or on the socket from
+            // another uid): a page's surface, not the operator's (access
+            // round 3).
+            ("loopback program", crate::ReqCtx::default()),
             (
                 "page",
                 crate::ReqCtx {
@@ -1415,6 +1420,7 @@ mod tests {
                 crate::ReqCtx {
                     peer: Some(ezcap::Keypair::generate().expect("key").public()),
                     remote: true,
+                    operator: false,
                     ..Default::default()
                 },
             ),
@@ -1461,7 +1467,7 @@ mod tests {
             Some(Visibility::Private),
             "private by default"
         );
-        let operator = crate::ReqCtx::default();
+        let operator = crate::ReqCtx::operator();
         let check = |shared: bool| {
             let provider = provider.clone();
             let hash = hash.clone();
@@ -1553,7 +1559,7 @@ mod tests {
                 .unwrap();
             assert!(res.is_err(), "{who} set visibility");
         }
-        let operator = crate::ReqCtx::default();
+        let operator = crate::ReqCtx::operator();
         for (why, grant) in [
             ("no grant", "nonsense".to_string()),
             (
@@ -1580,6 +1586,7 @@ mod tests {
         // refused here too.
         let remote = crate::ReqCtx {
             remote: true,
+            operator: false,
             ..Default::default()
         };
         assert!(provider
@@ -1679,12 +1686,12 @@ mod tests {
                 .await
                 .unwrap();
             assert!(
-                matches!(&fetched, Err(e) if e.contains("for this machine")),
+                matches!(&fetched, Err(e) if e.contains("the operator's")),
                 "{fetched:?}"
             );
         }
         assert!(provider
-            .add(crate::ReqCtx::default(), greeter.into(), None)
+            .add(crate::ReqCtx::operator(), greeter.into(), None)
             .await
             .unwrap()
             .is_ok());
@@ -1715,6 +1722,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         let refused = provider
             .add(page.clone(), greeter.clone().into(), None)
@@ -1729,7 +1737,7 @@ mod tests {
             .unwrap_err();
         assert!(refused.contains("not an approved host"), "{refused}");
         let added = provider
-            .add(crate::ReqCtx::default(), greeter.into(), None)
+            .add(crate::ReqCtx::operator(), greeter.into(), None)
             .await
             .unwrap()
             .expect("the local user may add");

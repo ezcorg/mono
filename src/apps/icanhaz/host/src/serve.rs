@@ -476,18 +476,58 @@ fn a_socket_with_an_origin_is_never_an_application() {
 }
 
 // ==============================================================================
-// Who is local (the host review's C5)
+// Who an anonymous caller is (C5, then access round 3)
 // ==============================================================================
 //
-// The anonymous principal (no origin, no peer key, no application session)
-// is the local operator: the command line on this machine. It counts as
-// local only when the connection is: a Unix socket, the in-process
-// transport, or a TCP/QUIC peer whose address is loopback. A daemon bound to
-// a non-loopback address otherwise took any program on the network without
-// an `Origin` for the operator. Any other anonymous caller is refused on
-// every interface; the one thing it may do is start the application
-// handshake, so a registered application can establish a session over a
-// remote socket and be served as itself.
+// An anonymous caller (no origin, no peer key, no application session) is
+// one of three, decided at accept (`Locality`): the operator (the daemon's
+// Unix socket from its own uid; in-process), a local program (loopback TCP,
+// or the socket from another uid: a page's surface), or a remote caller
+// (anything else). A remote anonymous caller is refused on every interface;
+// the one thing it may do is start the application handshake, so a
+// registered application can establish a session over a remote socket and
+// be served as itself.
+
+/// Who an anonymous caller is, from what the transport knows (access round
+/// 3, the operator's decision, replacing the loopback part of C5):
+///
+/// - `Operator`: in-process, or the daemon's `0600` Unix socket from a peer
+///   whose uid is the daemon's own (`SO_PEERCRED`). Every right the store
+///   and the broker give the local user.
+/// - `Loopback`: TCP from a loopback address, or the Unix socket from
+///   another uid (possible only if the operator loosened its mode). Any
+///   account on the machine, anything forwarded into loopback: a page's
+///   surface, asking for grants behind consent as "a local program".
+/// - `Remote`: TCP from any other address: the application handshake and
+///   nothing else.
+///
+/// Only the daemon's own uid is the operator, not root's too: root can
+/// become any user anyway, so admitting it adds nothing for root and one
+/// more account for everyone else to reason about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Locality {
+    Operator,
+    Loopback,
+    Remote,
+}
+
+/// An accepted Unix-socket peer: the operator when its uid is the
+/// daemon's, else a loopback caller (fail closed: unreadable credentials
+/// are not the operator).
+#[cfg(unix)]
+fn unix_peer_locality(stream: &tokio::net::UnixStream) -> Locality {
+    match (stream.peer_cred(), icanhaz_client::own_uid()) {
+        (Ok(peer), Ok(own)) if peer.uid() == own => Locality::Operator,
+        (peer, own) => {
+            tracing::info!(
+                peer = ?peer.map(|c| c.uid()).ok(),
+                own = ?own.ok(),
+                "a Unix-socket peer of another uid: served as a local program, not the operator"
+            );
+            Locality::Loopback
+        }
+    }
+}
 
 /// Whether `channel` (`icanhaz_client::session::Channel`'s text) is a
 /// connection from this machine: a Unix socket, or TCP from a loopback
@@ -548,6 +588,7 @@ async fn serve_ws_mux<S>(
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     origin: Option<String>,
     channel: String,
+    locality: Locality,
     handles: Arc<Handles>,
     sessions: AppSessions,
 ) where
@@ -585,8 +626,9 @@ async fn serve_ws_mux<S>(
     // Invocations refused at their first frame (see `anonymous_may_call`):
     // their later frames are dropped, not taken for new invocations.
     let mut refused: HashSet<u32> = HashSet::new();
-    // Whether the socket's peer is on another machine (C5).
-    let remote = !channel_is_local(&channel);
+    // Who the socket's peer is, as the accept decided (access round 3).
+    let remote = locality == Locality::Remote;
+    let operator = locality == Locality::Operator;
     while let Some(msg) = stream.next().await {
         let msg = match msg {
             Ok(m) => m,
@@ -631,6 +673,7 @@ async fn serve_ws_mux<S>(
                         conn,
                         app: socket_app(origin.as_deref(), &sessions, conn_id),
                         remote,
+                        operator,
                     };
                     // A remote anonymous caller gets the handshake and
                     // nothing else (C5): the invocation is ended unanswered,
@@ -800,7 +843,7 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
 enum Accepted {
     Tcp(tokio::net::TcpStream, String),
     #[cfg(unix)]
-    Unix(tokio::net::UnixStream, String),
+    Unix(tokio::net::UnixStream, String, Locality),
 }
 
 impl WsListener {
@@ -822,9 +865,11 @@ impl WsListener {
             #[cfg(unix)]
             WsListener::Unix { listener, path } => {
                 let (stream, _addr) = listener.accept().await?;
+                let locality = unix_peer_locality(&stream);
                 Ok(Accepted::Unix(
                     stream,
                     icanhaz_client::session::Channel::unix(path),
+                    locality,
                 ))
             }
         }
@@ -837,6 +882,7 @@ impl WsListener {
 async fn serve_ws_connection<S>(
     stream: S,
     channel: String,
+    locality: Locality,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     handles: Arc<Handles>,
     access: WsAccess,
@@ -861,7 +907,7 @@ async fn serve_ws_connection<S>(
                 return;
             }
             // One socket → many multiplexed invocations.
-            serve_ws_mux(ws, srv, origin, channel, handles, access.sessions).await;
+            serve_ws_mux(ws, srv, origin, channel, locality, handles, access.sessions).await;
         }
         Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
     }
@@ -910,11 +956,18 @@ pub async fn serve_websocket_all(
                         connections.spawn(async move {
                             match stream {
                                 Accepted::Tcp(s, channel) => {
-                                    serve_ws_connection(s, channel, srv, handles, access).await
+                                    let locality = if channel_is_local(&channel) {
+                                        Locality::Loopback
+                                    } else {
+                                        Locality::Remote
+                                    };
+                                    serve_ws_connection(s, channel, locality, srv, handles, access)
+                                        .await
                                 }
                                 #[cfg(unix)]
-                                Accepted::Unix(s, channel) => {
-                                    serve_ws_connection(s, channel, srv, handles, access).await
+                                Accepted::Unix(s, channel, locality) => {
+                                    serve_ws_connection(s, channel, locality, srv, handles, access)
+                                        .await
                                 }
                             }
                         });
@@ -991,6 +1044,7 @@ pub async fn serve_local_all(
                     conn: None,
                     app: Some(app.clone()),
                     remote: false,
+                    operator: false,
                 };
                 // Accept off the loop: reading the invocation's header waits
                 // on the client, and one slow client must not hold up the next.
@@ -1134,6 +1188,9 @@ pub async fn serve_webtransport_all(
                             conn: Some(id),
                             app: None,
                             remote: !conn.remote_address().ip().to_canonical().is_loopback(),
+                            // WebTransport runs no peer-credential check: never
+                            // the operator (access round 3).
+                            operator: false,
                         };
                         // C5: an anonymous caller from another machine is
                         // refused. WebTransport runs no application
@@ -1194,6 +1251,7 @@ mod locality_tests {
         assert!(!channel_is_local(""));
         let remote = ReqCtx {
             remote: true,
+            operator: false,
             ..Default::default()
         };
         assert!(!anonymous_may_call(

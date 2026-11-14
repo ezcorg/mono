@@ -41,6 +41,8 @@ const DB_KEY: &str = "configuration-daemon-test-key";
 struct Daemon {
     child: tokio::process::Child,
     url: String,
+    /// `unix:<data dir>/icanhazd.sock`.
+    unix: String,
     identity: ezcap::PublicKey,
 }
 
@@ -107,11 +109,26 @@ async fn start_with(
         .split_whitespace()
         .rfind(|e| e.starts_with("ws://"))
         .expect("a ws:// endpoint");
+    let unix = endpoints
+        .split_whitespace()
+        .find(|e| e.starts_with("unix:"))
+        .expect("a unix: endpoint in the data directory")
+        .to_string();
     Daemon {
         child,
         url: url.to_string(),
+        unix,
         identity: identity.parse().expect("identity"),
     }
+}
+
+/// The operator's connection: the daemon's `0600` Unix socket, from the
+/// daemon's own uid (access round 3: only there, and in-process, is an
+/// anonymous caller the operator).
+async fn operator(d: &Daemon) -> MuxClient {
+    MuxClient::connect(&d.unix)
+        .await
+        .expect("connect to the socket")
 }
 
 async fn connect(d: &Daemon) -> MuxClient {
@@ -149,11 +166,22 @@ async fn annotate_model(client: &MuxClient) -> Option<String> {
         .map(|u| format!("{:?}", u.value))
 }
 
+/// The command line, over `ws://` (a local program's rights).
 fn cli(d: &Daemon, args: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_icanhaz"))
         .args(args)
         .arg("--daemon")
         .arg(&d.url)
+        .output()
+        .expect("icanhaz runs")
+}
+
+/// The command line as the operator: over the daemon's socket.
+fn operator_cli(d: &Daemon, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_icanhaz"))
+        .args(args)
+        .arg("--daemon")
+        .arg(&d.unix)
         .output()
         .expect("icanhaz runs")
 }
@@ -601,7 +629,7 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
             args.extend(["--visibility".to_string(), v.to_string()]);
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = cli(&daemon, &args);
+        let out = operator_cli(&daemon, &args);
         assert!(
             out.status.success(),
             "{}",
@@ -612,7 +640,7 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
     let private = added(fixture("greeter.wasm"), None);
     let shared = added(fixture("oracle.wasm"), Some("shared"));
     let shown = |hash: &str| {
-        let out = cli(&daemon, &["capability", "visibility", hash]);
+        let out = operator_cli(&daemon, &["capability", "visibility", hash]);
         assert!(
             out.status.success(),
             "{}",
@@ -687,7 +715,7 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
     sees!(&peer, "the peer");
 
     // The operator makes the shared one private again: the next call sees it.
-    let out = cli(&daemon, &["capability", "visibility", &shared, "private"]);
+    let out = operator_cli(&daemon, &["capability", "visibility", &shared, "private"]);
     assert!(
         out.status.success(),
         "{}",
@@ -700,5 +728,200 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
     );
     assert!(components::get(&peer, (), &shared).await.unwrap().is_err());
 
+    daemon.child.kill().await.expect("stop icanhazd");
+}
+
+/// Access round 3, E3 with E8 (the operator's decision): operator rights
+/// exist only in-process and on the daemon's Unix socket from its own uid.
+/// An anonymous caller on loopback TCP (another account on the machine,
+/// anything forwarded into loopback) gets no more than a page: only shared
+/// components, no `remove`/`publish`/`unpublish`/`set-visibility`, and not
+/// the operator's grants. The operator, on the socket, has all of it; the
+/// `icanhaz` command line goes to the socket by default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loopback_caller_is_not_the_operator() {
+    use icanhaz_host::components::client as components;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut daemon = start(dir.path(), &[]).await;
+    let greeter =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/greeter.wasm"))
+            .expect("greeter");
+    let op = operator(&daemon).await;
+    let hash = components::add(&op, (), &greeter.into(), None)
+        .await
+        .unwrap()
+        .expect("the operator adds")
+        .hash;
+    // The operator holds a grant; the loopback caller must not see it.
+    let mine = grant(&op, "annotate", false).await;
+
+    let loopback = connect(&daemon).await;
+    let all = components::all(&loopback, ()).await.expect("all");
+    assert!(
+        !all.iter().any(|c| c.hash == hash),
+        "a loopback caller lists a private component"
+    );
+    assert!(
+        components::get(&loopback, (), &hash)
+            .await
+            .unwrap()
+            .is_err(),
+        "and downloads it"
+    );
+    assert!(
+        components::remove(&loopback, (), &hash)
+            .await
+            .unwrap()
+            .is_err(),
+        "and removes it"
+    );
+    assert!(
+        components::publish(&loopback, (), &hash, "x:1")
+            .await
+            .unwrap()
+            .is_err(),
+        "and publishes it"
+    );
+    assert!(
+        components::unpublish(&loopback, (), "x:1")
+            .await
+            .unwrap()
+            .is_err(),
+        "and unpublishes"
+    );
+    let write = grant(&loopback, "components", true).await;
+    let shared =
+        components::set_visibility(&loopback, (), &write, &hash, components::Visibility::Shared)
+            .await
+            .unwrap();
+    assert!(shared.is_err(), "a loopback caller sets visibility");
+    let theirs = broker::granted(&loopback, ()).await.expect("granted");
+    assert!(
+        !theirs.iter().any(|g| g.id == mine),
+        "a loopback caller lists the operator's grants"
+    );
+
+    // The operator, on the socket, sees and does all of it.
+    let all = components::all(&op, ()).await.expect("all");
+    assert!(all.iter().any(|c| c.hash == hash));
+    assert!(broker::granted(&op, ())
+        .await
+        .expect("granted")
+        .iter()
+        .any(|g| g.id == mine));
+    // The command line goes to the socket by default.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_icanhaz"))
+        .args(["capability", "list"])
+        .env("ICANHAZ_DATA_DIR", dir.path())
+        .env_remove("ICANHAZ_WS")
+        .output()
+        .expect("icanhaz runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&hash),
+        "the CLI is the operator by default"
+    );
+    // Over ws:// it has a loopback caller's rights, and says to use the socket.
+    let out = cli(&daemon, &["capability", "visibility", &hash, "shared"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("socket"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(components::remove(&op, (), &hash).await.unwrap().is_ok());
+
+    daemon.child.kill().await.expect("stop icanhazd");
+}
+
+/// Access round 3, E8: the Unix socket's peer is checked. Another account
+/// on the socket (possible only if the operator loosened its mode, which
+/// this test does) is a local program, not the operator: it does not see a
+/// private component. And the client checks whose socket it dials: by
+/// default (the data directory's socket) one served by another uid is
+/// refused before anything is sent; named explicitly, it is dialled.
+///
+/// Acting as another account needs root (`setpriv`); run as anyone else,
+/// the test says so and checks only the operator's side.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sockets_peer_and_owner_are_checked() {
+    use icanhaz_host::components::client as components;
+    use std::os::unix::fs::PermissionsExt as _;
+    // Under /tmp itself: the other account must reach the socket's
+    // directory (a nix shell's own TMPDIR is 0700).
+    let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
+    let mut daemon = start(dir.path(), &[]).await;
+    let greeter =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/greeter.wasm"))
+            .expect("greeter");
+    let op = operator(&daemon).await;
+    let hash = components::add(&op, (), &greeter.into(), None)
+        .await
+        .unwrap()
+        .expect("the operator adds")
+        .hash;
+    assert!(components::all(&op, ())
+        .await
+        .unwrap()
+        .iter()
+        .any(|c| c.hash == hash));
+    let uid = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .expect("id runs");
+    if String::from_utf8_lossy(&uid.stdout).trim() != "0" {
+        eprintln!("not root: another account's side of the socket is not tried");
+        daemon.child.kill().await.expect("stop icanhazd");
+        return;
+    }
+    // The operator loosens the socket (and its directory) for everyone.
+    let socket = daemon
+        .unix
+        .strip_prefix("unix:")
+        .expect("unix:")
+        .to_string();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let as_nobody = |args: &[&str], data_dir: bool| {
+        let mut cmd = std::process::Command::new("setpriv");
+        cmd.args([
+            "--reuid=65534",
+            "--regid=65534",
+            "--clear-groups",
+            env!("CARGO_BIN_EXE_icanhaz"),
+        ])
+        .args(args)
+        .env_remove("ICANHAZ_WS")
+        .env("HOME", "/");
+        if data_dir {
+            cmd.env("ICANHAZ_DATA_DIR", dir.path());
+        }
+        cmd.output().expect("setpriv runs")
+    };
+    // Named explicitly, the other account dials the socket: as a local
+    // program, it does not see the private component.
+    let out = as_nobody(&["capability", "list", "--daemon", &daemon.unix], false);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains(&hash),
+        "another uid on the socket is the operator"
+    );
+    // By default, a socket another uid serves is refused before anything
+    // is sent.
+    let out = as_nobody(&["capability", "list"], true);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not this user"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     daemon.child.kill().await.expect("stop icanhazd");
 }

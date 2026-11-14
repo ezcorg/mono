@@ -3733,7 +3733,24 @@ pub fn principal_of(cx: &impl AsOrigin) -> Principal {
             id: peer.to_string(),
             display_name: Some(format!("peer {}", &peer.to_string()[..8])),
         },
-        (None, None) => anonymous_principal(),
+        // Anonymous: the operator only on the operator's connection
+        // (access round 3); any other anonymous caller is "a local
+        // program", gated and labelled like a page, never the operator.
+        (None, None) if cx.is_operator() => anonymous_principal(),
+        (None, None) => loopback_principal(),
+    }
+}
+
+/// The principal of an anonymous caller that is not the operator: a
+/// program on loopback TCP, or on the Unix socket from another account.
+/// Its own principal (not the operator's `local`), so it holds and lists
+/// only its own grants, goes through the hosts list like a page, and the
+/// consent prompt names it "a local program".
+pub fn loopback_principal() -> Principal {
+    Principal {
+        kind: PrincipalKind::Peer,
+        id: "loopback".to_string(),
+        display_name: Some("a local program".to_string()),
     }
 }
 
@@ -3742,7 +3759,7 @@ pub fn anonymous_principal() -> Principal {
     Principal {
         kind: PrincipalKind::Peer,
         id: "local".to_string(),
-        display_name: Some("an unidentified local peer".to_string()),
+        display_name: Some("this machine's operator".to_string()),
     }
 }
 
@@ -4383,6 +4400,32 @@ mod tests {
         })
     }
 
+    /// Access round 3: the anonymous principal is the operator only on the
+    /// operator's connection; any other anonymous caller is "a local
+    /// program" with its own principal, which the consent prompt names so
+    /// and which the hosts list gates like a page.
+    #[test]
+    fn only_the_operators_connection_is_the_operator() {
+        let operator = principal_of(&crate::ReqCtx::operator());
+        assert_eq!(operator.id, "local");
+        assert!(is_anonymous(&operator));
+        let loopback = principal_of(&crate::ReqCtx::default());
+        assert_eq!(loopback.id, "loopback");
+        assert!(
+            !is_anonymous(&loopback),
+            "a loopback program is gated like a page"
+        );
+        assert_eq!(principal_label(&loopback), "a local program");
+        assert_ne!(principal_label(&operator), principal_label(&loopback));
+        // An operator flag on a context that also carries an origin, a peer
+        // or an application is ignored.
+        let page = crate::ReqCtx {
+            origin: Some("https://a.example".into()),
+            ..crate::ReqCtx::operator()
+        };
+        assert_eq!(principal_of(&page).id, "https://a.example");
+    }
+
     #[tokio::test]
     async fn grant_binds_to_browser_origin() {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
@@ -4397,6 +4440,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         provider
             .request(
@@ -4438,6 +4482,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         assert!(provider.granted(stranger).await.unwrap().is_empty());
     }
@@ -4558,6 +4603,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
 
         // Approve once to pair the origin for `terminal`; a fresh secret comes back.
@@ -4607,6 +4653,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         assert!(denier
             .request(other, terminal_want(), "n".to_string(), Some(secret))
@@ -4659,6 +4706,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -4770,6 +4818,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -5279,6 +5328,7 @@ mod tests {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         };
 
         // Unapproved: refused *before* consent (even AutoApprove can't grant), and recorded.

@@ -713,7 +713,9 @@ another principal's holdings.
   runs together with `ezcap`'s membrane tests (the property test is now
   gated).
 - **Style.** The CLI's `?`s carry `.context()`.
-- **C5** ("local" meant no origin and no peer key, not loopback). Fixed,
+- **C5** ("local" meant no origin and no peer key, not loopback; its
+  loopback part is superseded by access round 3 below: a loopback TCP
+  caller is a local program, not the operator). Fixed,
   as the maintainer decided. The anonymous principal is local only on a
   Unix socket, the in-process transport, or from a loopback peer address.
   `ReqCtx::remote` carries what the transport knows: WebSocket from the
@@ -881,3 +883,37 @@ What differs from "In witmproxy" above, and why.
   hundred narrowings *in place* (`rescope`, `restrict`, the tray's
   narrow): a chain of a hundred child grants is refused at the ninth by
   m49/5. `ezcap`'s membrane test was changed to say so.
+## Access round 3 (the host's review of locality and visibility)
+
+**E3 with E8, the operator's decision.** Operator rights exist only
+in-process (the tray) and on the daemon's `0600` Unix socket, with the
+peer's uid checked. An anonymous loopback TCP caller gets no more than a
+page gets. Three kinds of anonymous caller are decided in one place
+(`serve::Locality`, from what the accept knows):
+
+- *operator*: the Unix socket from the daemon's own euid (`SO_PEERCRED`).
+  Only that uid, not root's too: root can become any user anyway, so
+  admitting it adds nothing for root and one more account for everyone
+  else to reason about.
+- *loopback*: TCP from a loopback address, or the socket from another
+  uid. Its principal is `loopback`, named "a local program" at consent and
+  gated by the hosts list like a page.
+- *remote*: everything else. As before: the application handshake and
+  nothing else.
+
+The client checks the socket's peer credentials before sending anything
+and refuses another uid's socket unless the address was named explicitly.
+
+| Function | Who may call it now |
+| --- | --- |
+| `components.all` / `get` / `get-visibility` | everything: the operator; `shared` only: applications, pages, peers, loopback programs |
+| `components.remove` / `publish` / `unpublish` | the operator only |
+| `components.set-visibility` | the operator only, with a `components` write grant |
+| `components.add` / `fetch` with the install gate | the operator ungated; pages, peers and loopback programs from approved hosts |
+| `components.add` / `fetch` with no gate | the operator only |
+| `broker.granted` | each principal its own grants; the operator's (`local`) are not a loopback program's (`loopback`) |
+| `broker.request*` (consent) | anyone; the hosts list gates pages, peers and loopback programs; the prompt names "a local program", never the operator |
+| `configuration.*` | application sessions, their own declarations (unchanged) |
+| `configuration-editor.*` | the bearer of a `configuration` grant (unchanged) |
+| `applications.hello` / `prove` / `register` | anyone not remote; a remote anonymous caller only `hello` and `prove` |
+| WebTransport, iroh | never the operator |

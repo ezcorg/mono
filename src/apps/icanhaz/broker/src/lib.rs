@@ -76,6 +76,27 @@ pub struct ReqCtx {
     /// `false`: the host review's C5, decided in one place
     /// (`icanhaz_host::serve::anonymous_may_call`).
     pub remote: bool,
+    /// The connection is the operator's own: the daemon's `0600` Unix
+    /// socket, from a peer whose uid is the daemon's (checked with
+    /// `SO_PEERCRED` at accept). Access round 3, the operator's decision:
+    /// operator rights (every component, `remove`/`publish`/visibility, the
+    /// operator's own grants) exist only there and in-process (the tray,
+    /// which calls the services directly). An anonymous caller on loopback
+    /// TCP, or on the socket from another uid, is a *loopback* caller with
+    /// no more than a page's surface. `false` (the default) is the safe
+    /// reading; tests standing in for the operator use [`ReqCtx::operator`].
+    pub operator: bool,
+}
+
+impl ReqCtx {
+    /// What the operator's connection carries: anonymous, local, the
+    /// operator (see [`ReqCtx::operator`]).
+    pub fn operator() -> Self {
+        ReqCtx {
+            operator: true,
+            ..Default::default()
+        }
+    }
 }
 
 /// A fresh connection id for a `ReqCtx`, unique for the life of the process.
@@ -114,6 +135,12 @@ pub trait AsOrigin {
     fn remote(&self) -> bool {
         false
     }
+    /// Whether the transport established the caller as the operator (see
+    /// [`ReqCtx::operator`]). Only meaningful for an anonymous caller: an
+    /// origin, a peer key or an application is never the operator.
+    fn is_operator(&self) -> bool {
+        false
+    }
     /// Both, as a certificate's audience is checked against them.
     fn presented(&self) -> ezcap::Presented {
         ezcap::Presented {
@@ -133,6 +160,13 @@ impl AsOrigin for ReqCtx {
     }
     fn remote(&self) -> bool {
         self.remote
+    }
+    fn is_operator(&self) -> bool {
+        self.operator
+            && !self.remote
+            && self.origin.is_none()
+            && self.peer.is_none()
+            && self.app.is_none()
     }
     fn origin(&self) -> Option<&str> {
         self.origin.as_deref()

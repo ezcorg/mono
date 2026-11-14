@@ -202,6 +202,7 @@ async fn caller_origin_is_bound_from_the_transport() {
         conn: None,
         app: None,
         remote: false,
+        operator: false,
     };
     let token = provider
         .request_scoped(
@@ -224,6 +225,7 @@ async fn caller_origin_is_bound_from_the_transport() {
             conn: None,
             app: None,
             remote: false,
+            operator: false,
         }));
     assert!((store.lock().unwrap().admit(&token, from_origin)).is_ok());
     let anonymous = AdmitCall::new("spawn").arg("args", Vec::<String>::new());
@@ -321,6 +323,7 @@ async fn certificates_redeem_for_their_audience_only() {
         conn: None,
         app: None,
         remote: false,
+        operator: false,
     };
     let other = crate::ReqCtx {
         channel: None,
@@ -329,6 +332,7 @@ async fn certificates_redeem_for_their_audience_only() {
         conn: None,
         app: None,
         remote: false,
+        operator: false,
     };
 
     // A clause that does not compile is refused at certify time.

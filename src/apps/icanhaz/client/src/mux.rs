@@ -78,6 +78,11 @@ struct Inner {
     /// An `Origin` header to present in the WebSocket handshake, as a
     /// browser page does ([`MuxClient::as_page`]).
     origin: Option<String>,
+    /// Dial a Unix socket another uid serves: only when the address was
+    /// named explicitly ([`MuxClient::connect_any_owner`]). By default a
+    /// socket whose peer is another account is refused before anything is
+    /// sent on it (access round 3, E8).
+    any_owner: bool,
     /// The open socket, if any. A `tokio` mutex because opening one awaits;
     /// concurrent first calls queue behind a single connect rather than each
     /// opening a socket of their own.
@@ -296,6 +301,7 @@ impl MuxClient {
                 dial,
                 session,
                 origin: None,
+                any_owner: false,
                 conn: tokio::sync::Mutex::new(None),
                 next_id: AtomicU32::new(1),
                 closed: AtomicBool::new(false),
@@ -343,6 +349,20 @@ impl MuxClient {
             Some(conn) => lock(&conn.shared.demux).feeders.len(),
             None => 0,
         }
+    }
+
+    /// [`MuxClient::connect`], to an address the user named explicitly:
+    /// a `unix:` socket another account serves is dialled too (E8).
+    pub async fn connect_any_owner(url: &str) -> anyhow::Result<Self> {
+        let mut client = Self::lazy(url).context("set up the daemon client")?;
+        if let Some(inner) = Arc::get_mut(&mut client.inner) {
+            inner.any_owner = true;
+        }
+        client
+            .conn()
+            .await
+            .with_context(|| format!("connect to the daemon at {url}"))?;
+        Ok(client)
     }
 
     /// Connect to the daemon at `url` (`ws://127.0.0.1:7777`,
@@ -473,6 +493,24 @@ impl MuxClient {
                 let unix = tokio::net::UnixStream::connect(&path)
                     .await
                     .with_context(|| format!("dial {}", path.display()))?;
+                // Whose socket this is, from the connected socket's peer
+                // credentials (not the path's owner: that would race a
+                // swap), before anything is sent on it: a socket another
+                // account serves (a squatter in a directory it could
+                // write) gets nothing, unless the caller named it.
+                if !self.inner.any_owner {
+                    let peer = unix
+                        .peer_cred()
+                        .context("read the socket's peer credentials")?
+                        .uid();
+                    let own = own_uid().context("read this process's uid")?;
+                    anyhow::ensure!(
+                        peer == own,
+                        "{} is served by uid {peer}, not this user (uid {own}): \
+                         name it explicitly to connect anyway",
+                        path.display()
+                    );
+                }
                 self.inner.opened.fetch_add(1, Ordering::Relaxed);
                 let channel = crate::session::Channel::unix(&path);
                 self.handshake(unix, UNIX_HANDSHAKE_URI, channel).await
@@ -889,4 +927,19 @@ mod close_race_tests {
         assert!(res.is_err(), "the closed client refused the call");
         assert_eq!(mux.sockets_opened(), 0, "and dialled nothing");
     }
+}
+
+/// This process's effective uid, as the kernel reports it for a socket
+/// pair this process holds both ends of (`SO_PEERCRED`): no `libc`, no
+/// `unsafe`, and the same call the daemon's and the client's checks make.
+#[cfg(unix)]
+pub fn own_uid() -> std::io::Result<u32> {
+    static UID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    if let Some(uid) = UID.get() {
+        return Ok(*uid);
+    }
+    let (ours, _theirs) = std::os::unix::net::UnixStream::pair()?;
+    ours.set_nonblocking(true)?;
+    let uid = tokio::net::UnixStream::from_std(ours)?.peer_cred()?.uid();
+    Ok(*UID.get_or_init(|| uid))
 }

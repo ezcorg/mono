@@ -91,8 +91,10 @@ struct AnnotateArgs {
     /// `state.tokens < 20000`.
     #[arg(long, default_value = "true")]
     inference_allow: String,
-    #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-    daemon: String,
+    /// The daemon's address; by default its Unix socket in the data
+    /// directory.
+    #[arg(long, env = "ICANHAZ_WS")]
+    daemon: Option<String>,
 }
 
 async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
@@ -114,7 +116,9 @@ async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
         }
         None => Vec::new(),
     };
-    let client = ws(&args.daemon).await.context("reach the daemon")?;
+    let client = ws(args.daemon.as_deref())
+        .await
+        .context("reach the daemon")?;
     let lines = run(
         &client,
         &Run {
@@ -138,8 +142,11 @@ enum Capability {
     /// daemon for a read grant first.
     Settings {
         capability: String,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Set one configured instance: `icanhaz capability configure registry default username=theo password:secret=pw`.
     /// Asks the daemon for a `configuration` grant first (consent at the
@@ -151,15 +158,21 @@ enum Capability {
         instance: String,
         #[arg(required = true)]
         values: Vec<String>,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Remove one configured instance.
     Unconfigure {
         capability: String,
         instance: String,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Validate a component and print its world (imports, exports, hash).
     Inspect {
@@ -173,8 +186,11 @@ enum Capability {
     /// The daemon fetches the latter two itself and records where from.
     Add {
         wasm: String,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
         /// Provenance: where the source lives (a repository or URL).
         #[arg(long)]
         source: Option<String>,
@@ -202,32 +218,47 @@ enum Capability {
         hash: String,
         /// `private` or `shared`; leave out to show.
         set: Option<String>,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Publish a held component in the daemon's own registry under
     /// `<name>:<tag>`, for others to pull with the registry credential.
     Publish {
         hash: String,
         reference: String,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Forget a published tag (the component stays in the store).
     Unpublish {
         reference: String,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// The tags the daemon's registry serves.
     Published {
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// The components in the daemon's store.
     List {
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -236,8 +267,11 @@ enum Capability {
         hash: String,
         #[arg(short, long)]
         out: PathBuf,
-        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
-        daemon: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (`ws://…` has a local
+        /// program's rights).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
     },
     /// Compose components with wac: each later component's imports are
     /// satisfied by earlier ones' exports; what remains is imported; the last
@@ -283,8 +317,35 @@ enum Capability {
     },
 }
 
-async fn ws(daemon: &str) -> anyhow::Result<icanhaz_host::ws_client::MuxClient> {
-    icanhaz_host::ws_client::MuxClient::connect(daemon).await
+/// Connect to the daemon. By default its Unix socket in the data
+/// directory (`$ICANHAZ_DATA_DIR`, else `~/.icanhaz`), found as
+/// `identity.pub` is: the operator's connection, whose owner must be this
+/// user (the client checks the socket's peer credentials before sending
+/// anything). An address named with `--daemon` (or `$ICANHAZ_WS`) is used
+/// as given: a `ws://` connection has a local program's rights, not the
+/// operator's (access round 3), and a `unix:` path named explicitly may be
+/// another account's socket.
+async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::MuxClient> {
+    match daemon {
+        Some(url) => icanhaz_host::ws_client::MuxClient::connect_any_owner(url).await,
+        None => {
+            let dir = std::env::var_os("ICANHAZ_DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(icanhaz_host::daemon::default_data_dir);
+            let socket = icanhaz_host::daemon::unix_socket_for(&dir).with_context(|| {
+                "no Unix socket on this platform: name the daemon with --daemon ws://…"
+            })?;
+            icanhaz_host::ws_client::MuxClient::connect(&format!("unix:{}", socket.display()))
+                .await
+                .with_context(|| {
+                    format!(
+                        "reach the daemon's socket {} (is the daemon running as this user? \
+                         --daemon names another address)",
+                        socket.display()
+                    )
+                })
+        }
+    }
 }
 
 /// Ask the daemon for a `configuration` grant on `capability` (one of its
@@ -475,7 +536,7 @@ async fn main() -> anyhow::Result<()> {
             visibility,
         } => {
             let visibility = components::Visibility::parse(&visibility)?;
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             if icanhaz_host::fetch::ComponentSource::is_source(&wasm) {
                 icanhaz_host::fetch::ComponentSource::parse(&wasm)?;
                 match components_client::fetch(&client, (), &wasm)
@@ -512,7 +573,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Visibility { hash, set, daemon } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match set {
                 Some(set) => {
                     let visibility = components::Visibility::parse(&set)?;
@@ -558,7 +619,7 @@ async fn main() -> anyhow::Result<()> {
                     value,
                 });
             }
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, true)
                 .await
                 .context("obtain a configuration grant")?;
@@ -576,7 +637,7 @@ async fn main() -> anyhow::Result<()> {
             instance,
             daemon,
         } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, true)
                 .await
                 .context("obtain a configuration grant")?;
@@ -591,7 +652,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Settings { capability, daemon } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, false)
                 .await
                 .context("obtain a configuration grant")?;
@@ -614,14 +675,14 @@ async fn main() -> anyhow::Result<()> {
             reference,
             daemon,
         } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match components_client::publish(&client, (), &hash, &reference).await? {
                 Ok(p) => println!("{}\t{}", p.reference, p.digest),
                 Err(e) => bail!("{e}"),
             }
         }
         Capability::Unpublish { reference, daemon } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match components_client::unpublish(&client, (), &reference).await? {
                 Ok(true) => println!("unpublished {reference}"),
                 Ok(false) => println!("{reference} was not published"),
@@ -629,13 +690,13 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Published { daemon } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             for p in components_client::published(&client, ()).await? {
                 println!("{}\t{}\t{}", p.reference, p.digest, p.hash);
             }
         }
         Capability::List { daemon, json } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let list = components_client::all(&client, ())
                 .await
                 .context("call components.all")?;
@@ -674,7 +735,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Capability::Get { hash, out, daemon } => {
-            let client = ws(&daemon).await.context("reach the daemon")?;
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match components_client::get(&client, (), &hash).await? {
                 Ok(bytes) => {
                     std::fs::write(&out, &bytes)?;

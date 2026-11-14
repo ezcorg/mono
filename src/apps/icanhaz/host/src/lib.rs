@@ -88,5 +88,7 @@ pub mod scaffold;
 /// the daemon); re-exported here so the command line and the tests keep
 /// their paths.
 pub mod ws_client {
+    #[cfg(unix)]
+    pub use icanhaz_client::own_uid;
     pub use icanhaz_client::MuxClient;
 }

@@ -63,7 +63,8 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   (the default for anything newly installed, however it arrived) or
   `shared`. A private component is listed and served by `components.all`
   and `get` to the operator only: the tray, and the command line over the
-  daemon's Unix socket or loopback. To a page, a peer or an application it
+  daemon's Unix socket from the daemon's own account. To a page, a peer,
+  an application or a program on loopback TCP it
   is answered exactly as a hash the store does not hold. A shared one is
   visible to all of them, which is what another daemon fetching it by hash
   over iroh needs. Only the operator sets it: in the tray's component page
@@ -261,6 +262,27 @@ The browser suite builds `icanhazd`, launches it with auto consent, a
 throwaway jail and the echo model, and exercises every capability end to end
 from a real page. Fixture components under `host/fixtures/` are committed;
 see the README there.
+
+## Who is the operator
+
+Operator rights (every component in the store, `remove`, `publish`,
+`unpublish`, visibility, the operator's own grants) exist only in the tray
+(in-process) and on the daemon's `0600` Unix socket, `icanhazd.sock` in its
+data directory, from the daemon's own account: the daemon reads the peer's
+credentials on accept. An anonymous program on loopback TCP (another
+account on this machine, anything forwarded into loopback, or the socket
+from another uid) has a page's surface: it may ask for grants behind
+consent, named "a local program" in the prompt, and sees only shared
+components. An anonymous caller from another machine gets the application
+handshake and nothing else. Applications are identified by their session,
+wherever they connect.
+
+The `icanhaz` command line talks to the socket by default (it finds it in
+`$ICANHAZ_DATA_DIR`, else `~/.icanhaz`, as it finds `identity.pub`). It
+checks the socket's peer credentials before sending anything and refuses
+a socket another account serves, unless named with `--daemon unix:…`.
+`--daemon ws://127.0.0.1:7777` still works, with a local program's
+rights; an operator-only call over it says to use the socket.
 
 ## Authoring a capability
 
