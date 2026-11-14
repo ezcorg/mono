@@ -477,6 +477,40 @@ async fn the_websocket_is_served_on_a_unix_socket_only_its_owner_opens() {
     daemon.stop().await;
 }
 
+/// A socket whose path is near the limit of `sun_path` binds. The private
+/// directory the socket is first bound in used to carry the socket's name,
+/// the process id and a nanosecond stamp, 44 bytes more than the path the
+/// socket ends at: under a home directory of twenty characters,
+/// `witm run --user --plugins-icanhaz child` could not start its daemon
+/// ("path must be shorter than SUN_LEN"; found by the mission's final pass).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_path_near_the_limit_binds() {
+    const SOCKET: &str = "icanhazd.sock";
+    // 100 bytes in all: under Linux's 108 and macOS's 104, over the 64 that
+    // was the most the old directory name left room for.
+    const PATH_BYTES: usize = 100;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().as_os_str().len();
+    let padding = PATH_BYTES
+        .checked_sub(base + 1 + 1 + SOCKET.len())
+        .filter(|n| *n > 0)
+        .expect("the temporary directory's own path leaves room to pad to 100 bytes");
+    let parent = dir.path().join("p".repeat(padding));
+    std::fs::create_dir(&parent).expect("the padded directory");
+    let path = parent.join(SOCKET);
+    assert_eq!(path.as_os_str().len(), PATH_BYTES);
+
+    let _listener = crate::serve::bind_unix(&path).expect("bound");
+    std::os::unix::net::UnixStream::connect(&path).expect("a client reaches it");
+    // Nothing is left beside the socket.
+    let left: Vec<_> = std::fs::read_dir(&parent)
+        .expect("list")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(left, vec![std::ffi::OsString::from(SOCKET)]);
+}
+
 /// Re-review D2: a relay. A process holding another loopback address
 /// passes every frame through to the real daemon unchanged; witmproxy
 /// dials the relay. The handshake names the connection it runs on, so the

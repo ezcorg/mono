@@ -972,25 +972,50 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
     let parent = path
         .parent()
         .with_context(|| format!("{} has no directory", path.display()))?;
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} names no file", path.display()))?;
+    anyhow::ensure!(
+        path.file_name().is_some(),
+        "{} names no file",
+        path.display()
+    );
     // A name nobody else is using; `create` (not `create_all`) fails rather
     // than adopt a directory someone made under it first.
+    //
+    // The name is short on purpose, and the socket inside it is `s`. A
+    // Unix socket's path must fit `sun_path` (108 bytes on Linux, 104 on
+    // macOS), and the path bound here is a second path beside the one the
+    // socket ends at. With the socket's own name, the process id and a
+    // nanosecond stamp in the directory's name it was 44 bytes longer, so
+    // a socket path over about 64 bytes could not be bound at all (a home
+    // directory of twenty characters under `witm run --user
+    // --plugins-icanhaz child`). Now it is the socket's directory and
+    // twelve bytes: no longer than the final path for a socket name of
+    // eleven bytes or more (`icanhazd.sock` is thirteen), so what a client
+    // can connect to, the daemon can bind.
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.subsec_nanos())
         .unwrap_or_default();
-    let private = parent.join(format!(
-        ".{}.{}.{stamp}",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&private)
-        .with_context(|| format!("create {}", private.display()))?;
-    let inside = private.join(name);
+    let mut attempt = 0u32;
+    let private = loop {
+        // The process id and the clock, mixed: two daemons starting in one
+        // directory at once differ in the first, one daemon retrying in
+        // the second. A collision is a refusal to create, and another try.
+        let tag = std::process::id()
+            .wrapping_mul(0x9e37_79b9)
+            .wrapping_add(stamp)
+            .wrapping_add(attempt.wrapping_mul(0x85eb_ca6b));
+        let candidate = parent.join(format!(".{tag:08x}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => break candidate,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 16 => {
+                attempt += 1;
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("create {}", candidate.display()));
+            }
+        }
+    };
+    let inside = private.join("s");
     let bound = (|| {
         let listener = tokio::net::UnixListener::bind(&inside)
             .with_context(|| format!("failed to bind WebSocket on {}", path.display()))?;

@@ -749,9 +749,12 @@ pub struct PluginConfig {
     /// and holds plugin settings. `off` (or unset): no daemon, every wanted
     /// capability granted as proposed. `embedded`: a daemon in this process
     /// (needs the `embedded` build feature). `child`: an `icanhazd` this
-    /// process starts and stops. `ws://host:port`: a daemon someone else
-    /// runs (the tray app), on loopback; witmproxy registers there once
-    /// (consent at the tray) and pins the identity the daemon answers.
+    /// process starts and stops. `unix:<path>` or `ws://host:port`: a
+    /// daemon someone else runs (the tray app, `icanhazd`), by its socket
+    /// or on loopback; witmproxy registers there once (consent at the
+    /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
+    /// a daemon on another machine (needs the `remote` build feature); the
+    /// node id is the pin.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
@@ -1365,9 +1368,12 @@ pub struct PluginScopedConfig {
     /// and holds plugin settings. `off` (or unset): no daemon, every wanted
     /// capability granted as proposed. `embedded`: a daemon in this process
     /// (needs the `embedded` build feature). `child`: an `icanhazd` this
-    /// process starts and stops. `ws://host:port`: a daemon someone else
-    /// runs (the tray app), on loopback; witmproxy registers there once
-    /// (consent at the tray) and pins the identity the daemon answers.
+    /// process starts and stops. `unix:<path>` or `ws://host:port`: a
+    /// daemon someone else runs (the tray app, `icanhazd`), by its socket
+    /// or on loopback; witmproxy registers there once (consent at the
+    /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
+    /// a daemon on another machine (needs the `remote` build feature); the
+    /// node id is the pin.
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
