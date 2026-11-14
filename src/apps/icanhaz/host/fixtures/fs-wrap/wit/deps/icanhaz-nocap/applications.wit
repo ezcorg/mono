@@ -1,0 +1,103 @@
+package icanhaz:nocap@0.1.0;
+
+/// Native applications that hold their grants at the daemon (witmproxy, for
+/// its plugins). An application has an Ed25519 key pair; the daemon knows it
+/// by name and public key, and nothing secret crosses the connection.
+///
+/// A session: after connecting, `hello` (the application checks the
+/// daemon's signature against the key it pinned) then `prove` (the daemon
+/// checks the application's), as ordinary calls on the socket. That binds the
+/// *connection* to the application; every later call on it acts as the
+/// application. A connection whose handshake carried an `Origin` (a browser
+/// page) or that arrived from a peer never binds. Every call but `hello`,
+/// `prove` and `register` needs a bound session, is `not-authorized`
+/// without one, and acts only on the grants this application holds.
+interface applications {
+  use types.{capability-kind, denied};
+  use ezco:ezcap/types@0.1.0.{scope};
+
+  /// The daemon's half of the handshake: its nonce, its public key, and its
+  /// signature over `"icanhaz-app-hello-v1" ‖ name ‖ nonce-a ‖ nonce`.
+  record daemon-hello { nonce: list<u8>, identity: string, signature: list<u8> }
+  /// `nonce` is 32 random bytes the application chose.
+  hello: func(name: string, nonce: list<u8>) -> result<daemon-hello, denied>;
+  /// The application's signature over
+  /// `"icanhaz-app-prove-v1" ‖ name ‖ nonce-d ‖ nonce-a`, for the last
+  /// `hello` on this connection. Each nonce answers one `prove`.
+  prove: func(signature: list<u8>) -> result<_, denied>;
+  /// Register `name` with `public-key`, under consent at the daemon (which
+  /// shows the name and the key's fingerprint). Idempotent for the same name
+  /// and key; another key for a registered name is refused without a
+  /// prompt. Returns the daemon's identity, to pin.
+  register: func(name: string, public-key: string, reason: string) -> result<string, denied>;
+
+  /// `wit` is a binary-encoded WIT package with its dependencies. `kinds`
+  /// get admission environments; `opaque` kinds do not; `serve` names
+  /// interfaces the application answers calls for (refused with
+  /// `unsupported` until that lands). Returns the declaration's digest.
+  record served { %interface: string, pin-required: bool }
+  record declaration {
+    wit: list<u8>,
+    kinds: list<string>,
+    opaque: list<string>,
+    serve: list<served>,
+  }
+  declare: func(declaration: declaration) -> result<string, denied>;
+
+  /// A grant this application holds, for itself or for a subject.
+  record held-grant {
+    token: string,
+    subject: option<string>,
+    kind: capability-kind,
+    scope: scope,
+    /// None: until revoked. An application's grants do not lapse on the
+    /// consent window's default hour.
+    expires-in-secs: option<u64>,
+    summary: string,
+    /// The position in this daemon's change log at which the grant came
+    /// to be as described. A holder applies a state only over an older
+    /// one.
+    revision: u64,
+  }
+
+  /// Ask for a grant on behalf of `subject`. Consent is raised at the
+  /// daemon as for `broker.request-scoped`, showing the subject and the
+  /// application. `want` may be a `provided` kind of this application's,
+  /// or a kind the daemon serves (inference, a store component), which
+  /// the application then uses on the subject's behalf with the token.
+  /// Delegated tokens in a component request must be held for the same
+  /// subject.
+  request-for: func(subject: string, want: capability-kind, scope: scope, reason: string) -> result<held-grant, denied>;
+
+  /// Tighten a held grant in place: same token, scope conjoined with
+  /// `extra`. (`broker.narrow` mints a child; this does not.)
+  restrict: func(token: string, extra: scope) -> result<held-grant, denied>;
+  release: func(token: string) -> result<bool, denied>;
+  /// Everything held for a subject: a plugin removed.
+  release-subject: func(subject: string) -> result<u32, denied>;
+  held: func() -> result<holdings, denied>;
+
+  record cursor { epoch: string, revision: u64 }
+  /// Everything this application holds, and the feed's cursor read with it:
+  /// reconcile from `grants`, then follow `changes` from `cursor`.
+  record holdings { cursor: cursor, grants: list<held-grant> }
+  variant state { revoked, current(held-grant) }
+  record change { revision: u64, token: string, state: state }
+  record change-batch {
+    cursor: cursor,
+    changes: list<change>,
+    /// The cursor given was from another daemon process or fell off the
+    /// log: reconcile from `held`. Answered at once.
+    lost: bool,
+  }
+  /// Long-poll. `none`: the current cursor and no changes, at once.
+  /// Otherwise changes after `after` on grants this application holds,
+  /// waiting up to `wait-ms` (at most 30 s) when there are none.
+  changes: func(after: option<cursor>, wait-ms: u32) -> result<change-batch, denied>;
+}
+
+/// Loopback world for the native wRPC bridge (client stub + server Handler).
+world applications-wrpc {
+  import applications;
+  export applications;
+}

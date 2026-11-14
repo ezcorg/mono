@@ -59,7 +59,7 @@ use bindings::exports::icanhaz::nocap::broker::Audience as AudienceWire;
 use bindings::ezco::ezcap::types::Scope as ScopeWire;
 pub use bindings::icanhaz::nocap::types::{
     CapabilityKind, ComponentRequest, FsRequest, FsRights, InferenceRequest, PathGrant,
-    ProcessRequest, TerminalRequest,
+    ProcessRequest, ProvidedRequest, TerminalRequest,
 };
 use bindings::icanhaz::nocap::types::{Denied, GrantInfo};
 use bindings::icanhaz::nocap::types::{Endpoint, SocketRequest, Transport};
@@ -103,6 +103,13 @@ pub enum Want {
         /// The asking host's one-liner for the prompt.
         summary: String,
     },
+    /// A native program asks to be registered as an application: from then
+    /// on, whoever proves the key may hold grants under the name. The
+    /// fingerprint is what the program prints, for the human to compare.
+    Application {
+        name: String,
+        fingerprint: String,
+    },
 }
 
 impl Want {
@@ -111,6 +118,9 @@ impl Want {
         match self {
             Want::Native(k) => summarize(k),
             Want::Foreign { summary, .. } => summary.clone(),
+            Want::Application { name, fingerprint } => {
+                format!("register the application “{name}” (key {fingerprint})")
+            }
         }
     }
 
@@ -119,13 +129,14 @@ impl Want {
         match self {
             Want::Native(k) => kind_tag(k).to_string(),
             Want::Foreign { kind, .. } => kind.clone(),
+            Want::Application { .. } => "application".to_string(),
         }
     }
 
     pub fn native(&self) -> Option<&CapabilityKind> {
         match self {
             Want::Native(k) => Some(k),
-            Want::Foreign { .. } => None,
+            Want::Foreign { .. } | Want::Application { .. } => None,
         }
     }
 }
@@ -274,7 +285,7 @@ async fn surface_decide(
             let grant = match (want, approval.grant) {
                 (Want::Native(orig), Some(g)) => Some(narrow(orig, &g)),
                 (Want::Native(orig), None) => Some(orig.clone()),
-                (Want::Foreign { .. }, _) => None,
+                (Want::Foreign { .. } | Want::Application { .. }, _) => None,
             };
             Decision::Approve {
                 grant,
@@ -306,9 +317,21 @@ pub trait GrantKind: Clone + Send + Sync + 'static {
     fn env_key(&self) -> String {
         self.tag().to_string()
     }
+    /// The interface path a person reads the kind by in the tray: the tag
+    /// for a native kind, the interface for a store component's, the
+    /// declared kind path for an application's.
+    fn path(&self) -> String {
+        self.env_key()
+    }
+    /// Whether grants of this kind are only meaningful while a declaration
+    /// (an application's WIT) backs their environment: such a grant whose
+    /// declaration is gone is dropped at restore, whatever its scope.
+    fn declared(&self) -> bool {
+        false
+    }
     /// A human-legible one-liner for consent prompts and the audit view.
     fn summarize(&self) -> String;
-    /// The durable form, for certified grants that persist.
+    /// The durable form, for grants that persist.
     fn to_json(&self) -> serde_json::Value;
     fn from_json(v: &serde_json::Value) -> Option<Self>;
 }
@@ -320,8 +343,22 @@ impl GrantKind for CapabilityKind {
     fn env_key(&self) -> String {
         match self {
             CapabilityKind::Component(c) => c.provides.clone(),
+            CapabilityKind::Provided(p) => provided_env_key(
+                &p.app,
+                p.declaration.as_deref().unwrap_or_default(),
+                &p.kind,
+            ),
             _ => self.tag().to_string(),
         }
+    }
+    fn path(&self) -> String {
+        match self {
+            CapabilityKind::Provided(p) => p.kind.clone(),
+            _ => self.env_key(),
+        }
+    }
+    fn declared(&self) -> bool {
+        matches!(self, CapabilityKind::Provided(_))
     }
     fn summarize(&self) -> String {
         summarize(self)
@@ -334,6 +371,94 @@ impl GrantKind for CapabilityKind {
     }
 }
 
+/// Where an application's declared kind keeps its admission environment:
+/// `<app>#<digest>#<kind>`. The digest is part of the key because a
+/// declaration is immutable: changed WIT is a new declaration beside the old
+/// one, and a grant keeps admitting under the one it was checked against.
+pub fn provided_env_key(app: &str, digest: &str, kind: &str) -> String {
+    format!("{app}#{digest}#{kind}")
+}
+
+/// Who a grant is held by, as every authorisation decision compares it: the
+/// principal (kind and id), and for a native application's grants the
+/// application and the subject it holds the grant for (a plugin id). All
+/// four are compared exactly; nothing matches on a prefix of a principal id,
+/// which a person reads but no check does.
+#[derive(Debug, Clone)]
+pub struct Holder {
+    /// Who the transport proved (or, for an application's subject, the
+    /// `installed-app` principal [`Holder::application`] names): kind and id
+    /// are compared, the display name is for people.
+    pub principal: Principal,
+    /// The registered application the grant is held at the daemon for.
+    pub app: Option<String>,
+    /// What within the application it is for (`@ezco/noshorts`).
+    pub subject: Option<String>,
+}
+
+impl Holder {
+    /// A holder that is only a principal: a web origin, a peer, `local`.
+    pub fn principal(principal: Principal) -> Self {
+        Holder {
+            principal,
+            app: None,
+            subject: None,
+        }
+    }
+
+    /// What a transport context proves: its principal, and the application
+    /// the connection was established as.
+    pub fn of(cx: &impl AsOrigin) -> Self {
+        let principal = principal_of(cx);
+        // An origin outranks an application (see `principal_of`): only an
+        // `installed-app` principal carries the application's name.
+        let app = match principal.kind {
+            PrincipalKind::InstalledApp => cx.application().map(str::to_string),
+            _ => None,
+        };
+        Holder {
+            principal,
+            app,
+            subject: None,
+        }
+    }
+
+    /// An application's grant for `subject` (or for itself): principal
+    /// `installed-app`, id `<app>` or `<app>:<subject>`, display name
+    /// `<subject> (<app>)`. The id and name are for people.
+    pub fn application(app: &str, subject: Option<&str>) -> Self {
+        let (id, display) = match subject {
+            Some(s) => (format!("{app}:{s}"), format!("{s} ({app})")),
+            None => (app.to_string(), app.to_string()),
+        };
+        Holder {
+            principal: Principal {
+                kind: PrincipalKind::InstalledApp,
+                id,
+                display_name: Some(display),
+            },
+            app: Some(app.to_string()),
+            subject: subject.map(str::to_string),
+        }
+    }
+
+    fn holds<K>(&self, grant: &Grant<K>) -> bool {
+        same_principal(&grant.principal, &self.principal)
+            && grant.app == self.app
+            && grant.subject == self.subject
+    }
+}
+
+/// Principals compared as authorisation needs: kind and id, exactly.
+fn same_principal(a: &Principal, b: &Principal) -> bool {
+    a.id == b.id && principal_kind_str(a.kind) == principal_kind_str(b.kind)
+}
+
+/// Whether `p` is the anonymous local peer (no identity at all).
+fn is_anonymous(p: &Principal) -> bool {
+    matches!(p.kind, PrincipalKind::Peer) && p.id == "local"
+}
+
 struct Grant<K> {
     kind: K,
     /// How calls on this grant may be used (`ezco:ezcap/types.scope`). The
@@ -342,8 +467,22 @@ struct Grant<K> {
     scope: EzScope,
     /// The membrane instance evaluating `scope` (see [`Membranes`]); `None`
     /// for a kind with no admission environment, which only an unrestricted
-    /// scope may have.
+    /// scope may have (`admit` refuses any other), or for an opaque grant.
     instance: Option<ezcap::InstanceId>,
+    /// A grant of a kind its application declared *opaque*: one whose
+    /// clauses run over the application's own environment (witmproxy's
+    /// event `when`), which the daemon does not have. Its scope is stored,
+    /// shown and fed back, each clause checked only for being a closed
+    /// expression; the daemon admits nothing on it.
+    opaque: bool,
+    /// The application holding it at the daemon, and for what (see
+    /// [`Holder`]). Application-held grants persist, are logged in the
+    /// application's change feed, and never lapse unless asked to.
+    app: Option<String>,
+    subject: Option<String>,
+    /// The change-log position at which the grant came to be as it is
+    /// (application-held grants only; 0 otherwise).
+    revision: u64,
     /// The grant this one was narrowed from, if any.
     parent: Option<String>,
     summary: String,
@@ -505,11 +644,194 @@ pub struct GrantStore<K: GrantKind = CapabilityKind> {
     /// ones it issued are redeemed here. Ephemeral until the daemon installs
     /// the persisted one ([`GrantStore::set_identity`]).
     identity: Keypair,
-    /// Where certified grants persist (`broker/grant:<token>` rows), so the
-    /// certificates on them survive a daemon restart. `None` = in memory.
-    persist: Option<crate::store::Store>,
+    /// The one ordered writer for durable grant rows (`broker/grant:<token>`):
+    /// certified grants, so certificates survive a restart, and every
+    /// application-held grant. `None` = in memory.
+    writer: Option<Writer>,
     /// Where peers reach this broker, once the daemon knows.
     locator: Option<String>,
+    /// The environment keys (`<app>#<digest>#<kind>`) declared opaque: their
+    /// grants are issued without a membrane and never admitted here.
+    opaque_keys: HashSet<String>,
+    /// The change feed: one log per application, one revision counter for
+    /// the store, one epoch for the process.
+    feed: Feed<K>,
+}
+
+// ==============================================================================
+// Ordered persistence
+// ==============================================================================
+
+// Every durable grant row goes through one task that applies writes in the
+// order they were made. A detached task per write (what this replaced) let a
+// revoke's delete land before the issue's insert, and the grant came back at
+// the next restart. `flush` enqueues a marker and resolves once everything
+// before it has landed, so a reply can promise its write is durable. A write
+// that fails is remembered and the next `flush` reports it: a reply must not
+// claim durability for a change the store refused.
+
+enum WriteOp {
+    Set(String, Vec<u8>),
+    Delete(String),
+    Flush(tokio::sync::oneshot::Sender<Result<(), String>>),
+}
+
+#[derive(Clone)]
+struct Writer {
+    tx: tokio::sync::mpsc::UnboundedSender<WriteOp>,
+}
+
+/// What [`GrantStore::flush`] reports when a write since the last flush did
+/// not land: the change stands in memory but would not survive a restart.
+pub fn not_persisted(reason: &str) -> Denied {
+    Denied::Unsupported(format!("could not persist: {reason}"))
+}
+
+impl Writer {
+    /// Start the writer on the current runtime, over `store`'s `broker` owner.
+    fn spawn(store: crate::store::Store) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WriteOp>();
+        tokio::spawn(async move {
+            // The first failure since the last flush, for that flush to report.
+            let mut failed: Option<String> = None;
+            while let Some(op) = rx.recv().await {
+                match op {
+                    WriteOp::Set(key, value) => {
+                        if let Err(err) = store.state_set("broker", &key, &value).await {
+                            tracing::warn!(?err, key, "could not persist a grant");
+                            failed.get_or_insert_with(|| format!("{err:#}"));
+                        }
+                    }
+                    WriteOp::Delete(key) => {
+                        if let Err(err) = store.state_delete("broker", &key).await {
+                            tracing::warn!(?err, key, "could not delete a persisted grant");
+                            failed.get_or_insert_with(|| format!("{err:#}"));
+                        }
+                    }
+                    WriteOp::Flush(done) => {
+                        // Nobody waiting is fine: the failure is then reported
+                        // to no one, and the next flush starts clean.
+                        let _ = done.send(failed.take().map_or(Ok(()), Err));
+                    }
+                }
+            }
+        });
+        Writer { tx }
+    }
+
+    fn send(&self, op: WriteOp) {
+        // The task ends only with its runtime; a write after that has nowhere
+        // to land, and the warning says so.
+        if self.tx.send(op).is_err() {
+            tracing::warn!("grant writer is gone; a grant change was not persisted");
+        }
+    }
+}
+
+// ==============================================================================
+// The change feed
+// ==============================================================================
+
+/// How many changes each application's log keeps. A holder further behind
+/// than this is told it `lost` its place and reconciles from `held`.
+pub const FEED_RING: usize = 1024;
+
+/// What a grant became at one revision: `None` is revoked.
+#[derive(Clone, Debug)]
+pub struct Change<K> {
+    pub revision: u64,
+    pub token: String,
+    pub state: Option<HeldGrant<K>>,
+}
+
+/// A grant an application holds, as the feed and `held` describe it.
+#[derive(Clone, Debug)]
+pub struct HeldGrant<K> {
+    pub token: String,
+    pub subject: Option<String>,
+    pub kind: K,
+    pub scope: EzScope,
+    /// `None`: until revoked.
+    pub expires: Option<Instant>,
+    pub summary: String,
+    pub revision: u64,
+}
+
+impl<K> HeldGrant<K> {
+    /// The remaining life, `None` for a grant that does not lapse.
+    pub fn expires_in(&self) -> Option<Duration> {
+        self.expires
+            .map(|e| e.saturating_duration_since(Instant::now()))
+    }
+}
+
+/// A position in the feed: the process it is from and a revision in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    pub epoch: String,
+    pub revision: u64,
+}
+
+/// What reading the feed after a cursor found.
+#[derive(Debug)]
+pub struct ChangeRead<K> {
+    /// Where the reader is now.
+    pub cursor: Cursor,
+    pub changes: Vec<Change<K>>,
+    /// The cursor was from another process, from the future, or older than
+    /// this application's log reaches: reconcile from `held`.
+    pub lost: bool,
+}
+
+struct AppLog<K> {
+    ring: std::collections::VecDeque<Change<K>>,
+    /// The highest revision pushed off the ring: a cursor below it may have
+    /// missed something.
+    dropped_upto: u64,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl<K> Default for AppLog<K> {
+    fn default() -> Self {
+        AppLog {
+            ring: std::collections::VecDeque::new(),
+            dropped_upto: 0,
+            notify: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+}
+
+/// How far ahead the store reserves revisions on disk: the high-water mark
+/// written is this far above the current revision, rewritten (through the
+/// ordered writer) once half of it is used. A restart starts above the mark,
+/// so revisions never repeat across processes and a mirror's tombstones stay
+/// comparable with what a new process says.
+const REVISION_RESERVE: u64 = 1024;
+
+/// Where the high-water mark persists, under the `broker` owner.
+const REVISION_KEY: &str = "feed-revision";
+
+struct Feed<K> {
+    /// Minted per process, so a cursor from before a restart is recognised.
+    epoch: String,
+    revision: u64,
+    /// The high-water mark last written: no revision at or below it is
+    /// handed out again by a later process.
+    reserved: u64,
+    /// One log per application: a holder's churn cannot push another
+    /// application off its own log.
+    logs: HashMap<String, AppLog<K>>,
+}
+
+impl<K> Feed<K> {
+    fn new() -> Self {
+        Feed {
+            epoch: mint_token(),
+            revision: 0,
+            reserved: 0,
+            logs: HashMap::new(),
+        }
+    }
 }
 
 /// A certified grant's durable form. Bearer tokens are the row key; the
@@ -526,6 +848,15 @@ struct DurableGrant {
     sturdy: Vec<String>,
     #[serde(default)]
     via: Vec<String>,
+    /// Who holds it at the daemon for which application (see [`Holder`]).
+    #[serde(default)]
+    app: Option<String>,
+    #[serde(default)]
+    subject: Option<String>,
+    /// The feed revision it was persisted at, which it reports again after a
+    /// restart (revisions are monotonic across processes).
+    #[serde(default)]
+    revision: u64,
 }
 
 fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
@@ -544,6 +875,9 @@ fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
         CapabilityKind::Inference(i) => json!({"inference": {"models": i.models}}),
         CapabilityKind::Component(c) => {
             json!({"component": {"provides": c.provides, "provider": c.provider, "delegated": c.delegated, "source": c.source}})
+        }
+        CapabilityKind::Provided(p) => {
+            json!({"provided": {"kind": p.kind, "app": p.app, "pinned": p.pinned, "declaration": p.declaration}})
         }
     }
 }
@@ -636,6 +970,14 @@ fn kind_from_json(v: &serde_json::Value) -> Option<CapabilityKind> {
             provider: str_of(c, "provider"),
             delegated: strings(c, "delegated"),
             source: str_of(c, "source"),
+        }));
+    }
+    if let Some(p) = v.get("provided") {
+        return Some(CapabilityKind::Provided(ProvidedRequest {
+            kind: str_of(p, "kind")?,
+            app: str_of(p, "app")?,
+            pinned: str_of(p, "pinned"),
+            declaration: str_of(p, "declaration"),
         }));
     }
     None
@@ -751,6 +1093,47 @@ pub struct GrantView {
     /// The capability's emoji (from the registry), for the audit view.
     pub icon: String,
     pub expires_in_secs: u64,
+    /// The grant does not lapse on its own (`expires_in_secs` is then a
+    /// century and not worth showing).
+    pub forever: bool,
+    /// The registered application holding it, and what for (a plugin id).
+    pub app: Option<String>,
+    pub subject: Option<String>,
+    /// The kind's interface path (`process`, `example:greeter/greeter@0.1.0`,
+    /// `witmproxy:plugin/capabilities.local-storage-client`).
+    pub kind: String,
+    /// The scope as sentences: what is enforced, for the tray to show beside
+    /// its "narrow".
+    pub scope: ScopeText,
+    /// The scope as CEL, for a narrowing to be validated against.
+    pub scope_cel: EzScope,
+    /// Scoped by clauses the daemon cannot evaluate (its application does).
+    pub opaque: bool,
+}
+
+/// How a new grant is admitted: through a membrane instance, not at all here
+/// (opaque), or without clauses (a kind with no environment, unrestricted).
+enum Admission {
+    Instance(ezcap::InstanceId),
+    Opaque,
+    Unrestricted,
+}
+
+/// An opaque scope's only check: each field a closed expression, so it
+/// conjoins as one primary wherever the application compiles it.
+fn opaque_scope_ok(scope: &EzScope) -> Result<(), String> {
+    for (field, clause) in [("when", &scope.when), ("allow", &scope.allow)] {
+        let clause = clause.trim();
+        if clause.is_empty() || !ezcap::types::clause_is_closed(clause) {
+            return Err(format!("`{field}` is not a closed expression"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a grant's expiry is the "until revoked" idiom ([`GrantStore::FOREVER`]).
+fn lapses_never(expires: Instant) -> bool {
+    expires.saturating_duration_since(Instant::now()) > GrantStore::<CapabilityKind>::FOREVER / 2
 }
 
 impl<K: GrantKind> GrantStore<K> {
@@ -775,8 +1158,73 @@ impl<K: GrantKind> GrantStore<K> {
             membranes,
             sturdy: HashMap::new(),
             identity: Keypair::generate().unwrap_or_else(|e| panic!("no randomness: {e}")),
-            persist: None,
+            writer: None,
             locator: None,
+            opaque_keys: HashSet::new(),
+            feed: Feed::new(),
+        }
+    }
+
+    /// Whether `key` (an [`GrantKind::env_key`]) has an admission environment.
+    pub fn has_environment(&self, key: &str) -> bool {
+        self.membranes.has(key)
+    }
+
+    /// Forget the environment under `key`: an application's old declaration
+    /// no live grant names any more. Grants still naming it would be refused
+    /// from then on, which is why callers check [`GrantStore::names_key`].
+    pub fn remove_environment(&mut self, key: &str) {
+        self.membranes.remove(key);
+        self.opaque_keys.remove(key);
+    }
+
+    /// Declare `key` opaque: its grants are issued and rescoped with only the
+    /// closed-expression check and never admitted here.
+    pub fn add_opaque(&mut self, key: &str) {
+        self.opaque_keys.insert(key.to_string());
+    }
+
+    /// Whether `key` was declared opaque.
+    pub fn is_opaque_key(&self, key: &str) -> bool {
+        self.opaque_keys.contains(key)
+    }
+
+    /// Whether any live grant's kind lives under `key`.
+    pub fn names_key(&self, key: &str) -> bool {
+        self.grants.values().any(|g| g.kind.env_key() == key)
+    }
+
+    /// How a grant of `kind` under `scope` would be admitted, minting its
+    /// instance when it has an environment. The single place the rules are:
+    /// an environment checks and mints; an opaque key takes closed clauses;
+    /// a declared kind with neither has lost its declaration; anything else
+    /// with no environment takes only an unrestricted scope.
+    fn admission_for(&self, kind: &K, scope: &EzScope) -> Result<Admission, Denied> {
+        let key = kind.env_key();
+        if self.membranes.has(&key) {
+            return self
+                .membranes
+                .mint(&key, scope)
+                .map(Admission::Instance)
+                .map_err(|e| Denied::InvalidScope(e.to_string()));
+        }
+        if self.opaque_keys.contains(&key) {
+            return opaque_scope_ok(scope)
+                .map(|()| Admission::Opaque)
+                .map_err(Denied::InvalidScope);
+        }
+        if kind.declared() {
+            return Err(Denied::InvalidScope(format!(
+                "`{}` is not declared (or no longer is)",
+                kind.path()
+            )));
+        }
+        if is_unrestricted(scope) {
+            Ok(Admission::Unrestricted)
+        } else {
+            Err(Denied::InvalidScope(format!(
+                "no admission environment for `{key}` capabilities"
+            )))
         }
     }
 
@@ -812,6 +1260,10 @@ impl<K: GrantKind> GrantStore<K> {
         let tag = tag.as_str();
         if self.membranes.has(tag) {
             self.membranes.check(tag, scope).map_err(|e| e.to_string())
+        } else if self.opaque_keys.contains(tag) {
+            opaque_scope_ok(scope)
+        } else if kind.declared() {
+            Err(format!("`{}` is not declared", kind.path()))
         } else if is_unrestricted(scope) {
             Ok(())
         } else {
@@ -827,45 +1279,366 @@ impl<K: GrantKind> GrantStore<K> {
         ttl: Duration,
         principal: Principal,
     ) -> Result<String, Denied> {
-        let tag = kind.env_key();
-        let tag = tag.as_str();
-        let instance = if self.membranes.has(tag) {
-            Some(
-                self.membranes
-                    .mint(tag, &scope)
-                    .map_err(|e| Denied::InvalidScope(e.to_string()))?,
-            )
-        } else if is_unrestricted(&scope) {
-            None
-        } else {
-            return Err(Denied::InvalidScope(format!(
-                "no admission environment for `{tag}` capabilities"
-            )));
+        self.issue_for(
+            kind,
+            scope,
+            summary,
+            ttl,
+            Holder::principal(principal),
+            Vec::new(),
+        )
+    }
+
+    /// Issue a grant to `holder`, provided through `via`. The general form
+    /// the others call. An application-held grant is logged in its
+    /// application's feed and persisted (through the ordered writer; await
+    /// [`GrantStore::flush`] for it to land).
+    pub fn issue_for(
+        &mut self,
+        kind: K,
+        scope: EzScope,
+        summary: String,
+        ttl: Duration,
+        holder: Holder,
+        via: Vec<String>,
+    ) -> Result<String, Denied> {
+        let (instance, opaque) = match self.admission_for(&kind, &scope)? {
+            Admission::Instance(id) => (Some(id), false),
+            Admission::Opaque => (None, true),
+            Admission::Unrestricted => (None, false),
         };
         let token = mint_token();
+        let app_held = holder.app.is_some();
         self.grants.insert(
             token.clone(),
             Grant {
                 kind,
                 scope,
                 instance,
+                opaque,
+                app: holder.app,
+                subject: holder.subject,
+                revision: 0,
                 parent: None,
                 summary,
                 expires: Instant::now() + ttl,
-                principal,
+                principal: holder.principal,
                 cancel: CancellationToken::new(),
                 remote: None,
-                via: Vec::new(),
+                via,
             },
         );
+        if app_held {
+            self.record(&token);
+            self.persist_grant(&token);
+        }
         Ok(token)
     }
 
-    /// Persist certified grants in `store` from now on, and bring back the
-    /// ones a previous run persisted (expired rows are dropped), with their
-    /// sturdy references, so certificates issued before a restart still
-    /// redeem. Membrane instances are re-minted from the stored scopes.
+    /// Log the grant's current state in its application's feed (a no-op for
+    /// a grant no application holds): a new revision, stamped on the grant.
+    fn record(&mut self, token: &str) {
+        let Some(app) = self.grants.get(token).and_then(|g| g.app.clone()) else {
+            return;
+        };
+        let revision = self.next_revision();
+        if let Some(g) = self.grants.get_mut(token) {
+            g.revision = revision;
+        }
+        let state = self.held_grant(token);
+        self.push_change(&app, token, revision, state);
+    }
+
+    /// Log that an application's grant is gone.
+    fn record_revoked(&mut self, app: &str, token: &str) {
+        let revision = self.next_revision();
+        self.push_change(app, token, revision, None);
+    }
+
+    /// The next revision, re-reserving on disk once half the reservation is
+    /// used, so the mark written is always ahead of what was handed out (the
+    /// write is queued before any reply that carries a later revision is
+    /// flushed).
+    fn next_revision(&mut self) -> u64 {
+        self.feed.revision += 1;
+        if self.feed.revision + REVISION_RESERVE / 2 >= self.feed.reserved {
+            self.reserve_revisions();
+        }
+        self.feed.revision
+    }
+
+    fn reserve_revisions(&mut self) {
+        let Some(writer) = &self.writer else { return };
+        self.feed.reserved = self.feed.revision + REVISION_RESERVE;
+        writer.send(WriteOp::Set(
+            REVISION_KEY.to_string(),
+            self.feed.reserved.to_string().into_bytes(),
+        ));
+    }
+
+    /// Forget `app`'s change log (the application was removed). A reader
+    /// still holding a cursor into it is told `lost` on its next read.
+    pub fn forget_feed(&mut self, app: &str) {
+        if let Some(log) = self.feed.logs.remove(app) {
+            // Wake anyone waiting so they read again, and find nothing.
+            log.notify.notify_waiters();
+        }
+    }
+
+    fn push_change(&mut self, app: &str, token: &str, revision: u64, state: Option<HeldGrant<K>>) {
+        let log = self.feed.logs.entry(app.to_string()).or_default();
+        if log.ring.len() == FEED_RING {
+            if let Some(old) = log.ring.pop_front() {
+                log.dropped_upto = old.revision;
+            }
+        }
+        log.ring.push_back(Change {
+            revision,
+            token: token.to_string(),
+            state,
+        });
+        log.notify.notify_waiters();
+    }
+
+    /// A live grant as the application holding it sees it.
+    pub fn held_grant(&self, token: &str) -> Option<HeldGrant<K>> {
+        let g = self.grants.get(token)?;
+        if g.expires <= Instant::now() || g.cancel.is_cancelled() {
+            return None;
+        }
+        Some(HeldGrant {
+            token: token.to_string(),
+            subject: g.subject.clone(),
+            kind: g.kind.clone(),
+            scope: g.scope.clone(),
+            expires: (!lapses_never(g.expires)).then_some(g.expires),
+            summary: g.summary.clone(),
+            revision: g.revision,
+        })
+    }
+
+    /// Every live grant `app` holds and the feed's cursor, read together: a
+    /// holder reconciling from this and then following the feed from the
+    /// cursor misses nothing and applies nothing twice out of order.
+    pub fn holdings(&self, app: &str) -> (Cursor, Vec<HeldGrant<K>>) {
+        (self.cursor(), self.held(app))
+    }
+
+    /// Every live grant `app` holds, for itself or any subject.
+    pub fn held(&self, app: &str) -> Vec<HeldGrant<K>> {
+        let mut held: Vec<HeldGrant<K>> = self
+            .grants
+            .iter()
+            .filter(|(_, g)| g.app.as_deref() == Some(app))
+            .filter_map(|(t, _)| self.held_grant(t))
+            .collect();
+        held.sort_by_key(|h| h.revision);
+        held
+    }
+
+    /// The live tokens `app` holds: for `subject` exactly when one is given,
+    /// for anything when not.
+    pub fn tokens_held(&self, app: &str, subject: Option<&str>) -> Vec<String> {
+        self.grants
+            .iter()
+            .filter(|(_, g)| g.app.as_deref() == Some(app))
+            .filter(|(_, g)| subject.is_none() || g.subject.as_deref() == subject)
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
+
+    /// The application holding `token` (live or not), if one does.
+    pub fn app_of(&self, token: &str) -> Option<String> {
+        self.grants.get(token).and_then(|g| g.app.clone())
+    }
+
+    /// Where the feed is now.
+    pub fn cursor(&self) -> Cursor {
+        Cursor {
+            epoch: self.feed.epoch.clone(),
+            revision: self.feed.revision,
+        }
+    }
+
+    /// The changes to `app`'s grants after `after`, oldest first, or `lost`
+    /// when the cursor cannot be trusted to have seen everything before it:
+    /// another process's epoch, a revision this process has not reached, or
+    /// one older than the log still holds for `app`.
+    pub fn changes_after(&self, app: &str, after: &Cursor) -> ChangeRead<K> {
+        let cursor = self.cursor();
+        let log = self.feed.logs.get(app);
+        // A cursor from another process was for a log this one never had;
+        // an application with no log here (removed, or never logged) has
+        // nothing a cursor into the past could have seen.
+        let lost = after.epoch != self.feed.epoch
+            || after.revision > self.feed.revision
+            || log.is_some_and(|l| after.revision < l.dropped_upto);
+        let changes = if lost {
+            Vec::new()
+        } else {
+            log.map(|l| {
+                l.ring
+                    .iter()
+                    .filter(|c| c.revision > after.revision)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+        ChangeRead {
+            cursor,
+            changes,
+            lost,
+        }
+    }
+
+    /// Notified whenever `app`'s log grows: what a long-poll waits on.
+    pub fn feed_notify(&mut self, app: &str) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.feed.logs.entry(app.to_string()).or_default().notify)
+    }
+
+    /// Resolves once every grant write made before this call has landed in
+    /// the store (at once when nothing persists), with the first failure
+    /// since the last flush, if a write did not land. Take it under the lock
+    /// and await it after releasing the lock.
+    pub fn flush(&self) -> futures::future::BoxFuture<'static, Result<(), String>> {
+        use futures::FutureExt as _;
+        match &self.writer {
+            Some(writer) => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                writer.send(WriteOp::Flush(tx));
+                rx.map(|r| r.unwrap_or_else(|_| Err("the grant writer is gone".to_string())))
+                    .boxed()
+            }
+            None => futures::future::ready(Ok(())).boxed(),
+        }
+    }
+
+    /// Lock `this`, take a [`GrantStore::flush`], release, and await it.
+    pub async fn flushed(this: &Arc<Mutex<Self>>) -> Result<(), String> {
+        let flush = this.lock().unwrap().flush();
+        flush.await
+    }
+
+    /// Tighten a live grant where it stands: same token, its scope conjoined
+    /// with `extra` and recompiled, its counters kept. Descendants are bound
+    /// too: their instances are rescoped by the same clause (admission also
+    /// walks ancestors, but a grant restored after a restart is minted as a
+    /// root) and their scope text is conjoined, so what the tray shows is
+    /// what is enforced. An opaque grant takes the clause after the
+    /// closed-expression check. A grant with no environment cannot be
+    /// rescoped to anything but itself. Logged and persisted for what an
+    /// application holds or a certificate names.
+    pub fn rescope(&mut self, token: &str, extra: &Narrowing) -> Result<(), Denied> {
+        let (kind, instance, opaque, scope) = {
+            let g = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
+            if g.expires <= Instant::now() || g.cancel.is_cancelled() {
+                return Err(Denied::Revoked);
+            }
+            (
+                g.kind.clone(),
+                g.instance.clone(),
+                g.opaque,
+                g.scope.clone(),
+            )
+        };
+        if extra.is_empty() {
+            return Ok(());
+        }
+        if !extra.is_closed() {
+            return Err(Denied::InvalidScope(
+                "a clause is not a closed expression".to_string(),
+            ));
+        }
+        let key = kind.env_key();
+        let scope = match (&instance, opaque) {
+            (Some(id), _) => self
+                .membranes
+                .rescope(&key, id, extra)
+                .map_err(|e| Denied::InvalidScope(e.to_string()))?,
+            (None, true) => {
+                let narrowed = scope.narrowed(extra);
+                opaque_scope_ok(&narrowed).map_err(Denied::InvalidScope)?;
+                narrowed
+            }
+            (None, false) => {
+                return Err(Denied::InvalidScope(format!(
+                    "no admission environment for `{key}` capabilities"
+                )))
+            }
+        };
+        let mut changed = vec![token.to_string()];
+        self.set_scope(token, scope);
+        // Every descendant, nearest first.
+        let mut frontier = vec![token.to_string()];
+        let mut fail_closed = Vec::new();
+        while let Some(parent) = frontier.pop() {
+            let children: Vec<String> = self
+                .grants
+                .iter()
+                .filter(|(_, g)| g.parent.as_deref() == Some(parent.as_str()))
+                .map(|(t, _)| t.clone())
+                .collect();
+            for child in children {
+                let (c_instance, c_scope) = match self.grants.get(&child) {
+                    Some(g) => (g.instance.clone(), g.scope.clone()),
+                    None => continue,
+                };
+                let next = match &c_instance {
+                    Some(id) => self.membranes.rescope(&key, id, extra).ok(),
+                    None => Some(c_scope.narrowed(extra)),
+                };
+                match next {
+                    Some(next) => {
+                        self.set_scope(&child, next);
+                        changed.push(child.clone());
+                        frontier.push(child);
+                    }
+                    // The clause compiled for the parent, so it compiles for
+                    // the child; if it somehow does not, the child must not
+                    // stay wider than its parent.
+                    None => fail_closed.push(child),
+                }
+            }
+        }
+        for t in &changed {
+            self.record(t);
+            if self.persists(t) {
+                self.persist_grant(t);
+            }
+        }
+        for t in fail_closed {
+            tracing::warn!(token = %t, "a descendant could not be rescoped; revoked");
+            self.revoke(&t);
+        }
+        Ok(())
+    }
+
+    fn set_scope(&mut self, token: &str, scope: EzScope) {
+        if let Some(g) = self.grants.get_mut(token) {
+            g.summary = summarize_scoped(&g.kind, &scope);
+            g.scope = scope;
+        }
+    }
+
+    /// Whether a grant has a durable row: an application holds it, or a
+    /// certificate names it.
+    fn persists(&self, token: &str) -> bool {
+        self.grants.get(token).is_some_and(|g| g.app.is_some())
+            || self.sturdy.values().any(|t| t == token)
+    }
+
+    /// Persist certified and application-held grants in `store` from now
+    /// on, and bring back the ones a previous run persisted (expired rows are
+    /// dropped), with their sturdy references, so certificates issued before
+    /// a restart still redeem. Membrane instances are re-minted from the
+    /// stored scopes, parents before children and each child under its
+    /// parent, so a lineage's budgets still bind together after a restart.
+    /// The feed resumes above the revisions a previous run handed out.
     pub async fn restore(this: &Arc<Mutex<Self>>, store: &crate::store::Store) {
+        // The writer exists before anything is read, so the stale-row deletes
+        // below are ordered with every later write.
+        let writer = Writer::spawn(store.clone());
         let rows = match store.state_list("broker", "grant:").await {
             Ok(rows) => rows,
             Err(err) => {
@@ -873,76 +1646,199 @@ impl<K: GrantKind> GrantStore<K> {
                 Vec::new()
             }
         };
+        let high_water: u64 = match store.state_get("broker", REVISION_KEY).await {
+            Ok(Some(bytes)) => String::from_utf8_lossy(&bytes).trim().parse().unwrap_or(0),
+            Ok(None) => 0,
+            Err(err) => {
+                tracing::warn!(?err, "could not read the feed's high-water mark");
+                0
+            }
+        };
         let now_unix = unix_now();
         let mut stale = Vec::new();
+        // Parse every row first: a child can only be minted under its parent
+        // once the parent is.
+        let mut pending: HashMap<String, (String, DurableGrant)> = HashMap::new();
+        for (key, bytes) in rows {
+            let token = key.trim_start_matches("grant:").to_string();
+            match serde_json::from_slice::<DurableGrant>(&bytes) {
+                Ok(row) if row.expires_unix > now_unix => {
+                    pending.insert(token, (key, row));
+                }
+                _ => stale.push(key),
+            }
+        }
         {
             let mut me = this.lock().unwrap();
-            for (key, bytes) in rows {
-                let token = key.trim_start_matches("grant:").to_string();
-                let Ok(row) = serde_json::from_slice::<DurableGrant>(&bytes) else {
-                    stale.push(key);
-                    continue;
-                };
-                if row.expires_unix <= now_unix {
-                    stale.push(key);
-                    continue;
+            let mut max_revision = high_water;
+            // Tokens whose rows were dropped: their children go too, as a
+            // revocation would have taken them.
+            let mut dropped: HashSet<String> = HashSet::new();
+            while !pending.is_empty() {
+                // Every row whose parent is not still waiting: a root, a
+                // child of a restored or dropped grant, or one whose parent
+                // was never persisted (minted as a root, as before).
+                let ready: Vec<String> = pending
+                    .iter()
+                    .filter(|(_, (_, row))| {
+                        row.parent.as_ref().is_none_or(|p| !pending.contains_key(p))
+                    })
+                    .map(|(t, _)| t.clone())
+                    .collect();
+                if ready.is_empty() {
+                    // A cycle of parents cannot be written; drop what is left.
+                    for (_, (key, _)) in pending.drain() {
+                        stale.push(key);
+                    }
+                    break;
                 }
-                let Some(kind) = K::from_json(&row.kind) else {
-                    stale.push(key);
-                    continue;
-                };
-                let tag = kind.env_key();
-                let tag = tag.as_str();
-                let instance = if me.membranes.has(tag) {
-                    match me.membranes.mint(tag, &row.scope) {
-                        Ok(id) => Some(id),
+                for token in ready {
+                    let Some((key, row)) = pending.remove(&token) else {
+                        continue;
+                    };
+                    if row.parent.as_ref().is_some_and(|p| dropped.contains(p)) {
+                        dropped.insert(token);
+                        stale.push(key);
+                        continue;
+                    }
+                    let parent_instance = row
+                        .parent
+                        .as_ref()
+                        .and_then(|p| me.grants.get(p))
+                        .and_then(|g| g.instance.clone());
+                    match me.restore_row(&token, row, parent_instance, now_unix) {
+                        Some(revision) => max_revision = max_revision.max(revision),
+                        None => {
+                            dropped.insert(token);
+                            stale.push(key);
+                        }
+                    }
+                }
+            }
+            for key in stale {
+                writer.send(WriteOp::Delete(key));
+            }
+            me.writer = Some(writer);
+            me.feed.revision = max_revision;
+            me.reserve_revisions();
+        }
+        if let Err(err) = GrantStore::flushed(this).await {
+            tracing::warn!(%err, "restoring grants: a write did not land");
+        }
+    }
+
+    /// Bring one persisted row back (under its parent's instance when it has
+    /// one), with the rules issuing uses. Returns its revision, or `None`
+    /// when it can no longer be admitted and is dropped.
+    fn restore_row(
+        &mut self,
+        token: &str,
+        row: DurableGrant,
+        parent_instance: Option<ezcap::InstanceId>,
+        now_unix: u64,
+    ) -> Option<u64> {
+        let kind = K::from_json(&row.kind)?;
+        // The same rules as issuing: a scope that no longer compiles, a
+        // declared kind whose declaration is gone, and a restricted scope
+        // with no environment are all dropped, never kept with nothing to
+        // admit them (which would admit everything).
+        let admission = match self.admission_for(&kind, &row.scope) {
+            Ok(Admission::Instance(id)) => match parent_instance {
+                // The lineage, restored: the root minted for the check goes,
+                // and the child is minted under its parent, scope as stored.
+                Some(parent) => {
+                    let key = kind.env_key();
+                    self.membranes.revoke(&key, &id);
+                    match self.membranes.mint_child(&key, &parent, &row.scope) {
+                        Ok(child) => Admission::Instance(child),
                         Err(err) => {
                             tracing::warn!(
                                 ?err,
                                 token,
-                                "persisted grant's scope no longer compiles; dropped"
+                                "a persisted child no longer mints under its parent; dropped"
                             );
-                            stale.push(key);
-                            continue;
+                            return None;
                         }
                     }
-                } else {
-                    None
-                };
-                let (kind_s, id, display_name) = row.principal;
-                me.grants.insert(
-                    token.clone(),
-                    Grant {
-                        kind,
-                        scope: row.scope,
-                        instance,
-                        parent: row.parent,
-                        summary: row.summary,
-                        expires: Instant::now() + Duration::from_secs(row.expires_unix - now_unix),
-                        principal: Principal {
-                            kind: principal_kind_parse(&kind_s),
-                            id,
-                            display_name,
-                        },
-                        cancel: CancellationToken::new(),
-                        remote: None,
-                        via: row.via,
-                    },
-                );
-                for sturdy in row.sturdy {
-                    me.sturdy.insert(sturdy, token.clone());
                 }
+                None => Admission::Instance(id),
+            },
+            Ok(other) => other,
+            Err(denied) => {
+                tracing::warn!(
+                    ?denied,
+                    token,
+                    "a persisted grant can no longer be admitted; dropped"
+                );
+                return None;
             }
-            me.persist = Some(store.clone());
+        };
+        let (instance, opaque) = match admission {
+            Admission::Instance(id) => (Some(id), false),
+            Admission::Opaque => (None, true),
+            Admission::Unrestricted => (None, false),
+        };
+        let (kind_s, id, display_name) = row.principal;
+        self.grants.insert(
+            token.to_string(),
+            Grant {
+                kind,
+                scope: row.scope,
+                instance,
+                opaque,
+                app: row.app,
+                subject: row.subject,
+                revision: row.revision,
+                parent: row.parent,
+                summary: row.summary,
+                expires: Instant::now() + Duration::from_secs(row.expires_unix - now_unix),
+                principal: Principal {
+                    kind: principal_kind_parse(&kind_s),
+                    id,
+                    display_name,
+                },
+                cancel: CancellationToken::new(),
+                remote: None,
+                via: row.via,
+            },
+        );
+        for sturdy in row.sturdy {
+            self.sturdy.insert(sturdy, token.to_string());
         }
-        for key in stale {
-            let _ = store.state_delete("broker", &key).await;
-        }
+        Some(row.revision)
     }
 
-    /// Write (or rewrite) a certified grant's durable row.
+    /// Revoke every grant held for an application `registered` does not
+    /// accept: one removed, or given by configuration last run and not this
+    /// one. Called once applications, declarations and grants are restored;
+    /// answers once the revocations are durable.
+    pub async fn revoke_unregistered(
+        this: &Arc<Mutex<Self>>,
+        registered: impl Fn(&str) -> bool,
+    ) -> Result<usize, String> {
+        let (count, flush) = {
+            let mut me = this.lock().unwrap();
+            let orphans: Vec<String> = me
+                .grants
+                .iter()
+                .filter(|(_, g)| g.app.as_deref().is_some_and(|a| !registered(a)))
+                .map(|(t, _)| t.clone())
+                .collect();
+            let mut count = 0;
+            for token in orphans {
+                if me.revoke(&token) {
+                    count += 1;
+                }
+            }
+            (count, me.flush())
+        };
+        flush.await.map(|()| count)
+    }
+
+    /// Write (or rewrite) a grant's durable row, in order behind every
+    /// earlier write.
     fn persist_grant(&self, token: &str) {
-        let Some(store) = &self.persist else { return };
+        let Some(writer) = &self.writer else { return };
         let Some(grant) = self.grants.get(token) else {
             return;
         };
@@ -965,30 +1861,23 @@ impl<K: GrantKind> GrantStore<K> {
                 .map(|(s, _)| s.clone())
                 .collect(),
             via: grant.via.clone(),
+            app: grant.app.clone(),
+            subject: grant.subject.clone(),
+            revision: grant.revision,
         };
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
         };
-        let store = store.clone();
-        let key = format!("grant:{token}");
-        spawn_persist(async move {
-            if let Err(err) = store.state_set("broker", &key, &json).await {
-                tracing::warn!(?err, "could not persist a certified grant");
-            }
-        });
+        writer.send(WriteOp::Set(format!("grant:{token}"), json));
     }
 
-    /// Drop the durable rows of revoked grants.
+    /// Drop the durable rows of revoked grants (every one, persisted or not:
+    /// a delete of an absent row is harmless, and this way none is missed).
     fn unpersist(&self, tokens: Vec<String>) {
-        let Some(store) = &self.persist else { return };
-        let store = store.clone();
-        spawn_persist(async move {
-            for token in tokens {
-                let _ = store
-                    .state_delete("broker", &format!("grant:{token}"))
-                    .await;
-            }
-        });
+        let Some(writer) = &self.writer else { return };
+        for token in tokens {
+            writer.send(WriteOp::Delete(format!("grant:{token}")));
+        }
     }
 
     /// Admit one call on a grant: the grant must be live, and its `allow`
@@ -1001,9 +1890,15 @@ impl<K: GrantKind> GrantStore<K> {
             if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
                 return Err(Denied::Revoked);
             }
+            if grant.opaque {
+                return Err(opaque_denied());
+            }
+            if grant.instance.is_none() && !is_unrestricted(&grant.scope) {
+                return Err(no_environment(&grant.kind.env_key()));
+            }
             (grant.kind.env_key(), grant.instance.clone())
         };
-        // No environment for this kind ⇒ the scope was unrestricted by construction.
+        // No environment and an unrestricted scope: a plain grant.
         let Some(id) = instance else { return Ok(()) };
         match self.membranes.admit(&tag, &id, &call) {
             Ok(()) => Ok(()),
@@ -1020,8 +1915,15 @@ impl<K: GrantKind> GrantStore<K> {
         if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
             return Err(Denied::Revoked);
         }
+        if grant.opaque {
+            return Err(opaque_denied());
+        }
         let Some(id) = &grant.instance else {
-            return Ok(());
+            return if is_unrestricted(&grant.scope) {
+                Ok(())
+            } else {
+                Err(no_environment(&grant.kind.env_key()))
+            };
         };
         if self.membranes.admit_event(&grant.kind.env_key(), id) {
             Ok(())
@@ -1046,10 +1948,10 @@ impl<K: GrantKind> GrantStore<K> {
         &mut self,
         token: &str,
         extra: Narrowing,
-        holder: Option<Principal>,
+        holder: Option<Holder>,
         until: Option<Instant>,
     ) -> Result<String, Denied> {
-        let (kind, scope, instance, principal, expires, cancel, via, remote) = {
+        let (kind, scope, instance, opaque, holder, expires, cancel, via, remote) = {
             let parent = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
             if parent.expires <= Instant::now() || parent.cancel.is_cancelled() {
                 return Err(Denied::Revoked);
@@ -1058,7 +1960,12 @@ impl<K: GrantKind> GrantStore<K> {
                 parent.kind.clone(),
                 parent.scope.narrowed(&extra),
                 parent.instance.clone(),
-                holder.unwrap_or_else(|| parent.principal.clone()),
+                parent.opaque,
+                holder.unwrap_or_else(|| Holder {
+                    principal: parent.principal.clone(),
+                    app: parent.app.clone(),
+                    subject: parent.subject.clone(),
+                }),
                 until.map_or(parent.expires, |u| u.min(parent.expires)),
                 parent.cancel.child_token(),
                 parent.via.clone(),
@@ -1078,6 +1985,15 @@ impl<K: GrantKind> GrantStore<K> {
                     .narrow(tag, &parent_id, &extra)
                     .map_err(|e| Denied::InvalidScope(e.to_string()))?,
             ),
+            None if opaque => {
+                if !extra.is_closed() {
+                    return Err(Denied::InvalidScope(
+                        "a clause is not a closed expression".to_string(),
+                    ));
+                }
+                opaque_scope_ok(&scope).map_err(Denied::InvalidScope)?;
+                None
+            }
             None if is_unrestricted(&scope) => None,
             None => {
                 return Err(Denied::InvalidScope(format!(
@@ -1087,27 +2003,42 @@ impl<K: GrantKind> GrantStore<K> {
         };
         let summary = summarize_scoped(&kind, &scope);
         let child = mint_token();
+        let app_held = holder.app.is_some();
         self.grants.insert(
             child.clone(),
             Grant {
                 kind,
                 scope,
                 instance,
+                opaque,
+                app: holder.app,
+                subject: holder.subject,
+                revision: 0,
                 parent: Some(token.to_string()),
                 summary,
                 expires,
-                principal,
+                principal: holder.principal,
                 cancel,
                 remote,
                 via,
             },
         );
+        if app_held {
+            self.record(&child);
+            self.persist_grant(&child);
+        }
         Ok(child)
     }
 
     /// This broker's public key.
     pub fn identity(&self) -> ezcap::PublicKey {
         self.identity.public()
+    }
+
+    /// Sign `domain ‖ parts…` with this broker's key: the daemon's half of
+    /// an application handshake (see [`crate::applications`]).
+    pub fn sign_message(&self, domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
+        self.identity.sign_message(domain, parts)
     }
 
     /// Install the daemon's persisted signing key (certificates issued before
@@ -1156,7 +2087,7 @@ impl<K: GrantKind> GrantStore<K> {
         &mut self,
         cert: &str,
         presented: &Presented,
-        holder: Principal,
+        holder: Holder,
     ) -> Result<String, Denied> {
         let cert = Certificate::decode(cert).map_err(|e| {
             tracing::info!(error = %e, "certificate refused");
@@ -1210,22 +2141,16 @@ impl<K: GrantKind> GrantStore<K> {
         principal: Principal,
         via: Vec<String>,
     ) -> Result<String, Denied> {
-        let token = self.issue_scoped(kind, scope, summary, ttl, principal)?;
-        if let Some(grant) = self.grants.get_mut(&token) {
-            grant.via = via;
-        }
-        Ok(token)
+        self.issue_for(kind, scope, summary, ttl, Holder::principal(principal), via)
     }
 
     /// The components a grant is provided through, outermost first; empty
     /// for the native implementation alone.
-    /// Whether `token` is a live grant held by `principal` (same kind and id).
-    pub fn held_by(&self, token: &str, principal: &Principal) -> bool {
+    /// Whether `token` is a live grant held by `holder`: the same principal
+    /// kind and id, application and subject.
+    pub fn held_by(&self, token: &str, holder: &Holder) -> bool {
         self.grants.get(token).is_some_and(|g| {
-            g.expires > Instant::now()
-                && !g.cancel.is_cancelled()
-                && g.principal.id == principal.id
-                && principal_kind_str(g.principal.kind) == principal_kind_str(principal.kind)
+            g.expires > Instant::now() && !g.cancel.is_cancelled() && holder.holds(g)
         })
     }
 
@@ -1254,10 +2179,10 @@ impl<K: GrantKind> GrantStore<K> {
         scope: EzScope,
         summary: String,
         ttl: Duration,
-        holder: Principal,
+        holder: Holder,
         remote: Remote,
     ) -> Result<String, Denied> {
-        let token = self.issue_scoped(kind, scope, summary, ttl, holder)?;
+        let token = self.issue_for(kind, scope, summary, ttl, holder, Vec::new())?;
         if let Some(grant) = self.grants.get_mut(&token) {
             grant.remote = Some(remote);
         }
@@ -1327,6 +2252,13 @@ impl<K: GrantKind> GrantStore<K> {
                 via: g.via.clone(),
                 icon: crate::capabilities::icon_for(g.kind.tag()).to_string(),
                 expires_in_secs: g.expires.saturating_duration_since(now).as_secs(),
+                forever: lapses_never(g.expires),
+                app: g.app.clone(),
+                subject: g.subject.clone(),
+                kind: g.kind.path(),
+                scope: ScopeText::of(&g.scope),
+                scope_cel: g.scope.clone(),
+                opaque: g.opaque,
             })
             .collect()
     }
@@ -1336,6 +2268,11 @@ impl<K: GrantKind> GrantStore<K> {
     pub fn revoke(&mut self, id: &str) -> bool {
         match self.grants.remove(id) {
             Some(grant) => {
+                let mut logged: Vec<(String, String)> = grant
+                    .app
+                    .iter()
+                    .map(|app| (app.clone(), id.to_string()))
+                    .collect();
                 grant.cancel.cancel();
                 if let Some(instance) = &grant.instance {
                     self.membranes.revoke(&grant.kind.env_key(), instance);
@@ -1352,7 +2289,11 @@ impl<K: GrantKind> GrantStore<K> {
                         .map(|(t, _)| t.clone())
                         .collect();
                     for child in children {
-                        self.grants.remove(&child);
+                        if let Some(g) = self.grants.remove(&child) {
+                            if let Some(app) = g.app {
+                                logged.push((app, child.clone()));
+                            }
+                        }
                         removed.push(child.clone());
                         gone.push(child);
                     }
@@ -1361,6 +2302,9 @@ impl<K: GrantKind> GrantStore<K> {
                 let grants = &self.grants;
                 self.sturdy.retain(|_, token| grants.contains_key(token));
                 self.unpersist(removed);
+                for (app, token) in logged {
+                    self.record_revoked(&app, &token);
+                }
                 true
             }
             None => false,
@@ -1395,21 +2339,67 @@ impl<K: GrantKind> GrantStore<K> {
 /// the origin must re-consent instead of silently re-pairing on its next request. This
 /// is what the consent app's "Revoke" button should do — otherwise revocation only
 /// drops the live token and a remembered site re-acquires the grant on the next page
-/// load. Returns whether a grant was live.
-pub fn revoke_and_unpair<K: GrantKind>(
+/// load. Returns whether a grant was live, once the revocation is durable,
+/// or the write's failure.
+pub async fn revoke_and_unpair<K: GrantKind>(
     grants: &Arc<Mutex<GrantStore<K>>>,
     pairings: &Arc<Mutex<Pairings>>,
     id: &str,
-) -> bool {
-    let target = grants.lock().unwrap().grant_target(id);
-    let revoked = grants.lock().unwrap().revoke(id);
-    if let Some((Some(origin), want, scope)) = target {
-        pairings
-            .lock()
-            .unwrap()
-            .revoke_capability(&origin, &want, &scope);
-    }
-    revoked
+) -> Result<bool, String> {
+    let (revoked, flush) = {
+        let mut g = grants.lock().unwrap();
+        let target = g.grant_target(id);
+        let revoked = g.revoke(id);
+        if let Some((Some(origin), want, scope)) = target {
+            pairings
+                .lock()
+                .unwrap()
+                .revoke_capability(&origin, &want, &scope);
+        }
+        (revoked, g.flush())
+    };
+    // The grant is gone either way; a failed write means it would come
+    // back at a restart, which the caller must hear.
+    flush.await.map(|()| revoked)
+}
+
+/// Narrow a grant in place (the tray's "narrow"): [`GrantStore::rescope`],
+/// and for a web origin's grant, forget the pairing that covers it, as
+/// revoking does. Otherwise the origin's next request would present the
+/// pairing for the wider scope and be issued it again without anyone being
+/// asked. Answers once the change is durable.
+pub async fn rescope_and_unpair<K: GrantKind>(
+    grants: &Arc<Mutex<GrantStore<K>>>,
+    pairings: &Arc<Mutex<Pairings>>,
+    id: &str,
+    extra: &Narrowing,
+) -> Result<(), Denied> {
+    let flush = {
+        let mut g = grants.lock().unwrap();
+        let target = g.grant_target(id);
+        g.rescope(id, extra)?;
+        if let Some((Some(origin), want, scope)) = target {
+            pairings
+                .lock()
+                .unwrap()
+                .revoke_capability(&origin, &want, &scope);
+        }
+        g.flush()
+    };
+    flush.await.map_err(|e| not_persisted(&e))
+}
+
+/// What admitting a call on an opaque grant answers: its clauses run over
+/// an environment only its application has.
+fn opaque_denied() -> Denied {
+    Denied::Unsupported(
+        "this grant is scoped by its application, which admits its calls".to_string(),
+    )
+}
+
+/// What admitting a call on a restricted grant with no environment answers.
+fn no_environment(key: &str) -> Denied {
+    Denied::Unsupported(format!("no admission environment for `{key}` capabilities"))
 }
 
 /// Where broker state (pairings, hosts) persists. The store is the durable
@@ -1873,6 +2863,7 @@ fn kind_tag(want: &CapabilityKind) -> &'static str {
         CapabilityKind::Terminal(_) => "terminal",
         CapabilityKind::Inference(_) => "inference",
         CapabilityKind::Component(_) => "component",
+        CapabilityKind::Provided(_) => "provided",
     }
 }
 
@@ -1949,6 +2940,10 @@ fn summarize(want: &CapabilityKind) -> String {
             }
         }
         CapabilityKind::Component(c) => format!("{} (a component from the store)", c.provides),
+        CapabilityKind::Provided(p) => match &p.pinned {
+            Some(pinned) => format!("{} for {pinned} (provided by {})", p.kind, p.app),
+            None => format!("{} (provided by {})", p.kind, p.app),
+        },
     }
 }
 
@@ -2084,8 +3079,21 @@ fn principal_from_origin(origin: Option<&str>) -> Principal {
 }
 
 /// The principal a transport context proves: a browser-attested origin, a
-/// QUIC-authenticated peer key, or — with neither — the anonymous local peer.
+/// QUIC-authenticated peer key, an established native application, or —
+/// with none — the anonymous local peer.
+///
+/// An origin wins over an application. The transports never produce both
+/// (a socket whose handshake carried an `Origin` is never bound to an
+/// application), and if one ever did, the page is the weaker claim to
+/// authority, so it is the one that is honoured.
 pub fn principal_of(cx: &impl AsOrigin) -> Principal {
+    if let (None, Some(app)) = (cx.origin(), cx.application()) {
+        return Principal {
+            kind: PrincipalKind::InstalledApp,
+            id: app.to_string(),
+            display_name: Some(app.to_string()),
+        };
+    }
     match (cx.origin(), cx.peer()) {
         (Some(o), _) => principal_from_origin(Some(o)),
         (None, Some(peer)) => Principal {
@@ -2106,6 +3114,17 @@ pub fn anonymous_principal() -> Principal {
     }
 }
 
+/// The consent prompt's label for whoever a context proves.
+pub(crate) fn principal_label_of(cx: &impl AsOrigin) -> String {
+    principal_label(&principal_of(cx))
+}
+
+/// A narrowing off the wire (see `narrowing_from_wire`), for the other
+/// interfaces in this crate.
+pub(crate) fn narrowing_of_wire(s: &ScopeWire) -> Narrowing {
+    narrowing_from_wire(s)
+}
+
 /// A human-legible label for the consent prompt + audit log.
 fn principal_label(p: &Principal) -> String {
     match p.kind {
@@ -2114,33 +3133,53 @@ fn principal_label(p: &Principal) -> String {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::broker::Handler<C>
-    for BrokerProvider
-{
-    async fn request(
-        &self,
-        cx: C,
-        want: CapabilityKind,
-        reason: String,
-        pairing: Option<String>,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
-        let unrestricted = ScopeWire {
-            when: "true".to_string(),
-            allow: "true".to_string(),
-        };
-        self.request_scoped(cx, want, unrestricted, reason, pairing)
-            .await
-    }
+/// A grant [`BrokerProvider::consent_and_issue`] issued: its token, a fresh
+/// pairing secret when one was minted, and the grant as its holder sees it,
+/// read under the same lock it was issued under (so its revision is the
+/// issue's, and anything later in the feed is later than it).
+pub(crate) struct Issued {
+    pub token: String,
+    pub pairing: Option<String>,
+    pub held: Option<HeldGrant<CapabilityKind>>,
+}
 
-    async fn request_scoped(
+/// What `applications.request-for` adds to the consent path: the lifetime
+/// its grants get, and a check, run under the grant store's lock at the
+/// moment of issue, that the application is still the registration that
+/// asked (a removal while the human was deciding must not let the grant
+/// through). It must not take the grant store's lock itself.
+pub(crate) struct ForApplication {
+    pub lifetime: Duration,
+    pub still_registered: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl BrokerProvider {
+    /// The consent path every request takes, whoever asks: `broker.request`
+    /// for the transport's principal, `applications.request-for` for an
+    /// application's subject (`application`). Resolves a `process` image,
+    /// checks delegated tokens are `holder`'s, gates unapproved hosts before
+    /// any prompt, fetches a named provider, honours a pairing, asks, and
+    /// issues what was approved to `holder`. A `provided` kind is only ever
+    /// asked for through `request-for` (until serving one opens it to
+    /// others), which names the declaration itself.
+    pub(crate) async fn consent_and_issue(
         &self,
-        cx: C,
+        holder: Holder,
+        origin: Option<String>,
         mut want: CapabilityKind,
-        scope: ScopeWire,
+        scope: EzScope,
         reason: String,
         pairing: Option<String>,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
-        let scope = scope_from_wire(&scope);
+        application: Option<ForApplication>,
+    ) -> Result<Issued, Denied> {
+        if matches!(want, CapabilityKind::Provided(_)) && application.is_none() {
+            // TODO(provided.md): open provided kinds to other requesters once
+            // the daemon serves them.
+            return Err(Denied::Unsupported(
+                "a provided kind is asked for by the application that provides it".to_string(),
+            ));
+        }
+        let lifetime = application.as_ref().map(|a| a.lifetime);
         // Pin `process` to an absolute program path at grant time, so a later `PATH`
         // change can't swap the binary between consent and spawn. A program not found on
         // `PATH` now is refused outright.
@@ -2149,28 +3188,25 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 Some(abs) => p.image = abs.to_string_lossy().into_owned(),
                 None => {
                     tracing::info!(image = %p.image, "process request refused — program not on PATH");
-                    return Ok(Err(Denied::Unsupported(format!(
+                    return Err(Denied::Unsupported(format!(
                         "program not found: {}",
                         p.image
-                    ))));
+                    )));
                 }
             }
         }
 
-        // The requesting principal comes from the transport, not the request body:
-        // the browser-attested `Origin` (which page JS can't forge), never a value
-        // the caller hands us. `None` ⇒ a non-browser / loopback peer.
-        let origin = cx.origin();
-        let principal = principal_of(&cx);
+        let origin = origin.as_deref();
+        let principal = holder.principal.clone();
         // A component may be lent grants the requester holds, for what it
         // imports: each must be live and the requester's own.
         if let CapabilityKind::Component(c) = &want {
             let store = self.store.lock().unwrap();
             for token in &c.delegated {
-                if !store.held_by(token, &principal) {
-                    return Ok(Err(Denied::Unsupported(
+                if !store.held_by(token, &holder) {
+                    return Err(Denied::Unsupported(
                         "a delegated grant is not one you hold".to_string(),
-                    )));
+                    ));
                 }
             }
         }
@@ -2188,13 +3224,13 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         if matches!(
             principal.kind,
             PrincipalKind::WebOrigin | PrincipalKind::Peer
-        ) && principal.id != "local"
+        ) && !is_anonymous(&principal)
         {
             let mut hosts = self.hosts.lock().unwrap();
             if !hosts.is_allowed(&principal.id) {
                 hosts.record_seen(&principal.id, kind);
                 tracing::info!(requester = %principal.id, kind, "request from an unapproved host — recorded, not prompted");
-                return Ok(Err(Denied::NotAuthorized));
+                return Err(Denied::NotAuthorized);
             }
         }
 
@@ -2210,13 +3246,13 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                     Some(components) => {
                         if let Err(e) = components.ensure(hash.clone(), c.source.clone()).await {
                             tracing::info!(%hash, source = ?c.source, "component request refused: {e}");
-                            return Ok(Err(Denied::NoProvider));
+                            return Err(Denied::NoProvider);
                         }
                     }
                     None if c.source.is_some() => {
-                        return Ok(Err(Denied::Unsupported(
+                        return Err(Denied::Unsupported(
                             "this daemon does not fetch components".to_string(),
-                        )));
+                        ));
                     }
                     None => {}
                 }
@@ -2231,15 +3267,16 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         if let (Some(o), Some(s)) = (origin, pairing.as_deref()) {
             if self.pairings.lock().unwrap().check(s, o, &want, &scope) {
                 tracing::info!(origin = %o, kind, "paired — consent skipped");
-                let issued = self
-                    .store
-                    .lock()
-                    .unwrap()
-                    .issue_scoped(want, scope, summary, GRANT_TTL, principal);
-                return Ok(issued.map(|token| GrantReply {
-                    token,
-                    pairing: None,
-                }));
+                return self.issue_now(
+                    want,
+                    scope,
+                    summary,
+                    lifetime.unwrap_or(GRANT_TTL),
+                    holder,
+                    Vec::new(),
+                    None,
+                    application.as_ref(),
+                );
             }
         }
 
@@ -2252,7 +3289,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         {
             Decision::Deny(denied) => {
                 tracing::info!(%requester, %summary, %reason, "consent denied");
-                Ok(Err(denied))
+                Err(denied)
             }
             Decision::Approve {
                 grant,
@@ -2289,20 +3326,107 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 };
                 let granted_summary = summarize_scoped(&grant, &scope);
                 tracing::info!(%requester, summary = %granted_summary, %reason, remember, paired = new_secret.is_some(), "consent granted");
-                let issued = self.store.lock().unwrap().issue_scoped_via(
+                self.issue_now(
                     grant,
                     scope,
                     granted_summary,
-                    ttl,
-                    principal,
+                    lifetime.unwrap_or(ttl),
+                    holder,
                     via,
-                );
-                Ok(issued.map(|token| GrantReply {
-                    token,
-                    pairing: new_secret,
-                }))
+                    new_secret,
+                    application.as_ref(),
+                )
             }
         }
+    }
+
+    /// Issue under one lock and read the holder's view under the same.
+    fn issue_now(
+        &self,
+        kind: CapabilityKind,
+        scope: EzScope,
+        summary: String,
+        ttl: Duration,
+        holder: Holder,
+        via: Vec<String>,
+        pairing: Option<String>,
+        application: Option<&ForApplication>,
+    ) -> Result<Issued, Denied> {
+        let mut store = self.store.lock().unwrap();
+        if application.is_some_and(|a| !(a.still_registered)()) {
+            return Err(Denied::NotAuthorized);
+        }
+        let token = store.issue_for(kind, scope, summary, ttl, holder, via)?;
+        let held = store.held_grant(&token);
+        Ok(Issued {
+            token,
+            pairing,
+            held,
+        })
+    }
+
+    /// Ask the human about `want` for `requester` and say whether they
+    /// approved: for a decision that issues nothing here (registering an
+    /// application).
+    pub(crate) async fn ask(&self, want: &Want, reason: &str, requester: &str) -> bool {
+        matches!(
+            self.consent
+                .decide(want, &EzScope::unrestricted(), reason, requester)
+                .await,
+            Decision::Approve { .. }
+        )
+    }
+
+    /// The grant store this broker issues into.
+    pub fn grants(&self) -> &Arc<Mutex<GrantStore>> {
+        &self.store
+    }
+}
+
+impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::broker::Handler<C>
+    for BrokerProvider
+{
+    async fn request(
+        &self,
+        cx: C,
+        want: CapabilityKind,
+        reason: String,
+        pairing: Option<String>,
+    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+        let unrestricted = ScopeWire {
+            when: "true".to_string(),
+            allow: "true".to_string(),
+        };
+        self.request_scoped(cx, want, unrestricted, reason, pairing)
+            .await
+    }
+
+    async fn request_scoped(
+        &self,
+        cx: C,
+        want: CapabilityKind,
+        scope: ScopeWire,
+        reason: String,
+        pairing: Option<String>,
+    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+        // The requesting principal comes from the transport, not the request body:
+        // the browser-attested `Origin` (which page JS can't forge), never a value
+        // the caller hands us. `None` ⇒ a non-browser / loopback peer.
+        let issued = self
+            .consent_and_issue(
+                Holder::of(&cx),
+                cx.origin().map(str::to_string),
+                want,
+                scope_from_wire(&scope),
+                reason,
+                pairing,
+                None,
+            )
+            .await;
+        Ok(issued.map(|i| GrantReply {
+            token: i.token,
+            pairing: i.pairing,
+        }))
     }
 
     async fn certify(
@@ -2334,7 +3458,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         // The redeemer is whoever the transport proved: the certificate's
         // audience is checked against exactly that, and the grant binds to it.
         let presented = cx.presented();
-        let holder = principal_of(&cx);
+        let holder = Holder::of(&cx);
         let issued = self.store.lock().unwrap().redeem(&cert, &presented, holder);
         Ok(issued.map(|token| GrantReply {
             token,
@@ -2356,7 +3480,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         if matches!(
             principal.kind,
             PrincipalKind::WebOrigin | PrincipalKind::Peer
-        ) && principal.id != "local"
+        ) && !is_anonymous(&principal)
         {
             let mut hosts = self.hosts.lock().unwrap();
             if !hosts.is_allowed(&principal.id) {
@@ -2441,7 +3565,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
                 "no peer transport: this daemon cannot reach other brokers".to_string(),
             )));
         };
-        let holder = principal_of(&cx);
+        let holder = Holder::of(&cx);
         let (token, detail) = match remote.redeem_at(locator.clone(), cert).await {
             Ok(Ok(v)) => v,
             Ok(Err(denied)) => return Ok(Err(denied)),
@@ -2473,17 +3597,14 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         // `grant-info.id` is the bearer token, so this lists only what the
         // caller's own principal holds: every principal's grants together
         // would hand any connected page every other origin's tokens.
-        let caller = principal_of(&cx);
+        let caller = Holder::of(&cx);
         let store = self.store.lock().unwrap();
         let now = Instant::now();
         Ok(store
             .grants
             .iter()
             .filter(|(_, g)| g.expires > now && !g.cancel.is_cancelled())
-            .filter(|(_, g)| {
-                g.principal.id == caller.id
-                    && principal_kind_str(g.principal.kind) == principal_kind_str(caller.kind)
-            })
+            .filter(|(_, g)| caller.holds(g))
             .map(|(id, g)| GrantInfo {
                 id: id.clone(),
                 holder: g.principal.clone(),
@@ -2570,6 +3691,9 @@ pub async fn serve_tcp(listener: TcpListener, provider: BrokerProvider) -> anyho
 }
 
 #[cfg(test)]
+mod grant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2591,6 +3715,7 @@ mod tests {
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         provider
             .request(
@@ -2629,8 +3754,56 @@ mod tests {
             origin: Some("https://evil.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         assert!(provider.granted(stranger).await.unwrap().is_empty());
+    }
+
+    /// An application the transport established is an `installed-app`
+    /// principal of its own: its grants are not the anonymous `local`
+    /// peer's, so a local process without the application's connection
+    /// cannot list (and so cannot use) them. A context carrying an origin as
+    /// well, which no transport produces, is the web origin.
+    #[tokio::test]
+    async fn an_application_is_its_own_principal_and_an_origin_outranks_it() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let app = crate::ReqCtx {
+            app: Some("witmproxy".to_string()),
+            ..Default::default()
+        };
+        let p = principal_of(&app);
+        assert!(matches!(p.kind, PrincipalKind::InstalledApp));
+        assert_eq!(p.id, "witmproxy");
+        assert_eq!(p.display_name.as_deref(), Some("witmproxy"));
+
+        let both = crate::ReqCtx {
+            origin: Some("https://evil.example".to_string()),
+            app: Some("witmproxy".to_string()),
+            ..Default::default()
+        };
+        let p = principal_of(&both);
+        assert!(matches!(p.kind, PrincipalKind::WebOrigin));
+        assert_eq!(p.id, "https://evil.example");
+
+        let provider = BrokerProvider::new(
+            GrantStore::shared(),
+            Consent::AutoApprove,
+            Pairings::shared(),
+        );
+        provider
+            .request(app.clone(), terminal_want(), "a shell".to_string(), None)
+            .await
+            .unwrap()
+            .expect("granted");
+        let held = provider.granted(app).await.unwrap();
+        assert_eq!(held.len(), 1);
+        assert!(matches!(held[0].holder.kind, PrincipalKind::InstalledApp));
+        assert!(provider
+            .granted(crate::ReqCtx::default())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(provider.granted(both).await.unwrap().is_empty());
     }
 
     /// A grant held at another broker stays remote through `narrow` and
@@ -2655,7 +3828,7 @@ mod tests {
                 EzScope::unrestricted(),
                 "process (cargo) @ theo-laptop".into(),
                 Duration::from_secs(600),
-                anonymous_principal(),
+                Holder::principal(anonymous_principal()),
                 remote.clone(),
             )
             .expect("adopted");
@@ -2681,7 +3854,11 @@ mod tests {
         let redeemed = store
             .lock()
             .unwrap()
-            .redeem(&cert, &Presented::default(), anonymous_principal())
+            .redeem(
+                &cert,
+                &Presented::default(),
+                Holder::principal(anonymous_principal()),
+            )
             .expect("redeemed");
         assert_eq!(store.lock().unwrap().remote_of(&redeemed), Some(remote));
     }
@@ -2695,6 +3872,7 @@ mod tests {
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
 
         // Approve once to pair the origin for `terminal`; a fresh secret comes back.
@@ -2741,6 +3919,7 @@ mod tests {
             origin: Some("https://evil.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         assert!(denier
             .request(other, terminal_want(), "n".to_string(), Some(secret))
@@ -2790,6 +3969,7 @@ mod tests {
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -2898,6 +4078,7 @@ mod tests {
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
@@ -3041,8 +4222,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    #[test]
-    fn revoking_a_grant_forgets_its_pairing() {
+    #[tokio::test]
+    async fn revoking_a_grant_forgets_its_pairing() {
         // Pair an origin for filesystem (as approve-with-remember does) + issue a grant
         // bound to it; `revoke_and_unpair` must drop BOTH, so the origin's stored secret
         // no longer skips consent (a page refresh re-prompts instead of re-granting).
@@ -3083,7 +4264,9 @@ mod tests {
             "pairing should be live pre-revoke"
         );
         assert!(
-            revoke_and_unpair(&grants, &pairings, &token),
+            revoke_and_unpair(&grants, &pairings, &token)
+                .await
+                .expect("in memory"),
             "grant should have been live"
         );
         assert!(
@@ -3114,6 +4297,7 @@ mod tests {
             origin: Some("https://site.example".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
 
         // Unapproved: refused *before* consent (even AutoApprove can't grant), and recorded.
@@ -3408,7 +4592,9 @@ mod tests {
                 Narrowing::allow("size(call.args.args) < 2"),
             )
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        GrantStore::flushed(&before)
+            .await
+            .expect("the store takes writes");
 
         // The daemon restarts: a new store with the same identity and database.
         let after = GrantStore::shared();
@@ -3430,7 +4616,9 @@ mod tests {
 
         // Revoking removes the row: a third restart knows nothing of it.
         assert!(after.lock().unwrap().revoke(&token));
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        GrantStore::flushed(&after)
+            .await
+            .expect("the store takes writes");
         let third = GrantStore::shared();
         GrantStore::restore(&third, &db).await;
         assert!(third.lock().unwrap().validate_process(&token).is_err());

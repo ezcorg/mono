@@ -79,6 +79,19 @@ fn daemon_config() -> DaemonConfig {
         iroh: std::env::var("ICANHAZ_IROH")
             .map(|v| v != "0")
             .unwrap_or(true),
+        // Filled in by `run`, which can report a malformed variable in the
+        // window rather than crash.
+        applications: Vec::new(),
+    }
+}
+
+/// `ICANHAZ_APPLICATION`, parsed: the applications configuration names, or
+/// why the variable could not be read (the daemon then starts without them).
+fn configured_applications() -> Result<Vec<(String, ezcap::PublicKey)>, String> {
+    match std::env::var("ICANHAZ_APPLICATION") {
+        Ok(spec) => icanhaz_host::daemon::parse_applications(&spec)
+            .map_err(|e| format!("ICANHAZ_APPLICATION ignored: {e:#}")),
+        Err(_) => Ok(Vec::new()),
     }
 }
 
@@ -92,6 +105,10 @@ pub fn run() {
             consent::check_narrowing,
             consent::list_grants,
             consent::revoke_grant,
+            consent::narrow_grant,
+            consent::check_grant_narrowing,
+            consent::list_applications,
+            consent::remove_application,
             consent::list_capabilities,
             consent::list_pairings,
             consent::forget_pairing,
@@ -162,11 +179,15 @@ pub fn run() {
             let hosts = Hosts::load(hosts_path(), true); // app: strict — unapproved hosts are recorded, not prompted
             app.manage(hosts.clone()); // for the Hosts allowlist section + gating
             let consent = Consent::Surface(pending);
-            let config = daemon_config();
+            let mut config = daemon_config();
             // In-app error surface (banner in the window) — so a daemon failure (e.g. a
             // port already in use) is visible instead of vanishing to stderr.
             let errors = consent::AppErrors::new();
             app.manage(errors.clone());
+            match configured_applications() {
+                Ok(applications) => config.applications = applications,
+                Err(message) => errors.push(message),
+            }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // The store + configured capabilities: opened here so the

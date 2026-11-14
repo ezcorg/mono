@@ -180,9 +180,10 @@ interface applications {
   release: func(token: string) -> result<bool, denied>;
   /// Everything held for a subject: a plugin removed.
   release-subject: func(subject: string) -> result<u32, denied>;
-  held: func() -> result<list<held-grant>, denied>;
+  held: func() -> result<holdings, denied>;
 
   record cursor { epoch: string, revision: u64 }
+  record holdings { cursor: cursor, grants: list<held-grant> }
   variant state { revoked, current(held-grant) }
   record change { revision: u64, token: string, state: state }
   record change-batch {
@@ -392,3 +393,107 @@ Also recorded from the same review, existing before this mission and now
 in SESSION.md: `configuration.configured` is readable by any local
 process (plugin settings, secrets included); `process` and `terminal`
 spawn with the daemon's environment.
+
+## As built (daemon half)
+
+What differs from the design above, and why.
+
+- **WIT.** `record served { interface: … }` does not parse (`interface` is a
+  keyword): it is `%interface` in `wit/applications.wit`, `interface` on the
+  wire and in the bindings. `declare` with a non-empty `serve` is
+  `unsupported` until `provided.md` lands.
+- **Revisions are per process.** The counter starts at 0 in each epoch, and a
+  grant restored at start reports revision 0. A mirror must drop what it
+  remembers of revisions when it is told `lost` for a new epoch (it
+  reconciles from `held` then anyway).
+- **Lineage after a restart.** Restored grants are minted as membrane roots
+  (each row restores on its own), so a child's spend no longer counts against
+  its parent's budget after a restart (counters restart at zero anyway).
+  Rescoping therefore rescopes every descendant's instance by the same clause
+  as well as its text, so a narrowing binds them either way.
+- **Expiry.** `request-for` grants never lapse (`FOREVER`), whatever lifetime
+  the consent window returned: the surfaces cannot tell a lifetime the human
+  chose from their default. A per-request lifetime is a later change.
+- **Handshake details.** `hello` for a name nobody registered is
+  `not-authorized`. `register` from a context with an origin or a peer is
+  `not-authorized` (a page cannot even prompt for a registration). A pending
+  `hello` is not dropped when its socket closes (the transport tells
+  `AppSessions`, not this table); the table is bounded (4,096, oldest
+  dropped), and a second `hello` on a connection replaces the first. A
+  session whose application was removed acts as no one (the registry is
+  checked on every call).
+- **Declarations.** The digest is `sha256:<hex>` of the bytes. Declaring the
+  same bytes with kinds the first declaration lacked adds them beside the
+  existing environments (nothing is replaced); a kind cannot move between
+  typed and opaque under one digest. The "current" declaration (what
+  `request-for` pins a provided grant to) is the most recently declared.
+  Old declarations are dropped when a later `declare` runs and at start,
+  not at the moment their last grant is revoked.
+- **Refusals.** A call on an opaque grant, or on a restricted grant with no
+  instance, is `unsupported`. `release` of a token this application does not
+  hold answers `false`, like an unknown token (no oracle); `restrict` of one
+  is `not-authorized`. Rescoping a grant of a kind with no environment (an
+  unrestricted `sockets` grant) is refused.
+- **Start-up order.** `daemon::run` now restores grants after the store
+  components' environments are registered (and after the applications'
+  declarations): before, a restricted grant on a store component's interface
+  was restored with no environment and admitted everything; now it would be
+  dropped, so the order matters.
+- **The seam.** This branch adds `app: None` to the `ReqCtx` literals in the
+  host's transports so it compiles after the seam commit; the transport side
+  (`app_of(conn)` per invocation, `forget` on close) is the `modes` stream's.
+  `daemon::run` creates its own `AppSessions` in one marked line (`SEAM:`).
+- **Tests over TCP.** The wRPC TCP client opens a connection per invocation,
+  so `applications::serve_tcp_session` stands one listener for one socket:
+  every connection to it carries the listener's connection id and whatever
+  `AppSessions` has bound to it, as the daemon's transports will.
+
+### After the review (fix round)
+
+- **Sessions are bound to a registration.** Each registration has a
+  generation; `prove` records the connection with it, and every call checks
+  the connection's generation is the name's current one, so a socket bound
+  before a `remove` is no one after the name is registered again.
+  `AppSessions` gained `forget_app` (called by `remove`) and `on_forget`
+  hooks, through which a closed socket's pending `hello` and binding go. A
+  context with an application and no connection id (only the in-process
+  transport makes one) is checked for being registered only.
+- **Removal is final, also across a restart.** `remove` drops the
+  application's change log too. After grants are restored,
+  `Applications::settle` revokes every grant held for an application that
+  is not registered now. A configured application's key is now recorded
+  (`broker/app:<name>` with `configured: true`, which registers nothing by
+  itself), so a start can tell the key changed or the application is no
+  longer configured; either is a removal of the old registration (its
+  declarations dropped, its grants revoked).
+- **A removal during consent wins.** `request-for` checks, under the grant
+  store's lock at the moment of issue, that the registration that asked is
+  still the current one.
+- **`provided` only through `request-for`.** `broker.request` and
+  `request-scoped` refuse a `provided` kind before any prompt, whoever asks;
+  `request-for` always names the daemon's own digest.
+- **Failed writes are reported.** The writer remembers a failed write and
+  the next `flush` returns it; `request-for`, `restrict`, `release`,
+  `release-subject`, `declare`, `register`, the tray's revoke and narrow and
+  `remove` answer `unsupported("could not persist: …")` (or an error string
+  in the tray). The change itself stands in memory.
+- **Lineage survives a restart.** Rows are restored parents first and each
+  child is minted under its parent's instance with its stored scope
+  (`ezcap::Membrane::mint_child`: safe without re-deriving the clause,
+  because admission evaluates the parent too). Counters still start at
+  zero. The earlier note that rescope rewrites descendants' instances for
+  this reason still holds and is now belt and braces.
+- **Revisions are monotonic across processes.** A high-water mark
+  (`broker/feed-revision`) is reserved 1,024 ahead and rewritten through
+  the ordered writer when half is used; a start resumes above it, and a
+  restored grant reports the revision its row was written at. The epoch
+  still changes per process (old cursors are `lost`), but a mirror's
+  tombstones keep comparing correctly.
+- **`held` returns `holdings { cursor, grants }`,** both read under one lock.
+- **An application's own grants count as held.** A grant it holds with no
+  subject, including one from `broker.request` on its bound session, is in
+  its `held()` and its feed. This is deliberate: it is the application's,
+  revocable at the tray like the rest, and the mirror must hear of it.
+- **Declarations** are checked, installed and recorded under one lock, and
+  an environment already installed under a key is never replaced.
+- `serve_tcp_session` is behind `cfg(test)` or the `test-helpers` feature.

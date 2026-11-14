@@ -28,6 +28,7 @@ use crate::component_serve::{
 };
 use crate::components::{bindings as components, ComponentsProvider};
 use crate::{AsOrigin, ReqCtx};
+use icanhaz_broker::applications::{bindings as applications, Applications};
 use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
 
 use core::pin::Pin;
@@ -213,6 +214,7 @@ pub fn register_component_envs_for(
 async fn drive<C, S>(
     srv: Arc<S>,
     broker_p: BrokerProvider,
+    apps_p: Applications,
     cfg_p: ConfigurationProvider,
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
@@ -227,6 +229,12 @@ where
     let broker_invs = broker::serve(srv_ref, broker_p)
         .await
         .context("failed to serve broker")?;
+    // Native applications (witmproxy) register, prove a key per connection
+    // and hold their grants here, on every transport: the handshake refuses
+    // a page or a peer itself, so it needs no transport of its own.
+    let app_invs = applications::serve(srv_ref, apps_p)
+        .await
+        .context("failed to serve applications")?;
     let cfg_invs = configuration::serve(srv_ref, cfg_p)
         .await
         .context("failed to serve configuration")?;
@@ -312,6 +320,11 @@ where
             .into_iter()
             .map(|(i, n, s)| s.map(move |r| (i, n, r))),
     );
+    let mut app_i = select_all(
+        app_invs
+            .into_iter()
+            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
+    );
     let mut cfg_i = select_all(
         cfg_invs
             .into_iter()
@@ -328,6 +341,10 @@ where
             Some((i, n, r)) = broker_i.next() => match r {
                 Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
                 Err(err) => tracing::warn!(?err, instance = i, name = n, "broker invocation"),
+            },
+            Some((i, n, r)) = app_i.next() => match r {
+                Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
+                Err(err) => tracing::warn!(?err, instance = i, name = n, "applications invocation"),
             },
             Some((i, n, r)) = cfg_i.next() => match r {
                 Ok(fut) => { tasks.spawn(async move { let _ = fut.await; }); }
@@ -479,6 +496,7 @@ async fn serve_ws_mux(
                         origin: origin.clone(),
                         peer: None,
                         conn,
+                        app: None,
                     };
                     tokio::spawn(async move {
                         if let Err(err) = srv.accept(cx, tx, rx).await {
@@ -503,6 +521,7 @@ async fn serve_ws_mux(
 pub async fn serve_websocket_all(
     listener: TcpListener,
     broker_p: BrokerProvider,
+    apps_p: Applications,
     cfg_p: ConfigurationProvider,
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
@@ -549,6 +568,7 @@ pub async fn serve_websocket_all(
     let res = drive(
         Arc::clone(&srv),
         broker_p,
+        apps_p,
         cfg_p,
         cmp_p,
         capabilities,
@@ -566,6 +586,7 @@ pub async fn serve_websocket_all(
 pub async fn serve_iroh_all(
     endpoint: iroh::Endpoint,
     broker_p: BrokerProvider,
+    apps_p: Applications,
     cfg_p: ConfigurationProvider,
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
@@ -580,6 +601,7 @@ pub async fn serve_iroh_all(
     let res = drive(
         Arc::clone(&srv),
         broker_p,
+        apps_p,
         cfg_p,
         cmp_p,
         capabilities,
@@ -595,6 +617,7 @@ pub async fn serve_webtransport_all(
     bind: SocketAddr,
     identity: wtransport::Identity,
     broker_p: BrokerProvider,
+    apps_p: Applications,
     cfg_p: ConfigurationProvider,
     cmp_p: ComponentsProvider,
     capabilities: CapabilitiesServe,
@@ -649,6 +672,7 @@ pub async fn serve_webtransport_all(
                                     origin: origin.clone(),
                                     peer: None,
                                     conn: Some(id),
+                                    app: None,
                                 },
                                 tx,
                                 rx,
@@ -673,6 +697,7 @@ pub async fn serve_webtransport_all(
     let res = drive(
         Arc::clone(&srv),
         broker_p,
+        apps_p,
         cfg_p,
         cmp_p,
         capabilities,

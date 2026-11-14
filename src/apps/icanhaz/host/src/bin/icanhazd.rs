@@ -21,7 +21,10 @@
 //! `ICANHAZ_CAPABILITIES_DIR` (the shipped capability components), `ICANHAZ_CERT` +
 //! `ICANHAZ_KEY` (PEM paths; a self-signed cert is generated if either is
 //! absent), `ICANHAZ_CONSENT` (`prompt` default · `surface` · `auto` · `deny`),
-//! and `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`).
+//! `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`), and
+//! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated: native
+//! applications known without registering, such as a witmproxy this daemon's
+//! parent started; public keys only, so it is not a secret).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -29,7 +32,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use icanhaz_host::approve::{open_approval_page, serve_approval, PendingConsent};
 use icanhaz_host::broker::{Consent, GrantStore, Hosts, Pairings};
-use icanhaz_host::daemon::{run, DaemonConfig, Services};
+use icanhaz_host::daemon::{parse_applications, run, DaemonConfig, Services};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -126,6 +129,10 @@ async fn main() -> anyhow::Result<()> {
         iroh: std::env::var("ICANHAZ_IROH")
             .map(|v| v != "0")
             .unwrap_or(true),
+        applications: match std::env::var("ICANHAZ_APPLICATION") {
+            Ok(spec) => parse_applications(&spec).context("invalid ICANHAZ_APPLICATION")?,
+            Err(_) => Vec::new(),
+        },
     };
     let services = Services::open().await;
     run(config, grants, pairings, hosts, consent, services).await

@@ -2923,6 +2923,7 @@ mod tests {
                         origin: None,
                         peer: None,
                         conn: Some(conn),
+                        app: None,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }
@@ -3036,6 +3037,7 @@ mod tests {
                         origin: None,
                         peer: None,
                         conn: Some(conn),
+                        app: None,
                     };
                     let _ = srv.accept(cx, tx, rx).await;
                 }

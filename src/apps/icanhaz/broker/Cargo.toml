@@ -9,6 +9,11 @@ description = "icanhaz's consent broker as a library: the grant store (minted in
 [lib]
 path = "src/lib.rs"
 
+[features]
+# `applications::serve_tcp_session`, a loopback serve for an embedding host's
+# tests (witmproxy's); never for serving anyone.
+test-helpers = []
+
 [dependencies]
 anyhow = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net", "io-std", "io-util", "time"] }
@@ -27,6 +32,9 @@ ezcap = { path = "../../../rust/ezcap" }
 # The encrypted store (declared configuration + per-owner state).
 ezdb = { path = "../../../rust/ezdb" }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+sha2 = "0.10"
+getrandom = "0.2"
+base64 = "0.22"
 
 [build-dependencies]
 # build.rs generates the ezcap CEL environments from ../wit (see build.rs).

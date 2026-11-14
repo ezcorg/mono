@@ -1005,6 +1005,7 @@ mod tests {
             origin: Some("https://stranger.example".to_string()),
             peer: None,
             conn: None,
+            app: None,
         };
         let refused = provider
             .add(page.clone(), greeter.clone().into(), None)

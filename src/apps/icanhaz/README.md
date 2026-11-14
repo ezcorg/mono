@@ -73,6 +73,16 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   redeemed at the issuing broker (locally, or over **iroh** from another
   machine) it becomes a grant of the recipient's own, and calls on it are
   forwarded to the broker that holds the source.
+- **Applications.** A native program (witmproxy) registers a name and an
+  Ed25519 public key over `icanhaz:nocap/applications` (consent shows the
+  key's fingerprint), then on each connection answers a signed challenge and
+  checks the daemon's signature against the key it pinned. That binds the
+  connection: it declares the kinds it provides as WIT (each gets an
+  admission environment, or is *opaque* and admitted only by the program),
+  asks for grants on behalf of subjects (its plugins), and follows a change
+  feed (`changes`, a long-poll) to mirror them. The grants live here: the
+  tray lists, narrows in place and revokes them, and they survive a restart.
+  A page or a peer never binds a session.
 
 ## Repository layout
 
@@ -122,7 +132,15 @@ filesystem jail), `ICANHAZ_CAPABILITIES_DIR`, `ICANHAZ_CONSENT`
 `ICANHAZ_HOSTS`, `ICANHAZ_DB` and `ICANHAZ_DB_KEY`, `ICANHAZ_IROH` (`0` to skip
 the peer endpoint), `ICANHAZ_REGISTRY_BIND` to serve the daemon's own OCI
 registry (off unless set), `ICANHAZ_CERT` and `ICANHAZ_KEY` for WebTransport
-TLS, and `ICANHAZ_ECHO=1` for a loopback inference model.
+TLS, `ICANHAZ_ECHO=1` for a loopback inference model, and
+`ICANHAZ_APPLICATION=<name>=<public key>` (comma-separated) for applications
+known without registering (not persisted; public keys, so not a secret).
+
+Grants persist when a certificate names them or an application holds them,
+through one ordered writer: a revocation lands after the issue it revokes,
+and the tray's revoke and narrow answer once the change is on disk. A
+persisted grant whose environment is gone (a declaration removed, a scope
+that no longer compiles) is dropped at restore, never kept unscoped.
 
 ## Tests
 
@@ -193,3 +211,10 @@ provide it, and its settings. A store component's page shows its hash,
 origin, what it provides, and its exports and imports. The daemon's own
 registry credential and the credentials for other registries live under
 Settings.
+
+Each grant lists its holder (an application and the subject it holds the
+grant for, a site, a peer), its kind's interface path and its scope as
+sentences; besides "revoke" it can be narrowed in place (`narrow_grant`,
+validated first by `check_grant_narrowing`), which for a site also forgets
+the pairing that covered the wider scope. Registered applications are listed
+with their key fingerprints; removing one revokes everything it holds.

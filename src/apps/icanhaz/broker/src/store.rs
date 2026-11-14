@@ -209,6 +209,15 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+impl Store {
+    /// Close the pool: every later query fails, as a store that refuses
+    /// writes would. For tests of what a failed write answers.
+    pub(crate) async fn close_for_test(&self) {
+        self.db.pool.close().await;
+    }
+}
+
 /// Today as days since the Unix epoch (UTC): a stable key for per-day counters.
 pub fn today() -> i64 {
     let secs = std::time::SystemTime::now()

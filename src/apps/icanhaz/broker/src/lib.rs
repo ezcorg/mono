@@ -10,6 +10,9 @@
 //!
 //!   - [`broker`]: the grant store, consent, pairings, hosts, certificates,
 //!     the wRPC broker handler and client stubs.
+//!   - [`applications`]: `icanhaz:nocap/applications`, native programs
+//!     (witmproxy) that register a key, prove it per connection, declare
+//!     the kinds they provide, and hold their grants here.
 //!   - [`approve`]: the consent surface (notification + loopback approval page).
 //!   - [`store`]: the durable store (encrypted SQLite): declared configuration
 //!     and per-owner state, so no capability owns a table.
@@ -18,6 +21,7 @@
 //!   - [`capabilities`]: the registry of installed capabilities (id, emoji,
 //!     localizable description).
 
+pub mod applications;
 pub mod approve;
 pub mod broker;
 pub mod capabilities;
@@ -50,6 +54,12 @@ pub struct ReqCtx {
     /// honored on the connection it was minted for. `None` where a transport
     /// carries no connection (the loopback test serves).
     pub conn: Option<u64>,
+    /// The native application this invocation is from, when the transport
+    /// established one: the in-process transport names its embedder
+    /// directly, and a socket carries one once an authenticated handshake
+    /// bound it ([`AppSessions`]). Never set on a connection whose handshake
+    /// carried an `Origin`: a browser page is never an application.
+    pub app: Option<String>,
 }
 
 /// A fresh connection id for a `ReqCtx`, unique for the life of the process.
@@ -71,6 +81,11 @@ pub trait AsOrigin {
     /// The transport connection the invocation arrived on, if the transport
     /// identifies one; what served resource handles are bound to.
     fn connection(&self) -> Option<u64> {
+        None
+    }
+    /// The native application the transport established the caller as, if
+    /// any (see [`ReqCtx::app`]).
+    fn application(&self) -> Option<&str> {
         None
     }
     /// Both, as a certificate's audience is checked against them.
@@ -95,5 +110,134 @@ impl AsOrigin for ReqCtx {
     }
     fn connection(&self) -> Option<u64> {
         self.conn
+    }
+    fn application(&self) -> Option<&str> {
+        self.app.as_deref()
+    }
+}
+
+/// Which native application each live connection was established as.
+///
+/// A socket is anonymous (`local`) when it opens. The authenticated
+/// handshake (`applications.hello` and `prove`: the daemon's signature over
+/// the application's nonce, then the application's over the daemon's, as
+/// ordinary wRPC calls on the socket; see [`applications`]) binds the
+/// connection to the application it proved; every invocation the transport
+/// accepts after that carries the name in [`ReqCtx::app`]. The transport
+/// forgets the binding when the socket closes, so a connection id is never
+/// reused with someone else's name, and removing an application forgets
+/// every connection bound to it. Clones share one table.
+///
+/// Whoever keeps per-connection state of its own beside this table (the
+/// applications registry's pending handshakes) registers a hook with
+/// [`AppSessions::on_forget`], run whenever a connection is forgotten.
+#[derive(Clone, Default)]
+pub struct AppSessions {
+    by_conn: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, String>>>,
+    hooks: std::sync::Arc<std::sync::Mutex<Vec<ForgetHook>>>,
+}
+
+/// Run with a connection id when [`AppSessions::forget`] drops it.
+pub type ForgetHook = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
+
+impl std::fmt::Debug for AppSessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppSessions")
+            .field("by_conn", &*self.table())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AppSessions {
+    /// An empty table.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn table(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<u64, String>> {
+        // A plain map: a panic while holding it cannot leave it inconsistent.
+        self.by_conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// From now on, invocations on `conn` are from `app`. Rebinding a
+    /// connection replaces its name.
+    pub fn bind(&self, conn: u64, app: String) {
+        self.table().insert(conn, app);
+    }
+
+    /// The application `conn` was bound to, if any.
+    pub fn app_of(&self, conn: u64) -> Option<String> {
+        self.table().get(&conn).cloned()
+    }
+
+    /// `conn` closed: drop its binding, and run every [`ForgetHook`].
+    pub fn forget(&self, conn: u64) {
+        self.table().remove(&conn);
+        // Cloned out so a hook can use this table without deadlocking.
+        let hooks: Vec<ForgetHook> = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for hook in hooks {
+            hook(conn);
+        }
+    }
+
+    /// `app` was removed: every connection bound to it is anonymous again.
+    pub fn forget_app(&self, app: &str) {
+        self.table().retain(|_, bound| bound != app);
+    }
+
+    /// Run `hook` with each connection id [`AppSessions::forget`] drops.
+    pub fn on_forget(&self, hook: ForgetHook) {
+        self.hooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook);
+    }
+}
+
+#[cfg(test)]
+mod app_sessions_tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_is_anonymous_until_bound_and_again_once_forgotten() {
+        let sessions = AppSessions::new();
+        let (a, b) = (next_connection(), next_connection());
+        assert_eq!(sessions.app_of(a), None);
+        sessions.bind(a, "witmproxy".to_string());
+        assert_eq!(sessions.app_of(a).as_deref(), Some("witmproxy"));
+        // Another connection is not touched by the binding.
+        assert_eq!(sessions.app_of(b), None);
+        // Clones share the table: the transport and the handshake handler
+        // each hold one.
+        let shared = sessions.clone();
+        shared.bind(b, "notes".to_string());
+        assert_eq!(sessions.app_of(b).as_deref(), Some("notes"));
+        sessions.bind(a, "other".to_string());
+        assert_eq!(sessions.app_of(a).as_deref(), Some("other"));
+        sessions.forget(a);
+        assert_eq!(sessions.app_of(a), None);
+        assert_eq!(shared.app_of(b).as_deref(), Some("notes"));
+        // Forgetting what was never bound is a no-op.
+        sessions.forget(u64::MAX);
+    }
+
+    #[test]
+    fn forgetting_an_application_unbinds_its_connections_and_hooks_hear_of_closes() {
+        let sessions = AppSessions::new();
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        sessions.on_forget({
+            let heard = std::sync::Arc::clone(&heard);
+            std::sync::Arc::new(move |conn| heard.lock().unwrap().push(conn))
+        });
+        let (a, b, c) = (next_connection(), next_connection(), next_connection());
+        sessions.bind(a, "witmproxy".to_string());
+        sessions.bind(b, "witmproxy".to_string());
+        sessions.bind(c, "notes".to_string());
+        sessions.forget_app("witmproxy");
+        assert_eq!(sessions.app_of(a), None);
+        assert_eq!(sessions.app_of(b), None);
+        assert_eq!(sessions.app_of(c).as_deref(), Some("notes"));
+        sessions.forget(c);
+        assert_eq!(*heard.lock().unwrap(), vec![c]);
     }
 }

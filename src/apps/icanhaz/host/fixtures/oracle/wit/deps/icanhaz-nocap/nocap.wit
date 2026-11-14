@@ -31,6 +31,28 @@ interface types {
     /// provided through (`via`, chosen at consent; `provider` is the
     /// requester's suggestion, a store hash, used when the human picks none).
     component(component-request),
+    /// A kind an application registered with the daemon provides and
+    /// admits itself (witmproxy's plugin capabilities): declared to the
+    /// daemon as WIT (`applications.declare`), so its scope is type-checked
+    /// and shown here, and held here, so the tray lists, narrows and revokes
+    /// it. Appended last: the cases above keep their wire values.
+    provided(provided-request),
+  }
+
+  record provided-request {
+    /// A kind path in the application's declared WIT:
+    /// `witmproxy:plugin/capabilities.local-storage-client`.
+    kind: string,
+    /// The application that declared it.
+    app: string,
+    /// What the grant is pinned to at the provider (a plugin id for
+    /// per-plugin storage). A provider parameter like a filesystem root:
+    /// shown at consent, fixed for the grant's life; no clause can widen it
+    /// because no clause can name it.
+    pinned: option<string>,
+    /// The digest of the declaration its scope was checked against. Set by
+    /// the daemon; a requester leaves it empty.
+    declaration: option<string>,
   }
 
   /// `provides` is the interface a store component provides, qualified

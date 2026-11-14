@@ -30,3 +30,6 @@ ezcap = { path = "../../../../rust/ezcap" }
 # tauri-runtime-wry catches up.
 tauri-runtime = "=2.10.1"
 wry = { version = "=0.54.0", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

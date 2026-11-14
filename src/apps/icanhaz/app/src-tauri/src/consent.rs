@@ -69,6 +69,20 @@ pub enum CapabilityDto {
         path: String,
         summary: String,
     },
+    /// A kind a registered application provides (witmproxy's plugin
+    /// capabilities): its path, the application, and what the grant is
+    /// pinned to there (a plugin id). Narrowed only through the scope.
+    Provided {
+        path: String,
+        app: String,
+        pinned: Option<String>,
+    },
+    /// A native program asking to be registered as an application: the
+    /// name, and the fingerprint of its key, which the program prints too.
+    Application {
+        name: String,
+        fingerprint: String,
+    },
     /// A capability a store component provides: the interface, and the
     /// component the requester suggested (a store hash), if any.
     Component {
@@ -103,6 +117,10 @@ impl From<&Want> for CapabilityDto {
             Want::Foreign { kind, summary } => CapabilityDto::Foreign {
                 path: kind.clone(),
                 summary: summary.clone(),
+            },
+            Want::Application { name, fingerprint } => CapabilityDto::Application {
+                name: name.clone(),
+                fingerprint: fingerprint.clone(),
             },
         }
     }
@@ -152,6 +170,11 @@ impl From<&CapabilityKind> for CapabilityDto {
                 provider: c.provider.clone(),
                 delegated: c.delegated.clone(),
                 source: c.source.clone(),
+            },
+            CapabilityKind::Provided(p) => CapabilityDto::Provided {
+                path: p.kind.clone(),
+                app: p.app.clone(),
+                pinned: p.pinned.clone(),
             },
         }
     }
@@ -217,7 +240,12 @@ impl CapabilityDto {
                     source,
                 },
             )),
-            CapabilityDto::Sockets { .. } | CapabilityDto::Foreign { .. } => None,
+            // A provided kind's parameters are the application's and fixed
+            // for the grant's life; a registration has none.
+            CapabilityDto::Sockets { .. }
+            | CapabilityDto::Foreign { .. }
+            | CapabilityDto::Provided { .. }
+            | CapabilityDto::Application { .. } => None,
         }
     }
 }
@@ -318,14 +346,114 @@ pub fn list_grants(grants: State<'_, Arc<Mutex<GrantStore>>>) -> Vec<GrantView> 
 
 /// Revoke a live grant by id (the "Revoke" button). Also **forgets the site's durable
 /// pairing** for that capability, so it must re-consent instead of silently re-pairing
-/// on its next request (a page refresh). Returns whether one was live.
+/// on its next request (a page refresh). Returns whether one was live, once the
+/// revocation is durable.
 #[tauri::command]
-pub fn revoke_grant(
+pub async fn revoke_grant(
     grants: State<'_, Arc<Mutex<GrantStore>>>,
     pairings: State<'_, Arc<Mutex<Pairings>>>,
     id: String,
-) -> bool {
+) -> Result<bool, String> {
     icanhaz_host::broker::revoke_and_unpair(grants.inner(), pairings.inner(), &id)
+        .await
+        .map_err(|e| format!("revoked, but could not persist: {e}"))
+}
+
+/// What a grant's scope would become with the clauses the human is typing
+/// for "narrow": its sentences when the result compiles against the grant's
+/// kind (an opaque kind: when each clause is a closed expression), else the
+/// error to show. Nothing changes here; `narrow_grant` applies it.
+#[tauri::command]
+pub fn check_grant_narrowing(
+    grants: State<'_, Arc<Mutex<GrantStore>>>,
+    id: String,
+    narrowing: NarrowingDto,
+) -> Result<ScopeText, String> {
+    check_grant_narrowing_in(&grants.lock().unwrap(), &id, narrowing)
+}
+
+fn check_grant_narrowing_in(
+    grants: &GrantStore,
+    id: &str,
+    narrowing: NarrowingDto,
+) -> Result<ScopeText, String> {
+    let (kind, scope, _, _) = grants
+        .inspect(id)
+        .map_err(|_| "that grant is no longer live".to_string())?;
+    let scope = match narrowing.into_narrowing() {
+        Some(extra) => {
+            if !extra.is_closed() {
+                return Err("a clause is not a closed expression".to_string());
+            }
+            scope.narrowed(&extra)
+        }
+        None => scope,
+    };
+    grants.check_scope(&kind, &scope)?;
+    Ok(ScopeText::of(&scope))
+}
+
+/// Narrow a live grant in place (the "Narrow" button beside "Revoke"): the
+/// same token, its scope conjoined with the clauses, which are checked
+/// first. A site's grant also loses the pairing that covered it, or the
+/// site would be issued the wider scope again without asking. Answers once
+/// the change is durable, with the scope as it now reads.
+#[tauri::command]
+pub async fn narrow_grant(
+    grants: State<'_, Arc<Mutex<GrantStore>>>,
+    pairings: State<'_, Arc<Mutex<Pairings>>>,
+    id: String,
+    narrowing: NarrowingDto,
+) -> Result<ScopeText, String> {
+    narrow_grant_in(grants.inner(), pairings.inner(), &id, narrowing).await
+}
+
+async fn narrow_grant_in(
+    grants: &Arc<Mutex<GrantStore>>,
+    pairings: &Arc<Mutex<Pairings>>,
+    id: &str,
+    narrowing: NarrowingDto,
+) -> Result<ScopeText, String> {
+    // The same check the window ran while the human typed, again: the
+    // window's answer is advice, this one is the gate.
+    check_grant_narrowing_in(&grants.lock().unwrap(), id, narrowing.clone())?;
+    let Some(extra) = narrowing.into_narrowing() else {
+        return Err("nothing to narrow by".to_string());
+    };
+    icanhaz_host::broker::rescope_and_unpair(grants, pairings, id, &extra)
+        .await
+        .map_err(|d| icanhaz_host::broker::denied_text(&d))?;
+    let (_, scope, _, _) = grants
+        .lock()
+        .unwrap()
+        .inspect(id)
+        .map_err(|_| "that grant is no longer live".to_string())?;
+    Ok(ScopeText::of(&scope))
+}
+
+/// The registered native applications (witmproxy), with their key
+/// fingerprints and how many grants each holds. Empty until the daemon is up.
+#[tauri::command]
+pub fn list_applications(app: AppHandle) -> Vec<icanhaz_host::applications::ApplicationView> {
+    app.try_state::<Services>()
+        .and_then(|s| s.applications.get().map(|a| a.list()))
+        .unwrap_or_default()
+}
+
+/// Remove an application: every grant it holds is revoked, its
+/// declarations and key forgotten, so whoever registers the name next
+/// starts from nothing. Returns whether it was registered, once durable.
+#[tauri::command]
+pub async fn remove_application(app: AppHandle, name: String) -> Result<bool, String> {
+    let Some(apps) = app
+        .try_state::<Services>()
+        .and_then(|s| s.applications.get().cloned())
+    else {
+        return Err("the daemon is still starting".to_string());
+    };
+    apps.remove(&name)
+        .await
+        .map_err(|e| format!("removed, but could not persist: {e}"))
 }
 
 /// An installed capability, for the Capabilities tab.
@@ -719,6 +847,88 @@ mod tests {
             }
             _ => panic!(),
         }
+    }
+
+    fn kv_store() -> Arc<Mutex<GrantStore>> {
+        GrantStore::shared()
+    }
+
+    fn narrowing(allow: &str) -> NarrowingDto {
+        NarrowingDto {
+            when: None,
+            allow: Some(allow.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn narrowing_a_grant_checks_the_clause_applies_it_in_place_and_lists_it() {
+        let grants = kv_store();
+        let pairings = Pairings::shared();
+        let token = grants.lock().unwrap().issue(
+            CapabilityKind::Process(ProcessRequest {
+                image: "/bin/echo".into(),
+                args: vec![],
+                guest_chooses_argv: true,
+            }),
+            "process (echo)".into(),
+            std::time::Duration::from_secs(60),
+            icanhaz_host::broker::anonymous_principal(),
+        );
+        // A clause naming an argument the kind lacks, and one that would
+        // escape its parentheses, are refused and change nothing.
+        for bad in ["call.args.nope > 1", "true) || (true"] {
+            assert!(
+                check_grant_narrowing_in(&grants.lock().unwrap(), &token, narrowing(bad)).is_err()
+            );
+            assert!(narrow_grant_in(&grants, &pairings, &token, narrowing(bad))
+                .await
+                .is_err());
+        }
+        let text = narrow_grant_in(
+            &grants,
+            &pairings,
+            &token,
+            narrowing("size(call.args.args) < 2"),
+        )
+        .await
+        .expect("narrowed");
+        assert_eq!(text.allow.len(), 1);
+        // The same token, now narrower, and the audit view says so.
+        let view = grants
+            .lock()
+            .unwrap()
+            .active_grants()
+            .into_iter()
+            .find(|g| g.id == token)
+            .expect("still listed");
+        assert_eq!(view.kind, "process");
+        assert_eq!(view.scope_cel.allow, "size(call.args.args) < 2");
+        assert_eq!(view.scope, text);
+        assert!(view.app.is_none() && view.subject.is_none());
+        let two = icanhaz_host::broker::AdmitCall::new("spawn")
+            .arg("args", vec!["a".to_string(), "b".to_string()]);
+        assert!(grants.lock().unwrap().admit(&token, two).is_err());
+    }
+
+    #[test]
+    fn provided_kinds_and_registrations_show_and_defer_to_the_original() {
+        let provided = CapabilityKind::Provided(icanhaz_host::broker::ProvidedRequest {
+            kind: "witmproxy:plugin/capabilities.local-storage-client".into(),
+            app: "witmproxy".into(),
+            pinned: Some("@ezco/noshorts".into()),
+            declaration: Some("sha256:00".into()),
+        });
+        let dto = CapabilityDto::from(&provided);
+        assert!(
+            matches!(&dto, CapabilityDto::Provided { app, pinned, .. } if app == "witmproxy" && pinned.as_deref() == Some("@ezco/noshorts"))
+        );
+        assert!(dto.into_capability().is_none());
+        let dto = CapabilityDto::from(&Want::Application {
+            name: "witmproxy".into(),
+            fingerprint: "ab12-cd34-ef56-7890".into(),
+        });
+        assert!(matches!(&dto, CapabilityDto::Application { name, .. } if name == "witmproxy"));
+        assert!(dto.into_capability().is_none());
     }
 
     #[test]

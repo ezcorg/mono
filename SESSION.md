@@ -1672,3 +1672,30 @@ Found by the design critiques, existing before the mission (file:line as of b905
   nothing changed (the base fails `build-wasm.sh --check` here): the
   guests' builds are not reproducible across toolchains or paths, so
   every run of `check-icanhaz.sh` leaves the tree dirty.
+
+Found by the `grants` stream (daemon half):
+
+- A fresh worktree has the Rust submodules (`src/rust/conf-rs`,
+  `src/rust/wrpc`) uninitialised; cargo then fails to load the workspace.
+  Initialised here from `/work/mono`'s checkouts without the network.
+- `cargo test -p ezcap` (or `-p icanhaz-broker`) alone resolves another
+  feature set for `cel-cxx-ffi`, whose build script then tries to download
+  Bazel. Only `-p icanhaz-host -p icanhaz-broker -p ezcap` together (what
+  `check-icanhaz.sh` runs) reuses the built cel-cpp.
+- `build-wasm.sh` rewrites fixtures that vendor nothing that changed
+  (`counter_demo.wasm`, `greeter.wasm`, `pipe.wasm`): the guest builds are
+  not byte-reproducible across machines or toolchains, so every run dirties
+  them (they were dirty in `/work/mono` before this stream started).
+- Pairings and the hosts allowlist still persist through detached tasks
+  (`Persist::save` → `spawn_persist`): the ordering race fixed for grant rows
+  remains for them (a `forget` can lose to the `remember` before it).
+- `AppSessions` is told when a socket closes; the applications registry's
+  pending-`hello` table is not, and is only bounded (4,096).
+- The consent surfaces return a lifetime whether or not the human chose one,
+  so an application's grant cannot honour a chosen lifetime yet (always
+  until revoked).
+- The tray's `narrow_grant`/`check_grant_narrowing` and the applications
+  list have Rust commands only; the window does not call them yet.
+- `adversarial_tests::log_flood_is_contained` failed once in the full
+  witmproxy suite while another builder loaded the machine (it takes ~4 s
+  alone against a 5 s event timeout) and passed on rerun: timing-sensitive.

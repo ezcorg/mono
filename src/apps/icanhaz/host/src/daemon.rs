@@ -28,6 +28,7 @@ use crate::store::Store;
 use crate::terminal::TerminalProvider;
 use crate::watch::WatchProvider;
 use crate::workspace::WorkspaceProvider;
+use icanhaz_broker::applications::Applications;
 
 /// Where the daemon binds and finds its bits.
 pub struct DaemonConfig {
@@ -54,6 +55,32 @@ pub struct DaemonConfig {
     /// broker's identity: the same key signs certificates and authenticates
     /// the QUIC handshake, so a certificate's issuer is its locator.
     pub iroh: bool,
+    /// Native applications registered from configuration
+    /// (`ICANHAZ_APPLICATION=<name>=<public key>,…`): known without a
+    /// prompt, and not persisted, so the configuration stays the authority.
+    pub applications: Vec<(String, ezcap::PublicKey)>,
+}
+
+/// Parse `ICANHAZ_APPLICATION`: `<name>=<public key>`, comma-separated for
+/// several. Only public keys: the variable is not a secret, so a process
+/// the daemon spawns learns nothing by reading it.
+pub fn parse_applications(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey)>> {
+    spec.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let (name, key) = entry
+                .split_once('=')
+                .with_context(|| format!("`{entry}` is not `<name>=<public key>`"))?;
+            icanhaz_broker::applications::valid_name(name.trim())
+                .map_err(|e| anyhow::anyhow!("`{name}`: {e}"))?;
+            let key = key
+                .trim()
+                .parse()
+                .with_context(|| format!("the public key for `{name}`"))?;
+            Ok((name.trim().to_string(), key))
+        })
+        .collect()
 }
 
 /// Seed the demo tree under `root`: one file inside the jail, one outside, plus a
@@ -98,6 +125,9 @@ pub struct Services {
     pub credentials: Arc<crate::fetch::Credentials>,
     /// The credential this daemon's own registry requires (`registry`).
     pub registry_access: Arc<crate::registry::RegistryAccess>,
+    /// The registered native applications, once [`run`] has built them: the
+    /// tray lists and removes them through this.
+    pub applications: Arc<std::sync::OnceLock<Applications>>,
 }
 
 impl Services {
@@ -148,6 +178,7 @@ impl Services {
             components,
             credentials,
             registry_access,
+            applications: Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -284,6 +315,37 @@ async fn load_identity(store: &Store) -> Option<ezcap::Keypair> {
     Some(key)
 }
 
+/// The applications registry: the configured ones, then what the store
+/// holds, restored **before** the grants, so a persisted grant of a provided
+/// kind finds its declaration's environment (and one whose declaration is
+/// gone is dropped); then grants of applications no longer registered are
+/// revoked and the declarations no grant names any more go.
+async fn build_applications(
+    broker: BrokerProvider,
+    sessions: icanhaz_broker::AppSessions,
+    configured: &[(String, ezcap::PublicKey)],
+    grants: &Arc<Mutex<GrantStore>>,
+    store: Option<&Store>,
+) -> Applications {
+    let applications = Applications::new(broker, sessions);
+    for (name, key) in configured {
+        if let Err(e) = applications.configure(name, *key) {
+            tracing::warn!(error = %e, %name, "configured application refused");
+        }
+    }
+    if let Some(store) = store {
+        applications.restore(store).await;
+        // Certified grants (and their sturdy references) and application
+        // grants come back; then what an application no longer registered
+        // (or registered under another key) held is revoked.
+        GrantStore::restore(grants, store).await;
+        if let Err(err) = applications.settle().await {
+            tracing::warn!(%err, "revoking unregistered applications' grants: a write did not land");
+        }
+    }
+    applications
+}
+
 /// Bring the whole NoCap surface up and serve it until a transport errors. `grants`,
 /// `pairings`, `consent` and `services` are supplied by the caller (see the module docs).
 pub async fn run(
@@ -314,14 +376,18 @@ pub async fn run(
         ..
     } = services;
     grants.lock().unwrap().set_identity(broker_key.clone());
+    // SEAM: the connection → application table the transports read when they
+    // build each invocation's context. The `modes` stream owns one in
+    // `DaemonConfig`/`run` for its transports; at merge both must be this one
+    // instance, or a proved session never reaches the transports' contexts.
+    let sessions = icanhaz_broker::AppSessions::new();
     // Pairings and the hosts allowlist live in the store from here on (their
     // legacy JSON files are imported once, then removed).
     if let Some(store) = &store {
         Pairings::restore(&pairings, store).await;
         Hosts::restore(&hosts, store).await;
-        // Certified grants (and their sturdy references) come back too.
-        GrantStore::restore(&grants, store).await;
     }
+
     let iroh_ep = if config.iroh {
         let secret = iroh::SecretKey::from_bytes(&broker_key.to_bytes());
         match iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -464,7 +530,8 @@ pub async fn run(
             let gated = matches!(
                 principal.kind,
                 crate::broker::PrincipalKind::WebOrigin | crate::broker::PrincipalKind::Peer
-            ) && principal.id != "local";
+            ) && !(matches!(principal.kind, crate::broker::PrincipalKind::Peer)
+                && principal.id == "local");
             if gated && !hosts.lock().unwrap().is_allowed(&principal.id) {
                 return Err(format!(
                     "{} is not an approved host: adding components is for the local user and approved hosts",
@@ -493,6 +560,20 @@ pub async fn run(
         }
     }
     let broker = broker.with_components(Arc::new(components.clone()));
+    // Grants come back only now, once every environment they may name is
+    // registered: the shipped kinds', the store components' (above), and the
+    // applications' declarations (restored first, inside). A grant whose
+    // environment is missing is dropped rather than kept admitting nothing
+    // in particular.
+    let applications = build_applications(
+        broker.clone(),
+        sessions,
+        &config.applications,
+        &grants,
+        store.as_ref(),
+    )
+    .await;
+    let _ = services.applications.set(applications.clone());
 
     // TLS identity for WebTransport: user-supplied cert/key, else self-signed.
     let identity = match (&config.cert, &config.key) {
@@ -536,6 +617,7 @@ pub async fn run(
         serve_websocket_all(
             ws_listener,
             broker.clone(),
+            applications.clone(),
             configuration.clone(),
             components.clone(),
             capabilities.clone(),
@@ -545,6 +627,7 @@ pub async fn run(
             config.wt_bind,
             identity,
             broker.clone(),
+            applications.clone(),
             configuration.clone(),
             components.clone(),
             capabilities.clone(),
@@ -556,6 +639,7 @@ pub async fn run(
                     serve_iroh_all(
                         ep,
                         broker,
+                        applications,
                         configuration,
                         components,
                         capabilities,
