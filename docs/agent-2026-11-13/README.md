@@ -85,6 +85,18 @@ split in two builders (the daemon half in the broker crate, then the
 witmproxy half) so the daemon half can be built while `modes` is still
 open.
 
+What the hours went to. Six streams were planned for thirty hours. Ten
+read-only reviews by the operator's independent reviewer arrived while
+the streams were being built (about a hundred findings; the table
+below), and the maintainer ordered them ahead of feature work where
+they concerned who may do what. Each was reproduced with a failing test
+where a test could fail and landed as its own commit, which is most of
+the branch's 190 commits. The plan's schedule lapsed with the
+maintainer's agreement (m59); the order of the streams did not. Each
+stream had one code critique by a fresh reviewer and one fix round; the
+three designs that carry the security argument (grants, annotate,
+provided) were attacked as notes before any code.
+
 ## Benchmark (decision 7)
 
 `cargo run --release -p icanhaz-host --example bench_calls`: a capability
@@ -376,3 +388,17 @@ SESSION.md with more detail.
    somebody else runs. Should an owned daemon approve them for its
    owner's plugins when the request carries a budget
    (`state.day_tokens < N`), or is a prompt the right default?
+7. The YouTube plugin asks icanhaz for the verdict on every response,
+   so a policy edit or a revocation takes effect at the next load. When
+   the daemon is unreachable it filters from its own store; when the
+   daemon refuses (the annotator revoked) it stops filtering. Is
+   "unreachable keeps filtering from memory" what you want, or should an
+   unreachable daemon also mean an unfiltered feed?
+8. witmproxy fails closed when a plugin traps or runs out of time, and
+   only for all plugins at once can that be changed
+   (`--plugin-recovery fail-open`). For a content filter the page
+   matters more than the filter: should a plugin be able to declare
+   itself fail-open in its manifest, subject to the operator?
+9. The proxy now accepts 256 KiB of upstream response headers (what
+   Chromium does) where it took 16 KiB. Is that the limit you want for
+   a proxy that may front many clients?
