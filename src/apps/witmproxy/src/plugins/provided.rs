@@ -78,6 +78,20 @@ pub fn served() -> Vec<ServedWire> {
 /// reason the caller can read. The margin covers the result's framing.
 const MAX_REPLY: usize = 4 * 1024 * 1024 - 64 * 1024;
 
+// witmproxy's own bounds (host review 11, finding 5). The daemon bounds
+// what it forwards (64 calls per provider, 1 MiB of parameters), but the
+// daemon is trusted, not obeyed: a compromised one sends what it likes.
+
+/// The most forwarded calls served at once: past it a call is refused at
+/// once with an error result.
+pub const MAX_IN_FLIGHT: usize = 64;
+
+/// The most bytes one forwarded call's parameters may have: past it the
+/// call is not decoded and ends with no reply (the route's failure). The
+/// size of a reply, the daemon's own bound the other way; legitimate calls
+/// are a quarter of it (the daemon forwards 1 MiB at most).
+pub const MAX_PARAMS: usize = 4 * 1024 * 1024;
+
 /// The longest manifest string `plugins.installed` passes on.
 const MAX_FIELD: usize = 1024;
 
@@ -123,7 +137,7 @@ impl Serving {
     /// exists before the registry does, and a call before then is an error
     /// result ("witmproxy is starting").
     pub async fn start() -> Result<Self> {
-        let server = Arc::new(ProvidedServer::default());
+        let server = Arc::new(ProvidedServer::default().with_max_params(MAX_PARAMS));
         let handlers = Handlers::default();
         let invocations = bindings::serve(server.as_ref(), handlers.clone())
             .await
@@ -206,15 +220,32 @@ impl Serving {
 /// What every handler shares: where the plugins are. A weak reference, so
 /// the registry (which holds the daemon's client, which holds this) is not
 /// kept alive by its own server.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Handlers {
     registry: Arc<RwLock<Weak<PluginRegistry>>>,
+    /// [`MAX_IN_FLIGHT`] permits, one per call being answered.
+    in_flight: Arc<tokio::sync::Semaphore>,
     #[cfg(test)]
     stall: Arc<tokio::sync::RwLock<()>>,
     #[cfg(test)]
     stalled: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     resets: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Default for Handlers {
+    fn default() -> Self {
+        Self {
+            registry: Arc::default(),
+            in_flight: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT)),
+            #[cfg(test)]
+            stall: Arc::default(),
+            #[cfg(test)]
+            stalled: Arc::default(),
+            #[cfg(test)]
+            resets: Arc::default(),
+        }
+    }
 }
 
 impl Handlers {
@@ -235,6 +266,17 @@ impl Handlers {
         function: &str,
         work: impl Future<Output = Result<T, String>>,
     ) -> anyhow::Result<Result<T, String>> {
+        // A permit for the call's life, or a refusal now: never a queue a
+        // sender could grow.
+        let Ok(_permit) = self.in_flight.try_acquire() else {
+            debug!(
+                function,
+                "a forwarded call refused: {MAX_IN_FLIGHT} in flight"
+            );
+            return Ok(Err(format!(
+                "witmproxy is busy: {MAX_IN_FLIGHT} forwarded calls in flight"
+            )));
+        };
         // Tests hold calls here (`Serving::stall`), before they act.
         #[cfg(test)]
         let work = async {

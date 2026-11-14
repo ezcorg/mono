@@ -702,6 +702,21 @@ and each finishes within a budget linear in its input.
   the human can do what a local client can, from another machine; an
   anonymous remote caller is refused at its first frame, as before.
   witmproxy itself serves nothing over iroh.
+- **A hostile daemon** (the one witmproxy pinned, compromised or
+  malicious; host review 11, finding 5): witmproxy trusts its call
+  context, `pinned` included, so it can read, write, delete and list the
+  storage of every installed plugin that holds the storage capability,
+  and list the plugins, with no human asked. That follows from who it is:
+  it is the party that decides every grant, plugins' included, so it could
+  grant itself the same. What it cannot do through this route: reach a
+  plugin without the storage capability, exceed a plugin's quota, or
+  reach anything but storage and the list. witmproxy caps it itself, not
+  trusting its bounds: at most 64 forwarded calls answered at once (the
+  65th is refused with an error result) and 4 MiB of parameters a call
+  (past it the call is not decoded and ends with no reply). Not capped
+  here: how many streams it opens and how much each buffers before
+  decoding, which the transport bounds (1,024 streams a socket, 4 MiB
+  unread each); a cap at accept is in the client library, `next.md`.
 
 ### Limits of this design, said plainly
 
