@@ -255,3 +255,41 @@ first.
   providers' days, reset daily), not a lifetime sum. The `unwrap()`s on
   the grant store's lock in `inference.rs` are `expect`s.
 
+
+### Second round: a reservation is an upper bound (E1, E2)
+
+The host's second review: "the mechanics are right but a reservation is
+not an upper bound on spend". Both fixed test first.
+
+- **E1: a reservation undercounted input.** It counted a third of the
+  content, tool and system bytes; framing, roles and tool-call ids were
+  not counted, and hostile text costs a token a byte (3,000 alternating
+  one-byte turns reserved about 1k and were billed 10 to 15k). Now the
+  input is reserved at a token a byte of every string sent (content,
+  roles, system, tool names, descriptions, schemas, tool-call ids and
+  arguments) plus framing: 16 a request, 8 a message, 32 a tool, 16 a
+  tool call, 1,024 once when tools are offered. Those are at or above
+  what the providers document (OpenAI 3 to 4 a message, Anthropic's
+  tool-use prompt 264 to 530). A request of more than 1,024 messages or
+  1 MiB of that text is refused before anything is reserved.
+  `inference.wit` states the bound and what could still pass it (a
+  provider billing more than a token a byte, or generating past the
+  `max-tokens` it was sent). Ordinary prose now reserves three to four
+  times its bill; settlement returns the rest. The earlier "bytes over 3,
+  on the high side" in this note and in "As built" is no longer how input
+  is reserved.
+- **E2: an early ending was under-charged.** The provider task now
+  reports the input and output tokens the provider gave so far (Anthropic's
+  `message_start` input among them) beside the unseen output bytes, in
+  one shared `Progress`. The relay watches its receiver and, when the
+  caller goes, drops the provider's stream; the provider task watches its
+  own and drops the HTTP request, so generation stops being read and paid
+  for. An ending without a usage figure is charged, for input and output
+  each, the most of the estimate and what was reported; the output
+  estimate is now a token a byte of what was generated (at most the
+  output reserved), not a third.
+- **Tests** run against a stand-in Anthropic backend on loopback (a
+  small HTTP server in the test): it bills the alternating-turns request
+  a token a byte plus framing, reports 50,000 input at `message_start`
+  and keeps thinking until its client goes, or fails after
+  `message_start`.
