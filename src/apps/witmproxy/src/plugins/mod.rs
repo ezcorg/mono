@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result};
 use cel_cxx::Activation;
 use serde::{Deserialize, Serialize};
-use sqlx::{QueryBuilder, Row, Sqlite, Transaction, query, query_scalar, sqlite::SqliteRow};
+use sqlx::{QueryBuilder, Row, Sqlite, Transaction, query, sqlite::SqliteRow};
 use tracing::{error, warn};
 use wasmtime::component::Component;
 
@@ -524,30 +524,36 @@ impl From<PluginManifest> for WitmPlugin {
 
 impl Insert for WitmPlugin {
     async fn insert_tx(&self, db: &mut Db) -> Result<Transaction<'_, Sqlite>> {
-        let mut tx: Transaction<'_, Sqlite> = db.pool.begin().await?;
+        // Deferred, and safe so: the first statement is the write. The
+        // stored limits are read inside it (the `COALESCE` below), not by a
+        // `SELECT` first: a deferred transaction that has read cannot take
+        // the write lock once another connection (the mirror saving its
+        // copy) has committed, so the install failed at once with `database
+        // is locked`, busy timeout or not. A first statement that writes
+        // takes the lock under the busy timeout. (Not `BEGIN IMMEDIATE`: the
+        // lock would then be held from the `BEGIN` on, for as long as the
+        // caller takes to poll the next statement.)
+        let mut tx: Transaction<'_, Sqlite> =
+            db.pool.begin().await.context("begin writing the plugin")?;
 
         // Re-installing a plugin (an upgrade, say) must not silently discard an
         // operator's per-plugin limit overrides: that would quietly widen the
         // blast radius of the very plugin someone had deliberately constrained.
-        // `INSERT OR REPLACE` writes a whole new row, so carry the stored value
-        // forward unless this instance is itself carrying overrides.
+        // `INSERT OR REPLACE` writes a whole new row, so the stored value is
+        // carried forward (read before the row is replaced) unless this
+        // instance is itself carrying overrides.
         let limits = if self.limits.is_empty() {
-            let existing: Option<String> =
-                query_scalar("SELECT limits FROM plugins WHERE namespace = ? AND name = ?")
-                    .bind(self.namespace.clone())
-                    .bind(self.name.clone())
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            existing.unwrap_or_else(|| "{}".to_string())
+            None
         } else {
-            serde_json::to_string(&self.limits)?
+            Some(serde_json::to_string(&self.limits).context("serialize the plugin's limits")?)
         };
 
         // Insert or replace into plugins table (triggers on delete for related tables)
         query(
             "
             INSERT OR REPLACE INTO plugins (namespace, name, version, author, description, license, url, publickey, enabled, component, limits)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                COALESCE(?, (SELECT limits FROM plugins WHERE namespace = ? AND name = ?), '{}'))
             ",
         )
         .bind(self.namespace.clone())
@@ -561,8 +567,11 @@ impl Insert for WitmPlugin {
         .bind(self.enabled)
         .bind(self.component_bytes.clone())
         .bind(limits)
+        .bind(self.namespace.clone())
+        .bind(self.name.clone())
         .execute(&mut *tx)
-        .await?;
+        .await
+        .context("write the plugin's row")?;
 
         let mut plugin_capabilities: Vec<(String, String, String, String, bool)> = vec![];
 

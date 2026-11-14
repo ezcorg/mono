@@ -2030,11 +2030,25 @@ Inference and annotate through witmproxy (the `inference-w` stream), found while
   the end would say it.
 - ~~`auto-for:<owner>` refuses `inference` and component grants~~: decided
   (m70), it approves them for the owner's proved `request-for`.
-- `modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
-  failed once in a full `check-witmproxy.sh` run (the `--features remote`
-  pass) with `database is locked` at `register_plugin`; it passed in the
-  other two passes and three times alone. A SQLite busy timeout on the
-  test database, or one connection, would rule it out.
+- ~~`modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
+  failed once … with `database is locked` at `register_plugin`~~: explained
+  and fixed (store-busy): `WitmPlugin::insert_tx` read before it wrote in a
+  deferred transaction and lost to the mirror's save; it now reads the
+  limits inside its first write.
+- A multi-statement write transaction holds SQLite's write lock from its
+  first write until its commit, across every await between, and its
+  caller's future may not be polled for seconds (store-busy: an annotate
+  component's inference call, parked after `BEGIN IMMEDIATE`, held the
+  daemon's lock over five seconds; every other write, a revoke's deletes
+  among them, then waited out the busy timeout). `state_add` and
+  `insert_tx` no longer hold one; still shaped so, as on the base:
+  `Store::owned_set` (annotate's answers, called from a component's
+  import), `WitmPlugin::insert_tx`'s capability and metadata rows after its
+  first write, and the mirror's `save_to`. Fix the class by running such a
+  transaction on a spawned task (it then finishes whether or not the caller
+  is polled), or by single statements; and find why the component's import
+  future is not polled (the slow-lookup note in the load paragraph may be
+  the same thing).
 
 Inference and annotate fix round (`inference-fix`), found while fixing:
 
@@ -2169,7 +2183,7 @@ The ytfilter plugin, found while building it:
   end-to-end test running beside them, `annotate_through_a_daemon_somebody_else_runs`
   (the tray's revoke, `Deadline(5s)`), `two_plugins_do_not_share_work_in_flight`
   ("never came: a model call"), `a_restarted_witmproxy_reconciles_…`
-  ("database is locked") and `proxy::tests::test_http2_to_http*` each
+  ("database is locked": explained and fixed, store-busy) and `proxy::tests::test_http2_to_http*` each
   failed once; with `--skip ytfilter` the suite passed twice. Load
   flakiness in the daemon tests, made likelier by one more daemon test;
   the full `check-witmproxy.sh` then passed.
@@ -2190,9 +2204,8 @@ The ytfilter plugin, found while building it:
 - `icanhaz capability configure … kind=anthropic` fails ("not a valid value
   for `kind`"): a select field needs `kind:select=anthropic`. The CLI could
   coerce text to the declared type of the field.
-- `modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
-  failed a second time in a full gate with `database is locked` at
-  `register_plugin` (the `embedded` pass this time); passed on the rerun.
+- ~~`a_restarted_witmproxy_reconciles_…` failed a second time with
+  `database is locked` at `register_plugin`~~: fixed (store-busy).
 - The dev shell's `CHROMIUM_BIN` names a Chromium that does not start on
   this image (an alsa built against a newer glibc); Playwright's own with
   `/work/bin/pw-chromium`'s library path does.
@@ -2239,10 +2252,11 @@ Host review 11 (m73), witmproxy's side, found on the way:
   daemon sees a configured provider~~ (witmproxy's tests: fixed on
   `wip/m73-host`; icanhaz-host's own tests still read the shell's
   environment).
-- `a_huge_manifest_string_does_not_make_the_plugin_list_unreachable`
-  failed once under load with SQLite "database is locked" at
-  `register_plugin` (a 5 MiB row while the mirror saves); passed on
-  reruns. The pool has no busy timeout to ride that out.
+- ~~`a_huge_manifest_string_does_not_make_the_plugin_list_unreachable`
+  failed once under load with "database is locked" at `register_plugin`~~:
+  the same read-then-write install against the mirror's save; fixed
+  (store-busy). (The pool does have sqlx's 5 s busy timeout; the deferred
+  transaction could not use it.)
 
 The ytfilter plugin after host review m73, found on the way:
 
@@ -2269,3 +2283,16 @@ The ytfilter plugin after host review m73, found on the way:
   unfiltered for ten minutes (`FAILED_TTL`) with one warning in the log.
   A shorter mark for a whole batch that came back empty, as against one
   item skipped, would recover sooner.
+
+Store busy (`store-busy`), found while fixing:
+
+- The daemon's and witmproxy's databases are SQLCipher files in rollback
+  journal mode (`journal_mode` is not set): every write waits for readers,
+  and a write takes some 50 ms here, so about a hundred writes at once
+  outlast sqlx's 5 s busy timeout. WAL would make concurrent writers cheaper;
+  not changed (a change to what is on disk).
+- `inference::tests::the_providers_day_is_in_the_store_after_a_settle` (a
+  persisted grant, a narrowed child, eight calls) does not reproduce the
+  live run's race in-process (it passes on the old code too): the
+  persistence writer's write and the day's are not concurrent enough there.
+  The store-level test is the one that fails first.

@@ -619,3 +619,46 @@ run `witm plugin add`, reach the admin API with its credential, or write
   plugins with whatever they ask, `inference` included, with no prompt:
   stated, logged on every update, and warned about at start when the
   directory is writable by anyone but witmproxy's user (tested).
+
+## Found by the live run: the day's spend was not persisted
+
+The lead's live run (the YouTube plugin, an owned child, a real model)
+logged "could not persist token spend … database is locked" at every
+settle. What was wrong: `Store::state_add`, which writes the provider's
+day (`budget:<provider>:<day>`), read the counter in a deferred
+transaction and then wrote it. At a settle the grant's lineage counters
+are written on another connection at the same moment (the persistence
+writer, since host review A5), and a deferred SQLite transaction that has
+read cannot take the write lock once another connection has committed: it
+fails at once, the busy timeout not consulted. Reproduced by
+`store::tests::a_counter_add_racing_other_writers_always_lands` (two runs
+in three before the fix). Fixed first by `BEGIN IMMEDIATE`, which made
+the tray's revoke miss its five seconds in the annotate tests (two runs
+in ten of the four together, none on the base): an admission's
+`state_add` took the lock at `BEGIN` and its future, an annotate
+component's inference call, was not polled again for over five seconds,
+so every other write of the daemon waited out the busy timeout behind it
+(traced). Fixed instead by one `INSERT … ON CONFLICT DO UPDATE … RETURNING`
+with the arithmetic in SQL: no transaction, so no lock is held across the
+caller's await. The same read-then-write shape was in witmproxy's
+`WitmPlugin::insert_tx` (it read the stored limits, then replaced the
+row) against the mirror's saves, now one `INSERT OR REPLACE` reading the
+limits in a subquery: the `database is locked`
+flakes at `register_plugin` (`mirror_tests::a_plugin_written_beside_the_mirrors_saves_is_never_locked_out`,
+155 of 160 writes refused before the fix). The other transactions open
+with a write and were safe (annotate's owned state among them, tested).
+
+Since when: `state_add` has read before it wrote since the store's first
+version (2026-10-23), but nothing wrote beside it at a settle until A5
+persisted the grant's counters there (`1927fdca`, 2026-11-14 05:02); from
+then on the settle's day write lost whenever the two met, which in an
+owned daemon (two connections, both writes at once) was every time.
+
+What a restart could do before the fix: admission's write of the
+reservation went through (nothing writes beside it), and the settle's
+correction, a refund of what was reserved and not spent, was lost. So the
+stored day was the sum of the reservations, several times the real
+spend: after a restart `state.day_tokens` started high, and a day budget
+ran out early (fail closed). It never started low, since a reservation is
+an upper bound on what a call is charged. The grant's own `state.tokens`
+was written correctly throughout.

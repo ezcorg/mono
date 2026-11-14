@@ -174,28 +174,47 @@ impl Store {
     /// Treat the value as a decimal integer counter: add `delta` atomically
     /// and return the new total. A missing or non-numeric value counts as 0.
     pub async fn state_add(&self, owner: &str, key: &str, delta: i64) -> Result<i64> {
-        let mut tx = self.db.pool.begin().await?;
-        let current: i64 = sqlx::query("SELECT value FROM state WHERE owner = ? AND key = ?")
-            .bind(owner)
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?
-            .and_then(|r| r.try_get::<Vec<u8>, _>("value").ok())
-            .and_then(|v| String::from_utf8(v).ok())
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0);
-        let next = current.saturating_add(delta);
-        sqlx::query(
-            "INSERT INTO state (owner, key, value) VALUES (?, ?, ?)
-             ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value",
+        // One statement, no transaction: the arithmetic is done in SQL, so
+        // the write lock is taken and released inside a single step and
+        // never held while the caller's future waits to be polled again.
+        // Two shapes failed before this (the live run, store-busy round):
+        //
+        // - A deferred transaction that read first and then wrote: once
+        //   another connection had committed, SQLite refuses the upgrade at
+        //   once (`database is locked`), so the provider's day was lost at
+        //   every settle whose grant counters were written beside it.
+        // - `BEGIN IMMEDIATE`: the lock was held from the `BEGIN` on, and an
+        //   admission's future (an annotate component's inference call) was
+        //   not polled again for seconds after it, so every other write of
+        //   the daemon, a revoke's deletes among them, waited out the busy
+        //   timeout behind it.
+        //
+        // The value is the same bytes as before (the decimal text, stored
+        // as a blob). A value that is not exactly a decimal integer counts
+        // as 0; `CAST(… AS INTEGER)` of an overflowing sum saturates, as
+        // `saturating_add` did; ASCII whitespace around it is trimmed, as
+        // `str::trim` did. (Unlike Rust's `parse`, a leading `+` or a
+        // leading zero makes a value count as 0: this store never writes
+        // either.)
+        let total: String = sqlx::query_scalar(
+            "INSERT INTO state (owner, key, value) VALUES (?1, ?2, CAST(CAST(?3 AS TEXT) AS BLOB))
+             ON CONFLICT(owner, key) DO UPDATE SET value = CAST(CAST(CAST(
+                 CASE WHEN CAST(CAST(trim(CAST(value AS TEXT), char(9, 10, 11, 12, 13, 32)) AS INTEGER) AS TEXT)
+                           = trim(CAST(value AS TEXT), char(9, 10, 11, 12, 13, 32))
+                      THEN CAST(trim(CAST(value AS TEXT), char(9, 10, 11, 12, 13, 32)) AS INTEGER)
+                      ELSE 0 END + ?3
+             AS INTEGER) AS TEXT) AS BLOB)
+             RETURNING CAST(value AS TEXT)",
         )
         .bind(owner)
         .bind(key)
-        .bind(next.to_string().into_bytes())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(next)
+        .bind(delta)
+        .fetch_one(&self.db.pool)
+        .await
+        .context("add to a counter")?;
+        total
+            .parse()
+            .with_context(|| format!("read back the counter's total `{total}`"))
     }
 
     /// The integer counter at `key`, or 0.
@@ -497,6 +516,27 @@ mod tests {
             42
         );
         assert_eq!(store.state_counter("inference", "budget:local:2").await?, 0);
+        // The add is SQL arithmetic now: the same bytes as the Rust it
+        // replaced wrote (decimal text), a value that is not a number counts
+        // as 0, a refund goes below, and the sum saturates.
+        assert_eq!(
+            store.state_get("inference", "budget:local:1").await?,
+            Some(b"42".to_vec())
+        );
+        store.state_set("inference", "junk", b"12 apples").await?;
+        assert_eq!(store.state_add("inference", "junk", 5).await?, 5);
+        assert_eq!(store.state_add("inference", "junk", -9).await?, -4);
+        assert_eq!(
+            store.state_get("inference", "junk").await?,
+            Some(b"-4".to_vec())
+        );
+        store.state_set("inference", "padded", b" 7\n").await?;
+        assert_eq!(store.state_add("inference", "padded", 1).await?, 8);
+        assert_eq!(
+            store.state_add("inference", "full", i64::MAX - 1).await?,
+            i64::MAX - 1
+        );
+        assert_eq!(store.state_add("inference", "full", 10).await?, i64::MAX);
         store.state_set("inference", "blob", b"\x00\x01").await?;
         assert_eq!(
             store.state_get("inference", "blob").await?,

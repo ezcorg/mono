@@ -704,11 +704,15 @@ impl Hold {
         }
     }
 
-    /// Write a change of the provider's day to the store. A failure is
-    /// logged and not retried: the figure in memory, which admission uses,
-    /// already has it; only a restart the same day would read the store's
-    /// figure short by it. (TODO: retry, or fold failed changes into the
-    /// next write.)
+    /// Write a change of the provider's day to the store (`state_add`, one
+    /// statement, so it waits for the grant counters written at the same
+    /// settle, up to the store's busy timeout: until the live run found it,
+    /// it lost to them every time). A failure
+    /// now means the store did not take a write within that timeout, or
+    /// refuses writes: it is logged and not retried; the figure in memory,
+    /// which admission uses, already has it, and only a restart the same day
+    /// would read the store's figure short by it. (TODO: fold a failed
+    /// change into the next write.)
     async fn persist(&self, delta: i64) {
         let Some(store) = self.providers.store() else {
             return;
