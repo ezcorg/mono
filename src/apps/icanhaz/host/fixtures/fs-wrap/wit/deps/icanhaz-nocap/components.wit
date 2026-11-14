@@ -37,6 +37,20 @@ interface components {
     reproducible: bool,
   }
 
+  /// Who besides the operator may see a component: list it in `all`, read
+  /// its bytes with `get`, learn its visibility. `private` (the default
+  /// for every newly installed component) shows it to nobody but the
+  /// operator, the local user on this machine (the tray; the command line
+  /// over a Unix socket or loopback). `shared` shows it to pages, peers and
+  /// applications too: what a peer fetching `iroh:<key>?addr=…#sha256:<hex>`
+  /// needs at the source. Visibility is not publication: `publish` serves a
+  /// component from this daemon's OCI registry under a name, behind the
+  /// registry credential, and changes no visibility; sharing publishes
+  /// nothing.
+  enum visibility { private, shared }
+
+  /// Add a component, as `private` (see `visibility`). Re-adding one the
+  /// store holds keeps its visibility.
   add: func(bytes: list<u8>, provenance: option<provenance>) -> result<component-info, string>;
   /// Fetch a component from a source and add it. A source is an OCI
   /// reference, `oci://<registry>/<name>[:<tag>|@<digest>]`, or a component
@@ -45,11 +59,27 @@ interface components {
   /// keeps them, and the provenance records the source and that digest; a
   /// tag is resolved once and forgotten, so an updated tag is a new
   /// component. Fetching grants nothing: the component sits inert until a
-  /// grant names it.
+  /// grant names it. It is added `private`, as `add` does.
   fetch: func(source: string) -> result<component-info, string>;
+  /// Every component the caller may see: the operator sees all of them; a
+  /// page, a peer and an application only the `shared` ones.
   all: func() -> list<component-info>;
+  /// A component's bytes. A `private` one asked for by anyone but the
+  /// operator is answered exactly as a hash the store does not hold.
   get: func(hash: string) -> result<list<u8>, string>;
-  /// Local hosts only.
+  /// A component's visibility; for anyone but the operator, a `private`
+  /// component is answered as a hash the store does not hold. (Named
+  /// `get-visibility`: WIT does not let a function share its name with the
+  /// `visibility` type.)
+  get-visibility: func(hash: string) -> result<visibility, string>;
+  /// Set a component's visibility: the operator's only. `grant` is a
+  /// `configuration` grant for `components` with `write` (consent reads
+  /// "change which components are shared with pages and peers"), presented
+  /// over a local connection; a page, a peer and an application are refused
+  /// whatever they hold. Takes effect for the next call.
+  set-visibility: func(grant: string, hash: string, visibility: visibility) -> result<_, string>;
+  /// The operator only (this machine's anonymous caller): not a page, a
+  /// peer or an application.
   remove: func(hash: string) -> result<bool, string>;
 
   /// A component this daemon's registry serves, when one is served: pulled
@@ -65,9 +95,10 @@ interface components {
   }
   /// Publish a held component under `reference` (`<name>:<tag>`) in this
   /// daemon's registry. The manifest is generated once, so the digest is
-  /// stable until the tag is published again. Local hosts only.
+  /// stable until the tag is published again. The operator only, as
+  /// `remove`; publishing does not change visibility.
   publish: func(hash: string, reference: string) -> result<publication, string>;
-  /// Forget a tag; the component stays in the store. Local hosts only.
+  /// Forget a tag; the component stays in the store. The operator only.
   unpublish: func(reference: string) -> result<bool, string>;
   published: func() -> list<publication>;
 }

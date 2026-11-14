@@ -29,6 +29,7 @@ pub mod bindings {
 
 use bindings::exports::icanhaz::nocap::components::{
     ComponentInfo as InfoWire, Provenance as ProvenanceWire, Publication as PublishedWire,
+    Visibility as VisibilityWire,
 };
 pub use bindings::icanhaz::nocap::components as client;
 
@@ -53,6 +54,54 @@ pub struct Provenance {
     pub builder: Option<String>,
 }
 
+// ==============================================================================
+// Visibility
+// ==============================================================================
+//
+// A component may hold code its operator wants kept to this machine, so who
+// can see one in the store is the operator's to restrict (the maintainer's
+// decision after the host review). Every component has a visibility,
+// `private` or `shared`, stored with its row:
+//
+// - `private` (the default for everything newly installed): listed and
+//   served to the operator only (the tray; the anonymous local caller,
+//   which since C5 means a Unix socket or a loopback peer). Anyone else
+//   asking for it is answered as for a hash the store does not hold.
+// - `shared`: listed and served to pages, peers and applications too, which
+//   is what fetching it from another daemon (`iroh:…#sha256:…`) needs.
+//
+// It is not publication. `publish` serves a component from this daemon's
+// OCI registry under a name, behind the registry credential; neither
+// changes the other. Only the operator sets visibility: in-process from the
+// tray, or over a local connection with a `configuration` grant for
+// `components`.
+
+/// Who besides the operator may see a component (`components.get-visibility`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    Private,
+    Shared,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Visibility::Private => "private",
+            Visibility::Shared => "shared",
+        }
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "private" => Ok(Visibility::Private),
+            "shared" => Ok(Visibility::Shared),
+            other => bail!("`{other}` is not a visibility (private, shared)"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentInfo {
     pub hash: String,
@@ -66,6 +115,11 @@ pub struct ComponentInfo {
     /// True only once a rebuild from `provenance` matched `hash`.
     #[serde(default)]
     pub reproducible: bool,
+    /// See [`Visibility`]. `None` only on a row written before visibility
+    /// existed, until [`ComponentStore::migrate_visibility`] decides it;
+    /// read as private meanwhile.
+    #[serde(default)]
+    pub visibility: Option<Visibility>,
 }
 
 fn package_of(interface: &str) -> &str {
@@ -191,6 +245,7 @@ pub fn validate(bytes: &[u8]) -> anyhow::Result<ComponentInfo> {
             .unwrap_or(0),
         provenance: None,
         reproducible: false,
+        visibility: None,
     })
 }
 
@@ -285,6 +340,8 @@ pub struct ComponentStore {
     /// The provider a `component` grant naming neither `via` nor `provider`
     /// resolves to, by interface: the shipped component exporting it.
     defaults: std::sync::Mutex<HashMap<String, String>>,
+    /// Visibility for a store with no database (tests), by hash.
+    memory_visibility: std::sync::Mutex<HashMap<String, Visibility>>,
 }
 
 impl ComponentStore {
@@ -292,6 +349,7 @@ impl ComponentStore {
         Self {
             dir,
             store,
+            memory_visibility: std::sync::Mutex::new(HashMap::new()),
             shipped: std::sync::Mutex::new(HashMap::new()),
             shipped_names: std::sync::Mutex::new(HashMap::new()),
             defaults: std::sync::Mutex::new(HashMap::new()),
@@ -405,8 +463,13 @@ impl ComponentStore {
             info.added = existing.added;
             info.reproducible = existing.reproducible;
             info.provenance = provenance.or(existing.provenance);
+            // Re-adding keeps what the operator chose (or, for a row from
+            // before visibility, what the migration will decide).
+            info.visibility = existing.visibility;
         } else {
             info.provenance = provenance;
+            // Newly installed: private, until the operator says otherwise.
+            info.visibility = Some(Visibility::Private);
         }
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("create {}", self.dir.display()))?;
@@ -447,6 +510,80 @@ impl ComponentStore {
         std::fs::read(&path).with_context(|| format!("no component {hash}"))
     }
 
+    /// `hash`'s visibility, or `None` when the store does not hold it. A
+    /// store with no database (tests) keeps visibility in memory.
+    pub async fn visibility(&self, hash: &str) -> Option<Visibility> {
+        if self.store.is_none() {
+            let held = self.path(hash).is_ok_and(|p| p.exists());
+            let memory = self
+                .memory_visibility
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            return held.then(|| memory.get(hash).copied().unwrap_or_default());
+        }
+        self.find(hash)
+            .await
+            .map(|info| info.visibility.unwrap_or_default())
+    }
+
+    /// Set `hash`'s visibility (the operator's decision; the callers
+    /// check who is asking). An error when the store does not hold it.
+    pub async fn set_visibility(&self, hash: &str, visibility: Visibility) -> anyhow::Result<()> {
+        let Some(store) = &self.store else {
+            if !self.path(hash)?.exists() {
+                bail!("no component {hash}");
+            }
+            self.memory_visibility
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(hash.to_string(), visibility);
+            return Ok(());
+        };
+        let Some(mut info) = self.find(hash).await else {
+            bail!("no component {hash}");
+        };
+        info.visibility = Some(visibility);
+        store
+            .state_set(OWNER, &info.hash, &serde_json::to_vec(&info)?)
+            .await
+            .with_context(|| format!("store {hash}'s visibility"))?;
+        tracing::info!(%hash, visibility = visibility.as_str(), "component visibility set");
+        Ok(())
+    }
+
+    /// Decide the visibility of every row written before visibility
+    /// existed: `shared` if this daemon's registry publishes it (the
+    /// operator deliberately made it available), else `private`. Rows that
+    /// have one are untouched. Returns how many were decided.
+    pub async fn migrate_visibility(&self, published: &std::collections::HashSet<String>) -> usize {
+        let Some(store) = &self.store else {
+            return 0;
+        };
+        let mut decided = 0;
+        for mut info in self.list().await {
+            if info.visibility.is_some() {
+                continue;
+            }
+            let visibility = if published.contains(&info.hash) {
+                Visibility::Shared
+            } else {
+                Visibility::Private
+            };
+            info.visibility = Some(visibility);
+            match serde_json::to_vec(&info) {
+                Ok(row) => match store.state_set(OWNER, &info.hash, &row).await {
+                    Ok(()) => decided += 1,
+                    Err(err) => tracing::warn!(?err, hash = %info.hash, "visibility not migrated"),
+                },
+                Err(err) => tracing::warn!(?err, hash = %info.hash, "visibility not migrated"),
+            }
+        }
+        if decided > 0 {
+            tracing::info!(decided, "component visibility migrated");
+        }
+        decided
+    }
+
     pub async fn remove(&self, hash: &str) -> anyhow::Result<bool> {
         let path = self.path(hash)?;
         let existed = path.exists();
@@ -457,6 +594,26 @@ impl ComponentStore {
             store.state_delete(OWNER, hash).await?;
         }
         Ok(existed)
+    }
+}
+
+/// What a hash the store does not hold is answered with, and so a private
+/// component asked for by anyone but the operator.
+fn not_found(hash: &str) -> String {
+    format!("no component {hash}")
+}
+
+fn visibility_to_wire(v: Visibility) -> VisibilityWire {
+    match v {
+        Visibility::Private => VisibilityWire::Private,
+        Visibility::Shared => VisibilityWire::Shared,
+    }
+}
+
+fn visibility_from_wire(v: VisibilityWire) -> Visibility {
+    match v {
+        VisibilityWire::Private => Visibility::Private,
+        VisibilityWire::Shared => Visibility::Shared,
     }
 }
 
@@ -510,6 +667,9 @@ pub struct ComponentsProvider {
     install: Option<InstallGate>,
     /// The daemon's registry index, for `publish`; without one, publishing is refused.
     registry: Option<Arc<crate::registry::RegistryIndex>>,
+    /// Where `configuration` grants live, for `set-visibility`; without
+    /// one, it is refused over the wire.
+    grants: Option<Arc<std::sync::Mutex<crate::broker::GrantStore>>>,
 }
 
 impl ComponentsProvider {
@@ -520,6 +680,7 @@ impl ComponentsProvider {
             fetcher: None,
             install: None,
             registry: None,
+            grants: None,
         }
     }
 
@@ -551,12 +712,54 @@ impl ComponentsProvider {
     /// store is this machine's (C4).
     async fn shown_to(&self, cx: &impl AsOrigin, hash: &str) -> bool {
         if machine_only(cx, "").is_ok() {
+            // The operator sees everything the store holds.
             return true;
         }
-        match &self.registry {
-            Some(registry) => registry.published().await.iter().any(|p| p.hash == hash),
-            None => false,
+        self.components.visibility(hash).await == Some(Visibility::Shared)
+    }
+
+    /// Check `configuration` grants against `grants` (`set-visibility`).
+    pub fn with_grants(mut self, grants: Arc<std::sync::Mutex<crate::broker::GrantStore>>) -> Self {
+        self.grants = Some(grants);
+        self
+    }
+
+    /// The gate of `set-visibility`: the operator (this machine's
+    /// anonymous caller, see `machine_only`) presenting a live
+    /// `configuration` grant for `components` with `write`. Pages, peers
+    /// and applications are refused whatever they hold: visibility is the
+    /// operator's to set.
+    fn may_set_visibility(
+        &self,
+        cx: &impl AsOrigin,
+        grant: &str,
+        hash: &str,
+    ) -> Result<(), String> {
+        machine_only(cx, "setting a component's visibility")?;
+        let Some(grants) = &self.grants else {
+            return Err("not-authorized: this serve checks no grants".to_string());
+        };
+        let mut store = grants.lock().unwrap_or_else(|e| e.into_inner());
+        let request = store
+            .validate_configuration(grant)
+            .map_err(|d| crate::broker::denied_text(&d))?;
+        if request.capability != "components" {
+            return Err(format!(
+                "not-authorized: a grant for `{}` does not set visibility (it needs `components`)",
+                request.capability
+            ));
         }
+        if !request.write {
+            return Err("not-authorized: a read grant does not change visibility".to_string());
+        }
+        // Admitted like a write through `configuration-editor`: `set` on
+        // the component's hash, so a scope can bound which components.
+        store
+            .admit(
+                grant,
+                crate::broker::AdmitCall::new("set").arg("instance", hash),
+            )
+            .map_err(|d| crate::broker::denied_text(&d))
     }
 
     /// Make sure `hash` is held, fetching it from `source` when not; what
@@ -719,16 +922,47 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
     }
 
     async fn get(&self, cx: C, hash: String) -> anyhow::Result<Result<Bytes, String>> {
-        if !self.shown_to(&cx, &hash).await {
-            // Answered as an absent component would be: a page or a peer
-            // learns nothing of what this machine holds unpublished.
-            return Ok(Err(format!("no component {hash} is published here")));
+        // A private component, to anyone but the operator, is answered
+        // exactly as a hash the store does not hold.
+        if !self.shown_to(&cx, &hash).await || self.components.visibility(&hash).await.is_none() {
+            return Ok(Err(not_found(&hash)));
         }
         Ok(self
             .components
             .get(&hash)
             .map(Bytes::from)
             .map_err(|e| format!("{e:#}")))
+    }
+
+    async fn get_visibility(
+        &self,
+        cx: C,
+        hash: String,
+    ) -> anyhow::Result<Result<VisibilityWire, String>> {
+        if !self.shown_to(&cx, &hash).await {
+            return Ok(Err(not_found(&hash)));
+        }
+        Ok(match self.components.visibility(&hash).await {
+            Some(v) => Ok(visibility_to_wire(v)),
+            None => Err(not_found(&hash)),
+        })
+    }
+
+    async fn set_visibility(
+        &self,
+        cx: C,
+        grant: String,
+        hash: String,
+        visibility: VisibilityWire,
+    ) -> anyhow::Result<Result<(), String>> {
+        if let Err(e) = self.may_set_visibility(&cx, &grant, &hash) {
+            return Ok(Err(e));
+        }
+        Ok(self
+            .components
+            .set_visibility(&hash, visibility_from_wire(visibility))
+            .await
+            .map_err(|_| not_found(&hash)))
     }
 
     async fn remove(&self, cx: C, hash: String) -> anyhow::Result<Result<bool, String>> {
@@ -1135,12 +1369,15 @@ mod tests {
         );
     }
 
-    /// Second host review, C4 (a): a page or a peer lists and downloads
-    /// only what was published (peers fetching published components is
-    /// the point of `iroh:` sources); what the store merely holds is this
-    /// machine's. A local caller sees everything.
-    #[tokio::test]
-    async fn pages_and_peers_see_only_published_components() {
+    /// A store over a real database (visibility lives in the rows), its
+    /// provider over a grant store, and the greeter added as a local caller.
+    async fn visible_store() -> (
+        tempfile::TempDir,
+        Arc<ComponentStore>,
+        ComponentsProvider,
+        Arc<std::sync::Mutex<crate::broker::GrantStore>>,
+        String,
+    ) {
         use bindings::exports::icanhaz::nocap::components::Handler as _;
         let greeter = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1153,52 +1390,260 @@ mod tests {
             .await
             .expect("store opens");
         let store = Arc::new(ComponentStore::new(dir.path().join("components"), Some(db)));
-        let index = crate::registry::RegistryIndex::new(Arc::clone(&store), None);
-        let provider = ComponentsProvider::new(store).with_registry(Arc::clone(&index));
+        let grants = crate::broker::GrantStore::shared();
+        let provider = ComponentsProvider::new(Arc::clone(&store)).with_grants(Arc::clone(&grants));
         let hash = provider
             .add(crate::ReqCtx::default(), greeter.into(), None)
             .await
             .unwrap()
             .expect("the local user adds")
             .hash;
-        let peer = crate::ReqCtx {
-            peer: Some(ezcap::Keypair::generate().expect("key").public()),
-            ..Default::default()
-        };
-        let page = crate::ReqCtx {
-            origin: Some("https://notes.example.com".to_string()),
-            ..Default::default()
-        };
+        (dir, store, provider, grants, hash)
+    }
+
+    fn callers() -> [(&'static str, crate::ReqCtx); 3] {
+        [
+            (
+                "page",
+                crate::ReqCtx {
+                    origin: Some("https://notes.example.com".to_string()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "peer",
+                crate::ReqCtx {
+                    peer: Some(ezcap::Keypair::generate().expect("key").public()),
+                    remote: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "application",
+                crate::ReqCtx {
+                    app: Some("witmproxy".to_string()),
+                    conn: Some(crate::next_connection()),
+                    ..Default::default()
+                },
+            ),
+        ]
+    }
+
+    fn components_grant(
+        grants: &Arc<std::sync::Mutex<crate::broker::GrantStore>>,
+        capability: &str,
+        write: bool,
+    ) -> String {
+        grants.lock().unwrap().issue(
+            crate::broker::CapabilityKind::Configuration(crate::broker::ConfigurationRequest {
+                capability: capability.to_string(),
+                write,
+            }),
+            "test".to_string(),
+            std::time::Duration::from_secs(60),
+            crate::broker::anonymous_principal(),
+        )
+    }
+
+    /// Visibility: a newly installed component is private. A private one is
+    /// neither listed nor served to a page, a peer or an application, and
+    /// the answer is exactly the one for a hash the store does not hold; the
+    /// local operator sees it. Shared, all of them see it. Each change
+    /// takes effect for the next call. Publication plays no part.
+    #[tokio::test]
+    async fn visibility_decides_who_lists_and_gets_a_component() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let (_dir, store, provider, grants, hash) = visible_store().await;
+        let absent = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
         let listed = |all: Vec<InfoWire>| all.iter().any(|i| i.hash == hash);
-        for cx in [peer.clone(), page.clone()] {
-            assert!(
-                !listed(provider.all(cx.clone()).await.unwrap()),
-                "unpublished, listed"
-            );
-            assert!(
-                provider.get(cx, hash.clone()).await.unwrap().is_err(),
-                "unpublished, served"
-            );
-        }
-        assert!(listed(
-            provider.all(crate::ReqCtx::default()).await.unwrap()
-        ));
+        assert_eq!(
+            store.visibility(&hash).await,
+            Some(Visibility::Private),
+            "private by default"
+        );
+        let operator = crate::ReqCtx::default();
+        let check = |shared: bool| {
+            let provider = provider.clone();
+            let hash = hash.clone();
+            async move {
+                for (who, cx) in callers() {
+                    let all = provider.all(cx.clone()).await.unwrap();
+                    assert_eq!(listed(all), shared, "{who} listing, shared: {shared}");
+                    let got = provider.get(cx.clone(), hash.clone()).await.unwrap();
+                    assert_eq!(got.is_ok(), shared, "{who} get, shared: {shared}");
+                    let seen = provider
+                        .get_visibility(cx.clone(), hash.clone())
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        seen.is_ok(),
+                        shared,
+                        "{who} get-visibility, shared: {shared}"
+                    );
+                    if !shared {
+                        // Not told apart from a hash the store does not hold.
+                        let none = provider.get(cx.clone(), absent.to_string()).await.unwrap();
+                        assert_eq!(
+                            got.err().map(|e| e.replace(&hash, "H")),
+                            none.err().map(|e| e.replace(absent, "H")),
+                            "{who}"
+                        );
+                        let none = provider
+                            .get_visibility(cx, absent.to_string())
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            seen.err().map(|e| e.replace(&hash, "H")),
+                            none.err().map(|e| e.replace(absent, "H")),
+                        );
+                    }
+                }
+            }
+        };
+        check(false).await;
+        assert!(
+            listed(provider.all(operator.clone()).await.unwrap()),
+            "the operator sees it"
+        );
         assert!(provider
-            .get(crate::ReqCtx::default(), hash.clone())
+            .get(operator.clone(), hash.clone())
             .await
             .unwrap()
             .is_ok());
-        index.publish(&hash, "greeter:1").await.expect("published");
-        for cx in [peer, page] {
-            assert!(
-                listed(provider.all(cx.clone()).await.unwrap()),
-                "published, not listed"
-            );
-            assert!(
-                provider.get(cx, hash.clone()).await.unwrap().is_ok(),
-                "published, not served"
-            );
+
+        let write = components_grant(&grants, "components", true);
+        provider
+            .set_visibility(
+                operator.clone(),
+                write.clone(),
+                hash.clone(),
+                VisibilityWire::Shared,
+            )
+            .await
+            .unwrap()
+            .expect("the operator shares it");
+        check(true).await;
+        provider
+            .set_visibility(
+                operator.clone(),
+                write,
+                hash.clone(),
+                VisibilityWire::Private,
+            )
+            .await
+            .unwrap()
+            .expect("and makes it private again");
+        check(false).await;
+        assert!(listed(provider.all(operator).await.unwrap()));
+    }
+
+    /// Only the operator sets visibility, and only with a `components`
+    /// write grant: a page, a peer and an application are refused even
+    /// holding one; the operator is refused without one, with a read grant,
+    /// or with a grant for another declaration. Nothing changes.
+    #[tokio::test]
+    async fn only_the_operator_with_a_write_grant_sets_visibility() {
+        use bindings::exports::icanhaz::nocap::components::Handler as _;
+        let (_dir, store, provider, grants, hash) = visible_store().await;
+        let write = components_grant(&grants, "components", true);
+        for (who, cx) in callers() {
+            let res = provider
+                .set_visibility(cx, write.clone(), hash.clone(), VisibilityWire::Shared)
+                .await
+                .unwrap();
+            assert!(res.is_err(), "{who} set visibility");
         }
+        let operator = crate::ReqCtx::default();
+        for (why, grant) in [
+            ("no grant", "nonsense".to_string()),
+            (
+                "a read grant",
+                components_grant(&grants, "components", false),
+            ),
+            (
+                "another declaration",
+                components_grant(&grants, "annotate", true),
+            ),
+        ] {
+            let res = provider
+                .set_visibility(
+                    operator.clone(),
+                    grant,
+                    hash.clone(),
+                    VisibilityWire::Shared,
+                )
+                .await
+                .unwrap();
+            assert!(res.is_err(), "the operator with {why}");
+        }
+        // A remote anonymous caller (never past the transport since C5) is
+        // refused here too.
+        let remote = crate::ReqCtx {
+            remote: true,
+            ..Default::default()
+        };
+        assert!(provider
+            .set_visibility(remote, write, hash.clone(), VisibilityWire::Shared)
+            .await
+            .unwrap()
+            .is_err());
+        assert_eq!(store.visibility(&hash).await, Some(Visibility::Private));
+    }
+
+    /// The migration: a store from before visibility, with one published
+    /// and one unpublished component, comes up shared and private; a row
+    /// that already has a visibility is left alone; re-adding keeps it.
+    #[tokio::test]
+    async fn the_migration_shares_what_was_published_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("store opens");
+        let store = ComponentStore::new(dir.path().join("components"), Some(db.clone()));
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/greeter.wasm"
+        ))
+        .expect("greeter.wasm fixture");
+        let other = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/oracle.wasm"))
+            .expect("oracle.wasm fixture");
+        let mut hashes = Vec::new();
+        for bytes in [&greeter, &other] {
+            let info = store.add(bytes, None).await.expect("added");
+            // Rewrite the row as a daemon before visibility wrote it.
+            let mut row = serde_json::to_value(&info).unwrap();
+            row.as_object_mut().unwrap().remove("visibility");
+            db.state_set(OWNER, &info.hash, &serde_json::to_vec(&row).unwrap())
+                .await
+                .unwrap();
+            hashes.push(info.hash);
+        }
+        assert_eq!(
+            store.find(&hashes[0]).await.unwrap().visibility,
+            None,
+            "a legacy row"
+        );
+        let published: std::collections::HashSet<String> = [hashes[0].clone()].into();
+        assert_eq!(store.migrate_visibility(&published).await, 2);
+        assert_eq!(store.visibility(&hashes[0]).await, Some(Visibility::Shared));
+        assert_eq!(
+            store.visibility(&hashes[1]).await,
+            Some(Visibility::Private)
+        );
+        // Decided once: a later run (or a later publication) changes nothing.
+        let all: std::collections::HashSet<String> = hashes.iter().cloned().collect();
+        assert_eq!(store.migrate_visibility(&all).await, 0);
+        assert_eq!(
+            store.visibility(&hashes[1]).await,
+            Some(Visibility::Private)
+        );
+        store.add(&greeter, None).await.expect("re-added");
+        assert_eq!(
+            store.visibility(&hashes[0]).await,
+            Some(Visibility::Shared),
+            "re-adding keeps it"
+        );
     }
 
     /// Second host review, C4 (b): with no install gate set, a page and a

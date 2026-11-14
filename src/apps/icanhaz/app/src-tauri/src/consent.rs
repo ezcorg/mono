@@ -693,6 +693,50 @@ pub async fn list_components(
     Ok(services.components.list().await)
 }
 
+/// A component's visibility (`private`, `shared`), as the store keeps it.
+#[tauri::command]
+pub async fn component_visibility(app: AppHandle, hash: String) -> Result<String, String> {
+    let Some(services) = app.try_state::<Services>() else {
+        return Err("the daemon is still starting".to_string());
+    };
+    services
+        .components
+        .visibility(&hash)
+        .await
+        .map(|v| v.as_str().to_string())
+        .ok_or_else(|| format!("no component {hash}"))
+}
+
+/// Set a component's visibility: the operator's choice, made here
+/// in-process (the window is the operator's own channel; no grant is
+/// needed, as for every setting the tray edits).
+#[tauri::command]
+pub async fn set_component_visibility(
+    app: AppHandle,
+    hash: String,
+    visibility: String,
+) -> Result<(), String> {
+    let Some(services) = app.try_state::<Services>() else {
+        return Err("the daemon is still starting".to_string());
+    };
+    set_visibility_in(&services.components, &hash, &visibility).await
+}
+
+/// [`set_component_visibility`] over a store: what the window's choice
+/// stores, testable without a window.
+async fn set_visibility_in(
+    components: &icanhaz_host::components::ComponentStore,
+    hash: &str,
+    visibility: &str,
+) -> Result<(), String> {
+    let visibility =
+        icanhaz_host::components::Visibility::parse(visibility).map_err(|e| e.to_string())?;
+    components
+        .set_visibility(hash, visibility)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Create or update one configured instance from the form's inputs.
 #[tauri::command]
 pub async fn set_configuration(
@@ -800,6 +844,40 @@ pub fn check_narrowing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window's visibility choice is what the store keeps.
+    #[tokio::test]
+    async fn the_windows_visibility_choice_is_what_is_stored() {
+        // No database: the store keeps visibility in memory, by the same
+        // rules. (A temporary directory by hand: the crate has no tempfile.)
+        let dir = std::env::temp_dir().join(format!(
+            "icanhaz-app-visibility-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = icanhaz_host::components::ComponentStore::new(dir.clone(), None);
+        let greeter = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../host/fixtures/greeter.wasm"
+        ))
+        .expect("greeter fixture");
+        let hash = store.add(&greeter, None).await.expect("added").hash;
+        use icanhaz_host::components::Visibility;
+        assert_eq!(store.visibility(&hash).await, Some(Visibility::Private));
+        set_visibility_in(&store, &hash, "shared")
+            .await
+            .expect("set");
+        assert_eq!(store.visibility(&hash).await, Some(Visibility::Shared));
+        set_visibility_in(&store, &hash, "private")
+            .await
+            .expect("set");
+        assert_eq!(store.visibility(&hash).await, Some(Visibility::Private));
+        assert!(set_visibility_in(&store, &hash, "public").await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn fs_dto_round_trips_rights_and_paths() {

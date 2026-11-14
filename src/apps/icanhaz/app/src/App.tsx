@@ -83,7 +83,16 @@ type ComponentInfo = {
   added: number;
   provenance: Provenance | null;
   reproducible: boolean;
+  /** Who besides you may see it: `private` (only you) or `shared` (pages,
+   *  peers and applications too); null only before the store migrated it. */
+  visibility: Visibility | null;
 };
+type Visibility = "private" | "shared";
+/** The visibility choice, in the window's words. */
+const VISIBILITIES: [Visibility, string][] = [
+  ["private", "only you"],
+  ["shared", "pages and peers too"],
+];
 /** Where a component came from, for the human deciding whether to run it. */
 const origin = (c: ComponentInfo): string =>
   c.provenance
@@ -282,6 +291,7 @@ export function App() {
                   <div class="row-title">{c.name ?? c.hash.slice(7, 19)}</div>
                   <div class="desc dim">
                     {servesKinds(c).length > 0 ? `${servesKinds(c).join(", ")} · ` : ""}exports {c.exports.map(shortIface).join(", ")}
+                    {(c.visibility ?? "private") === "shared" ? " · shared" : ""}
                   </div>
                 </div>
                 <div class="row-meta"><span class="chev">›</span></div>
@@ -363,6 +373,19 @@ export function App() {
                 <Show when={servesKinds(c()).length > 0}>
                   <div><span class="dim">provides</span> {servesKinds(c()).map((k) => `${capIcon(k)} ${k}`).join("  ")}</div>
                 </Show>
+              </div>
+              <div class="section-label">visible to</div>
+              <p class="dim small">// who besides you may list it and read its bytes: pages, peers fetching it from this machine, applications. Publishing it in the registry is separate.</p>
+              <div class="row sub">
+                <select
+                  value={c().visibility ?? "private"}
+                  onChange={async (e) => {
+                    await invoke("set_component_visibility", { hash: c().hash, visibility: e.currentTarget.value });
+                    refresh();
+                  }}
+                >
+                  <For each={VISIBILITIES}>{([v, label]) => <option value={v}>{label} ({v})</option>}</For>
+                </select>
               </div>
               <div class="section-label">exports</div>
               <p class="dim small">// the interfaces a grant provided through this component is used through</p>
@@ -722,6 +745,13 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
   );
   const toggleVia = (hash: string, on: boolean) =>
     setVia((v) => (on ? [...v.filter((h) => h !== hash), hash] : v.filter((h) => h !== hash)));
+  // A component this request had fetched into the store arrives private; the
+  // human may share it on approval. The choice is what is stored.
+  const fetched = (): string | null =>
+    props.req.capability.kind === "component" && props.req.capability.source && props.req.capability.provider
+      ? props.req.capability.provider
+      : null;
+  const [visibility, setVisibility] = createSignal<Visibility>("private");
   const [extraText, setExtraText] = createSignal<ScopeText | null>(null);
   const [extraError, setExtraError] = createSignal<string | null>(null);
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -760,6 +790,10 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
         remember: remember(),
         ttlSecs: ttl(),
       });
+      const arrived = fetched();
+      if (allow && arrived && visibility() !== "private") {
+        await invoke("set_component_visibility", { hash: arrived, visibility: visibility() });
+      }
     } finally {
       setBusy(false);
       props.onResolved();
@@ -811,6 +845,15 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
               </label>
             )}
           </For>
+        </div>
+      </Show>
+      <Show when={fetched()}>
+        <div class="cap">
+          <div class="cap-title">the fetched component is visible to</div>
+          <p class="dim small">// it was fetched into the store for this request; who besides you may list it and read its bytes</p>
+          <select value={visibility()} onChange={(e) => setVisibility(e.currentTarget.value as Visibility)}>
+            <For each={VISIBILITIES}>{([v, label]) => <option value={v}>{label} ({v})</option>}</For>
+          </select>
         </div>
       </Show>
       <div class="controls">

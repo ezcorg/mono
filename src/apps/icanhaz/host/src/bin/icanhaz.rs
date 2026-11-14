@@ -187,6 +187,23 @@ enum Capability {
         /// The toolchain or container image, by name or hash.
         #[arg(long)]
         builder: Option<String>,
+        /// Who besides you may see it: `private` (only the operator, the
+        /// default) or `shared` (pages, peers and applications too, as a
+        /// peer fetching it from this daemon needs). Setting `shared` asks
+        /// the daemon for a `components` grant.
+        #[arg(long, default_value = "private")]
+        visibility: String,
+    },
+    /// Show a component's visibility, or set it: `icanhaz capability
+    /// visibility sha256:… shared`. Setting asks the daemon for a
+    /// `components` grant ("change which components are shared with pages
+    /// and peers").
+    Visibility {
+        hash: String,
+        /// `private` or `shared`; leave out to show.
+        set: Option<String>,
+        #[arg(long, env = "ICANHAZ_WS", default_value = "ws://127.0.0.1:7777")]
+        daemon: String,
     },
     /// Publish a held component in the daemon's own registry under
     /// `<name>:<tag>`, for others to pull with the registry credential.
@@ -302,6 +319,51 @@ async fn configuration_grant(
     }
 }
 
+fn visibility_name(v: components_client::Visibility) -> &'static str {
+    match v {
+        components_client::Visibility::Private => "private",
+        components_client::Visibility::Shared => "shared",
+    }
+}
+
+/// After an add: set `visibility` unless it is the `private` every
+/// component is installed as (no grant needed for the default).
+async fn set_visibility(
+    client: &icanhaz_host::ws_client::MuxClient,
+    hash: &str,
+    visibility: components::Visibility,
+) -> anyhow::Result<()> {
+    if visibility == components::Visibility::Private {
+        return Ok(());
+    }
+    set_visibility_always(client, hash, visibility).await
+}
+
+/// Ask the daemon for a `components` write grant (consent at the daemon:
+/// "change which components are shared with pages and peers"), set
+/// `hash`'s visibility with it, and give it back.
+async fn set_visibility_always(
+    client: &icanhaz_host::ws_client::MuxClient,
+    hash: &str,
+    visibility: components::Visibility,
+) -> anyhow::Result<()> {
+    let grant = configuration_grant(client, "components", true)
+        .await
+        .context("obtain a components grant")?;
+    let wire = match visibility {
+        components::Visibility::Private => components_client::Visibility::Private,
+        components::Visibility::Shared => components_client::Visibility::Shared,
+    };
+    let res = components_client::set_visibility(client, (), &grant, hash, wire)
+        .await
+        .context("call components.set-visibility");
+    release(client, &grant).await;
+    match res? {
+        Ok(()) => Ok(()),
+        Err(e) => bail!("{e}"),
+    }
+}
+
 /// Give a one-use grant back. A failure only leaves it to lapse on its own.
 async fn release(client: &icanhaz_host::ws_client::MuxClient, grant: &str) {
     if let Err(e) = icanhaz_host::broker::client::revoke(client, (), grant).await {
@@ -315,10 +377,11 @@ fn print_info(info: &components::ComponentInfo, json: bool) -> anyhow::Result<()
         return Ok(());
     }
     println!(
-        "{}  {}  {} bytes",
+        "{}  {}  {} bytes  {}",
         info.hash,
         info.name.as_deref().unwrap_or("-"),
-        info.size
+        info.size,
+        info.visibility.unwrap_or_default().as_str()
     );
     if let Some(p) = &info.provenance {
         println!(
@@ -409,12 +472,20 @@ async fn main() -> anyhow::Result<()> {
             revision,
             build,
             builder,
+            visibility,
         } => {
+            let visibility = components::Visibility::parse(&visibility)?;
             let client = ws(&daemon).await.context("reach the daemon")?;
             if icanhaz_host::fetch::ComponentSource::is_source(&wasm) {
                 icanhaz_host::fetch::ComponentSource::parse(&wasm)?;
-                match components_client::fetch(&client, (), &wasm).await? {
-                    Ok(info) => println!("{}", info.hash),
+                match components_client::fetch(&client, (), &wasm)
+                    .await
+                    .context("call components.fetch")?
+                {
+                    Ok(info) => {
+                        set_visibility(&client, &info.hash, visibility).await?;
+                        println!("{}", info.hash);
+                    }
                     Err(e) => bail!("{e}"),
                 }
                 return Ok(());
@@ -427,9 +498,35 @@ async fn main() -> anyhow::Result<()> {
                 build,
                 builder,
             });
-            match components_client::add(&client, (), &bytes.into(), provenance).await? {
-                Ok(info) => println!("{}", info.hash),
+            match components_client::add(&client, (), &bytes.into(), provenance)
+                .await
+                .context("call components.add")?
+            {
+                Ok(info) => {
+                    // Added private, as everything is; `shared` is then set
+                    // through the grant, as any later change would be.
+                    set_visibility(&client, &info.hash, visibility).await?;
+                    println!("{}", info.hash);
+                }
                 Err(e) => bail!("{e}"),
+            }
+        }
+        Capability::Visibility { hash, set, daemon } => {
+            let client = ws(&daemon).await.context("reach the daemon")?;
+            match set {
+                Some(set) => {
+                    let visibility = components::Visibility::parse(&set)?;
+                    // Set exactly what was asked, private included.
+                    set_visibility_always(&client, &hash, visibility).await?;
+                    println!("{hash}\t{}", visibility.as_str());
+                }
+                None => match components_client::get_visibility(&client, (), &hash)
+                    .await
+                    .context("call components.get-visibility")?
+                {
+                    Ok(v) => println!("{hash}\t{}", visibility_name(v)),
+                    Err(e) => bail!("{e}"),
+                },
             }
         }
         Capability::Configure {
@@ -539,8 +636,24 @@ async fn main() -> anyhow::Result<()> {
         }
         Capability::List { daemon, json } => {
             let client = ws(&daemon).await.context("reach the daemon")?;
-            let list = components_client::all(&client, ()).await?;
+            let list = components_client::all(&client, ())
+                .await
+                .context("call components.all")?;
             for c in list {
+                // `component-info` does not carry it (the browser's stubs are
+                // not regenerated); one call each, as the operator sees them.
+                let visibility = match components_client::get_visibility(&client, (), &c.hash)
+                    .await
+                    .context("call components.get-visibility")?
+                {
+                    Ok(components_client::Visibility::Shared) => {
+                        Some(components::Visibility::Shared)
+                    }
+                    Ok(components_client::Visibility::Private) => {
+                        Some(components::Visibility::Private)
+                    }
+                    Err(_) => None,
+                };
                 let info = components::ComponentInfo {
                     hash: c.hash,
                     name: c.name,
@@ -555,6 +668,7 @@ async fn main() -> anyhow::Result<()> {
                         builder: p.builder,
                     }),
                     reproducible: c.reproducible,
+                    visibility,
                 };
                 print_info(&info, json)?;
             }

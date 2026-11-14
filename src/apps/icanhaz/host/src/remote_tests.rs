@@ -406,15 +406,16 @@ async fn a_component_is_fetched_from_a_peer_by_hash() {
             None,
         ));
         let info = store_r.add(&greeter, None).await.expect("stored at R");
-        // A peer downloads only what R published (the second host review,
-        // C4): unpublished components are R's own.
-        let index = crate::registry::RegistryIndex::new(Arc::clone(&store_r), None);
-        index
-            .publish(&info.hash, "greeter:1")
+        // A peer fetches only what R shares: every component is installed
+        // private, and a private one is answered to a peer as a hash R does
+        // not hold (component visibility). So R's operator shares it first.
+        // (Publishing it, which the C4 round required, is a different thing
+        // now: it serves R's OCI registry and shares nothing.)
+        store_r
+            .set_visibility(&info.hash, crate::components::Visibility::Shared)
             .await
-            .expect("published at R");
-        let provider =
-            crate::components::ComponentsProvider::new(Arc::clone(&store_r)).with_registry(index);
+            .expect("shared at R");
+        let provider = crate::components::ComponentsProvider::new(Arc::clone(&store_r));
         tokio::spawn(async move {
             let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
             let accept = tokio::spawn(accept_iroh::<()>(ep_r, Arc::clone(&srv), Handles::new()));

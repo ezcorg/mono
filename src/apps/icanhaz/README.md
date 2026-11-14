@@ -59,6 +59,19 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   (`registries` in the tray's settings), else the one the Docker client keeps
   for it, else anonymously. A registry on this machine is reached over plain
   HTTP; any other over HTTPS unless its `registries` entry says `http`.
+- **Who sees a component.** Every component has a visibility, `private`
+  (the default for anything newly installed, however it arrived) or
+  `shared`. A private component is listed and served by `components.all`
+  and `get` to the operator only: the tray, and the command line over the
+  daemon's Unix socket or loopback. To a page, a peer or an application it
+  is answered exactly as a hash the store does not hold. A shared one is
+  visible to all of them, which is what another daemon fetching it by hash
+  over iroh needs. Only the operator sets it: in the tray's component page
+  (and on the consent card for a component a request had fetched), or with
+  `icanhaz capability add --visibility` / `icanhaz capability visibility`,
+  which ask the daemon for a `configuration` grant on `components`.
+  Visibility is not publication: publishing serves a component from the
+  registry below, behind its credential, and changes no visibility.
 - **Serving components.** With `ICANHAZ_REGISTRY_BIND` set, the daemon serves
   its store as an OCI registry: `icanhaz capability publish <hash> name:tag`
   makes a held component pullable as `oci://<bind>/name:tag` by `wkg`, `oras`,
@@ -249,9 +262,13 @@ icanhaz capability wrap icanhaz:nocap/process@0.1.0   # a wrapper: forwards ever
 icanhaz capability new mine --export example:mine/mine@0.1.0 --wit ./wit   # a novel capability
 cargo build --release --target wasm32-wasip2 --target-dir target
 icanhaz capability inspect target/wasm32-wasip2/release/<crate>.wasm
-icanhaz capability add     target/wasm32-wasip2/release/<crate>.wasm
+icanhaz capability add     target/wasm32-wasip2/release/<crate>.wasm   # private: only you see it
+icanhaz capability add     target/…/<crate>.wasm --visibility shared   # pages, peers and applications see it too
 icanhaz capability add     oci://ghcr.io/org/name:tag        # pulled by the daemon; the tag resolves to a digest once
-icanhaz capability add     'iroh:<key>?addr=…#sha256:<hex>'  # a component another daemon holds
+icanhaz capability add     'iroh:<key>?addr=…#sha256:<hex>'  # a component another daemon holds (and shares)
+icanhaz capability visibility <hash>                    # private or shared
+icanhaz capability visibility <hash> shared             # set it (asks for a `components` grant)
+icanhaz capability list                                 # every component, with its visibility
 icanhaz capability publish <hash> acme/name:v1          # served by this daemon's registry (ICANHAZ_REGISTRY_BIND)
 icanhaz capability published                            # the tags it serves
 ```

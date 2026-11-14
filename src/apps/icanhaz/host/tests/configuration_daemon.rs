@@ -570,3 +570,135 @@ async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
 
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// Component visibility against a real `icanhazd`, with the `icanhaz`
+/// command line as the operator: what `capability add --visibility`
+/// installs as is what is stored; a page (an `Origin` in the handshake)
+/// and an iroh peer neither list nor get a private component, and are told
+/// what they would be told of a hash the store does not hold; shared, both
+/// see it; `capability visibility` sets it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
+    use icanhaz_host::components::client as components;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut daemon = start_with(
+        dir.path(),
+        &[],
+        &[("ICANHAZ_BROWSERS", "1"), ("ICANHAZ_IROH", "1")],
+    )
+    .await;
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join(name)
+            .display()
+            .to_string()
+    };
+    // Installed by the command line: private unless it says otherwise.
+    let added = |path: String, visibility: Option<&str>| {
+        let mut args = vec!["capability".to_string(), "add".to_string(), path];
+        if let Some(v) = visibility {
+            args.extend(["--visibility".to_string(), v.to_string()]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = cli(&daemon, &args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let private = added(fixture("greeter.wasm"), None);
+    let shared = added(fixture("oracle.wasm"), Some("shared"));
+    let shown = |hash: &str| {
+        let out = cli(&daemon, &["capability", "visibility", hash]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(shown(&private), format!("{private}\tprivate"));
+    assert_eq!(shown(&shared), format!("{shared}\tshared"));
+
+    let absent = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
+    let locator = broker::locator(&connect(&daemon).await, ())
+        .await
+        .expect("locator");
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .bind()
+        .await
+        .expect("bind a peer endpoint");
+    let conn = tokio::time::timeout(
+        Duration::from_secs(30),
+        ep.connect(
+            icanhaz_host::remote::parse_locator(&locator).expect("a locator"),
+            icanhaz_host::iroh::IROH_ALPN,
+        ),
+    )
+    .await
+    .expect("dialled in time")
+    .expect("the daemon accepts the peer");
+    let peer = wrpc_transport_iroh::Client::from(conn);
+
+    macro_rules! sees {
+        ($client:expr, $who:literal) => {{
+            let all = components::all($client, ()).await.expect("all");
+            assert!(
+                !all.iter().any(|c| c.hash == private),
+                "{} lists the private one",
+                $who
+            );
+            assert!(
+                all.iter().any(|c| c.hash == shared),
+                "{} misses the shared one",
+                $who
+            );
+            assert!(
+                components::get($client, (), &shared).await.unwrap().is_ok(),
+                $who
+            );
+            let hidden = components::get($client, (), &private)
+                .await
+                .unwrap()
+                .unwrap_err();
+            let none = components::get($client, (), absent)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                hidden.replace(&private, "H"),
+                none.replace(absent, "H"),
+                $who
+            );
+            assert!(
+                components::get_visibility($client, (), &private)
+                    .await
+                    .unwrap()
+                    .is_err(),
+                $who
+            );
+        }};
+    }
+    sees!(&page, "the page");
+    sees!(&peer, "the peer");
+
+    // The operator makes the shared one private again: the next call sees it.
+    let out = cli(&daemon, &["capability", "visibility", &shared, "private"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let all = components::all(&page, ()).await.expect("all");
+    assert!(
+        !all.iter().any(|c| c.hash == shared),
+        "made private, still listed"
+    );
+    assert!(components::get(&peer, (), &shared).await.unwrap().is_err());
+
+    daemon.child.kill().await.expect("stop icanhazd");
+}

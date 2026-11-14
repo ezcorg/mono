@@ -3322,6 +3322,7 @@ fn summarize(want: &CapabilityKind) -> String {
                              sent to and whether in the clear"
                 .to_string(),
             "registry" => "change the credential this daemon's own registry requires".to_string(),
+            "components" => "change which components are shared with pages and peers".to_string(),
             other => format!("change the settings of {other}"),
         },
         CapabilityKind::Configuration(c) => format!("read the settings of {}", c.capability),

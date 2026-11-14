@@ -137,6 +137,8 @@ pub fn run() {
             consent::clear_hosts,
             consent::list_configuration,
             consent::list_components,
+            consent::component_visibility,
+            consent::set_component_visibility,
             consent::set_configuration,
             consent::remove_configuration
         ])

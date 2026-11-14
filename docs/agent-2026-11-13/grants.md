@@ -726,3 +726,59 @@ another principal's holdings.
   the session. `components.remove`, `publish` and `unpublish` are the
   operator's: refused to pages, peers and applications. Tested against
   `icanhazd` bound to this machine's own non-loopback interface address.
+
+## Component visibility
+
+A component may hold code its operator wants kept to this machine, so who
+can see one in the store is the operator's to restrict (the maintainer's
+decision after the host review's C4). Every component has a visibility,
+`private` or `shared`, stored with its row in the component store (a field
+of `ComponentInfo`; the wire's `component-info` is unchanged, since the
+browser's stubs are not regenerated this mission). A private component is
+neither listed nor served to anyone but the operator, and the answer is the
+same as for a hash the store does not hold (`no component <hash>`, from
+`get` and `get-visibility` alike). It is not publication: `publish` means
+"served by this daemon's OCI registry under a name and tag, behind the
+registry credential", and neither changes the other. The C4 round's interim
+rule (pages and peers see only *published* components) is replaced by this
+one.
+
+| Caller (as the transport proved it) | `all` / `get` / `get-visibility` | `set-visibility` |
+| --- | --- | --- |
+| the tray (in-process) | everything | yes, in-process (`set_component_visibility`) |
+| anonymous local (Unix socket or loopback; no origin, peer or application) | everything | with a `configuration({capability: "components", write: true})` grant: consent reads "change which components are shared with pages and peers" |
+| an application session | `shared` only | never, whatever it holds |
+| a page (origin) | `shared` only | never |
+| a peer (key) | `shared` only | never |
+| a remote anonymous caller | nothing (refused at the transport, C5) | never |
+
+The default is `private` for everything newly installed (`add`, `fetch`, a
+component fetched for a request, a registry push): code is the operator's
+until they say otherwise, and a component that should be fetchable by a
+peer is a deliberate act. Re-adding a held component keeps its visibility.
+Shipped components (filesystem, process, …, annotate) are private like any
+other: grants resolve their providers inside the daemon, not through `all`
+or `get`.
+
+**Migration.** At start, before anything is served, every row from before
+visibility (no field) is decided once: `shared` if this daemon's registry
+publishes it (the operator deliberately made it available), else `private`.
+A row that has a visibility is never changed by the migration.
+
+**Peer fetch** (`iroh:<key>?addr=…#sha256:<hex>`) works only for a
+component the source shares; the peer-sharing tests share first.
+
+**What a page now sees less of.** In the browser suite under `web/` (run by
+hand, not edited here), `components.browser.test.ts` lists the shipped
+passthrough from a page and reads its bytes, and `links.browser.test.ts`
+reads back from a page the component its request had fetched. Both are
+private now, so both would see nothing. (The first also expects the old
+`remove` refusal text.) The editor demo (`mac-demo.ts`) only `add`s, and the
+consent flow for a component request by hash and source resolves the
+provider inside the daemon, so neither depends on listing.
+
+**Out of scope, known.** A requester that already knows a private
+component's hash can still name it in a grant request. The daemon's answers
+there differ (a consent prompt, against `no-provider` for a hash it does
+not hold), so the existence of a private component can be probed that way.
+The human decides at consent.

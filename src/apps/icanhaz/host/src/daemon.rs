@@ -779,7 +779,20 @@ pub async fn run(
     // the distribution API, gated by the `registry` credential.
     let registry_index =
         crate::registry::RegistryIndex::new(Arc::clone(&services.components), registry_store);
-    let components = components.with_registry(Arc::clone(&registry_index));
+    // Components installed before visibility existed keep what they
+    // effectively had if the operator deliberately made them available (a
+    // publication in this registry), and are private otherwise. Before
+    // anything is served.
+    let published: std::collections::HashSet<String> = registry_index
+        .published()
+        .await
+        .into_iter()
+        .map(|p| p.hash)
+        .collect();
+    services.components.migrate_visibility(&published).await;
+    let components = components
+        .with_registry(Arc::clone(&registry_index))
+        .with_grants(grants.clone());
     if let Some(bind) = config.registry_bind {
         match tokio::net::TcpListener::bind(bind).await {
             Ok(listener) => {
