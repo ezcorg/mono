@@ -4129,6 +4129,29 @@ mod limit_tests {
     /// A frame that claims 8 MiB and delivers ten bytes costs the receiver
     /// a chunk, not 8 MiB, and its reader sees the stream end early (an
     /// error), not a clean end.
+    /// Host review of provided, item 6: a write over `MAX_FRAME_LEN` went out
+    /// as one frame, which the receiving `Incoming` refuses: a value over
+    /// 16 MiB (a large component, a big `filesystem.read`) could not be
+    /// sent at all. Writes are split at the frame limit.
+    #[tokio::test]
+    async fn a_value_over_the_frame_limit_is_sent_in_frames() {
+        use wrpc_transport::frame::Outgoing;
+        let (theirs, ours) = tokio::io::duplex(1 << 16);
+        let mut tx = Outgoing::new(theirs, |_, _| async {});
+        let mut rx = Incoming::new(ours, NO_PATHS, |_, _| async {});
+        let body = vec![7u8; (20 << 20) + 3];
+        let writer = tokio::spawn(async move {
+            tx.write_all(&body).await.expect("write");
+            drop(tx);
+        });
+        let mut got = Vec::new();
+        within("the reader", rx.read_to_end(&mut got))
+            .await
+            .expect("the whole value arrives");
+        assert_eq!(got.len(), (20 << 20) + 3);
+        writer.await.expect("writer");
+    }
+
     #[tokio::test]
     async fn a_frame_is_read_as_it_arrives_not_allocated_from_its_length() {
         let (mut peer, ours) = tokio::io::duplex(1 << 16);
