@@ -32,10 +32,13 @@
 //! - `ICANHAZ_DATA_DIR`: the store (`icanhaz.db`), the component store and
 //!   the jail (`root/`) all under this directory instead of the user's
 //!   (`ICANHAZ_ROOT` still overrides the jail), and no demo tree is seeded;
-//! - `ICANHAZ_WS_UNIX=<path>` serves the WebSocket on a Unix domain socket
-//!   at `<path>` too (made `0600`; a stale one is replaced), and
-//!   `ICANHAZ_WS_BIND=none` serves no TCP port at all: a daemon only its
-//!   user can reach;
+//! - the WebSocket is served on a Unix domain socket too, beside the TCP
+//!   port: `<data dir>/icanhazd.sock` (the data directory is
+//!   `ICANHAZ_DATA_DIR`, else `~/.icanhaz`), or `ICANHAZ_WS_UNIX=<path>`
+//!   (`none`: no socket). It is `0600` from the moment it appears (a stale
+//!   one is replaced), beside `identity.pub`, the daemon's public key a
+//!   local application pins. `ICANHAZ_WS_BIND=none` serves no TCP port at
+//!   all: a daemon only its user can reach;
 //! - `ICANHAZ_WS_BIND=127.0.0.1:0` binds a free port, and once every
 //!   transport serves, one line on stdout says where and under which key:
 //!   `ICANHAZ_READY [unix:<path>] [ws://127.0.0.1:<port>] identity=<base64url key>`
@@ -80,8 +83,12 @@ async fn main() -> anyhow::Result<()> {
     } else {
         Some(wt_bind.parse().context("parse ICANHAZ_WT_BIND")?)
     };
-    let ws_unix = std::env::var_os("ICANHAZ_WS_UNIX").map(PathBuf::from);
     let data_dir = std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from);
+    let ws_unix = icanhaz_host::daemon::unix_socket_for(
+        &data_dir
+            .clone()
+            .unwrap_or_else(icanhaz_host::daemon::default_data_dir),
+    );
     let root = std::env::var("ICANHAZ_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| match &data_dir {

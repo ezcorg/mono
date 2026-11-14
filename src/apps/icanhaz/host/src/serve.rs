@@ -482,6 +482,7 @@ async fn serve_ws_mux<S>(
     ws: WebSocketStream<S>,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     origin: Option<String>,
+    channel: String,
     handles: Arc<Handles>,
     sessions: AppSessions,
 ) where
@@ -564,6 +565,7 @@ async fn serve_ws_mux<S>(
                     // Read per invocation: a handshake on the socket may bind
                     // it after the first calls.
                     let cx = ReqCtx {
+                        channel: Some(channel.clone()),
                         origin: origin.clone(),
                         peer: None,
                         conn,
@@ -611,7 +613,11 @@ pub struct WsAccess {
 pub enum WsListener {
     Tcp(TcpListener),
     #[cfg(unix)]
-    Unix(tokio::net::UnixListener),
+    Unix {
+        listener: tokio::net::UnixListener,
+        /// Its canonical path: how the handshake names a connection on it.
+        path: std::path::PathBuf,
+    },
 }
 
 impl From<TcpListener> for WsListener {
@@ -620,13 +626,31 @@ impl From<TcpListener> for WsListener {
     }
 }
 
+impl WsListener {
+    /// A Unix domain socket at `path` ([`bind_unix`]).
+    #[cfg(unix)]
+    pub fn unix(path: &std::path::Path) -> anyhow::Result<Self> {
+        let listener = bind_unix(path).context("bind the Unix socket")?;
+        let path =
+            std::fs::canonicalize(path).with_context(|| format!("find {}", path.display()))?;
+        Ok(WsListener::Unix { listener, path })
+    }
+}
+
 /// Bind a Unix domain socket at `path` that only this user can open: the
-/// socket file is `0600` (and its directory should be `0700`; the daemon's
-/// parent makes it so). A socket file left by a daemon that died is
-/// replaced; one a live daemon still answers on is not.
+/// socket file is `0600` from the moment it appears there, and its
+/// directory should be `0700` (the daemon's data directory is). A socket
+/// file left by a daemon that died is replaced; one a live daemon still
+/// answers on is not.
+///
+/// Bound inside a fresh `0700` directory beside `path`, made `0600`, then
+/// renamed into place (re-review D5): binding at `path` and then changing
+/// its mode left a moment in which another account could connect, had the
+/// directory let it. A process-wide umask would do the same and race every
+/// other thread creating files.
 #[cfg(unix)]
 pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListener> {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     if path.exists() {
         anyhow::ensure!(
             std::os::unix::net::UnixStream::connect(path).is_err(),
@@ -636,37 +660,74 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
         std::fs::remove_file(path)
             .with_context(|| format!("remove the stale socket {}", path.display()))?;
     }
-    let listener = tokio::net::UnixListener::bind(path)
-        .with_context(|| format!("failed to bind WebSocket on {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("restrict {} to its owner", path.display()))?;
+    let parent = path
+        .parent()
+        .with_context(|| format!("{} has no directory", path.display()))?;
+    let name = path
+        .file_name()
+        .with_context(|| format!("{} names no file", path.display()))?;
+    // A name nobody else is using; `create` (not `create_all`) fails rather
+    // than adopt a directory someone made under it first.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let private = parent.join(format!(
+        ".{}.{}.{stamp}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&private)
+        .with_context(|| format!("create {}", private.display()))?;
+    let inside = private.join(name);
+    let bound = (|| {
+        let listener = tokio::net::UnixListener::bind(&inside)
+            .with_context(|| format!("failed to bind WebSocket on {}", path.display()))?;
+        std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("restrict {} to its owner", inside.display()))?;
+        std::fs::rename(&inside, path)
+            .with_context(|| format!("move the socket to {}", path.display()))?;
+        Ok::<_, anyhow::Error>(listener)
+    })();
+    let removed = std::fs::remove_dir_all(&private);
+    let listener = bound?;
+    removed.with_context(|| format!("remove {}", private.display()))?;
     Ok(listener)
 }
 
-/// One accepted stream, whichever listener it came from.
+/// One accepted stream, whichever listener it came from, with the
+/// connection as the handshake names it.
 enum Accepted {
-    Tcp(tokio::net::TcpStream),
+    Tcp(tokio::net::TcpStream, String),
     #[cfg(unix)]
-    Unix(tokio::net::UnixStream),
+    Unix(tokio::net::UnixStream, String),
 }
 
 impl WsListener {
     async fn accept(&self) -> io::Result<Accepted> {
         match self {
             WsListener::Tcp(l) => {
-                let (stream, _addr) = l.accept().await?;
+                let (stream, peer) = l.accept().await?;
                 // Every invocation is a few small frames each way; with
                 // Nagle on, Linux holds each behind the peer's delayed ACK
                 // (~40 ms an op on loopback; macOS hid it).
                 if let Err(err) = stream.set_nodelay(true) {
                     tracing::warn!(?err, "TCP_NODELAY");
                 }
-                Ok(Accepted::Tcp(stream))
+                // The client's address, then ours: what the client signs as
+                // its local and dialled address.
+                let channel = icanhaz_client::session::Channel::tcp(peer, stream.local_addr()?);
+                Ok(Accepted::Tcp(stream, channel))
             }
             #[cfg(unix)]
-            WsListener::Unix(l) => {
-                let (stream, _addr) = l.accept().await?;
-                Ok(Accepted::Unix(stream))
+            WsListener::Unix { listener, path } => {
+                let (stream, _addr) = listener.accept().await?;
+                Ok(Accepted::Unix(
+                    stream,
+                    icanhaz_client::session::Channel::unix(path),
+                ))
             }
         }
     }
@@ -677,6 +738,7 @@ impl WsListener {
 /// browsers.
 async fn serve_ws_connection<S>(
     stream: S,
+    channel: String,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     handles: Arc<Handles>,
     access: WsAccess,
@@ -701,7 +763,7 @@ async fn serve_ws_connection<S>(
                 return;
             }
             // One socket → many multiplexed invocations.
-            serve_ws_mux(ws, srv, origin, handles, access.sessions).await;
+            serve_ws_mux(ws, srv, origin, channel, handles, access.sessions).await;
         }
         Err(err) => tracing::error!(?err, "WebSocket handshake failed"),
     }
@@ -749,12 +811,12 @@ pub async fn serve_websocket_all(
                         let access = access.clone();
                         connections.spawn(async move {
                             match stream {
-                                Accepted::Tcp(s) => {
-                                    serve_ws_connection(s, srv, handles, access).await
+                                Accepted::Tcp(s, channel) => {
+                                    serve_ws_connection(s, channel, srv, handles, access).await
                                 }
                                 #[cfg(unix)]
-                                Accepted::Unix(s) => {
-                                    serve_ws_connection(s, srv, handles, access).await
+                                Accepted::Unix(s, channel) => {
+                                    serve_ws_connection(s, channel, srv, handles, access).await
                                 }
                             }
                         });
@@ -825,6 +887,7 @@ pub async fn serve_local_all(
                 // knows the in-process transport (it named the application;
                 // there is no socket a handshake could have bound).
                 let cx = ReqCtx {
+                    channel: None,
                     origin: None,
                     peer: None,
                     conn: None,
@@ -969,6 +1032,7 @@ pub async fn serve_webtransport_all(
                             let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;
                             srv.accept(
                                 ReqCtx {
+                                    channel: None,
                                     origin: origin.clone(),
                                     peer: None,
                                     conn: Some(id),

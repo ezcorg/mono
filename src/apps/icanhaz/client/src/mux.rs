@@ -100,6 +100,9 @@ struct Inner {
 struct Conn {
     out: mpsc::UnboundedSender<Message>,
     shared: Arc<Shared>,
+    /// The connection as the session's handshake names it
+    /// ([`crate::session::Channel`]).
+    channel: String,
 }
 
 /// What a socket's reader, writer and keepalive share.
@@ -168,8 +171,10 @@ impl Conn {
 /// Where a socket is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Dial {
-    /// `host:port`, from a `ws://` URL.
-    Tcp(String),
+    /// The address of a `ws://` URL: an IP literal, dialled exactly (a name
+    /// could resolve to several addresses, `localhost` to `::1` before
+    /// `127.0.0.1`, any of them held by someone else).
+    Tcp(std::net::SocketAddr),
     /// A Unix domain socket's path, from a `unix:` address.
     Unix(std::path::PathBuf),
 }
@@ -193,43 +198,42 @@ fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
         ));
     }
     Ok((
-        Dial::Tcp(authority_of(url).context("read the daemon's ws:// url")?),
+        Dial::Tcp(ip_literal(url).context("read the daemon's ws:// url")?),
         url.to_string(),
     ))
+}
+
+/// The address of `ws://<ip>[:port][/path]`: an IP literal or a refusal.
+fn ip_literal(url: &str) -> anyhow::Result<std::net::SocketAddr> {
+    let authority = authority_of(url).context("split the url")?;
+    authority.parse().map_err(|_| {
+        anyhow::anyhow!(
+            "`{url}`: a daemon is named by an IP address (`ws://127.0.0.1:7777`, \
+             `ws://[::1]:7777`), not a host name, which could resolve to an address someone \
+             else holds"
+        )
+    })
 }
 
 /// One spelling per daemon address, for what is keyed by address (an
 /// application's pins): `ws://<ip>:<port>` with the port explicit, an IPv6
 /// address in its canonical form and brackets, no path and no trailing
-/// `/`; `unix:<path>` as given. A host name is lowercased (and refused
-/// where the address is dialled; see [`is_loopback`]).
+/// `/`; `unix:<path>` as given.
 pub fn normalized_address(url: &str) -> anyhow::Result<String> {
     Ok(match dial_of(url).context("read the daemon's address")?.0 {
         Dial::Unix(path) => format!("unix:{}", path.display()),
-        Dial::Tcp(authority) => match authority.parse::<std::net::SocketAddr>() {
-            Ok(addr) => format!("ws://{addr}"),
-            Err(_) => format!("ws://{}", authority.to_ascii_lowercase()),
-        },
+        Dial::Tcp(addr) => format!("ws://{addr}"),
     })
 }
 
 /// Whether the daemon address `url` stays on this machine: a `unix:` socket,
-/// or a `ws://` URL whose host is a loopback address literal or `localhost`.
-/// Any other name could resolve anywhere, so it is not loopback here.
+/// or a `ws://` URL whose IP is a loopback address. (A host name is not an
+/// address here at all.)
 pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
-    let authority = match dial_of(url).context("read the daemon's address")?.0 {
-        Dial::Unix(_) => return Ok(true),
-        Dial::Tcp(authority) => authority,
-    };
-    let host = match authority.rsplit_once(':') {
-        Some((host, _port)) => host,
-        None => authority.as_str(),
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    Ok(host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback()))
+    Ok(match dial_of(url).context("read the daemon's address")?.0 {
+        Dial::Unix(_) => true,
+        Dial::Tcp(addr) => addr.ip().is_loopback(),
+    })
 }
 
 /// Split `ws://host[:port][/path]` into what to dial (`host:port`).
@@ -363,6 +367,13 @@ impl MuxClient {
         Ok(())
     }
 
+    /// The open socket's connection as the handshake names it
+    /// ([`crate::session::Channel`]), opening one if there is none: for an
+    /// anonymous client that runs a handshake of its own.
+    pub async fn channel(&self) -> anyhow::Result<String> {
+        Ok(self.conn().await.context("open a socket")?.channel)
+    }
+
     /// The session this client proves on every socket, if any.
     pub fn session(&self) -> Option<&Session> {
         self.inner.session.as_deref()
@@ -418,7 +429,7 @@ impl MuxClient {
             };
             let established: Pin<
                 Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
-            > = Box::pin(session.establish(&on_socket));
+            > = Box::pin(session.establish(&on_socket, &conn.channel));
             if let Err(err) = established.await {
                 return Err(err.context(format!(
                     "establish `{}`'s session with the daemon at {}",
@@ -434,26 +445,37 @@ impl MuxClient {
 
     async fn open(&self) -> anyhow::Result<Conn> {
         match &self.inner.dial {
-            Dial::Tcp(authority) => {
-                // Dial the socket ourselves: to set TCP_NODELAY (every
+            Dial::Tcp(addr) => {
+                // Dial the socket ourselves: exactly the address that was
+                // checked (no resolution), with TCP_NODELAY (every
                 // invocation is a few small frames each way, and with Nagle
                 // on, Linux holds each behind the peer's delayed ACK, ~40 ms
-                // a call on loopback), and so no proxy setting in the
-                // environment is ever consulted for it.
-                let tcp = TcpStream::connect(authority)
+                // a call on loopback), and no proxy setting in the
+                // environment ever consulted for it.
+                let tcp = TcpStream::connect(addr)
                     .await
-                    .with_context(|| format!("dial {authority}"))?;
+                    .with_context(|| format!("dial {addr}"))?;
                 tcp.set_nodelay(true).context("set TCP_NODELAY")?;
+                // The connection as both ends name it, for the handshake.
+                let channel = crate::session::Channel::tcp(
+                    tcp.local_addr()
+                        .context("read the socket's local address")?,
+                    tcp.peer_addr().context("read the socket's peer address")?,
+                );
                 self.inner.opened.fetch_add(1, Ordering::Relaxed);
-                self.handshake(tcp, &self.inner.url).await
+                self.handshake(tcp, &self.inner.url, channel).await
             }
             #[cfg(unix)]
             Dial::Unix(path) => {
-                let unix = tokio::net::UnixStream::connect(path)
+                // The canonical path, as the daemon names its own socket.
+                let path = std::fs::canonicalize(path)
+                    .with_context(|| format!("find {}", path.display()))?;
+                let unix = tokio::net::UnixStream::connect(&path)
                     .await
                     .with_context(|| format!("dial {}", path.display()))?;
                 self.inner.opened.fetch_add(1, Ordering::Relaxed);
-                self.handshake(unix, UNIX_HANDSHAKE_URI).await
+                let channel = crate::session::Channel::unix(&path);
+                self.handshake(unix, UNIX_HANDSHAKE_URI, channel).await
             }
             // `dial_of` refuses a `unix:` address where there are none.
             #[cfg(not(unix))]
@@ -464,7 +486,7 @@ impl MuxClient {
     }
 
     /// The WebSocket handshake over a dialled stream, then the socket's tasks.
-    async fn handshake<S>(&self, stream: S, uri: &str) -> anyhow::Result<Conn>
+    async fn handshake<S>(&self, stream: S, uri: &str, channel: String) -> anyhow::Result<Conn>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
@@ -484,11 +506,11 @@ impl MuxClient {
             .connect_on(stream)
             .await
             .with_context(|| format!("open the WebSocket to {url}"))?;
-        Ok(self.spawn_socket(ws))
+        Ok(self.spawn_socket(ws, channel))
     }
 
     /// Start a socket's writer, reader and keepalive.
-    fn spawn_socket<S>(&self, ws: WebSocketStream<S>) -> Conn
+    fn spawn_socket<S>(&self, ws: WebSocketStream<S>, channel: String) -> Conn
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
@@ -588,7 +610,11 @@ impl MuxClient {
             reader.abort_handle(),
             keepalive.abort_handle(),
         ]);
-        Conn { out, shared }
+        Conn {
+            out,
+            shared,
+            channel,
+        }
     }
 }
 
@@ -775,6 +801,11 @@ mod authority_tests {
             assert_eq!(uri, "ws://localhost/");
         }
         assert!(dial_of("unix:").is_err());
+        // Re-review D2: an IP literal or nothing; a name could resolve to
+        // an address someone else holds.
+        for named in ["ws://localhost:7777", "ws://tray.example:7777"] {
+            assert!(crate::MuxClient::lazy(named).is_err(), "{named}");
+        }
         // One address, one spelling.
         for (spelled, normal) in [
             ("ws://127.0.0.1:7777", "ws://127.0.0.1:7777"),
@@ -791,18 +822,17 @@ mod authority_tests {
             ("ws://127.0.0.1:7777", true),
             ("ws://127.8.0.1:7777/x", true),
             ("ws://[::1]:7777", true),
-            ("ws://localhost:7777", true),
-            ("ws://LOCALHOST", true),
             ("ws://192.168.1.2:7777", false),
             ("ws://[2001:db8::1]:7777", false),
-            ("ws://tray.example:7777", false),
-            ("ws://localhost.example:7777", false),
         ] {
             assert_eq!(super::is_loopback(url).expect("valid"), loopback, "{url}");
         }
+        // A name is no address at all (re-review D7: `localhost` used to be
+        // taken as loopback here).
+        assert!(super::is_loopback("ws://localhost:7777").is_err());
         assert_eq!(
             dial_of("ws://127.0.0.1:9").expect("valid").0,
-            Dial::Tcp("127.0.0.1:9".to_string())
+            Dial::Tcp("127.0.0.1:9".parse().expect("an address"))
         );
     }
 

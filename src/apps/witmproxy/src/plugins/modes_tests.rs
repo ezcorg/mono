@@ -637,6 +637,7 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
                 APPLICATION,
                 &impostor,
                 &ready.identity,
+                &stranger.channel().await.expect("the socket"),
             )
             .await;
             assert!(proved.is_err(), "a stranger's hello cannot prove");
@@ -917,11 +918,7 @@ async fn two_spellings_of_one_address_are_one_pin() {
 #[tokio::test]
 async fn a_daemon_beyond_loopback_is_refused_at_start() {
     let root = tempfile::tempdir().expect("tempdir");
-    for url in [
-        "ws://192.0.2.1:7777",
-        "ws://[2001:db8::1]:7777",
-        "ws://tray.example:7777",
-    ] {
+    for url in ["ws://192.0.2.1:7777", "ws://[2001:db8::1]:7777"] {
         let err = icanhaz::start_with(&remote(url), root.path(), &overrides())
             .await
             .err()
@@ -932,10 +929,61 @@ async fn a_daemon_beyond_loopback_is_refused_at_start() {
             "{text}"
         );
     }
+    // Re-review D2: a name is refused, `localhost` included (it may resolve
+    // to `::1` first, which someone else can hold).
+    for url in ["ws://localhost:7777", "ws://tray.example:7777"] {
+        let err = icanhaz::start_with(&remote(url), root.path(), &overrides())
+            .await
+            .err()
+            .expect("refused");
+        let text = format!("{err:#}");
+        assert!(text.contains("IP address"), "{text}");
+    }
     assert!(
         !root.path().join(icanhaz::PINS_FILE).exists(),
         "nothing pinned, nothing dialled"
     );
+}
+
+/// Re-review D2: a tray on this machine, over its Unix socket, end to end
+/// against a real `icanhazd`: the pin from the identity file in the
+/// socket's directory, registration, and calls as witmproxy.
+#[tokio::test]
+async fn a_local_tray_is_reached_over_its_unix_socket() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let tray = tray_daemon(&tray_dir).await;
+    let url = unix_of(tray.ready());
+    let running = icanhaz::start_with(&remote(&url), &root, &overrides())
+        .await
+        .expect("trusted from the socket's directory")
+        .expect("not off");
+    assert!(held(running.icanhaz.client()).await, "an application there");
+    // A capability decided there, through the meet.
+    let mut caps = vec![crate::plugins::capabilities::Capability {
+        inner: crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability {
+            kind: CapabilityKind::LocalStorage,
+            scope: crate::wasm::bindgen::ezco::ezcap::types::Scope {
+                when: "true".to_string(),
+                allow: r#"call.args.key.startsWith("seen/")"#.to_string(),
+            },
+        },
+        granted: false,
+        when: None,
+        token: None,
+    }];
+    running
+        .icanhaz
+        .decide("@ezco/noshorts", "r", &mut caps, |_, _| Ok(()))
+        .await
+        .expect("reachable");
+    assert!(caps[0].granted);
+    assert_eq!(
+        caps[0].inner.scope.allow,
+        r#"call.args.key.startsWith("seen/")"#
+    );
+    tray.stop().await;
 }
 
 #[tokio::test]

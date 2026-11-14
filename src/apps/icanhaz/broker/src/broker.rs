@@ -3900,6 +3900,7 @@ mod tests {
 
         // A request arriving with a browser-attested origin → a web-origin grant.
         let ctx = crate::ReqCtx {
+            channel: None,
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
@@ -3939,6 +3940,7 @@ mod tests {
         assert_eq!(local.len(), 1);
         assert!(matches!(local[0].holder.kind, PrincipalKind::Peer));
         let stranger = crate::ReqCtx {
+            channel: None,
             origin: Some("https://evil.example.com".to_string()),
             peer: None,
             conn: None,
@@ -4057,6 +4059,7 @@ mod tests {
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
         let origin = crate::ReqCtx {
+            channel: None,
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
@@ -4104,6 +4107,7 @@ mod tests {
             .is_err());
         // Wrong origin with the secret: pairing is origin-bound ⇒ denied.
         let other = crate::ReqCtx {
+            channel: None,
             origin: Some("https://evil.example.com".to_string()),
             peer: None,
             conn: None,
@@ -4154,6 +4158,7 @@ mod tests {
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
         let origin = crate::ReqCtx {
+            channel: None,
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
@@ -4263,6 +4268,7 @@ mod tests {
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
         let origin = crate::ReqCtx {
+            channel: None,
             origin: Some("https://notes.example.com".to_string()),
             peer: None,
             conn: None,
@@ -4689,6 +4695,7 @@ mod tests {
         let provider = BrokerProvider::new(store, Consent::AutoApprove, Pairings::shared())
             .with_hosts(hosts.clone());
         let ctx = crate::ReqCtx {
+            channel: None,
             origin: Some("https://site.example".to_string()),
             peer: None,
             conn: None,

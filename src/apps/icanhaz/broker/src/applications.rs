@@ -205,6 +205,8 @@ struct RegisteredRow {
 }
 
 struct Pending {
+    /// The connection as the transport named it when `hello` came.
+    channel: String,
     name: String,
     nonce_a: [u8; NONCE_LEN],
     nonce_d: [u8; NONCE_LEN],
@@ -762,12 +764,16 @@ fn cursor_wire(c: crate::broker::Cursor) -> CursorWire {
 }
 
 /// A handshake call's refusals: a page or a remote peer never binds, and a
-/// context with no connection has nothing to bind.
-fn handshake_conn(cx: &impl AsOrigin) -> Result<u64, Denied> {
+/// context with no connection, or whose transport does not name the
+/// connection (its channel), has nothing to bind: the handshake signs the
+/// channel, so a proof relayed from another socket binds nobody.
+fn handshake_conn(cx: &impl AsOrigin) -> Result<(u64, String), Denied> {
     if cx.origin().is_some() || cx.peer().is_some() {
         return Err(Denied::NotAuthorized);
     }
-    cx.connection().ok_or(Denied::NotAuthorized)
+    let conn = cx.connection().ok_or(Denied::NotAuthorized)?;
+    let channel = cx.channel().ok_or(Denied::NotAuthorized)?;
+    Ok((conn, channel.to_string()))
 }
 
 fn valid_kind_path(kind: &str) -> bool {
@@ -794,7 +800,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         name: String,
         nonce: Bytes,
     ) -> anyhow::Result<Result<DaemonHello, Denied>> {
-        let conn = match handshake_conn(&cx) {
+        let (conn, channel) = match handshake_conn(&cx) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -811,7 +817,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
             let grants = self.grants().lock().unwrap();
             (
                 grants.identity().to_string(),
-                grants.sign_message(HELLO_DOMAIN, &[name.as_bytes(), &nonce_a, &nonce_d]),
+                grants.sign_message(
+                    HELLO_DOMAIN,
+                    &[name.as_bytes(), &nonce_a, &nonce_d, channel.as_bytes()],
+                ),
             )
         };
         let max_pending = self
@@ -828,6 +837,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 name,
                 nonce_a,
                 nonce_d,
+                channel,
             },
         );
         state.pending_order.push_back(conn);
@@ -847,7 +857,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
     }
 
     async fn prove(&self, cx: C, signature: Bytes) -> anyhow::Result<Result<(), Denied>> {
-        let conn = match handshake_conn(&cx) {
+        let (conn, channel) = match handshake_conn(&cx) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -865,11 +875,20 @@ impl<C: AsOrigin + Send + Sync + 'static>
         let Some((key, generation)) = registered else {
             return Ok(Err(Denied::NotAuthorized));
         };
-        if !key.verify_message(
-            PROVE_DOMAIN,
-            &[pending.name.as_bytes(), &pending.nonce_d, &pending.nonce_a],
-            &signature,
-        ) {
+        // Over this socket's own channel: a proof the application made for
+        // its socket, relayed onto this one, names another pair.
+        if channel != pending.channel
+            || !key.verify_message(
+                PROVE_DOMAIN,
+                &[
+                    pending.name.as_bytes(),
+                    &pending.nonce_d,
+                    &pending.nonce_a,
+                    channel.as_bytes(),
+                ],
+                &signature,
+            )
+        {
             tracing::info!(app = %pending.name, conn, "application handshake refused: bad signature");
             return Ok(Err(Denied::NotAuthorized));
         }

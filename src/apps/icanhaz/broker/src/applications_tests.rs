@@ -92,6 +92,12 @@ impl Drop for Daemon {
     }
 }
 
+/// What every test socket's transport names its connection: one listener
+/// stands for one socket here, so one name serves them all. (The channel
+/// binding itself is tried against the daemon's real transports, in
+/// `icanhaz-host`.)
+const CHANNEL: &str = "test-socket";
+
 /// A registration nonce, for tests that do not check the reply's signature.
 fn nonce() -> Bytes {
     Bytes::from_static(&[9; NONCE_LEN])
@@ -151,6 +157,7 @@ impl Daemon {
     async fn local(&mut self) -> Socket {
         self.socket_with(ReqCtx {
             conn: Some(crate::next_connection()),
+            channel: Some(CHANNEL.to_string()),
             ..Default::default()
         })
         .await
@@ -180,7 +187,7 @@ impl Daemon {
         // nonce under the identity it names.
         verify_registration(name, &key.public(), &nonce, &reply, &self.identity())
             .expect("a signed reply");
-        session(&socket, (), name, &key, &self.identity())
+        session(&socket, (), name, &key, &self.identity(), CHANNEL)
             .await
             .expect("session");
         (socket, key)
@@ -201,7 +208,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     // has the public key, not the private one), and binds nothing.
     let squatted = d.local().await;
     let other = ezcap::Keypair::generate().unwrap().public();
-    let err = session(&squatted, (), "witmproxy", &key, &other)
+    let err = session(&squatted, (), "witmproxy", &key, &other, CHANNEL)
         .await
         .expect_err("a daemon with another key");
     assert!(format!("{err:#}").contains("pinned"), "{err:#}");
@@ -213,7 +220,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     // The wrong application key: `prove` is refused and nothing binds.
     let impostor = d.local().await;
     let wrong = ezcap::Keypair::generate().unwrap();
-    let err = session(&impostor, (), "witmproxy", &wrong, &d.identity())
+    let err = session(&impostor, (), "witmproxy", &wrong, &d.identity(), CHANNEL)
         .await
         .expect_err("a wrong application key");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
@@ -228,7 +235,12 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
         .unwrap();
     let sig = key.sign_message(
         PROVE_DOMAIN,
-        &[b"witmproxy", hello.nonce.as_ref(), &nonce_a],
+        &[
+            b"witmproxy",
+            hello.nonce.as_ref(),
+            &nonce_a,
+            CHANNEL.as_bytes(),
+        ],
     );
     let sig = Bytes::copy_from_slice(&sig);
     assert!(client::prove(&socket, (), &sig).await.unwrap().is_ok());
@@ -300,7 +312,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
             "hello from {label}"
         );
         assert!(
-            session(&socket, (), "witmproxy", &key, &d.identity())
+            session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
                 .await
                 .is_err(),
             "session from {label}"
@@ -501,7 +513,7 @@ async fn a_configured_name_is_never_registered_over_the_wire() {
     ));
     // A stranger's `hello` is answered (the handshake is open), and its
     // `prove` with its own key binds nothing.
-    let err = session(&socket, (), "witmproxy", &stranger, &d.identity())
+    let err = session(&socket, (), "witmproxy", &stranger, &d.identity(), CHANNEL)
         .await
         .expect_err("the stranger's key is not the configured one");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
@@ -648,7 +660,7 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
     let names: Vec<String> = d.apps.list().into_iter().map(|a| a.name).collect();
     assert_eq!(names, vec!["witmproxy".to_string()]);
     let s = d.local().await;
-    session(&s, (), "witmproxy", &key, &d.identity())
+    session(&s, (), "witmproxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("the stored key still proves");
     let restored = client::held(&s, ()).await.unwrap().unwrap().grants;
@@ -1216,7 +1228,7 @@ async fn start(
 /// Bind `name` (already registered) on a fresh socket.
 async fn bind(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> Socket {
     let s = d.local().await;
-    session(&s, (), name, key, &d.identity())
+    session(&s, (), name, key, &d.identity(), CHANNEL)
         .await
         .expect("session");
     s
@@ -1677,28 +1689,54 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
     let daemon = ezcap::Keypair::generate().unwrap();
     let nonce_a = [3u8; NONCE_LEN];
     let nonce_d = [4u8; NONCE_LEN];
-    let good = daemon.sign_message(HELLO_DOMAIN, &[b"witmproxy", &nonce_a, &nonce_d]);
+    let good = daemon.sign_message(
+        HELLO_DOMAIN,
+        &[b"witmproxy", &nonce_a, &nonce_d, CHANNEL.as_bytes()],
+    );
     let hello = |signature: &[u8]| client::DaemonHello {
         nonce: Bytes::copy_from_slice(&nonce_d),
         identity: daemon.public().to_string(),
         signature: Bytes::copy_from_slice(signature),
     };
     assert_eq!(
-        verify_hello("witmproxy", &nonce_a, &hello(&good), &daemon.public()).unwrap(),
+        verify_hello(
+            "witmproxy",
+            &nonce_a,
+            &hello(&good),
+            &daemon.public(),
+            CHANNEL
+        )
+        .unwrap(),
         nonce_d
     );
     let mut tampered = good;
     tampered[0] ^= 1;
-    let err = verify_hello("witmproxy", &nonce_a, &hello(&tampered), &daemon.public())
-        .expect_err("a bad signature from the pinned identity");
+    let err = verify_hello(
+        "witmproxy",
+        &nonce_a,
+        &hello(&tampered),
+        &daemon.public(),
+        CHANNEL,
+    )
+    .expect_err("a bad signature from the pinned identity");
     assert!(err.to_string().contains("signature"), "{err:#}");
     // Signed for another name, or over another nonce of ours.
-    assert!(verify_hello("other", &nonce_a, &hello(&good), &daemon.public()).is_err());
+    assert!(verify_hello("other", &nonce_a, &hello(&good), &daemon.public(), CHANNEL).is_err());
+    // Or for another connection: a relay's.
+    assert!(verify_hello(
+        "witmproxy",
+        &nonce_a,
+        &hello(&good),
+        &daemon.public(),
+        "elsewhere"
+    )
+    .is_err());
     assert!(verify_hello(
         "witmproxy",
         &[9u8; NONCE_LEN],
         &hello(&good),
-        &daemon.public()
+        &daemon.public(),
+        CHANNEL
     )
     .is_err());
 }
@@ -1742,9 +1780,15 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
     let mut d = Daemon::new(Consent::AutoApprove);
     let (_, key) = d.app("witmproxy").await;
     let prove_for = |hello: &client::DaemonHello, nonce_a: &[u8; NONCE_LEN]| {
-        Bytes::copy_from_slice(
-            &key.sign_message(PROVE_DOMAIN, &[b"witmproxy", hello.nonce.as_ref(), nonce_a]),
-        )
+        Bytes::copy_from_slice(&key.sign_message(
+            PROVE_DOMAIN,
+            &[
+                b"witmproxy",
+                hello.nonce.as_ref(),
+                nonce_a,
+                CHANNEL.as_bytes(),
+            ],
+        ))
     };
     // A second `hello` replaces the first.
     let s = d.local().await;
@@ -1807,6 +1851,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
     let closing = d
         .socket_with(ReqCtx {
             conn: Some(conn),
+            channel: Some(CHANNEL.to_string()),
             ..Default::default()
         })
         .await;

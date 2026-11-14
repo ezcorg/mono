@@ -100,7 +100,13 @@ async fn start_with(
     .expect("icanhazd ready within two minutes");
     // Keep draining stdout so the daemon never blocks on a full pipe.
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-    let (url, identity) = ready.split_once(" identity=").expect("ready line");
+    let (endpoints, identity) = ready.split_once(" identity=").expect("ready line");
+    // The TCP endpoint, last (a Unix socket in the data directory is listed
+    // before it).
+    let url = endpoints
+        .split_whitespace()
+        .rfind(|e| e.starts_with("ws://"))
+        .expect("a ws:// endpoint");
     Daemon {
         child,
         url: url.to_string(),
@@ -257,13 +263,27 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
 
     // An application reads its own declaration and not another's.
     let a = connect(&daemon).await;
-    icanhaz_host::applications::session(&a, (), "alpha", &alpha, &daemon.identity)
-        .await
-        .expect("alpha's session");
+    icanhaz_host::applications::session(
+        &a,
+        (),
+        "alpha",
+        &alpha,
+        &daemon.identity,
+        &a.channel().await.expect("the socket"),
+    )
+    .await
+    .expect("alpha's session");
     let b = connect(&daemon).await;
-    icanhaz_host::applications::session(&b, (), "beta", &beta, &daemon.identity)
-        .await
-        .expect("beta's session");
+    icanhaz_host::applications::session(
+        &b,
+        (),
+        "beta",
+        &beta,
+        &daemon.identity,
+        &b.channel().await.expect("the socket"),
+    )
+    .await
+    .expect("beta's session");
     let declared = Declared {
         capability: "alpha:settings".to_string(),
         instance_noun: "configuration".to_string(),
@@ -344,9 +364,16 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
     .await;
     // An application's declaration, for the second half.
     let a = connect(&daemon).await;
-    icanhaz_host::applications::session(&a, (), "alpha", &alpha, &daemon.identity)
-        .await
-        .expect("alpha's session");
+    icanhaz_host::applications::session(
+        &a,
+        (),
+        "alpha",
+        &alpha,
+        &daemon.identity,
+        &a.channel().await.expect("the socket"),
+    )
+    .await
+    .expect("alpha's session");
     let declared = Declared {
         capability: "alpha:settings".to_string(),
         instance_noun: "configuration".to_string(),

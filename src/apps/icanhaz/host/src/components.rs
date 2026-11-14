@@ -1245,6 +1245,7 @@ mod tests {
             }
         }));
         let page = crate::ReqCtx {
+            channel: None,
             origin: Some("https://stranger.example".to_string()),
             peer: None,
             conn: None,

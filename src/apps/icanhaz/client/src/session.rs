@@ -7,13 +7,24 @@
 //! it its own with two ordinary calls on that socket:
 //!
 //! 1. `applications.hello(name, nonce-a)`: the daemon answers with its
-//!    identity, its nonce and a signature over both nonces. The application
-//!    checks the identity is the one it **pinned** and the signature verifies
-//!    under it. A process squatting on the daemon's address knows the
-//!    daemon's public key but cannot sign with it, so it fails here, and
-//!    nothing else is sent to it or taken from it.
+//!    identity, its nonce and a signature over both nonces **and the
+//!    socket's address pair as the daemon sees it**. The application checks
+//!    the identity is the one it **pinned**, and the signature verifies under
+//!    it over the pair as the application sees it. A process squatting on
+//!    the daemon's address knows the daemon's public key but cannot sign
+//!    with it; a process relaying the calls to the real daemon gets a
+//!    signature over the relay's socket, which names the wrong pair. Either
+//!    fails here, and nothing else is sent to it or taken from it.
 //! 2. `applications.prove(signature)`: the application's signature over the
-//!    daemon's nonce binds the *connection* to the application at the daemon.
+//!    daemon's nonce and the same pair binds the *connection* to the
+//!    application; the daemon checks the pair is the socket's own, so a
+//!    proof relayed onto another socket binds nobody.
+//!
+//! The pair ([`Channel`]) is `tcp:<client address>><daemon address>`, both
+//! sides writing the same text (the client's local and remote addresses are
+//! the daemon's remote and local ones), or `unix:<socket path>` for a Unix
+//! domain socket (its canonical path; a `0600` socket in a `0700` directory
+//! is not relayable by another account in the first place).
 //!
 //! **No blind first use.** The application knows the daemon's identity
 //! before it connects ([`PinStore::pinned`]): the ready line of a child it
@@ -42,12 +53,14 @@ use crate::applications as stub;
 use crate::bindings::broker::icanhaz::nocap::types::Denied;
 
 /// What the daemon signs in `hello`: this domain, then the name, the
-/// application's nonce and the daemon's. The domains keep a signature made
-/// for one step from being valid for another, or for a certificate.
-pub const HELLO_DOMAIN: &[u8] = b"icanhaz-app-hello-v1";
+/// application's nonce, the daemon's, and the channel. The domains keep a
+/// signature made for one step from being valid for another, or for a
+/// certificate. (`v2`: `v1` signed no channel.)
+pub const HELLO_DOMAIN: &[u8] = b"icanhaz-app-hello-v2";
 /// What the application signs in `prove`: this domain, then the name, the
-/// daemon's nonce and the application's (the reverse order of `hello`).
-pub const PROVE_DOMAIN: &[u8] = b"icanhaz-app-prove-v1";
+/// daemon's nonce, the application's (the reverse order of `hello`), and the
+/// channel.
+pub const PROVE_DOMAIN: &[u8] = b"icanhaz-app-prove-v2";
 /// What the daemon signs in its `register` reply: this domain, then the
 /// name, the application's public key (its text) and the application's nonce.
 pub const REGISTER_DOMAIN: &[u8] = b"icanhaz-app-register-v1";
@@ -80,6 +93,28 @@ fn random_nonce() -> anyhow::Result<[u8; NONCE_LEN]> {
         .map_err(|e| anyhow::anyhow!("{e}"))
         .context("draw a nonce from the system's randomness")?;
     Ok(nonce)
+}
+
+// ==============================================================================
+// The channel
+// ==============================================================================
+
+/// The connection a handshake runs on, as both of its ends name it.
+pub struct Channel;
+
+impl Channel {
+    /// A TCP connection from `client` to `daemon` (each side passes the
+    /// addresses as it sees them: the client its local and peer address,
+    /// the daemon its peer and local address).
+    pub fn tcp(client: std::net::SocketAddr, daemon: std::net::SocketAddr) -> String {
+        format!("tcp:{client}>{daemon}")
+    }
+
+    /// A Unix domain socket at `path` (canonical, so both ends write the
+    /// same text whatever spelling either was given).
+    pub fn unix(path: &std::path::Path) -> String {
+        format!("unix:{}", path.display())
+    }
 }
 
 // ==============================================================================
@@ -157,7 +192,8 @@ enum Step {
     Lost,
 }
 
-/// Establish a session as `name` on `client`'s connection: `hello`, check the daemon's
+/// Establish a session as `name` on `client`'s connection, `channel` being
+/// that connection as [`Channel`] names it: `hello`, check the daemon's
 /// signature against `pinned_daemon_key`, then `prove` with `keypair`. No
 /// registration. Every failure the daemon's answer caused is a [`Refused`].
 pub async fn session<C>(
@@ -166,6 +202,7 @@ pub async fn session<C>(
     name: &str,
     keypair: &ezcap::Keypair,
     pinned_daemon_key: &ezcap::PublicKey,
+    channel: &str,
 ) -> anyhow::Result<()>
 where
     C: Invoke,
@@ -173,9 +210,16 @@ where
 {
     let mut lost = false;
     loop {
-        match handshake(client, cx.clone(), name, keypair, pinned_daemon_key)
-            .await
-            .context("run the handshake")?
+        match handshake(
+            client,
+            cx.clone(),
+            name,
+            keypair,
+            pinned_daemon_key,
+            channel,
+        )
+        .await
+        .context("run the handshake")?
         {
             Step::Bound => return Ok(()),
             Step::NotKnown => {
@@ -201,6 +245,7 @@ async fn handshake<C>(
     name: &str,
     keypair: &ezcap::Keypair,
     pinned: &ezcap::PublicKey,
+    channel: &str,
 ) -> anyhow::Result<Step>
 where
     C: Invoke,
@@ -222,9 +267,12 @@ where
         Err(Denied::Quota) => anyhow::bail!("the daemon is busy with other handshakes (`hello`)"),
         Err(d) => return Err(refused(format!("`hello` refused: {}", denied_text(&d)))),
     };
-    let nonce_d =
-        verify_hello(name, &nonce_a, &hello, pinned).context("check the daemon's `hello`")?;
-    let signature = keypair.sign_message(PROVE_DOMAIN, &[name.as_bytes(), &nonce_d, &nonce_a]);
+    let nonce_d = verify_hello(name, &nonce_a, &hello, pinned, channel)
+        .context("check the daemon's `hello`")?;
+    let signature = keypair.sign_message(
+        PROVE_DOMAIN,
+        &[name.as_bytes(), &nonce_d, &nonce_a, channel.as_bytes()],
+    );
     let proved = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
         stub::prove(client, cx, &Bytes::copy_from_slice(&signature)),
@@ -237,7 +285,8 @@ where
         Ok(()) => Ok(Step::Bound),
         // The handshake this `prove` answers is gone at the daemon.
         Err(Denied::Revoked) => Ok(Step::Lost),
-        // The daemon is the pinned one (its `hello` verified) and does not accept this key under the name: another key
+        // The daemon is the pinned one (its `hello` verified over this
+        // channel) and does not accept this key under the name: another key
         // is registered there.
         Err(d) => Err(refused(format!(
             "`prove` refused ({}): the daemon has another key registered as `{name}`",
@@ -247,14 +296,15 @@ where
 }
 
 /// The client's check of the daemon's `hello`: the identity it answered as
-/// is the pinned one, and its signature over the name and both nonces
-/// verifies against that key. Returns the daemon's nonce, to sign
+/// is the pinned one, and its signature over the name, both nonces and
+/// `channel` verifies against that key. Returns the daemon's nonce, to sign
 /// in `prove`. A mismatch is a [`Refused`].
 pub fn verify_hello(
     name: &str,
     nonce_a: &[u8; NONCE_LEN],
     hello: &stub::DaemonHello,
     pinned_daemon_key: &ezcap::PublicKey,
+    channel: &str,
 ) -> anyhow::Result<[u8; NONCE_LEN]> {
     let identity: ezcap::PublicKey = hello
         .identity
@@ -271,11 +321,12 @@ pub fn verify_hello(
     };
     if !pinned_daemon_key.verify_message(
         HELLO_DOMAIN,
-        &[name.as_bytes(), nonce_a, &nonce_d],
+        &[name.as_bytes(), nonce_a, &nonce_d, channel.as_bytes()],
         &hello.signature,
     ) {
         return Err(refused(
-            "the daemon's `hello` signature does not verify against the pinned key",
+            "the daemon's `hello` signature does not verify against the pinned key over this \
+             connection (a relay, or another daemon)",
         ));
     }
     Ok(nonce_d)
@@ -447,12 +498,12 @@ impl Session {
     }
 
     /// Run the handshake on `client` (one connection, nothing else sent on
-    /// it yet): `hello` and
+    /// it yet; `channel` is that connection, see [`Channel`]): `hello` and
     /// `prove` against the pin, registering first if the daemon does not
     /// know the name and this policy may. Returns once the connection is
     /// bound to the application; any error means the connection must not be
     /// used.
-    pub async fn establish<C>(&self, client: &C) -> anyhow::Result<()>
+    pub async fn establish<C>(&self, client: &C, channel: &str) -> anyhow::Result<()>
     where
         C: Invoke<Context = ()>,
     {
@@ -463,7 +514,7 @@ impl Session {
         let mut registered = false;
         let mut lost = false;
         loop {
-            let step = handshake(client, (), &self.name, &self.keypair, &pinned)
+            let step = handshake(client, (), &self.name, &self.keypair, &pinned, channel)
                 .await
                 .map_err(|e| self.hinted(e))
                 .context("run the handshake against the pinned identity")?;

@@ -196,6 +196,7 @@ async fn kinds_without_an_environment_only_take_unrestricted_scopes() {
 async fn caller_origin_is_bound_from_the_transport() {
     let (provider, store) = provider().await;
     let cx = ReqCtx {
+        channel: None,
         origin: Some("https://notes.example".to_string()),
         peer: None,
         conn: None,
@@ -216,6 +217,7 @@ async fn caller_origin_is_bound_from_the_transport() {
     let from_origin = AdmitCall::new("spawn")
         .arg("args", Vec::<String>::new())
         .caller(crate::broker::caller_of(&ReqCtx {
+            channel: None,
             origin: Some("https://notes.example".to_string()),
             peer: None,
             conn: None,
@@ -311,12 +313,14 @@ async fn certificates_redeem_for_their_audience_only() {
         .await
         .expect("granted");
     let notes = crate::ReqCtx {
+        channel: None,
         origin: Some("https://notes.example".to_string()),
         peer: None,
         conn: None,
         app: None,
     };
     let other = crate::ReqCtx {
+        channel: None,
         origin: Some("https://evil.example".to_string()),
         peer: None,
         conn: None,

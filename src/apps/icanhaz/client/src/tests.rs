@@ -390,7 +390,7 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
         }
         let session = Session::new("witmproxy", key, Shared(Arc::clone(&pins))).registering("r");
         let err = session
-            .establish(&client)
+            .establish(&client, "test")
             .await
             .expect_err("the reply is not the pinned key's");
         assert!(is_refused(&err), "{err:#}");

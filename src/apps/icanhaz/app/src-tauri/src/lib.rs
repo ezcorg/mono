@@ -61,7 +61,10 @@ fn daemon_config() -> DaemonConfig {
         .unwrap_or_else(|_| std::env::temp_dir().join("icanhaz-demo-root"));
     DaemonConfig {
         ws_bind: Some(env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777")),
-        ws_unix: None,
+        // Beside the TCP port, where a local witmproxy reaches the tray
+        // (`--plugins-icanhaz unix:~/.icanhaz/icanhazd.sock`), pinning the
+        // `identity.pub` in the same directory.
+        ws_unix: icanhaz_host::daemon::unix_socket_for(&icanhaz_host::daemon::default_data_dir()),
         wt_bind: Some(
             env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778")
                 .parse()

@@ -16,6 +16,7 @@ pub const IROH_ALPN: &[u8] = b"icanhaz/0";
 /// not a browser page.
 pub fn iroh_ctx(conn: &iroh::endpoint::Connection) -> crate::ReqCtx {
     crate::ReqCtx {
+        channel: None,
         origin: None,
         peer: Some(ezcap::PublicKey::from_bytes(*conn.remote_id().as_bytes())),
         conn: Some(crate::next_connection()),

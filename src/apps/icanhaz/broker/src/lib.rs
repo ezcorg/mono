@@ -60,6 +60,13 @@ pub struct ReqCtx {
     /// bound it ([`AppSessions`]). Never set on a connection whose handshake
     /// carried an `Origin`: a browser page is never an application.
     pub app: Option<String>,
+    /// The connection as the application handshake names it
+    /// (`icanhaz_client::session::Channel`): `tcp:<peer>><local>` for a TCP
+    /// socket, `unix:<path>` for a Unix domain socket. `applications.hello`
+    /// signs it and `prove` checks it, so a proof relayed from another
+    /// socket binds nobody. `None` where the transport has none to give
+    /// (in-process, WebTransport, iroh): no handshake binds there.
+    pub channel: Option<String>,
 }
 
 /// A fresh connection id for a `ReqCtx`, unique for the life of the process.
@@ -88,6 +95,11 @@ pub trait AsOrigin {
     fn application(&self) -> Option<&str> {
         None
     }
+    /// The connection as the application handshake names it (see
+    /// [`ReqCtx::channel`]), if the transport gives one.
+    fn channel(&self) -> Option<&str> {
+        None
+    }
     /// Both, as a certificate's audience is checked against them.
     fn presented(&self) -> ezcap::Presented {
         ezcap::Presented {
@@ -102,6 +114,9 @@ impl AsOrigin for () {
     }
 }
 impl AsOrigin for ReqCtx {
+    fn channel(&self) -> Option<&str> {
+        self.channel.as_deref()
+    }
     fn origin(&self) -> Option<&str> {
         self.origin.as_deref()
     }

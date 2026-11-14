@@ -342,29 +342,31 @@ async fn a_socket_opening_too_many_streams_is_closed() {
 /// The session layer against the daemon's real mux server: an application's
 /// client proves its key on every socket it opens (a reconnect after the
 /// daemon restarted is a new socket, proved again before anything else), and
-/// a daemon with another identity behind the same address is refused at the
+/// a daemon with another identity at the same address is refused at the
 /// handshake: nothing past `hello` reaches it, so nothing reaches its
-/// consent.
+/// consent. The address is a Unix socket path, which a restarted daemon
+/// takes again (a TCP relay in front would now be refused, rightly: see
+/// `a_relayed_handshake_binds_nobody`).
+#[cfg(unix)]
 #[tokio::test]
 async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothing() {
     use icanhaz_client::{FixedPin, Session};
     let key = ezcap::Keypair::generate().expect("a key");
+    let sockets = tempfile::tempdir().expect("tempdir");
+    let socket = sockets.path().join("d.sock");
     let configure = |config: &mut DaemonConfig| {
         config.applications = vec![("notes".to_string(), key.public())];
+        config.ws_unix = Some(socket.clone());
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    let daemon = start_with(
-        dir.path(),
-        "127.0.0.1:0",
-        false,
-        Consent::AutoApprove,
-        configure,
-    )
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, |c| {
+        c.ws_bind = None;
+        configure(c)
+    })
     .await;
     let pinned = daemon.ready.identity;
-    let forward = Forward::to(daemon.ready.ws.expect("bound")).await;
     let mux = MuxClient::authenticated(
-        &format!("ws://{}", forward.addr),
+        &format!("unix:{}", socket.display()),
         Session::new("notes", key.clone(), FixedPin(pinned)),
     )
     .expect("url");
@@ -380,18 +382,14 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     assert_eq!(mux.sockets_opened(), 1);
     daemon.stop().await;
 
-    // The same daemon (its data directory, so its identity) again, behind
-    // the same address: the next call opens a socket and proves on it
-    // (`held` answers only a bound session).
-    let again = start_with(
-        dir.path(),
-        "127.0.0.1:0",
-        false,
-        Consent::AutoApprove,
-        configure,
-    )
+    // The same daemon (its data directory, so its identity) again, at the
+    // same path: the next call opens a socket and proves on it (`held`
+    // answers only a bound session).
+    let again = start_with(dir.path(), "none", false, Consent::AutoApprove, |c| {
+        c.ws_bind = None;
+        configure(c)
+    })
     .await;
-    forward.point_at(again.ready.ws.expect("bound"));
     assert!(
         matches!(held(client.clone()).await, Ok(Ok(_))),
         "proved again"
@@ -399,21 +397,23 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     assert_eq!(mux.sockets_opened(), 2);
     again.stop().await;
 
-    // A daemon with another identity at the address, whose consent would
+    // A daemon with another identity at the path, whose consent would
     // record anything that reached it: the call is refused at the handshake
     // and nothing is asked.
     let pending = crate::approve::PendingConsent::with_notifier(|_| {});
     let other = tempfile::tempdir().expect("tempdir");
     let impostor = start_with(
         other.path(),
-        "127.0.0.1:0",
+        "none",
         false,
         Consent::Surface(pending.clone()),
-        configure,
+        |c| {
+            c.ws_bind = None;
+            configure(c)
+        },
     )
     .await;
     assert_ne!(impostor.ready.identity, pinned);
-    forward.point_at(impostor.ready.ws.expect("bound"));
     let asked = Client::call(
         Duration::from_secs(10),
         broker_client::request(&client, (), &terminal(), "a shell", None),
@@ -426,7 +426,6 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     assert!(format!("{err:#}").contains("pinned"), "{err:#}");
     assert!(pending.list().is_empty(), "nothing reached its consent");
     impostor.stop().await;
-    forward.task.abort();
 }
 
 /// The WebSocket on a Unix domain socket: the same mux, reachable by
@@ -454,5 +453,96 @@ async fn the_websocket_is_served_on_a_unix_socket_only_its_owner_opens() {
     assert!(granted(&mux).await.expect("served").is_empty());
     // A second daemon on the same live socket is refused, not swapped in.
     assert!(crate::serve::bind_unix(&path).is_err());
+    // Re-review D5: in a directory others may enter, the socket is `0600`
+    // the moment it has its name (bound in a private directory, renamed into
+    // place), and the private directory is gone.
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let shared = tempfile::tempdir().expect("tempdir");
+        std::fs::set_permissions(shared.path(), std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let at = shared.path().join("s.sock");
+        let _listener = crate::serve::bind_unix(&at).expect("bound");
+        let mode = std::fs::metadata(&at).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "at first sight");
+        let left: Vec<_> = std::fs::read_dir(shared.path())
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("s.sock")]);
+    }
+    daemon.stop().await;
+}
+
+/// Re-review D2: a relay. A process holding another loopback address
+/// passes every frame through to the real daemon unchanged; witmproxy
+/// dials the relay. The handshake names the connection it runs on, so the
+/// daemon's `hello` names the relay's socket, witmproxy refuses it, and a
+/// proof made for witmproxy's socket binds no other.
+#[tokio::test]
+async fn a_relayed_handshake_binds_nobody() {
+    use icanhaz_client::{FixedPin, Session};
+    let key = ezcap::Keypair::generate().expect("a key");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start_with(
+        dir.path(),
+        "127.0.0.1:0",
+        false,
+        Consent::AutoApprove,
+        |config: &mut DaemonConfig| {
+            config.applications = vec![("notes".to_string(), key.public())];
+        },
+    )
+    .await;
+    let relay = Forward::to(daemon.ready.ws.expect("bound")).await;
+    let through = MuxClient::authenticated(
+        &format!("ws://{}", relay.addr),
+        Session::new("notes", key.clone(), FixedPin(daemon.ready.identity)),
+    )
+    .expect("url");
+    let err = through
+        .establish()
+        .await
+        .expect_err("the relay's socket is not witmproxy's");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    // At the daemon: a proof made for the socket the application sees (its
+    // own address to the relay's), relayed onto the relay's socket, binds
+    // nothing, whoever skipped the client's check.
+    let relayed = MuxClient::lazy(&format!("ws://{}", relay.addr)).expect("url");
+    let seen = relayed.channel().await.expect("a socket");
+    let nonce_a = [3u8; 32];
+    let hello = icanhaz_client::applications::hello(
+        &relayed,
+        (),
+        "notes",
+        &bytes::Bytes::copy_from_slice(&nonce_a),
+    )
+    .await
+    .expect("invoke")
+    .expect("answered");
+    let proof = key.sign_message(
+        icanhaz_client::session::PROVE_DOMAIN,
+        &[b"notes", hello.nonce.as_ref(), &nonce_a, seen.as_bytes()],
+    );
+    let proved =
+        icanhaz_client::applications::prove(&relayed, (), &bytes::Bytes::copy_from_slice(&proof))
+            .await
+            .expect("invoke");
+    assert!(
+        proved.is_err(),
+        "the relay's socket is not bound: {proved:?}"
+    );
+    assert!(icanhaz_client::applications::held(&relayed, ())
+        .await
+        .expect("invoke")
+        .is_err());
+    // The direct path works: it is the relay, not the key.
+    let direct = MuxClient::authenticated(
+        &format!("ws://{}", daemon.ready.ws.expect("bound")),
+        Session::new("notes", key, FixedPin(daemon.ready.identity)),
+    )
+    .expect("url");
+    direct.establish().await.expect("bound directly");
+    relay.task.abort();
     daemon.stop().await;
 }

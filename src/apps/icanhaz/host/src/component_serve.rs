@@ -2938,6 +2938,7 @@ mod tests {
                 while let Ok((stream, _)) = listener.accept().await {
                     let (rx, tx) = stream.into_split();
                     let cx = ReqCtx {
+                        channel: None,
                         origin: None,
                         peer: None,
                         conn: Some(conn),
@@ -3052,6 +3053,7 @@ mod tests {
                 while let Ok((stream, _)) = listener.accept().await {
                     let (rx, tx) = stream.into_split();
                     let cx = ReqCtx {
+                        channel: None,
                         origin: None,
                         peer: None,
                         conn: Some(conn),

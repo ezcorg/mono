@@ -401,6 +401,35 @@ async fn reload(
     }
 }
 
+/// The Unix domain socket a daemon serves in its data directory.
+pub const UNIX_SOCKET: &str = "icanhazd.sock";
+
+/// The data directory a daemon with no other told uses: the store's
+/// (`~/.icanhaz`, or the directory of `$ICANHAZ_DB`).
+pub fn default_data_dir() -> PathBuf {
+    Store::default_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// Where a daemon with its data in `data_dir` serves its Unix socket:
+/// `$ICANHAZ_WS_UNIX` when set (`none` serves none), else
+/// `<data_dir>/icanhazd.sock`, beside its TCP listener. A local application
+/// (witmproxy) reaches it there by `unix:<path>`, which only this user can
+/// open and nobody can relay (re-review D2); the identity file it pins is in
+/// the same directory. None where there are no Unix sockets.
+pub fn unix_socket_for(data_dir: &Path) -> Option<PathBuf> {
+    if !cfg!(unix) {
+        return None;
+    }
+    match std::env::var_os("ICANHAZ_WS_UNIX") {
+        Some(v) if matches!(v.to_str(), Some("none" | "off" | "0")) => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None => Some(data_dir.join(UNIX_SOCKET)),
+    }
+}
+
 /// Write the daemon's public identity to `<dir>/identity.pub`
 /// ([`icanhaz_client::session::IDENTITY_FILE`]): `0600` in a `0700`
 /// directory, written aside and renamed so a reader never sees half of it.
@@ -821,7 +850,10 @@ pub async fn run(
 
     #[cfg(unix)]
     let unix_listener = match &config.ws_unix {
-        Some(path) => Some(crate::serve::bind_unix(path)?),
+        Some(path) => Some(
+            crate::serve::WsListener::unix(path)
+                .with_context(|| format!("serve the WebSocket on {}", path.display()))?,
+        ),
         None => None,
     };
     #[cfg(not(unix))]
@@ -884,7 +916,7 @@ pub async fn run(
     #[cfg(unix)]
     if let Some(listener) = unix_listener {
         transports.push(Box::pin(serve_websocket_all(
-            crate::serve::WsListener::Unix(listener),
+            listener,
             WsAccess {
                 browsers: config.browsers,
                 sessions: config.app_sessions.clone(),
