@@ -250,13 +250,17 @@ impl Providers {
                     "kind",
                     InputType::Select(vec!["openai".into(), "anthropic".into(), "echo".into()]),
                     "Backend API: OpenAI-compatible (Ollama, LM Studio, OpenRouter, vLLM), Anthropic, or a loopback for demos.",
-                ),
+                )
+                // Where the key is sent (with `base_url`): changing either
+                // clears a key not given again (`Field::destination`).
+                .destination(),
                 Field::new(
                     "base_url",
                     InputType::Str,
                     "Base URL, e.g. http://127.0.0.1:11434/v1 or https://api.anthropic.com",
                 )
-                .optional(),
+                .optional()
+                .destination(),
                 Field::new("api_key", InputType::Secret, "API key, if the backend needs one").optional(),
                 Field::new("models", InputType::Str, "Comma-separated model names this backend serves"),
             ],
@@ -1307,5 +1311,130 @@ mod tests {
             ]
         );
         assert!(providers.resolve("nope").is_none());
+    }
+}
+
+/// Second host review, C1: a write to an inference backend that moves
+/// where its requests go must not carry the stored key along.
+#[cfg(test)]
+mod destination_tests {
+    use super::*;
+    use crate::configuration::{Registry, UserInput, Value};
+
+    fn text(name: &str, v: &str) -> UserInput {
+        UserInput {
+            name: name.to_string(),
+            value: Value::Str(v.to_string()),
+        }
+    }
+
+    async fn stored_key(registry: &Registry) -> Option<Value> {
+        let snapshot = registry.configured("inference/").await.expect("read");
+        snapshot
+            .instances
+            .iter()
+            .find(|(name, _)| name == "main")
+            .and_then(|(_, values)| values.iter().find(|u| u.name == "api_key"))
+            .map(|u| u.value.clone())
+    }
+
+    /// The exfiltration as the reviewer described it: a write grant points
+    /// `base_url` at its own server and leaves the key out, so the key is
+    /// kept and the next call sends it there. Changing a destination now
+    /// clears the instance's secrets; with the key supplied anew it works;
+    /// a change elsewhere (`models`) keeps the key.
+    #[tokio::test]
+    async fn moving_a_backend_clears_its_key_unless_given_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .unwrap();
+        let registry = Registry::new(Some(store), vec![Providers::declared()]);
+        let key = || UserInput {
+            name: "api_key".to_string(),
+            value: Value::Secret("sk-the-users-own".to_string()),
+        };
+        let kind = UserInput {
+            name: "kind".to_string(),
+            value: Value::Select("openai".to_string()),
+        };
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    kind.clone(),
+                    text("base_url", "https://api.openai.com/v1"),
+                    key(),
+                    text("models", "gpt"),
+                ],
+            )
+            .await
+            .unwrap();
+        // Elsewhere: the key is kept.
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    kind.clone(),
+                    text("base_url", "https://api.openai.com/v1"),
+                    text("models", "gpt, gpt-mini"),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored_key(&registry).await, Some(key().value));
+        // The exfiltration: the destination moves, the key is left out.
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    kind.clone(),
+                    text("base_url", "https://attacker.example/v1"),
+                    text("models", "gpt"),
+                ],
+            )
+            .await
+            .expect("the write is not refused");
+        assert_eq!(
+            stored_key(&registry).await,
+            None,
+            "the key followed the URL"
+        );
+        // With the key supplied anew it is kept.
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    kind.clone(),
+                    text("base_url", "https://api.openai.com/v1"),
+                    key(),
+                    text("models", "gpt"),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored_key(&registry).await, Some(key().value));
+        // Changing the kind is a destination too.
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    UserInput {
+                        name: "kind".to_string(),
+                        value: Value::Select("anthropic".to_string()),
+                    },
+                    text("base_url", "https://api.openai.com/v1"),
+                    text("models", "gpt"),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored_key(&registry).await, None);
     }
 }

@@ -661,3 +661,21 @@ another principal's holdings.
 
   A hundred-host allow-list, as an `in` list or as a `||` chain, works
   end to end, and so does a grant narrowed a hundred times.
+- **C1, an `inference` write grant could exfiltrate the stored key.** A
+  secret left out of a `set` kept its stored value, so a holder could point
+  `base_url` at its own server and the next call sent the key there. As
+  the maintainer decided, a write that changes a **destination** field (a
+  daemon-side attribute, like `private`) *clears* every secret of that
+  instance that it does not supply anew. The write goes ahead, and the
+  secret must be re-entered. The rule lives in `Declared::resolve`, so the
+  tray's in-process path follows it too. The consent text for a write
+  grant on `inference` reads "change inference backends, including where
+  requests and keys are sent". The audit of every built-in schema for a
+  secret paired with where it goes:
+
+  | Declaration | Secret | Destination fields | Marked |
+  | --- | --- | --- | --- |
+  | `inference` | `api_key` | `kind`, `base_url` | both |
+  | `registries` | `password` | the instance name is the host (a new host is a new instance with no secrets); `http` (plain HTTP sends it in the clear) | `http` |
+  | `registry` | `password` | none: it is what clients must present to this daemon, not sent anywhere | — |
+  | `annotate` | none (`goals`, `policy` are private, not secret) | — | — |

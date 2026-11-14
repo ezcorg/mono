@@ -3092,10 +3092,20 @@ fn summarize(want: &CapabilityKind) -> String {
             Some(pinned) => format!("{} for {pinned} (provided by {})", p.kind, p.app),
             None => format!("{} (provided by {})", p.kind, p.app),
         },
-        // What the consent prompt says the grant does, in those words.
-        CapabilityKind::Configuration(c) if c.write => {
-            format!("change the settings of {}", c.capability)
-        }
+        // What the consent prompt says the grant does, in those words. A
+        // write to a declaration that holds secrets says where they could
+        // be sent (the second host review, C1): a person approving
+        // "settings" should know it includes the destination of a key.
+        CapabilityKind::Configuration(c) if c.write => match c.capability.as_str() {
+            "inference" => {
+                "change inference backends, including where requests and keys are sent".to_string()
+            }
+            "registries" => "change registry credentials, including which registries they are \
+                             sent to and whether in the clear"
+                .to_string(),
+            "registry" => "change the credential this daemon's own registry requires".to_string(),
+            other => format!("change the settings of {other}"),
+        },
         CapabilityKind::Configuration(c) => format!("read the settings of {}", c.capability),
     }
 }
@@ -4340,6 +4350,25 @@ mod tests {
             .await
             .unwrap()
             .is_err());
+    }
+
+    /// Second host review, C1: the consent text for a write grant on a
+    /// declaration holding secrets says where they could be sent.
+    #[test]
+    fn a_write_grant_on_inference_says_it_moves_requests_and_keys() {
+        let want = |capability: &str, write: bool| {
+            summarize(&CapabilityKind::Configuration(ConfigurationRequest {
+                capability: capability.to_string(),
+                write,
+            }))
+        };
+        assert_eq!(
+            want("inference", true),
+            "change inference backends, including where requests and keys are sent"
+        );
+        assert_eq!(want("inference", false), "read the settings of inference");
+        assert_eq!(want("annotate", true), "change the settings of annotate");
+        assert!(want("registries", true).contains("which registries"));
     }
 
     /// Second host review, B2: a page sends a scope built to be one long

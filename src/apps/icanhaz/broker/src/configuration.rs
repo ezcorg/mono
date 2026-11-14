@@ -108,6 +108,12 @@ pub struct Field {
     /// over the wire never has one.
     #[serde(default)]
     pub private: bool,
+    /// Where the instance's secrets are sent (an inference backend's
+    /// `base_url` and `kind`), daemon-side like `private`: a write that
+    /// changes one clears every secret of the instance it does not supply
+    /// anew (see `Declared::resolve`). Never set by a wire declaration.
+    #[serde(default)]
+    pub destination: bool,
 }
 
 impl Field {
@@ -119,7 +125,14 @@ impl Field {
             default: None,
             description: Some(description.to_string()),
             private: false,
+            destination: false,
         }
+    }
+
+    /// See [`Field::destination`].
+    pub fn destination(mut self) -> Self {
+        self.destination = true;
+        self
     }
 
     /// See [`Field::private`].
@@ -287,13 +300,41 @@ impl Declared {
                 bail!("{shown} is not a valid value for `{}`", field.name);
             }
         }
-        let mut rows = Vec::with_capacity(self.fields.len());
-        for field in &self.fields {
-            let supplied = inputs
+        let supplied_of = |field: &Field| {
+            inputs
                 .iter()
                 .find(|i| i.name == field.name)
                 .map(|i| i.value.clone())
-                .filter(|v| !v.is_empty_text());
+                .filter(|v| !v.is_empty_text())
+        };
+        let stored_of = |field: &Field| {
+            existing
+                .iter()
+                .find(|(n, _)| *n == field.name)
+                .map(|(_, v)| v.clone())
+        };
+        // Whether this write moves where the instance's secrets would be
+        // sent (a destination field ends up other than it was stored). If
+        // so, a secret not supplied anew is cleared, not kept: otherwise a
+        // write grant could point `base_url` at its own server and the next
+        // call would hand it the stored key (the second host review, C1).
+        // The write itself goes ahead; the secret must be re-entered.
+        let moved = !existing.is_empty()
+            && self
+                .fields
+                .iter()
+                .filter(|f| f.destination)
+                .any(|f| supplied_of(f).or_else(|| f.default.clone()) != stored_of(f));
+        let mut rows = Vec::with_capacity(self.fields.len());
+        for field in &self.fields {
+            let supplied = supplied_of(field);
+            let is_secret = matches!(field.input_type, InputType::Secret);
+            if moved && is_secret && supplied.is_none() {
+                // Cleared, even when required: the instance is then
+                // incomplete until the secret is given again, which its
+                // consumer treats as unconfigured.
+                continue;
+            }
             let kept = existing
                 .iter()
                 .find(|(n, _)| *n == field.name)

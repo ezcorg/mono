@@ -112,7 +112,12 @@ impl Credentials {
                      A registry on this machine (localhost, 127.0.0.1) is reached that way regardless.",
                 )
                 .optional()
-                .default(Value::Boolean(false)),
+                .default(Value::Boolean(false))
+                // Plain HTTP sends the password in the clear: turning it on
+                // (or off) clears a password not given again. The host
+                // itself is the instance's name, so a credential never
+                // moves to another host.
+                .destination(),
             ],
         )
         .describe(
