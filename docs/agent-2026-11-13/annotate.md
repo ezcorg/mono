@@ -586,8 +586,9 @@ What differs from the design above, and why.
   `SSL_CERT_FILE`/`SSL_CERT_DIR`) beside the bundled roots and keeps
   reqwest's system proxy (`HTTPS_PROXY` etc.). Before, on this machine
   (behind an inspecting egress proxy), every real call failed.
-- Not built, as designed: personal fit, signing and exchange, the witmproxy
-  side.
+- Not built, as designed: personal fit, signing and exchange. (The
+  witmproxy side, not built when this was written, landed as `73cae156`:
+  inference.md, "As built (the plugin's side)".)
 
 ### After the review
 

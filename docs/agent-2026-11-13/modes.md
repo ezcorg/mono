@@ -491,10 +491,10 @@ Each reproduced by a test that failed first.
   through `IpAddr::to_canonical`, in the one function that builds the
   channel.
 
-## A remote daemon, over iroh (design; decided by the maintainer 2026-11-14)
+## A remote daemon, over iroh (decided by the maintainer 2026-11-14)
 
-Status: design, not built; its own stream after the witmproxy half of
-`grants`.
+Status: built (`711c429e`, and the ninth review's fixes ending
+`85484a5a`); the design as written first, then "As built" below.
 
 **The decision.** A daemon on another machine is reached over the iroh
 transport the daemon already serves: authenticated and encrypted by
