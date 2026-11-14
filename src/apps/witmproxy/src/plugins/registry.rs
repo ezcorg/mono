@@ -349,17 +349,23 @@ impl PluginRegistry {
         }
     }
 
-    /// Let go of a plugin that will not be registered: one whose consent was
-    /// refused or failed after [`PluginRegistry::plugin_from_component`]
-    /// compiled its scopes into the grant store. Its grants are revoked, so
-    /// an install that never completed leaves nothing behind.
+    /// Let go of a plugin that will not be registered: one whose consent
+    /// failed (the daemon did not answer) after
+    /// [`PluginRegistry::plugin_from_component`] compiled its scopes. Its
+    /// local grants (the logger's, or every grant without a daemon) are
+    /// revoked. A *refused* capability is not a failure: such an install
+    /// goes on, ungranted there.
     ///
-    /// With a daemon: when no plugin of that id is installed, what the
-    /// daemon issued during the failed install is released there
-    /// (`release-subject`, best effort: a daemon that is not answering is
-    /// why many installs fail, and the grants then enforce nothing here,
-    /// since nothing proposes them). When one is installed (a failed
-    /// upgrade), its own proposals are put back and its grants kept.
+    /// With a daemon: when no plugin of the same subject (id and publisher
+    /// key) is installed, everything held for that subject is released
+    /// there (`release-subject`, best effort: a daemon that is not
+    /// answering is why most installs fail; whatever stays held enforces
+    /// nothing here, and a later install of that subject is asked about
+    /// again, F1). When one is installed (a failed upgrade), its own
+    /// proposals are put back. A grant approved for the upgrade before the
+    /// failure replaced the one it was asked for (F5: the old one was
+    /// released only after the new one was approved), and is kept, met with
+    /// the installed version's proposal, so never wider than that.
     pub async fn discard_plugin(&self, plugin: WitmPlugin) {
         self.revoke_grants_of(&plugin);
         let (Some(icanhaz), Some(mirror)) = (&self.icanhaz, &self.mirror) else {
