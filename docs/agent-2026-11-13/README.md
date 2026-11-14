@@ -18,7 +18,7 @@ capability, with every grant involved visible and revocable at icanhaz.
 | `inference`: icanhaz inference for witmproxy plugins | landed: daemon budgets, the plugin side, its critique's fixes; real model verified through the proxy | [inference.md](inference.md) |
 | `annotate`: a labelling capability icanhaz provides | landed, daemon side and through witmproxy | [annotate.md](annotate.md) |
 | `youtube`: the plugin | the feed layer and fixtures landed; the plugin being built; the live run after it | [youtube.md](youtube.md) |
-| `provided`: capabilities an application registers | daemon and client side landed and reviewed; witmproxy's two interfaces and the second client being built | [provided.md](provided.md) |
+| `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client; the stream's code critique next | [provided.md](provided.md) |
 
 ## What the branch contains
 
@@ -66,6 +66,8 @@ capability, with every grant involved visible and revocable at icanhaz.
 | fourteen commits ending `85484a5a` | the ninth review's fixes to the iroh stream: a task and a 5 s limit per handshake; remote binding opt-in per application (default no); streams, windows, connections and handlers bounded; the port mapper off on both endpoints; no name enumeration by `hello`; the host gate on a peer's own key; a single recorded-pin slot; a stopping daemon closes its endpoint | host review R1 to R10 (m68) | `src/scripts/check-icanhaz.sh` (three two-process tests) | landed; tests failing first |
 | `2fbd9d00` | the inference stream's critique: an inference grant records whether it is the plugin's model or lent to its annotator and is never reused for the other; in-flight work keyed by content; streams relayed under the deadline and dropped with the plugin; one deadline per call; errors classified by origin; removal cancels sessions and tasks; `annotation-status.unavailable` | the stream's one code critique (eight findings) | `src/scripts/check-witmproxy.sh` (372/384/378 tests) | landed; gated on the merged tree |
 | `b556d621`, `d94964fb` | the tray's window: grants grouped by holder and, under an application, by plugin, with scope as sentences; "narrow…" in place; applications with their fingerprint, the remote switch and "remove" | the brief's `grants` stream: "the tray app lists a plugin's grants under the plugin and revokes or narrows them" | `cd src/apps/icanhaz/app && pnpm tauri dev`; screenshots: [grants](shots/tray-grants-by-plugin.png), [applications](shots/tray-applications.png) | landed; looked at on display :1 |
+| `ad07bc60` | the platform RFC's v12 (the decision "share the library, not the daemon" superseded; §13.6, additions to §14 to §16) and `icanhaz/docs/next.md` | the brief: amend the RFC where the design changed | read `src/typescript/markdown-editor/docs/gap-analysis-and-platform-rfc.md` from its first line | landed; written by a Sonnet subagent from the notes, read by the lead |
+| `cf06b88c` | witmproxy serves `witmproxy:host/plugin-storage` (one plugin's storage, pinned by the grant) and `witmproxy:host/plugins` (the installed plugins, read-only) through icanhaz; `icanhaz witmproxy storage …` and `icanhaz witmproxy plugins` are the second client; the benchmark rerun; the decoder tested against the generated stubs and arbitrary bytes | decision 3, witmproxy's side | with witmproxy on a child or socket daemon: `icanhaz witmproxy plugins`, `icanhaz witmproxy storage keys --plugin '<namespace>/<name>@<fingerprint>'` (consent at the daemon names witmproxy, the interface and the pin); `src/scripts/check-witmproxy.sh` runs `plugins/provided_tests.rs` | landed; Opus-built; critique next |
 
 ## The cut taken
 
@@ -87,21 +89,35 @@ daemon costs.
 
 | transport | call | in flight | calls/s | p50 | p99 |
 |---|---|---|---|---|---|
-| in-memory | small | 1 | 44-51k | 18-21 µs | 34-45 µs |
-| in-memory | small | 32 | 82-84k | 0.3 ms | 1.4-1.6 ms |
-| in-memory | small, grant with a clause | 1 | 48.9k | 20 µs | 33 µs |
-| in-memory | 64 KiB body | 1 | 18-19k | 48 µs | 0.1 ms |
-| in-memory | 64 KiB body | 32 | 13-14k | 1.7-2.0 ms | 8-10 ms |
-| WebSocket | small | 1 | 15-17k | 56-60 µs | 84-107 µs |
-| WebSocket | small | 32 | 81-85k | 0.34 ms | 0.9-1.3 ms |
-| WebSocket | small, grant with a clause | 1 | 16.3k | 59 µs | 91 µs |
-| WebSocket | small, grant with a clause | 32 | 80.8k | 0.36 ms | 0.8 ms |
-| WebSocket | 64 KiB body | 1 | 7.3-8.9k | 107-132 µs | 149-221 µs |
-| WebSocket | 64 KiB body | 32 | 11k | 2.7-2.8 ms | 5.9-6.9 ms |
+| in-memory | store component, small | 1 | 41,014 | 22 µs | 52 µs |
+| in-memory | store component, small | 32 | 80,595 | 325 µs | 1.40 ms |
+| in-memory | store component, small, grant with a clause | 1 | 41,113 | 22 µs | 44 µs |
+| in-memory | store component, 64 KiB body | 1 | 15,682 | 60 µs | 108 µs |
+| in-memory | store component, 64 KiB body | 32 | 19,073 | 1.17 ms | 6.86 ms |
+| WebSocket | store component, small | 1 | 15,218 | 63 µs | 101 µs |
+| WebSocket | store component, small | 32 | 82,154 | 359 µs | 744 µs |
+| WebSocket | store component, small, grant with a clause | 1 | 14,803 | 65 µs | 101 µs |
+| WebSocket | store component, 64 KiB body | 1 | 8,083 | 120 µs | 168 µs |
+| WebSocket | store component, 64 KiB body | 32 | 23,891 | 1.22 ms | 2.86 ms |
+| in-memory | forwarded to an application, small | 1 | 29,663 | 31 µs | 56 µs |
+| in-memory | forwarded to an application, small | 32 | 73,172 | 421 µs | 884 µs |
+| in-memory | forwarded to an application, 64 KiB body | 1 | 15,570 | 62 µs | 102 µs |
+| in-memory | forwarded to an application, 64 KiB body | 32 | 48,366 | 610 µs | 1.25 ms |
+| WebSocket | forwarded to an application, small | 1 | 8,905 | 110 µs | 150 µs |
+| WebSocket | forwarded to an application, small | 32 | 63,539 | 483 µs | 851 µs |
+| WebSocket | forwarded to an application, 64 KiB body | 1 | 5,476 | 180 µs | 229 µs |
+| WebSocket | forwarded to an application, 64 KiB body | 32 | 27,794 | 1.02 ms | 4.49 ms |
+
+Measured 2026-11-14 on the final mux (streams in both directions, reset
+frames, bounded channels), with the machine quiet (load 1.5 on 12
+cores). A forwarded call crosses two sockets (caller to daemon, daemon
+to the providing application), which is why its sequential figure over
+WebSocket is about half a store component's.
 
 So a separate process costs about 40 µs a call over in-process, and
-"well over thousands of calls a second" holds with room: 16k sequential,
-80k with calls in flight.
+"well over thousands of calls a second" holds with room: 15k sequential
+and 80k with calls in flight for a capability the daemon serves, 9k and
+63k for one an application provides through it.
 
 What was in the way, and fixed: the 64 KiB call first measured about
 1,000 calls a second on both transports. wRPC's frame writer has a
@@ -115,8 +131,7 @@ span itself is in the wRPC submodule and is worth removing upstream.
 What remains: with calls in flight, calls to one component run one at a
 time (they share a wasmtime store), which is the ceiling in the 32-way
 rows; and the figures are with a no-op subscriber, so a daemon logging at
-debug level pays for formatting. The `provided` stream adds the
-forwarded path.
+debug level pays for formatting. 
 
 ## The model API ledger
 
