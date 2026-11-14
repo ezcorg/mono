@@ -166,6 +166,10 @@ wrpc-transport = { path = "../../rust/wrpc/crates/transport", features = ["net"]
 # The daemon's applications interface served over loopback TCP in-process
 # (`serve_tcp_session`), for the tests of the grants witmproxy holds there.
 icanhaz-broker = { path = "../icanhaz/broker", features = ["test-helpers"] }
+# The ytfilter plugin's feed reader (pure, no dependencies of its own), so
+# its end-to-end tests (`plugins/ytfilter_tests.rs`) read what the proxy sent
+# as the plugin does.
+witmproxy-plugin-ytfilter = { path = "../../rust/witmproxy-plugin-ytfilter" }
 
 [features]
 default = ["otel"]

@@ -17,6 +17,7 @@ rm -rf target/wasm32-wasip2   # stale signed plugins would pass the tests for th
 make -C src/rust/witmproxy-plugin-noop
 make -C src/rust/wasm-test-component
 make -C src/rust/witmproxy-plugin-noshorts
+make -C src/rust/witmproxy-plugin-ytfilter   # plugins/ytfilter_tests.rs drives it with the fixtures
 # built explicitly so a failure here reads as a build failure, not as a confusing test failure inside the suite
 cargo build --release --target wasm32-wasip2 -p witmproxy-plugin-adversarial
 # The icanhaz modes' tests (plugins/modes_tests.rs) run a daemon: `child` and `ws://` start the `icanhazd` binary, and

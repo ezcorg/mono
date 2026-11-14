@@ -49,6 +49,20 @@ pub struct ServerHandle {
 }
 
 impl ServerHandle {
+    /// A server a test wrote itself: where it listens, what stops it, and
+    /// its task.
+    pub fn new(
+        listen_addr: SocketAddr,
+        shutdown_tx: oneshot::Sender<()>,
+        task: tokio::task::JoinHandle<()>,
+    ) -> Self {
+        Self {
+            listen_addr,
+            shutdown_tx,
+            task,
+        }
+    }
+
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }
@@ -647,6 +661,19 @@ pub fn noshorts_plugin_path() -> Result<String> {
             "witmproxy-plugin-noshorts",
             "witmproxy_plugin_noshorts",
             "src/rust/witmproxy-plugin-noshorts",
+        )
+    })
+}
+
+/// The ytfilter plugin (`src/rust/witmproxy-plugin-ytfilter`), signed with
+/// its own key (`make -C src/rust/witmproxy-plugin-ytfilter` makes one).
+pub fn ytfilter_plugin_path() -> Result<String> {
+    static PATH: OnceLock<Result<String, String>> = OnceLock::new();
+    memoized(&PATH, || {
+        signed_component(
+            "witmproxy-plugin-ytfilter",
+            "witmproxy_plugin_ytfilter",
+            "src/rust/witmproxy-plugin-ytfilter",
         )
     })
 }

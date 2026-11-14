@@ -258,3 +258,60 @@ fn locates_every_spelling_of_the_assignment() {
         );
     }
 }
+
+/// Review finding A8: a shelf used to count as empty when none of its
+/// *extracted* items remained, so a shelf holding one Short beside things
+/// the walk does not extract (a playlist, a post) went whole with that one
+/// Short. It goes only when its item array has no elements left.
+#[test]
+fn a_shelf_goes_only_when_its_array_is_empty() {
+    let short = |id: &str| {
+        format!(
+            r#"{{"shortsLockupViewModel":{{"onTap":{{"innertubeCommand":{{"reelWatchEndpoint":{{"videoId":"{id}"}}}}}},"overlayMetadata":{{"primaryText":{{"content":"Short {id}"}}}}}}}}"#
+        )
+    };
+    let playlist =
+        r#"{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":"PLx"}}"#;
+    let post = r#"{"backstagePostThreadRenderer":{"post":{}}}"#;
+    let page = |shelf_contents: &[String]| {
+        format!(
+            r#"{{"contents":[{{"itemSectionRenderer":{{"contents":[{{"gridShelfViewModel":{{"contents":[{}]}}}},{{"continuationItemRenderer":{{}}}}]}}}}]}}"#,
+            shelf_contents.join(",")
+        )
+    };
+    let gone = HashSet::from(["aaaaaaaaaaa".to_owned()]);
+
+    // One Short beside a playlist and a post: the Short goes, the shelf
+    // and its other members stay.
+    let mixed = page(&[short("aaaaaaaaaaa"), playlist.to_owned(), post.to_owned()]);
+    let mut feed = parse("application/json", mixed.as_bytes());
+    assert_eq!(feed.items().len(), 1, "only the Short is an item");
+    assert_eq!(feed.remove(&gone), 1);
+    let out: Value = serde_json::from_slice(&feed.encode()).expect("JSON");
+    let section = &out["contents"][0]["itemSectionRenderer"]["contents"];
+    let shelf = &section[0]["gridShelfViewModel"]["contents"];
+    assert_eq!(
+        shelf.as_array().map(Vec::len),
+        Some(2),
+        "the shelf stays with its playlist and post: {out}"
+    );
+    assert!(section[1].get("continuationItemRenderer").is_some());
+
+    // The same shelf with the Short alone: it goes with it.
+    let alone = page(&[short("aaaaaaaaaaa")]);
+    let mut feed = parse("application/json", alone.as_bytes());
+    assert_eq!(feed.remove(&gone), 1);
+    let out: Value = serde_json::from_slice(&feed.encode()).expect("JSON");
+    let section = &out["contents"][0]["itemSectionRenderer"]["contents"];
+    assert_eq!(section.as_array().map(Vec::len), Some(1), "{out}");
+    assert!(section[0].get("continuationItemRenderer").is_some());
+
+    // Two Shorts, one removed: the shelf stays; then the other: it goes.
+    let two = page(&[short("aaaaaaaaaaa"), short("bbbbbbbbbbb")]);
+    let mut feed = parse("application/json", two.as_bytes());
+    assert_eq!(feed.remove(&gone), 1);
+    assert_eq!(feed.remove(&HashSet::from(["bbbbbbbbbbb".to_owned()])), 1);
+    let out: Value = serde_json::from_slice(&feed.encode()).expect("JSON");
+    let section = &out["contents"][0]["itemSectionRenderer"]["contents"];
+    assert_eq!(section.as_array().map(Vec::len), Some(1), "{out}");
+}

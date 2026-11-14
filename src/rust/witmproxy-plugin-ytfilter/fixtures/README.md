@@ -3,7 +3,10 @@
 Twenty responses captured on 2026-11-13 with headless Chromium
 (Playwright), no account, desktop (`www.youtube.com`) and mobile
 (`m.youtube.com`), then scrubbed of everything session-bound. The tests
-in `../tests/` and `../src/feed/` read them; `REPORT.md` describes what
+in `../tests/` and `../src/feed/` read them, and so does the plugin's
+end-to-end test in witmproxy's suite
+(`src/apps/witmproxy/src/plugins/ytfilter_tests.rs`), which serves them
+through a real proxy; `REPORT.md` describes what
 they hold (transports, every renderer's field paths, how removal behaves
 in a real browser) and is the reference for the `feed` module.
 

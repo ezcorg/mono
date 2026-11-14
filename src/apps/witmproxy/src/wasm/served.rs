@@ -330,6 +330,9 @@ pub struct Served {
     started: AtomicU64,
     /// How many sessions were opened (tests).
     opened: AtomicU64,
+    /// How many annotate calls the plugin made, answered or not (tests).
+    #[cfg(test)]
+    annotate_count: AtomicU64,
     /// How many sessions the daemon confirmed it no longer holds (tests).
     released: watch::Sender<u64>,
     /// How many annotate calls are waiting on work in flight (tests).
@@ -401,6 +404,8 @@ impl Served {
             closed: CancellationToken::new(),
             started: AtomicU64::new(0),
             opened: AtomicU64::new(0),
+            #[cfg(test)]
+            annotate_count: AtomicU64::new(0),
             released: watch::channel(0).0,
             waiting: watch::channel(0).0,
         })
@@ -410,6 +415,13 @@ impl Served {
     #[cfg(test)]
     pub(crate) fn annotate_tasks_started(&self) -> u64 {
         self.started.load(Ordering::Acquire)
+    }
+
+    /// How many annotate calls this plugin made so far, including those
+    /// answered from the store without a task.
+    #[cfg(test)]
+    pub(crate) fn annotate_calls(&self) -> u64 {
+        self.annotate_count.load(Ordering::Acquire)
     }
 
     /// Wait until no annotate task of this plugin is in flight (tests).
@@ -1079,6 +1091,8 @@ impl AnnotatorClient {
         wait_ms: u32,
     ) -> Result<Vec<wit::AnnotationOutcome>, ServiceError> {
         let served = &self.served;
+        #[cfg(test)]
+        served.annotate_count.fetch_add(1, Ordering::AcqRel);
         let _permit = permit(&served.lookups, "annotate calls")?;
         let start = Instant::now();
         let deadline = served.deadline();

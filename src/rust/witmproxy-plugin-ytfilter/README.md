@@ -1,0 +1,136 @@
+# witmproxy-plugin-ytfilter
+
+A [witmproxy](../../apps/witmproxy) plugin that removes the clickbait,
+low-effort and addictive items from YouTube's feeds, as **your rubric at
+[icanhaz](../../apps/icanhaz/README.md)** judges them. It edits the feed data
+YouTube sends (the page's `ytInitialData`, and the `youtubei/v1/{search,next,browse}`
+continuations), so a removed item never reaches the page: no injected script,
+no hiding after the fact, and in-app navigation is filtered the same way.
+
+- **What counts as not worth it is not a plugin setting.** The plugin asks
+  icanhaz's `annotate` capability; the labels come from the rubric's public
+  criteria (labels, heuristics, rules, the model), the verdict from your
+  private policy (`not-worth-it: clickbait >= 700`). Every application that
+  asks icanhaz gets the same answer for the same video.
+- **It fails open, on a deadline.** A response waits at most `deadline-ms`
+  (default 1500) for annotations it does not have. What is not ready by then
+  (or icanhaz down, the grant revoked, the budget spent, YouTube's markup
+  changed) passes through unfiltered, and the annotation goes on in the
+  background, so the next load (a reload, the next continuation) is
+  filtered. A cold feed's first page usually passes through.
+- **A reload costs nothing.** Every answer is kept in the plugin's own
+  storage (`d/<rubric version>/<video id>`); a decided feed is filtered
+  without a call to icanhaz. A change of the rubric is noticed at the next
+  item it has not seen, and every decision of the old rubric is then asked
+  again.
+- **You can see what it did.** One log line per removal, and
+  <https://www.youtube.com/__witm/ytfilter/review> (also on `m.`) lists the
+  last 200 removals: title, channel, labels, the reason, when, and a link.
+
+Surfaces: search, watch-next and a channel's Videos tab, on desktop
+(`www.`) and mobile (`m.`), the pages and their continuations. Logged out,
+YouTube's home feed is empty. Comments, ads and playlists are never touched.
+The capture behind all of this is in [`fixtures/REPORT.md`](fixtures/REPORT.md).
+
+## Building
+
+```sh
+make            # generates a signing key on first run, builds, signs
+```
+
+The signed component is
+`target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm` (the
+Makefile copies it to `src/wasm/`). `src/scripts/check-ytfilter.sh` is what
+CI checks.
+
+## Installing it with witmproxy on icanhaz
+
+The plugin's annotator is served by an icanhaz daemon, so witmproxy must run
+with one (`--plugins-icanhaz`), and the daemon's consent must approve an
+**annotator grant and the inference grant asked for on its behalf**. An
+owned daemon's default consent (`--plugins-icanhaz child` or `embedded` with
+`auto`) refuses both by design: use `--plugins-icanhaz-consent surface`
+(approve them on the loopback page), or run the daemon yourself (the tray
+app, or a headless `icanhazd`) and point witmproxy at it:
+
+```sh
+# The daemon (its data in ~/.icanhaz, its socket ~/.icanhaz/icanhazd.sock).
+src/apps/icanhaz/scripts/build-wasm.sh
+cargo build -p icanhaz-host --bin icanhazd --bin icanhaz
+ICANHAZ_CONSENT=auto target/debug/icanhazd     # or the tray app, which asks you
+
+# A model for the annotator, and the rubric.
+target/debug/icanhaz capability configure inference anthropic \
+  kind=anthropic base_url=https://api.anthropic.com api_key:secret="$ANTHROPIC_API_KEY" models=claude-haiku-5-5
+target/debug/icanhaz capability configure annotate default model=claude-haiku-5-5
+
+# The plugin, decided at that daemon, and the proxy.
+make -C src/rust/witmproxy-plugin-ytfilter
+witm plugin add --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock \
+  target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
+witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock
+```
+
+(`ICANHAZ_CONSENT=auto` approves everything anyone who reaches the daemon
+asks for: for a machine of your own, or tests.)
+
+What it asks for, each listed (and narrowable, revocable) at the tray:
+
+| capability | scope |
+|---|---|
+| `handle-event(connect)` | `www.youtube.com`, `m.youtube.com` (so the proxy intercepts them) |
+| `handle-event(inbound-content)` | those hosts; HTML at `/`, `/results`, `/watch`, channel pages; JSON at `/youtubei/v1/{browse,search,next}` |
+| `handle-event(request)` | those hosts, `/__witm/ytfilter/review` only |
+| `annotator` | `allow: state.day_tokens < 500000`: the budget of the inference grant held for it (it never gets a model of its own) |
+| `local-storage` | keys under `d/` and `s/` only |
+| `clock`, `logger` | |
+
+## Settings
+
+Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
+
+| setting | default | meaning |
+|---|---|---|
+| `mode` | `remove` | `remove` takes items judged not worth it out of the feed; `mark` keeps them and prefixes their titles with the labels that judged them (`[clickbait 1000] …`): a dry run |
+| `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two more than its wait to read what is stored) |
+
+## The rubric
+
+At the tray (annotate's settings) or from the command line:
+
+```sh
+icanhaz capability configure annotate default \
+  rules='clickbait: you won'"'"'t believe, shocking' \
+  policy='not-worth-it: clickbait >= 700'
+icanhaz capability settings annotate      # what is in force (private values left out)
+```
+
+`labels`, `heuristics`, `rules` and `model` are the public criteria (a
+change starts a fresh store, and the plugin asks again); `policy` and
+`goals` are yours and private (a change re-decides from the stored labels).
+`rules` are phrases that draft a label at 1000 with no model at all.
+
+## What it does with YouTube's text
+
+A title is hostile text. Titles and channel names keep the control
+characters YouTube's JSON escapes, so before they go anywhere but back into
+the page the plugin strips control and bidi characters (the annotate call,
+storage values, the review page), escapes them visibly (a log line), and
+HTML-escapes the review page, which also carries a
+`content-security-policy` forbidding script. Storage keys are built only
+from video ids of YouTube's shape and the rubric version, never from a
+title.
+
+## Limits
+
+- Decisions of an old rubric are never deleted (local storage has no
+  listing), and witmproxy limits a plugin to 4,096 keys by default: past
+  that the plugin stops remembering and icanhaz's own store answers instead
+  (no model call). TODO: bucket decisions by id.
+- At most 64 items are asked about per response (the annotator's limit per
+  call); the rest wait for the next load.
+- The labels a `mark` prefix and the review page name are those scored 500
+  or more (else the highest): the policy that made the verdict is private to
+  icanhaz.
+- Two responses filtered at once may each append to the review list and one
+  append can be lost.

@@ -3,6 +3,14 @@
 //! README): what it lists must be what the reference reader that wrote
 //! `MANIFEST.json` lists, and what it writes back must be what the page
 //! can read.
+// Test helpers outside `#[test]` functions: a fixture that does not load
+// should stop the test where it fails (as `witmproxy`'s test files do).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::collections::HashSet;
 

@@ -29,6 +29,14 @@ use std::borrow::Cow;
 /// wasm guest's stack is 1 MiB).
 pub(crate) const MAX_DEPTH: usize = 256;
 
+/// An offset or a child's index as the tree stores it. They always fit:
+/// `Feed::parse` refuses bodies over 8 MiB, and a decoded mobile payload is
+/// never longer than its literal; a value that did not would saturate (and
+/// so point nowhere) rather than wrap.
+pub(crate) fn index(i: usize) -> u32 {
+    u32::try_from(i).unwrap_or(u32::MAX)
+}
+
 /// One JSON value and where its text is in the payload.
 #[derive(Debug, Clone)]
 pub(crate) struct Node {
@@ -147,8 +155,8 @@ impl Parser<'_> {
         // Offsets fit: `Feed::parse` refuses bodies over 8 MiB, and a
         // decoded mobile payload is never longer than its literal.
         Node {
-            start: start as u32,
-            end: self.pos as u32,
+            start: index(start),
+            end: index(self.pos),
             removed: false,
             dirty: false,
             kind,
@@ -716,7 +724,7 @@ mod tests {
         // The float from REPORT.md that a parse-and-print shortens.
         let text = r#"{"heat":[0.26197600399760962,1E+2,-0,1.50]}"#;
         let mut node = parse_document(text).expect("valid");
-        let heat = node.member_index(text, "heat").expect("present") as u32;
+        let heat = index(node.member_index(text, "heat").expect("present"));
         touch(&mut node, &[heat, 1]).expect("present").removed = true;
         let mut out = String::new();
         node.emit(text, &mut out);

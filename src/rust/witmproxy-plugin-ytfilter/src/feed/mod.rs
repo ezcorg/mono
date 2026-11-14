@@ -171,8 +171,8 @@ pub struct Feed {
     items: Vec<Item>,
     /// Where each of `items` is, in the same order.
     places: Vec<Place>,
-    /// The array-element path of each Shorts shelf an item sits in.
-    shelves: Vec<Vec<u32>>,
+    /// Each Shorts shelf an item sits in.
+    shelves: Vec<Shelf>,
     changed: bool,
 }
 
@@ -195,6 +195,15 @@ enum Form {
     Object,
     /// Mobile: `var ytInitialData = '\x7b…\x7d';`
     JsString,
+}
+
+/// A Shorts shelf: the array element that holds it, and the arrays inside
+/// it that its items sit in (the parent of every item element the walk
+/// found in it, extracted or not).
+#[derive(Clone)]
+struct Shelf {
+    element: Vec<u32>,
+    lists: Vec<Vec<u32>>,
 }
 
 /// Paths are child indices from the root: array positions and object
@@ -325,10 +334,12 @@ impl Feed {
     /// Each item's element is deleted from its array (a grid item's
     /// `richItemRenderer` wrapper with it): no placeholder is left, which
     /// is what the page handles (REPORT.md, "Removing items"). A Shorts
-    /// shelf left with no items goes too (not counted). Sections
-    /// (`itemSectionRenderer`) and the trailing `continuationItemRenderer`
-    /// always stay, even when a section is left empty: the page asks for
-    /// its next continuation sooner, which is fine.
+    /// shelf whose item array is left with no elements goes too (not
+    /// counted); one still holding anything (a playlist or a post the walk
+    /// does not extract) stays. Sections (`itemSectionRenderer`) and the
+    /// trailing `continuationItemRenderer` always stay, even when a section
+    /// is left empty: the page asks for its next continuation sooner, which
+    /// is fine.
     pub fn remove<S: BuildHasher>(&mut self, ids: &HashSet<String, S>) -> usize {
         let mut removed = 0;
         let mut shelves_hit = Vec::new();
@@ -342,22 +353,32 @@ impl Feed {
                 shelves_hit.extend(place.shelf);
             }
         }
+
+        // A shelf goes when the arrays its items sit in have no element
+        // left: not when no *extracted* item is left (review finding A8),
+        // since the walk skips what it does not judge, and a shelf of one
+        // Short and three playlists must keep the playlists.
+        shelves_hit.sort_unstable();
+        shelves_hit.dedup();
+        for shelf in shelves_hit {
+            let Some(Shelf { element, lists }) = self.shelves.get(shelf) else {
+                continue;
+            };
+            let empty = lists.iter().all(|list| {
+                json::at(&self.root, list).is_some_and(|node| match &node.kind {
+                    Kind::Array(elements) => elements.iter().all(|e| e.removed),
+                    _ => false,
+                })
+            });
+            if empty && let Some(node) = json::touch(&mut self.root, element) {
+                node.removed = true;
+            }
+        }
+
         let mut keep_iter = keep.iter();
         self.items.retain(|_| *keep_iter.next().unwrap_or(&true));
         let mut keep_iter = keep.iter();
         self.places.retain(|_| *keep_iter.next().unwrap_or(&true));
-
-        // A shelf goes with its last item; the items still listed are the
-        // ones left in it.
-        for shelf in shelves_hit {
-            let empty = !self.places.iter().any(|p| p.shelf == Some(shelf));
-            if empty
-                && let Some(path) = self.shelves.get(shelf)
-                && let Some(element) = json::touch(&mut self.root, path)
-            {
-                element.removed = true;
-            }
-        }
         self.changed |= removed > 0;
         removed
     }
@@ -470,6 +491,24 @@ impl Feed {
         };
         walker.walk(&root, None);
         let Walker { found, shelves, .. } = walker;
+
+        // Each shelf's item arrays, from every item found in it (extracted
+        // or not, so a shelf's playlists keep it alive).
+        let mut shelves: Vec<Shelf> = shelves
+            .into_iter()
+            .map(|element| Shelf {
+                element,
+                lists: Vec::new(),
+            })
+            .collect();
+        for (_, place) in &found {
+            if let Some(shelf) = place.shelf.and_then(|s| shelves.get_mut(s))
+                && let Some((_, list)) = place.element.split_last()
+                && !shelf.lists.iter().any(|l| l.as_slice() == list)
+            {
+                shelf.lists.push(list.to_vec());
+            }
+        }
 
         // On a channel's own grid the items name no channel: the page does.
         let page_channel = V::new(&json, &root)
@@ -685,14 +724,14 @@ impl Walker<'_> {
                     if skip {
                         continue;
                     }
-                    self.path.push(i as u32);
+                    self.path.push(json::index(i));
                     self.walk(&member.value, shelf);
                     self.path.pop();
                 }
             }
             Kind::Array(elements) => {
                 for (i, element) in elements.iter().enumerate() {
-                    self.path.push(i as u32);
+                    self.path.push(json::index(i));
                     match self.classify(element) {
                         Element::Item(name, suffix) => {
                             let mut renderer = self.path.clone();
@@ -727,7 +766,7 @@ impl Walker<'_> {
         for (i, member) in members.iter().enumerate() {
             let key = &member.key;
             if let Some(name) = ITEM_RENDERERS.iter().find(|n| key.str_eq(self.text, n)) {
-                return Element::Item(name, vec![i as u32]);
+                return Element::Item(name, vec![json::index(i)]);
             }
             if named(key, SKIPPED_RENDERERS) {
                 return Element::Skipped;
@@ -752,7 +791,10 @@ impl Walker<'_> {
             for (j, inner_member) in inner.iter().enumerate() {
                 let key = &inner_member.key;
                 if let Some(name) = ITEM_RENDERERS.iter().find(|n| key.str_eq(self.text, n)) {
-                    return Element::Item(name, vec![i as u32, content_index as u32, j as u32]);
+                    return Element::Item(
+                        name,
+                        vec![json::index(i), json::index(content_index), json::index(j)],
+                    );
                 }
                 if named(key, SKIPPED_RENDERERS) {
                     return Element::Skipped;
@@ -792,7 +834,7 @@ fn title_places(
         }
         Kind::Array(elements) => {
             for (i, element) in elements.iter().enumerate() {
-                rel.push(i as u32);
+                rel.push(json::index(i));
                 title_places(text, element, head, title, false, rel, found);
                 rel.pop();
             }
@@ -801,7 +843,7 @@ fn title_places(
             for (i, member) in members.iter().enumerate() {
                 let label = member.key.str_eq(text, "label")
                     || member.key.str_eq(text, "accessibilityText");
-                rel.push(i as u32);
+                rel.push(json::index(i));
                 title_places(text, &member.value, head, title, label, rel, found);
                 rel.pop();
             }

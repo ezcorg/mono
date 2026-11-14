@@ -2144,3 +2144,41 @@ Served fix round (the host's review of the plugin's side), found while fixing:
 - The test component's name is folded into constants by the compiler
   unless read through `black_box`; the twin plugin depends on it being
   read from the one patched literal.
+The ytfilter plugin, found while building it:
+
+- witmproxy keeps a plugin's CEL scopes in a normal form (`'x'` becomes
+  `"x"`, every clause parenthesised), so a test cannot patch a manifest's
+  scope by substring; `ytfilter_tests.rs` rebuilds it from the plugin's own
+  strings instead.
+- A plugin that wants only `request` and `inbound-content` events must also
+  ask `connect` for the same hosts, or the proxy never intercepts them; the
+  WIT says "not guaranteed", the design did not list it. Worth a sentence in
+  the plugin docs, or deriving the connect scope from the others.
+- The annotate component refuses a call over 64 items whole (`failed`);
+  witmproxy could split it instead of every plugin capping its batch.
+- Local storage has no listing or prefix delete: a plugin keying by a
+  version (ytfilter's `d/<rubric>/<id>`) cannot drop the old version's keys,
+  which count against the 4,096-key quota forever.
+- `ConsentMode::Yes` (`test-yes`) is `cfg(test)`, so a plugin crate's own
+  integration tests (noshorts' pattern) cannot get an annotator grant from
+  an owned daemon; ytfilter's end-to-end tests live in witmproxy's suite
+  for that reason.
+- A plugin cannot ask which rubric is in force without annotating (the
+  plugin WIT has no `rubric()`), so stored decisions outlive a rubric change
+  until the next unseen item.
+- ytfilter's review list is read-modify-write in storage: two responses
+  filtered at once can lose one's append. A storage `update` (or append)
+  would fix it.
+- The wasm32 build of a plugin is the only place its `guest.rs` is
+  compiled; `check-noshorts.sh` runs clippy natively only, so noshorts'
+  WIT glue is never linted.
+- Under the whole witmproxy suite on a busy machine (load 13 to 18 on 12
+  cores, another builder running), a debug `icanhazd` took more than 6 s
+  to annotate 45 items by rules under `echo`; and with ytfilter's
+  end-to-end test running beside them, `annotate_through_a_daemon_somebody_else_runs`
+  (the tray's revoke, `Deadline(5s)`), `two_plugins_do_not_share_work_in_flight`
+  ("never came: a model call"), `a_restarted_witmproxy_reconciles_…`
+  ("database is locked") and `proxy::tests::test_http2_to_http*` each
+  failed once; with `--skip ytfilter` the suite passed twice. Load
+  flakiness in the daemon tests, made likelier by one more daemon test;
+  the full `check-witmproxy.sh` then passed.

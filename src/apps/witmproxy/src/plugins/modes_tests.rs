@@ -1940,6 +1940,11 @@ async fn a_command_beside_a_running_child_uses_it() {
 #[path = "inference_tests.rs"]
 mod inference;
 
+/// The ytfilter plugin with the recorded YouTube fixtures, through the proxy
+/// over a daemon whose annotate rubric is rules (`echo`).
+#[path = "ytfilter_tests.rs"]
+mod ytfilter;
+
 /// Second host review, 9. As found, the F6 fix did nothing in embedded
 /// mode (an embedded daemon serves no socket in its data directory), so a
 /// command beside a running proxy started a second embedded daemon over

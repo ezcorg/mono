@@ -1,7 +1,8 @@
 # `youtube`: the plugin
 
-Status: design; fixtures captured (2026-11-13, logged out, desktop and
-mobile); not started (waits on `annotate` through witmproxy).
+Status: built (the `feed` layer and the plugin, 2026-11-14); fixtures
+captured (2026-11-13, logged out, desktop and mobile); the live run in a
+browser with a real model is next.
 
 ## Problem
 
@@ -204,3 +205,102 @@ dependencies; `quickcheck` and `serde_json` for tests only):
   1 in mobile watch-next), and the channel grid's items get the page's
   channel name where the manifest has none. Shorts posing as video
   renderers keep their duration (`0:31`); shelf Shorts and live have none.
+
+## As built (the plugin)
+
+`src/rust/witmproxy-plugin-ytfilter` (`ezco/ytfilter`, against
+`witmproxy:plugin@0.0.9`), beside `feed`: `filter` (settings, the scopes,
+what is asked about an item, what is done with a feed), `store` (keys and
+records), `review` (the page), `text` (escaping), all pure and tested
+natively; `guest` (wasm32 only) is the WIT around them. `Makefile` builds
+and signs it; `src/scripts/check-ytfilter.sh` runs fmt, clippy (native and
+`wasm32-wasip2`), the tests and the build. README.md says how to install it.
+
+- **Manifest.** `handle-event(inbound-content)` on `www.`/`m.youtube.com`,
+  the report's paths and content types; `handle-event(request)` for
+  `/__witm/ytfilter/review` only; `annotator` with `allow:
+  state.day_tokens < 500000` (the budget of the inference grant asked for
+  on its behalf); `local-storage` with `allow` naming its prefixes `d/` and
+  `s/`; `clock`; `logger`. Settings `mode` (a select, `remove` | `mark`) and
+  `deadline-ms` (a number, default 1500, 0 to 6000). **Differs:** it also
+  asks `handle-event(connect)` for the two hosts: witmproxy intercepts a
+  connection only when some plugin's `connect` scope matches it, so
+  without it no event for YouTube would arrive.
+- **A response.** Buffered up to `feed::MAX_BODY_BYTES` (a larger one is
+  relayed as it comes, unparsed); `Feed::parse`; no feed or no items: the
+  original bytes. Each distinct id of YouTube's shape (11 characters of
+  `[A-Za-z0-9_-]`; anything else is kept and never asked about) is looked
+  up at `d/<rubric>/<id>`, the rubric being the version kept at
+  `s/rubric`. The misses go in one `annotate(items, deadline-ms)` call, at
+  most 64 (the annotate component refuses a larger call whole; the rest
+  wait for the next load): subject `https://www.youtube.com/watch?v=<id>`,
+  medium `video`/`short`/`live`, metadata `title`, `channel`,
+  `duration-seconds`, `description` (the snippet), context `views`,
+  `published`, `badges`, `surface`. Every `annotated` outcome is stored
+  under the rubric version its annotation names, and that version becomes
+  `s/rubric` when it changed; `pending`, `denied`, `failed`, `unavailable`
+  and a `service-error` keep the item. `not-worth-it` is removed (or, in
+  `mark`, its title prefixed `[clickbait 1000] `); then `encode`, checked
+  by parsing it again, and set as the body.
+- **The rubric version is learned from answers.** The plugin has no call
+  that names the rubric in force without annotating, so after a change at
+  the tray the old decisions are used until the next unseen item is
+  annotated; from then on all are misses. Acceptable for a filter (one
+  stale page), and costs no call on a fully decided page.
+- **Escaping.** `text::clean` (drop C0/C1 controls, DEL, bidi embeddings,
+  overrides and isolates, the marks, zero-width characters and the BOM;
+  fold whitespace; cap the length) before the annotate call and every
+  stored string; `text::for_log` (the same characters as `\u{…}`, quotes
+  escaped) for log lines; `text::html` on the review page, which also sends
+  `content-security-policy: default-src 'none'; style-src 'unsafe-inline'; …`.
+  Keys are built only from a checked id and a checked rubric version.
+- **Seeing it.** One `info` line per removal (`removed <id> "<title>"
+  (clickbait=1000) on search: <reason>`), a `debug` summary per response,
+  and a `warn` once per kind per event for each failure (`locate`,
+  `annotator`, `annotate`, `storage`, `encode`, `denied`, `failed`,
+  `unavailable`). The last 200 removals at `s/removals`, newest first, one
+  entry per video (a reload moves it up instead of repeating it), shown by
+  the review page. "The labels that made the verdict" are those scored 500
+  or more, else the highest: the policy is private to icanhaz, so the
+  plugin cannot know which clause fired.
+- **Never panics.** The crate opts into the workspace's lints (no
+  `unwrap`, `expect`, indexing or truncating casts; the feed layer's
+  `as u32` became a saturating `json::index`). Every error path returns the
+  event with the original body.
+- **A8** (the feed review): a shelf is deleted only when the arrays its
+  items sit in have no element left (`Shelf::lists`, recorded at parse from
+  every item found in it, extracted or not), not when no extracted item is
+  left; test `a_shelf_goes_only_when_its_array_is_empty`, written first.
+- **The proof** is in witmproxy's suite, `plugins/ytfilter_tests.rs` (a
+  child of `modes_tests`, beside `inference_tests.rs`), not beside
+  noshorts' tests: the owned daemon, the `test-yes` consent that approves
+  an annotator grant and the operator's hand on the rubric are that
+  crate's private test scaffolding. witmproxy gains a dev-dependency on the
+  plugin crate (its `feed` reader, which has no dependencies of its own, to
+  read what the proxy sent), `test_utils::ytfilter_plugin_path`,
+  `ServerHandle::new`, and a test-only `Served::annotate_calls`;
+  `check-witmproxy.sh` builds the plugin. Under `child` (it passed under
+`embedded` too, but that variant's load made the suite's other daemon
+tests miss their control deadlines on a busy machine, so it is not kept): a
+  stand-in YouTube on loopback serves the fixtures by name, the plugin's
+  host clause is swapped for the stand-in's, the rubric is rules
+  (`clickbait: caught on camera, disturbing, hip hop, dull`, model `echo`)
+  and the policy `not-worth-it: clickbait >= 700`. Removed:
+  `desktop-search-shocking.html` qIO-yiSFkHs, rBT6mAM3Y-Q, 7MLi9tH9YOI,
+  FPagvrUAdPU, HL3aFl45HYY, uZPXSEz2Q1I (one annotate call; the reload makes
+  none and is byte-identical); its JSON continuation 7MLi9tH9YOI,
+  JV01lwh8whc, BJvOi5GshTA, NtwIzDAvW_U, 3SnSzbb4jo8;
+  `mobile-search-knife.continuation.json` with `deadline-ms` 0 the fixture
+  byte for byte, then after the background work KenhqQig9-o, eHzjPGSrMiY,
+  84546w6UlP0; `mobile-search-knife.html` h6faatE8b9Q, Wk3scs5FqCY,
+  84546w6UlP0; a synthetic continuation with `<script>`, `\u0007` and
+  `\u202e` in a title, removed and shown escaped and cleaned on the review
+  page (with `Love &amp; Hip Hop`); `mark` keeps all 45 items and prefixes
+  the six; the daemon stopped, an unseen continuation passes through byte
+  for byte (in 4 ms). A warm-up item comes first (the daemon's first call
+  instantiates its component). A pass needing fresh answers that a loaded
+  machine's daemon cannot give within its wait is checked to have failed
+  open (the fixture byte for byte) and then filtered on the next load,
+  and the test prints that it happened: alone it never does; under the
+  whole suite on a load of 18 it did one run in four with a 5 s daemon
+  deadline (now 8 s, `deadline-ms` 6000).

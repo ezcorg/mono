@@ -13159,6 +13159,7 @@ dependencies = [
  "wit-bindgen-wrpc",
  "wit-component 0.254.0",
  "wit-parser 0.254.0",
+ "witmproxy-plugin-ytfilter",
  "wrpc-transport",
  "zeroize",
 ]
@@ -13202,7 +13203,9 @@ name = "witmproxy-plugin-ytfilter"
 version = "0.1.0"
 dependencies = [
  "quickcheck",
+ "serde",
  "serde_json",
+ "wit-bindgen 0.61.1",
 ]
 
 [[package]]
