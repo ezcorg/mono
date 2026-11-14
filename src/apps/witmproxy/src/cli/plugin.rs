@@ -241,7 +241,16 @@ impl PluginHandler {
             .unwrap_or_default();
 
         let sent = client.post_multipart("/api/plugins", form, &headers).await;
-        Self::daemon_outcome(&client, sent, "Plugin added").await
+        // On success the daemon's answer says what was granted (m70).
+        match sent {
+            Ok(resp) if resp.status().is_success() => {
+                info!("Plugin added via {}", client.base_url());
+                let said = resp.text().await.context("read what the daemon granted")?;
+                println!("{}", said.trim_end());
+                Ok(true)
+            }
+            other => Self::daemon_outcome(&client, other, "Plugin added").await,
+        }
     }
 
     /// Try to remove plugin via the running daemon's web API.
@@ -495,6 +504,9 @@ impl PluginHandler {
             plugin.namespace, plugin.name, plugin.version
         );
 
+        // What was granted, said (m70): in a daemon witmproxy owns the
+        // install is the consent, so the operator sees what it was.
+        let decided = granted_report(&plugin, registry.mirror().is_some());
         // Register the plugin
         registry.register_plugin(plugin).await?;
         // A daemon started for this command stops with it (on an error
@@ -504,6 +516,7 @@ impl PluginHandler {
         }
 
         info!("Plugin successfully added from {}", source);
+        println!("{decided}");
         Ok(())
     }
 
@@ -704,5 +717,67 @@ impl PluginHandler {
 
         registry.remove_plugin(&name, namespace.as_deref()).await?;
         Ok(())
+    }
+}
+
+/// What `witm plugin add` prints once a plugin is installed: the plugin,
+/// then one line per capability as decided (granted, refused, not asked)
+/// with its scope's canonical text (the maintainer's decision, m70: in a
+/// daemon witmproxy owns, the install is the consent; no prompt, so it says
+/// what it granted).
+pub(crate) fn granted_report(plugin: &crate::plugins::WitmPlugin, with_daemon: bool) -> String {
+    let mut out = format!("Installed {} {}:", plugin.id(), plugin.version);
+    for line in crate::plugins::decisions::decision_lines(plugin, with_daemon) {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::plugins::capabilities::Capability;
+    use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
+        Capability as WitCapability, CapabilityKind,
+    };
+
+    #[test]
+    fn add_says_what_it_granted() {
+        let mut p = crate::plugins::WitmPlugin::from(crate::wasm::bindgen::PluginManifest {
+            name: "ytfilter".into(),
+            namespace: "ezco".into(),
+            author: String::new(),
+            version: "0.3.0".into(),
+            description: String::new(),
+            license: String::new(),
+            url: String::new(),
+            publickey: vec![],
+            capabilities: vec![],
+            metadata: vec![],
+            configuration: vec![],
+        });
+        let cap = |kind, allow: &str, granted| Capability {
+            inner: WitCapability {
+                kind,
+                scope: ScopeWire {
+                    when: "true".into(),
+                    allow: allow.into(),
+                },
+            },
+            granted,
+            when: None,
+            token: None,
+        };
+        p.capabilities = vec![
+            cap(CapabilityKind::Annotator, "state.tokens < 50000", true),
+            cap(CapabilityKind::Clock, "true", false),
+        ];
+        assert_eq!(
+            granted_report(&p, true),
+            "Installed ezco/ytfilter 0.3.0:\n  granted: annotator (allow state.tokens < 50000)\n  refused: clock (allow true)"
+        );
     }
 }

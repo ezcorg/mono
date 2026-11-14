@@ -527,13 +527,17 @@ async fn upsert_plugin(
         return;
     }
 
+    // What was granted, said (m70): in a daemon witmproxy owns the install
+    // is the consent, so the operator sees what that consent was.
+    let decided = crate::plugins::decisions::decision_lines(&plugin, registry.mirror().is_some());
     let result = registry.register_plugin(plugin).await;
     match result {
         Ok(_) => {
             res.status_code(salvo::http::StatusCode::OK);
-            res.render(salvo::writing::Text::Plain(
-                "Plugin added/updated successfully",
-            ));
+            res.render(salvo::writing::Text::Plain(format!(
+                "Plugin added/updated successfully\n{}",
+                decided.join("\n")
+            )));
         }
         Err(e) => {
             warn!("Failed to add/update plugin: {}", e);

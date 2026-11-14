@@ -21,6 +21,7 @@ use crate::{
 
 pub mod capabilities;
 pub mod cel;
+pub mod decisions;
 pub mod grants;
 pub mod icanhaz;
 pub mod icanhaz_daemon;
