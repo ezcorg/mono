@@ -150,16 +150,16 @@ stream. No feature work on the lead until 1 and 2 landed.
 | A8 | ytfilter removes a mixed shelf whole | the `youtube` stream | queued |
 | A9 | conventions | A1/A2 builder for its files; inference builder for the rest | queued |
 | A10 | the benchmark's subscriber is the best case | said beside the numbers in this document | done |
-| B1 | re-review: float equality (`-0.0 == 0.0`) lets a paired origin skip consent for an always-true scope | second hardening round, its own commit | building |
-| B2 | re-review: left-associative chains overflow the stack; any page can abort the daemon | the same round, its own commit | building |
-| B3 | re-review: canonical text is not a fixed point past about 63 nested parentheses | the same round | building |
+| B1 | re-review: float equality (`-0.0 == 0.0`) lets a paired origin skip consent for an always-true scope | `c28e7d64`, and by the maintainer's decision `a4a49ba5`: a pairing skips consent only for byte-identical canonical text; containment decides nothing at consent | landed |
+| B2 | re-review: left-associative chains overflow the stack; any page can abort the daemon | `5ce4aa72` (4 KiB per clause, depth counted) | landed |
+| B3 | re-review: canonical text is not a fixed point past about 63 nested parentheses | `a23ce04a` | landed |
 | B4 | re-review: a paired re-request gets a fresh budget | with A3 to A5 | queued |
-| C1 | re-review: an `inference` write grant can point `base_url` at its own server and receive the stored key | the same round, its own commit | building |
-| C2 | re-review: `ICANHAZ_CONSENT=auto` approves configuration grants, peers included | the same round, its own commit | building |
-| C3 | re-review: legacy rows with no recorded application are adopted (the impostor itself was A1) | the same round | building |
-| C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | a question for the maintainer (below): what is intended | open |
-| C5 | re-review: "local" means no origin and no peer key, not loopback, so a non-loopback bind makes a remote non-browser client local | recorded; a question for the maintainer | open |
-| C6 | re-review: page and peer refusals tested only at handler level | the same round | building |
+| C1 | re-review: an `inference` write grant can point `base_url` at its own server and receive the stored key | `6b685be9`: changing a destination clears the instance's secrets; the consent text says what the grant allows | landed |
+| C2 | re-review: `ICANHAZ_CONSENT=auto` approves configuration grants, peers included | `9c031b8e`: documented, no code change (the maintainer's decision: `auto` is for tests and trusted networks) | done |
+| C3 | re-review: legacy rows with no recorded application are adopted (the impostor itself was A1) | `5b2fc4be` | landed |
+| C4 | re-review: `components.all`/`get` answer any page or peer; `add`/`fetch` open with no install gate; `remove`/`publish` open to any anonymous local process | interim `3336e477` (pages and peers see only published components; `add`/`fetch` refused for them); then, by the maintainer's decision (m54 to m56), per-component visibility, private by default, set by the operator from the tray and the CLI | interim landed; visibility queued after token accounting |
+| C5 | re-review: "local" means no origin and no peer key, not loopback | decided (m56): anonymous is local only on a Unix socket or a loopback peer address; one commit with the visibility round | queued |
+| C6 | re-review: page and peer refusals tested only at handler level | `5b2fc4be`: both against a real `icanhazd` | landed |
 
 ## Unfinished
 
@@ -177,17 +177,10 @@ stream. No feature work on the lead until 1 and 2 landed.
 2. *Answered 2026-11-14 (m48).* The mirror's lease: the default is `0`,
    trust the copy while the daemon is away; a positive lease is the
    opt-in for fail-closed. grants.md has the reasoning.
-3. The component store over the wire (host re-review, C4): any page or
-   peer can list and download installed components (`components.all`,
-   `components.get`); `add` and `fetch` are open where no install gate is
-   set; `remove`, `publish` and `unpublish` are open to any anonymous
-   local process. Components are code, not authority, and the README
-   says "anyone may add one", but listing and removing are different
-   questions. What is intended? The conservative reading (list and get
-   for holders of a grant on that component or the tray; remove and
-   publish for the tray or a grant) is a contained change once decided.
-4. "Local" (host re-review, C5) means "no origin and no peer key". A
-   daemon bound to a non-loopback address therefore treats a remote
-   non-browser client as the anonymous local principal. Should a
-   non-loopback bind refuse anonymous callers outright (everything they
-   could do would need an application session or a peer key)?
+3. *Answered (m54 to m56).* The component store: per-component
+   visibility, private by default, the operator's to set; the local CLI
+   keeps `remove`/`publish`/`unpublish`, pages, peers and applications do
+   not.
+4. *Answered (m56).* The anonymous principal is local only on a Unix
+   socket or a loopback peer address; any other anonymous caller is
+   refused.
