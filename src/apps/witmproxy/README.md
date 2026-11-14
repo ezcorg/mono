@@ -163,9 +163,12 @@ For `embedded` and `child`:
   `icanhaz … --daemon unix:<dir>/icanhazd.sock`. Where there are no Unix
   sockets (Windows), a child listens on a free loopback port instead;
 - `--plugins-icanhaz-consent` is how it decides: `auto` (default) approves
-  what witmproxy proposes for its plugins and refuses every other request
-  (registering an application included), `surface` asks on a loopback
-  approval page, `deny` refuses;
+  what witmproxy's installed plugins ask for, as their manifests propose
+  (`inference` and the annotator included: in an owned daemon the install
+  is the consent), and refuses every other request (registering an
+  application, any other native kind, any request not from witmproxy's
+  proved session), `surface` asks on a loopback approval page, `deny`
+  refuses;
 - `--plugins-icanhaz-bin` (child) names `icanhazd` (default: beside `witm`,
   else on `PATH`). The child exits by itself if witmproxy dies.
 
@@ -233,8 +236,21 @@ calls are in flight. witmproxy holds the tokens and carries the calls,
 each bounded by `--plugins-inference-timeout-ms` (default 60000); the
 plugin never sees a key or a token. A revocation at the tray ends a
 completion in flight and the provider stops handing the resource out. With
-`off` neither exists. An owned daemon's `auto` consent refuses both (a
-human decides what spends money: use `surface`, or the tray's daemon). The annotator's `reason` and labels are model output,
+`off` neither exists. An owned daemon's `auto` consent approves both as
+the manifest asks (the install is the consent, and `witm plugin add` prints
+what it granted); a standalone daemon (the tray, `icanhazd`) asks its human.
+Spending is gated by a provider: **an owned daemon with no key serves no
+model**, and the plugin's calls fail (`failed`), they do not hang. Give one
+a key in witm's environment, which the child inherits by name and the
+embedded daemon reads in-process: `ICANHAZ_ANTHROPIC_API_KEY=…` (models
+`ICANHAZ_ANTHROPIC_MODELS`, default `claude-haiku-5-5`; an
+OpenAI-compatible server: `ICANHAZ_OPENAI_BASE_URL`, `…_API_KEY`,
+`…_MODELS`), e.g. in the service's environment file. The annotator then
+labels under the default rubric (model `claude-haiku-5-5`). `icanhaz
+capability configure inference … --daemon unix:<dir>/icanhazd.sock` does
+not work on an owned daemon: a `configuration` grant is not a plugin's,
+and `auto` refuses it (use `--plugins-icanhaz-consent surface`, or a
+daemon you run, to edit the rubric). The annotator's `reason` and labels are model output,
 steerable by the content judged (a page can write its own labels by prompt
 injection, and the answer is then served from the store for that content;
 with `shared-store` on, to every application): treat them as untrusted
@@ -336,6 +352,20 @@ when = "connect.host() in ['api.example.com']"   # a sidecar can only narrow
 An input the plugin does not declare, or a capability it does not want,
 refuses the whole file; a reload happens when either file is written,
 renamed into place or removed.
+
+**The directory is full authorisation**, like `witm plugin add`: a plugin
+loaded or updated from it is granted whatever its manifest asks (under an
+owned daemon; a standalone daemon asks its human), wider requests and
+`inference` included. Whoever can write it can update plugins. So every
+update from it is logged (info: the subject, the old and new component
+digests, each capability added, removed or changed), and at start witmproxy
+warns when the directory, its symlink's target or a plugin file in it is
+not owned by the user it runs as or is writable by group or others, naming
+the path and the fix (`chmod go-w <dir>`). `--plugin-dir-restrict`
+(`PLUGIN_DIR_RESTRICT`, off by default) makes witmproxy remove group and
+other write itself where it owns the path, and say so; where it does not,
+it warns. It never refuses to start. Unix only: on Windows no check is
+made.
 
 ### Policy: who may dial what
 

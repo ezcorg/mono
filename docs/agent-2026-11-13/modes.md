@@ -258,8 +258,11 @@ A fresh reviewer's round, fixed on the same branch:
 - `auto` in an owned daemon is `Consent::AutoApproveFor(owner)`
   (`ICANHAZ_CONSENT=auto-for:<name>`): foreign wants from anyone (they
   issue nothing), a `provided` kind `owner` declared (only `owner`'s own
-  `request-for` can ask for one), and registering the name `owner`; every
-  native kind is refused, `owner`'s requests included.
+  `request-for` can ask for one); since the maintainer's decision (m70),
+  also `inference` and the shipped annotate component asked by `owner`'s
+  proved `request-for` (what a plugin manifest can lead to); every other
+  native kind is refused, `owner`'s requests included, and registering an
+  application is refused.
 - Each in-memory listener's application is registered at start as
   configured, under a key derived from the broker's identity (stable, so no
   start looks like a removal; provable by nobody outside the process). Its
@@ -739,3 +742,19 @@ session still cannot register further names without that approval. Its
 abandoned calls are dropped, its silent streams closed at 10 s, its silent
 handshakes at 5 s. Neither end asks a router for a port, so a daemon is
 reachable only where its own address is.
+
+## Consent by mode (the maintainer's decision, m70 and m71)
+
+| Mode | Who decides a plugin's capabilities | `inference`, annotator |
+| --- | --- | --- |
+| `off` | witmproxy: everything as proposed | not offered |
+| `embedded`, `child` (`auto`, the default) | the install: what the manifest asks, approved for witmproxy's proved `request-for` | approved as the manifest asks; a model only with a provider in witm's environment |
+| `embedded`, `child` with `--plugins-icanhaz-consent surface` | a human, on the loopback approval page | asked |
+| `unix:`, `ws://`, `iroh:` (a daemon somebody else runs) | its human (the tray) | asked |
+
+`--plugin-dir` is full authorisation in every mode, like `witm plugin add`:
+a load or update from it is decided like an install of that file (so
+approved under an owned daemon, asked under a standalone one). Updates are
+logged; the directory's safety is checked at start (warned about when not
+owned by witm's user or writable by group or others), and
+`--plugin-dir-restrict` fixes it where witm owns it. Unix only.

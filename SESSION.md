@@ -2028,12 +2028,8 @@ Inference and annotate through witmproxy (the `inference-w` stream), found while
   tell a revocation from a broken stream except by asking. witmproxy asks
   (`applications.held`); a kind-2 frame `inference denied: Revoked` before
   the end would say it.
-- `auto-for:<owner>` (witmproxy's default `auto` consent for a child or
-  embedded daemon) refuses `inference` and component grants by design, so
-  under it a plugin's `inference` and `annotator` are never granted; they
-  need `surface` (a human), or a daemon somebody else runs. Whether an
-  owned daemon should approve its owner's `request-for` of `inference`
-  under a stated budget is the maintainer's call.
+- ~~`auto-for:<owner>` refuses `inference` and component grants~~: decided
+  (m70), it approves them for the owner's proved `request-for`.
 - `modes_tests::a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing`
   failed once in a full `check-witmproxy.sh` run (the `--features remote`
   pass) with `database is locked` at `register_plugin`; it passed in the
@@ -2224,3 +2220,18 @@ The ytfilter plugin, found while building it:
   differ in minor version.
 - A default `icanhazd` opens its iroh endpoint on every address of the
   machine; whether it contacts relays by default was not checked.
+
+Owned consent (`owned` stream), found while building:
+
+- An owned daemon's rubric cannot be edited: `auto` refuses the operator's
+  `configuration` grant (it is not what a plugin asks), and the rubric has
+  no environment variables, so the annotator runs the default rubric
+  (model `claude-haiku-5-5`). An `ICANHAZ_RUBRIC_*` set, or `auto`
+  approving the operator's (same-uid socket) configuration grants, would
+  give it one.
+- While testing `an_owned_daemon_with_no_provider_spends_nothing` by hand
+  (the first run, before `env -u ICANHAZ_ANTHROPIC_API_KEY`), the child
+  inherited the real key from the shell and the annotator made a real
+  `claude-haiku-5-5` call (one item, default rubric). Run tests that start a
+  child with the key unset; `allowed_in_child` passes provider variables
+  on by design.

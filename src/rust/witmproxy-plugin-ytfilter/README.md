@@ -60,12 +60,27 @@ CI checks.
 ## Installing it with witmproxy on icanhaz
 
 The plugin's annotator is served by an icanhaz daemon, so witmproxy must run
-with one (`--plugins-icanhaz`), and the daemon's consent must approve an
-**annotator grant and the inference grant asked for on its behalf**. An
-owned daemon's default consent (`--plugins-icanhaz child` or `embedded` with
-`auto`) refuses both by design: use `--plugins-icanhaz-consent surface`
-(approve them on the loopback page), or run the daemon yourself (the tray
-app, or a headless `icanhazd`) and point witmproxy at it:
+with one (`--plugins-icanhaz`). The simplest is one witmproxy owns
+(`child`): its consent is the install (the maintainer's decision, m70), so
+`witm plugin add` grants the annotator and the inference grant asked for on
+its behalf, as the manifest asks, and prints what it granted. The model's
+key is witm's environment, which the child inherits by name; the annotator
+labels under the daemon's default rubric (model `claude-haiku-5-5`):
+
+```sh
+src/apps/icanhaz/scripts/build-wasm.sh
+cargo build -p icanhaz-host --bin icanhazd
+make -C src/rust/witmproxy-plugin-ytfilter
+export ICANHAZ_ANTHROPIC_API_KEY=…        # no key: the plugin installs, and passes everything
+witm run --plugins-icanhaz child          # once, so it creates its database and CA; then stop it
+witm plugin add --plugins-icanhaz child \
+  target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
+witm run --plugins-icanhaz child
+```
+
+(`icanhazd` is found beside `witm`, else on `PATH`; `--plugins-icanhaz-bin`
+names it.) The alternative, a daemon you run yourself (the tray app, which
+asks you, or a headless `icanhazd`), lets you choose the rubric:
 
 ```sh
 # The daemon (its data in ~/.icanhaz, its socket ~/.icanhaz/icanhazd.sock).

@@ -385,14 +385,9 @@ resources in `src/apps/witmproxy/src/wasm/served.rs`, the registration in
   error frame is followed by `applications.held()`: a token the daemon no
   longer holds was revoked (`capability(unavailable)`); one it holds, or
   no answer, is `unreachable`. One control call, on that path only.
-- **Differs: consent.** An owned daemon's `auto` consent
-  (`auto-for:witmproxy`) refuses `inference` and component grants by its
-  design ("a human decides those"), so under the default a plugin's
-  `inference` and `annotator` are not granted; `surface`, or a daemon
-  somebody else runs, grants them. The tests run owned daemons with a
-  test-only `test-yes` consent (a human saying yes to all). Whether an
-  owned daemon should approve its owner's `request-for` of inference under
-  a stated budget is left to the maintainer (SESSION.md).
+- **Consent** (as built first: an owned daemon's `auto` refused
+  `inference` and component grants; the maintainer decided otherwise, m70:
+  see "Owned daemons: the install is the consent" below).
 - **Tests** (`plugins/inference_tests.rs`, a child module of
   `modes_tests`, in every mode: `child`, `ws://`, `embedded`, `iroh:`).
   The daemon is configured as its operator would (a `configuration` grant
@@ -535,3 +530,78 @@ findings, one commit each on `served-fix`, a test first for each fix
    `release_handle`, `decide_annotator`'s, and `served.rs`'s resource,
    stream, future and both drops); the tray's commands `expect` their
    locks: sixteen `unwrap()`s outside tests, not four, all of them.
+
+## Owned daemons: the install is the consent (m70, m71)
+
+The maintainer's decision: witmproxy has no consent UI and will not get
+one. A standalone icanhaz (the tray, `connect`, iroh) prompts as before. In
+an owned mode (`child`, `embedded`) the install is the consent: whoever can
+run `witm plugin add`, reach the admin API with its credential, or write
+`--plugin-dir` may add a plugin with whatever its manifest asks.
+
+- **What an owned daemon approves.** `Consent::AutoApproveFor(owner)`
+  (`auto-for:witmproxy`) now approves, besides what it approved before (a
+  foreign want, `owner`'s own `provided` kinds), the native kinds a plugin
+  manifest can lead to, `inference` and a `component` grant on the shipped
+  annotate interface (no provider or source named), and only when asked by
+  `owner`'s `applications.request-for` on a session that proved `owner`'s
+  key: `decide` is told the proved asker (`ForApplication.app`), not a
+  name. The scope is the manifest's, enforced at the daemon as for any
+  grant; the lent grant keeps the plugin's `state.*` clause. Every other
+  native kind (process, filesystem, terminal, sockets, configuration, any
+  other component) stays refused, the owner included: no manifest can ask
+  for one. Broker test:
+  `an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_else`.
+- **No key, no model.** Spending is gated by a provider the operator
+  configured. An owned daemon reads provider variables from witm's
+  environment (`ICANHAZ_ANTHROPIC_API_KEY`, `…_MODELS`, `…_BASE_URL`,
+  `ICANHAZ_OPENAI_*`): the child gets them by name (`allowed_in_child`
+  already let them through; the daemon passes its environment to what its
+  capabilities spawn, but an owned daemon grants no process), the embedded
+  daemon reads them in-process. `icanhaz capability configure … --daemon
+  unix:<dir>/icanhazd.sock` is refused by `auto`: a `configuration` grant is
+  not a plugin's (so the rubric of an owned daemon is the default one,
+  model `claude-haiku-5-5`; SESSION.md). Test:
+  `an_owned_daemon_with_no_provider_spends_nothing` (the call fails at once).
+- **`witm plugin add`** (and an upgrade) prints one line per capability
+  after it installs: granted, refused or not asked, with the canonical
+  scope; the admin API's answer carries the same lines.
+- **`--plugin-dir`** is full authorisation (m71): a load or an update
+  from it goes through the same `consent_for` as `witm plugin add` of that
+  file, so under an owned daemon it is granted what its manifest asks,
+  wider requests and `inference` included; nothing on the directory's path
+  holds a wider request back (a sidecar can only narrow). Every update is
+  logged (`decisions::update_line`); the directory's safety is checked at
+  start, and `--plugin-dir-restrict` fixes it where witmproxy owns it
+  (`cli/plugin_dir.rs`). G3 (a refused capability stays refused across a
+  restart) is unchanged: it is about plugins loaded from witmproxy's
+  database, which ask nothing; a directory load asks again, which under a
+  standalone daemon is the human asked again by an explicit act (the file
+  is there), and under an owned daemon is approved (there is no human to
+  have refused).
+- **Tests moved off `test-yes`**: the embedded inference and annotate
+  proofs and the two-budgets test (configured in-process). `test-yes`
+  remains where the operator configures a child over its socket (the
+  child's inference and annotate proofs, the stalled-daemon,
+  flooding, revocation and isolation tests, `ytfilter_tests.rs`), since
+  those set a stand-in backend or a rubric with a `configuration` grant
+  `auto` refuses, and in `provided_tests.rs`, whose second client is an
+  outside requester. New: `an_owned_child_grants_a_plugins_model_and_annotator`,
+  `an_owned_embedded_daemon_grants_a_plugins_model_and_annotator`.
+
+### Hostile parties, under the decision
+
+- **A hostile local process on the child's socket** (the operator's `0600`
+  socket from the same uid, or loopback with `--plugins-icanhaz-bind`):
+  nothing new. Its requests are not the owner's proved `request-for`, so a
+  native kind, `inference` included, is refused (tested: an anonymous
+  caller and another application, refused).
+- **A hostile plugin** gets what its manifest asks, a model and an
+  annotator under the manifest's own budget, with no human to narrow it:
+  the operator's act of installing is the consent, and `witm plugin add`
+  says what was granted. It still cannot spend past that budget, reach
+  another plugin's grants, or ask for any other native kind.
+- **Whoever can write the plugin directory** can install and update
+  plugins with whatever they ask, `inference` included, with no prompt:
+  stated, logged on every update, and warned about at start when the
+  directory is writable by anyone but witmproxy's user (tested).

@@ -367,11 +367,9 @@ SESSION.md with more detail.
   to the plugin WIT therefore stops every held `plugin-storage` and
   `plugins` grant of other programs until they ask again. The fix is
   several current declarations per application at the daemon.
-- **An owned daemon's default consent refuses inference and annotate**
-  (question 6). With `--plugins-icanhaz child` or `embedded` and no other
-  flag, the YouTube plugin installs and never filters. It needs
-  `--plugins-icanhaz-consent surface` or a daemon the user runs (the tray,
-  or `icanhazd`).
+- ~~An owned daemon's default consent refuses inference and annotate~~
+  (question 6): decided (m70), an owned daemon approves what its owner's
+  installed plugins ask; see inference.md, "Owned daemons".
 - **No command lists or revokes grants on a headless daemon**, or shows
   what a grant has spent: the tray does, the `icanhaz` CLI does not. The
   live run used a headless daemon with `ICANHAZ_CONSENT=auto`; the tray's
