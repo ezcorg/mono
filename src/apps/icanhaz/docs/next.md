@@ -2,9 +2,11 @@
 
 The design of record is the platform RFC
 (`src/typescript/markdown-editor/docs/gap-analysis-and-platform-rfc.md`,
-§13 to §16). This is the list of what remains, as of 2026-09-22, with why
-each is deferred where it is. Landed work is described in the README and
-the RFC's milestone statuses, not here.
+§13 to §16). This is the list of what remains, as of 2026-11-14 (after the sixth
+mission, `agent/icanhaz-2026-11-13`), with why each is deferred where it
+is. Landed work is described in the README, the RFC's milestone statuses
+and the mission's review document (`docs/agent-2026-11-13/README.md` at the
+repository root), not here.
 
 ## Decided, not started
 
@@ -15,7 +17,10 @@ the RFC's milestone statuses, not here.
   exfiltration channel, and a grant over it needs a scope model (hosts,
   methods, bodies, budgets) that is designed rather than allow-listed.
   wassette's example catalogue (weather, GitHub, arXiv) is the corpus to
-  test it against once it exists.
+  test it against once it exists. `inference` for witmproxy plugins and
+  `annotate` were built without it, on purpose: a plugin that called a
+  provider itself would hold the key, and its budget could not be enforced.
+  The daemon holds the keys and the plugin holds a grant.
 - **Scaffolds in other languages** (JavaScript, Python, MoonBit). The Rust
   scaffold handles resources; the others are `icanhaz capability new
   --lang`.
@@ -33,17 +38,72 @@ the RFC's milestone statuses, not here.
 - **A peer's novel capability used where it lives.** Certificates and
   `redeem-at` forward inference and process calls to another daemon; a
   novel interface (`example:links/links`) is not forwarded yet. The
-  `provided` route (`provided.md`) is now the generic half: the daemon
-  serves an interface it does not implement, gates each call against a
-  grant with a WIT-driven decoder (no wasmtime store, values only), and
-  forwards it over a connection the provider opened, the token replaced by
-  a call context. What is missing for a peer: a route whose provider is a
-  remote daemon (an iroh connection rather than an application's session,
-  the remote's certificate as the credential), interfaces with resources
-  (the handle registry spanning two processes), streams and futures (the
-  relay buffers values only), the peer's consent to what a remote may ask
-  of its vault, and a diagnostic channel so a caller can tell "denied"
-  from "unreachable".
+  `provided` route (`docs/agent-2026-11-13/provided.md`) is now the generic
+  mechanism, for an interface a connected application serves: the
+  application declares it (`applications.declare` with `serve`, in the WIT
+  namespace equal to its name), and the daemon gates each call against a
+  `provided` grant, decodes the arguments with a WIT-driven decoder (no
+  wasmtime store), admits them under the grant's clause and forwards the
+  call over the connection the provider opened, the token replaced by a
+  call context. It carries flat functions whose first parameter is
+  `grant: string` and whose result is a `result`, with values only. What is
+  missing for a peer: a route whose provider is a remote daemon (an iroh
+  connection rather than an application's session, the remote's certificate
+  as the credential), the peer's consent to what a remote may ask of its
+  vault, and a diagnostic channel so a caller can tell "denied" from
+  "unreachable" (see below). Resources and streams, and serving over iroh,
+  are the next two items.
+- **Resources and streams over the provided route.** A served function may
+  not take or return a `resource`, `stream` or `future` (a body is a
+  `list<u8>`); `declare` refuses them. Resources need the handle registry
+  to span two processes; streams and futures need the relay to carry
+  sub-frames, which it does not (it buffers values). The alternative the
+  design weighed is a forwarding component generated from the WIT, which
+  reuses the router whole, resources included, but needs a guest compiled
+  at run time.
+- **Serving a provided interface over iroh.** A remote application can call
+  the daemon over iroh but cannot provide an interface: the daemon-initiated
+  streams that carry a forwarded call are served on sockets
+  (`MuxClient::serving`) and not on the iroh connection, because nothing
+  needed it. It is accepting bi-streams on the connection the client opened
+  and handing them to a `wrpc_transport::Server`.
+- **A remote daemon over iroh only.** witmproxy reaches a daemon on another
+  machine over iroh, the node id as the pin; plain `ws://` is loopback-only,
+  `wss://` is not built, and a forwarded connection (`ssh -L`, a tailnet
+  proxy) is refused, since the session handshake signs the connection it
+  travels on and a forward is a relay. iroh needs UDP (or n0's relays, when
+  the operator enables them): an HTTP-only proxy does not carry it. `wss://`
+  with the session bound to the TLS channel would add a second way.
+- **Personal fit for `annotate`.** Labels under public criteria are built,
+  and the verdict is computed locally from them by the user's policy
+  (thresholds). A model-judged fit against the user's free-text goals is a
+  second, private call (items' titles and labels plus the goals in, a
+  per-item score out, stored per holder under a hash of the goals); it is
+  designed and not built, because the policy answers the first consumer's
+  question and the call doubles the cost of a feed.
+- **Signing and exchanging annotations.** An annotation is built to be
+  shareable (self-contained, integer scores, a canonical stored encoding, a
+  producer that is not the daemon's network identity, nothing private in
+  it), but nothing exports or imports them. The design is `export(subjects)`
+  and `import(sealed)`, where `sealed` is the stored bytes and a signature,
+  a compatible addition; whose annotations to accept is then a setting
+  beside `shared-store`.
+- **The decoder's tests, and the forwarded benchmark.** The WIT-driven
+  decoder of the provided route is tested against `wrpc-wasmtime`'s codec
+  through a dummy component; it is not yet tested against the
+  `wit-bindgen-wrpc` stubs a provider runs, with larger generated values, or
+  fuzzed with arbitrary bytes. The benchmark's forwarded rows were taken
+  under load and are not to be believed; rerun them on a quiet machine.
+- **Shipping the components with the binary.** An embedded daemon (and
+  `icanhazd`) finds the shipped components in the source tree, or in
+  `$ICANHAZ_CAPABILITIES_DIR`.
+- **`when` environments from WIT.** An application's event kinds are held
+  at the daemon as opaque kinds: the scope is stored, shown and fed back,
+  and the application type-checks it. Generating the environment needs
+  value-typed context records in the plugin's WIT, a declaration of which
+  record each event kind binds, and member-function support in `ezcap` or a
+  migration of every installed clause from `request.host()`; the last is a
+  breaking change for plugin authors.
 
 ## Small and known
 
@@ -62,12 +122,64 @@ the RFC's milestone statuses, not here.
   registry elsewhere needs `http` set on its `registries` entry.
 - The browser runtime reports a call the daemon refused as `NoReply`
   without the reason, since wRPC carries no error frame for a refused
-  route. The reason is in the daemon's log. A diagnostic side channel is
-  worth designing if this bites.
+  route. The reason is in the daemon's log. The same holds for a call to a
+  provided interface: a refusal at the gate reaches the caller as
+  `CallError::Unreachable`, the same as a provider that is gone. With
+  forwarded calls this is more wanted than it was; a diagnostic side channel
+  is the first thing to add after `provided`.
 - The `icanhaz` CI workflow has not run on a pull request yet; its first
   macOS run exercises the terminal test against the runner's shell.
 - The editor has no wikilink syntax; the links example treats `[[name]]`
   as text and markdown links as primary.
+- A component package with a separate `types` interface (the shape
+  `icanhaz capability new` scaffolds) makes the component import
+  `<pkg>/types`, which the validator refuses as "not a capability
+  interface". Annotate exports `types` from its world as a workaround. A
+  type-only import grants nothing and could be allowed.
+- The store-component path decodes parameters with
+  `wrpc_wasmtime::read_value`, which reserves memory from whatever length a
+  caller sends: a five-byte prefix aborted a test process on a 103 GB
+  allocation. The provided route's decoder checks a length against the bytes
+  that can still arrive; this path needs the same check.
+- Every component store has limits (256 MiB a memory, 32 memories), so one
+  store may hold 8 GiB; a memory budget per store is a TODO. A guest that
+  traps poisons its store and the router retires the chain, dropping every
+  handle minted on it; on a shared chain (the shipped filesystem's default)
+  a holder that can make the guest grow past the limit drops everyone's open
+  descriptors. Per-grant stores would contain it.
+- The daemon does not stop a component's call when its caller resets the
+  stream: a completion is dropped when it next writes, so a model that is
+  thinking keeps its provider request until then.
+- Persistence is partial. A grant's counters reach its row only when an
+  inference completion settles, or the row is rewritten; a call in flight
+  when the daemon stops is not counted. Pairings and the hosts allowlist
+  still persist through detached tasks, so a `forget` can lose to the
+  `remember` before it (grant rows have an ordered writer). An approval's
+  budget outlives its pairing.
+- A headless `icanhazd`'s host list is permissive while empty, so any iroh
+  peer may raise ordinary consent prompts; only application registration
+  needs approval by name. The `serves` check in `broker.request` runs before
+  the hosts gate, so an unapproved origin can learn whether an interface is
+  served.
+- Consent surfaces return a lifetime whether or not the human chose one, so
+  an application's `request-for` grant never lapses (a per-request lifetime
+  is a later change), and the consent card shows "remember this site" for
+  an application's request, where there is no site.
+- The tray's `list_grants` uses a grant's bearer token as its `id`, so the
+  window holds every token (it never renders one); a separate handle would
+  keep tokens out of the webview. When the store will not open the daemon
+  runs with an ephemeral identity but leaves the old `identity.pub` in
+  place, so an application pins a key the daemon no longer has. The scope
+  renderer has no sentence for `size(x) < n`.
+- `ezcap::canon` is a second CEL parser, to be kept in step with the CEL
+  grammar, and `Scope`'s fields are `pub`, so the canonical form is
+  enforced at the entry points and the membrane rather than by
+  construction. `ezcap/tests/membrane.rs` (the containment property test)
+  is not run by `check-icanhaz.sh`, which runs `--lib` only.
+- `scripts/build-wasm.sh` rewrites the committed fixtures
+  (`host/fixtures/*.wasm`) with different bytes on another machine or
+  toolchain even when nothing changed, so every run of `check-icanhaz.sh`
+  leaves the tree dirty.
 
 ## Known good, worth keeping in mind
 
