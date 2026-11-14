@@ -546,3 +546,34 @@ async fn a_relayed_handshake_binds_nobody() {
     relay.task.abort();
     daemon.stop().await;
 }
+
+/// Review E10: a daemon bound to `[::]` (dual stack) sees an IPv4 client as
+/// `[::ffff:127.0.0.1]`, which the client writes as `127.0.0.1`. Both ends
+/// canonicalise the addresses before the channel is written, so the
+/// legitimate session binds and is not taken for a relay.
+#[tokio::test]
+async fn a_dual_stack_daemon_binds_an_ipv4_client() {
+    use icanhaz_client::{FixedPin, Session};
+    let key = ezcap::Keypair::generate().expect("a key");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start_with(
+        dir.path(),
+        "[::]:0",
+        false,
+        Consent::AutoApprove,
+        |config: &mut DaemonConfig| {
+            config.applications = vec![("notes".to_string(), key.public())];
+        },
+    )
+    .await;
+    let port = daemon.ready.ws.expect("bound").port();
+    let mux = MuxClient::authenticated(
+        &format!("ws://127.0.0.1:{port}"),
+        Session::new("notes", key, FixedPin(daemon.ready.identity)),
+    )
+    .expect("url");
+    mux.establish()
+        .await
+        .expect("bound over IPv4 to a dual-stack listener");
+    daemon.stop().await;
+}

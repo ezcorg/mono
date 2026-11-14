@@ -105,9 +105,14 @@ pub struct Channel;
 impl Channel {
     /// A TCP connection from `client` to `daemon` (each side passes the
     /// addresses as it sees them: the client its local and peer address,
-    /// the daemon its peer and local address).
+    /// the daemon its peer and local address). Each address is written
+    /// canonically (`IpAddr::to_canonical`): a daemon listening on `[::]`
+    /// sees an IPv4 client as `[::ffff:127.0.0.1]`, which the client knows
+    /// as `127.0.0.1`, and the two must name one channel (review E10).
     pub fn tcp(client: std::net::SocketAddr, daemon: std::net::SocketAddr) -> String {
-        format!("tcp:{client}>{daemon}")
+        let canonical =
+            |a: std::net::SocketAddr| std::net::SocketAddr::new(a.ip().to_canonical(), a.port());
+        format!("tcp:{}>{}", canonical(client), canonical(daemon))
     }
 
     /// A Unix domain socket at `path` (canonical, so both ends write the
