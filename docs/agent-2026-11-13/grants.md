@@ -925,3 +925,12 @@ session. The brief allowed an option naming origins served off loopback,
 with the pairing secret required before anything but consent. That half
 is not built: the daemon has no per-socket pairing state to require the
 secret with, so it is refused outright.
+
+**E6, the registry served any stored component by digest.** `blob()` fell
+back to the component store for any digest, so whoever held the registry
+credential and knew a hash pulled a private component. A manifest by digest
+was also served after its tag was gone. Now the registry serves only
+`servable` digests: the manifests a tag names for a *shared* component, and
+the config and layer each references. Publishing still changes no
+visibility, so a published private component is not pulled until it is
+shared.

@@ -80,7 +80,10 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   holds capability components and nothing else: a pushed layer must validate
   under the same rule as `add`. Every request, pull or push, needs the
   `registry` credential from the tray's settings, since a component's bytes
-  are their author's; the registry serves nothing until it is set.
+  are their author's; the registry serves nothing until it is set. It
+  serves only what a published tag names for a `shared` component (its
+  manifest, config and layer); a published private component is not
+  pulled until its operator shares it.
 - **Scopes** are CEL clauses (`ezco:ezcap`) over an environment generated from
   the interface's WIT: `call.method`, `call.args.*`, `state.*`, `time`. They
   narrow only, render as sentences in the consent window, and are checked at

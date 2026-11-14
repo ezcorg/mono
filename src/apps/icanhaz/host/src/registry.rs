@@ -188,19 +188,60 @@ impl RegistryIndex {
             .and_then(|v| serde_json::from_slice(&v).ok())
     }
 
-    /// A manifest by tag or digest.
+    /// What this registry may serve (access round 3, E6): the manifests a
+    /// tag names for a *shared* component, and the config and layer each
+    /// such manifest references. Nothing else, whatever the store holds:
+    /// it used to fall back to the store for any digest, so whoever held
+    /// the registry credential and knew a hash pulled a private component.
+    /// (Publishing still changes no visibility: a published private
+    /// component is not pulled until its operator shares it.)
+    async fn servable(&self) -> std::collections::HashSet<String> {
+        let mut digests = std::collections::HashSet::new();
+        for p in self.published().await {
+            if self.components.visibility(&p.hash).await
+                != Some(crate::components::Visibility::Shared)
+            {
+                continue;
+            }
+            let Some(bytes) = self.get(&format!("manifest:{}", p.digest)).await else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+            let referenced = manifest
+                .get("layers")
+                .and_then(|l| l.as_array())
+                .into_iter()
+                .flatten()
+                .chain(manifest.get("config"))
+                .filter_map(|d| d.get("digest").and_then(|d| d.as_str()));
+            digests.extend(referenced.map(str::to_string));
+            digests.insert(p.digest);
+        }
+        digests
+    }
+
+    /// A manifest by tag or digest, if [`RegistryIndex::servable`].
     async fn manifest(&self, name: &str, reference: &str) -> Option<(String, Vec<u8>)> {
         let digest = if reference.starts_with("sha256:") {
             reference.to_string()
         } else {
             self.tag(name, reference).await?.digest
         };
+        if !self.servable().await.contains(&digest) {
+            return None;
+        }
         let bytes = self.get(&format!("manifest:{digest}")).await?;
         Some((digest, bytes))
     }
 
-    /// A blob by digest: a config the index keeps, or a component's bytes.
+    /// A blob by digest, if [`RegistryIndex::servable`]: a config the index
+    /// keeps, or a component's bytes.
     async fn blob(&self, digest: &str) -> Option<Vec<u8>> {
+        if !self.servable().await.contains(digest) {
+            return None;
+        }
         if let Some(b) = self.get(&format!("blob:{digest}")).await {
             return Some(b);
         }
@@ -729,11 +770,83 @@ mod tests {
         Fetcher::with_protocol(plain_http(), None, credentials)
     }
 
+    /// Access round 3, E6: the registry serves only what a published
+    /// manifest of a *shared* component names. It used to fall back to the
+    /// store for any digest, so whoever held the registry credential and
+    /// knew a hash pulled a private component; and a manifest by digest was
+    /// served whether or not a tag still named it.
+    #[tokio::test]
+    async fn only_a_published_shared_components_digests_are_served() {
+        let (addr, index, components) = served().await;
+        let greeter = fixture("greeter");
+        let info = components.add(&greeter, None).await.unwrap();
+        // Private and unpublished: its bytes by digest are not served.
+        assert!(
+            index.blob(&info.hash).await.is_none(),
+            "a private component's bytes by digest"
+        );
+        let published = index
+            .publish(&info.hash, "acme/greeter:v1")
+            .await
+            .expect("published");
+        // Published, but private: neither the tag nor the digests.
+        assert!(
+            index.blob(&info.hash).await.is_none(),
+            "a published private component's bytes"
+        );
+        assert!(index.manifest("acme/greeter", "v1").await.is_none());
+        assert!(index
+            .manifest("acme/greeter", &published.digest)
+            .await
+            .is_none());
+        let source = ComponentSource::parse(&format!("oci://{addr}/acme/greeter:v1")).unwrap();
+        assert!(fetcher_as(&addr, "theo", "pw")
+            .fetch(&source)
+            .await
+            .is_err());
+        // Shared and published: served.
+        components
+            .set_visibility(&info.hash, crate::components::Visibility::Shared)
+            .await
+            .unwrap();
+        assert_eq!(index.blob(&info.hash).await, Some(greeter.clone()));
+        assert_eq!(
+            fetcher_as(&addr, "theo", "pw")
+                .fetch(&source)
+                .await
+                .unwrap()
+                .0,
+            greeter
+        );
+        // A digest nothing published names is not served, whatever the store holds.
+        let other = components.add(&fixture("oracle"), None).await.unwrap();
+        components
+            .set_visibility(&other.hash, crate::components::Visibility::Shared)
+            .await
+            .unwrap();
+        assert!(
+            index.blob(&other.hash).await.is_none(),
+            "shared but unpublished"
+        );
+        // Unpublished again: the manifest by digest goes with the tag.
+        assert!(index.unpublish("acme/greeter:v1").await.unwrap());
+        assert!(index
+            .manifest("acme/greeter", &published.digest)
+            .await
+            .is_none());
+        assert!(index.blob(&info.hash).await.is_none());
+    }
+
     #[tokio::test]
     async fn a_published_component_is_pulled_with_the_credential_and_refused_without() {
         let (addr, index, components) = served().await;
         let greeter = fixture("greeter");
         let info = components.add(&greeter, None).await.unwrap();
+        // Pulled only once shared (access round 3, E6).
+        components
+            .set_visibility(&info.hash, crate::components::Visibility::Shared)
+            .await
+            .unwrap();
         let published = index
             .publish(&info.hash, "acme/greeter:v1")
             .await
@@ -824,7 +937,12 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].reference, "acme/oracle:v1");
         assert_eq!(tags[0].hash, hash);
-        // Pulled back as pushed, and listed.
+        // A push lands private, like every install; once shared, it is
+        // pulled back as pushed, and listed (access round 3, E6).
+        components
+            .set_visibility(&hash, crate::components::Visibility::Shared)
+            .await
+            .unwrap();
         let source = ComponentSource::parse(&format!("oci://{addr}/acme/oracle:v1")).unwrap();
         assert_eq!(
             fetcher_as(&addr, "theo", "pw")
@@ -897,6 +1015,11 @@ mod tests {
         let (addr, index, publisher_store) = served().await;
         let links = fixture("links");
         let published_info = publisher_store.add(&links, None).await.unwrap();
+        // Pulled only once shared (access round 3, E6).
+        publisher_store
+            .set_visibility(&published_info.hash, crate::components::Visibility::Shared)
+            .await
+            .unwrap();
         index
             .publish(&published_info.hash, "example/links:v1")
             .await
