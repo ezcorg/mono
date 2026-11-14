@@ -1576,3 +1576,89 @@ async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
     }
     (under.stop)().await;
 }
+
+/// Host review, 2: the annotate grant revoked at the daemon during a live
+/// session: a call on it (from a resource built before the revocation) is
+/// `capability(unavailable)`, not `unreachable`; and revoking only the
+/// inference grant lent to the annotator stops the provider handing the
+/// annotator out.
+#[tokio::test]
+async fn an_annotator_revoked_reads_as_unavailable_and_its_lent_budget_with_it() {
+    let under = under_child_consenting(Some(YES)).await;
+    let stand_in = stand_in().await;
+    configure(
+        &under.configure,
+        &stand_in.base_url,
+        "clickbait: you won't believe",
+    )
+    .await;
+    let icanhaz = under
+        .icanhaz
+        .clone()
+        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+    let p = proxied(&icanhaz).await;
+    let subject = install_asking(
+        &p.registry,
+        vec![wanted_capability(
+            CapabilityKind::Annotator,
+            "state.tokens < 1000000",
+        )],
+    )
+    .await;
+    // A live session.
+    let first = ask(&p.client, p.port, &[("x-witm-annotate", CLICKBAIT)]).await;
+    assert!(said(&first, "x-witm-annotations").starts_with("annotated,"));
+    let served = p.registry.served_for(&subject).expect("a daemon");
+    let token = p
+        .mirror
+        .served_token(&subject, &CapabilityKind::Annotator)
+        .expect("held");
+    let resource = crate::wasm::AnnotatorClient::new(Arc::clone(&served), token.clone());
+    under.grants.revoke(&token).await;
+    let item = crate::wasm::bindgen::witmproxy::plugin::capabilities::AnnotationItem {
+        subject: "https://example.com/after|After".to_string(),
+        medium: "video".to_string(),
+        metadata: vec![],
+        context: vec![],
+        parts: vec![],
+    };
+    let after = resource.annotate_for_test(vec![item], 0).await;
+    assert!(
+        matches!(
+            after,
+            Err(
+                crate::wasm::bindgen::witmproxy::plugin::capabilities::ServiceError::Capability(
+                    crate::wasm::bindgen::ezco::ezcap::types::CapabilityError::Unavailable
+                )
+            )
+        ),
+        "{after:?}"
+    );
+
+    // Installed again (the grant it held is gone: asked again), then only
+    // the lent inference grant revoked.
+    install_asking(
+        &p.registry,
+        vec![wanted_capability(
+            CapabilityKind::Annotator,
+            "state.tokens < 1000000",
+        )],
+    )
+    .await;
+    assert!(
+        p.mirror
+            .served_token(&subject, &CapabilityKind::Annotator)
+            .is_some()
+    );
+    let (lent, _) = p.mirror.inference_held_for(&subject, false).expect("lent");
+    under.grants.revoke(&lent).await;
+    wait_for(&p.mirror, "the annotator no longer handed out", || {
+        p.mirror
+            .served_token(&subject, &CapabilityKind::Annotator)
+            .is_none()
+    })
+    .await;
+    let gone = ask(&p.client, p.port, &[("x-witm-annotate", CLICKBAIT)]).await;
+    assert_eq!(said(&gone, "x-witm-annotations"), "none");
+    (under.stop)().await;
+}

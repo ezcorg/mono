@@ -514,6 +514,17 @@ impl Mirror {
                 Enforced::Nothing => continue,
                 Enforced::Provider => SlotKind::Provider,
                 Enforced::Event(program) => SlotKind::Event(program.clone()),
+                // An annotator is handed out only while every grant lent to
+                // it is held too: with its budget revoked it could only fail
+                // (host review, 2).
+                Enforced::Served
+                    if matches!(&held.wire.kind, WireKind::Component(c)
+                    if !c.delegated.iter().all(|t| {
+                        st.entries.get(t).is_some_and(|e| e.held.is_some())
+                    })) =>
+                {
+                    continue;
+                }
                 Enforced::Served => SlotKind::Served,
             };
             let key = (subject.clone(), kind_path(kind));

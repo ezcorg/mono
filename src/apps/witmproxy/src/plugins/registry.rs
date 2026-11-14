@@ -324,7 +324,9 @@ impl PluginRegistry {
         Some(Arc::clone(
             Self::lock_cache(&self.served)
                 .entry(subject.to_string())
-                .or_insert_with(|| crate::wasm::Served::new(icanhaz.clone())),
+                .or_insert_with(|| {
+                    crate::wasm::Served::new(icanhaz.clone(), self.mirror.clone(), subject)
+                }),
         ))
     }
 

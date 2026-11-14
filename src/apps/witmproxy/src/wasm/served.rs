@@ -215,6 +215,10 @@ type Waiter = watch::Receiver<Option<Arc<Finished>>>;
 /// that plugin, so its sessions and its work in flight outlive an event.
 pub struct Served {
     icanhaz: Icanhaz,
+    /// The mirror of what witmproxy holds, and this plugin's subject in it:
+    /// what says whether a refused call's grant is still held.
+    mirror: Option<Arc<crate::plugins::mirror::Mirror>>,
+    subject: String,
     inference: tokio::sync::Mutex<Option<Opened>>,
     annotate: tokio::sync::Mutex<Option<Opened>>,
     /// Items being annotated now, with the task's result to wait on.
@@ -263,9 +267,17 @@ fn gone() -> ServiceError {
 
 impl Served {
     /// A plugin's served capabilities over the platform client `icanhaz`.
-    pub fn new(icanhaz: Icanhaz) -> Arc<Self> {
+    /// A plugin's served capabilities over the platform client `icanhaz`,
+    /// for the plugin `subject` names in `mirror`.
+    pub fn new(
+        icanhaz: Icanhaz,
+        mirror: Option<Arc<crate::plugins::mirror::Mirror>>,
+        subject: &str,
+    ) -> Arc<Self> {
         Arc::new(Self {
             icanhaz,
+            mirror,
+            subject: subject.to_string(),
             inference: tokio::sync::Mutex::new(None),
             annotate: tokio::sync::Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
@@ -372,13 +384,23 @@ impl Served {
             .await
             .map_err(unreachable)?
             .map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
-            Which::Annotate => Client::call(
-                left(until),
-                icanhaz_client::annotate::open(client, (), token),
-            )
-            .await
-            .map_err(unreachable)?
-            .map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
+            Which::Annotate => {
+                match Client::call(
+                    left(until),
+                    icanhaz_client::annotate::open(client, (), token),
+                )
+                .await
+                {
+                    Ok(opened) => opened.map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
+                    // The router refuses a token it cannot resolve by
+                    // failing the invocation: asked why, not taken as a
+                    // daemon that is away.
+                    Err(CallError::Unreachable(_)) => {
+                        return Err(self.annotate_refused(token, until).await);
+                    }
+                    Err(err) => return Err(unreachable(err)),
+                }
+            }
         };
         let handle = handle.map_err(classify)?;
         // The socket the session was minted on: read after the open, which
@@ -443,6 +465,47 @@ impl Served {
             if let Some(old) = self.slot(which).lock().await.take() {
                 self.release(old.handle);
             }
+        }
+    }
+
+    /// Why the daemon failed an annotate invocation on `token` (host
+    /// review, 2). The component router refuses a revoked or unknown token
+    /// (`resolve_token`) and a call outside the grant's clause (`admit`) by
+    /// failing the invocation, which reads here as a transport error. So it
+    /// is asked: the mirror first (the feed has usually delivered the
+    /// revocation), then the daemon's own list (`held`). A grant, or the
+    /// inference grant lent to it, that is not held is
+    /// `capability(unavailable)`. One still held was refused for another
+    /// reason, its clause most likely: the daemon's answer does not say
+    /// which, so it is `failed`. To tell a clause's refusal apart (and give
+    /// its sentence), the router would have to answer the call with the
+    /// function's own error (`annotate`'s `error.denied(sentence)`) rather
+    /// than fail the invocation. No answer to `held` is `unreachable`.
+    async fn annotate_refused(&self, token: &str, until: Instant) -> ServiceError {
+        if let Some(mirror) = &self.mirror
+            && mirror
+                .served_token(&self.subject, &wit::CapabilityKind::Annotator)
+                .as_deref()
+                != Some(token)
+        {
+            return gone();
+        }
+        let lent = self
+            .mirror
+            .as_ref()
+            .and_then(|m| m.delegated_of(token))
+            .unwrap_or_default();
+        match tokio::time::timeout_at(until, self.icanhaz.held()).await {
+            Ok(Ok(holdings)) => {
+                let holds = |t: &str| holdings.grants.iter().any(|g| g.token == t);
+                if !holds(token) || !lent.iter().all(|t| holds(t)) {
+                    gone()
+                } else {
+                    ServiceError::Failed("icanhaz refused the annotate call".to_string())
+                }
+            }
+            Ok(Err(err)) => ServiceError::Unreachable(format!("{err:#}")),
+            Err(_elapsed) => too_late("why it refused"),
         }
     }
 
@@ -830,6 +893,14 @@ impl AnnotatorClient {
         .await;
         let answer = match answer {
             Ok(answer) => answer,
+            Err(CallError::Unreachable(_)) => {
+                // Refused by the router, or the daemon is away: asked which.
+                let why = served.annotate_refused(token, until).await;
+                if matches!(why, ServiceError::Unreachable(_)) {
+                    served.forget(Which::Annotate).await;
+                }
+                return Err(why);
+            }
             Err(err) => {
                 served.forget(Which::Annotate).await;
                 return Err(unreachable(err));
@@ -849,6 +920,17 @@ impl AnnotatorClient {
             )));
         }
         Ok(outcomes)
+    }
+
+    /// [`AnnotatorClient::annotate`], for tests that hold a resource past
+    /// a change at the daemon.
+    #[cfg(test)]
+    pub(crate) async fn annotate_for_test(
+        &self,
+        items: Vec<wit::AnnotationItem>,
+        wait_ms: u32,
+    ) -> Result<Vec<wit::AnnotationOutcome>, ServiceError> {
+        self.annotate(items, wait_ms).await
     }
 
     async fn annotate(
