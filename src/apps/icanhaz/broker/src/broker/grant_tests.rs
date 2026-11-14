@@ -1447,3 +1447,82 @@ async fn one_anonymous_connection_cannot_fill_the_shared_quota() {
         .unwrap()
         .is_ok());
 }
+
+/// Second host review, 4. As found, `broker.narrow` minted children under
+/// the parent's principal with only the principal's quota: one approved
+/// anonymous grant narrowed thousands of times filled the shared principal.
+/// A grant now has at most `MAX_CHILDREN_PER_GRANT` live children, and
+/// children count against the connection their root was issued on.
+#[tokio::test]
+async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
+    use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
+    let provider = BrokerProvider::new(
+        GrantStore::shared(),
+        Consent::AutoApprove,
+        Pairings::shared(),
+    );
+    let shell = || {
+        CapabilityKind::Terminal(TerminalRequest {
+            shell: None,
+            jailed: true,
+        })
+    };
+    let on = |conn: u64| crate::ReqCtx {
+        conn: Some(conn),
+        ..Default::default()
+    };
+    let narrow = |token: String| {
+        let provider = provider.clone();
+        async move {
+            provider
+                .narrow(
+                    on(1),
+                    token,
+                    ScopeWire {
+                        when: "true".into(),
+                        allow: "true".into(),
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let root = provider
+        .request(on(1), shell(), "r".to_string(), None)
+        .await
+        .unwrap()
+        .expect("granted")
+        .token;
+    for _ in 0..MAX_CHILDREN_PER_GRANT {
+        narrow(root.clone())
+            .await
+            .expect("within the parent's breadth");
+    }
+    assert!(matches!(narrow(root.clone()).await, Err(Denied::Quota)));
+    // Children count against their root's connection: more roots, each
+    // narrowed, run into the connection's share.
+    let mut refused = false;
+    for _ in 0..MAX_ANONYMOUS_GRANTS_PER_CONNECTION {
+        let Ok(another) = provider
+            .request(on(1), shell(), "r".to_string(), None)
+            .await
+            .unwrap()
+        else {
+            refused = true;
+            break;
+        };
+        if narrow(another.token).await.is_err() {
+            refused = true;
+            break;
+        }
+    }
+    assert!(
+        refused,
+        "the connection's share bounds roots and children together"
+    );
+    assert!(provider
+        .request(on(2), shell(), "r".to_string(), None)
+        .await
+        .unwrap()
+        .is_ok());
+}

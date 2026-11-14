@@ -733,6 +733,12 @@ pub const MAX_GRANTS_PER_PRINCIPAL: usize = 4096;
 /// connections' worth fit in the principal's quota.
 pub const MAX_ANONYMOUS_GRANTS_PER_CONNECTION: usize = 256;
 
+/// The most live children one grant may have (second host review, 4):
+/// depth is capped by [`MAX_LINEAGE_DEPTH`], and this caps breadth, so one
+/// approved grant cannot be narrowed into thousands. Sixty-four is room for
+/// a pledge per task and a certificate per recipient.
+pub const MAX_CHILDREN_PER_GRANT: usize = 64;
+
 /// The live set of issued grants, keyed by their (secret) token. Shared between
 /// the broker (which mints into it) and the capabilities (which `validate`
 /// against it, and `admit` each call through the grant's membrane instance).
@@ -2605,7 +2611,26 @@ impl<K: GrantKind> GrantStore<K> {
     /// with `extra`. Revoking the parent revokes the child (its cancellation is
     /// a child token of the parent's), and the membrane cascades likewise.
     pub fn narrow_grant(&mut self, token: &str, extra: Narrowing) -> Result<String, Denied> {
-        self.narrow_grant_as(token, extra, None, None)
+        // A child of an anonymous connection's grant counts against that
+        // connection (second host review, 4).
+        let conn = self.root_connection(token);
+        self.narrow_grant_as(token, extra, None, None, conn)
+    }
+
+    /// The connection an anonymous caller's grant lineage was issued on:
+    /// its root's.
+    fn root_connection(&self, token: &str) -> Option<u64> {
+        let mut at = token.to_string();
+        for _ in 0..=MAX_LINEAGE_DEPTH {
+            if let Some(conn) = self.anonymous_on.get(&at) {
+                return Some(*conn);
+            }
+            match self.grants.get(&at).and_then(|g| g.parent.clone()) {
+                Some(parent) => at = parent,
+                None => return None,
+            }
+        }
+        None
     }
 
     /// [`GrantStore::narrow_grant`] for a different holder and a shorter life:
@@ -2616,8 +2641,22 @@ impl<K: GrantKind> GrantStore<K> {
         extra: Narrowing,
         holder: Option<Holder>,
         until: Option<Instant>,
+        anonymous_connection: Option<u64>,
     ) -> Result<String, Denied> {
         let extra = canonical_narrowing(&extra)?;
+        let now = Instant::now();
+        let children = self
+            .grants
+            .values()
+            .filter(|g| g.parent.as_deref() == Some(token))
+            .filter(|g| g.expires > now && !g.cancel.is_cancelled())
+            .count();
+        if children >= MAX_CHILDREN_PER_GRANT {
+            return Err(Denied::Quota);
+        }
+        if let Some(conn) = anonymous_connection {
+            self.within_connection_quota(conn)?;
+        }
         if self.depth_of(token) >= MAX_LINEAGE_DEPTH {
             return Err(Denied::Unsupported(format!(
                 "too deep: a grant is narrowed at most {MAX_LINEAGE_DEPTH} times below its root"
@@ -2696,6 +2735,9 @@ impl<K: GrantKind> GrantStore<K> {
             self.record(&child);
             self.persist_grant(&child);
         }
+        if let Some(conn) = anonymous_connection {
+            self.anonymous_on.insert(child.clone(), conn);
+        }
         Ok(child)
     }
 
@@ -2760,6 +2802,18 @@ impl<K: GrantKind> GrantStore<K> {
         presented: &Presented,
         holder: Holder,
     ) -> Result<String, Denied> {
+        self.redeem_on(cert, presented, holder, None)
+    }
+
+    /// [`GrantStore::redeem`] for an anonymous caller on `anonymous_connection`,
+    /// whose share the redeemed grant counts against (second host review, 4).
+    pub fn redeem_on(
+        &mut self,
+        cert: &str,
+        presented: &Presented,
+        holder: Holder,
+        anonymous_connection: Option<u64>,
+    ) -> Result<String, Denied> {
         let cert = Certificate::decode(cert).map_err(|e| {
             tracing::info!(error = %e, "certificate refused");
             Denied::NotAuthorized
@@ -2784,7 +2838,13 @@ impl<K: GrantKind> GrantStore<K> {
             .ok_or(Denied::Revoked)?;
         let until =
             Instant::now() + Duration::from_secs(verified.expires.saturating_sub(unix_now()));
-        self.narrow_grant_as(&token, verified.narrowing, Some(holder), Some(until))
+        self.narrow_grant_as(
+            &token,
+            verified.narrowing,
+            Some(holder),
+            Some(until),
+            anonymous_connection,
+        )
     }
 
     /// The capability gate: confirm a presented `token` is live and authorises
@@ -4338,7 +4398,13 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         // audience is checked against exactly that, and the grant binds to it.
         let presented = cx.presented();
         let holder = Holder::of(&cx);
-        let issued = self.store.lock().unwrap().redeem(&cert, &presented, holder);
+        let anonymous_connection = cx.connection().filter(|_| {
+            matches!(holder.principal.kind, PrincipalKind::Peer)
+                && [anonymous_principal().id, loopback_principal().id]
+                    .contains(&holder.principal.id)
+        });
+        let issued =
+            lock_store(&self.store).redeem_on(&cert, &presented, holder, anonymous_connection);
         Ok(issued.map(|token| GrantReply {
             token,
             pairing: None,
@@ -4506,7 +4572,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             Ok(extra) => extra,
             Err(denied) => return Ok(Err(denied)),
         };
-        let child = self.store.lock().unwrap().narrow_grant(&token, extra);
+        let child = lock_store(&self.store).narrow_grant(&token, extra);
         Ok(child.map(|token| GrantReply {
             token,
             pairing: None,
