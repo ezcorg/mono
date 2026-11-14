@@ -18,14 +18,28 @@ no hiding after the fact, and in-app navigation is filtered the same way.
   changed) passes through unfiltered, and the annotation goes on in the
   background, so the next load (a reload, the next continuation) is
   filtered. A cold feed's first page usually passes through.
-- **A reload costs nothing.** Every answer is kept in the plugin's own
-  storage (`d/<rubric version>/<video id>`); a decided feed is filtered
-  without a call to icanhaz. A change of the rubric is noticed at the next
-  item it has not seen, and every decision of the old rubric is then asked
-  again.
+- **icanhaz decides every response; a reload costs no model call.** Every
+  item of a response is asked about, decided before or not: what icanhaz
+  has stored comes back at once, with the verdict your policy gives it
+  *now*, so a policy edited at the tray reaches the next load both ways
+  (a removed item comes back, a kept one goes). The plugin keeps each
+  answer (`d/<rubric version>/<video id>`) and uses it only when icanhaz
+  cannot be reached at all: then the feed is filtered from what was
+  decided before. When icanhaz answers with a refusal (the annotator
+  denied or revoked) the response passes through untouched and nothing
+  remembered is used: revoking the annotator stops the filter at the next
+  response. An item `pending` passes through whatever was remembered (its
+  rubric is no longer the one in force).
 - **You can see what it did.** One log line per removal, and
   <https://www.youtube.com/__witm/ytfilter/review> (also on `m.`) lists the
   last 200 removals: title, channel, labels, the reason, when, and a link.
+  It answers only a navigation you make (typed, or a bookmark: the
+  browser's `sec-fetch-site: none`, `sec-fetch-mode: navigate`,
+  `sec-fetch-dest: document`, which a page's scripts cannot set), so
+  YouTube's scripts cannot read it with `fetch`; anything else goes on to
+  YouTube as if the plugin were not there. What remains: a service worker
+  of the site sees that navigation's response. TODO: serve the page from
+  the proxy's own origin instead.
 
 Surfaces: search, watch-next and a channel's Videos tab, on desktop
 (`www.`) and mobile (`m.`), the pages and their continuations. Logged out,
@@ -61,15 +75,25 @@ ICANHAZ_CONSENT=auto target/debug/icanhazd     # or the tray app, which asks you
 
 # A model for the annotator, and the rubric.
 target/debug/icanhaz capability configure inference anthropic \
-  kind=anthropic base_url=https://api.anthropic.com api_key:secret="$ANTHROPIC_API_KEY" models=claude-haiku-5-5
+  kind:select=anthropic base_url=https://api.anthropic.com api_key:secret="$ANTHROPIC_API_KEY" models=claude-haiku-5-5
 target/debug/icanhaz capability configure annotate default model=claude-haiku-5-5
 
-# The plugin, decided at that daemon, and the proxy.
+# The proxy once, so it creates its database and CA (stop it with Ctrl-C);
+# then the plugin, decided at that daemon (direct database access); then
+# the proxy again.
 make -C src/rust/witmproxy-plugin-ytfilter
+witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock     # once, then stop it
 witm plugin add --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock \
   target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
 witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock
 ```
+
+`kind` is a select, so it is given as `kind:select=…`. `witm plugin add`
+before the proxy's first `witm run` creates a database the proxy then
+refuses to open ("exists but no password"); and while the proxy runs,
+`plugin add` wants `witm auth login` first (`--email admin@localhost`,
+the password printed at its first start), after which it adds to the
+running proxy.
 
 (`ICANHAZ_CONSENT=auto` approves everything anyone who reaches the daemon
 asks for: for a machine of your own, or tests.)
@@ -92,7 +116,7 @@ Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
 | setting | default | meaning |
 |---|---|---|
 | `mode` | `remove` | `remove` takes items judged not worth it out of the feed; `mark` keeps them and prefixes their titles with the labels that judged them (`[clickbait 1000] …`): a dry run |
-| `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two more than its wait to read what is stored) |
+| `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two seconds more than its wait to read what is stored) |
 
 ## The rubric
 
@@ -123,14 +147,29 @@ title.
 
 ## Limits
 
+- **witmproxy fails closed by default**: a plugin that traps, runs out of
+  memory or takes more than ten seconds loses the page, not just the
+  filter. The plugin bounds what a crafted response can cost (8 MiB a body,
+  2,000 items, 1 KiB a string, 64 items asked about, linear scans), but to
+  have the page pass through when it fails anyway, run witmproxy with
+  `--plugin-recovery fail-open` (`PLUGINS_RECOVERY`; it keeps up to
+  `--max-event-recovery-buffer-bytes`, default 16 MiB, of a body). That
+  setting is global: per-plugin limits exist in witmproxy's store
+  (`LimitOverrides.recovery`) but no command sets them yet.
+- A response waits at most `deadline-ms`, plus up to two seconds the
+  annotate call may take to read what is stored, plus the rewrite.
+- At most 64 items are asked about per response (one annotate call's
+  worth); the rest pass through, on every load. YouTube's responses hold
+  20 to 45.
 - Decisions of an old rubric are never deleted (local storage has no
   listing), and witmproxy limits a plugin to 4,096 keys by default: past
-  that the plugin stops remembering and icanhaz's own store answers instead
-  (no model call). TODO: bucket decisions by id.
-- At most 64 items are asked about per response (the annotator's limit per
-  call); the rest wait for the next load.
+  that the plugin stops remembering, which matters only while icanhaz is
+  unreachable. TODO: bucket decisions by id.
 - The labels a `mark` prefix and the review page name are those scored 500
   or more (else the highest): the policy that made the verdict is private to
   icanhaz.
+- `mark` also prefixes every accessibility label of the item that begins
+  with its title, so a very short title (`OK`) prefixes an unrelated label
+  that happens to begin with it.
 - Two responses filtered at once may each append to the review list and one
   append can be lost.

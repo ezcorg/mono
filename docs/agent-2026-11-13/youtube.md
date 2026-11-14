@@ -94,7 +94,10 @@ is kept, and the response goes out. A model takes a few seconds for a
 batch of twenty, so on a cold store the first page of a feed passes
 through untouched while witmproxy finishes the work in the background;
 the next continuation or reload is filtered from the store. A page is
-never held longer than the deadline plus the rewrite. Errors in locating
+held at most the deadline, plus what the call may take over its wait to
+read what is stored (two seconds, witmproxy's `STORED_ALLOWANCE`), plus the
+rewrite: `deadline-ms` is capped at 6000 so that stays under witmproxy's ten
+seconds an event (fix round, finding 6). Errors in locating
 or re-encoding (YouTube changed something) pass the original bytes
 through and log once per kind.
 
@@ -158,7 +161,38 @@ above) and for `request` (its own review path only); `annotator`;
 
 ## Critique
 
-(the code critique, when built)
+The design was not one of the three attacked before code (those were
+grants, annotate and provided). The stream's one code critique was a
+fresh Opus reviewer, read-only, on the plugin as landed (`e40d1c69`),
+asked to attack the parser with hostile input, failing open and time,
+decisions and storage, the review page, what leaves the plugin, the
+manifest and the tests. It found nothing wrong in the parser's safety
+(nesting capped, no panic path, arbitrary bytes property-tested), the
+rewrite's byte fidelity, the payload boundary, the `mark` escaping, key
+construction or the page's HTML escaping, and ten things that were
+wrong:
+
+| # | finding | kind |
+|---|---|---|
+| 1 | A policy change never reached a video already decided: the local store was keyed by a rubric version that leaves the policy out, and a decided item was never asked again. The README said the opposite. | correctness |
+| 2 | Any script on youtube.com could `fetch` the review page: every removed title, label, reason and time. | security |
+| 3 | The script-tag scan was quadratic on a crafted page (`<script ` a million times, one `>`): past the plugin's ten seconds, and witmproxy fails closed, so the page is lost. | page lost |
+| 4 | Shelf lists were quadratic (270,000 one-item arrays). | page lost |
+| 5 | Memory on a crafted body: the page's channel name cloned into every item; two path vectors per item. | page lost |
+| 6 | One storage read per item with no cap, before the annotate wait; "never held longer than the deadline plus the rewrite" was false by two seconds and the storage time. | time |
+| 7 | Outcomes matched to items by position: one missing outcome shifted every later decision onto the wrong video, stored for good. | correctness |
+| 8 | Labels unbounded in count and size, into storage, the review page and the `mark` prefix. | security, small |
+| 9 | The end-to-end test accepted "came back untouched, filtered next load" for every pass, so a plugin that never waited would pass. | tests |
+| 10 | HEAD on the review path got a body; three doc comments with decoded escapes; a repeated JSON key read as its first where a browser takes the last; `mark` prefixing unrelated labels. | small |
+
+What changed for each is under "After the code critique (the plugin)"
+at the end of this note. The lead's two decisions: for 1, icanhaz is
+asked on every response and the plugin's store is only for when the
+daemon is unreachable (a refusal stops the filter), in place of a
+time-to-live on local decisions, which would have made a policy edit
+take effect "within ten minutes"; for 2, the page answers only a
+navigation the user made, with the rest (a service worker; the proxy's
+own origin) written down as unfinished.
 
 ## As built (feed)
 
@@ -227,26 +261,38 @@ and signs it; `src/scripts/check-ytfilter.sh` runs fmt, clippy (native and
   connection only when some plugin's `connect` scope matches it, so
   without it no event for YouTube would arrive.
 - **A response.** Buffered up to `feed::MAX_BODY_BYTES` (a larger one is
-  relayed as it comes, unparsed); `Feed::parse`; no feed or no items: the
-  original bytes. Each distinct id of YouTube's shape (11 characters of
-  `[A-Za-z0-9_-]`; anything else is kept and never asked about) is looked
-  up at `d/<rubric>/<id>`, the rubric being the version kept at
-  `s/rubric`. The misses go in one `annotate(items, deadline-ms)` call, at
-  most 64 (the annotate component refuses a larger call whole; the rest
-  wait for the next load): subject `https://www.youtube.com/watch?v=<id>`,
-  medium `video`/`short`/`live`, metadata `title`, `channel`,
-  `duration-seconds`, `description` (the snippet), context `views`,
-  `published`, `badges`, `surface`. Every `annotated` outcome is stored
-  under the rubric version its annotation names, and that version becomes
-  `s/rubric` when it changed; `pending`, `denied`, `failed`, `unavailable`
-  and a `service-error` keep the item. `not-worth-it` is removed (or, in
-  `mark`, its title prefixed `[clickbait 1000] `); then `encode`, checked
-  by parsing it again, and set as the body.
-- **The rubric version is learned from answers.** The plugin has no call
-  that names the rubric in force without annotating, so after a change at
-  the tray the old decisions are used until the next unseen item is
-  annotated; from then on all are misses. Acceptable for a filter (one
-  stale page), and costs no call on a fully decided page.
+  relayed as it comes, unparsed); `Feed::parse` (more than 2,000 items:
+  not a feed; every string cut to 1 KiB); no feed or no items: the
+  original bytes. The distinct ids of YouTube's shape (11 characters of
+  `[A-Za-z0-9_-]`; anything else is kept and never asked about), at most
+  64 (one annotate call's worth; the rest pass through), are **all** asked
+  about in one `annotate(items, deadline-ms)` call: subject
+  `https://www.youtube.com/watch?v=<id>`, medium `video`/`short`/`live`,
+  metadata `title`, `channel`, `duration-seconds`, `description` (the
+  snippet), context `views`, `published`, `badges`, `surface`. Outcomes
+  are matched to items by subject (`filter::match_answers`); a count
+  that differs, a subject not asked about or one answered twice drops the
+  batch (passed through, nothing stored). `not-worth-it` is removed (or,
+  in `mark`, its title prefixed `[clickbait 1000] `); then `encode`,
+  checked by parsing it again, and set as the body.
+- **icanhaz is the authority on the verdict, on every response** (fix
+  round, finding 1, which replaced looking in the plugin's store first: a
+  verdict kept there outlived a policy edit, since the rubric version
+  leaves the policy out by design). A stored answer comes back from
+  icanhaz at once and costs no model call. Every `annotated` outcome is
+  kept at `d/<rubric>/<id>` (the version its annotation names, also kept
+  at `s/rubric`), and used only when the call is `unreachable`: then the
+  feed is filtered from memory. A refusal (`capability(…)`: denied or
+  revoked), the provider's `failed`, or no annotator handed out: the
+  response passes through untouched, nothing remembered is used.
+  `pending`, `denied`, `failed`, `unavailable` for an item: it passes
+  through, whatever was remembered.
+- **The review page** answers only `GET` with `sec-fetch-site: none`,
+  `sec-fetch-mode: navigate`, `sec-fetch-dest: document` (a navigation
+  the user made; page scripts cannot set them), else the request goes on
+  to YouTube unhandled (fix round, finding 2; `HEAD` too). Left: a
+  service worker of the site sees the navigation's response. Next: serve
+  it from the proxy's own origin.
 - **Escaping.** `text::clean` (drop C0/C1 controls, DEL, bidi embeddings,
   overrides and isolates, the marks, zero-width characters and the BOM;
   fold whitespace; cap the length) before the annotate call and every
@@ -287,8 +333,8 @@ tests miss their control deadlines on a busy machine, so it is not kept): a
   (`clickbait: caught on camera, disturbing, hip hop, dull`, model `echo`)
   and the policy `not-worth-it: clickbait >= 700`. Removed:
   `desktop-search-shocking.html` qIO-yiSFkHs, rBT6mAM3Y-Q, 7MLi9tH9YOI,
-  FPagvrUAdPU, HL3aFl45HYY, uZPXSEz2Q1I (one annotate call; the reload makes
-  none and is byte-identical); its JSON continuation 7MLi9tH9YOI,
+  FPagvrUAdPU, HL3aFl45HYY, uZPXSEz2Q1I (the reload is asked about and
+  answered from icanhaz's store: no model call, byte-identical); its JSON continuation 7MLi9tH9YOI,
   JV01lwh8whc, BJvOi5GshTA, NtwIzDAvW_U, 3SnSzbb4jo8;
   `mobile-search-knife.continuation.json` with `deadline-ms` 0 the fixture
   byte for byte, then after the background work KenhqQig9-o, eHzjPGSrMiY,
@@ -304,3 +350,33 @@ tests miss their control deadlines on a busy machine, so it is not kept): a
   and the test prints that it happened: alone it never does; under the
   whole suite on a load of 18 it did one run in four with a 5 s daemon
   deadline (now 8 s, `deadline-ms` 6000).
+
+### After the code critique (the plugin)
+
+One round, ten findings (`m6-youtube-fix.md`), each with a test:
+
+1. icanhaz decides every response (above); tests: a policy edit at the
+   daemon (`clickbait >= 700` to `low-effort >= 700`) brings the six back
+   and removes the `tankers` Short with no model call
+   (`annotate_tasks_started` unchanged); the daemon stopped, the page
+   decided before is filtered from the plugin's store; the annotator
+   revoked at the daemon, the next response is the fixture byte for byte.
+2. The review page for a navigation only; tests: a fetch without the
+   headers, `same-origin`, a POST and a HEAD go on to the stand-in (its
+   404); the page's headers; `serves_review` natively.
+3. `locate` continues past each tag's `>`: an 8 MiB page of `<script `
+   is linear.
+4. A shelf's item arrays are a set: 40,000 one-item arrays are linear.
+5. At most 2,000 items; every extracted string at most 1 KiB.
+6. At most 64 items asked about, before any storage or annotate call;
+   storage is read only when icanhaz is unreachable.
+7. Outcomes matched by subject; a missing, extra, reordered, foreign or
+   repeated one tested natively.
+8. At most 16 labels of 64 bytes a decision.
+9. The end-to-end tests fail when every pass (of several) that needed
+   fresh answers fell back. Failing at two was tried and failed under the
+   whole suite on a busy machine (two of six fell back).
+10. A repeated JSON key reads as its last (a browser's `JSON.parse`), in
+    lookups and in the walk; the decoded escapes in the docs; `mark` and
+    short titles recorded as a limit. Also tested: a body over 8 MiB
+    passes through untouched; seventy items, the match past 64 kept.

@@ -2204,3 +2204,9 @@ The ytfilter plugin, found while building it:
   or five differ between two loads a minute apart with no proxy involved,
   so "what the plugin removed" can only be read from the plugin's own
   record, not from a before/after difference.
+- witmproxy resets an HTTP/2 stream for `HEAD` when the upstream's answer
+  carries a body (the ytfilter test's stand-in did; it now sends none):
+  a real server would not, but the proxy could drop the body instead.
+- Per-plugin `recovery` (`LimitOverrides`) is stored but no command sets
+  it: an operator can only make every plugin fail open
+  (`--plugin-recovery`), not one.

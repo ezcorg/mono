@@ -14,8 +14,9 @@ use wit_bindgen::StreamResult;
 
 use crate::feed::{Feed, Item, MAX_BODY_BYTES};
 use crate::filter::{
-    ANNOTATOR_BUDGET, Ask, Input, MAX_ASK, REVIEW_PATH, Settings, apply, ask_for, content_scope,
-    distinct_items, log_line, request_scope, storage_scope, surface_of,
+    ANNOTATOR_BUDGET, Answer, Ask, Input, Outcome, Settings, apply, ask_for, content_scope,
+    distinct_items, log_line, match_answers, request_scope, serves_review, storage_scope,
+    surface_of,
 };
 use crate::store::{
     self, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, Verdict, decision_key, valid_rubric,
@@ -304,111 +305,122 @@ impl Instance {
         let wanted: Vec<Item> = distinct_items(feed.items()).into_iter().cloned().collect();
         let storage = cap.local_storage().await;
 
-        // 1. What is already decided, under the rubric last seen.
-        let rubric = match &storage {
-            Some(s) => get(s, RUBRIC_KEY, log)
-                .await
-                .and_then(|b| String::from_utf8(b).ok())
-                .filter(|v| valid_rubric(v)),
-            None => None,
-        };
+        // icanhaz decides the verdict on every response (fix round, finding
+        // 1): every wanted item is asked about, decided before or not. What
+        // it has stored comes back at once and costs no model call, so a
+        // reload is still free; and a policy edited at the tray reaches the
+        // next load, which a verdict kept here would not (the rubric
+        // version leaves the policy out by design). The plugin's own
+        // decisions are used only when icanhaz cannot be reached at all.
         let mut decisions: HashMap<String, Decision> = HashMap::new();
-        if let (Some(s), Some(rubric)) = (&storage, &rubric) {
-            for item in &wanted {
-                let Some(key) = decision_key(rubric, &item.id) else {
-                    continue;
-                };
-                if let Some(decision) = get(s, &key, log).await.and_then(|b| Decision::decode(&b)) {
-                    decisions.insert(item.id.clone(), decision);
-                }
-            }
-        }
-        let stored = decisions.len();
-
-        // 2. The rest, in one call, within the deadline.
-        let misses: Vec<&Item> = wanted
+        let Some(annotator) = cap.annotator().await else {
+            // Not granted, or revoked: the filter stops.
+            log.once(
+                "annotator",
+                "no annotator is granted; passed through".to_string(),
+            )
+            .await;
+            return body;
+        };
+        let asked: Vec<&Item> = wanted.iter().collect();
+        let items: Vec<AnnotationItem> = asked
             .iter()
-            .filter(|item| !decisions.contains_key(&item.id))
-            .take(MAX_ASK)
+            .map(|item| annotation_item(ask_for(item, surface)))
             .collect();
         let mut kept: HashMap<&'static str, usize> = HashMap::new();
-        if !misses.is_empty() {
-            match cap.annotator().await {
-                None => {
-                    log.once(
-                        "annotator",
-                        "no annotator is granted; passed through".to_string(),
-                    )
-                    .await;
+        let mut from = "icanhaz";
+        match annotator.annotate(items, self.settings.deadline_ms).await {
+            Err(ServiceError::Unreachable(why)) => {
+                // icanhaz is away: what was decided before still holds.
+                log.once(
+                    "annotate",
+                    format!(
+                        "unreachable ({}); filtered from what was decided before",
+                        text::for_log(&why, 200)
+                    ),
+                )
+                .await;
+                from = "storage";
+                if let Some(s) = &storage
+                    && let Some(rubric) = get(s, RUBRIC_KEY, log)
+                        .await
+                        .and_then(|b| String::from_utf8(b).ok())
+                        .filter(|v| valid_rubric(v))
+                {
+                    for item in &asked {
+                        let Some(key) = decision_key(&rubric, &item.id) else {
+                            continue;
+                        };
+                        if let Some(d) = get(s, &key, log).await.and_then(|b| Decision::decode(&b))
+                        {
+                            decisions.insert(item.id.clone(), d);
+                        }
+                    }
                 }
-                Some(annotator) => {
-                    let items: Vec<AnnotationItem> = misses
-                        .iter()
-                        .map(|item| annotation_item(ask_for(item, surface)))
-                        .collect();
-                    match annotator.annotate(items, self.settings.deadline_ms).await {
-                        Err(e) => {
-                            log.once(
-                                "annotate",
-                                format!(
-                                    "{}; {} items passed through",
-                                    service_error(&e),
-                                    misses.len()
-                                ),
-                            )
+            }
+            Err(e) => {
+                // A refusal (the grant denied or revoked) or the provider's
+                // error: icanhaz answered, and not with a verdict. The
+                // response passes through, and what the plugin remembers is
+                // not used: revoking the annotator stops the filter.
+                log.once(
+                    "annotate",
+                    format!(
+                        "{}; {} items passed through",
+                        service_error(&e),
+                        asked.len()
+                    ),
+                )
+                .await;
+                return body;
+            }
+            Ok(outcomes) => {
+                let answers = outcomes.into_iter().map(answer_of).collect();
+                let matched = match match_answers(&asked, answers) {
+                    Ok(matched) => matched,
+                    Err(why) => {
+                        log.once("annotate", format!("{why}; the batch passed through"))
                             .await;
-                        }
-                        Ok(outcomes) => {
-                            if outcomes.len() != misses.len() {
-                                log.once(
-                                    "annotate",
-                                    format!(
-                                        "{} outcomes for {} items; the unmatched passed through",
-                                        outcomes.len(),
-                                        misses.len()
-                                    ),
-                                )
-                                .await;
-                            }
-                            let mut seen_rubric: Option<String> = None;
-                            for (item, outcome) in misses.iter().zip(outcomes) {
-                                match remember(outcome) {
-                                    Remembered::Decided(version, decision) => {
-                                        if let (Some(s), Some(key)) =
-                                            (&storage, decision_key(&version, &item.id))
-                                        {
-                                            set(s, &key, decision.encode(), log).await;
-                                        }
-                                        if valid_rubric(&version) {
-                                            seen_rubric = Some(version);
-                                        }
-                                        decisions.insert(item.id.clone(), decision);
-                                    }
-                                    Remembered::Kept(status, detail) => {
-                                        *kept.entry(status).or_default() += 1;
-                                        if let Some(detail) = detail {
-                                            log.once(status, text::for_log(&detail, 200)).await;
-                                        }
-                                    }
-                                }
-                            }
-                            // A fresh answer names the rubric in force: from
-                            // the next response on, decisions of any other
-                            // are misses.
-                            if let (Some(s), Some(version)) = (&storage, seen_rubric)
-                                && rubric.as_deref() != Some(version.as_str())
+                        return body;
+                    }
+                };
+                let mut seen_rubric: Option<String> = None;
+                for item in &asked {
+                    match matched.get(&item.id) {
+                        Some(Outcome::Decided { rubric, decision }) => {
+                            if let (Some(s), Some(key)) = (&storage, decision_key(rubric, &item.id))
                             {
-                                set(s, RUBRIC_KEY, version.into_bytes(), log).await;
+                                set(s, &key, decision.encode(), log).await;
+                            }
+                            if valid_rubric(rubric) {
+                                seen_rubric = Some(rubric.clone());
+                            }
+                            decisions.insert(item.id.clone(), decision.clone());
+                        }
+                        Some(Outcome::Pending) => *kept.entry("pending").or_default() += 1,
+                        Some(Outcome::Kept(status, detail)) => {
+                            *kept.entry(status).or_default() += 1;
+                            if let Some(detail) = detail {
+                                log.once(status, text::for_log(detail, 200)).await;
                             }
                         }
+                        None => {}
+                    }
+                }
+                // The rubric in force, for the day icanhaz is unreachable.
+                if let (Some(s), Some(version)) = (&storage, seen_rubric) {
+                    let known = get(s, RUBRIC_KEY, log).await;
+                    if known.as_deref() != Some(version.as_bytes()) {
+                        set(s, RUBRIC_KEY, version.into_bytes(), log).await;
                     }
                 }
             }
         }
         log.debug(format!(
-            "{surface}: {} items, {stored} decided from storage, {} asked, kept undecided: {kept:?}",
-            wanted.len(),
-            misses.len()
+            "{surface}: {} items, {} asked, {} decided (from {from}), kept undecided: {kept:?}",
+            feed.items().len(),
+            asked.len(),
+            decisions.len()
         ))
         .await;
 
@@ -459,10 +471,20 @@ impl Instance {
         let path = path_with_query
             .split_once('?')
             .map_or(path_with_query.as_str(), |(p, _)| p);
-        // The scope names only this path; a user-edited scope must not make
-        // the plugin answer for anything else.
-        let is_get = matches!(req.get_method(), Method::Get | Method::Head);
-        if path != REVIEW_PATH || !is_get {
+        // Only a top-level navigation the user made (`filter::serves_review`);
+        // anything else goes on to YouTube as if the plugin were not here.
+        let method = match req.get_method() {
+            Method::Get => "GET",
+            _ => "other",
+        };
+        let headers = req.get_headers();
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .first()
+                .map(|v| String::from_utf8_lossy(v).into_owned())
+        };
+        if !serves_review(method, path, header) {
             return Event::Request(req);
         }
         let log = Log::new(None);
@@ -486,47 +508,47 @@ impl Instance {
     }
 }
 
-/// What one outcome leaves: a decision to remember (under its rubric
-/// version), or a reason the item was kept.
-enum Remembered {
-    Decided(String, Decision),
-    /// The status, and the outcome's detail when it has one.
-    Kept(&'static str, Option<String>),
-}
-
-fn remember(outcome: AnnotationOutcome) -> Remembered {
+/// A WIT outcome as [`crate::filter`] matches and acts on it.
+fn answer_of(outcome: AnnotationOutcome) -> Answer {
     let status = match outcome.status {
         AnnotationStatus::Annotated => None,
-        AnnotationStatus::Pending => Some("pending"),
+        AnnotationStatus::Pending => {
+            return Answer {
+                subject: outcome.subject,
+                outcome: Outcome::Pending,
+            };
+        }
         AnnotationStatus::Denied => Some("denied"),
         AnnotationStatus::Failed => Some("failed"),
         AnnotationStatus::Unavailable => Some("unavailable"),
     };
-    if let Some(status) = status {
-        // Pending is the deadline doing its job: not worth a warning.
-        let detail = outcome.detail.filter(|_| status != "pending");
-        return Remembered::Kept(status, detail);
+    let outcome_of = match (status, outcome.annotation) {
+        (Some(status), _) => Outcome::Kept(status, outcome.detail),
+        (None, None) => Outcome::Kept("failed", Some("annotated without an annotation".into())),
+        (None, Some(annotation)) => {
+            let verdict = match outcome.verdict {
+                Some(AnnotationVerdict::NotWorthIt) => Verdict::NotWorthIt,
+                Some(AnnotationVerdict::WorthIt) => Verdict::WorthIt,
+                Some(AnnotationVerdict::Undecided) | None => Verdict::Undecided,
+            };
+            let labels = annotation
+                .labels
+                .into_iter()
+                .map(|l| Label {
+                    name: l.name,
+                    score: l.score,
+                })
+                .collect();
+            Outcome::Decided {
+                rubric: annotation.producer.rubric,
+                decision: Decision::new(verdict, labels, &annotation.reason),
+            }
+        }
+    };
+    Answer {
+        subject: outcome.subject,
+        outcome: outcome_of,
     }
-    let Some(annotation) = outcome.annotation else {
-        return Remembered::Kept("failed", Some("annotated without an annotation".into()));
-    };
-    let verdict = match outcome.verdict {
-        Some(AnnotationVerdict::NotWorthIt) => Verdict::NotWorthIt,
-        Some(AnnotationVerdict::WorthIt) => Verdict::WorthIt,
-        Some(AnnotationVerdict::Undecided) | None => Verdict::Undecided,
-    };
-    let labels = annotation
-        .labels
-        .into_iter()
-        .map(|l| Label {
-            name: l.name,
-            score: l.score,
-        })
-        .collect();
-    Remembered::Decided(
-        annotation.producer.rubric,
-        Decision::new(verdict, labels, &annotation.reason),
-    )
 }
 
 fn annotation_item(ask: Ask) -> AnnotationItem {
@@ -646,10 +668,7 @@ fn html_response(page: String) -> Response {
 /// The request's context, for the response the plugin answers with. The
 /// query is left out: the review page takes none.
 fn request_context(req: &Request, path: &str) -> RequestContext {
-    let method = match req.get_method() {
-        Method::Head => "HEAD",
-        _ => "GET",
-    };
+    let method = "GET";
     let scheme = match req.get_scheme() {
         Some(Scheme::Http) => "http".to_string(),
         Some(Scheme::Https) | None => "https".to_string(),

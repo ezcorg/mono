@@ -231,21 +231,114 @@ pub fn ask_for(item: &Item, surface: &str) -> Ask {
     }
 }
 
-/// The most items one annotate call may carry (the annotate component's
-/// limit; witmproxy refuses a larger call whole). A feed response holds 20
-/// to 45; past this the rest are kept unasked and asked about on the next
-/// load, rather than spending a second wait on the same response.
+/// The most items one response asks about, and so the most it can act on:
+/// one annotate call's worth (the annotate component refuses a call of
+/// more, whole). A feed response holds 20 to 45. The cap is applied before
+/// any storage or annotate call (fix round, finding 6), so a crafted
+/// response costs at most this many reads; items past it pass through.
+///
+/// Decided against: up to four calls of 64. Each may wait its deadline
+/// and then two seconds more for the stored lookup, which four in a row
+/// would take past witmproxy's ten seconds an event.
 pub const MAX_ASK: usize = 64;
 
-/// The items to look up and ask about: one per video id (an id can occur
-/// twice in a feed, a Short in two shelves), in feed order, and only ids of
-/// the shape YouTube uses (anything else is kept and never asked about).
+/// The items to ask about: one per video id (an id can occur twice in a
+/// feed, a Short in two shelves), in feed order, only ids of the shape
+/// YouTube uses (anything else is kept and never asked about), and at most
+/// [`MAX_ASK`].
 pub fn distinct_items(items: &[Item]) -> Vec<&Item> {
     let mut seen = HashSet::new();
     items
         .iter()
         .filter(|item| store::valid_video_id(&item.id) && seen.insert(item.id.as_str()))
+        .take(MAX_ASK)
         .collect()
+}
+
+// ==============================================================================
+// What came back
+// ==============================================================================
+
+/// One item's outcome, as the plugin acts on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Annotated: icanhaz's verdict, under the rubric version its
+    /// annotation names.
+    Decided { rubric: String, decision: Decision },
+    /// Not ready within the wait: the item passes through, whatever the
+    /// plugin remembers (a pending item is one the rubric in force has not
+    /// judged).
+    Pending,
+    /// `denied`, `failed`, `unavailable`: the item passes through; the
+    /// status, and the outcome's detail.
+    Kept(&'static str, Option<String>),
+}
+
+/// An outcome and the canonical subject it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub subject: String,
+    pub outcome: Outcome,
+}
+
+/// Each answer matched to the item whose subject it names (fix round,
+/// finding 7: they were matched by position). The whole batch is refused,
+/// with the reason, when the count differs from the items asked, when a
+/// subject is not one that was asked, or when one is answered twice:
+/// whatever came back is then not about these items.
+pub fn match_answers(
+    asked: &[&Item],
+    answers: Vec<Answer>,
+) -> Result<HashMap<String, Outcome>, String> {
+    if answers.len() != asked.len() {
+        return Err(format!(
+            "{} outcomes for {} items",
+            answers.len(),
+            asked.len()
+        ));
+    }
+    let by_subject: HashMap<String, &str> = asked
+        .iter()
+        .map(|item| (subject_of(&item.id), item.id.as_str()))
+        .collect();
+    let mut matched = HashMap::with_capacity(asked.len());
+    for answer in answers {
+        let Some(id) = by_subject.get(&answer.subject) else {
+            return Err(format!(
+                "an outcome for `{}`, which was not asked about",
+                text::for_log(&answer.subject, 80)
+            ));
+        };
+        if matched.insert((*id).to_string(), answer.outcome).is_some() {
+            return Err(format!("two outcomes for {id}"));
+        }
+    }
+    Ok(matched)
+}
+
+// ==============================================================================
+// The review page's requests
+// ==============================================================================
+
+/// Whether a request is one the plugin answers with the review page: a
+/// `GET` of [`REVIEW_PATH`] that the browser marks as a top-level
+/// navigation the user made (`sec-fetch-site: none`, `sec-fetch-mode:
+/// navigate`, `sec-fetch-dest: document`). A page's scripts cannot set
+/// those headers, so `fetch('/__witm/ytfilter/review')` from youtube.com
+/// is not answered (fix round, finding 2): it goes on to YouTube as if the
+/// plugin were not there. Nor is `HEAD`.
+///
+/// TODO: a service worker of the site still sees the navigation's
+/// response. The real answer is serving the page from the proxy's own
+/// origin.
+pub fn serves_review(method: &str, path: &str, header: impl Fn(&str) -> Option<String>) -> bool {
+    let is =
+        |name: &str, want: &str| header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(want));
+    method.eq_ignore_ascii_case("GET")
+        && path == REVIEW_PATH
+        && is("sec-fetch-site", "none")
+        && is("sec-fetch-mode", "navigate")
+        && is("sec-fetch-dest", "document")
 }
 
 // ==============================================================================
@@ -446,6 +539,124 @@ mod tests {
             .map(|i| i.id.as_str())
             .collect();
         assert_eq!(ids, vec!["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+    }
+
+    fn answer(id: &str, outcome: Outcome) -> Answer {
+        Answer {
+            subject: subject_of(id),
+            outcome,
+        }
+    }
+
+    fn decided(verdict: Verdict) -> Outcome {
+        Outcome::Decided {
+            rubric: "r1-00".to_string(),
+            decision: Decision::new(verdict, vec![], ""),
+        }
+    }
+
+    #[test]
+    fn answers_are_matched_by_subject_or_refused_whole() {
+        let items = [
+            item("aaaaaaaaaaa", "a"),
+            item("bbbbbbbbbbb", "b"),
+            item("ccccccccccc", "c"),
+        ];
+        let asked: Vec<&Item> = items.iter().collect();
+        // A reordered pair: each to its own item.
+        let matched = match_answers(
+            &asked,
+            vec![
+                answer("bbbbbbbbbbb", decided(Verdict::NotWorthIt)),
+                answer("aaaaaaaaaaa", Outcome::Pending),
+                answer("ccccccccccc", decided(Verdict::WorthIt)),
+            ],
+        )
+        .expect("matched");
+        assert_eq!(matched["aaaaaaaaaaa"], Outcome::Pending);
+        assert_eq!(matched["bbbbbbbbbbb"], decided(Verdict::NotWorthIt));
+
+        // One missing in the middle; one extra; a foreign subject; one twice.
+        let missing = vec![
+            answer("aaaaaaaaaaa", Outcome::Pending),
+            answer("ccccccccccc", Outcome::Pending),
+        ];
+        let mut extra: Vec<Answer> = asked
+            .iter()
+            .map(|i| answer(&i.id, Outcome::Pending))
+            .collect();
+        extra.push(answer("ddddddddddd", Outcome::Pending));
+        let foreign = vec![
+            answer("aaaaaaaaaaa", Outcome::Pending),
+            answer("ddddddddddd", decided(Verdict::NotWorthIt)),
+            answer("ccccccccccc", Outcome::Pending),
+        ];
+        let twice = vec![
+            answer("aaaaaaaaaaa", Outcome::Pending),
+            answer("aaaaaaaaaaa", decided(Verdict::NotWorthIt)),
+            answer("ccccccccccc", Outcome::Pending),
+        ];
+        for (what, answers) in [
+            ("missing", missing),
+            ("extra", extra),
+            ("foreign", foreign),
+            ("twice", twice),
+        ] {
+            assert!(match_answers(&asked, answers).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn at_most_one_calls_worth_of_items_is_asked_about() {
+        let items: Vec<Item> = (0..300).map(|n| item(&format!("{n:011}"), "t")).collect();
+        let wanted = distinct_items(&items);
+        assert_eq!(wanted.len(), MAX_ASK);
+        assert_eq!(wanted[0].id, format!("{:011}", 0));
+    }
+
+    #[test]
+    fn the_review_page_answers_only_a_top_level_navigation() {
+        let navigation = [
+            ("sec-fetch-site", "none"),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ];
+        let with = |pairs: &[(&'static str, &'static str)]| {
+            let pairs = pairs.to_vec();
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert!(serves_review("GET", REVIEW_PATH, with(&navigation)));
+        // A page's fetch: no navigation headers, or the site's own.
+        assert!(!serves_review("GET", REVIEW_PATH, with(&[])));
+        let mut same_origin = navigation;
+        same_origin[0] = ("sec-fetch-site", "same-origin");
+        assert!(!serves_review("GET", REVIEW_PATH, with(&same_origin)));
+        let mut cors = navigation;
+        cors[1] = ("sec-fetch-mode", "cors");
+        assert!(!serves_review("GET", REVIEW_PATH, with(&cors)));
+        let mut iframe = navigation;
+        iframe[2] = ("sec-fetch-dest", "iframe");
+        assert!(!serves_review("GET", REVIEW_PATH, with(&iframe)));
+        for method in ["POST", "HEAD"] {
+            assert!(
+                !serves_review(method, REVIEW_PATH, with(&navigation)),
+                "{method}"
+            );
+        }
+        assert!(!serves_review(
+            "GET",
+            "/__witm/ytfilter/other",
+            with(&navigation)
+        ));
+        // Both hosts are in the request scope; the decision is the host's
+        // nowhere else.
+        assert!(request_scope().contains("'m.youtube.com'"));
+        assert!(request_scope().contains("'www.youtube.com'"));
     }
 
     #[test]
