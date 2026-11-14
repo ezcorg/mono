@@ -494,8 +494,14 @@ impl Served {
     /// (host review, 3): the session is fine, and other calls of the plugin
     /// may be on it. Released when the last call using it ends, if its
     /// socket still stands.
-    async fn forget(&self, which: Which) {
-        let mut opened = self.slot(which).lock().await;
+    ///
+    /// Within the call's deadline (host review, 4): a slot another call
+    /// holds (opening a session on a stalled daemon) is left as it is; that
+    /// call finds out for itself.
+    async fn forget(&self, which: Which, until: Instant) {
+        let Ok(mut opened) = tokio::time::timeout_at(until, self.slot(which).lock()).await else {
+            return;
+        };
         if let Some(old) = opened.take() {
             old.session.stale.store(true, Ordering::Release);
         }
@@ -560,13 +566,17 @@ impl Served {
     /// frame: the daemon is asked what it holds. A grant it no longer holds
     /// was revoked mid-stream; one it holds, or no answer, is a stream that
     /// broke.
-    async fn why_ended(&self, token: &str) -> ServiceError {
-        match self.icanhaz.held().await {
-            Ok(holdings) if !holdings.grants.iter().any(|g| g.token == token) => gone(),
-            Ok(_) => ServiceError::Unreachable(
+    ///
+    /// Asked within the call's own deadline (host review, 4): the call
+    /// takes no longer than it may, whatever happens after its stream.
+    async fn why_ended(&self, token: &str, until: Instant) -> ServiceError {
+        match tokio::time::timeout_at(until, self.icanhaz.held()).await {
+            Ok(Ok(holdings)) if !holdings.grants.iter().any(|g| g.token == token) => gone(),
+            Ok(Ok(_)) => ServiceError::Unreachable(
                 "the completion ended before icanhaz said how it went".to_string(),
             ),
-            Err(err) => ServiceError::Unreachable(format!("{err:#}")),
+            Ok(Err(err)) => ServiceError::Unreachable(format!("{err:#}")),
+            Err(_elapsed) => too_late("how the completion ended"),
         }
     }
 }
@@ -655,7 +665,7 @@ impl InferenceClient {
             Ok(answer) => answer,
             Err(err) => {
                 if matches!(err, CallError::Unreachable(_)) {
-                    served.forget(Which::Inference).await;
+                    served.forget(Which::Inference, until).await;
                 }
                 return Err(unreachable(err));
             }
@@ -696,7 +706,7 @@ impl InferenceClient {
             }
             let ended = match ended {
                 Some(ended) => ended,
-                None => Err(served.why_ended(&token).await),
+                None => Err(served.why_ended(&token, until).await),
             };
             // A caller that went away does not want it.
             let _ = done_tx.send(ended);
@@ -744,7 +754,7 @@ impl InferenceClient {
             Ok(listed) => listed,
             Err(err) => {
                 if matches!(err, CallError::Unreachable(_)) {
-                    served.forget(Which::Inference).await;
+                    served.forget(Which::Inference, until).await;
                 }
                 return Err(unreachable(err));
             }
@@ -948,7 +958,7 @@ impl AnnotatorClient {
                 // Refused by the router, or the daemon is away: asked which.
                 let why = served.annotate_refused(token, until).await;
                 if matches!(why, ServiceError::Unreachable(_)) {
-                    served.forget(Which::Annotate).await;
+                    served.forget(Which::Annotate, until).await;
                 }
                 return Err(why);
             }
@@ -1510,6 +1520,39 @@ mod tests {
             ended,
             Some(Err(ServiceError::Capability(CapabilityError::Unavailable)))
         ));
+    }
+
+    /// A daemon that accepts and never answers.
+    async fn silent() -> (Arc<Served>, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let held = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                kept.push(socket);
+            }
+        });
+        (Served::new(Icanhaz::tcp(addr), None, "@ezco/test@0"), held)
+    }
+
+    /// Host review, 4: asking why a stream ended, and forgetting a session,
+    /// are bounded by the call's own deadline, not one of their own.
+    #[tokio::test]
+    async fn the_aftermath_of_a_call_keeps_to_its_deadline() {
+        let (served, _held) = silent().await;
+        let t = Instant::now();
+        let why = served.why_ended("t", t + Duration::from_millis(100)).await;
+        assert!(matches!(why, ServiceError::Unreachable(_)), "{why:?}");
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        // The slot held (by a call opening a session on a stalled daemon).
+        let _locked = served.annotate.lock().await;
+        let t = Instant::now();
+        served
+            .forget(Which::Annotate, t + Duration::from_millis(100))
+            .await;
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     }
 
     #[test]
