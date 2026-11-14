@@ -125,3 +125,80 @@ async fn iroh_peer_redeems_a_certificate_bound_to_its_key() {
     .await
     .expect("test timed out");
 }
+
+/// The server's direct address on loopback (IPv4).
+fn loopback_of(ep: &Endpoint) -> std::net::SocketAddr {
+    let port = ep
+        .addr()
+        .ip_addrs()
+        .find(|a| a.is_ipv4())
+        .expect("an IPv4 address")
+        .port();
+    std::net::SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+/// Host review of the iroh stream, item 1. As found, the accept loop awaited
+/// each QUIC handshake before taking the next connection, so one host that
+/// sends its ClientHello and then goes silent (here: a UDP relay that passes
+/// the client's packets to the daemon and drops every answer) held every
+/// later connection for the handshake's idle timeout. Now each handshake
+/// runs on its own, bounded, and an honest peer connects at once.
+#[tokio::test]
+async fn a_peer_silent_mid_handshake_does_not_hold_up_others() {
+    let key = ezcap::Keypair::generate().expect("key");
+    let store: Arc<Mutex<GrantStore>> = GrantStore::shared();
+    store.lock().unwrap().set_identity(key.clone());
+    let provider = BrokerProvider::new(store, Consent::AutoApprove, Pairings::shared());
+    let server_ep = Endpoint::builder(Minimal)
+        .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
+        .alpns(vec![IROH_ALPN.to_vec()])
+        .bind()
+        .await
+        .expect("bind broker endpoint");
+    let server_id = server_ep.id();
+    let server_udp = loopback_of(&server_ep);
+    let server = tokio::spawn(serve_iroh(server_ep, provider));
+
+    // The silent host: a one-way relay in front of the daemon.
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let relay_addr = relay.local_addr().expect("addr");
+    let upstream = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let one_way = tokio::spawn(async move {
+        let mut up = vec![0u8; 65_536];
+        let mut down = vec![0u8; 65_536];
+        loop {
+            tokio::select! {
+                Ok((n, _from)) = relay.recv_from(&mut up) => {
+                    let _ = upstream.send_to(&up[..n], server_udp).await;
+                }
+                // The daemon's answers are read and dropped.
+                Ok(_) = upstream.recv_from(&mut down) => {}
+            }
+        }
+    });
+    let silent_ep = Endpoint::builder(Minimal).bind().await.expect("bind");
+    let silent = tokio::spawn(async move {
+        let addr = iroh::EndpointAddr::from_parts(server_id, [iroh::TransportAddr::Ip(relay_addr)]);
+        let _ = silent_ep.connect(addr, IROH_ALPN).await;
+    });
+    // Let the silent handshake reach the daemon first.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let honest = Endpoint::builder(Minimal).bind().await.expect("bind");
+    let addr = iroh::EndpointAddr::from_parts(server_id, [iroh::TransportAddr::Ip(server_udp)]);
+    let conn = tokio::time::timeout(Duration::from_secs(3), honest.connect(addr, IROH_ALPN))
+        .await
+        .expect("connected within 3 s despite the silent host")
+        .expect("connected");
+    let identity = client::identity(&Client::from(conn), ())
+        .await
+        .expect("answered");
+    assert_eq!(identity, key.public().to_string());
+    silent.abort();
+    one_way.abort();
+    server.abort();
+}
