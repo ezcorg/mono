@@ -486,7 +486,9 @@ async fn connect_remote(
                 // and plugins hold nothing at it until that changes.
                 OnRefusal::Auto { .. } => warn!(
                     url,
-                    "the user's icanhaz daemon refused witmproxy ({err:#}): plugins hold                      nothing there until that changes, and no child is started in its place                      (`--plugins-icanhaz child` is the way out)"
+                    "the user's icanhaz daemon refused witmproxy ({err:#}): plugins hold \
+                     nothing there until that changes, and no child is started in its place \
+                     (`--plugins-icanhaz child` is the way out)"
                 ),
             }
         }
