@@ -985,6 +985,25 @@ What differs from the design above, and why (item 2 of the mission).
   `--features embedded` build no longer exists.
 - **`check-packaged.sh`** runs in about ten seconds on what the gate builds,
   so `check-witmproxy.sh` runs it last. No `strace` in the dev shell: the
-  hidden trees are the proof. Without root it uses a user namespace, and
-  says it skipped where there is none.
+  hidden trees are the proof. Without root it uses a user namespace; where
+  there is none it fails, unless `CHECK_PACKAGED_ALLOW_SKIP=1`.
+
+### Reviews
+
+Host review 12 (H) and the critique of items 2 and 3 (A), fix round A.
+One commit each on `wip/m7a`; the daemon-side halves of H6 and H9 are the
+other builder's.
+
+| Finding | What changed |
+|---|---|
+| H6 = A8: `ICANHAZ_CAPABILITIES_DIR` reached the child | dropped from the child's environment allowlist |
+| H8 = A5, A6: `check-packaged.sh` | copies in the repository's `tmp/`, run from a tmpfs over the namespace's own `/tmp`; a `trap` kills the daemons (which `clean … &` had never killed: `$!` was a subshell) and removes the homes; no namespace fails unless `CHECK_PACKAGED_ALLOW_SKIP=1` |
+| H9: the refusal `warn!` lost its `\` continuations | restored |
+| A1: a test read the developer's `~/.icanhaz` | it names `off`; `start_mode` asserts under `cfg(test)` that `auto` comes with a home |
+| A2: a missing `--plugins-icanhaz-bin` became "none" | a failed start under `auto`, as under `child` |
+| A3: the pin depended on the home's spelling | `normalized_address` keys `unix:` by the canonical directory plus the socket's name; a relative path is refused, a relative home untrusted |
+| A10: the never-down rows were untested | outage with no binary, stale socket, recorded pin answered by another identity, corrupt pin store, the human refusing |
+| A11: an unreadable identity deleted the saved grants | warned; `Mirror::load` neither restores nor deletes under an unknown identity |
+| A12: the probe's identity was read twice | `Probe::Trusted` carries it, and the session pins it |
+| W1: `witm icanhaz …` | runs the `icanhaz` beside `witm` against this instance's daemon (starting none), as `ICANHAZ_DATA_DIR=<dir>` rather than `--daemon` (a per-subcommand flag, dialled without the operator check) |
 

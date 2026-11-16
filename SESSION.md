@@ -2322,15 +2322,17 @@ Store busy (`store-busy`), found while fixing:
 
 ### Mission 7, m7a `plugin add` on a fresh install (found on the way)
 
-- With no `--db-password`, a database that exists but has no recorded key
+- ~~With no `--db-password`, a database that exists but has no recorded key
   source (no `<app>.key-source`, no key) gets a fresh key file and marker
   created, then fails to open with SQLCipher's error, not the old "exists
-  but no password" message; the stray marker and key stay behind.
+  but no password" message; the stray marker and key stay behind.~~ Fixed
+  in fix round A (item 1, 3).
 - `services.json` is written with `std::fs::write` (umask mode), unlike the
   other files in the data directory; it holds only addresses.
-- A database key in the keychain (now also for a fresh `witm run` /
+- ~~A database key in the keychain (now also for a fresh `witm run` /
   `service install` on a desktop) is unreachable to a `--user` service
-  started at boot before the login keychain unlocks.
+  started at boot before the login keychain unlocks.~~ Fixed in fix round
+  A (item 1, 2): a new database's key is the key file.
 
 ## Mission 7, item 6 probe (found on the way)
 
@@ -2427,3 +2429,30 @@ Store busy (`store-busy`), found while fixing:
 - `icanhaz_client::own_uid` needs a Tokio reactor (`UnixStream::from_std`);
   `shipped::own_uid` works around it. `mux.rs` could use `peer_cred` on a
   std pair, or `rustix::process::geteuid`.
+
+## Mission 7, fix round A, witmproxy half (found on the way)
+
+- A CONNECT to witm's own proxy port is tunnelled blind to it, so the
+  inner connection's peer is loopback: a tenant resolver keyed by peer
+  address sees `127.0.0.1` for a client of another tenant (it could reach
+  the proxy directly before, but now no policy or plugin stands in the
+  way of the self-tunnel's port). Likewise the admin API sees witm's
+  loopback for anything tunnelled to the web port (as before).
+- The child `icanhazd`'s environment allowlist passes `HTTPS_PROXY` /
+  `HTTP_PROXY`: with witm as the system proxy (`--auto`), the child's
+  provider requests, API key included, go through witm's MITM, where a
+  plugin scoped to the provider's host sees them.
+- A second `witm run` on free ports (`:0`) starts beside the first and
+  takes over `services.json` and the operator token: nothing enforces one
+  proxy per instance.
+- `witm plugin add` falls back to writing the database directly whenever
+  the API cannot be reached, a running proxy notwithstanding (seen with
+  `HTTPS_PROXY` pointing at a dead port): the running proxy does not see
+  the plugin until a restart.
+- ezdb's lock files (`<app>.key-source.lock`, `<db>.lock`) stay in the data
+  directory; harmless, but new files there.
+- `witm icanhaz` arguments that look like witm's own flags (`--help`,
+  `--user`) need `--` before them.
+- `check-packaged.sh` as it was (any worktree not rebased on this round)
+  leaves an `icanhazd` and two `witm`s running after every run: `$!` of
+  `clean … &` is a subshell. Seen here as orphans of ppid 1.
