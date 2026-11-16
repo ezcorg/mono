@@ -221,11 +221,46 @@ fn missing(detail: impl Into<String>) -> KeyError {
     }
 }
 
+/// Take an exclusive lock on `<path>.lock`, creating it (`0600`) and its
+/// directory if missing; held until the returned file is dropped. Blocks
+/// while another process (or another open in this one) holds it.
+///
+/// Two commands started together on an empty data directory (`witm run &`
+/// then `witm plugin add`) would otherwise both find no marker and no key
+/// and make one each: the database could be encrypted with a key that is
+/// then overwritten in the marker's account, or the second failed on the
+/// key file's `create_new`. The lock file stays behind; removing it would
+/// race with a process about to take it.
+pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let lock_path = PathBuf::from(name);
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 fn resolve_recorded(marker: &PathBuf, sources: &[KeySource]) -> Result<Key, KeyError> {
     let marker_io = |source: std::io::Error| KeyError::Marker {
         path: marker.clone(),
         source,
     };
+    // One process at a time from here to the marker's write: the marker is
+    // read (again) only once the lock is held, so the second of two racing
+    // processes finds what the first recorded and uses its key.
+    let _serialised = lock_beside(marker).map_err(marker_io)?;
     let recorded = match std::fs::read_to_string(marker) {
         Ok(s) => Some(s.trim().to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -485,6 +520,30 @@ mod tests {
         let key = source.resolve().expect("resolves");
         assert_eq!(key.expose(), existing.expose());
         assert_eq!(std::fs::read_to_string(&marker).expect("marker"), "file\n");
+    }
+
+    #[test]
+    fn racing_first_resolves_agree_on_one_key() {
+        // The lock beside the marker serialises first use: every thread
+        // gets the key the first one made, and none fails on the key
+        // file's `create_new`.
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let source = recorded(
+                &dir.path().join("app.key-source"),
+                vec![KeySource::File(dir.path().join("app.key"))],
+            );
+            let keys: Vec<String> = std::thread::scope(|scope| {
+                let racing: Vec<_> = (0..8)
+                    .map(|_| scope.spawn(|| source.resolve().map(|k| k.expose().to_string())))
+                    .collect();
+                racing
+                    .into_iter()
+                    .map(|t| t.join().expect("no panic").expect("resolves"))
+                    .collect()
+            });
+            assert!(keys.windows(2).all(|w| w[0] == w[1]), "one key: {keys:?}");
+        }
     }
 
     /// Touches the real keychain, so it only runs on request:

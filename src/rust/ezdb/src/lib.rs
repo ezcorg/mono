@@ -90,7 +90,29 @@ impl Db {
     }
 
     /// Run an application's embedded migrations.
+    ///
+    /// One process at a time per database file: two processes migrating a
+    /// fresh database at once (`witm run &` then `witm plugin add`) both
+    /// find a migration unapplied and both run it, and the second fails on
+    /// a table the first made. An exclusive lock on `<database>.lock`
+    /// serialises them; the second then finds everything applied. An
+    /// in-memory database has no file and needs no lock.
     pub async fn migrate_with(&self, migrator: &sqlx::migrate::Migrator) -> Result<()> {
+        let (_, _, file): (i64, String, String) = sqlx::query_as("PRAGMA database_list")
+            .fetch_one(&self.pool)
+            .await
+            .context("find the database's file")?;
+        let _serialised = if file.is_empty() {
+            None
+        } else {
+            let path = std::path::PathBuf::from(&file);
+            Some(
+                tokio::task::spawn_blocking(move || key::lock_beside(&path))
+                    .await
+                    .context("wait for the migration lock")?
+                    .with_context(|| format!("lock {file} for its migrations"))?,
+            )
+        };
         migrator
             .run(&self.pool)
             .await

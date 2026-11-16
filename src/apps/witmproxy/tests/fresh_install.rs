@@ -306,3 +306,44 @@ async fn the_cli_reaches_its_own_proxy_without_the_environments_proxy() {
     );
     proxy.stop().await;
 }
+
+/// Two commands at once on an empty data directory (host review 12, H2):
+/// `witm run &` then `witm plugin add` is what an operator types. Both used
+/// to find no key and no marker and make one each (the database could end
+/// up encrypted with a key that was then lost, or the second failed on the
+/// key file's `create_new`), and both ran the first migrations at once.
+/// Here several `witm plugin list` (each resolves the key, opens the
+/// database, migrates) start together on a fresh home, a few times over;
+/// every one succeeds, and the database they made opens afterwards.
+#[tokio::test]
+async fn commands_started_together_on_an_empty_data_directory_agree_on_one_key() {
+    const ROUNDS: usize = 6;
+    const AT_ONCE: usize = 4;
+    let plugin = noop_plugin();
+    for round in 0..ROUNDS {
+        let machine = Machine::new();
+        let runs: Vec<_> = (0..AT_ONCE)
+            .map(|_| run_command(machine.witm(&["plugin", "list"])))
+            .collect();
+        for (i, (status, out)) in futures::future::join_all(runs)
+            .await
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                status.success(),
+                "round {round}, command {i}: `witm plugin list` failed:\n{out}"
+            );
+        }
+        let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+        assert!(
+            status.success(),
+            "round {round}: the database the racing commands made does not open:\n{out}"
+        );
+        let (status, listed) = machine.run_to_end(&["plugin", "list"]).await;
+        assert!(
+            status.success() && listed.contains("noop"),
+            "round {round}: `witm plugin list` after the add:\n{listed}"
+        );
+    }
+}
