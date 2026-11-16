@@ -13,7 +13,10 @@
 //! - `grants revoke` refuses the next call, and the application's change
 //!   feed hears of it;
 //! - who may not: the same calls over loopback TCP, from an application
-//!   session, from an iroh peer and from a page are refused;
+//!   session on the Unix socket, from an iroh peer and from a page (on
+//!   loopback TCP and on the Unix socket) are refused;
+//! - `applications remote <app> off` unbinds the application's live iroh
+//!   sessions;
 //! - `capability configure inference … kind=anthropic` types a bare value
 //!   by the declaration, and `kind=nonsense` is refused naming the values.
 //!
@@ -616,8 +619,12 @@ async fn only_the_operator_reaches_the_operator_interface() {
         assert!(ran.stderr.contains("socket"), "{args:?}: {}", ran.stderr);
     }
 
-    // An application session (on a loopback socket) and an iroh peer.
-    let app = MuxClient::connect(&daemon.url).await.expect("connect");
+    // An application session on the daemon's Unix socket, from this uid:
+    // witmproxy's real position, where an anonymous caller *is* the
+    // operator, so only the session makes it someone else (B9: as first
+    // written the session was on loopback TCP, where every caller is
+    // refused already, and the check could not fail). Then an iroh peer.
+    let app = MuxClient::connect(&daemon.unix).await.expect("connect");
     icanhaz_host::applications::session(
         &app,
         (),
@@ -674,6 +681,9 @@ async fn only_the_operator_reaches_the_operator_interface() {
     refused!(&peer, "an iroh peer");
     let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
     refused!(&page, "a page");
+    // A caller presenting an `Origin` on the operator's own socket.
+    let page = MuxClient::as_page(&daemon.unix, "https://notes.example.com").expect("url");
+    refused!(&page, "a page on the Unix socket");
 
     // Nothing changed: the grant is live, its scope as it was, alpha
     // still local-only.
