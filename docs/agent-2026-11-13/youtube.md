@@ -599,3 +599,186 @@ One round, ten findings (`m6-youtube-fix.md`), each with a test:
 - **Privacy**: `log-removals` (`ids` by default: id, labels, surface;
   `full`; `off`); the README says what is stored, how long and who reads
   it.
+
+## Mission 7: unreachable means unfiltered, and the page says so
+
+Status: design (2026-11-16), before the code. The maintainer's answer to
+question 7 of mission 6.
+
+### What changes in the plugin
+
+- **icanhaz unreachable: the feed passes untouched.** The plugin no
+  longer filters from its own store. `d/<rubric>/<id>` stays only as the
+  "seen before" mark the fresh-asks cap needs; nothing reads a verdict
+  from it.
+- **Every response whose filter was not in force for a reason the user
+  would want to know carries a notice**, one fixed sentence chosen by an
+  enum in the plugin. Never text from the daemon, the model or the page.
+
+| reason (`filter::Off`) | when | the sentence |
+|---|---|---|
+| `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
+| `Refused` | no annotator was handed out, or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| `Budget` | denied for the budget, where the outcome says so (else it reads as `Refused`) | `ytfilter is off: today's budget is spent.` |
+| `Unusable` | the provider failed or its replies could not be used (`failed`) | `ytfilter is off: the model's replies could not be used.` |
+| `AsksCap` | fresh items were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
+
+  Precedence in that order when several hold. **Not a reason:** `pending`
+  (the answer is still coming and the next load has it; a notice on every
+  cold page would be noise), a response with no feed in it, a request the
+  plugin does not act on (another site's), and `mode: mark`.
+- What the plugin cannot say: when the host did not run it at all (its
+  breaker tripped, or the host recovered from its failure: recovery.md).
+  Then nothing is filtered and nothing is shown; the proxy's log and
+  `witm plugin list` say it.
+
+### How a sentence gets into YouTube's page
+
+Constraints, to be confirmed live before the code is settled: YouTube
+sends a nonce-based `script-src` and `require-trusted-types-for`; after
+the first document nearly every feed arrives as a JSON continuation
+(`youtubei/v1/search|browse|next`), which no injected element or script
+in the document would learn about without wrapping the page's `fetch`.
+
+**Chosen: the notice is data, not markup.** The plugin already rewrites
+the feed's JSON, in the document (`ytInitialData`) and in continuations.
+It inserts one extra entry at the head of the list it filtered: a
+renderer YouTube's own client knows how to draw as a line of text (the
+candidates, to be tried live in this order: `messageRenderer` inside an
+`itemSectionRenderer`, `infoPanelContainerRenderer`,
+`backgroundPromoRenderer`; mobile has `messageRenderer` too). So:
+
+- no script and no style of ours runs in the page, and CSP and trusted
+  types have nothing to refuse;
+- single-page navigation needs nothing: each response says for itself
+  whether it was filtered, and a response that was filtered carries no
+  notice ("gone when the filter is back");
+- **fail to nothing**: a renderer the client stops knowing is skipped by
+  it (to be shown live with a made-up renderer name); the insertion goes
+  through the same encode-then-parse-again check as a removal, and any
+  doubt returns the original bytes. A surface with no working candidate
+  gets no notice, said in the table below.
+
+Rejected: an element injected into the document (stale after the first
+navigation; needs script to update); a script with the page's nonce
+(works until the page's `fetch` wrapper or trusted types change; runs
+our code in YouTube's origin); prefixing the first video's title (always
+draws, but lies about a video).
+
+Method for the live check: first without the proxy, Playwright's
+`page.route` rewriting YouTube's real responses in Chromium to try each
+candidate on desktop search, a search continuation, watch-next and the
+mobile search; then the plugin through witmproxy with each reason
+provoked (daemon stopped; annotator revoked with `icanhaz grants
+revoke`; a `state.day_tokens` budget of one; `fresh-asks-per-minute` of
+1; the rubric's model pointed at a backend that answers nonsense), a
+screenshot of each in `shots/`.
+
+### Hostile parties
+
+- **YouTube's page** can read the notice, as it can see that items are
+  missing: nothing new is disclosed beyond which of five states holds.
+- **Another site** cannot cause a notice: the plugin does not act on
+  cross-site requests (m73), so nothing it requests is annotated, and
+  the cap it could once exhaust is counted on the user's own requests.
+- **A hostile daemon or model** chooses among five fixed sentences at
+  most; no byte of theirs reaches the page.
+- **A hostile uploader** cannot make a notice appear or disappear by a
+  title: reasons are outcomes of the call, not content.
+
+## Mission 7: plugin pages on the proxy's own origin
+
+Status: design (2026-11-16), before the code.
+
+### Problem
+
+A plugin can only answer requests in its own scope, so ytfilter's review
+page is `https://www.youtube.com/__witm/ytfilter/review`: on the origin
+of the site it filters, readable by that site's service worker, and
+authenticated by nothing but "came through the proxy".
+
+### What "the admin UI" is
+
+witmproxy's web server (`src/web`) is an API under bearer tokens (a JWT
+from `/api/auth/login`, checked by `jwt_auth` and `acl_check`), Swagger,
+a landing page and the certificate download. There is no browser
+session and no cookie, and its CORS allows any origin, which is sound
+only because no credential is ambient. Plugin pages must not change
+that.
+
+### Design
+
+**Asked for like any admin resource.**
+`GET /api/plugins/{namespace}/{name}/pages/{*path}` behind `jwt_auth`
+and `acl_check`, as plugin management is. `witm plugin page <id>
+[<path>]` fetches it with the CLI's credential and prints it.
+
+**Opened in a browser by a ticket.** A browser navigation carries no
+bearer token, and adding a cookie session would add an ambient
+credential to an origin that allows every origin to call it. So
+`witm plugin page <id> <path> --open` asks the API (authenticated) for
+a ticket: `POST /api/plugins/{namespace}/{name}/pages/tickets
+{path}` returns `https://<web origin>/plugin-pages/<ticket>`, 256 random
+bits, bound to that plugin and path, good for five minutes, at most 64
+alive. `GET /plugin-pages/<ticket>` needs no header: the URL is the
+credential, for one page of one plugin for five minutes.
+
+**Delivered to exactly one plugin, as a request event.** No WIT change.
+The host builds a `request` event for `GET
+https://pages.witm.invalid/<path>` (`.invalid` can never be a site:
+RFC 6761) with a fixed header set and none of the caller's (no
+`Authorization`, no cookie, no address), and calls `handle` on the
+named plugin only: not the chain, so no other plugin sees another's
+page or its request. The plugin must hold a `handle-event(request)`
+grant whose scope admits that request, so serving pages is something a
+manifest asks for, an install consents to and icanhaz can revoke, like
+every other event. The plugin answers with a response, as it answers a
+request in its scope today. Anything else (the request handed back,
+`none`, an error, a timeout) is a 404 or 502 with a fixed body.
+
+**The proxy never carries that name.** A client's `CONNECT` or request
+for `*.witm.invalid` is refused by the proxy before any plugin's scope
+is consulted, so a web page cannot make the user's browser produce a
+page request, and a plugin cannot tell a forged one from a real one
+because there are none.
+
+**Confined.** The host, not the plugin, writes the response:
+
+- status 200 only (else the fixed 404/502); body at most 1 MiB;
+- `content-type` from an allowlist (`text/html`, `text/plain`,
+  `application/json`, each `charset=utf-8`); every other header of the
+  plugin's dropped (no `Set-Cookie`, no `Location`, no CSP of its own);
+- `Content-Security-Policy: sandbox; default-src 'none'; style-src
+  'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none';
+  frame-ancestors 'none'`. `sandbox` with no allowances gives the
+  document an opaque origin: no script, no forms, no storage, and not
+  the web UI's origin, so Swagger's stored token and the API are out of
+  reach even if a script could run;
+- `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: no-store`, `Cross-Origin-Resource-Policy: same-origin`.
+
+**What a hostile plugin's page can do:** show text, inline-styled
+markup, `data:` images and links (a link the user clicks leaves the
+page, with no referrer); so it can lie and it can phish, as its log
+lines can. **What it cannot:** run script; load, post or frame
+anything; read or set cookies or storage of the web UI's origin; see
+the caller's token or address; see or answer another plugin's page;
+redirect; serve more than 1 MiB or hold the request past `--timeout-ms`;
+be reached by a web page through the proxy.
+
+### What moves
+
+ytfilter's review page: the `request` scope becomes the reserved host
+and `/review`, the `sec-fetch` checks go (there is no site to hide
+from), and nothing is answered on YouTube's origin any more (test: the
+old path reaches the upstream). noshorts answers nothing on YouTube's
+origin today (its "score" is a module, not an endpoint): nothing to
+move; said so the question is closed.
+
+### Not in this design
+
+Pages that link to each other or load their own assets (each needs a
+ticket; a per-plugin page session would be a cookie); `POST` to a
+plugin page (the review page is read-only); a page event kind of its own
+in the plugin WIT (cleaner than a reserved host, and a WIT bump that
+would stop every held `witmproxy:host` grant: W2).
