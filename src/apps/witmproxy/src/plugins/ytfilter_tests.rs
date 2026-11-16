@@ -873,7 +873,10 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
     }
 
     // The policy is edited at the tray: icanhaz's verdict on the next load
-    // replaces the plugin's, both ways, with no model call (finding 1).
+    // replaces the plugin's, both ways (finding 1). The model is asked
+    // once: the low-effort Short's record was judged in a batch, and a
+    // stored batch record that starts to act is confirmed alone before it
+    // is returned (m73, finding 3). Nothing else is asked again.
     let tasks = served.annotate_tasks_started();
     configure_rubric(&under.configure, LOW_EFFORT).await;
     let body = fetch(&t.client, t.port, DESKTOP_HTML).await;
@@ -883,7 +886,11 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
         without(&original, &[TANKERS.to_string()]),
         "the clickbait comes back, the low-effort Short goes"
     );
-    assert_eq!(served.annotate_tasks_started(), tasks, "no model call");
+    assert_eq!(
+        served.annotate_tasks_started(),
+        tasks + 1,
+        "one model call: the Short confirmed alone"
+    );
     configure_rubric(&under.configure, POLICY).await;
 
     // `mark`: nothing removed, the titles of what would be prefixed.
@@ -908,8 +915,8 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
     }
     assert_eq!(
         served.annotate_tasks_started(),
-        tasks,
-        "still no model call"
+        tasks + 1,
+        "no model call since the Short's"
     );
 
     // The daemon stops: a page decided before is filtered from the
