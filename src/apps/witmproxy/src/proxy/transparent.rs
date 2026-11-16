@@ -12,6 +12,7 @@ use crate::events::Event;
 use crate::events::connect::Connect;
 use crate::plugins::registry::PluginRegistry;
 use crate::proxy::egress::{Client, Egress, UpstreamClients};
+use crate::proxy::own::OwnListeners;
 use crate::proxy::tenant::TenantContext;
 use crate::proxy::tenant_resolver::TenantResolver;
 use crate::proxy::{is_closed, parse_authority_host_port, run_tls_mitm};
@@ -29,6 +30,9 @@ pub struct TransparentProxy {
     config: TransparentProxyConfig,
     shutdown_notify: Arc<Notify>,
     netfilter: Option<NetfilterManager>,
+    /// The explicit proxy's listeners: a connection whose original
+    /// destination is one of them is passed through, never intercepted.
+    own: Option<Arc<OwnListeners>>,
 }
 
 impl TransparentProxy {
@@ -51,7 +55,15 @@ impl TransparentProxy {
             config,
             shutdown_notify,
             netfilter: None,
+            own: None,
         }
+    }
+
+    /// Pass connections to `own` (this witm's web server and proxy) through
+    /// blind, as the explicit proxy does ([`crate::proxy::own`]).
+    pub fn with_own_listeners(mut self, own: Arc<OwnListeners>) -> Self {
+        self.own = Some(own);
+        self
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> {
@@ -93,6 +105,7 @@ impl TransparentProxy {
         let tenant_resolver = self.tenant_resolver.clone();
         let upstream = self.upstream.clone();
         let egress = self.egress.clone();
+        let own = self.own.clone();
 
         tokio::spawn(async move {
             loop {
@@ -107,6 +120,7 @@ impl TransparentProxy {
                                 let tenant_resolver = tenant_resolver.clone();
                                 let upstream = upstream.clone();
                                 let egress = egress.clone();
+                                let own = own.clone();
 
                                 tokio::spawn(async move {
                                     let tenant_ctx =
@@ -118,6 +132,7 @@ impl TransparentProxy {
                                         plugin_registry,
                                         upstream,
                                         egress,
+                                        own,
                                         tenant_ctx,
                                     ).await
                                         && !is_closed(&e) {
@@ -369,6 +384,10 @@ async fn should_intercept(
 /// Handle a single transparent connection. Peeks to determine if it's TLS or plain HTTP.
 /// For TLS connections where plugins match (via Connect event on SNI hostname),
 /// delegates to the shared `run_tls_mitm` pipeline. Otherwise forwards raw TCP.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is one piece of the accept loop's shared state; a struct for them would be used here only"
+)]
 async fn handle_transparent_connection(
     mut stream: TcpStream,
     peer: SocketAddr,
@@ -376,6 +395,7 @@ async fn handle_transparent_connection(
     plugin_registry: Option<Arc<PluginRegistry>>,
     upstream: Arc<UpstreamClients>,
     egress: Arc<Egress>,
+    own: Option<Arc<OwnListeners>>,
     tenant_ctx: TenantContext,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let client = Client::from(&tenant_ctx);
@@ -410,6 +430,12 @@ async fn handle_transparent_connection(
         }
         other => other,
     };
+    // Bound for this witm itself (its admin API, its proxy): passed through
+    // to where it was going, never shown to a plugin.
+    let to_us = target
+        .zip(own.as_deref())
+        .and_then(|(t, own)| own.find_addr(t))
+        .is_some();
 
     if peek_buf[0] == 22 {
         // TLS ClientHello -- peek enough to extract SNI. We use a single 16KB
@@ -446,7 +472,7 @@ async fn handle_transparent_connection(
                 .unwrap_or_else(|| "?".into())
         );
 
-        if should_intercept(&plugin_registry, &hostname, &tenant_ctx).await {
+        if !to_us && should_intercept(&plugin_registry, &hostname, &tenant_ctx).await {
             // Plugin(s) want this connection — run the full MITM pipeline.
             // The upstream is dialed by name, so its certificate is checked
             // against the name the client asked for; a client that pointed

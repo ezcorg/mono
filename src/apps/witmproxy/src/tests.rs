@@ -322,3 +322,67 @@ async fn an_upstream_failing_mid_body_fails_the_clients_read_behind_a_rewriting_
     }
     Ok(())
 }
+
+/// Traffic to the proxy's own listeners is tunnelled blind (host review 12,
+/// H1): a plugin scoped to every host (`connect`, `request`, `response`,
+/// `inbound-content`: the test component marks every request and response
+/// it sees with a `witmproxy` header, and every HTML body with a comment)
+/// sees nothing of a request through the proxy to its web port, and the
+/// request still succeeds. Nor is a tunnel to the proxy port intercepted.
+#[tokio::test]
+async fn traffic_to_the_proxys_own_listeners_is_never_shown_to_a_plugin() -> Result<()> {
+    let (mut proxy, registry, ca, _config, _temp_dir) = create_witmproxy().await?;
+    proxy.start().await?;
+    register_test_component(&registry).await?;
+    let proxy_addr = proxy.proxy_listen_addr().expect("the proxy has started");
+    let web = proxy.web_listen_addr().expect("the web server has started");
+    let client = create_client(ca.clone(), &format!("http://{proxy_addr}"), Protocol::Http1).await;
+
+    // The plugin is live: an ordinary destination gets its marks.
+    let target = create_json_echo_server("127.0.0.1", None, ca, Protocol::Http1).await;
+    let control = client
+        .get(format!(
+            "https://127.0.0.1:{}/x",
+            target.listen_addr().port()
+        ))
+        .send()
+        .await?;
+    assert!(
+        control.headers().contains_key("witmproxy"),
+        "the test component marks what it intercepts"
+    );
+
+    for path in ["/", "/api/health"] {
+        let resp = client
+            .get(format!("https://127.0.0.1:{}{path}", web.port()))
+            .send()
+            .await?;
+        assert!(resp.status().is_success(), "{path}: {}", resp.status());
+        assert!(
+            !resp.headers().contains_key("witmproxy"),
+            "{path}: a plugin saw the response"
+        );
+        let body = resp.text().await?;
+        assert!(
+            !body.contains("Processed by `wasm-test-component`"),
+            "{path}: a plugin saw the body"
+        );
+    }
+
+    // TLS inside a tunnel to the proxy's own (plaintext) port fails when it
+    // is tunnelled blind; intercepted, it came back as a 502 the plugin had
+    // marked.
+    if let Ok(resp) = client
+        .get(format!("https://127.0.0.1:{}/", proxy_addr.port()))
+        .send()
+        .await
+    {
+        assert!(
+            !resp.headers().contains_key("witmproxy"),
+            "a tunnel to the proxy port was intercepted: {}",
+            resp.status()
+        );
+    }
+    target.shutdown().await;
+    Ok(())
+}

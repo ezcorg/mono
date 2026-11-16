@@ -13117,6 +13117,7 @@ dependencies = [
  "jsonwebtoken",
  "libc",
  "libsqlite3-sys",
+ "local-ip-address",
  "notify",
  "opentelemetry",
  "opentelemetry-otlp",

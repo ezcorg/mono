@@ -30,7 +30,6 @@ use wasmtime_wasi_http::WasiHttpView;
 use wasmtime_wasi_http::p3::bindings::http::types::ErrorCode;
 use wasmtime_wasi_http::p3::{Request as WasiRequest, Response as WasiResponse};
 
-use std::sync::OnceLock;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -41,6 +40,7 @@ use hyper_util::{rt::TokioExecutor, rt::TokioIo};
 
 pub mod egress;
 pub mod netfilter;
+pub mod own;
 pub mod tenant;
 pub mod tenant_resolver;
 pub mod transparent;
@@ -117,11 +117,9 @@ pub struct ProxyServer {
     /// Who may dial what: the instance's policy and the tenants'.
     egress: Arc<egress::Egress>,
     shutdown_notify: Arc<Notify>,
-    /// Local bind address of our own management web server, if known.
-    /// Connections targeting this port are short-circuited to a direct
-    /// loopback connection so the management UI keeps working when the
-    /// system proxy is enabled and the user opens it via a public hostname.
-    management_addr: Arc<OnceLock<SocketAddr>>,
+    /// Where this witm's own listeners are bound: traffic to them is
+    /// tunnelled blind, never intercepted ([`own`]).
+    own: Arc<own::OwnListeners>,
 }
 
 impl ProxyServer {
@@ -147,7 +145,7 @@ impl ProxyServer {
             upstream,
             egress,
             shutdown_notify: Arc::new(Notify::new()),
-            management_addr: Arc::new(OnceLock::new()),
+            own: Arc::new(own::OwnListeners::default()),
         })
     }
 
@@ -178,25 +176,18 @@ impl ProxyServer {
         self.listen_addr
     }
 
-    /// Tell the proxy where its own management web server is listening.
-    /// Connections to that port are then routed directly to loopback
-    /// instead of being treated as ordinary upstream traffic — without
-    /// this, opening the management UI through the system proxy loops
-    /// (or fails) because the proxy has no idea the destination is itself.
+    /// Tell the proxy where its own management web server is listening:
+    /// a tunnel to it is blind and dials it directly ([`own`]), so the
+    /// management UI works through the proxy, under a public host name of
+    /// this machine too, and no plugin sees the admin API's traffic.
     pub fn set_management_addr(&self, addr: SocketAddr) {
-        let _ = self.management_addr.set(addr);
+        self.own.set_web(addr);
     }
 
-    /// If `authority` targets our own management server's port, return the
-    /// loopback host:port that should be used as the actual upstream.
-    fn rewrite_management_authority(&self, authority: &str) -> Option<String> {
-        let mgmt = self.management_addr.get()?;
-        let (_, port) = parse_authority_host_port(authority, 0).ok()?;
-        if port == mgmt.port() {
-            Some(format!("127.0.0.1:{}", mgmt.port()))
-        } else {
-            None
-        }
+    /// This proxy's own listeners (shared with the transparent proxy, which
+    /// passes traffic to them through blind as well).
+    pub fn own_listeners(&self) -> Arc<own::OwnListeners> {
+        Arc::clone(&self.own)
     }
 
     /// Starts the server: binds the listener and spawns the accept loop.
@@ -214,7 +205,9 @@ impl ProxyServer {
         let listener = TcpListener::bind(bind_addr).await?;
 
         // Store the actual bound address
-        self.listen_addr = Some(listener.local_addr()?);
+        let bound = listener.local_addr()?;
+        self.listen_addr = Some(bound);
+        self.own.set_proxy(bound);
         let shutdown = self.shutdown_notify.clone();
         let server = self.clone();
 
@@ -416,18 +409,38 @@ impl ProxyServer {
                 ));
             }
 
-            // If this CONNECT is targeting our own management server (matched
-            // by port), rewrite the upstream authority to loopback so the
-            // tunnel terminates locally instead of looping back through the
-            // system proxy or hitting an unreachable public hostname.
-            let mut is_management_loopback = false;
-            if let Some(loopback) = self.rewrite_management_authority(&authority) {
+            // A CONNECT to one of this proxy's own listeners is tunnelled
+            // blind to it, never intercepted ([`own`]): the CLI's requests
+            // to the admin API carry the operator token, and a browser on
+            // another device reaches the admin API and the CA download this
+            // way. The web server is dialed whatever the policy says, as it
+            // always was (the management UI must stay reachable); a tunnel
+            // to the proxy port is judged like any other.
+            let client = egress::Client::from(tenant_ctx);
+            let own = match parse_authority_host_port(&authority, 443) {
+                Ok((host, port)) => self.own.find(&host, port).await,
+                Err(_) => None,
+            };
+            let mut resolved: Option<Vec<SocketAddr>> = None;
+            if let Some((which, dial)) = own {
                 debug!(
-                    "CONNECT authority {} matches management port; rewriting to {}",
-                    authority, loopback
+                    "CONNECT {authority} is to this proxy's {which:?} listener: blind to {dial}"
                 );
-                authority = loopback;
-                is_management_loopback = true;
+                if which == own::OwnListener::Proxy
+                    && !self.egress.is_permissive()
+                    && !self
+                        .egress
+                        .decide(&client, None, Some(dial.ip()), dial.port())
+                        .is_permit()
+                {
+                    let decision = self
+                        .egress
+                        .decide(&client, None, Some(dial.ip()), dial.port());
+                    warn!("Refusing CONNECT {}: {}", authority, decision);
+                    return Ok(plain_response(StatusCode::FORBIDDEN, decision.to_string()));
+                }
+                authority = dial.to_string();
+                resolved = Some(vec![dial]);
             }
 
             // A tunnel the policy forbids is refused here, before the 200,
@@ -435,12 +448,10 @@ impl ProxyServer {
             // each address judged, and the addresses that may be dialed are
             // handed to the tunnel. With no policy in force there is nothing
             // to judge and the dial happens as it always did.
-            let client = egress::Client::from(tenant_ctx);
             let port = parse_authority_host_port(&authority, 443)
                 .map(|(_, p)| p)
                 .unwrap_or(443);
-            let mut resolved: Option<Vec<SocketAddr>> = None;
-            if !is_management_loopback
+            if own.is_none()
                 && !self.egress.is_permissive()
                 && let Ok((host, port)) = parse_authority_host_port(&authority, 443)
             {
@@ -453,10 +464,9 @@ impl ProxyServer {
                 }
             }
 
-            // Check if any plugins want to handle this connection. Skip the
-            // plugin path entirely for management-loopback so the UI bytes
-            // aren't fed through MITM.
-            let should_mitm = if is_management_loopback {
+            // Check if any plugins want to handle this connection; never
+            // for our own listeners, whose bytes no plugin may see.
+            let should_mitm = if own.is_some() {
                 false
             } else {
                 self.handle_connect(&authority, tenant_ctx).await
@@ -540,19 +550,38 @@ impl ProxyServer {
         strip_proxy_headers(req.headers_mut());
         // TODO: plugin: on_request(&mut req, &conn).await, for tenant_ctx.
 
-        // Short-circuit plain HTTP requests that target our own management
-        // server's port: rewrite the URI's authority to 127.0.0.1 so the
-        // upstream client talks to ourselves instead of trying to resolve
-        // the public hostname.
-        if let Some(authority) = req.uri().authority().map(|a| a.as_str().to_string())
-            && let Some(loopback) = self.rewrite_management_authority(&authority)
-        {
+        // A plain HTTP request for our own management server, under any
+        // address of this machine ([`own`]): the authority is rewritten to
+        // the listener so the upstream client talks to ourselves instead of
+        // trying to resolve a public host name. (No plugin sees plain HTTP
+        // requests yet, see the TODO above; this path has none to skip.)
+        let own_web = match req.uri().authority() {
+            Some(a) => match self
+                .own
+                .find(
+                    a.host(),
+                    a.port_u16()
+                        .unwrap_or(if req.uri().scheme_str() == Some("https") {
+                            443
+                        } else {
+                            80
+                        }),
+                )
+                .await
+            {
+                Some((own::OwnListener::Web, dial)) => Some((a.as_str().to_string(), dial)),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some((authority, dial)) = own_web {
             let path_and_query = req
                 .uri()
                 .path_and_query()
                 .map(|p| p.as_str().to_string())
                 .unwrap_or_else(|| "/".to_string());
             let scheme = req.uri().scheme_str().unwrap_or("http").to_string();
+            let loopback = dial.to_string();
             if let Ok(new_uri) = hyper::Uri::builder()
                 .scheme(scheme.as_str())
                 .authority(loopback.as_str())

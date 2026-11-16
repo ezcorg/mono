@@ -144,6 +144,12 @@ impl WitmProxy {
         self.proxy_server.as_ref().and_then(|s| s.listen_addr())
     }
 
+    /// The proxy's own listeners (after `start()`), for the transparent
+    /// proxy to pass traffic to them through blind as well.
+    pub fn own_listeners(&self) -> Option<Arc<proxy::own::OwnListeners>> {
+        self.proxy_server.as_ref().map(ProxyServer::own_listeners)
+    }
+
     /// Get the web server listen address (only available after start() is called)
     pub fn web_listen_addr(&self) -> Option<SocketAddr> {
         self.web_server.as_ref().and_then(|s| s.listen_addr())
@@ -216,8 +222,8 @@ impl WitmProxy {
         if let Some(resolver) = &self.tenant_resolver {
             proxy_server = proxy_server.with_tenant_resolver(Arc::clone(resolver));
         }
-        // Tell the proxy where its own management server is so it can
-        // short-circuit traffic targeting that port back to loopback.
+        // Tell the proxy where its own management server is: traffic to it
+        // is tunnelled blind, straight to the listener (`proxy::own`).
         proxy_server.set_management_addr(web_addr);
         proxy_server.start().await?;
         let proxy_addr = proxy_server

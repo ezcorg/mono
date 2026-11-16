@@ -1388,6 +1388,9 @@ impl ResolvedCli {
                 self.config.transparent.clone(),
                 shutdown_notify,
             );
+            if let Some(own) = proxy.own_listeners() {
+                tp = tp.with_own_listeners(own);
+            }
             tp.start().await?;
             info!(
                 "Transparent proxy listening on {}",
