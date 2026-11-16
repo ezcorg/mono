@@ -875,3 +875,59 @@ ticket; a per-plugin page session would be a cookie); `POST` to a
 plugin page (the review page is read-only); a page event kind of its own
 in the plugin WIT (cleaner than a reserved host, and a WIT bump that
 would stop every held `witmproxy:host` grant: W2).
+
+### The live run of the notice (2026-11-16, 23:20 to 23:30Z)
+
+Chromium through witmproxy against the real site, logged out, the real
+model (`claude-haiku-5-5`), on the tree at `f7ffec8b` less item 4 (the
+binaries were item 6's own build). `live/notice.sh` and
+`live/notice-drive.mjs`; a fresh, empty data directory each time:
+`witm plugin add` first, then `witm run` with no icanhaz flag (`auto`
+found no daemon of the user's and started a child: the log's one line
+says so), no login anywhere.
+
+| state | how it was provoked | what the page drew | screenshot |
+|---|---|---|---|
+| in force | nothing; a search, then a reload after 45 s | no notice (a second search: 19 results, 14 after the reload, five removed with labels in the log) | [in force](shots/notice-live-in-force.jpg) |
+| fresh-asks cap | `fresh-asks-per-minute=1`, proxy restarted | `ytfilter: some new videos here were not checked (too many this minute).` | [cap](shots/notice-live-asks-cap.jpg) |
+| replies unusable | the rubric's model pointed at a stand-in provider that answers 501 (`icanhaz capability configure inference broken kind=anthropic base_url=http://127.0.0.1:18999 …`, then `annotate default model=broken-model`), a search and its reload | first load nothing (pending), reload: `ytfilter is off: the model's replies could not be used.` | [unusable](shots/notice-live-unusable.jpg) |
+| budget spent | `icanhaz grants narrow <inference handle> 'state.day_tokens < 1'` on the child's socket | `ytfilter is off: its grant at icanhaz was refused or revoked.` (a spent budget cannot be told from a refusal with the plugin WIT as it is) | [budget](shots/notice-live-budget.jpg) |
+| annotator revoked | `icanhaz grants revoke <annotator handle>` | the same sentence | [revoked](shots/notice-live-revoked.jpg) |
+| unreachable | the child daemon killed, the proxy left running | `ytfilter is off: icanhaz is not reachable.`, all 20 results present | [unreachable](shots/notice-live-unreachable.jpg) |
+
+The notice is one centred grey line above the results, in YouTube's own
+type. Nothing broke a page.
+
+What the run found, each sent to a fix round:
+
+- **A removal's solo confirmation was cut by the output bound.** The
+  annotator sized a one-item call at 1,280 output tokens, thinking
+  included; a reply was cut inside its `reason`, the strict parser
+  dropped the unterminated line, and the item read as `failed`. The
+  daemon's new debug line (item 5) showed it at once: `asked=1 parsed=0
+  reply_bytes=364 … excerpt={"i":0,"labels":{…},"reason":"The title and
+  description are generic superlatives …`. This is very likely also what
+  left a search unfiltered for ten minutes in mission 6's live session.
+- **One failed item made a filtered page say "ytfilter is off"**
+  ([the page](shots/notice-live-partial.jpg): five videos removed, and
+  the sentence above them). The code critique found the same from the
+  other side: an uploader whose title makes the model skip its line can
+  put that sentence on every page the video is on, for ten minutes. A
+  response where some items were decided needs a sentence that says
+  "some", not "off".
+- **With the budget spent, the reload showed no notice**: the first load
+  said "refused", the second read the items as pending.
+- In the same search (44 items, "woodworking joints") the batch calls
+  would have removed nine videos and all nine solo confirmations kept
+  them: judged alone the model is milder than in a batch of twenty. On a
+  clickbait-heavy search five of five-plus confirmations removed. The
+  confirmation is doing what it was built for; how much a batch's
+  context inflates labels is now visible and may deserve a look at the
+  rubric's prompt.
+- `witm plugin configure --set` on a running proxy says "restart the
+  daemon"; the setting is not live.
+
+Cost: 36 model calls, 66,551 tokens in and out together, at most 0.034
+USD (the daemon's settled figures, priced as output). `icanhaz grants
+list` on the child's socket showed the same spend against the grant:
+`day_tokens 37039` at the time it was read.
