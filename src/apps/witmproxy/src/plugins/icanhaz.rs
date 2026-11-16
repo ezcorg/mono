@@ -716,6 +716,15 @@ async fn start_mode(
         .dir
         .clone()
         .unwrap_or_else(|| instance_root.join("icanhaz"));
+    // A test that resolves `auto` names a temporary home: the default is
+    // the developer's `~/.icanhaz`, whose daemon a test would otherwise
+    // find, probe and pin (critique A1).
+    #[cfg(test)]
+    assert!(
+        !matches!(mode, Mode::Auto) || overrides.home.is_some(),
+        "a test started `--plugins-icanhaz auto` without `StartOverrides::home`: it would \
+         read the developer's ~/.icanhaz"
+    );
     let home = overrides
         .home
         .clone()

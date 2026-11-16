@@ -1162,7 +1162,10 @@ async fn a_child_listens_on_loopback_only_and_off_needs_nothing() {
             .await
             .is_err()
     );
+    // `off` by name: the default is `auto`, which would look for the
+    // developer's daemon in `~/.icanhaz` (critique A1).
     let off = IcanhazOptions {
+        mode: Some("off".to_string()),
         bind: Some("0.0.0.0:1".to_string()),
         ..Default::default()
     };
