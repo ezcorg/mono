@@ -31,7 +31,9 @@ use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
 use icanhaz_client::bindings::configuration::icanhaz::nocap::configuration_editor;
 use tokio_rustls::TlsAcceptor;
 use witmproxy_plugin_ytfilter::feed::Feed;
-use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, USER_CLAUSE, content_scope, request_scope};
+use witmproxy_plugin_ytfilter::filter::{
+    HOSTS_CLAUSE, USER_CLAUSE, content_scope, distinct_items, request_scope,
+};
 
 use crate::test_utils::ytfilter_plugin_path;
 
@@ -522,6 +524,22 @@ fn matching(name: &str) -> Vec<String> {
     out
 }
 
+/// The matching ids among those the plugin asks about (the first
+/// `filter::MAX_ASK` distinct ones): what one pass removes once answered.
+fn to_go(name: &str) -> Vec<String> {
+    let feed = Feed::parse(content_type_of(name), &fixture(name))
+        .expect("a fixture parses")
+        .expect("a fixture is a feed");
+    let asked: Vec<&str> = distinct_items(feed.items())
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    matching(name)
+        .into_iter()
+        .filter(|id| asked.contains(&id.as_str()))
+        .collect()
+}
+
 /// `before` without `gone`, every occurrence.
 fn without(before: &[String], gone: &[String]) -> Vec<String> {
     before
@@ -689,16 +707,34 @@ struct Fallbacks {
 impl Fallbacks {
     /// A pass that needs fresh annotations within its deadline: the
     /// response, or, when the machine is too loaded for the daemon to
-    /// answer in time, proof that it failed open (the fixture untouched)
-    /// and the next load once the background work is done.
+    /// answer them all in time, proof that it failed open (some or all of
+    /// what should go still there, nothing else gone, no notice: `pending`
+    /// is not a reason) and the next load once the background work is
+    /// done. Some, not only all: since annotate confirms a batch's removals
+    /// alone, a loaded daemon can answer part of a page within the wait.
     async fn filtered(&self, t: &Setup, mode: &str, name: &str) -> Vec<u8> {
         self.passes.set(self.passes.get() + 1);
         let body = fetch(&t.client, t.port, name).await;
-        if body != fixture(name) {
+        let left = ids(name, &body);
+        let due = to_go(name);
+        if !due.iter().any(|id| left.contains(id)) {
             return body;
         }
+        let gone: Vec<String> = ids(name, &fixture(name))
+            .into_iter()
+            .filter(|id| !left.contains(id))
+            .collect();
+        assert!(
+            gone.iter().all(|id| due.contains(id)),
+            "{mode}: {name}: only what should go went: {gone:?}"
+        );
+        assert_no_notice(name, &body);
         self.fell_back.set(self.fell_back.get() + 1);
-        println!("{mode}: {name} was not ready within its deadline; it passed through untouched");
+        println!(
+            "{mode}: {name} was not all ready within its deadline; {} of {} went",
+            gone.len(),
+            due.len()
+        );
         within(t.served.idle(), "the background annotation").await;
         fetch(&t.client, t.port, name).await
     }
@@ -1071,7 +1107,19 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
 /// says `Refused` (`filter::Off`).
 async fn a_spent_budget_says_so(under: Under, mode: &str) {
     let t = set_up_with(&under, None, false, Some("state.day_tokens < 1")).await;
-    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    // A loaded daemon may not reach the gate within the wait: the items
+    // are then `pending` (no notice, nothing filtered), and the next load,
+    // the background work done, asks again. Three loads at most.
+    let mut body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    for _ in 0..2 {
+        if count(&body, REFUSED) == 1 {
+            break;
+        }
+        assert!(body == fixture(DESKTOP_JSON), "{mode}: pending, untouched");
+        println!("{mode}: the budget's denial was not ready within the wait");
+        within(t.served.idle(), "the background annotation").await;
+        body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    }
     assert_noticed(DESKTOP_JSON, &body, REFUSED);
     println!("{mode}: the budget spent, the page says {REFUSED:?}");
     (under.stop)().await;
