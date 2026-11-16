@@ -30,6 +30,11 @@ use std::path::{Path, PathBuf};
 /// The token's file name in the instance's root.
 pub const TOKEN_FILE: &str = "operator.token";
 
+/// [`TOKEN_FILE`] as the C string `openat` takes (a test keeps the two the
+/// same).
+#[cfg(unix)]
+const TOKEN_FILE_C: &std::ffi::CStr = c"operator.token";
+
 /// The running proxy's side: the token it accepts, and the account it acts
 /// as. Injected into the web server's depot; [`crate::web::auth::jwt_auth`]
 /// asks it before the JWT check.
@@ -161,42 +166,79 @@ fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
 #[cfg(unix)]
 pub fn read(root: &Path) -> Result<Option<String>> {
     use std::io::Read as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 
     let path = root.join(TOKEN_FILE);
-    // `O_NOFOLLOW`: a symlink put in the token's place is not followed to
-    // some other file of ours.
-    let mut file = match std::fs::OpenOptions::new()
+    // Everything is checked on what was opened, never on a path looked up
+    // again (critique of item 1, 4): the directory is opened first,
+    // `O_DIRECTORY | O_NOFOLLOW` (a symlink in its place is refused, not
+    // followed somewhere else), its descriptor `fstat`ed, and the token
+    // opened relative to that descriptor (`openat`, `O_NOFOLLOW`), so the
+    // file read is the one in the directory checked.
+    let dir = match std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)
     {
-        Ok(file) => file,
+        Ok(dir) => dir,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("open {}", path.display())),
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "not using the local operator token: open {} as a directory (a symlink in \
+                     its place is not followed)",
+                    root.display()
+                )
+            });
+        }
     };
     // SAFETY: `geteuid` has no preconditions and cannot fail.
     let me = unsafe { libc::geteuid() };
 
     // The directory first: a token in a directory others can enter or
     // write could have been planted or read there.
-    let dir = std::fs::metadata(root).with_context(|| format!("stat {}", root.display()))?;
+    let dir_meta = dir
+        .metadata()
+        .with_context(|| format!("stat the open {}", root.display()))?;
     anyhow::ensure!(
-        dir.uid() == me,
+        dir_meta.uid() == me,
         "not using the local operator token: {} is owned by uid {}, not {me}. Run `witm` as \
          the uid that runs the proxy, or log in with `witm auth login`.",
         root.display(),
-        dir.uid(),
+        dir_meta.uid(),
     );
     anyhow::ensure!(
-        dir.mode() & 0o077 == 0,
+        dir_meta.mode() & 0o077 == 0,
         "not using the local operator token: {} is open to its group or others (mode {:o}). \
          Fix it with `chmod 700 {}`, or log in with `witm auth login`.",
         root.display(),
-        dir.mode() & 0o777,
+        dir_meta.mode() & 0o777,
         root.display(),
     );
-    // Then the file as opened, so what is checked is what is read.
+    let name = TOKEN_FILE_C;
+    // SAFETY: `dir` is an open directory descriptor for the duration of the
+    // call and `name` a NUL-terminated string; the result is checked.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let e = std::io::Error::last_os_error();
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(e).with_context(|| format!("open {}", path.display()));
+    }
+    // SAFETY: `fd` was just returned by `openat`, is valid, and nothing
+    // else owns it.
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    // Then the file as opened: a regular file of this uid, closed to group
+    // and others, and the directory's only name for it (a hard link kept
+    // elsewhere would be a second, unchecked way to it).
     let meta = file
         .metadata()
         .with_context(|| format!("stat the open {}", path.display()))?;
@@ -208,6 +250,13 @@ pub fn read(root: &Path) -> Result<Option<String>> {
         path.display(),
         meta.uid(),
         meta.mode() & 0o777,
+    );
+    anyhow::ensure!(
+        meta.nlink() == 1,
+        "not using the local operator token: {} has {} links, not one. The running proxy \
+         writes it with one at start: restart it, or log in with `witm auth login`.",
+        path.display(),
+        meta.nlink(),
     );
     let mut token = String::new();
     file.read_to_string(&mut token)
@@ -283,6 +332,42 @@ mod tests {
             err.contains(&format!("chmod 700 {}", dir.path().display())),
             "{err}"
         );
+    }
+
+    /// A second name for the token (a hard link someone kept, here in the
+    /// same directory) is refused: the file must be the proxy's one name
+    /// for it (critique of item 1, 4).
+    #[test]
+    fn the_c_name_is_the_token_file() {
+        assert_eq!(TOKEN_FILE_C.to_str(), Ok(TOKEN_FILE));
+    }
+
+    #[test]
+    fn a_token_with_a_second_link_is_refused() {
+        let dir = private_dir();
+        let (_operator, _issued) = issue(dir.path(), "admin-id", None).expect("issued");
+        std::fs::hard_link(dir.path().join(TOKEN_FILE), dir.path().join("kept")).expect("link");
+        let err = format!("{:#}", read(dir.path()).expect_err("refused"));
+        assert!(err.contains("link"), "{err}");
+    }
+
+    /// A data directory that is a symlink is not followed: the checks are
+    /// made on the directory the token is opened from, not on a path that
+    /// can be swapped between the check and the open.
+    #[test]
+    fn a_data_directory_that_is_a_symlink_is_refused() {
+        let dir = private_dir();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).expect("mkdir");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let (_operator, _issued) = issue(&real, "admin-id", None).expect("issued");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        assert!(
+            read(&link).is_err(),
+            "a symlinked data directory is refused"
+        );
+        assert!(read(&real).expect("believed").is_some());
     }
 
     #[test]
