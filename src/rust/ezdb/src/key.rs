@@ -180,7 +180,27 @@ impl KeySource {
                 }
                 Err(KeyError::Exhausted(failures.join("\n")))
             }
-            KeySource::Recorded { marker, sources } => resolve_recorded(marker, sources),
+            KeySource::Recorded { marker, sources } => {
+                resolve_recorded(marker, sources, Create::IfMissing)
+            }
+        }
+    }
+
+    /// Resolve a key that already exists, creating none anywhere: `Ok(None)`
+    /// when no source holds one. For a database that exists while nothing
+    /// records where its key is: a fresh key could never open it. A
+    /// `Recorded` source still records the one that held the key, as
+    /// [`Self::resolve`] does; `File` and `Keychain` only read.
+    pub fn resolve_existing(&self) -> Result<Option<Key>, KeyError> {
+        match self {
+            KeySource::Recorded { marker, sources } => {
+                match resolve_recorded(marker, sources, Create::Never) {
+                    Ok(key) => Ok(Some(key)),
+                    Err(KeyError::Exhausted(_)) => Ok(None),
+                    Err(other) => Err(other),
+                }
+            }
+            other => other.lookup(),
         }
     }
 
@@ -252,7 +272,11 @@ pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<std::fs::Fi
     Ok(file)
 }
 
-fn resolve_recorded(marker: &PathBuf, sources: &[KeySource]) -> Result<Key, KeyError> {
+fn resolve_recorded(
+    marker: &PathBuf,
+    sources: &[KeySource],
+    create: Create,
+) -> Result<Key, KeyError> {
     let marker_io = |source: std::io::Error| KeyError::Marker {
         path: marker.clone(),
         source,
@@ -309,6 +333,11 @@ fn resolve_recorded(marker: &PathBuf, sources: &[KeySource]) -> Result<Key, KeyE
         if let Ok(Some(key)) = source.lookup() {
             return record(source, key);
         }
+    }
+    if create == Create::Never {
+        return Err(KeyError::Exhausted(
+            "  - no source holds a key, and none was to be created".to_string(),
+        ));
     }
     let mut failures = Vec::new();
     for source in sources {
@@ -519,6 +548,20 @@ mod tests {
         );
         let key = source.resolve().expect("resolves");
         assert_eq!(key.expose(), existing.expose());
+        assert_eq!(std::fs::read_to_string(&marker).expect("marker"), "file\n");
+    }
+
+    #[test]
+    fn resolve_existing_creates_nothing_and_finds_what_is_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("app.key-source");
+        let file = dir.path().join("app.key");
+        let source = recorded(&marker, vec![KeySource::File(file.clone())]);
+        assert!(source.resolve_existing().expect("no error").is_none());
+        assert!(!file.exists() && !marker.exists(), "nothing created");
+        let made = KeySource::File(file).resolve().expect("create");
+        let found = source.resolve_existing().expect("no error").expect("found");
+        assert_eq!(found.expose(), made.expose());
         assert_eq!(std::fs::read_to_string(&marker).expect("marker"), "file\n");
     }
 

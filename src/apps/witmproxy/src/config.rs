@@ -708,6 +708,9 @@ impl DbConfig {
                     KeyPlan::Recorded => {
                         ezdb::KeySource::default_for(&app, &dir).resolve().map(Some)
                     }
+                    KeyPlan::ExistingOnly => {
+                        ezdb::KeySource::default_for(&app, &dir).resolve_existing()
+                    }
                     KeyPlan::NewInFile => ezdb::KeySource::Recorded {
                         marker,
                         sources: vec![ezdb::KeySource::File(dir.join(format!("{app}.key")))],
@@ -722,7 +725,12 @@ impl DbConfig {
                     )
                 })?;
                 let Some(key) = found else {
-                    anyhow::bail!("no key for {}.\n  {ways_out}", self.db_path.display());
+                    anyhow::bail!(
+                        "the database at {} exists but no password was provided, and nothing \
+                         records where its key is (no {app}.key-source beside it, no key in the \
+                         keychain or the key file).\n  {ways_out}",
+                        self.db_path.display()
+                    );
                 };
                 Ok(Secret::from(key.expose()))
             }
@@ -737,6 +745,11 @@ pub(crate) enum KeyPlan {
     /// that one alone, the keychain included, so nothing already installed
     /// moves.
     Recorded,
+    /// A database with no marker: a key that already exists somewhere
+    /// (keychain or key file, from before markers existed) is used and
+    /// recorded; none is created, since a fresh key would be the wrong one
+    /// pinned to it.
+    ExistingOnly,
     /// A new database: a fresh key in the key file, never the keychain,
     /// whichever command (`witm run`, `service install`, the CLI) is first.
     /// A service started at boot cannot reach a login keychain, and on
@@ -748,7 +761,8 @@ pub(crate) enum KeyPlan {
 /// and the database file exist.
 pub(crate) fn key_plan(marker_exists: bool, db_exists: bool) -> KeyPlan {
     match (marker_exists, db_exists) {
-        (_, true) | (true, false) => KeyPlan::Recorded,
+        (true, _) => KeyPlan::Recorded,
+        (false, true) => KeyPlan::ExistingOnly,
         (false, false) => KeyPlan::NewInFile,
     }
 }
@@ -1702,7 +1716,7 @@ mod tests {
         assert_eq!(key_plan(false, false), KeyPlan::NewInFile);
         assert_eq!(key_plan(true, false), KeyPlan::Recorded);
         assert_eq!(key_plan(true, true), KeyPlan::Recorded);
-        assert_eq!(key_plan(false, true), KeyPlan::Recorded);
+        assert_eq!(key_plan(false, true), KeyPlan::ExistingOnly);
     }
 
     fn db_in(dir: &std::path::Path) -> DbConfig {
@@ -1729,6 +1743,31 @@ mod tests {
             std::fs::read_to_string(dir.path().join(format!("{app}.key-source")))
                 .expect("the marker"),
             "file\n"
+        );
+    }
+
+    /// A database that exists with nothing recording its key: the old
+    /// error, and no key made that would be pinned to it wrongly (3).
+    #[test]
+    fn an_existing_database_with_no_known_key_gets_no_new_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("witmproxy.db"), b"SQLite format 3\0").expect("a db");
+        let instance = Instance::named("key-plan-test").expect("a name");
+        let err = db_in(dir.path())
+            .resolve_password(&instance)
+            .expect_err("refused");
+        assert!(
+            format!("{err:#}").contains("exists but no password was provided"),
+            "{err:#}"
+        );
+        let app = instance.keychain_app();
+        assert!(
+            !dir.path().join(format!("{app}.key")).exists(),
+            "no key file"
+        );
+        assert!(
+            !dir.path().join(format!("{app}.key-source")).exists(),
+            "no marker"
         );
     }
 
