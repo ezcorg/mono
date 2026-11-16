@@ -607,8 +607,8 @@ One round, ten findings (`m6-youtube-fix.md`), each with a test:
 
 ## Mission 7: unreachable means unfiltered, and the page says so
 
-Status: design (2026-11-16), before the code. The maintainer's answer to
-question 7 of mission 6.
+Status: design (2026-11-16), then built ("As built", below). The
+maintainer's answer to question 7 of mission 6.
 
 ### What changes in the plugin
 
@@ -712,6 +712,72 @@ screenshot of each in `shots/`.
   most; no byte of theirs reaches the page.
 - **A hostile uploader** cannot make a notice appear or disappear by a
   title: reasons are outcomes of the call, not content.
+
+### As built (the plugin, mission 7)
+
+- **No verdict in the plugin's store.** `d/<rubric>/<id>` became
+  `d2/<rubric>/<id>` holding `store::SEEN`, one byte: the "seen before"
+  mark the fresh-asks cap needs, nothing more. Still keyed by rubric (a
+  new rubric costs icanhaz a model call per video, which is what the cap
+  counts); written for each `annotated` outcome, again only under a
+  rubric other than the one looked up. **H7** (host review, finding 7):
+  the `d/` rows predate annotate's solo re-judge of a batch's removals,
+  so the prefix moved to `d2/` and the manifest's `local-storage` scope
+  names `d2/` and `s/` only: an old row is never read, not even as seen.
+  The old rows stay until the plugin is removed (no listing; TODO).
+- **Outcomes to reasons** (`filter::off`, over `filter::Call`, which the
+  guest maps from the WIT without any text; precedence is `Off`'s `Ord`):
+
+| what came back (`witmproxy:plugin@0.0.9`) | `filter::Off` |
+|---|---|
+| `annotator()` is `none` (not granted, revoked) | `Refused` |
+| `service-error.unreachable` | `Unreachable` |
+| `service-error.capability(denied)` or `capability(unavailable)` | `Refused` |
+| `service-error.failed` | `Unusable` |
+| outcomes not matching the items asked (`match_answers`) | `Unusable` |
+| an item `denied` or `unavailable` (also beside decided ones) | `Refused` |
+| an item `failed`, or `annotated` without an annotation | `Unusable` |
+| an item `pending`, or every item decided | none |
+| a fresh item left unasked by the cap (also when no call was made) | `AsksCap` |
+
+- **What could not be told apart: `Budget` from `Refused`.** A spent
+  budget arrives as `denied` with the gate's sentence (per item, in the
+  end-to-end test), the same as a revoked inference grant or a model the
+  grant does not allow; the sentence is daemon text, which the plugin
+  does not parse. So `off` never returns `Budget`, and a spent budget
+  says the `Refused` sentence. The variant and its sentence exist for the
+  day the WIT has a structured case (TODO in `filter::Off`).
+- **No notice** besides the design's list: no time left in the event to
+  ask (a body that took most of the event to arrive), and no
+  local-storage grant (nothing fresh is asked, but not by the cap).
+- **The insertion.** `Feed::insert_notice(&'static str)` (only compiled-in
+  text can be a notice); kept beside the tree and written by
+  `Node::emit_inserting`, so no node grows and no kept path shifts. The
+  list: the array of the first item outside a Shorts shelf and not
+  wrapped in `richItemRenderer`, chosen at parse (removals do not move
+  it), when it is `itemSectionRenderer.contents` or
+  `appendContinuationItemsAction.continuationItems`. On the fixtures that
+  is 13 of 20: both search pages and continuations on desktop and mobile,
+  `desktop-watch.html`, `mobile-watch.html`, and the three watch-next
+  continuations; none on the home pages, the channel grids (pages and
+  continuations: not probed; TODO) or the player response. An identical
+  entry already in the list: none added. Every rewrite (removal, mark,
+  notice) goes through `Feed::encode_checked`: it must parse back to the
+  same items, else the original bytes go out.
+- **Tests.** Native: the notice on every fixture with a list (the first
+  element, the items unchanged, the rest byte-identical once the entry,
+  escaped as the form needs, is taken out), none on the others or a
+  made-up shape or a shelf alone, never twice, with every item removed
+  (`[entry]`), and a quickcheck over any sentence and fixture; the five
+  sentences and their order; `off` over 25 combinations. Witmproxy's
+  suite, child daemon: the daemon stopped, the page decided before keeps
+  every item and says `Unreachable` once (failed first: it was filtered
+  from the store), as does an unseen continuation, and another site's
+  `<img>` gets the fixture; revoked: `Refused`; a budget of
+  `state.day_tokens < 1`: `Refused` (failed first); the cap: `AsksCap` on
+  the response with an unasked item, and at 0 with no call; every
+  filtered response: no `ytfilter` byte; H7: an old `d/` row with
+  `not-worth-it` changes nothing (failed first: it read as seen).
 
 ## Mission 7: plugin pages on the proxy's own origin
 

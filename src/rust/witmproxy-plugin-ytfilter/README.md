@@ -17,19 +17,18 @@ no hiding after the fact, and in-app navigation is filtered the same way.
   (or icanhaz down, the grant revoked, the budget spent, YouTube's markup
   changed) passes through unfiltered, and the annotation goes on in the
   background, so the next load (a reload, the next continuation) is
-  filtered. A cold feed's first page usually passes through.
+  filtered. A cold feed's first page usually passes through. When the
+  filter is off for a reason you would want to know, the page says so
+  ([the notice](#the-notice)).
 - **icanhaz decides every response; a reload costs no model call.** Every
   item of a response is asked about, decided before or not: what icanhaz
   has stored comes back at once, with the verdict your policy gives it
   *now*, so a policy edited at the tray reaches the next load both ways
-  (a removed item comes back, a kept one goes). The plugin keeps each
-  answer (`d/<rubric version>/<video id>`) and uses it only when icanhaz
-  cannot be reached at all: then the feed is filtered from what was
-  decided before. When icanhaz answers with a refusal (the annotator
-  denied or revoked) the response passes through untouched and nothing
-  remembered is used: revoking the annotator stops the filter at the next
-  response. An item `pending` passes through whatever was remembered (its
-  rubric is no longer the one in force).
+  (a removed item comes back, a kept one goes). **The plugin keeps no
+  verdict of its own**: with icanhaz away, refusing (the annotator denied
+  or revoked) or failing, the response passes through unfiltered, with
+  the notice that says which. Revoking the annotator stops the filter at
+  the next response. An item `pending` passes through.
 - **You can see what it did.** One log line per removal, and
   <https://www.youtube.com/__witm/ytfilter/review> (also on `m.`) lists the
   last 200 removals: title, channel, labels, the reason, when, and a link.
@@ -40,6 +39,35 @@ no hiding after the fact, and in-app navigation is filtered the same way.
   YouTube as if the plugin were not there. What remains: a service worker
   of the site sees that navigation's response. TODO: serve the page from
   the proxy's own origin instead.
+
+## The notice
+
+A response the filter could not act on carries one line of text at the
+head of its list of videos, which YouTube's own page draws (a
+`messageRenderer` entry put into the feed data, the same way removals are
+made: no script and no markup of ours runs in the page). It speaks for the
+items of that response only: a notice in a continuation sits where those
+items begin, and a response that was filtered carries none. The five
+sentences, fixed in the plugin (no text of icanhaz, the model or the page
+is ever part of one), the first that holds:
+
+| when | the page says |
+|---|---|
+| icanhaz could not be reached | `ytfilter is off: icanhaz is not reachable.` |
+| no annotator is granted, or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| the budget is spent, where icanhaz says so (today it does not: see below) | `ytfilter is off: today's budget is spent.` |
+| the provider failed, or its replies could not be used | `ytfilter is off: the model's replies could not be used.` |
+| new videos were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
+
+A spent budget currently reads as the second sentence: icanhaz reports it
+as a refusal, like any other, and the plugin does not parse its wording.
+No notice for an answer still coming (`pending`), another site's request,
+a response with no feed, or `mode: mark` as such. The notice goes on
+search pages and their continuations, the watch page's related videos and
+their continuations, desktop and mobile; not yet on the home page or a
+channel's grid. When the host does not run the plugin at all (its breaker
+tripped), nothing is filtered and nothing is shown: `witm plugin list`
+says so.
 
 Surfaces: search, watch-next and a channel's Videos tab, on desktop
 (`www.`) and mobile (`m.`), the pages and their continuations. Logged out,
@@ -131,7 +159,7 @@ What it asks for, each listed (and narrowable, revocable) at the tray:
 | `handle-event(inbound-content)` | those hosts; HTML at `/`, `/results`, `/watch`, channel pages; JSON at `/youtubei/v1/{browse,search,next}` |
 | `handle-event(request)` | those hosts, `/__witm/ytfilter/review` only |
 | `annotator` | `allow: state.day_tokens < 500000`: the budget of the inference grant held for it (it never gets a model of its own) |
-| `local-storage` | keys under `d/` and `s/` only |
+| `local-storage` | keys under `d2/` and `s/` only |
 | `clock`, `logger` | |
 
 ## Settings
@@ -149,13 +177,14 @@ Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
 
 In the plugin's local storage at witmproxy:
 
-- `d/<rubric version>/<video id>`: what icanhaz said about each video it
-  was asked about (verdict, labels, reason), so **the id of every feed
-  item seen**. With icanhaz deciding every response, this is only the
-  fallback for a daemon that cannot be reached (and, for the cap on fresh
-  asks, how the plugin tells a video it has seen from a new one). Kept
-  until witmproxy's key budget for the plugin (4,096 keys by default) is
-  full; nothing deletes it but removing the plugin.
+- `d2/<rubric version>/<video id>`: one byte, the mark that icanhaz has
+  decided that video, so **the id of every feed item decided**. Only the
+  cap on fresh asks reads it, to tell a video seen before (answered from
+  icanhaz's store, free) from a new one. Kept until witmproxy's key budget
+  for the plugin (4,096 keys by default) is full; nothing deletes it but
+  removing the plugin. (Versions before mission 7 kept the verdict, labels
+  and reason under `d/`; those rows are never read again, and stay until
+  the plugin is removed.)
 - `s/removals`: the last 200 removals, newest first, each with the title,
   channel, labels, reason, surface and time: what the review page shows.
 - `s/rubric`, `s/asks`: the rubric version last seen, and this minute's
@@ -194,8 +223,8 @@ response untouched, and spends none of your annotate budget. A client that
 does not send `sec-fetch-site` at all (an old browser, `curl`) gets YouTube
 as it is: the plugin fails open, and every browser of the last five years
 sends the header. And at most `fresh-asks-per-minute` (256) videos not seen
-before are asked about a minute; past that they are shown unfiltered and
-the log says so once a minute.
+before are asked about a minute; past that they are shown unfiltered, the
+page says some were not checked, and the log says so once a minute.
 
 ## What it does with YouTube's text
 
@@ -250,10 +279,10 @@ on icanhaz's list (`src/apps/icanhaz/docs/next.md`).
 - At most 64 items are asked about per response (one annotate call's
   worth); the rest pass through, on every load. YouTube's responses hold
   20 to 45.
-- Decisions of an old rubric are never deleted (local storage has no
+- Seen marks of an old rubric are never deleted (local storage has no
   listing), and witmproxy limits a plugin to 4,096 keys by default: past
-  that the plugin stops remembering, which matters only while icanhaz is
-  unreachable. TODO: bucket decisions by id.
+  that every new video counts as fresh, so the cap on fresh asks holds
+  them back sooner. TODO: bucket the marks by id.
 - The labels a `mark` prefix and the review page name are those scored 500
   or more (else the highest): the policy that made the verdict is private to
   icanhaz.

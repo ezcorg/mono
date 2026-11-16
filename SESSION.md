@@ -2403,3 +2403,12 @@ Store busy (`store-busy`), found while fixing:
   (`keep_store_driven`, and the content path's `run_concurrent`) drops its
   result, so a guest that fails mid-body is not logged with the plugin's
   id, nor told apart from a client that went away.
+
+## Mission 7, item 6 (found on the way)
+
+- ytfilter's pre-mission-7 `d/` rows (a verdict each) are now outside its
+  storage scope and never read, but nothing deletes them: local storage
+  has no listing, and witmproxy cannot drop keys outside a plugin's scope.
+- The plugin WIT reports a spent budget as `denied` with the gate's
+  sentence, like any refusal, so ytfilter cannot say "budget"
+  (`filter::Off::Budget` is never chosen).
