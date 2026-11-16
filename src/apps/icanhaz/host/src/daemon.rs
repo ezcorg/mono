@@ -700,21 +700,12 @@ pub async fn run(
     // The shipped capability components: embedded in this binary, or read
     // from the directory the operator named (`crate::shipped`); registered in
     // the store (so a chain or a novel component can be composed with them
-    // by hash) and served. One that is missing is said once here and left
-    // out: the daemon serves the others.
-    let capabilities_dir = config.capabilities_dir.as_deref();
-    if let Some(dir) = capabilities_dir {
-        tracing::info!(dir = %dir.display(), "the shipped capabilities are read from this directory, not the binary");
-    }
+    // by hash) and served. One that is missing is said once
+    // (`shipped::load_all`) and left out: the daemon serves the others. A
+    // directory or an artifact that fails the trust rule (owner, mode;
+    // host review 12, H6) is refused there, and the binary's bytes serve.
     let mut shipped: Vec<(String, Arc<[u8]>)> = Vec::new();
-    for name in crate::shipped::NAMES {
-        let bytes = match crate::shipped::load(capabilities_dir, name) {
-            Ok(bytes) => bytes,
-            Err(missing) => {
-                tracing::warn!(capability = %name, "shipped capability {missing}");
-                continue;
-            }
-        };
+    for (name, bytes) in crate::shipped::load_all(config.capabilities_dir.as_deref()) {
         let info = match services.components.add(&bytes, None).await {
             Ok(info) => info,
             Err(e) => {
