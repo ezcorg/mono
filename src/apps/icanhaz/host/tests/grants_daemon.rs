@@ -13,7 +13,7 @@
 //! - `grants revoke` refuses the next call, and the application's change
 //!   feed hears of it;
 //! - who may not: the same calls over loopback TCP, from an application
-//!   session and from an iroh peer are refused;
+//!   session, from an iroh peer and from a page are refused;
 //! - `capability configure inference … kind=anthropic` types a bare value
 //!   by the declaration, and `kind=nonsense` is refused naming the values.
 //!
@@ -560,13 +560,19 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
 
 /// Every operator function, called by whoever is not the operator: a
 /// loopback TCP caller (the command line pointed at `ws://`, and the stubs
-/// directly), an application session, and an iroh peer dialled at the
-/// daemon's locator. Each is refused, and nothing changed.
+/// directly), an application session, an iroh peer dialled at the
+/// daemon's locator, and a page (an `Origin` on a daemon that lets
+/// browsers in). Each is refused, and nothing changed.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_operator_reaches_the_operator_interface() {
     let dir = tempfile::tempdir().expect("tempdir");
     let alpha = ezcap::Keypair::generate().expect("key");
-    let mut daemon = start(dir.path(), &[("alpha", &alpha)], &[("ICANHAZ_IROH", "1")]).await;
+    let mut daemon = start(
+        dir.path(),
+        &[("alpha", &alpha)],
+        &[("ICANHAZ_IROH", "1"), ("ICANHAZ_BROWSERS", "1")],
+    )
+    .await;
     let mut seen = String::new();
     let op = operator_client(&daemon).await;
     let token = broker::request_scoped(
@@ -666,6 +672,8 @@ async fn only_the_operator_reaches_the_operator_interface() {
     refused!(&loopback, "a loopback caller");
     refused!(&app, "an application session");
     refused!(&peer, "an iroh peer");
+    let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
+    refused!(&page, "a page");
 
     // Nothing changed: the grant is live, its scope as it was, alpha
     // still local-only.
