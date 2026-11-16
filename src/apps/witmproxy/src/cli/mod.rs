@@ -1217,26 +1217,24 @@ impl ResolvedCli {
 
         // The local operator token: the CLI of the uid that owns this data
         // directory reaches the management API with it instead of a login
-        // (`web::local_operator`). Fresh at every start, removed when
-        // `_operator_token` drops at the end of this function. It acts as
-        // the admin account, so without one (a daemon whose install did not
-        // create it) there is nothing to issue, and with auth off nothing
-        // is needed.
+        // (`web::local_operator`). Fresh at every start. Generated here and
+        // given to the web server before it starts, but written to the data
+        // directory only once both listeners are bound and `services.json`
+        // says where (below): a `witm run` that fails before that, a second
+        // one on a live instance for one, leaves the running proxy's token
+        // alone. Removed when `_operator_token` drops at the end of this
+        // function. It acts as the admin account, so without one (a daemon
+        // whose install did not create it) there is nothing to issue, and
+        // with auth off nothing is needed.
         let mut local_operator = None;
-        let mut _operator_token = None;
         if effective_config.auth.enabled {
             let email = &effective_config.auth.admin_email;
             match crate::db::tenants::Tenant::by_email(&db.pool, email).await {
                 Ok(Some(admin)) => {
-                    match crate::web::local_operator::issue(&app_dir, &admin.id, Some(email)) {
-                        Ok((operator, issued)) => {
-                            local_operator = Some(operator);
-                            _operator_token = Some(issued);
-                        }
-                        Err(e) => warn!(
-                            "no local operator token (the CLI here needs `witm auth login`): {e:#}"
-                        ),
-                    }
+                    local_operator = Some(crate::web::local_operator::LocalOperator::generate(
+                        &admin.id,
+                        Some(email),
+                    ));
                 }
                 Ok(None) => info!("no admin account, so no local operator token"),
                 Err(e) => warn!("no local operator token: looking up {email} failed: {e:#}"),
@@ -1337,8 +1335,8 @@ impl ResolvedCli {
             .with_config_path(config_path)
             .with_db_pool(db_pool.clone())
             .with_tenant_resolver(Arc::clone(&tenant_resolver));
-        if let Some(operator) = local_operator {
-            proxy = proxy.with_local_operator(operator);
+        if let Some(operator) = &local_operator {
+            proxy = proxy.with_local_operator(operator.clone());
         }
         proxy.start().await?;
 
@@ -1361,6 +1359,17 @@ impl ResolvedCli {
         let services_json = serde_json::to_string_pretty(&services)?;
         std::fs::write(&services_path, services_json)?;
         info!("Services information written to: {:?}", services_path);
+
+        // Serving, and `services.json` says where: now the CLI may be told
+        // the token (see where it was generated above).
+        let _operator_token = local_operator.as_ref().and_then(|operator| {
+            operator
+                .publish(&app_dir)
+                .map_err(|e| {
+                    warn!("no local operator token (the CLI here needs `witm auth login`): {e:#}")
+                })
+                .ok()
+        });
 
         // Detect Tailscale and display QR code for cert distribution
         tailscale::discover_and_display(web_addr).await;

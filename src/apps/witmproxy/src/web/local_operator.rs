@@ -6,8 +6,10 @@
 //! The rule is icanhaz's: operator rights in-process, or for the same uid on
 //! the same machine through something only that uid can open. Here that is
 //! `operator.token` in the instance's root (`0700`), written `0600` by the
-//! proxy at each start (a fresh random value every time) and removed when it
-//! stops. The CLI believes the file only when it and its directory are its
+//! proxy at each start (a fresh random value every time), once its listeners
+//! are bound and `services.json` says where, and removed when it stops. A
+//! `witm run` that fails before then writes nothing and removes nothing: the
+//! file of a proxy already running on the instance is left alone. The CLI believes the file only when it and its directory are its
 //! own uid's and closed to group and others.
 //!
 //! What the token is not, on purpose:
@@ -48,6 +50,38 @@ impl std::fmt::Debug for LocalOperator {
 }
 
 impl LocalOperator {
+    /// A fresh random token for the account `tenant_id`, in memory only:
+    /// the web server is given it before it starts, and [`Self::publish`]
+    /// writes it for the CLI once the proxy serves.
+    pub fn generate(tenant_id: &str, email: Option<&str>) -> Self {
+        use argon2::password_hash::rand_core::{OsRng, RngCore};
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        Self {
+            token: hex::encode(bytes),
+            tenant_id: tenant_id.to_string(),
+            email: email.map(str::to_string),
+        }
+    }
+
+    /// Write the token to `root/operator.token`: `0600` from its first byte
+    /// (a temp file created with that mode, then renamed over any stale one
+    /// a killed proxy left). Removed when the returned value drops.
+    pub fn publish(&self, root: &Path) -> Result<IssuedToken> {
+        let path = root.join(TOKEN_FILE);
+        let tmp = root.join(format!("{TOKEN_FILE}.{}", std::process::id()));
+        // A temp file of a crashed proxy that had this pid would block
+        // `create_new`; nobody else writes this name.
+        let _ = std::fs::remove_file(&tmp);
+        write_private(&tmp, &self.token).with_context(|| format!("write {}", tmp.display()))?;
+        std::fs::rename(&tmp, &path)
+            .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
+        Ok(IssuedToken {
+            path,
+            token: self.token.clone(),
+        })
+    }
+
     /// The account a request bearing the token acts as.
     pub fn tenant_id(&self) -> &str {
         &self.tenant_id
@@ -87,35 +121,16 @@ impl Drop for IssuedToken {
     }
 }
 
-/// Write a fresh token to `root/operator.token` for the account
-/// `tenant_id`: `0600` from its first byte (a temp file created with that
-/// mode, then renamed over any stale one a killed proxy left).
+/// [`LocalOperator::generate`] and [`LocalOperator::publish`] at once (for
+/// tests, which have no listeners to wait for).
 pub fn issue(
     root: &Path,
     tenant_id: &str,
     email: Option<&str>,
 ) -> Result<(LocalOperator, IssuedToken)> {
-    use argon2::password_hash::rand_core::{OsRng, RngCore};
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
-    let token = hex::encode(bytes);
-
-    let path = root.join(TOKEN_FILE);
-    let tmp = root.join(format!("{TOKEN_FILE}.{}", std::process::id()));
-    // A temp file of a crashed proxy that had this pid would block
-    // `create_new`; nobody else writes this name.
-    let _ = std::fs::remove_file(&tmp);
-    write_private(&tmp, &token).with_context(|| format!("write {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path)
-        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
-    Ok((
-        LocalOperator {
-            token: token.clone(),
-            tenant_id: tenant_id.to_string(),
-            email: email.map(str::to_string),
-        },
-        IssuedToken { path, token },
-    ))
+    let operator = LocalOperator::generate(tenant_id, email);
+    let issued = operator.publish(root)?;
+    Ok((operator, issued))
 }
 
 #[cfg(unix)]

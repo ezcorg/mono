@@ -347,3 +347,48 @@ async fn commands_started_together_on_an_empty_data_directory_agree_on_one_key()
         );
     }
 }
+
+/// A second `witm run` on a live instance that fails to start (here: the
+/// proxy port is taken, by the first) leaves the first's operator token
+/// alone (host review 12, H5; critique of item 1, 1). It used to write its
+/// own token over the live one before binding anything, then remove it on
+/// the way out, and the CLI lost its way into the running proxy.
+#[tokio::test]
+async fn a_failed_second_run_leaves_the_live_proxys_token() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+    let proxy = machine.start_proxy().await;
+    let token = machine.root().join("operator.token");
+    let live = std::fs::read_to_string(&token).expect("the running proxy wrote its token");
+    let services: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.root().join("services.json")).expect("services.json"),
+    )
+    .expect("services.json is JSON");
+    let taken = services["proxy"].as_str().expect("the proxy's address");
+
+    let (status, out) = machine
+        .run_to_end(&[
+            "run",
+            "--proxy-bind-addr",
+            taken,
+            "--web-bind-addr",
+            "127.0.0.1:0",
+        ])
+        .await;
+    assert!(
+        !status.success(),
+        "a second `witm run` on a taken port started:\n{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&token).ok().as_deref(),
+        Some(live.as_str()),
+        "the live proxy's token is where it was:\n{out}"
+    );
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(
+        status.success() && !out.contains("falling back to direct DB access"),
+        "`witm plugin add` reaches the live proxy:\n{out}\n{}",
+        proxy.output()
+    );
+    proxy.stop().await;
+}
