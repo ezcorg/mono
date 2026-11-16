@@ -1266,7 +1266,12 @@ impl ResolvedCli {
             // of 0 means "unlimited" for that dimension. Individual plugins may
             // carry overrides in the database, which are resolved against this
             // baseline per event.
-            registry.set_limits(self.config.plugins.resolved_limits());
+            registry.set_limits(
+                self.config
+                    .plugins
+                    .resolved_limits()
+                    .context("read the plugins' limits and recovery policy")?,
+            );
             registry.load_plugins().await?;
             // With icanhaz: what was last known of the plugins' grants, until
             // the first reconcile says what is held now (F8).

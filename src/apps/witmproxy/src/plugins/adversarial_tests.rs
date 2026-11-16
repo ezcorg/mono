@@ -254,6 +254,31 @@ pub(super) async fn register_adversarial_for(
     limits: LimitOverrides,
     event_kind: EventKind,
 ) -> Result<()> {
+    register_adversarial_named(registry, "adversarial", mode, limits, event_kind).await
+}
+
+/// [`register_adversarial_for`] under another name (`test/<name>`), for a
+/// chain of two.
+pub(super) async fn register_adversarial_named(
+    registry: &crate::PluginRegistry,
+    name: &str,
+    mode: &str,
+    limits: LimitOverrides,
+    event_kind: EventKind,
+) -> Result<()> {
+    register_adversarial_scoped(registry, name, mode, limits, event_kind, "true").await
+}
+
+/// [`register_adversarial_named`] with `when` as the event capability's
+/// scope.
+pub(super) async fn register_adversarial_scoped(
+    registry: &crate::PluginRegistry,
+    name: &str,
+    mode: &str,
+    limits: LimitOverrides,
+    event_kind: EventKind,
+    when: &str,
+) -> Result<()> {
     let component_bytes = std::fs::read(adversarial_component_path()?)?;
     let component = Some(wasmtime::component::Component::from_binary(
         &registry.runtime.engine,
@@ -262,12 +287,12 @@ pub(super) async fn register_adversarial_for(
 
     // The grants behind the provider capabilities are issued when
     // `register_plugin_for_test` compiles the scopes below.
-    let cap = |kind| Capability {
+    let cap = |kind, when: &str| Capability {
         granted: true,
         inner: WitCapability {
             kind,
             scope: Scope {
-                when: "true".into(),
+                when: when.into(),
                 allow: "true".into(),
             },
         },
@@ -278,7 +303,7 @@ pub(super) async fn register_adversarial_for(
     let plugin = WitmPlugin {
         limits,
         namespace: "test".into(),
-        name: "adversarial".into(),
+        name: name.into(),
         version: "0.0.1".into(),
         author: "test".into(),
         description: "hostile".into(),
@@ -287,9 +312,9 @@ pub(super) async fn register_adversarial_for(
         publickey: vec![],
         enabled: true,
         capabilities: vec![
-            cap(CapabilityKind::Logger),
-            cap(CapabilityKind::LocalStorage),
-            cap(CapabilityKind::HandleEvent(event_kind)),
+            cap(CapabilityKind::Logger, "true"),
+            cap(CapabilityKind::LocalStorage, "true"),
+            cap(CapabilityKind::HandleEvent(event_kind), when),
         ],
         metadata: std::collections::HashMap::new(),
         input_schema: vec![],

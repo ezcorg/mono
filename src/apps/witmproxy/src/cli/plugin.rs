@@ -40,6 +40,11 @@ pub enum PluginCommands {
     /// View or set configuration values for an installed plugin
     #[conf(serde(rename = "config"))]
     Configure(PluginConfigureArgs),
+    /// View or set what happens when a plugin fails: fail closed (refuse
+    /// the request) or fail open (go on without the plugin), its recording
+    /// cap, and its breaker
+    #[conf(serde(rename = "config"))]
+    Recovery(PluginRecoveryArgs),
 }
 
 impl PluginCommands {
@@ -51,6 +56,7 @@ impl PluginCommands {
             PluginCommands::Add(a) => (&a.config, &a.globals),
             PluginCommands::Remove(a) => (&a.config, &a.globals),
             PluginCommands::Configure(a) => (&a.config, &a.globals),
+            PluginCommands::Recovery(a) => (&a.config, &a.globals),
         }
     }
 }
@@ -62,6 +68,8 @@ pub struct PluginListArgs {
     pub globals: GlobalArgs,
     #[conf(flatten, serde(flatten))]
     pub config: PluginScopedConfig,
+    #[conf(flatten)]
+    pub auth: DaemonAuthArgs,
 }
 
 #[derive(Conf)]
@@ -118,6 +126,81 @@ pub struct PluginAddArgs {
     /// by a known author (not just self-signed)
     #[arg(short, long)]
     pub public_key: Option<PathBuf>,
+    /// What happens when the plugin fails: `fail-closed` (refuse the
+    /// request) or `fail-open` (go on without it). Unset: the proxy's
+    /// `--plugin-recovery`, or what an earlier install set.
+    #[arg(long)]
+    pub recovery: Option<String>,
+    /// The plugin's breaker, `on` or `off`. Unset: the proxy's
+    /// `--plugin-breaker`.
+    #[arg(long)]
+    pub breaker: Option<String>,
+}
+
+#[derive(Conf)]
+#[conf(serde(allow_unknown_fields))]
+pub struct PluginRecoveryArgs {
+    #[conf(flatten)]
+    pub globals: GlobalArgs,
+    #[conf(flatten, serde(flatten))]
+    pub config: PluginScopedConfig,
+    #[conf(flatten)]
+    pub auth: DaemonAuthArgs,
+
+    /// Plugin namespace/name (e.g. "ezco/ytfilter")
+    #[arg(pos)]
+    pub plugin_name: String,
+    /// `fail-closed`, `fail-open` or `inherit` (the proxy's
+    /// `--plugin-recovery`)
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// The most one event's recording may hold, in bytes (0: unbounded),
+    /// or `inherit`
+    #[arg(long)]
+    pub buffer_bytes: Option<String>,
+    /// The breaker: `on`, `off` or `inherit`
+    #[arg(long)]
+    pub breaker: Option<String>,
+    /// Counted failures that trip the breaker (at least 1), or `inherit`
+    #[arg(long)]
+    pub breaker_failures: Option<String>,
+    /// The window they are counted in, in seconds (at least 1), or
+    /// `inherit`
+    #[arg(long)]
+    pub breaker_window_secs: Option<String>,
+    /// How long a tripped breaker stays open, in seconds (at least 1),
+    /// `manual` (until `witm plugin breaker reset`), or `inherit`
+    #[arg(long)]
+    pub breaker_cooldown_secs: Option<String>,
+}
+
+impl PluginRecoveryArgs {
+    fn words(&self) -> crate::plugins::limits::RecoveryWords<'_> {
+        crate::plugins::limits::RecoveryWords {
+            mode: self.mode.as_deref(),
+            buffer_bytes: self.buffer_bytes.as_deref(),
+            breaker: self.breaker.as_deref(),
+            breaker_failures: self.breaker_failures.as_deref(),
+            breaker_window_secs: self.breaker_window_secs.as_deref(),
+            breaker_cooldown_secs: self.breaker_cooldown_secs.as_deref(),
+        }
+    }
+}
+
+/// A plugin's entry in `GET /api/plugins`, as far as the list reads it.
+#[derive(serde::Deserialize)]
+struct ListedPlugin {
+    namespace: String,
+    name: String,
+    recovery: crate::plugins::limits::RecoveryView,
+}
+
+/// Split `namespace/name`; a bare name is in `default`.
+fn split_plugin_id(id: &str) -> (String, String) {
+    match id.split_once('/') {
+        Some((ns, n)) => (ns.to_string(), n.to_string()),
+        None => ("default".to_string(), id.to_string()),
+    }
 }
 
 #[derive(Conf)]
@@ -165,12 +248,28 @@ impl PluginHandler {
 
     pub async fn handle(&self, command: &PluginCommands) -> Result<()> {
         match command {
-            PluginCommands::List(_) => self.list_plugins().await,
+            PluginCommands::List(a) => self.list_plugins(&a.auth).await,
             PluginCommands::New(a) => self.create_new_plugin(a).await,
             PluginCommands::Add(a) => {
-                self.add_plugin(&a.source, a.public_key.as_deref(), &a.auth)
+                let change = crate::plugins::limits::RecoveryChange::parse(
+                    &crate::plugins::limits::RecoveryWords {
+                        mode: a.recovery.as_deref(),
+                        breaker: a.breaker.as_deref(),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|why| anyhow::anyhow!("{why}"))?;
+                if matches!(change.mode, crate::plugins::limits::Setting::Inherit)
+                    || matches!(change.breaker, crate::plugins::limits::Setting::Inherit)
+                {
+                    anyhow::bail!(
+                        "`inherit` is for `witm plugin recovery`; leave the flag out at install"
+                    );
+                }
+                self.add_plugin(&a.source, a.public_key.as_deref(), &a.auth, &change)
                     .await
             }
+            PluginCommands::Recovery(a) => self.plugin_recovery(a).await,
             PluginCommands::Remove(a) => self.remove_plugin(&a.plugin_name, &a.auth).await,
             PluginCommands::Configure(a) => {
                 self.configure_plugin(&a.plugin_name, &a.set_values).await
@@ -228,6 +327,7 @@ impl PluginHandler {
         wasm_bytes: &[u8],
         expected_key: Option<&[u8]>,
         auth: &DaemonAuthArgs,
+        recovery: &[(&str, &str)],
     ) -> Result<bool> {
         let Some(client) = self.daemon_client(auth)? else {
             return Ok(false);
@@ -240,7 +340,13 @@ impl PluginHandler {
             .map(|key| vec![("X-Expected-Public-Key", hex::encode(key))])
             .unwrap_or_default();
 
-        let sent = client.post_multipart("/api/plugins", form, &headers).await;
+        let query: Vec<String> = recovery.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let path = if query.is_empty() {
+            "/api/plugins".to_string()
+        } else {
+            format!("/api/plugins?{}", query.join("&"))
+        };
+        let sent = client.post_multipart(&path, form, &headers).await;
         // On success the daemon's answer says what was granted (m70).
         match sent {
             Ok(resp) if resp.status().is_success() => {
@@ -271,14 +377,47 @@ impl PluginHandler {
         Self::daemon_outcome(&client, sent, "Plugin removed").await
     }
 
-    async fn list_plugins(&self) -> Result<()> {
+    /// What the running proxy says of each plugin's recovery (resolved
+    /// against its global configuration) and breakers, by plugin id; `None`
+    /// when no proxy answers.
+    async fn running_plugin_views(
+        &self,
+        auth: &DaemonAuthArgs,
+    ) -> Result<Option<std::collections::HashMap<String, ListedPlugin>>> {
+        let Some(client) = self.daemon_client(auth)? else {
+            return Ok(None);
+        };
+        match client.get("/api/plugins").await {
+            Ok(resp) if resp.status().is_success() => {
+                let listed: Vec<ListedPlugin> =
+                    resp.json().await.context("read the proxy's plugin list")?;
+                Ok(Some(
+                    listed
+                        .into_iter()
+                        .map(|p| (format!("{}/{}", p.namespace, p.name), p))
+                        .collect(),
+                ))
+            }
+            other => {
+                // Unreachable is `Ok(false)`; a refusal is said, then the
+                // list goes on from the database.
+                if let Err(e) = Self::daemon_outcome(&client, other, "Listed").await {
+                    eprintln!("warning: the running proxy refused the list: {e:#}");
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    async fn list_plugins(&self, auth: &DaemonAuthArgs) -> Result<()> {
+        let running = self.running_plugin_views(auth).await?;
         let db_password = self.config.db.resolve_password(&self.instance)?;
         let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose()).await?;
         drop(db_password);
         db.migrate().await?;
 
         let rows = sqlx::query(
-            "SELECT namespace, name, version, author, description, license, url, enabled FROM plugins ORDER BY namespace, name",
+            "SELECT namespace, name, version, author, description, license, url, enabled, limits FROM plugins ORDER BY namespace, name",
         )
         .fetch_all(&db.pool)
         .await?;
@@ -336,6 +475,35 @@ impl PluginHandler {
                     })
                     .collect();
                 println!("    Capabilities: {}", caps.join(", "));
+            }
+
+            // What happens when it fails: from the running proxy when there
+            // is one (resolved against its global flags), else what this
+            // plugin sets itself.
+            let id = format!("{namespace}/{name}");
+            match running.as_ref().and_then(|views| views.get(&id)) {
+                Some(listed) => {
+                    for line in listed.recovery.lines() {
+                        println!("    {line}");
+                    }
+                }
+                None => {
+                    let json: String = sqlx::Row::try_get(row, "limits").unwrap_or_default();
+                    let overrides: crate::plugins::limits::LimitOverrides =
+                        serde_json::from_str(&json).unwrap_or_default();
+                    let view = crate::plugins::limits::RecoveryView::of(
+                        &overrides,
+                        &crate::plugins::limits::ResolvedLimits::DEFAULTS,
+                    );
+                    for line in view.lines() {
+                        if line.ends_with("(inherited)") {
+                            let setting = line.split(':').next().unwrap_or_default();
+                            println!("    {setting}: inherited (the proxy's global value)");
+                        } else {
+                            println!("    {line}");
+                        }
+                    }
+                }
             }
             println!();
         }
@@ -436,7 +604,22 @@ impl PluginHandler {
         source: &str,
         public_key_path: Option<&Path>,
         auth: &DaemonAuthArgs,
+        recovery: &crate::plugins::limits::RecoveryChange,
     ) -> Result<()> {
+        use crate::plugins::limits::{RecoveryPolicy, Setting};
+        // The words again, for the API's query (already validated). Only
+        // `fail-open`, `fail-closed`, `on` and `off` reach here.
+        let mut query: Vec<(&str, &str)> = Vec::new();
+        match recovery.mode {
+            Setting::Set(RecoveryPolicy::FailOpen) => query.push(("recovery", "fail-open")),
+            Setting::Set(RecoveryPolicy::FailClosed) => query.push(("recovery", "fail-closed")),
+            _ => {}
+        }
+        match recovery.breaker {
+            Setting::Set(true) => query.push(("breaker", "on")),
+            Setting::Set(false) => query.push(("breaker", "off")),
+            _ => {}
+        }
         let component_bytes = self.read_wasm_source(source).await?;
 
         // Read expected public key if provided
@@ -451,7 +634,7 @@ impl PluginHandler {
 
         // Try the web API first (daemon may be running)
         match self
-            .try_add_via_web(&component_bytes, expected_key.as_deref(), auth)
+            .try_add_via_web(&component_bytes, expected_key.as_deref(), auth, &query)
             .await
         {
             Ok(true) => return Ok(()),
@@ -504,6 +687,25 @@ impl PluginHandler {
             plugin.namespace, plugin.name, plugin.version
         );
 
+        // The policy asked for, over what an earlier install stored, in the
+        // row the install writes.
+        let mut notice = None;
+        if !recovery.is_empty() {
+            let mut overrides = crate::plugins::registry::stored_overrides(
+                &registry.db,
+                &plugin.namespace,
+                &plugin.name,
+            )
+            .await
+            .context("read the plugin's stored limits")?
+            .unwrap_or_default();
+            recovery.apply(&mut overrides);
+            plugin.limits = overrides;
+            if overrides.recovery == Some(RecoveryPolicy::FailOpen) {
+                notice = Some(crate::plugins::limits::FAIL_OPEN_NOTICE);
+            }
+        }
+
         // What was granted, said (m70): in a daemon witmproxy owns the
         // install is the consent, so the operator sees what it was.
         let decided = granted_report(&plugin, registry.mirror().is_some());
@@ -517,6 +719,91 @@ impl PluginHandler {
 
         info!("Plugin successfully added from {}", source);
         println!("{decided}");
+        if let Some(notice) = notice {
+            println!("{notice}");
+        }
+        Ok(())
+    }
+
+    /// `witm plugin recovery`: through the running proxy's API when there is
+    /// one (the change is live at the plugin's next event), else in the
+    /// database (read at the proxy's next start). With no flags, shows the
+    /// settings.
+    async fn plugin_recovery(&self, args: &PluginRecoveryArgs) -> Result<()> {
+        use crate::plugins::limits::{
+            FAIL_OPEN_NOTICE, RecoveryChange, RecoveryPolicy, RecoveryView,
+        };
+        let change =
+            RecoveryChange::parse(&args.words()).map_err(|why| anyhow::anyhow!("{why}"))?;
+        let (namespace, name) = split_plugin_id(&args.plugin_name);
+
+        if let Some(client) = self.daemon_client(&args.auth)? {
+            let path = format!("/api/plugins/{namespace}/{name}/recovery");
+            let body = serde_json::json!({
+                "mode": args.mode,
+                "buffer_bytes": args.buffer_bytes,
+                "breaker": args.breaker,
+                "breaker_failures": args.breaker_failures,
+                "breaker_window_secs": args.breaker_window_secs,
+                "breaker_cooldown_secs": args.breaker_cooldown_secs,
+            });
+            match client.put_json(&path, &body).await {
+                Ok(resp) if resp.status().is_success() => {
+                    #[derive(serde::Deserialize)]
+                    struct Reply {
+                        recovery: RecoveryView,
+                        notice: Option<String>,
+                    }
+                    let reply: Reply = resp.json().await.context("read the proxy's answer")?;
+                    println!("{namespace}/{name}, at the running proxy:");
+                    for line in reply.recovery.lines() {
+                        println!("  {line}");
+                    }
+                    if let Some(notice) = reply.notice {
+                        println!("{notice}");
+                    }
+                    return Ok(());
+                }
+                other => {
+                    if Self::daemon_outcome(&client, other, "Recovery set").await? {
+                        return Ok(());
+                    }
+                    warn!("Daemon not reachable, falling back to direct DB access");
+                }
+            }
+        }
+
+        let db_password = self.config.db.resolve_password(&self.instance)?;
+        let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose()).await?;
+        drop(db_password);
+        db.migrate().await?;
+        let overrides = if change.is_empty() {
+            crate::plugins::registry::stored_overrides(&db, &namespace, &name).await?
+        } else {
+            crate::plugins::registry::change_stored_recovery(&db, &namespace, &name, &change)
+                .await?
+        };
+        let Some(overrides) = overrides else {
+            anyhow::bail!("no plugin {namespace}/{name} is installed");
+        };
+        // Without a proxy there is no global configuration to resolve
+        // against: what is set here is shown, the rest is the proxy's.
+        println!("{namespace}/{name} (no proxy running; read at its next start):");
+        let view = RecoveryView::of(
+            &overrides,
+            &crate::plugins::limits::ResolvedLimits::DEFAULTS,
+        );
+        for line in view.lines() {
+            if line.ends_with("(inherited)") {
+                let setting = line.split(':').next().unwrap_or_default();
+                println!("  {setting}: inherited (the proxy's global value)");
+            } else {
+                println!("  {line}");
+            }
+        }
+        if overrides.recovery == Some(RecoveryPolicy::FailOpen) {
+            println!("{FAIL_OPEN_NOTICE}");
+        }
         Ok(())
     }
 

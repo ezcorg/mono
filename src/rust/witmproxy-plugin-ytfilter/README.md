@@ -218,15 +218,25 @@ on icanhaz's list (`src/apps/icanhaz/docs/next.md`).
 
 ## Limits
 
-- **witmproxy fails closed by default**: a plugin that traps, runs out of
+- **Install it with `--recovery fail-open`**:
+
+  ```sh
+  witm plugin add --recovery fail-open \
+    target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
+  # or, once installed: witm plugin recovery ezco/ytfilter --mode fail-open
+  ```
+
+  witmproxy fails closed by default: a plugin that traps, runs out of
   memory or takes more than ten seconds loses the page, not just the
-  filter. The plugin bounds what a crafted response can cost (8 MiB a body,
-  2,000 items, 1 KiB a string, 64 items asked about, linear scans), but to
-  have the page pass through when it fails anyway, run witmproxy with
-  `--plugin-recovery fail-open` (`PLUGINS_RECOVERY`; it keeps up to
-  `--max-event-recovery-buffer-bytes`, default 16 MiB, of a body). That
-  setting is global: per-plugin limits exist in witmproxy's store
-  (`LimitOverrides.recovery`) but no command sets them yet.
+  filter. The plugin's own fail-open code is the first line (it bounds
+  what a crafted response can cost: 8 MiB a body, 2,000 items, 1 KiB a
+  string, 64 items asked about, linear scans; and it passes a page it
+  cannot judge in time); the policy covers what it cannot catch itself, a
+  trap or the host's timeout, and the page then passes through as it came
+  (witmproxy keeps up to 16 MiB of a body it read for that,
+  `--plugin-recovery-buffer-bytes`). The filter's target is a feed, not an
+  adversary of the plugin, which is what fail-open is for. Its manifest
+  says nothing about this: the choice is the operator's.
 - witmproxy's ten seconds an event are the plugin's `handle`, and the
   body's download until `handle` returns. The plugin keeps its own time
   from the event's start: a body still arriving after 5 s is relayed

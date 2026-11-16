@@ -946,36 +946,111 @@ pub struct PluginConfig {
     )]
     pub max_response_body_bytes: u64,
 
-    /// Maximum host memory used to duplicate event data so a failed plugin can
-    /// be recovered from (default: 16777216 = 16 MiB). Set to 0 for unlimited.
-    /// Only consulted when recovery is `fail-open`.
+    /// The most host memory one fail-open plugin's recording of one event
+    /// may hold, so the event can be rebuilt if the plugin fails
+    /// (default: 16777216 = 16 MiB; 0 = unbounded). Only fail-open plugins
+    /// record, and only what they read. Past it the plugin runs on, and a
+    /// failure then refuses the request. A plugin may override it
+    /// (`witm plugin recovery <id> --buffer-bytes`).
     #[arg(
-        long = "max-event-recovery-buffer-bytes",
-        env = "PLUGINS_MAX_EVENT_RECOVERY_BUFFER_BYTES",
+        long = "plugin-recovery-buffer-bytes",
+        aliases = ["max-event-recovery-buffer-bytes"],
+        env = "PLUGINS_RECOVERY_BUFFER_BYTES",
+        env_aliases = ["PLUGINS_MAX_EVENT_RECOVERY_BUFFER_BYTES"],
         default_value = "16777216"
     )]
     pub max_event_recovery_buffer_bytes: u64,
 
-    /// What to do when a plugin fails mid-event: `fail-closed` (default) ends
-    /// the event; `fail-open` rebuilds the event as the failing plugin
-    /// received it and continues the chain.
+    /// The most host memory all recordings together may hold
+    /// (default: 268435456 = 256 MiB; 0 = unbounded). A recording that
+    /// cannot grow within it becomes unrecoverable, as one past its own
+    /// cap does.
+    #[arg(
+        long = "plugin-recovery-total-bytes",
+        env = "PLUGINS_RECOVERY_TOTAL_BYTES",
+        default_value = "268435456"
+    )]
+    pub recovery_total_bytes: u64,
+
+    /// What happens when a plugin fails (cannot start, traps, runs out of
+    /// time or a limit, returns an error, or its scope cannot be
+    /// evaluated), for plugins with no policy of their own:
+    /// `fail-closed` (default) refuses the request with a 502;
+    /// `fail-open` goes on with the event as the plugin received it.
     ///
-    /// `fail-open` costs host memory only for body bytes a guest actually
-    /// read, bounded by `--max-event-recovery-buffer-bytes`. It restores the
-    /// event payload, not side effects the plugin already performed.
+    /// `fail-open` costs host memory only for body bytes a plugin actually
+    /// read, bounded by `--plugin-recovery-buffer-bytes`. It restores the
+    /// event, not side effects the plugin already performed. A plugin
+    /// that blocks by returning an error stops blocking under it.
     #[arg(
         long = "plugin-recovery",
         env = "PLUGINS_RECOVERY",
         default_value = "fail-closed"
     )]
     pub recovery: String,
+
+    /// Which plugins have a breaker, which after repeated failures on one
+    /// host applies their outcome without running them there:
+    /// `fail-open-only` (default: a tripped fail-open plugin is skipped
+    /// there), `all` (a tripped fail-closed plugin refuses there without
+    /// running), `off`.
+    #[arg(
+        long = "plugin-breaker",
+        env = "PLUGINS_BREAKER",
+        default_value = "fail-open-only"
+    )]
+    pub breaker: String,
+
+    /// Counted failures within the window that trip a breaker (default: 5;
+    /// at least 1).
+    #[arg(
+        long = "plugin-breaker-failures",
+        env = "PLUGINS_BREAKER_FAILURES",
+        default_value = "5"
+    )]
+    pub breaker_failures: u64,
+
+    /// The window a breaker counts failures in, in seconds (default: 120;
+    /// at least 1).
+    #[arg(
+        long = "plugin-breaker-window-secs",
+        env = "PLUGINS_BREAKER_WINDOW_SECS",
+        default_value = "120"
+    )]
+    pub breaker_window_secs: u64,
+
+    /// How long a tripped breaker stays open before one request probes the
+    /// plugin again, in seconds, or `manual` (until `witm plugin breaker
+    /// reset`) (default: 600).
+    #[arg(
+        long = "plugin-breaker-cooldown-secs",
+        env = "PLUGINS_BREAKER_COOLDOWN_SECS",
+        default_value = "600"
+    )]
+    pub breaker_cooldown_secs: String,
 }
 
 impl PluginConfig {
     /// The global baseline limits. Per-plugin overrides stored in the database
-    /// are resolved against this; see `crate::plugins::limits`.
-    pub fn resolved_limits(&self) -> crate::plugins::limits::ResolvedLimits {
-        crate::plugins::limits::ResolvedLimits {
+    /// are resolved against this; see `crate::plugins::limits`. Refuses a
+    /// breaker number of zero and a breaker mode it does not know.
+    pub fn resolved_limits(&self) -> anyhow::Result<crate::plugins::limits::ResolvedLimits> {
+        use crate::plugins::limits::{BreakerMode, Cooldown};
+        if self.breaker_failures == 0 {
+            anyhow::bail!("--plugin-breaker-failures must be at least 1");
+        }
+        if self.breaker_window_secs == 0 {
+            anyhow::bail!("--plugin-breaker-window-secs must be at least 1");
+        }
+        let breaker = BreakerMode::parse(&self.breaker).ok_or_else(|| {
+            anyhow::anyhow!(
+                "--plugin-breaker is `fail-open-only`, `all` or `off`, not `{}`",
+                self.breaker
+            )
+        })?;
+        let breaker_cooldown = Cooldown::parse(&self.breaker_cooldown_secs)
+            .map_err(|e| anyhow::anyhow!("--plugin-breaker-cooldown-secs: {e}"))?;
+        Ok(crate::plugins::limits::ResolvedLimits {
             max_fuel: self.max_fuel,
             max_memory_mb: self.max_memory_mb,
             timeout_ms: self.timeout_ms,
@@ -993,7 +1068,11 @@ impl PluginConfig {
                 "fail-open" => crate::plugins::limits::RecoveryPolicy::FailOpen,
                 _ => crate::plugins::limits::RecoveryPolicy::FailClosed,
             },
-        }
+            breaker,
+            breaker_failures: self.breaker_failures,
+            breaker_window_secs: self.breaker_window_secs,
+            breaker_cooldown,
+        })
     }
 }
 

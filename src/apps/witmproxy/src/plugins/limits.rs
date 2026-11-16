@@ -59,6 +59,101 @@ pub enum RecoveryPolicy {
     FailOpen,
 }
 
+/// Which plugins have a breaker (`--plugin-breaker`), and, resolved for one
+/// plugin, whether it has one: a per-plugin `on` is [`Self::All`], `off` is
+/// [`Self::Off`].
+///
+/// A tripped breaker applies the outcome the plugin's failures have been
+/// having without running the plugin (`docs/agent-2026-11-13/recovery.md`,
+/// section 3): a fail-open plugin is skipped, a fail-closed one refuses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BreakerMode {
+    /// Fail-open plugins have one; fail-closed plugins do not (there a
+    /// breaker would amplify one bad response into ten minutes of
+    /// refusals for the host).
+    #[default]
+    FailOpenOnly,
+    /// Every plugin has one.
+    All,
+    /// No plugin has one.
+    Off,
+}
+
+impl BreakerMode {
+    /// Parse the flag's value. `None` for anything else, which the caller
+    /// refuses rather than guessing.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "fail-open-only" => Some(Self::FailOpenOnly),
+            "all" => Some(Self::All),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// How long a tripped breaker stays open before it lets a probe through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CooldownRepr", into = "CooldownRepr")]
+pub enum Cooldown {
+    /// This many seconds (at least one).
+    Secs(u64),
+    /// Until `witm plugin breaker reset`.
+    Manual,
+}
+
+impl Cooldown {
+    /// Parse `<seconds>` or `manual`. Zero is refused: "no cool-down" would
+    /// make the breaker a no-op that still costs a probe per event.
+    pub fn parse(s: &str) -> Result<Self, String> {
+        if s == "manual" {
+            return Ok(Self::Manual);
+        }
+        match s.parse::<u64>() {
+            Ok(0) => Err("a cool-down of zero is refused; use `--breaker off`".to_string()),
+            Ok(n) => Ok(Self::Secs(n)),
+            Err(_) => Err(format!("`{s}` is neither a number of seconds nor `manual`")),
+        }
+    }
+}
+
+impl std::fmt::Display for Cooldown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Secs(n) => write!(f, "{n}"),
+            Self::Manual => f.write_str("manual"),
+        }
+    }
+}
+
+/// The stored form of a [`Cooldown`]: a number, or the word.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum CooldownRepr {
+    Secs(u64),
+    Word(String),
+}
+
+impl TryFrom<CooldownRepr> for Cooldown {
+    type Error = String;
+    fn try_from(repr: CooldownRepr) -> Result<Self, String> {
+        match repr {
+            CooldownRepr::Secs(n) => Cooldown::parse(&n.to_string()),
+            CooldownRepr::Word(w) => Cooldown::parse(&w),
+        }
+    }
+}
+
+impl From<Cooldown> for CooldownRepr {
+    fn from(c: Cooldown) -> Self {
+        match c {
+            Cooldown::Secs(n) => Self::Secs(n),
+            Cooldown::Manual => Self::Word("manual".to_string()),
+        }
+    }
+}
+
 /// A fully resolved limit set for one plugin.
 ///
 /// A value of `0` in any field means "unbounded" for that dimension.
@@ -97,9 +192,27 @@ pub struct ResolvedLimits {
     pub max_event_recovery_buffer_bytes: u64,
     /// What to do when a plugin fails mid-event.
     pub recovery: RecoveryPolicy,
+    /// Whether the plugin has a breaker; see [`ResolvedLimits::breaker_on`].
+    pub breaker: BreakerMode,
+    /// Counted failures within `breaker_window_secs` that trip it (at
+    /// least one).
+    pub breaker_failures: u64,
+    /// The window those failures are counted in, in seconds (at least one).
+    pub breaker_window_secs: u64,
+    /// How long a tripped breaker stays open.
+    pub breaker_cooldown: Cooldown,
 }
 
 impl ResolvedLimits {
+    /// Whether this plugin has a breaker, given its recovery policy.
+    pub fn breaker_on(&self) -> bool {
+        match self.breaker {
+            BreakerMode::All => true,
+            BreakerMode::Off => false,
+            BreakerMode::FailOpenOnly => self.recovery == RecoveryPolicy::FailOpen,
+        }
+    }
+
     /// Conservative defaults, used when no configuration is supplied.
     ///
     /// These are deliberately finite. A default of "unbounded" would mean the
@@ -127,6 +240,10 @@ impl ResolvedLimits {
         max_response_body_bytes: 128 * 1024 * 1024,
         max_event_recovery_buffer_bytes: 16 * 1024 * 1024,
         recovery: RecoveryPolicy::FailClosed,
+        breaker: BreakerMode::FailOpenOnly,
+        breaker_failures: 5,
+        breaker_window_secs: 120,
+        breaker_cooldown: Cooldown::Secs(600),
     };
 }
 
@@ -141,8 +258,19 @@ impl Default for ResolvedLimits {
 /// Every dimension in [`ResolvedLimits`] appears here; that symmetry is the
 /// escape hatch that keeps an operator from having to relax a global limit in
 /// order to accommodate a single plugin.
+///
+/// Stored as JSON in the `plugins.limits` column, so two directions of
+/// version skew matter. A row written by an older version lacks the
+/// breaker's fields: `default` reads them as inherited. A row this version
+/// writes is read by an older one only if it has no field that version
+/// does not know: the breaker's fields are therefore left out when unset
+/// (`skip_serializing_if`), so a row that sets only what older versions
+/// had stays readable by them. `deny_unknown_fields` was dropped: it made
+/// one unknown field (a newer version's) discard *every* override in the
+/// row, an operator's memory cap and fail-closed choice with it, which is
+/// the wrong direction to fail in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct LimitOverrides {
     pub max_fuel: Option<u64>,
     pub max_memory_mb: Option<u64>,
@@ -156,6 +284,15 @@ pub struct LimitOverrides {
     pub max_response_body_bytes: Option<u64>,
     pub max_event_recovery_buffer_bytes: Option<u64>,
     pub recovery: Option<RecoveryPolicy>,
+    /// `Some(true)`: on whatever the global mode; `Some(false)`: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_failures: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_window_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_cooldown: Option<Cooldown>,
 }
 
 impl LimitOverrides {
@@ -192,7 +329,235 @@ impl LimitOverrides {
                 .max_event_recovery_buffer_bytes
                 .unwrap_or(global.max_event_recovery_buffer_bytes),
             recovery: self.recovery.unwrap_or(global.recovery),
+            breaker: match self.breaker {
+                Some(true) => BreakerMode::All,
+                Some(false) => BreakerMode::Off,
+                None => global.breaker,
+            },
+            breaker_failures: self.breaker_failures.unwrap_or(global.breaker_failures),
+            breaker_window_secs: self
+                .breaker_window_secs
+                .unwrap_or(global.breaker_window_secs),
+            breaker_cooldown: self.breaker_cooldown.unwrap_or(global.breaker_cooldown),
         }
+    }
+}
+
+// ==============================================================================
+// Changing one plugin's recovery settings
+// ==============================================================================
+//
+// `witm plugin recovery` and `PUT /api/plugins/{ns}/{name}/recovery` take the
+// same words and go through the same parser, so the command line and the
+// API cannot disagree on what `inherit` or `0` means.
+
+/// What a plugin that is set to fail open is told, on the command line and
+/// in the API's answer, and what the README says: an error a plugin returns
+/// is a failure, so a plugin that blocks by returning one stops blocking.
+pub const FAIL_OPEN_NOTICE: &str = "fail-open: when this plugin fails, its traffic goes on \
+     without it. That includes the plugin returning an error: a plugin that blocks a request \
+     by returning an error stops blocking (to block, a plugin answers the request).";
+
+/// A change to one setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Setting<T> {
+    /// Left as it is.
+    #[default]
+    Unchanged,
+    /// Set here, for this plugin.
+    Set(T),
+    /// Back to the global value.
+    Inherit,
+}
+
+impl<T: Copy> Setting<T> {
+    fn apply(self, slot: &mut Option<T>) {
+        match self {
+            Self::Unchanged => {}
+            Self::Set(v) => *slot = Some(v),
+            Self::Inherit => *slot = None,
+        }
+    }
+
+    /// Read `word`: `inherit`, or what `parse` makes of it.
+    fn parse_with(
+        word: Option<&str>,
+        parse: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Result<Self, String> {
+        match word {
+            None => Ok(Self::Unchanged),
+            Some("inherit") => Ok(Self::Inherit),
+            Some(w) => parse(w).map(Self::Set),
+        }
+    }
+}
+
+/// A change to one plugin's recovery settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecoveryChange {
+    pub mode: Setting<RecoveryPolicy>,
+    pub buffer_bytes: Setting<u64>,
+    pub breaker: Setting<bool>,
+    pub breaker_failures: Setting<u64>,
+    pub breaker_window_secs: Setting<u64>,
+    pub breaker_cooldown: Setting<Cooldown>,
+}
+
+/// The words of a [`RecoveryChange`], as the command line and the API take
+/// them. `None` leaves a setting as it is.
+#[derive(Clone, Debug, Default)]
+pub struct RecoveryWords<'a> {
+    pub mode: Option<&'a str>,
+    pub buffer_bytes: Option<&'a str>,
+    pub breaker: Option<&'a str>,
+    pub breaker_failures: Option<&'a str>,
+    pub breaker_window_secs: Option<&'a str>,
+    pub breaker_cooldown_secs: Option<&'a str>,
+}
+
+impl RecoveryChange {
+    /// Parse the words, refusing what they cannot mean: an unknown mode or
+    /// switch, and zero for the breaker's numbers (zero has meant three
+    /// different things across these flags; here it means nothing).
+    pub fn parse(words: &RecoveryWords<'_>) -> Result<Self, String> {
+        let positive = |what: &'static str| {
+            move |w: &str| match w.parse::<u64>() {
+                Ok(0) => Err(format!("{what} of zero is refused")),
+                Ok(n) => Ok(n),
+                Err(_) => Err(format!("{what}: `{w}` is not a number or `inherit`")),
+            }
+        };
+        Ok(Self {
+            mode: Setting::parse_with(words.mode, |w| match w {
+                "fail-open" => Ok(RecoveryPolicy::FailOpen),
+                "fail-closed" => Ok(RecoveryPolicy::FailClosed),
+                _ => Err(format!(
+                    "the mode is `fail-open`, `fail-closed` or `inherit`, not `{w}`"
+                )),
+            })?,
+            // Zero is the buffer's documented "unbounded", as for every
+            // other limit, so it is allowed here.
+            buffer_bytes: Setting::parse_with(words.buffer_bytes, |w| {
+                w.parse::<u64>()
+                    .map_err(|e| format!("the buffer: `{w}` is not a number or `inherit` ({e})"))
+            })?,
+            breaker: Setting::parse_with(words.breaker, |w| match w {
+                "on" => Ok(true),
+                "off" => Ok(false),
+                _ => Err(format!(
+                    "the breaker is `on`, `off` or `inherit`, not `{w}`"
+                )),
+            })?,
+            breaker_failures: Setting::parse_with(
+                words.breaker_failures,
+                positive("a failure count"),
+            )?,
+            breaker_window_secs: Setting::parse_with(
+                words.breaker_window_secs,
+                positive("a window"),
+            )?,
+            breaker_cooldown: Setting::parse_with(words.breaker_cooldown_secs, Cooldown::parse)?,
+        })
+    }
+
+    /// Whether the change asks for nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Apply the change to `overrides`.
+    pub fn apply(&self, overrides: &mut LimitOverrides) {
+        self.mode.apply(&mut overrides.recovery);
+        self.buffer_bytes
+            .apply(&mut overrides.max_event_recovery_buffer_bytes);
+        self.breaker.apply(&mut overrides.breaker);
+        self.breaker_failures.apply(&mut overrides.breaker_failures);
+        self.breaker_window_secs
+            .apply(&mut overrides.breaker_window_secs);
+        self.breaker_cooldown.apply(&mut overrides.breaker_cooldown);
+    }
+}
+
+/// One resolved setting, and whether this plugin sets it or inherits it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, salvo::oapi::ToSchema)]
+pub struct PolicyValue {
+    pub value: String,
+    /// `true`: set for this plugin; `false`: the global value.
+    pub set_here: bool,
+}
+
+/// A plugin's recovery settings, resolved, each marked set here or
+/// inherited: what `witm plugin list` and the plugin resource show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, salvo::oapi::ToSchema)]
+pub struct RecoveryView {
+    /// `fail-closed` or `fail-open`.
+    pub mode: PolicyValue,
+    /// The recording cap for one event, in bytes (`0`: unbounded).
+    pub buffer_bytes: PolicyValue,
+    /// `on` or `off`.
+    pub breaker: PolicyValue,
+    pub breaker_failures: PolicyValue,
+    pub breaker_window_secs: PolicyValue,
+    /// Seconds, or `manual`.
+    pub breaker_cooldown_secs: PolicyValue,
+}
+
+impl RecoveryView {
+    pub fn of(overrides: &LimitOverrides, global: &ResolvedLimits) -> Self {
+        let r = overrides.resolve(global);
+        let v = |value: String, set_here: bool| PolicyValue { value, set_here };
+        Self {
+            mode: v(
+                match r.recovery {
+                    RecoveryPolicy::FailOpen => "fail-open",
+                    RecoveryPolicy::FailClosed => "fail-closed",
+                }
+                .to_string(),
+                overrides.recovery.is_some(),
+            ),
+            buffer_bytes: v(
+                r.max_event_recovery_buffer_bytes.to_string(),
+                overrides.max_event_recovery_buffer_bytes.is_some(),
+            ),
+            // The switch resolves against the mode: inherited `fail-open-only`
+            // is on for a fail-open plugin and off for a fail-closed one.
+            breaker: v(
+                if r.breaker_on() { "on" } else { "off" }.to_string(),
+                overrides.breaker.is_some(),
+            ),
+            breaker_failures: v(
+                r.breaker_failures.to_string(),
+                overrides.breaker_failures.is_some(),
+            ),
+            breaker_window_secs: v(
+                r.breaker_window_secs.to_string(),
+                overrides.breaker_window_secs.is_some(),
+            ),
+            breaker_cooldown_secs: v(
+                r.breaker_cooldown.to_string(),
+                overrides.breaker_cooldown.is_some(),
+            ),
+        }
+    }
+
+    /// One line per setting, for the command line: `mode: fail-open (set
+    /// here)`.
+    pub fn lines(&self) -> Vec<String> {
+        let line = |name: &str, p: &PolicyValue| {
+            format!(
+                "{name}: {} ({})",
+                p.value,
+                if p.set_here { "set here" } else { "inherited" }
+            )
+        };
+        vec![
+            line("recovery", &self.mode),
+            line("recovery buffer bytes", &self.buffer_bytes),
+            line("breaker", &self.breaker),
+            line("breaker failures", &self.breaker_failures),
+            line("breaker window secs", &self.breaker_window_secs),
+            line("breaker cool-down secs", &self.breaker_cooldown_secs),
+        ]
     }
 }
 
@@ -365,6 +730,10 @@ mod tests {
             max_response_body_bytes: 1,
             max_event_recovery_buffer_bytes: 1,
             recovery: RecoveryPolicy::FailClosed,
+            breaker: BreakerMode::Off,
+            breaker_failures: 1,
+            breaker_window_secs: 1,
+            breaker_cooldown: Cooldown::Secs(1),
         };
         let all = LimitOverrides {
             max_fuel: Some(9),
@@ -379,6 +748,10 @@ mod tests {
             max_response_body_bytes: Some(9),
             max_event_recovery_buffer_bytes: Some(9),
             recovery: Some(RecoveryPolicy::FailOpen),
+            breaker: Some(true),
+            breaker_failures: Some(9),
+            breaker_window_secs: Some(9),
+            breaker_cooldown: Some(Cooldown::Manual),
         };
         let r = all.resolve(&global);
         // Every field must have taken the override value.
@@ -397,6 +770,10 @@ mod tests {
                 max_response_body_bytes: 9,
                 max_event_recovery_buffer_bytes: 9,
                 recovery: RecoveryPolicy::FailOpen,
+                breaker: BreakerMode::All,
+                breaker_failures: 9,
+                breaker_window_secs: 9,
+                breaker_cooldown: Cooldown::Manual,
             }
         );
     }
@@ -420,6 +797,128 @@ mod tests {
             rec.record(LimitKind::LogBytes, 100, 10);
         }
         assert_eq!(rec.count(), MAX_WARNINGS + 50);
+    }
+
+    /// A row an older version wrote (no breaker fields) reads as
+    /// inherited, and a row that sets nothing new is written without them,
+    /// so an older version can still read it.
+    #[test]
+    fn rows_stay_readable_across_versions() {
+        let old: LimitOverrides =
+            serde_json::from_str(r#"{"max_memory_mb":64,"recovery":"fail-open"}"#)
+                .expect("an older row reads");
+        assert_eq!(old.max_memory_mb, Some(64));
+        assert_eq!(old.recovery, Some(RecoveryPolicy::FailOpen));
+        assert_eq!(old.breaker, None);
+        let written = serde_json::to_string(&old).expect("serialises");
+        assert!(!written.contains("breaker"), "{written}");
+
+        // A newer version's field does not discard the ones this one knows.
+        let newer: LimitOverrides =
+            serde_json::from_str(r#"{"max_memory_mb":64,"some_later_knob":3}"#)
+                .expect("a newer row reads");
+        assert_eq!(newer.max_memory_mb, Some(64));
+
+        let set = LimitOverrides {
+            breaker: Some(false),
+            breaker_cooldown: Some(Cooldown::Manual),
+            breaker_failures: Some(3),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&set).expect("serialises");
+        assert_eq!(
+            serde_json::from_str::<LimitOverrides>(&json).ok(),
+            Some(set)
+        );
+        assert!(
+            serde_json::from_str::<LimitOverrides>(r#"{"breaker_cooldown":0}"#).is_err(),
+            "zero is refused in storage too"
+        );
+    }
+
+    /// The breaker defaults: on for fail-open plugins, off for fail-closed
+    /// ones; a per-plugin switch wins either way.
+    #[test]
+    fn the_breaker_resolves_per_plugin() {
+        let global = ResolvedLimits::DEFAULTS;
+        assert!(!global.breaker_on(), "fail-closed default: off");
+        let open = LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailOpen),
+            ..Default::default()
+        };
+        assert!(open.resolve(&global).breaker_on());
+        let open_off = LimitOverrides {
+            breaker: Some(false),
+            ..open
+        };
+        assert!(!open_off.resolve(&global).breaker_on());
+        let closed_on = LimitOverrides {
+            breaker: Some(true),
+            ..Default::default()
+        };
+        assert!(closed_on.resolve(&global).breaker_on());
+    }
+
+    /// The command line's and the API's words: `inherit` clears, zero is
+    /// refused for the breaker's numbers, unknown words are refused.
+    #[test]
+    fn recovery_words_parse_and_apply() {
+        let change = RecoveryChange::parse(&RecoveryWords {
+            mode: Some("fail-open"),
+            breaker_cooldown_secs: Some("manual"),
+            breaker_failures: Some("3"),
+            ..Default::default()
+        })
+        .expect("valid words");
+        let mut o = LimitOverrides {
+            max_memory_mb: Some(64),
+            ..Default::default()
+        };
+        change.apply(&mut o);
+        assert_eq!(o.recovery, Some(RecoveryPolicy::FailOpen));
+        assert_eq!(o.breaker_cooldown, Some(Cooldown::Manual));
+        assert_eq!(o.breaker_failures, Some(3));
+        assert_eq!(o.max_memory_mb, Some(64), "other limits are untouched");
+
+        let back = RecoveryChange::parse(&RecoveryWords {
+            mode: Some("inherit"),
+            ..Default::default()
+        })
+        .expect("inherit is a word");
+        back.apply(&mut o);
+        assert_eq!(o.recovery, None);
+        assert_eq!(o.breaker_failures, Some(3), "left as it was");
+
+        for words in [
+            RecoveryWords {
+                breaker_failures: Some("0"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker_window_secs: Some("0"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker_cooldown_secs: Some("0"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                mode: Some("fail-sideways"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker: Some("maybe"),
+                ..Default::default()
+            },
+        ] {
+            assert!(RecoveryChange::parse(&words).is_err(), "{words:?}");
+        }
+
+        let view = RecoveryView::of(&o, &ResolvedLimits::DEFAULTS);
+        assert_eq!(view.mode.value, "fail-closed");
+        assert!(!view.mode.set_here);
+        assert_eq!(view.breaker_cooldown_secs.value, "manual");
+        assert!(view.breaker_cooldown_secs.set_here);
     }
 
     #[test]

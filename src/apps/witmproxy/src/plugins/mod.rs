@@ -228,7 +228,9 @@ impl WitmPlugin {
         Ok(self)
     }
 
-    /// Needs the `component` and `enabled` columns.
+    /// Needs the `component`, `enabled` and `limits` columns. (Every caller
+    /// used to select only the first two, so the stored overrides were never
+    /// read: `limits` fell back to `{}`, inherit everything.)
     ///
     /// Takes a shared `&Runtime` (borrowing its engine + linker) instead of
     /// building a fresh `Runtime` (new Engine + linker) per row.
@@ -374,7 +376,7 @@ impl WitmPlugin {
     ) -> Result<Vec<Self>> {
         let rows = query(
             "
-            SELECT component, enabled
+            SELECT component, enabled, limits
             FROM plugins
             ",
         )
@@ -432,15 +434,45 @@ impl WitmPlugin {
     /// compiled `when` (the meet of the proposal and the daemon's scope)
     /// admits the event. Without a mirror, the capability's own program.
     pub fn matches_scope_with(&self, event: &dyn Event, mirror: Option<&mirror::Mirror>) -> bool {
-        let Some(mirror) = mirror else {
-            return self.matches_scope(event);
-        };
+        self.scope_verdict_with(event, mirror) == ScopeVerdict::Match
+    }
+
+    /// [`WitmPlugin::matches_scope_with`], telling "does not match" from
+    /// "could not be evaluated". The chain treats the second as the
+    /// plugin's failure, under its recovery policy: a scope that errors
+    /// used to read as "no match", so a site that could make it error (a
+    /// header the scope indexes, left out) switched the plugin off for its
+    /// pages, fail-closed or not.
+    pub fn scope_verdict_with(
+        &self,
+        event: &dyn Event,
+        mirror: Option<&mirror::Mirror>,
+    ) -> ScopeVerdict {
         let kind = event.capability();
-        let subject = self.subject();
-        self.capabilities
+        let granted = self
+            .capabilities
             .iter()
-            .filter(|cap| cap.inner.kind == kind && cap.granted)
-            .any(|cap| mirror.event_admits(&subject, &cap.inner.kind, event))
+            .filter(|cap| cap.inner.kind == kind && cap.granted);
+        let verdicts: Vec<ScopeVerdict> = match mirror {
+            Some(mirror) => {
+                let subject = self.subject();
+                granted
+                    .map(|cap| mirror.event_verdict(&subject, &cap.inner.kind, event))
+                    .collect()
+            }
+            None => granted
+                .filter_map(|cap| cap.when.as_ref())
+                .map(
+                    |program| match event.bind_cel_activation(Activation::new()) {
+                        Some(activation) => ScopeVerdict::of(program.evaluate(activation)),
+                        None => {
+                            ScopeVerdict::Error("the event could not be bound for its scope".into())
+                        }
+                    },
+                )
+                .collect(),
+        };
+        ScopeVerdict::any(verdicts)
     }
 
     /// Whether `event` falls within a granted event capability's scope,
@@ -449,31 +481,47 @@ impl WitmPlugin {
     /// plugin that is off for everyone else); this answers only whether the
     /// plugin asked for events like this one.
     pub fn matches_scope(&self, event: &dyn Event) -> bool {
-        self.capabilities
-            .iter()
-            // Have we been granted the associated event capability?
-            .filter(|cap| cap.inner.kind == event.capability())
-            .filter(|cap| cap.granted)
-            .filter_map(|cap| {
-                let program: &cel_cxx::Program<'_> = cap.when.as_ref()?;
-                Some(program)
-            })
-            // Are we interested in and permitted to handle this event?
-            .any(|program| {
-                let activation = match event.bind_cel_activation(Activation::new()) {
-                    Some(a) => a,
-                    None => return false,
-                };
+        self.scope_verdict_with(event, None) == ScopeVerdict::Match
+    }
+}
 
-                match program.evaluate(activation) {
-                    Ok(cel_cxx::Value::Bool(true)) => true,
-                    Ok(_) => false,
-                    Err(e) => {
-                        error!("Error evaluating CEL filter: {}", e);
-                        false
-                    }
-                }
-            })
+/// What a plugin's scope says of an event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScopeVerdict {
+    /// Some granted capability's scope admits it.
+    Match,
+    /// None does, and every one could be evaluated.
+    NoMatch,
+    /// None admits it and at least one could not be evaluated (an error,
+    /// or a value that is not a boolean): the plugin's failure.
+    Error(String),
+}
+
+impl ScopeVerdict {
+    /// The verdict of one evaluation.
+    pub fn of(evaluated: Result<cel_cxx::Value, cel_cxx::Error>) -> Self {
+        match evaluated {
+            Ok(cel_cxx::Value::Bool(true)) => Self::Match,
+            Ok(cel_cxx::Value::Bool(false)) => Self::NoMatch,
+            Ok(other) => Self::Error(format!("the scope is not a boolean: {other:?}")),
+            Err(e) => {
+                error!("Error evaluating CEL filter: {}", e);
+                Self::Error(e.to_string())
+            }
+        }
+    }
+
+    /// Several capabilities' verdicts: a match wins, then an error.
+    fn any(verdicts: impl IntoIterator<Item = Self>) -> Self {
+        let mut out = Self::NoMatch;
+        for v in verdicts {
+            match v {
+                Self::Match => return Self::Match,
+                Self::Error(_) if out == Self::NoMatch => out = v,
+                _ => {}
+            }
+        }
+        out
     }
 }
 

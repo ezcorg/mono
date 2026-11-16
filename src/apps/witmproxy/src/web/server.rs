@@ -13,7 +13,7 @@ use salvo::Writer;
 use salvo::conn::rustls::{Keycert, RustlsConfig};
 use salvo::cors::{AllowHeaders, AllowMethods, AllowOrigin, Cors};
 use salvo::oapi::endpoint;
-use salvo::oapi::extract::{FormFile, PathParam};
+use salvo::oapi::extract::{FormFile, PathParam, QueryParam};
 use salvo::prelude::ForceHttps;
 use salvo::serve_static::static_embed;
 use salvo::server::ServerHandle;
@@ -232,6 +232,11 @@ impl WebServer {
                         .options(preflight),
                 )
                 .push(
+                    Router::with_path("/api/plugins/{namespace}/{name}/recovery")
+                        .put(set_plugin_recovery)
+                        .options(preflight),
+                )
+                .push(
                     Router::with_path("/api/plugins/{namespace}/{name}")
                         .delete(delete_plugin)
                         .options(preflight),
@@ -402,6 +407,9 @@ struct PluginSummary {
     url: String,
     enabled: bool,
     capabilities: Vec<PluginCapSummary>,
+    /// What happens when the plugin fails: each setting resolved, and
+    /// marked set for this plugin or inherited.
+    recovery: crate::plugins::limits::RecoveryView,
 }
 
 #[derive(serde::Serialize)]
@@ -458,6 +466,10 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
                         }
                     })
                     .collect(),
+                recovery: crate::plugins::limits::RecoveryView::of(
+                    &registry.overrides_of(p),
+                    registry.global_limits(),
+                ),
             })
             .collect();
         res.status_code(salvo::http::StatusCode::OK);
@@ -468,13 +480,33 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
     }
 }
 
+/// POST /api/plugins -- install or update a plugin from its signed
+/// component. `recovery` (`fail-open`, `fail-closed`) and `breaker` (`on`,
+/// `off`) set its recovery policy from the start, over whatever it had
+/// (an update keeps its other settings).
 #[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 500))]
 async fn upsert_plugin(
     file: FormFile,
+    recovery: QueryParam<String, false>,
+    breaker: QueryParam<String, false>,
     req: &mut salvo::Request,
     depot: &mut Depot,
     res: &mut salvo::Response,
 ) {
+    let change = match crate::plugins::limits::RecoveryChange::parse(
+        &crate::plugins::limits::RecoveryWords {
+            mode: recovery.as_deref(),
+            breaker: breaker.as_deref(),
+            ..Default::default()
+        },
+    ) {
+        Ok(change) => change,
+        Err(why) => {
+            res.status_code(salvo::http::StatusCode::BAD_REQUEST);
+            res.render(salvo::writing::Text::Plain(why));
+            return;
+        }
+    };
     let registry = if let Ok(state) = depot.obtain::<AppState>() {
         state.plugin_registry.clone()
     } else {
@@ -542,6 +574,38 @@ async fn upsert_plugin(
         return;
     }
 
+    // The policy asked for, over what an earlier install stored, in the row
+    // the install writes: no event runs under the global policy first.
+    let mut notice = String::new();
+    if !change.is_empty() {
+        let stored = match crate::plugins::registry::stored_overrides(
+            &registry.db,
+            &plugin.namespace,
+            &plugin.name,
+        )
+        .await
+        {
+            Ok(stored) => stored.unwrap_or_default(),
+            Err(e) => {
+                warn!("Failed to read the plugin's stored limits: {e:#}");
+                registry.discard_plugin(plugin).await;
+                res.status_code(salvo::http::StatusCode::INTERNAL_SERVER_ERROR);
+                res.render(salvo::writing::Text::Plain(
+                    "Failed to read the plugin's limits",
+                ));
+                return;
+            }
+        };
+        let mut overrides = stored;
+        change.apply(&mut overrides);
+        plugin.limits = overrides;
+        if overrides.resolve(registry.global_limits()).recovery
+            == crate::plugins::limits::RecoveryPolicy::FailOpen
+        {
+            notice = format!("\n{}", crate::plugins::limits::FAIL_OPEN_NOTICE);
+        }
+    }
+
     // What was granted, said (m70): in a daemon witmproxy owns the install
     // is the consent, so the operator sees what that consent was.
     let decided = crate::plugins::decisions::decision_lines(&plugin, registry.mirror().is_some());
@@ -550,7 +614,7 @@ async fn upsert_plugin(
         Ok(_) => {
             res.status_code(salvo::http::StatusCode::OK);
             res.render(salvo::writing::Text::Plain(format!(
-                "Plugin added/updated successfully\n{}",
+                "Plugin added/updated successfully\n{}{notice}",
                 decided.join("\n")
             )));
         }
@@ -697,5 +761,108 @@ async fn set_plugin_config(
             Err(salvo::http::StatusError::internal_server_error()
                 .brief("Failed to update plugin configuration"))
         }
+    }
+}
+
+/// The body of `PUT /api/plugins/{namespace}/{name}/recovery`. Each field
+/// is optional: absent leaves the setting as it is, `inherit` returns it to
+/// the global value. Numbers may be given as numbers or strings.
+#[derive(Debug, Default, serde::Deserialize, salvo::oapi::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetPluginRecoveryBody {
+    /// `fail-open`, `fail-closed` or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    mode: Option<String>,
+    /// Bytes of one event a recording may hold (`0`: unbounded), or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    buffer_bytes: Option<String>,
+    /// `on`, `off` or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    breaker: Option<String>,
+    /// At least 1, or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    breaker_failures: Option<String>,
+    /// At least 1, or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    breaker_window_secs: Option<String>,
+    /// At least 1, `manual`, or `inherit`.
+    #[serde(default, deserialize_with = "word")]
+    breaker_cooldown_secs: Option<String>,
+}
+
+/// A string, or a number read as its digits.
+fn word<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Word {
+        Text(String),
+        Number(u64),
+    }
+    Ok(
+        <Option<Word> as serde::Deserialize>::deserialize(d)?.map(|w| match w {
+            Word::Text(t) => t,
+            Word::Number(n) => n.to_string(),
+        }),
+    )
+}
+
+/// What `PUT .../recovery` answers: the settings now in force and, for a
+/// plugin that now fails open, what that means.
+#[derive(serde::Serialize, salvo::oapi::ToSchema)]
+struct PluginRecoveryReply {
+    recovery: crate::plugins::limits::RecoveryView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<&'static str>,
+}
+
+/// PUT /api/plugins/{namespace}/{name}/recovery -- set what happens when
+/// the plugin fails (its recovery mode, recording cap and breaker). Live
+/// at the plugin's next event; the plugin's grants are untouched.
+#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 500))]
+async fn set_plugin_recovery(
+    namespace: PathParam<String>,
+    name: PathParam<String>,
+    body: salvo::oapi::extract::JsonBody<SetPluginRecoveryBody>,
+    depot: &mut Depot,
+    res: &mut salvo::Response,
+) -> Result<(), salvo::http::StatusError> {
+    use crate::plugins::limits::{RecoveryChange, RecoveryPolicy, RecoveryView, RecoveryWords};
+    let registry = depot
+        .obtain::<AppState>()
+        .map(|s| s.plugin_registry.clone())
+        .map_err(|e| crate::web::internal_error("Internal server error", e))?;
+    let registry = registry.ok_or_else(|| {
+        salvo::http::StatusError::bad_request().brief("Plugin system is disabled")
+    })?;
+    let body = body.into_inner();
+    let change = RecoveryChange::parse(&RecoveryWords {
+        mode: body.mode.as_deref(),
+        buffer_bytes: body.buffer_bytes.as_deref(),
+        breaker: body.breaker.as_deref(),
+        breaker_failures: body.breaker_failures.as_deref(),
+        breaker_window_secs: body.breaker_window_secs.as_deref(),
+        breaker_cooldown_secs: body.breaker_cooldown_secs.as_deref(),
+    })
+    .map_err(|why| salvo::http::StatusError::bad_request().brief(why))?;
+    let ns = namespace.into_inner();
+    let plugin_name = name.into_inner();
+    match registry
+        .set_plugin_recovery(&ns, &plugin_name, &change)
+        .await
+    {
+        Ok(Some(overrides)) => {
+            let fails_open =
+                overrides.resolve(registry.global_limits()).recovery == RecoveryPolicy::FailOpen;
+            res.render(salvo::writing::Json(PluginRecoveryReply {
+                recovery: RecoveryView::of(&overrides, registry.global_limits()),
+                notice: fails_open.then_some(crate::plugins::limits::FAIL_OPEN_NOTICE),
+            }));
+            Ok(())
+        }
+        Ok(None) => Err(salvo::http::StatusError::not_found().brief("Plugin not found")),
+        Err(e) => Err(crate::web::internal_error(
+            "Failed to update the plugin's recovery settings",
+            e,
+        )),
     }
 }

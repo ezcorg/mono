@@ -1289,24 +1289,38 @@ impl Mirror {
     /// lease holds, a grant for it is in force, and its compiled `when`
     /// evaluates to `true` for the event.
     pub fn event_admits(&self, subject: &str, kind: &CapabilityKind, event: &dyn Event) -> bool {
+        self.event_verdict(subject, kind, event) == crate::plugins::ScopeVerdict::Match
+    }
+
+    /// [`Mirror::event_admits`], telling a scope that does not match from
+    /// one that could not be evaluated. A grant not held (no lease, a
+    /// poisoned copy, no live slot) is a no-match: the plugin is not
+    /// granted the event, which is not its failure.
+    pub fn event_verdict(
+        &self,
+        subject: &str,
+        kind: &CapabilityKind,
+        event: &dyn Event,
+    ) -> crate::plugins::ScopeVerdict {
+        use crate::plugins::ScopeVerdict;
         if !self.lease.holds() {
-            return false;
+            return ScopeVerdict::NoMatch;
         }
         if self.poisoned() {
-            return false;
+            return ScopeVerdict::NoMatch;
         }
         let snapshot = self.published.load();
         let program = match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
             Some(slot) if slot.live(Instant::now()) => match &slot.what {
                 SlotKind::Event(program) => program,
-                SlotKind::Provider | SlotKind::Served => return false,
+                SlotKind::Provider | SlotKind::Served => return ScopeVerdict::NoMatch,
             },
-            _ => return false,
+            _ => return ScopeVerdict::NoMatch,
         };
         let Some(activation) = event.bind_cel_activation(Activation::new()) else {
-            return false;
+            return ScopeVerdict::Error("the event could not be bound for its scope".into());
         };
-        matches!(program.evaluate(activation), Ok(cel_cxx::Value::Bool(true)))
+        ScopeVerdict::of(program.evaluate(activation))
     }
 }
 

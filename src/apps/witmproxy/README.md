@@ -146,6 +146,62 @@ from it: they log in with `witm auth login` as before. With no
 `--db-password`, the database key is created on first use in the keychain
 or in `witmproxy.key` (`0600`) beside the database.
 
+### When a plugin fails: fail closed or fail open
+
+A plugin fails when it cannot be started (its component is missing, or a
+limit such as `--max-memory-mb` is too low for it), traps, runs out of
+time (`--timeout-ms`, or its body relay's idle bound) or of a limit,
+returns an error, or its scope cannot be evaluated for the event. What
+then happens is the operator's choice, per plugin; a manifest cannot ask:
+
+- **`fail-closed`** (the default): the request is refused with a 502 whose
+  body is one fixed sentence. The plugin's id and its error go to the log,
+  not to the page.
+- **`fail-open`**: the event goes on as the plugin received it, and the
+  rest of the chain runs. For a body the plugin read, the host kept what it
+  read (up to `--plugin-recovery-buffer-bytes`, 16 MiB per event, and
+  `--plugin-recovery-total-bytes`, 256 MiB for all events together) and
+  replays it: for a content plugin that is the *decoded* body it was
+  handed. Past either cap the plugin runs on, and a failure then refuses
+  the request. Side effects (storage writes, log lines, tokens spent) are
+  not undone. An upstream body that failed under the plugin still fails
+  the client's response.
+
+```sh
+witm plugin add ./ytfilter.signed.wasm --recovery fail-open
+witm plugin recovery ezco/ytfilter                       # show it
+witm plugin recovery ezco/ytfilter --mode fail-closed    # or inherit
+witm plugin recovery ezco/ytfilter --buffer-bytes 4194304
+witm plugin list                                         # each value: set here or inherited
+```
+
+`witm run --plugin-recovery fail-open|fail-closed` is the default for
+plugins that set nothing (`--max-event-recovery-buffer-bytes` still works,
+as an alias of `--plugin-recovery-buffer-bytes`). With the proxy running,
+`witm plugin recovery` goes through its admin API (`PUT
+/api/plugins/{ns}/{name}/recovery`, in the Swagger page at `/swagger`) and
+takes effect at the plugin's next event, without a restart and without
+touching its grants; with no proxy it writes the database, read at the
+next start.
+
+**A returned error now fails open under `fail-open`.** It used to refuse
+the request whatever the policy. An error says "I could not do my job";
+a plugin that wants to block a request answers it (a response, or
+`none`). So a plugin that blocks by returning an error stops blocking
+when set to fail open, and the command says so when you set it.
+
+**What fail-closed does not cover.** The policy governs a plugin that was
+run and failed. Whether a content plugin is run on a response is decided
+before that, and a site controls some of it: a response with no
+`Content-Type`, an error status (only 2xx except 204 is offered), or a
+`Content-Encoding` the host does not decode is not offered to content
+plugins at all. A plugin that cannot start and a scope that errors are
+failures now; those other gaps remain. An operator who needs a content
+filter to hold against the site it filters should know them.
+
+Fail-open is for plugins whose target is not their adversary: a site that
+can make the plugin fail on its own pages gets those pages unfiltered.
+
 ### Who decides what a plugin gets: icanhaz
 
 A plugin's manifest proposes its capabilities and their scopes. With

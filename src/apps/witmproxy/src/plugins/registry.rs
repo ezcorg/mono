@@ -13,6 +13,7 @@ use wasmtime_wasi_http::WasiHttpView;
 use wasmtime_wasi_http::p3::Request as WasiRequest;
 
 use crate::db::tenants::{Tenant, TenantPluginConfig, TenantPluginOverride};
+use crate::plugins::ScopeVerdict;
 use crate::plugins::capabilities::Authority;
 use crate::plugins::limits::{BreachRecorder, LimitOverrides, RecoveryPolicy, ResolvedLimits};
 use crate::plugins::mirror::Mirror;
@@ -100,6 +101,12 @@ pub struct PluginRegistry {
     /// One breach recorder per plugin id, so limit-breach counts accumulate
     /// across events rather than resetting per request.
     breaches: Mutex<HashMap<String, Arc<BreachRecorder>>>,
+    /// A plugin's overrides as changed since it was loaded
+    /// ([`PluginRegistry::set_plugin_recovery`]), by id; they win over the
+    /// copy in the plugin map. Kept apart so a change of policy swaps no
+    /// plugin and so touches none of its grants. Cleared when the plugin is
+    /// replaced (a reload reads the row the change was written to).
+    live_limits: Mutex<HashMap<String, LimitOverrides>>,
     /// Each tenant's plugin policy as last read from the database, kept for
     /// [`TENANT_POLICY_TTL`] so an event costs no queries. An absent policy
     /// (a tenant the database does not know, or has disabled) is cached too.
@@ -211,6 +218,7 @@ impl PluginRegistry {
             instance_pre_cache: Mutex::new(HashMap::new()),
             instance_pre_resolutions: AtomicUsize::new(0),
             breaches: Mutex::new(HashMap::new()),
+            live_limits: Mutex::new(HashMap::new()),
             tenant_policies: Mutex::new(HashMap::new()),
             #[cfg(test)]
             storage_race: Mutex::new(None),
@@ -430,6 +438,7 @@ impl PluginRegistry {
             mirror.set_component(&plugin.subject(), &plugin.component_digest());
             mirror.set_proposals(&plugin.subject(), &plugin.capabilities);
         }
+        Self::lock_cache(&self.live_limits).remove(id);
         let mut outgoing = None;
         self.mutate_plugins(|map| {
             outgoing = match incoming {
@@ -1099,12 +1108,13 @@ impl PluginRegistry {
             .execute(&self.db.pool)
             .await?;
         }
-        let row =
-            sqlx::query("SELECT component, enabled FROM plugins WHERE namespace = ? AND name = ?")
-                .bind(namespace)
-                .bind(name)
-                .fetch_one(&self.db.pool)
-                .await?;
+        let row = sqlx::query(
+            "SELECT component, enabled, limits FROM plugins WHERE namespace = ? AND name = ?",
+        )
+        .bind(namespace)
+        .bind(name)
+        .fetch_one(&self.db.pool)
+        .await?;
         let mut db = self.db.clone();
         let reloaded = WitmPlugin::from_db_row(
             row,
@@ -1138,12 +1148,13 @@ impl PluginRegistry {
         if result.rows_affected() == 0 {
             return Ok(false);
         }
-        let row =
-            sqlx::query("SELECT component, enabled FROM plugins WHERE namespace = ? AND name = ?")
-                .bind(namespace)
-                .bind(name)
-                .fetch_one(&self.db.pool)
-                .await?;
+        let row = sqlx::query(
+            "SELECT component, enabled, limits FROM plugins WHERE namespace = ? AND name = ?",
+        )
+        .bind(namespace)
+        .bind(name)
+        .fetch_one(&self.db.pool)
+        .await?;
         let mut db = self.db.clone();
         let plugin = WitmPlugin::from_db_row(
             row,
@@ -1161,6 +1172,30 @@ impl PluginRegistry {
         // copy's are revoked with it.
         self.replace_plugin(&plugin.id(), Some(plugin));
         Ok(true)
+    }
+
+    /// Change one plugin's recovery settings: written to its row in the
+    /// `limits` column, live at the plugin's next event, its grants
+    /// untouched. Returns the overrides now in force, or `None` when no such
+    /// plugin is installed.
+    pub async fn set_plugin_recovery(
+        &self,
+        namespace: &str,
+        name: &str,
+        change: &crate::plugins::limits::RecoveryChange,
+    ) -> Result<Option<LimitOverrides>> {
+        let id = format!("{namespace}/{name}");
+        if !self.plugins().contains_key(&id) {
+            return Ok(None);
+        }
+        let Some(overrides) = change_stored_recovery(&self.db, namespace, name, change)
+            .await
+            .context("write the plugin's recovery settings")?
+        else {
+            return Ok(None);
+        };
+        Self::lock_cache(&self.live_limits).insert(id, overrides);
+        Ok(Some(overrides))
     }
 
     pub async fn remove_plugin(&self, name: &str, namespace: Option<&str>) -> Result<Vec<String>> {
@@ -1283,6 +1318,20 @@ impl PluginRegistry {
     /// the global baseline.
     fn limits_for(&self, overrides: &LimitOverrides) -> ResolvedLimits {
         overrides.resolve(&self.runtime.limits)
+    }
+
+    /// The overrides `plugin` runs with now: a change made since it was
+    /// loaded, else its own.
+    pub fn overrides_of(&self, plugin: &WitmPlugin) -> LimitOverrides {
+        Self::lock_cache(&self.live_limits)
+            .get(&plugin.id())
+            .copied()
+            .unwrap_or(plugin.limits)
+    }
+
+    /// The global baseline every plugin's overrides resolve against.
+    pub fn global_limits(&self) -> &ResolvedLimits {
+        &self.runtime.limits
     }
 
     /// Run one plugin's `create` + `handle` against `store`, enforcing the
@@ -1454,6 +1503,18 @@ impl PluginRegistry {
             Ok(inner) => inner,
             Err(e) => Err(e.into()),
         };
+        // An error the plugin returned is a failure like a trap, under the
+        // plugin's policy. It used to refuse whatever the policy: an error
+        // says "I could not do my job", and a plugin that wants to block
+        // answers the request instead (a response, or `none`).
+        let outcome: Result<Option<WasmEvent>> = match outcome {
+            Ok(Ok(decision)) => Ok(decision),
+            Ok(Err(plugin_error)) => Err(anyhow::anyhow!(
+                "plugin {plugin_id} could not handle a {kind} event ({})",
+                describe_plugin_error(&plugin_error)
+            )),
+            Err(e) => Err(e),
+        };
 
         // The plugin's run is over. Unless it failed, nothing it read needs
         // keeping: the tee stops recording and drops what it holds, so the
@@ -1469,27 +1530,14 @@ impl PluginRegistry {
         };
 
         match outcome {
-            Ok(Err(plugin_error)) => {
-                let described = describe_plugin_error(&plugin_error);
-                warn!(
-                    target: "plugins",
-                    plugin_id = %plugin_id,
-                    event_kind = kind.to_string(),
-                    plugin_error = %described,
-                    "Plugin reported it could not handle the event; failing closed"
-                );
-                Err(anyhow::anyhow!(
-                    "plugin {plugin_id} could not handle a {kind} event ({described})"
-                ))
-            }
-            Ok(Ok(Some(new_event_data))) => {
+            Ok(Some(new_event_data)) => {
                 let event = Self::wasm_event_into_boxed(&mut store, new_event_data)?;
                 Ok((GuestStep::Next(event), store))
             }
             // `none` means "abandon further processing" per the WIT contract.
             // A plugin that simply does not care about an event returns the
             // event unchanged instead, which lands in the `Ok(Some(..))` arm.
-            Ok(Ok(None)) => {
+            Ok(None) => {
                 if kind == EventKind::Timer {
                     debug!(
                         target: "plugins",
@@ -1605,41 +1653,62 @@ impl PluginRegistry {
             None,
             self.mirror.as_deref(),
         )
+        .map(|(plugin, _verdict)| plugin)
     }
 
     /// Snapshot-based lookup so a whole event chain sees one consistent view.
     /// `effective` is the tenant's plugin set when the event has a tenant;
     /// `None` means anonymous, for whom the globally enabled plugins run.
+    /// A plugin whose scope could not be evaluated is found too, with that
+    /// verdict: the chain treats it as the plugin's failure.
     fn find_first_unexecuted_in(
         plugins: &HashMap<String, Arc<WitmPlugin>>,
         event: &dyn Event,
         executed_plugins: &HashSet<String>,
         effective: Option<&HashSet<String>>,
         mirror: Option<&Mirror>,
-    ) -> Option<Arc<WitmPlugin>> {
+    ) -> Option<(Arc<WitmPlugin>, ScopeVerdict)> {
         plugins
             .values()
-            .find(|p| {
-                !executed_plugins.contains(&p.id()) && Self::runs_for(p, event, effective, mirror)
+            .filter(|p| !executed_plugins.contains(&p.id()))
+            .find_map(|p| match Self::verdict_for(p, event, effective, mirror) {
+                ScopeVerdict::NoMatch => None,
+                verdict => Some((Arc::clone(p), verdict)),
             })
-            .cloned()
     }
 
-    /// Whether `plugin` handles `event` for the traffic `effective` describes.
-    /// A tenant's set replaces the global enabled flag entirely: a plugin
-    /// that is off for everyone runs for a tenant whose override turns it
-    /// on, and one that is on for everyone does not run for a tenant whose
-    /// override turns it off. The scope is the plugin's own either way.
+    /// What `plugin`'s scope says of `event` for the traffic `effective`
+    /// describes. A tenant's set replaces the global enabled flag entirely:
+    /// a plugin that is off for everyone runs for a tenant whose override
+    /// turns it on, and one that is on for everyone does not run for a
+    /// tenant whose override turns it off. The scope is the plugin's own
+    /// either way.
+    fn verdict_for(
+        plugin: &WitmPlugin,
+        event: &dyn Event,
+        effective: Option<&HashSet<String>>,
+        mirror: Option<&Mirror>,
+    ) -> ScopeVerdict {
+        let on = match effective {
+            Some(set) => set.contains(&plugin.id()),
+            None => plugin.enabled,
+        };
+        if on {
+            plugin.scope_verdict_with(event, mirror)
+        } else {
+            ScopeVerdict::NoMatch
+        }
+    }
+
+    /// Whether the chain takes `plugin` up for `event`: its scope matches,
+    /// or could not be evaluated.
     fn runs_for(
         plugin: &WitmPlugin,
         event: &dyn Event,
         effective: Option<&HashSet<String>>,
         mirror: Option<&Mirror>,
     ) -> bool {
-        match effective {
-            Some(set) => set.contains(&plugin.id()) && plugin.matches_scope_with(event, mirror),
-            None => plugin.can_handle_with(event, mirror),
-        }
+        Self::verdict_for(plugin, event, effective, mirror) != ScopeVerdict::NoMatch
     }
 
     /// Whether any plugin handles `event` for anonymous traffic: the
@@ -1885,7 +1954,7 @@ impl PluginRegistry {
         let mut store = self.new_store()?;
         let mut executed_plugins = HashSet::new();
 
-        while let Some(plugin) = Self::find_first_unexecuted_in(
+        while let Some((plugin, verdict)) = Self::find_first_unexecuted_in(
             &plugins,
             &*current_event,
             &executed_plugins,
@@ -1908,7 +1977,33 @@ impl PluginRegistry {
             // global baseline. Resolved per event rather than cached so an
             // operator's change takes effect on the next request without a
             // restart.
-            let plugin_limits = self.limits_for(&plugin.limits);
+            let plugin_limits = self.limits_for(&self.overrides_of(&plugin));
+
+            // A scope that could not be evaluated for this event is the
+            // plugin's failure, under its policy: the plugin is not run.
+            if let ScopeVerdict::Error(why) = verdict {
+                if plugin_limits.recovery == RecoveryPolicy::FailOpen {
+                    warn!(
+                        target: "plugins",
+                        plugin_id = %plugin_id,
+                        event_kind = kind.to_string(),
+                        error = %why,
+                        "Plugin's scope could not be evaluated; it fails open, so the \
+                         event goes on without it"
+                    );
+                    continue;
+                }
+                warn!(
+                    target: "plugins",
+                    plugin_id = %plugin_id,
+                    event_kind = kind.to_string(),
+                    error = %why,
+                    "Plugin's scope could not be evaluated; failing closed"
+                );
+                anyhow::bail!(
+                    "plugin {plugin_id}'s scope could not be evaluated for a {kind} event: {why}"
+                );
+            }
 
             // Resolve+cache the component's imports once (InstancePre), then pay
             // only the cheap per-event instantiation on this and future events.
@@ -2039,6 +2134,67 @@ impl PluginRegistry {
         kind.validate_output(&event_data)?;
         Ok((event_data, store))
     }
+}
+
+/// A plugin's stored overrides (`plugins.limits`), or `None` when no such
+/// plugin is installed. A malformed value reads as "inherit everything", as
+/// at load ([`WitmPlugin::from_db_row`]).
+pub async fn stored_overrides(
+    db: &Db,
+    namespace: &str,
+    name: &str,
+) -> Result<Option<LimitOverrides>> {
+    let row = sqlx::query("SELECT limits FROM plugins WHERE namespace = ? AND name = ?")
+        .bind(namespace)
+        .bind(name)
+        .fetch_optional(&db.pool)
+        .await
+        .context("read the plugin's limits")?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let json: String = sqlx::Row::try_get(&row, "limits").context("read the limits column")?;
+    Ok(Some(serde_json::from_str(&json).unwrap_or_else(|e| {
+        warn!(
+            target: "plugins::limits",
+            plugin_id = %format!("{namespace}/{name}"),
+            error = %e,
+            "stored per-plugin limit overrides are malformed; treating them as empty"
+        );
+        LimitOverrides::default()
+    })))
+}
+
+/// Apply `change` to a plugin's stored overrides and write them back; the
+/// direct-database path `witm plugin recovery` takes when no proxy runs,
+/// and the write under [`PluginRegistry::set_plugin_recovery`]. Returns the
+/// overrides written, or `None` when no such plugin is installed.
+///
+/// One `UPDATE` with the read inside it would be atomic; this reads then
+/// writes, so two changes racing on one plugin may lose one. Both come from
+/// the operator, through the admin API or by hand.
+pub async fn change_stored_recovery(
+    db: &Db,
+    namespace: &str,
+    name: &str,
+    change: &crate::plugins::limits::RecoveryChange,
+) -> Result<Option<LimitOverrides>> {
+    let Some(mut overrides) = stored_overrides(db, namespace, name)
+        .await
+        .context("read the plugin's stored overrides")?
+    else {
+        return Ok(None);
+    };
+    change.apply(&mut overrides);
+    let json = serde_json::to_string(&overrides).context("serialise the overrides")?;
+    sqlx::query("UPDATE plugins SET limits = ? WHERE namespace = ? AND name = ?")
+        .bind(json)
+        .bind(namespace)
+        .bind(name)
+        .execute(&db.pool)
+        .await
+        .context("write the plugin's limits")?;
+    Ok(Some(overrides))
 }
 
 #[cfg(test)]

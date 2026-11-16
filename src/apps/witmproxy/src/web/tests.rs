@@ -217,3 +217,109 @@ async fn config_update_is_reflected_in_running_process() -> Result<()> {
     );
     Ok(())
 }
+
+/// The policy per plugin, by the admin API: set at install
+/// (`?recovery=fail-open`), shown on the plugin resource with each value
+/// marked, changed by `PUT .../recovery` (live in the registry and written
+/// to the row), zero refused, and both routes in the OpenAPI document.
+#[tokio::test]
+async fn plugin_recovery_is_set_and_shown_by_the_api() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, config) = create_ca_and_config().await;
+    let temp_dir = tempdir()?;
+    let db = Db::from_path(temp_dir.path().join("test.db"), "test_password").await?;
+    db.migrate().await?;
+    let runtime = Runtime::try_default()?;
+    let registry = Arc::new(PluginRegistry::new(db.clone(), runtime)?);
+    let mut web_server = WebServer::new(ca.clone(), Some(Arc::clone(&registry)), config);
+    web_server.start().await?;
+    let base = format!(
+        "https://{}",
+        web_server.listen_addr().expect("the server is listening")
+    );
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()?;
+
+    let form = reqwest::multipart::Form::new()
+        .file("file", test_component_path()?)
+        .await?;
+    let response = client
+        .post(format!("{base}/api/plugins?recovery=fail-open"))
+        .multipart(form)
+        .send()
+        .await?;
+    let status = response.status();
+    let text = response.text().await?;
+    assert!(status.is_success(), "{status}: {text}");
+    assert!(
+        text.contains(crate::plugins::limits::FAIL_OPEN_NOTICE),
+        "the install says what fail-open means: {text}"
+    );
+
+    let listed: serde_json::Value = client
+        .get(format!("{base}/api/plugins"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    let recovery = &listed[0]["recovery"];
+    assert_eq!(recovery["mode"]["value"], "fail-open", "{listed}");
+    assert_eq!(recovery["mode"]["set_here"], true, "{listed}");
+    assert_eq!(recovery["breaker"]["value"], "on", "fail-open-only: on");
+    assert_eq!(recovery["breaker"]["set_here"], false);
+
+    let path = format!("{base}/api/plugins/ezco/wasm-test-component/recovery");
+    let refused = client
+        .put(&path)
+        .json(&serde_json::json!({"breaker_failures": 0}))
+        .send()
+        .await?;
+    assert_eq!(refused.status(), 400);
+    let unknown = client
+        .put(format!("{base}/api/plugins/ezco/nonexistent/recovery"))
+        .json(&serde_json::json!({"mode": "fail-closed"}))
+        .send()
+        .await?;
+    assert_eq!(unknown.status(), 404);
+
+    let reply: serde_json::Value = client
+        .put(&path)
+        .json(&serde_json::json!({"mode": "fail-closed", "breaker_cooldown_secs": "manual"}))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(reply["recovery"]["mode"]["value"], "fail-closed", "{reply}");
+    assert_eq!(reply["recovery"]["breaker"]["value"], "off", "{reply}");
+    assert!(reply.get("notice").is_none(), "{reply}");
+    let plugin = registry
+        .plugins()
+        .get("ezco/wasm-test-component")
+        .cloned()
+        .expect("installed");
+    assert_eq!(
+        registry.overrides_of(&plugin).recovery,
+        Some(crate::plugins::limits::RecoveryPolicy::FailClosed),
+        "live at the next event"
+    );
+    let stored = crate::plugins::registry::stored_overrides(&db, "ezco", "wasm-test-component")
+        .await?
+        .expect("a row");
+    assert_eq!(
+        stored.breaker_cooldown,
+        Some(crate::plugins::limits::Cooldown::Manual)
+    );
+
+    let doc = client
+        .get(format!("{base}/api/docs/openapi.json"))
+        .send()
+        .await?
+        .text()
+        .await?;
+    assert!(
+        doc.contains("/api/plugins/{namespace}/{name}/recovery"),
+        "the route is documented"
+    );
+    Ok(())
+}

@@ -223,3 +223,138 @@ async fn a_refusal_carries_the_fixed_body() -> Result<()> {
     assert_eq!(body, crate::proxy::PLUGIN_REFUSAL_BODY.as_bytes());
     Ok(())
 }
+
+// ==============================================================================
+// The policy per plugin (section 1)
+// ==============================================================================
+
+/// Two plugins on one event, both failing: the one set to fail open
+/// recovers, the one that inherits fail-closed refuses. Whichever order the
+/// chain takes them in, the refusal names the fail-closed one.
+#[tokio::test]
+async fn a_fail_open_override_on_one_plugin_and_not_another() -> Result<()> {
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits::DEFAULTS);
+    super::adversarial_tests::register_adversarial_named(
+        &registry,
+        "lenient",
+        "panic",
+        LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailOpen),
+            ..Default::default()
+        },
+        EventKind::InboundContent,
+    )
+    .await?;
+    super::adversarial_tests::register_adversarial_named(
+        &registry,
+        "strict",
+        "panic",
+        LimitOverrides::default(),
+        EventKind::InboundContent,
+    )
+    .await?;
+    for _ in 0..4 {
+        let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 1, false))?;
+        let error = registry
+            .handle_event(event)
+            .await
+            .err()
+            .expect("the fail-closed plugin refuses");
+        let text = format!("{error:#}");
+        assert!(text.contains("test/strict"), "{text}");
+        assert!(!text.contains("test/lenient"), "{text}");
+    }
+
+    // Alone, the fail-open one recovers.
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits::DEFAULTS);
+    super::adversarial_tests::register_adversarial_named(
+        &registry,
+        "lenient",
+        "panic",
+        LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailOpen),
+            ..Default::default()
+        },
+        EventKind::InboundContent,
+    )
+    .await?;
+    let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 1, false))?;
+    let (body, _) = through(&registry, event).await?;
+    assert_eq!(
+        body.map_err(|e| anyhow::anyhow!("{e:?}"))?,
+        Bytes::from_static(b"<p>page</p>")
+    );
+    Ok(())
+}
+
+/// A returned error is a failure under the policy: under fail-open the
+/// event goes on (it used to refuse whatever the policy), under
+/// fail-closed it refuses.
+#[tokio::test]
+async fn a_returned_error_fails_open_under_fail_open() -> Result<()> {
+    for mode in ["error-config", "error-capability", "error-internal"] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: RecoveryPolicy::FailOpen,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(
+            &registry,
+            mode,
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 2, false))?;
+        assert_plugin_will_run(&registry, &*event);
+        let (body, _) = through(&registry, event).await?;
+        assert_eq!(
+            body.map_err(|e| anyhow::anyhow!("{e:?}"))?,
+            Bytes::from("<p>page</p>".repeat(2)),
+            "{mode}"
+        );
+    }
+    Ok(())
+}
+
+/// A scope that cannot be evaluated for the event (here: it indexes a
+/// header the request does not have) is the plugin's failure: fail-closed
+/// refuses, fail-open goes on without the plugin. It used to read as "no
+/// match", whatever the policy.
+#[tokio::test]
+async fn a_scope_that_errors_refuses_under_fail_closed_and_is_skipped_under_fail_open() -> Result<()>
+{
+    for (policy, refuses) in [
+        (RecoveryPolicy::FailClosed, true),
+        (RecoveryPolicy::FailOpen, false),
+    ] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: policy,
+            ..ResolvedLimits::DEFAULTS
+        });
+        super::adversarial_tests::register_adversarial_scoped(
+            &registry,
+            "adversarial",
+            "passthrough",
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+            r#"request.headers()["x-filter-me"][0] == "yes""#,
+        )
+        .await?;
+        let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 1, false))?;
+        match registry.handle_event(event).await {
+            Ok(_) => assert!(!refuses, "{policy:?}: must refuse"),
+            Err(e) => {
+                assert!(refuses, "{policy:?}: goes on: {e:#}");
+                assert!(
+                    format!("{e:#}").contains("scope could not be evaluated"),
+                    "{e:#}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

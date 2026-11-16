@@ -2219,9 +2219,10 @@ The ytfilter plugin, found while building it:
 - witmproxy resets an HTTP/2 stream for `HEAD` when the upstream's answer
   carries a body (the ytfilter test's stand-in did; it now sends none):
   a real server would not, but the proxy could drop the body instead.
-- Per-plugin `recovery` (`LimitOverrides`) is stored but no command sets
+- ~~Per-plugin `recovery` (`LimitOverrides`) is stored but no command sets
   it: an operator can only make every plugin fail open
-  (`--plugin-recovery`), not one.
+  (`--plugin-recovery`), not one.~~ `witm plugin recovery` (mission 7,
+  item 4).
 - `icanhazd` configures a provider from `ICANHAZ_ANTHROPIC_API_KEY` when
   the variable is merely present, and annotate's default model is the
   real one. In a shell that exports the key for other reasons (this VM's
@@ -2372,3 +2373,27 @@ Store busy (`store-busy`), found while fixing:
 - In `auto`, a child's store with no `icanhazd` in reach starts witm with
   a closed client (an outage); a child whose binary is there but fails to
   start is still a failed start, as in `child`.
+
+## Mission 7, recovery (found on the way)
+
+- A response with no `Content-Type` is not offered to content plugins
+  (`proxy/mod.rs`, `content_type.eq("unknown")`): a site can skip every
+  content filter by leaving the header out.
+- Error statuses (anything but 2xx other than 204) skip the content chain,
+  and so does a `Content-Encoding` the host does not decode (passthrough):
+  both are site-controlled ways around a content filter.
+- A 206 (partial content) goes through content plugins, which see a
+  fragment as if it were the document.
+- The chain's order is a `HashMap`'s (`find_first_unexecuted_in` over
+  `plugins.values()`): two plugins on one event run in an order that can
+  change between builds and runs.
+- A rewritten body keeps the upstream's `ETag` (only `Content-Length` and
+  `Content-Encoding` are removed): a cache may store the rewrite under the
+  original's validator.
+- A plugin whose stored component fails to load at start is dropped with
+  an error line (`WitmPlugin::all_under`) and its traffic then goes
+  unfiltered, fail-closed or not: the same shape as the uninstantiable
+  plugin, one step earlier.
+- `witm plugin configure` writes the database directly even when the proxy
+  runs (no `ApiClient` path), so the running proxy does not see the change
+  until a reload.

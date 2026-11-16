@@ -55,6 +55,8 @@ async fn test_witm_plugin_add_local_wasm() -> Result<()> {
             auth: Default::default(),
             source: wasm_path.clone(),
             public_key: None,
+            recovery: None,
+            breaker: None,
         }))
         .await?;
 
@@ -111,6 +113,8 @@ async fn test_witm_plugin_add_nonexistent_file() {
             auth: Default::default(),
             source: "/nonexistent/file.wasm".to_string(),
             public_key: None,
+            recovery: None,
+            breaker: None,
         }))
         .await;
 
@@ -143,6 +147,8 @@ async fn test_witm_plugin_add_non_wasm_file() {
             auth: Default::default(),
             source: dummy_file.to_str().unwrap().to_string(),
             public_key: None,
+            recovery: None,
+            breaker: None,
         }))
         .await;
 
@@ -174,6 +180,8 @@ async fn test_witm_plugin_remove_by_name() -> Result<()> {
             auth: Default::default(),
             source: wasm_path.clone(),
             public_key: None,
+            recovery: None,
+            breaker: None,
         }))
         .await?;
 
@@ -241,6 +249,8 @@ async fn test_witm_plugin_remove_by_namespace_name() -> Result<()> {
             auth: Default::default(),
             source: wasm_path.clone(),
             public_key: None,
+            recovery: None,
+            breaker: None,
         }))
         .await?;
 
@@ -476,5 +486,95 @@ async fn set_password_replaces_the_stored_hash() -> Result<()> {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("No account"), "{err}");
+    Ok(())
+}
+
+/// The policy per plugin, by command line, with no proxy running: set at
+/// install, changed by `witm plugin recovery`, stored in the `limits` row
+/// and read back by a fresh load (what a restart does). Before this build
+/// every load path left the `limits` column out of its query, so stored
+/// overrides were never read.
+#[tokio::test]
+async fn recovery_set_by_command_survives_a_restart() -> Result<()> {
+    use crate::plugins::limits::{Cooldown, RecoveryPolicy};
+    let temp_dir = tempdir()?;
+    let temp_path = temp_dir.path();
+    let config = create_test_config(temp_path);
+    let handler = plugin::PluginHandler::new(config, Instance::default(), true);
+    handler
+        .handle(&plugin::PluginCommands::Add(plugin::PluginAddArgs {
+            globals: Default::default(),
+            config: Default::default(),
+            auth: Default::default(),
+            source: test_component_path()?,
+            public_key: None,
+            recovery: Some("fail-open".into()),
+            breaker: Some("off".into()),
+        }))
+        .await?;
+
+    let load = || async {
+        let mut db = Db::from_path(temp_path.join("test.db"), "test_password").await?;
+        let runtime = Runtime::try_default()?;
+        let env = create_static_cel_env()?;
+        let plugins = WitmPlugin::all(
+            &mut db,
+            &runtime.engine,
+            env,
+            &crate::plugins::grants::shared()?,
+        )
+        .await?;
+        plugins
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("the plugin is installed"))
+    };
+    let installed = load().await?;
+    assert_eq!(installed.limits.recovery, Some(RecoveryPolicy::FailOpen));
+    assert_eq!(installed.limits.breaker, Some(false));
+
+    handler
+        .handle(&plugin::PluginCommands::Recovery(
+            plugin::PluginRecoveryArgs {
+                globals: Default::default(),
+                config: Default::default(),
+                auth: Default::default(),
+                plugin_name: installed.id(),
+                mode: None,
+                buffer_bytes: Some("4096".into()),
+                breaker: Some("inherit".into()),
+                breaker_failures: None,
+                breaker_window_secs: None,
+                breaker_cooldown_secs: Some("manual".into()),
+            },
+        ))
+        .await?;
+    let changed = load().await?;
+    assert_eq!(
+        changed.limits.recovery,
+        Some(RecoveryPolicy::FailOpen),
+        "kept"
+    );
+    assert_eq!(changed.limits.breaker, None, "inherit clears it");
+    assert_eq!(changed.limits.max_event_recovery_buffer_bytes, Some(4096));
+    assert_eq!(changed.limits.breaker_cooldown, Some(Cooldown::Manual));
+
+    let refused = handler
+        .handle(&plugin::PluginCommands::Recovery(
+            plugin::PluginRecoveryArgs {
+                globals: Default::default(),
+                config: Default::default(),
+                auth: Default::default(),
+                plugin_name: installed.id(),
+                mode: None,
+                buffer_bytes: None,
+                breaker: None,
+                breaker_failures: Some("0".into()),
+                breaker_window_secs: None,
+                breaker_cooldown_secs: None,
+            },
+        ))
+        .await;
+    assert!(refused.is_err(), "zero failures is refused");
     Ok(())
 }
