@@ -2351,3 +2351,24 @@ Store busy (`store-busy`), found while fixing:
   twice first, and the command line has no confirmation yet.
 - A grant issued before this change lists "issued: unknown" (its row has
   no time), and a `day_tokens` figure restored from such a row has no day.
+
+## Mission 7, item 2: `embedded` goes, `auto`, shipped components (found on the way)
+
+- `icanhaz capability new|wrap` still vendors the WIT from the source tree
+  (`scaffold::default_wit_dir`, `CARGO_MANIFEST_DIR/../wit`): an installed
+  `icanhaz` cannot scaffold without `--wit`. Embedding `wit/` (and its
+  deps) like the components would fix it.
+- `web/auth.rs` still installs jsonwebtoken's crypto provider: a build of
+  the whole workspace (`cargo build` at the root) unifies `aws_lc_rs` into
+  witm's jsonwebtoken through `icanhaz-host`'s OCI client. Trimming
+  oci-client's features in `icanhaz-host` would end that, and the
+  aws-lc-sys build.
+- The tray (`app/src-tauri`) was changed (`capabilities_dir:
+  shipped::dir_from_env()`) but not compiled here: no gate builds it.
+- The tray serves `default_data_dir()/icanhazd.sock` and ignores
+  `$ICANHAZ_DATA_DIR`, while `icanhazd`, the CLI and witm's `auto` honour
+  it (`icanhaz_client::home::home`): a tray started with the variable set
+  is not where they look.
+- In `auto`, a child's store with no `icanhazd` in reach starts witm with
+  a closed client (an outage); a child whose binary is there but fails to
+  start is still a failed start, as in `child`.

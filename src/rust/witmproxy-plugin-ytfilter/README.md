@@ -60,8 +60,11 @@ CI checks.
 ## Installing it with witmproxy on icanhaz
 
 The plugin's annotator is served by an icanhaz daemon, so witmproxy must run
-with one (`--plugins-icanhaz`). The simplest is one witmproxy owns
-(`child`): its consent is the install (the maintainer's decision, m70), so
+with one. By default (`--plugins-icanhaz auto`) witm uses your own daemon
+(the tray app or `icanhazd`) when it runs, and otherwise starts `icanhazd`
+as a child when it finds one beside `witm` or on `PATH`; the start log says
+which. With a child witmproxy owns, its consent is the install (the
+maintainer's decision, m70), so
 `witm plugin add` grants the annotator and the inference grant asked for on
 its behalf, as the manifest asks, and prints what it granted. The model's
 key is witm's environment, which the child inherits by name; the annotator
@@ -69,7 +72,7 @@ labels under the daemon's default rubric (model `claude-haiku-5-5`):
 
 ```sh
 src/apps/icanhaz/scripts/build-wasm.sh
-cargo build -p icanhaz-host --bin icanhazd
+cargo build -p icanhaz-host --bin icanhazd   # the shipped components are built into it
 make -C src/rust/witmproxy-plugin-ytfilter
 export ICANHAZ_ANTHROPIC_API_KEY=…        # no key: the plugin installs, and passes everything
 witm plugin add --plugins-icanhaz child \
@@ -77,8 +80,10 @@ witm plugin add --plugins-icanhaz child \
 witm run --plugins-icanhaz child
 ```
 
-(`icanhazd` is found beside `witm`, else on `PATH`; `--plugins-icanhaz-bin`
-names it.) The owned install chooses its rubric (or gives the key) on the
+(`child` says it outright; `auto`, the default, picks the same when no
+daemon of yours runs. `icanhazd` is found beside `witm`, else on `PATH`;
+`--plugins-icanhaz-bin` names it. It is one file: copied anywhere, it needs
+nothing of the source tree.) The owned install chooses its rubric (or gives the key) on the
 child's own socket while the proxy runs:
 
 ```sh
@@ -102,11 +107,12 @@ target/debug/icanhaz capability configure inference anthropic \
   kind:select=anthropic base_url=https://api.anthropic.com api_key:secret="$ANTHROPIC_API_KEY" models=claude-haiku-5-5
 target/debug/icanhaz capability configure annotate default model=claude-haiku-5-5
 
-# The plugin, decided at that daemon; then the proxy.
+# The plugin, decided at that daemon; then the proxy. `auto` (no flag)
+# finds the daemon at ~/.icanhaz/icanhazd.sock and, once bound, stays with
+# it; `unix:` names it outright.
 make -C src/rust/witmproxy-plugin-ytfilter
-witm plugin add --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock \
-  target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
-witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock
+witm plugin add target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
+witm run
 ```
 
 `kind` is a select, so it is given as `kind:select=…`. Either order of

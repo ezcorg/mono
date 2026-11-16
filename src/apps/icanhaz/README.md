@@ -114,7 +114,7 @@ src/apps/icanhaz/
                   capability interfaces, host.wit (raw layer), nocap.wit (types,
                   resources.drop); deps/ committed, refreshed by `wkg wit fetch`
   broker/         icanhaz-broker: grant store, scopes, certificates, consent,
-                  pairings, durable state (also embedded by witmproxy)
+                  pairings, durable state (also linked by witmproxy)
   client/         icanhaz-client: what a native application links to reach a
                   daemon (multiplexed WebSocket, in-memory, TCP), call
                   deadlines, the generated broker and configuration stubs
@@ -146,6 +146,14 @@ from the daemon's WIT; needs the `wasm32-wasip2` target):
 src/apps/icanhaz/scripts/build-wasm.sh
 ```
 
+The daemon's build embeds the seven shipped components it built
+(`host/build.rs`, `host/src/shipped.rs`): an installed `icanhazd` or tray is
+one file and reads nothing of the source tree. A component not built yet is
+a build warning and "not shipped in this build" at start; the daemon
+serves the others. Rebuild the daemon after `build-wasm.sh` changes a
+component (cargo notices), or point `ICANHAZ_CAPABILITIES_DIR` at a tree
+laid out as `capabilities/` to try other builds without rebuilding.
+
 Then either the tray app (`cd src/apps/icanhaz/app && pnpm tauri dev`) or the
 headless daemon:
 
@@ -155,7 +163,8 @@ ICANHAZ_CONSENT=auto cargo run --bin icanhazd
 
 `icanhazd` reads `ICANHAZ_WS_BIND`, `ICANHAZ_WT_BIND` (`none` for either
 serves none; `127.0.0.1:0` a free port), `ICANHAZ_ROOT` (the
-filesystem jail), `ICANHAZ_CAPABILITIES_DIR`, `ICANHAZ_CONSENT`
+filesystem jail), `ICANHAZ_CAPABILITIES_DIR` (other builds of the shipped
+components than the embedded ones), `ICANHAZ_CONSENT`
 (`auto` | `deny` | `auto-for:<application>` | `surface` over `ICANHAZ_APPROVE_BIND`; `auto`
 approves **everything** from anyone who can reach the daemon, `configuration`
 grants included, so it is for tests and trusted networks only), `ICANHAZ_PAIRINGS`,
@@ -194,7 +203,8 @@ process, or plain TCP, with every call bounded (`Client::call(deadline,
 fut)`: a daemon that is not there, went away or stalls is a `CallError`).
 
 To run the daemon itself, `daemon::run` takes a `DaemonConfig`:
-`DaemonConfig::embedded(dir, capabilities)` keeps the jail under the
+`DaemonConfig::embedded(dir, None)` (the shipped components from the
+binary; `Some(dir)` reads them from a directory) keeps the jail under the
 application's own directory and serves no WebTransport, no iroh, no demo
 tree and no browsers; push a `LocalServe` (an application name and the
 `LocalListener` of `icanhaz_client::local_pair()`) for in-process calls, set
@@ -253,7 +263,7 @@ its name (flat functions whose first parameter is `grant: string` and whose
 result is a `result`, values only), and answers them with an
 `icanhaz_client::ProvidedServer` carrying its `wit-bindgen-wrpc` handlers,
 handed to `MuxClient::serving` (on its proved session) or
-`LocalClient::serve` (embedded). Anyone may then ask for a `provided` grant
+`LocalClient::serve` (in process, as the tray could). Anyone may then ask for a `provided` grant
 of such an interface (consent shows the application, the kind and the
 pin); the daemon serves the interface itself, gates each call against the
 grant (its clause sees `call.args.*` as for any kind), and forwards admitted

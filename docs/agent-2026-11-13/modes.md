@@ -747,11 +747,11 @@ reachable only where its own address is.
 
 | Mode | Who decides a plugin's capabilities | `inference`, annotator |
 | --- | --- | --- |
-| `off` | witmproxy: everything as proposed | not offered |
-| `embedded`, `child` (`auto`, the default) | the install: what the manifest asks, approved for witmproxy's proved `request-for` | approved as the manifest asks; a model only with a provider (witm's environment; for `child` also `icanhaz capability configure inference …` on its socket) |
-| the operator's configuration of an owned daemon | `child`: the daemon's own `0600` socket from its uid, approved (m70 b); `embedded`: no socket, the default rubric | |
-| `embedded`, `child` with `--plugins-icanhaz-consent surface` | a human, on the loopback approval page | asked |
-| `unix:`, `ws://`, `iroh:` (a daemon somebody else runs) | its human (the tray) | asked |
+| `off`, and `auto` resolved to none | witmproxy: everything as proposed | not offered |
+| `child`, and `auto` resolved to a child (consent `auto`, the default) | the install: what the manifest asks, approved for witmproxy's proved `request-for` | approved as the manifest asks; a model only with a provider (witm's environment, or `icanhaz capability configure inference …` on the child's socket) |
+| the operator's configuration of an owned daemon | the child's own `0600` socket from its uid, approved (m70 b) | |
+| `child` with `--plugins-icanhaz-consent surface` | a human, on the loopback approval page | asked |
+| `auto` resolved to the user's daemon; `unix:`, `ws://`, `iroh:` (a daemon somebody else runs) | its human (the tray) | asked |
 
 `--plugin-dir` is full authorisation in every mode, like `witm plugin add`:
 a load or update from it is decided like an install of that file (so
@@ -762,7 +762,7 @@ owned by witm's user or writable by group or others), and
 
 ## Mission 7: `embedded` goes; the default finds the user's daemon
 
-Status: design (2026-11-16), written before the code. The maintainer's
+Status: design (2026-11-16), written before the code; built (item 2: "As built" at the end). The maintainer's
 decision after reading mission 6's review: icanhaz is always a separate
 program. Question 1 of mission 6 is answered by removing its subject.
 
@@ -924,3 +924,60 @@ child started); `embedded` refused. The mission-6 body
 (`grants_are_held_at_…`) runs in `auto` resolved both ways. No test
 reads the developer's real `~/.icanhaz`: the test harness's default mode
 stays `off`, and tests of `auto` name a temporary home.
+
+### As built
+
+What differs from the design above, and why (item 2 of the mission).
+
+- **What went with `embedded`.** The mode (refused with "use `child`"), the
+  cargo feature and its optional `icanhaz-host` dependency (`remote` is
+  `icanhaz-client/iroh` alone and never needed it), `EmbeddedDaemon` and
+  its lock on the data directory (second host review, 9), the in-memory
+  serve `provided::Serving` held for it, `providers::ignore_provider_environment`
+  (only the embedded daemon in witmproxy's tests used it), the embedded
+  test variants and the gate's two `--features embedded` runs.
+  `two_plugins_spend_two_budgets` read the grant store in-process; it runs
+  under a child now and shows the same property by when each plugin is
+  refused. `icanhaz-host` keeps `daemon::run`, `DaemonConfig::embedded`
+  and the in-memory transport (the tray, the benchmark).
+- **The crypto-provider workaround stays** (`web/auth.rs`): a `witm` built
+  alone has one jsonwebtoken provider now, but a build of the whole
+  workspace unifies `aws_lc_rs` in through `icanhaz-host`'s OCI client,
+  and with two every login panics.
+- **The table, plus the handshake.** With no record, a socket that passes
+  checks 1 to 4 is used only if the session handshake under its identity
+  file then succeeds; a daemon that answers as another identity is treated
+  as a failed check (said, then a child or none). That is the case the
+  test list names ("an identity file that does not match the daemon"),
+  which no local check can see. A refusal by the human, or a recorded
+  daemon answering as another identity, is not stepped down from: said,
+  the start goes on, nothing held there.
+- **Once a child ran but no `icanhazd` is found**, witm starts with a closed
+  client (calls fail at once) bound to the child's last identity file, so
+  the saved grants serve under the lease: the outage the design names.
+  A binary that is there and fails to start is still a failed start.
+- **The home** is `icanhaz_client::home::home()`: `$ICANHAZ_DATA_DIR`, else
+  the directory of `$ICANHAZ_DB` (the store's own override, which the
+  design's rule did not mention and the daemon already honoured), else
+  `~/.icanhaz`. `icanhazd`, the CLI and witm use it; the tray keeps its
+  default directory (SESSION.md).
+- **Peer credentials** are tokio's `UnixStream::peer_cred` (no new
+  dependency); the mux client already checked them on every dial, so the
+  probe's check is the same rule once more before the first byte.
+- **The tests' default** is pinned where every test config becomes
+  `IcanhazOptions` (unset reads `off` in a test build) and in
+  `tests/fresh_install.rs` (`PLUGINS_ICANHAZ=off`); tests of `auto` name a
+  temporary home and an empty `PATH` through `StartOverrides`.
+- **Shipped components.** `icanhaz-host/build.rs` copies the seven artifacts
+  into `OUT_DIR` and writes an `include_bytes!` table (`shipped.rs`);
+  `DaemonConfig::capabilities_dir: Option<PathBuf>`, `None` for the
+  embedded bytes. Its cost: unchanged, a second build is fresh (0.4 s);
+  a touched artifact recompiles `icanhaz-host` alone. A component not
+  built yet watches the nearest existing directory towards it, since a
+  missing watched path would rerun the script on every build. The
+  scaffold's WIT is still read from the tree (SESSION.md).
+- **`check-packaged.sh`** runs in about ten seconds on what the gate builds,
+  so `check-witmproxy.sh` runs it last. No `strace` in the dev shell: the
+  hidden trees are the proof. Without root it uses a user namespace, and
+  says it skipped where there is none.
+

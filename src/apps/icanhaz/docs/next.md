@@ -10,12 +10,6 @@ repository root), not here.
 
 ## Decided, not started
 
-- **Rubric values through witm's configuration** (option (c) of the
-  owned-daemon rubric question, m70): set at start from witm's config file
-  or environment, a convenience for an embedded daemon, which serves no
-  socket and so has only the default rubric. Until then: run `child` (its
-  operator configures it on its socket) or a standalone daemon.
-
 - **The MCP front.** `docs/mcp.md`. Deferred on purpose: the waiting model
   (consent, streams, sessions as pollable handles) wants more thought
   before code.
@@ -100,9 +94,6 @@ repository root), not here.
   `wit-bindgen-wrpc` stubs a provider runs, with larger generated values, or
   fuzzed with arbitrary bytes. The benchmark's forwarded rows were taken
   under load and are not to be believed; rerun them on a quiet machine.
-- **Shipping the components with the binary.** An embedded daemon (and
-  `icanhazd`) finds the shipped components in the source tree, or in
-  `$ICANHAZ_CAPABILITIES_DIR`.
 - **`when` environments from WIT.** An application's event kinds are held
   at the daemon as opaque kinds: the scope is stored, shown and fed back,
   and the application type-checks it. Generating the environment needs

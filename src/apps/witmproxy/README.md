@@ -158,14 +158,46 @@ app, or `witm plugin configure`); witmproxy reads them back within seconds. Wher
 the daemon runs:
 
 ```sh
-witm run --plugins-icanhaz off                  # the default: plugins get what they propose
-witm run --plugins-icanhaz embedded             # in this process (build with --features embedded)
+witm run                                        # `auto`, the default: the user's daemon, else a child, else none
+witm run --plugins-icanhaz off                  # no daemon: plugins get what they propose
 witm run --plugins-icanhaz child                # an icanhazd this witm starts and stops
 witm run --plugins-icanhaz ws://127.0.0.1:7777  # one somebody else runs (the tray app)
 witm run --plugins-icanhaz 'iroh:<node id>?addr=203.0.113.7:4433'  # one on another machine (build with --features remote)
 ```
 
-For `embedded` and `child`:
+icanhaz is always a program of its own (`icanhazd`, or the tray app); the
+shipped capability components travel inside it, so a copied `icanhazd`
+needs nothing else.
+
+**`auto`** resolves once, at start, and logs what it chose and why:
+
+- the user's daemon (the tray, or `icanhazd` run as this user) when this
+  data directory has bound to it before (a pin recorded for its socket):
+  then it is the user's daemon whether or not it runs now, and its absence
+  is an outage (the saved grants serve under `--plugins-icanhaz-lease`,
+  calls that need the daemon fail, nothing falls to a child);
+- else the user's daemon when `<icanhaz home>/icanhazd.sock` (the home is
+  `$ICANHAZ_DATA_DIR`, else `~/.icanhaz`) is there and passes every check:
+  the home owned by witm's user and not writable by group or others, the
+  socket that user's with no access for group or others, the process on it
+  running as that user, `identity.pub` beside it trusted and proved by the
+  daemon in the session handshake. Its human decides the plugins'
+  capabilities;
+- else a child, when one ran in this data directory before or an `icanhazd`
+  is found (`--plugins-icanhaz-bin`, beside `witm`, on `PATH`): the install
+  decides;
+- else none, as `off`, said once at warn.
+
+A socket that fails a check is named with the check and its fix, and witm
+goes on as if there were no user's daemon. `auto` never steps down by
+itself: a revocation at the tray holds even when the tray is closed.
+`--plugins-icanhaz child` or `off` steps down on purpose (and says the
+recorded daemon is ignored). A daemon appearing while a child serves is
+used at the next start, where the plugins' grants are asked again of its
+human. A root `witm` finds root's daemon only; it reaches a user's tray with
+`--plugins-icanhaz unix:<path>` and `--plugins-icanhaz-pin`.
+
+For a child (`child`, or `auto` resolved to one):
 
 - `--plugins-icanhaz-dir` holds the daemon's data (default
   `<instance root>/icanhaz`, made `0700`);
@@ -258,8 +290,8 @@ the manifest asks (the install is the consent, and `witm plugin add` prints
 what it granted); a standalone daemon (the tray, `icanhazd`) asks its human.
 Spending is gated by a provider: **an owned daemon with no key serves no
 model**, and the plugin's calls fail (`failed`), they do not hang. Give one
-a key in witm's environment, which the child inherits by name and the
-embedded daemon reads in-process: `ICANHAZ_ANTHROPIC_API_KEY=…` (models
+a key in witm's environment, which the child inherits by name:
+`ICANHAZ_ANTHROPIC_API_KEY=…` (models
 `ICANHAZ_ANTHROPIC_MODELS`, default `claude-haiku-5-5`; an
 OpenAI-compatible server: `ICANHAZ_OPENAI_BASE_URL`, `…_API_KEY`,
 `…_MODELS`), e.g. in the service's environment file. The annotator then
@@ -280,9 +312,7 @@ icanhaz capability configure inference anthropic kind:select=anthropic \
 ```
 
 `auto` approves a `configuration` grant only there: never on loopback TCP,
-over iroh, or for an application (witmproxy's own session included). An
-embedded daemon serves no socket, so its rubric is the default one: run
-`child`, or a daemon you run, for your own. The annotator's `reason` and labels are model output,
+over iroh, or for an application (witmproxy's own session included). The annotator's `reason` and labels are model output,
 steerable by the content judged (a page can write its own labels by prompt
 injection, and the answer is then served from the store for that content;
 with `shared-store` on, to every application): treat them as untrusted
@@ -290,7 +320,7 @@ text, and know that a plugin holding only the annotator still has a
 budget-bounded model through `reason`.
 
 **What witmproxy serves: `witmproxy:host`.** With a daemon on this machine
-(`embedded`, `child`, `ws://`, `unix:`), witmproxy also serves two
+(`auto`, `child`, `ws://`, `unix:`), witmproxy also serves two
 interfaces to other programs through it (`wit/host/host.wit`): one installed
 plugin's storage (`witmproxy:host/plugin-storage@0.1.0`: `get`, `set`,
 `delete`, `keys`), and the list of installed plugins
@@ -336,7 +366,7 @@ nothing, so nothing is granted.
 
 - A daemon on another machine: `--plugins-icanhaz iroh:<node id>[?addr=<ip:port>&…]`,
   the locator the daemon prints (`broker.locator`), in a `witm` built with
-  `--features remote` (`embedded` includes it). QUIC encrypts and
+  `--features remote`. QUIC encrypts and
   authenticates the connection; the node id in the locator **is** the pin
   (dialling it succeeds only against the holder of that key), and
   `--plugins-icanhaz-pin` or a recorded pin, if present, must be the same
@@ -362,10 +392,9 @@ provider settings), never its secrets. A daemon that is not running, stops
 or stalls never holds up the proxy: every call has a deadline, a plugin
 installed meanwhile gets nothing, and plugins keep the settings they had.
 
-`--features embedded` links the daemon (iroh, WebTransport, a PTY, OCI
-clients) into `witm`: a release `witm` grows from 59.2 MB to 81.9 MB
-(+22.8 MB, +38%; unstripped, LTO), and its release build from a warm
-dependency cache from 207 s to 277 s. `child` costs `witm` nothing.
+`witm` never links the daemon (the `embedded` feature and mode are gone;
+`--plugins-icanhaz embedded` is refused, naming `child`): a child or the
+user's daemon costs `witm` nothing.
 
 ### Deploying plugins as files
 
