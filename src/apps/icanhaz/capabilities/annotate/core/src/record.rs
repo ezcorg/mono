@@ -76,6 +76,16 @@ impl Annotation {
     /// (`batch` 0). A row with no `batch` extension (written before it
     /// existed) counts as judged in a batch, so the worst an old row costs
     /// is one confirmation.
+    ///
+    /// `batch` is self-asserted: whoever wrote the record says it. Today
+    /// only this component writes the spaces it reads (no other party
+    /// reaches them), so it is believed. A record from anywhere else is not
+    /// this component's word.
+    ///
+    /// TODO(sharing): when records are imported from another annotator
+    /// (annotate.md, "Not precluded: sharing"), strip `batch` on import, so
+    /// an imported record counts as judged in a batch whatever it says and
+    /// its verdict acts only after this daemon judged the item alone.
     pub fn judged_alone(&self) -> bool {
         self.extensions
             .iter()
