@@ -15,6 +15,11 @@
 //!   icanhaz witmproxy storage get|set|delete|keys --plugin <subject> …
 //!   icanhaz witmproxy plugins                    what witmproxy serves through
 //!                                                the daemon (`witmproxy:host`)
+//!   icanhaz grants list [--holder N] [--subject S] [--json]
+//!   icanhaz grants show|revoke <grant>           the daemon's live grants, by
+//!   icanhaz grants narrow <grant> '<clause>' [--check]   handle (never the token)
+//!   icanhaz applications list [--json]           registered applications
+//!   icanhaz applications remote <name> on|off    the iroh opt-in
 //!
 //! Every command that talks to a daemon takes `--daemon` (`$ICANHAZ_WS`):
 //! `ws://host:port` for its WebSocket port, or `unix:/path` for the Unix
@@ -58,6 +63,27 @@ enum Cmd {
     /// plugin), makes the call through the daemon, prints the result and
     /// gives the grant back.
     Witmproxy(WitmproxyArgs),
+    /// The daemon's live grants, as the tray's Grants tab shows them: list
+    /// them with what they have spent, narrow one, revoke one. The
+    /// operator's only: over the daemon's Unix socket, as this user.
+    Grants {
+        #[command(subcommand)]
+        cmd: GrantsCmd,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (anything else is refused).
+        #[arg(long, env = "ICANHAZ_WS", global = true)]
+        daemon: Option<String>,
+    },
+    /// The applications registered at the daemon (witmproxy), and whether
+    /// each may bind from another machine. The operator's only.
+    Applications {
+        #[command(subcommand)]
+        cmd: ApplicationsCmd,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (anything else is refused).
+        #[arg(long, env = "ICANHAZ_WS", global = true)]
+        daemon: Option<String>,
+    },
     /// Print the daemon's identity (its public key), read from the
     /// `identity.pub` it writes in its data directory: what an application
     /// (`witm --plugins-icanhaz-pin`) pins to trust it. Read from the file,
@@ -67,6 +93,62 @@ enum Cmd {
         /// or `$ICANHAZ_DATA_DIR`).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum GrantsCmd {
+    /// Every live grant, grouped by holder and, under an application, by
+    /// subject (the plugin): its handle, kind, scope, spend, issue time and
+    /// the grant it was narrowed from.
+    List {
+        /// Only grants this holder holds: an application's name, or the
+        /// holder as listed (`a local program`, an origin).
+        #[arg(long)]
+        holder: Option<String>,
+        /// Only grants held for this subject (`@ezco/noshorts@<publisher>`).
+        #[arg(long)]
+        subject: Option<String>,
+        /// One JSON object a line, the same fields (never a token).
+        #[arg(long)]
+        json: bool,
+    },
+    /// One grant, by its handle (or a unique prefix of four digits or more).
+    Show {
+        grant: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Narrow a grant in place by one CEL clause: its scope becomes the old
+    /// one AND the clause (never wider), its spend carries on. The clause
+    /// goes to `allow`, or to `when` for a grant its application scopes (an
+    /// event grant), as the tray does it.
+    Narrow {
+        grant: String,
+        clause: String,
+        /// Print what the scope would become; change nothing.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Revoke a grant and everything narrowed from it; its application
+    /// hears of it on its change feed.
+    Revoke { grant: String },
+}
+
+#[derive(Subcommand)]
+enum ApplicationsCmd {
+    /// Name, key fingerprint, when registered, connected or not, how many
+    /// grants, and whether it may bind from another machine.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Allow (`on`) or forbid (`off`) an application to bind over iroh,
+    /// from another machine (the tray's switch).
+    Remote {
+        name: String,
+        #[arg(value_parser = ["on", "off"])]
+        setting: String,
     },
 }
 
@@ -585,6 +667,8 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
     match daemon {
         Some(url) => icanhaz_host::ws_client::MuxClient::connect_any_owner(url).await,
         None => {
+            // TODO(mission 7, item 2): the shared "icanhaz home directory"
+            // function `icanhaz-client` is to have, once it lands.
             let dir = std::env::var_os("ICANHAZ_DATA_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(icanhaz_host::daemon::default_data_dir);
@@ -833,6 +917,339 @@ fn compose(paths: &[PathBuf], out: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
+// ==============================================================================
+// The operator's grants and applications (`icanhaz grants`, `applications`)
+// ==============================================================================
+//
+// What the tray does, for a daemon with no tray: a headless `icanhazd`, or
+// the child witmproxy starts. Every call is `icanhaz:nocap/operator`, which
+// the daemon serves to its own uid on its Unix socket and refuses to
+// everyone else (a loopback TCP caller, a page, a peer, an application
+// session). A grant is named by its handle; the daemon resolves it, so no
+// token is ever printed here or typed by anyone.
+
+use icanhaz_host::operator::client as operator_client;
+use operator_client::{ApplicationEntry, GrantEntry, ScopeView};
+
+/// The calendar date of a UTC day number (days since 1970-01-01), from
+/// Howard Hinnant's `civil_from_days`: a date crate for one line of output
+/// is not worth its weight.
+fn utc_date(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Seconds since the epoch as `YYYY-MM-DD HH:MM UTC`.
+fn utc_time(unix: u64) -> String {
+    let secs = i64::try_from(unix).unwrap_or(i64::MAX);
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    format!(
+        "{} {:02}:{:02} UTC",
+        utc_date(days),
+        rest / 3600,
+        (rest % 3600) / 60
+    )
+}
+
+/// A grant as one JSON object: the listing's fields, and no token (the
+/// daemon sends none).
+fn grant_json(g: &GrantEntry) -> serde_json::Value {
+    serde_json::json!({
+        "handle": g.handle,
+        "holder": g.holder,
+        "app": g.app,
+        "subject": g.subject,
+        "kind": g.kind,
+        "what": g.what,
+        "provided_by": g.provided_by,
+        "via": g.via,
+        "scope": scope_json(&g.scope),
+        "opaque": g.opaque,
+        "spent": g.counters.iter().map(|c| (c.name.clone(), c.value.into())).collect::<serde_json::Map<_, _>>(),
+        "day": g.day.map(utc_date),
+        "issued": g.issued_unix.map(utc_time),
+        "issued_unix": g.issued_unix,
+        "parent": g.parent,
+        "expires_in_secs": (!g.forever).then_some(g.expires_in_secs),
+        "forever": g.forever,
+    })
+}
+
+fn scope_json(s: &ScopeView) -> serde_json::Value {
+    serde_json::json!({
+        "when": s.scope.when,
+        "allow": s.scope.allow,
+        "when_text": s.when_text,
+        "allow_text": s.allow_text,
+    })
+}
+
+/// A scope as the tray shows it, then its canonical text, indented.
+fn print_scope(s: &ScopeView, indent: &str) {
+    if s.when_text.is_empty() && s.allow_text.is_empty() {
+        println!("{indent}scope: unrestricted");
+    }
+    for line in &s.when_text {
+        println!("{indent}when: {line}");
+    }
+    for line in &s.allow_text {
+        println!("{indent}allow: {line}");
+    }
+    if s.scope.when != "true" {
+        println!("{indent}  when  {}", s.scope.when);
+    }
+    if s.scope.allow != "true" {
+        println!("{indent}  allow {}", s.scope.allow);
+    }
+}
+
+/// One grant's lines under its group: handle and what, then scope, spend,
+/// issue time, lifetime and lineage.
+fn print_grant(g: &GrantEntry, indent: &str) {
+    let mut what = g.what.clone();
+    if let Some(app) = &g.provided_by {
+        what.push_str(&format!(", provided by {app}"));
+    }
+    if !g.via.is_empty() {
+        what.push_str(&format!(", through {}", g.via.join(" > ")));
+    }
+    println!("{indent}{}  {}  [{what}]", g.handle, g.kind);
+    let inner = format!("{indent}    ");
+    print_scope(&g.scope, &inner);
+    if !g.counters.is_empty() {
+        let spent: Vec<String> = g
+            .counters
+            .iter()
+            .map(|c| match (c.name.as_str(), g.day) {
+                ("day_tokens", Some(day)) => {
+                    format!("{} {} (on {})", c.name, c.value, utc_date(day))
+                }
+                _ => format!("{} {}", c.name, c.value),
+            })
+            .collect();
+        println!("{inner}spent: {}", spent.join(", "));
+    }
+    let issued = g.issued_unix.map_or_else(
+        || "issued: unknown".to_string(),
+        |t| format!("issued {}", utc_time(t)),
+    );
+    let lapses = if g.forever {
+        "until revoked".to_string()
+    } else {
+        format!("lapses in {}s", g.expires_in_secs)
+    };
+    let lineage = g
+        .parent
+        .as_ref()
+        .map(|p| format!("; narrowed from {p}"))
+        .unwrap_or_default();
+    println!("{inner}{issued}; {lapses}{lineage}");
+}
+
+/// One operator call's answer: the daemon's refusal as an error.
+fn answered<T>(what: &str, reply: anyhow::Result<Result<T, String>>) -> anyhow::Result<T> {
+    reply
+        .with_context(|| format!("call operator.{what} (is this the daemon's socket?)"))?
+        .map_err(|why| anyhow::anyhow!("{why}"))
+}
+
+async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
+    let client = ws(daemon).await.context("reach the daemon")?;
+    match cmd {
+        GrantsCmd::List {
+            holder,
+            subject,
+            json,
+        } => {
+            let all = answered("grants", operator_client::grants(&client, ()).await)?;
+            let shown: Vec<&GrantEntry> = all
+                .iter()
+                .filter(|g| {
+                    holder
+                        .as_deref()
+                        .is_none_or(|h| g.app.as_deref() == Some(h) || g.holder == h)
+                })
+                .filter(|g| {
+                    subject
+                        .as_deref()
+                        .is_none_or(|s| g.subject.as_deref() == Some(s))
+                })
+                .collect();
+            if json {
+                for g in shown {
+                    println!("{}", grant_json(g));
+                }
+                return Ok(());
+            }
+            // Grouped as the tray groups them: by holder (an application
+            // by name), then under an application by subject. The daemon
+            // sorts by application, subject, holder, so a group is a run.
+            let mut group: Option<String> = None;
+            let mut under: Option<Option<String>> = None;
+            for g in shown {
+                let name = match &g.app {
+                    Some(app) => format!("{app} (application)"),
+                    None => g.holder.clone(),
+                };
+                if group.as_ref() != Some(&name) {
+                    println!("{name}");
+                    group = Some(name);
+                    under = None;
+                }
+                let mut indent = "  ";
+                if g.app.is_some() {
+                    if under.as_ref() != Some(&g.subject) {
+                        println!("  {}", g.subject.as_deref().unwrap_or("(for itself)"));
+                        under = Some(g.subject.clone());
+                    }
+                    indent = "    ";
+                }
+                print_grant(g, indent);
+            }
+        }
+        GrantsCmd::Show { grant, json } => {
+            let all = answered("grants", operator_client::grants(&client, ()).await)?;
+            let wanted = grant.trim().to_ascii_lowercase();
+            let found: Vec<&GrantEntry> = all
+                .iter()
+                .filter(|g| !wanted.is_empty() && g.handle.starts_with(&wanted))
+                .collect();
+            let g = match found.as_slice() {
+                [one] => *one,
+                [] => bail!("no live grant has the handle `{grant}`"),
+                _ => bail!("`{grant}` names more than one grant: give more of its handle"),
+            };
+            if json {
+                println!("{}", grant_json(g));
+            } else {
+                println!(
+                    "{}",
+                    match &g.app {
+                        Some(app) => format!(
+                            "{app} (application){}",
+                            g.subject
+                                .as_deref()
+                                .map(|s| format!(", for {s}"))
+                                .unwrap_or_default()
+                        ),
+                        None => g.holder.clone(),
+                    }
+                );
+                print_grant(g, "  ");
+            }
+        }
+        GrantsCmd::Narrow {
+            grant,
+            clause,
+            check,
+        } => {
+            let scope = if check {
+                answered(
+                    "check-narrowing",
+                    operator_client::check_narrowing(&client, (), &grant, &clause).await,
+                )?
+            } else {
+                answered(
+                    "narrow",
+                    operator_client::narrow(&client, (), &grant, &clause).await,
+                )?
+            };
+            if check {
+                println!("would become (nothing changed):");
+            } else {
+                println!("narrowed; now:");
+            }
+            print_scope(&scope, "  ");
+        }
+        GrantsCmd::Revoke { grant } => {
+            let live = answered("revoke", operator_client::revoke(&client, (), &grant).await)?;
+            if live {
+                println!("revoked {grant}");
+            } else {
+                println!("{grant} was no longer live");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn application_json(a: &ApplicationEntry) -> serde_json::Value {
+    serde_json::json!({
+        "name": a.name,
+        "fingerprint": a.fingerprint,
+        "configured": a.configured,
+        "registered": a.registered_unix.map(utc_time),
+        "registered_unix": a.registered_unix,
+        "connected": a.connected,
+        "remote": a.remote,
+        "grants": a.grants,
+    })
+}
+
+async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
+    let client = ws(daemon).await.context("reach the daemon")?;
+    match cmd {
+        ApplicationsCmd::List { json } => {
+            let list = answered(
+                "applications",
+                operator_client::applications(&client, ()).await,
+            )?;
+            for a in &list {
+                if json {
+                    println!("{}", application_json(a));
+                    continue;
+                }
+                let registered = match (a.configured, a.registered_unix) {
+                    (true, _) => "configured".to_string(),
+                    (false, Some(t)) => format!("registered {}", utc_time(t)),
+                    (false, None) => "registered".to_string(),
+                };
+                println!(
+                    "{}  {}  {registered}  {}  {} grant{}  {}",
+                    a.name,
+                    a.fingerprint,
+                    if a.connected {
+                        "connected"
+                    } else {
+                        "not connected"
+                    },
+                    a.grants,
+                    if a.grants == 1 { "" } else { "s" },
+                    if a.remote {
+                        "may bind from another machine"
+                    } else {
+                        "this machine only"
+                    }
+                );
+            }
+        }
+        ApplicationsCmd::Remote { name, setting } => {
+            let remote = setting == "on";
+            answered(
+                "set-application-remote",
+                operator_client::set_application_remote(&client, (), &name, remote).await,
+            )?;
+            println!(
+                "{name}: {}",
+                if remote {
+                    "may bind from another machine"
+                } else {
+                    "this machine only"
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -840,6 +1257,8 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Capability { cmd } => cmd,
         Cmd::Annotate(args) => return annotate(args).await,
         Cmd::Witmproxy(args) => return witmproxy(args).await,
+        Cmd::Grants { cmd, daemon } => return grants(cmd, daemon.as_deref()).await,
+        Cmd::Applications { cmd, daemon } => return applications(cmd, daemon.as_deref()).await,
         Cmd::Identity { dir } => {
             let dir = dir
                 .or_else(|| std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from))

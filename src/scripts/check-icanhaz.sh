@@ -19,5 +19,6 @@ cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --pac
 # The configuration gate against a real `icanhazd` process and the `icanhaz` command line (host review, item 2), an
 # application serving an interface through a real `icanhazd` (provided.md), and the
 # membrane's integration tests with the containment property, and a remote application's session over iroh against a
-# real `icanhazd` (modes.md, "A remote daemon, over iroh") (the same package set, so cel-cpp is not rebuilt).
-cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon --test provided_daemon --test membrane --test remote_daemon
+# real `icanhazd` (modes.md, "A remote daemon, over iroh"), and the operator's grants from the command line
+# (grants.md, "Mission 7: the command line") (the same package set, so cel-cpp is not rebuilt).
+cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon --test provided_daemon --test membrane --test remote_daemon --test grants_daemon

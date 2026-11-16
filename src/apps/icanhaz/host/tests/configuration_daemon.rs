@@ -914,6 +914,19 @@ async fn the_sockets_peer_and_owner_are_checked() {
         !String::from_utf8_lossy(&out.stdout).contains(&hash),
         "another uid on the socket is the operator"
     );
+    // Nor does it reach the operator interface (mission 7, item 3): the
+    // grants listing is refused, as over loopback TCP.
+    let out = as_nobody(&["grants", "list", "--daemon", &daemon.unix], false);
+    assert!(
+        !out.status.success(),
+        "another uid lists the operator's grants: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("operator's"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     // By default, a socket another uid serves is refused before anything
     // is sent.
     let out = as_nobody(&["capability", "list"], true);
