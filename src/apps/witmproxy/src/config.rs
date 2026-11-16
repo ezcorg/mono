@@ -657,9 +657,10 @@ pub struct DbConfig {
     pub db_path: PathBuf,
 
     /// The database password used to encrypt the local SQLite database
-    /// (SQLCipher). If unset, whichever command opens the database first
-    /// (`witm run`, `witm plugin add`, ...) creates a key in the keychain or
-    /// a 0600 key file beside the database, and every later one uses it. Passing
+    /// (SQLCipher). If unset, whichever command opens a new database first
+    /// (`witm run`, `witm plugin add`, ...) creates a key in a 0600 key file
+    /// beside it, and every later one uses it; an existing database keeps the
+    /// key source recorded beside it (the keychain, for older installs). Passing
     /// a value on the command line exposes it to shell history and process
     /// listings; pass the bare flag to be prompted instead.
     //
@@ -682,10 +683,10 @@ impl DbConfig {
         match &self.db_password {
             Some(secret) if !secret.is_empty() => Ok(secret.clone()),
             Some(_) => crate::util::secret::prompt("Database password"),
-            // Nothing supplied: the machine's keychain, or a 0600 key file
-            // beside the database, holds a key that is created on first use.
-            // An explicit password still wins, so existing deployments keep
-            // opening with the passphrase they were created with.
+            // Nothing supplied: a key file beside the database (`0600`, in
+            // the `0700` instance root) for a new database; for one that
+            // exists, the source its marker records, the keychain included
+            // (see `key_plan`).
             None => {
                 let dir = self
                     .db_path
@@ -699,18 +700,56 @@ impl DbConfig {
                     crate::util::fs_secure::create_dir_secure(&dir)
                         .context("create the database's directory")?;
                 }
-                let key = ezdb::KeySource::default_for(&instance.keychain_app(), dir)
+                let app = instance.keychain_app();
+                let marker = dir.join(format!("{app}.key-source"));
+                let ways_out = "Set the DB_PASSWORD environment variable, pass --db-password \
+                                <value>,\n  or pass a bare --db-password to be prompted.";
+                let found = match key_plan(marker.exists(), self.db_path.exists()) {
+                    KeyPlan::Recorded => {
+                        ezdb::KeySource::default_for(&app, &dir).resolve().map(Some)
+                    }
+                    KeyPlan::NewInFile => ezdb::KeySource::Recorded {
+                        marker,
+                        sources: vec![ezdb::KeySource::File(dir.join(format!("{app}.key")))],
+                    }
                     .resolve()
-                    .map_err(|e| {
-                        anyhow::anyhow!(
-                            "no database password was given and no key source is available:\n{e}\n  \
-                             Set the DB_PASSWORD environment variable, pass --db-password <value>,\n  \
-                             or pass a bare --db-password to be prompted."
-                        )
-                    })?;
+                    .map(Some),
+                }
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "no database password was given and no key source is available:\n{e}\n  \
+                         {ways_out}"
+                    )
+                })?;
+                let Some(key) = found else {
+                    anyhow::bail!("no key for {}.\n  {ways_out}", self.db_path.display());
+                };
                 Ok(Secret::from(key.expose()))
             }
         }
+    }
+}
+
+/// Where a database's key is looked for when no password is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyPlan {
+    /// The marker beside the database says which source holds the key:
+    /// that one alone, the keychain included, so nothing already installed
+    /// moves.
+    Recorded,
+    /// A new database: a fresh key in the key file, never the keychain,
+    /// whichever command (`witm run`, `service install`, the CLI) is first.
+    /// A service started at boot cannot reach a login keychain, and on
+    /// macOS a keychain item is tied to the binary that made it.
+    NewInFile,
+}
+
+/// The [`KeyPlan`] for a database directory: whether the key-source marker
+/// and the database file exist.
+pub(crate) fn key_plan(marker_exists: bool, db_exists: bool) -> KeyPlan {
+    match (marker_exists, db_exists) {
+        (_, true) | (true, false) => KeyPlan::Recorded,
+        (false, false) => KeyPlan::NewInFile,
     }
 }
 
@@ -1653,6 +1692,45 @@ pub struct UpdateScopedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a database's key goes (critique of item 1, 2): a new database's
+    /// key is created in the key file, never the keychain; an existing one
+    /// follows its recorded source, keychain included; one with neither a
+    /// marker nor a found key gets none created (3).
+    #[test]
+    fn a_new_databases_key_is_the_file_and_an_existing_one_keeps_its_source() {
+        assert_eq!(key_plan(false, false), KeyPlan::NewInFile);
+        assert_eq!(key_plan(true, false), KeyPlan::Recorded);
+        assert_eq!(key_plan(true, true), KeyPlan::Recorded);
+        assert_eq!(key_plan(false, true), KeyPlan::Recorded);
+    }
+
+    fn db_in(dir: &std::path::Path) -> DbConfig {
+        DbConfig {
+            db_path: dir.join("witmproxy.db"),
+            db_password: None,
+        }
+    }
+
+    /// A fresh directory: the key file and a marker naming it, whatever
+    /// keychain the machine has.
+    #[test]
+    fn a_fresh_database_gets_its_key_in_the_key_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let instance = Instance::named("key-plan-test").expect("a name");
+        let key = db_in(dir.path())
+            .resolve_password(&instance)
+            .expect("a key is made");
+        let app = instance.keychain_app();
+        let file =
+            std::fs::read_to_string(dir.path().join(format!("{app}.key"))).expect("the file");
+        assert_eq!(file.trim(), key.expose());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(format!("{app}.key-source")))
+                .expect("the marker"),
+            "file\n"
+        );
+    }
 
     /// The empty "prompt me" sentinel (a bare secret flag) must count as
     /// missing, so it's regenerated/prompted rather than used as a real
