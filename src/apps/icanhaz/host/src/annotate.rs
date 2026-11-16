@@ -385,3 +385,153 @@ where
         .map_err(|e| anyhow::anyhow!("{}", error_text(&e)))?;
     Ok(outcomes.iter().map(outcome_json).collect())
 }
+
+// ==============================================================================
+// What an unusable model reply looked like
+// ==============================================================================
+
+// The component cannot log (its store has no stderr, and it imports
+// capabilities only), so the daemon describes a reply the annotator could
+// not use where that reply passes: the raw completion, for a call made under
+// an annotate grant. It runs the component's own parser over the finished
+// reply and, when fewer items have an answer than were asked, writes one
+// debug line: the items asked, the answers parsed, the reply's length and at
+// most its first 300 bytes with control characters escaped. Never the
+// prompt, never at info or above: the reply is model output about content a
+// plugin chose, so it stays out of an ordinary log. Mission 6's live run
+// spent ten minutes unfiltered on replies no one could see; this is so the
+// next one can be read (`RUST_LOG=icanhaz_host::annotate=debug`).
+
+/// How much of an unusable reply the debug line shows.
+const EXCERPT_BYTES: usize = 300;
+/// How much of a reply is kept to parse when it ends; past it the reply is
+/// described by its length alone. Far above what `max-tokens` lets a model
+/// write for a full batch.
+const KEPT_BYTES: usize = 1 << 20;
+
+/// Whether `token` is an annotate grant: a completion under it is the
+/// annotate component's, and its reply is watched ([`observe_reply`]).
+pub(crate) fn is_annotate_grant(
+    grants: &std::sync::Mutex<crate::broker::GrantStore>,
+    token: &str,
+) -> bool {
+    let kind = grants
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .kind_of(token);
+    matches!(kind, Some(crate::broker::CapabilityKind::Component(c)) if c.provides == INTERFACE)
+}
+
+/// The items a completion asks about: one draft line each in its user turn.
+pub(crate) fn items_asked(request: &crate::raw::ClientRequest) -> usize {
+    request
+        .messages
+        .last()
+        .map(|m| m.content.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+/// At most the first [`EXCERPT_BYTES`] bytes of `reply` (cut at a character
+/// boundary), control characters escaped, so the line stays one line.
+pub(crate) fn excerpt(reply: &str) -> String {
+    let mut end = reply.len().min(EXCERPT_BYTES);
+    while !reply.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = String::with_capacity(end);
+    for c in reply[..end].chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The debug line for a finished reply to a call of `asked` items, when the
+/// component's parser finds an answer for fewer of them.
+fn describe(asked: usize, frames: &[u8], cut: bool) {
+    let reply = annotate_core::frames::read_frames(frames);
+    // No label names: a line the parser accepts is an answer whatever it
+    // scored, exactly as the component counts it.
+    let parsed = annotate_core::reply::parse_reply(&reply.text, asked, &[])
+        .iter()
+        .filter(|a| a.is_some())
+        .count();
+    if parsed < asked || reply.error.is_some() {
+        tracing::debug!(
+            asked,
+            parsed,
+            reply_bytes = reply.text.len(),
+            provider_error = reply.error.is_some(),
+            cut,
+            excerpt = %excerpt(&reply.text),
+            "annotate could not use a model reply: fewer answers than items asked"
+        );
+    }
+}
+
+/// `frames` (a completion stream for the annotate component, asking about
+/// `asked` items), passed on unchanged and described at debug when it has
+/// ended ([`describe`]). A stream dropped before its end (the caller gone)
+/// is not described: what it would have said is unknown.
+pub(crate) fn observe_reply(
+    asked: usize,
+    frames: wrpc_wasmtime::stream::BoxStream,
+) -> wrpc_wasmtime::stream::BoxStream {
+    struct Observed {
+        inner: wrpc_wasmtime::stream::BoxStream,
+        asked: usize,
+        kept: Vec<u8>,
+        cut: bool,
+        ended: bool,
+    }
+    impl futures::Stream for Observed {
+        type Item = bytes::Bytes;
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<bytes::Bytes>> {
+            let this = &mut *self;
+            let next = this.inner.as_mut().poll_next(cx);
+            match &next {
+                std::task::Poll::Ready(Some(chunk)) => {
+                    if this.kept.len() + chunk.len() <= KEPT_BYTES {
+                        this.kept.extend_from_slice(chunk);
+                    } else {
+                        this.cut = true;
+                    }
+                }
+                std::task::Poll::Ready(None) if !this.ended => {
+                    this.ended = true;
+                    describe(this.asked, &this.kept, this.cut);
+                }
+                _ => {}
+            }
+            next
+        }
+    }
+    Box::pin(Observed {
+        inner: frames,
+        asked,
+        kept: Vec::new(),
+        cut: false,
+        ended: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::excerpt;
+
+    #[test]
+    fn the_excerpt_is_bounded_and_one_line() {
+        assert_eq!(excerpt("ok\n{\"i\":0}\u{7}"), "ok\\n{\"i\":0}\\u{7}");
+        let long = "é".repeat(400);
+        let cut = excerpt(&long);
+        assert!(cut.len() <= 300, "{}", cut.len());
+        assert_eq!(cut.chars().count(), 150);
+        assert_eq!(excerpt(&"x".repeat(1000)).len(), 300);
+    }
+}

@@ -48,6 +48,22 @@ pub struct Annotation {
 /// The longest `reason` kept, in characters.
 pub const REASON_CHARS: usize = 280;
 
+/// The extension that says how an annotation's labels were judged: the
+/// number of items in the model call they came from, `0` when no model ran
+/// (the rules decided every label). Public, like the rest of the record: it
+/// is a fact about the judgement, not about who asked. In `extensions`
+/// (room to grow without a new version), so the WIT and the stored encoding
+/// are unchanged, and a row written before it existed simply lacks it.
+pub const BATCH_EXTENSION: &str = "batch";
+
+/// The `batch` extension for a judgement made in a call of `items` items.
+pub fn batch_extension(items: usize) -> Field {
+    Field {
+        name: BATCH_EXTENSION.to_string(),
+        value: items.to_string(),
+    }
+}
+
 fn json_string(s: &str) -> String {
     // serde_json's string escaping is deterministic, which is all the
     // canonical form needs of it.
@@ -55,6 +71,18 @@ fn json_string(s: &str) -> String {
 }
 
 impl Annotation {
+    /// Whether no other item's text can have steered these labels: they came
+    /// from a model call of this item alone (`batch` 1) or from the rules
+    /// (`batch` 0). A row with no `batch` extension (written before it
+    /// existed) counts as judged in a batch, so the worst an old row costs
+    /// is one confirmation.
+    pub fn judged_alone(&self) -> bool {
+        self.extensions
+            .iter()
+            .find(|f| f.name == BATCH_EXTENSION)
+            .is_some_and(|f| f.value == "0" || f.value == "1")
+    }
+
     /// The canonical stored bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut labels = self.labels.clone();
@@ -264,6 +292,29 @@ mod tests {
         assert!(Annotation::decode(float.as_bytes()).is_err());
         assert!(Annotation::decode(b"[]").is_err());
         assert!(Annotation::decode(b"").is_err());
+    }
+
+    #[test]
+    fn the_batch_extension_says_whether_it_was_judged_alone() {
+        let mut a = sample();
+        assert!(!a.judged_alone(), "an old row: judged in a batch");
+        for (items, alone) in [(0, true), (1, true), (2, false), (20, false)] {
+            a.extensions = vec![batch_extension(items)];
+            assert_eq!(a.judged_alone(), alone, "{items}");
+            // Canonical with the extension, and it round-trips.
+            let back = Annotation::decode(&a.encode()).unwrap();
+            assert_eq!(back, a);
+        }
+        assert!(
+            String::from_utf8(a.encode())
+                .unwrap()
+                .ends_with(r#""extensions":[{"name":"batch","value":"20"}]}"#)
+        );
+        a.extensions = vec![Field {
+            name: "batch".to_string(),
+            value: "one".to_string(),
+        }];
+        assert!(!a.judged_alone());
     }
 
     #[test]

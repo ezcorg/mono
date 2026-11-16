@@ -20,7 +20,9 @@
 //! - [`frames`] and [`reply`]: the inference stream read into text, and the
 //!   text parsed strictly into answers.
 //! - [`record`]: the shareable annotation and its canonical stored bytes.
+//! - [`confirm`]: which verdicts are judged again alone before they act.
 
+pub mod confirm;
 pub mod frames;
 pub mod prompt;
 pub mod record;

@@ -21,7 +21,11 @@
 //! what the store holds; with `mode: stored`, the rest is `pending`.
 //! Otherwise draft the rest from the rules, store what the rules decided
 //! outright, claim the remainder (so a concurrent call does not pay for it
-//! too), ask the model in batches, parse, store, and release the claims.
+//! too), ask the model in batches, parse, ask again alone about every
+//! answer from a batch whose verdict would act (and every stored one; at
+//! most eight a call, together), store, and release the claims. A verdict
+//! that removes an item is never one another item's text can have steered
+//! (annotate.md, "A title cannot steer its neighbours").
 
 #[allow(warnings)]
 mod bindings {
@@ -34,11 +38,12 @@ mod bindings {
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use annotate_core::confirm::{MAX_CONFIRMATIONS, acts, join_all, must_confirm};
 use annotate_core::frames::read_frames;
 use annotate_core::prompt::{decided_by_rules, draft, draft_line, max_tokens, system_prompt};
 use annotate_core::record::{
-    ANNOTATOR_KEY, Annotation, Label, Producer, VERSION_KEY, annotation_key, failed_key,
-    pending_key, version_prefixes,
+    ANNOTATOR_KEY, Annotation, Label, Producer, VERSION_KEY, annotation_key, batch_extension,
+    failed_key, pending_key, version_prefixes,
 };
 use annotate_core::refusal::is_refusal;
 use annotate_core::reply::{Answer, parse_reply};
@@ -55,6 +60,10 @@ use bindings::icanhaz::nocap::{inference, settings, state};
 const PENDING_TTL: u32 = 60;
 /// How long an item the model gave no answer for stays failed.
 const FAILED_TTL: u32 = 600;
+/// The `pending` detail of a stored answer from a batch whose verdict would
+/// act, when the call may not ask a model (`mode: stored`).
+const AWAITING_CONFIRMATION: &str =
+    "judged in a batch; it is judged alone before a verdict that acts is returned";
 
 struct Component;
 
@@ -432,6 +441,10 @@ impl GuestSession for Annotator {
 
         let mut outcomes: Vec<Option<t::Outcome>> = vec![None; n];
         let mut misses = Vec::new();
+        // Hits whose labels came from a batch and whose verdict would act:
+        // judged alone before that verdict is returned (`complete`), or
+        // `pending` when this call may not ask a model.
+        let mut unconfirmed = Vec::new();
         // The same item twice in one call is one item: its first copy is
         // annotated (claimed, paid for once) and every later copy gets the
         // same outcome.
@@ -443,9 +456,15 @@ impl GuestSession for Annotator {
                 continue;
             }
             first.insert(a_keys[i].as_str(), i);
-            let hit = at(i).and_then(|bytes| Annotation::decode(&bytes).ok());
-            outcomes[i] = if let Some(a) = hit.filter(|a| a.content == p.content) {
-                Some(annotated(&rubric, &a, t::Source::Store))
+            let hit = at(i)
+                .and_then(|bytes| Annotation::decode(&bytes).ok())
+                .filter(|a| a.content == p.content);
+            // A hit that must be confirmed falls through to the marks: a
+            // confirmation that had no answer, or one in flight, holds it
+            // like a miss.
+            let confirm = hit.as_ref().is_some_and(|a| must_confirm(&rubric, a));
+            outcomes[i] = if let Some(a) = hit.as_ref().filter(|_| !confirm) {
+                Some(annotated(&rubric, a, t::Source::Store))
             } else if at(n + i).is_some() {
                 Some(outcome(
                     &p.subject,
@@ -459,23 +478,33 @@ impl GuestSession for Annotator {
                     Some("another call is annotating this item".into()),
                 ))
             } else if mode == t::Mode::Stored {
-                Some(outcome(&p.subject, t::Status::Pending, None))
+                Some(outcome(
+                    &p.subject,
+                    t::Status::Pending,
+                    confirm.then(|| AWAITING_CONFIRMATION.to_string()),
+                ))
+            } else if confirm {
+                unconfirmed.push(i);
+                None
             } else {
                 misses.push(i);
                 None
             };
         }
 
-        if !misses.is_empty() {
+        if !misses.is_empty() || !unconfirmed.is_empty() {
             self.complete(
                 &rubric,
                 &version,
                 space,
                 &prepared,
-                &a_keys,
-                &f_keys,
-                &p_keys,
+                Keys {
+                    a: &a_keys,
+                    f: &f_keys,
+                    p: &p_keys,
+                },
                 misses,
+                unconfirmed,
                 &mut outcomes,
             )
             .await;
@@ -495,12 +524,42 @@ impl GuestSession for Annotator {
     }
 }
 
+/// Every item's key, by kind (`annotate_core::record`): the annotation, the
+/// failed mark, the in-flight mark.
+struct Keys<'a> {
+    a: &'a [String],
+    f: &'a [String],
+    p: &'a [String],
+}
+
+/// Where an item still to be answered by a model goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// Into a batch with the other misses.
+    Batch,
+    /// Straight to a call of its own: its stored labels came from a batch
+    /// and their verdict would act.
+    Alone,
+}
+
+/// One item on its way to a model: its index in the call, its draft (the
+/// rules' labels and reason, the prior the model corrects) and where it
+/// goes.
+struct Asking {
+    i: usize,
+    labels: Vec<Label>,
+    reason: String,
+    next: Next,
+}
+
 impl Annotator {
-    /// Annotate the items at `misses`: rules first, then the model in
-    /// batches, storing every answer. Never fails the call: what goes wrong
-    /// is the affected items' outcome, and the stored hits already in
-    /// `outcomes` stand. Every write here is best effort except the answers'
-    /// (whose failure the outcome reports).
+    /// Annotate the items at `misses`, and confirm the stored ones at
+    /// `unconfirmed`: rules first, then the model in batches, then alone for
+    /// every answer from a batch whose verdict would act (at most
+    /// [`MAX_CONFIRMATIONS`], together), storing every answer that stands.
+    /// Never fails the call: what goes wrong is the affected items' outcome,
+    /// and the stored hits already in `outcomes` stand. Every write here is
+    /// best effort except the answers' (whose failure the outcome reports).
     #[allow(clippy::too_many_arguments)]
     async fn complete(
         &self,
@@ -508,10 +567,9 @@ impl Annotator {
         version: &str,
         space: Space,
         prepared: &[Prepared],
-        a_keys: &[String],
-        f_keys: &[String],
-        p_keys: &[String],
+        keys: Keys<'_>,
         misses: Vec<usize>,
+        unconfirmed: Vec<usize>,
         outcomes: &mut [Option<t::Outcome>],
     ) {
         let annotator = match self.annotator(space) {
@@ -520,7 +578,7 @@ impl Annotator {
                 let why = match e {
                     t::Error::Denied(s) | t::Error::Invalid(s) | t::Error::Failed(s) => s,
                 };
-                for i in misses {
+                for i in misses.into_iter().chain(unconfirmed) {
                     outcomes[i] = Some(outcome(
                         &prepared[i].subject,
                         t::Status::Failed,
@@ -530,64 +588,82 @@ impl Annotator {
                 return;
             }
         };
-        let record = |i: usize, labels: Vec<Label>, reason: String, model: &str| Annotation {
-            subject: prepared[i].subject.clone(),
-            content: prepared[i].content.clone(),
-            labels,
-            reason,
-            producer: Producer {
-                annotator: annotator.clone(),
-                model: model.to_string(),
-                rubric: version.to_string(),
-            },
-            created: now(),
-            extensions: Vec::new(),
-        };
+        // Every record says how its labels were judged: `batch` is the number
+        // of items in the model call they came from (0: the rules).
+        let record =
+            |i: usize, labels: Vec<Label>, reason: String, model: &str, batch: usize| Annotation {
+                subject: prepared[i].subject.clone(),
+                content: prepared[i].content.clone(),
+                labels,
+                reason,
+                producer: Producer {
+                    annotator: annotator.clone(),
+                    model: model.to_string(),
+                    rubric: version.to_string(),
+                },
+                created: now(),
+                extensions: vec![batch_extension(batch)],
+            };
         let mut store: Vec<(usize, Annotation)> = Vec::new();
 
-        // Rules first: an item whose every label a rule decided needs no model.
-        let mut asking: Vec<(usize, Vec<Label>, String)> = Vec::new();
-        for i in misses {
+        // Rules first: an item whose every label a rule decided needs no
+        // model, and no neighbour can have steered it.
+        let mut asking: Vec<Asking> = Vec::new();
+        let wanted = misses
+            .into_iter()
+            .map(|i| (i, Next::Batch))
+            .chain(unconfirmed.into_iter().map(|i| (i, Next::Alone)));
+        for (i, next) in wanted {
             let (labels, reason) = draft(rubric, &prepared[i]);
             if decided_by_rules(rubric, &labels) {
-                store.push((i, record(i, labels, reason, "rules")));
+                store.push((i, record(i, labels, reason, "rules", 0)));
             } else {
-                asking.push((i, labels, reason));
+                asking.push(Asking {
+                    i,
+                    labels,
+                    reason,
+                    next,
+                });
             }
         }
 
         // Claim what is left, then look again: a call that finished between
-        // our read and our claim has stored its answer by now.
+        // our read and our claim has stored its answer by now (and an answer
+        // from a batch that would act is still to be confirmed).
         let mut claims = Claims(Vec::new());
         let claim_of = |i: usize| match space {
-            Space::Provider => format!("provider|{}", a_keys[i]),
-            Space::Holder => format!("{}|{}", self.grant, a_keys[i]),
+            Space::Provider => format!("provider|{}", keys.a[i]),
+            Space::Holder => format!("{}|{}", self.grant, keys.a[i]),
         };
-        let mut claimed = Vec::new();
-        for (i, labels, reason) in asking {
-            if claims.take(claim_of(i)) {
-                claimed.push((i, labels, reason));
+        let mut claimed: Vec<Asking> = Vec::new();
+        for a in asking {
+            if claims.take(claim_of(a.i)) {
+                claimed.push(a);
             } else {
-                outcomes[i] = Some(outcome(
-                    &prepared[i].subject,
+                outcomes[a.i] = Some(outcome(
+                    &prepared[a.i].subject,
                     t::Status::Pending,
                     Some("another call is annotating this item".into()),
                 ));
             }
         }
         if !claimed.is_empty() {
-            let again: Vec<String> = claimed.iter().map(|(i, _, _)| a_keys[*i].clone()).collect();
+            let again: Vec<String> = claimed.iter().map(|a| keys.a[a.i].clone()).collect();
             // A failed read is no hit: the item is asked again, not lost.
             let found =
                 state::get(&self.grant, space, &again).unwrap_or_else(|_| vec![None; again.len()]);
             let mut still = Vec::new();
-            for ((i, labels, reason), bytes) in claimed.into_iter().zip(found) {
+            for (mut a, bytes) in claimed.into_iter().zip(found) {
                 match bytes.and_then(|b| Annotation::decode(&b).ok()) {
-                    Some(a) => {
-                        outcomes[i] = Some(annotated(rubric, &a, t::Source::Store));
-                        claims.release(&claim_of(i));
+                    Some(hit) if !must_confirm(rubric, &hit) => {
+                        outcomes[a.i] = Some(annotated(rubric, &hit, t::Source::Store));
+                        claims.release(&claim_of(a.i));
                     }
-                    None => still.push((i, labels, reason)),
+                    Some(_) => {
+                        a.next = Next::Alone;
+                        still.push(a);
+                    }
+                    None => still.push(a),
                 }
             }
             claimed = still;
@@ -595,7 +671,7 @@ impl Annotator {
         if !claimed.is_empty() {
             let marks: Vec<(String, Vec<u8>)> = claimed
                 .iter()
-                .map(|(i, _, _)| (p_keys[*i].clone(), b"1".to_vec()))
+                .map(|a| (keys.p[a.i].clone(), b"1".to_vec()))
                 .collect();
             // Best effort, like the failed marks: a full space still pays
             // once per call (the in-memory claim), only not across grants.
@@ -607,11 +683,13 @@ impl Annotator {
         // inference grant.
         let mut failed_marks = Vec::new();
         let mut session: Option<Result<inference::Session, String>> = None;
-        for batch in claimed.chunks(rubric.batch.max(1)) {
+        let batched: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Batch).collect();
+        let mut alone: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Alone).collect();
+        for batch in batched.chunks(rubric.batch.max(1)) {
             let lines: Vec<String> = batch
                 .iter()
                 .enumerate()
-                .map(|(j, (i, labels, reason))| draft_line(j, labels, reason, &prepared[*i]))
+                .map(|(j, a)| draft_line(j, &a.labels, &a.reason, &prepared[a.i]))
                 .collect();
             let answers = match session.get_or_insert_with(|| inference::open(&self.grant)) {
                 Ok(s) => ask(s, rubric, &lines).await,
@@ -619,38 +697,111 @@ impl Annotator {
             };
             match answers {
                 Ok(answers) => {
-                    for ((i, _, _), answer) in batch.iter().zip(answers) {
+                    for (a, answer) in batch.iter().zip(answers) {
                         match answer {
-                            Some(a) => {
-                                store.push((*i, record(*i, a.labels, a.reason, &rubric.model)))
+                            // Labels other items' text was beside, whose
+                            // verdict would act: dropped, and the item asked
+                            // again alone. The second answer replaces this
+                            // one entirely, whatever it says.
+                            Some(answer) if batch.len() > 1 && acts(rubric, &answer.labels) => {
+                                alone.push(a)
                             }
+                            Some(answer) => store.push((
+                                a.i,
+                                record(
+                                    a.i,
+                                    answer.labels,
+                                    answer.reason,
+                                    &rubric.model,
+                                    batch.len(),
+                                ),
+                            )),
                             None => {
-                                outcomes[*i] = Some(outcome(
-                                    &prepared[*i].subject,
+                                outcomes[a.i] = Some(outcome(
+                                    &prepared[a.i].subject,
                                     t::Status::Failed,
                                     Some("the model gave no answer for this item".into()),
                                 ));
-                                failed_marks.push((f_keys[*i].clone(), b"1".to_vec()));
+                                failed_marks.push((keys.f[a.i].clone(), b"1".to_vec()));
                             }
                         }
                     }
                 }
                 Err(BatchError::Denied(e)) => {
-                    for (i, _, _) in batch {
-                        outcomes[*i] = Some(outcome(
-                            &prepared[*i].subject,
+                    for a in batch {
+                        outcomes[a.i] = Some(outcome(
+                            &prepared[a.i].subject,
                             t::Status::Denied,
                             Some(e.clone()),
                         ));
                     }
                 }
                 Err(BatchError::Failed(e)) => {
-                    for (i, _, _) in batch {
-                        outcomes[*i] = Some(outcome(
-                            &prepared[*i].subject,
+                    for a in batch {
+                        outcomes[a.i] = Some(outcome(
+                            &prepared[a.i].subject,
                             t::Status::Failed,
                             Some(e.clone()),
                         ));
+                    }
+                }
+            }
+        }
+
+        // Alone: each item a verdict would act on, in a call of its own, all
+        // of them at once (one more model round trip for the call, not one
+        // per item). In feed order, so past the bound it is the items lowest
+        // on the page that wait; they are `pending` (kept) and nothing is
+        // stored for them, so a later call asks again. Whatever goes wrong
+        // here (no answer, a refusal, a failure) is that item's outcome, never
+        // a verdict: the failure direction is keeping the item.
+        alone.sort_by_key(|a| a.i);
+        let later = alone.split_off(alone.len().min(MAX_CONFIRMATIONS));
+        for a in later {
+            outcomes[a.i] = Some(outcome(
+                &prepared[a.i].subject,
+                t::Status::Pending,
+                Some(format!(
+                    "over this call's {MAX_CONFIRMATIONS} confirmations; a later call judges it alone"
+                )),
+            ));
+        }
+        if !alone.is_empty() {
+            let results: Vec<Result<Vec<Option<Answer>>, BatchError>> =
+                match session.get_or_insert_with(|| inference::open(&self.grant)) {
+                    Ok(s) => {
+                        let s: &inference::Session = s;
+                        let calls = alone.iter().map(|a| {
+                            let line = [draft_line(0, &a.labels, &a.reason, &prepared[a.i])];
+                            async move { ask(s, rubric, &line).await }
+                        });
+                        join_all(calls.collect()).await
+                    }
+                    Err(e) => alone
+                        .iter()
+                        .map(|_| Err(BatchError::of(e.clone())))
+                        .collect(),
+                };
+            for (a, result) in alone.iter().zip(results) {
+                let subject = &prepared[a.i].subject;
+                match result.map(|answers| answers.into_iter().next().flatten()) {
+                    Ok(Some(answer)) => store.push((
+                        a.i,
+                        record(a.i, answer.labels, answer.reason, &rubric.model, 1),
+                    )),
+                    Ok(None) => {
+                        outcomes[a.i] = Some(outcome(
+                            subject,
+                            t::Status::Failed,
+                            Some("the model gave no answer for this item alone".into()),
+                        ));
+                        failed_marks.push((keys.f[a.i].clone(), b"1".to_vec()));
+                    }
+                    Err(BatchError::Denied(e)) => {
+                        outcomes[a.i] = Some(outcome(subject, t::Status::Denied, Some(e)));
+                    }
+                    Err(BatchError::Failed(e)) => {
+                        outcomes[a.i] = Some(outcome(subject, t::Status::Failed, Some(e)));
                     }
                 }
             }
@@ -660,7 +811,7 @@ impl Annotator {
         // when storing them does not (the outcome says so).
         let entries: Vec<(String, Vec<u8>)> = store
             .iter()
-            .map(|(i, a)| (a_keys[*i].clone(), a.encode()))
+            .map(|(i, a)| (keys.a[*i].clone(), a.encode()))
             .collect();
         let stored = if entries.is_empty() {
             Ok(())
@@ -685,8 +836,8 @@ impl Annotator {
         }
         // The in-flight marks go now that the answers are stored (each key is
         // fixed-length, so as a prefix it names itself alone).
-        for (i, _, _) in &claimed {
-            let _ = state::delete_prefix(&self.grant, space, &p_keys[*i]);
+        for a in &claimed {
+            let _ = state::delete_prefix(&self.grant, space, &keys.p[a.i]);
         }
         drop(claims);
     }

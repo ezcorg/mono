@@ -417,8 +417,20 @@ impl<T> bindings::icanhaz::nocap::providers::HostWithStore<T> for RawData {
         let Some(native) = native else {
             return Ok(Err(missing("inference")));
         };
+        // Diagnostics only: a completion the annotate component asked for is
+        // watched on its way back, so that a reply it cannot use is described
+        // at debug (`annotate::observe_reply`). Nothing about the call changes.
+        let asked = accessor
+            .with(|mut a| crate::annotate::is_annotate_grant(&a.get().raw.grants, &grant))
+            .then(|| crate::annotate::items_asked(&request));
         match native(grant, request).await {
-            Ok(out) => Ok(Ok(host_stream(accessor, out)?)),
+            Ok(out) => {
+                let out = match asked {
+                    Some(asked) => crate::annotate::observe_reply(asked, out),
+                    None => out,
+                };
+                Ok(Ok(host_stream(accessor, out)?))
+            }
             Err(e) => Ok(Err(e)),
         }
     }

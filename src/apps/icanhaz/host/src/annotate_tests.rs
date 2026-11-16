@@ -508,9 +508,14 @@ async fn rules_resolve_through_echo_and_the_second_call_is_free() {
     assert!(paid > 0, "the delegated inference grant paid");
 
     // Two batches of at most two: two model calls, each charged its own
-    // usage frame. Under echo a call costs its user turn's words in and out,
-    // so the exact charge tells two calls from one.
-    assert_eq!(paid, echo_cost(&feed(), RULES, 2));
+    // usage frame; then item 0, whose verdict from the batch of two would
+    // remove it, alone (item 2 was alone already, in a batch of one). Under
+    // echo a call costs its user turn's words in and out, so the exact
+    // charge tells the calls apart.
+    assert_eq!(
+        paid,
+        echo_cost(&feed(), RULES, 2) + echo_cost(&feed()[..1], RULES, 1)
+    );
     assert_ne!(paid, echo_cost(&feed(), RULES, 3));
 
     for mode in [Mode::Complete, Mode::Stored] {
@@ -695,7 +700,9 @@ async fn a_spent_budget_denies_the_batch_per_item_while_hits_stand() {
         .unwrap();
     let (first_reserves, then_reserves) = {
         let r = reserved.lock().unwrap();
-        assert_eq!(r.len(), 2, "one call per batch: {r:?}");
+        // The batch, then item 2 (addictive) alone: its verdict from the
+        // batch of two would remove it.
+        assert_eq!(r.len(), 3, "one call per batch, one confirmation: {r:?}");
         (r[0], r[1])
     };
     assert!(first_reserves < then_reserves);
@@ -1741,19 +1748,26 @@ async fn duplicate_items_in_one_call_share_one_outcome() {
         crate::annotate::outcome_json(&out[2])
     );
     assert_eq!(out[0].source, Some(Source::Model));
-    assert_eq!(h.tokens(&inference), echo_cost(&feed()[..2], RULES, 20));
+    // The batch of two, then item 0 alone (its verdict would remove it).
+    assert_eq!(
+        h.tokens(&inference),
+        echo_cost(&feed()[..2], RULES, 20) + echo_cost(&feed()[..1], RULES, 1)
+    );
 }
 
 /// An item the reply has no line for is `failed`, and for ten minutes is
-/// `failed` again without paying (a hook drops the last draft line before
-/// the model sees it).
+/// `failed` again without paying (a hook drops the last draft line of a
+/// batch before the model sees it; item 0's confirmation alone is left
+/// whole).
 #[tokio::test]
 async fn an_unanswered_item_is_failed_and_not_paid_for_again() {
     let drop_last_line = |inner: crate::raw::NativeComplete| -> crate::raw::NativeComplete {
         Arc::new(move |grant, mut request: crate::raw::ClientRequest| {
             if let Some(m) = request.messages.first_mut() {
                 let mut lines: Vec<&str> = m.content.lines().collect();
-                lines.pop();
+                if lines.len() > 1 {
+                    lines.pop();
+                }
                 m.content = lines.join("\n");
             }
             inner(grant, request)
@@ -2517,7 +2531,12 @@ async fn an_old_row_with_no_batch_marker_is_confirmed_before_it_acts() {
     };
     let key = annotate_core::record::annotation_key(&version, &p.subject, &p.content);
     h.owned
-        .set(&h.owner(&grant), Space::Holder, &[(key, old.encode())], None)
+        .set(
+            &h.owner(&grant),
+            Space::Holder,
+            &[(key, old.encode())],
+            None,
+        )
         .await
         .unwrap();
     let stored = h.annotate(&session, &items, Mode::Stored).await.unwrap();
@@ -2683,6 +2702,13 @@ async fn an_unusable_reply_is_logged_bounded_at_debug() {
         .with_ansi(false)
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
+    // The subscriber is this thread's, and a callsite's interest is cached
+    // globally. While a single scoped subscriber is registered, tracing
+    // takes the interest of whichever thread registers a callsite first as
+    // everyone's, so a callsite another test's thread (no subscriber) hits
+    // first would stay "never" here. A second live dispatcher makes tracing
+    // ask every registered subscriber instead.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
 
     let calls = Calls::default();
     let garbled = format!("Sorry, I cannot help\u{7} with that.\n{}", "x".repeat(1000));
@@ -2729,5 +2755,8 @@ async fn an_unusable_reply_is_logged_bounded_at_debug() {
         "at most 300 bytes of the reply: {xs}"
     );
     // Never the prompt: neither the system prompt nor an item's text.
-    assert!(!line.contains("Guidance") && !line.contains("Garbled"), "{line}");
+    assert!(
+        !line.contains("Guidance") && !line.contains("Garbled"),
+        "{line}"
+    );
 }
