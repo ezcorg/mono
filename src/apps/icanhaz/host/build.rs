@@ -74,14 +74,28 @@ fn main() {
 /// on every build, so for a component not built yet the nearest existing
 /// directory on the way to it is watched instead (cargo scans a directory
 /// for any newer file): the artifact appearing there reruns the script.
+///
+/// Never above the component's own crate while it exists (a scan of the
+/// whole capabilities tree would rerun on any edit of any of them). A tree
+/// without the crate at all (A14: as first written its missing directory
+/// was itself the watched path, so the script reran on every build) has the
+/// capabilities directory watched, the cost of that scan paid only there;
+/// with no capabilities directory either, nothing past `build.rs` is.
 fn watch(artifact: &Path, crate_dir: &Path) {
     let mut path = artifact;
     while !path.exists() {
         match path.parent() {
-            // Never above the component's own crate (a scan of the whole
-            // capabilities tree would rerun on any edit of any of them).
-            Some(parent) if path != crate_dir => path = parent,
-            _ => break,
+            Some(parent) => path = parent,
+            None => return,
+        }
+        if path == crate_dir && !path.exists() {
+            match crate_dir
+                .parent()
+                .filter(|capabilities| capabilities.exists())
+            {
+                Some(capabilities) => path = capabilities,
+                None => return,
+            }
         }
     }
     println!("cargo::rerun-if-changed={}", path.display());
