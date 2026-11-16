@@ -2674,6 +2674,94 @@ async fn confirmations_run_concurrently() {
     }
 }
 
+/// The raw completion with every single-item call (a confirmation) held at
+/// `gate` until the test adds a permit; batches pass straight through. Each
+/// call's item count is recorded in `calls`.
+fn holding_confirmations(
+    gate: Arc<tokio::sync::Semaphore>,
+    calls: Arc<Mutex<Vec<usize>>>,
+) -> impl FnOnce(crate::raw::NativeComplete) -> crate::raw::NativeComplete {
+    move |inner| {
+        Arc::new(move |grant, request: crate::raw::ClientRequest| {
+            let (inner, gate) = (inner.clone(), gate.clone());
+            let items = request
+                .messages
+                .last()
+                .map_or(0, |m| m.content.lines().count());
+            calls.lock().unwrap().push(items);
+            Box::pin(async move {
+                if items == 1 {
+                    let _permit = gate.acquire().await.expect("the gate is never closed");
+                }
+                inner(grant, request).await
+            })
+        })
+    }
+}
+
+/// Host review 12, H3: what the rules and the batch decided is stored
+/// before the confirmations run. A caller with a deadline (witmproxy's
+/// background `complete` has sixty seconds) drops a call whose
+/// confirmations are slow, and that aborts the handler; the batch was paid
+/// for, and its answers that need no confirmation must not be lost with
+/// it. Here the one confirmation is held until the test has seen the kept
+/// items' batch records in the store.
+#[tokio::test]
+async fn the_batch_answers_are_stored_before_the_confirmations_run() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let h = Harness::build(
+        vec![echo_provider()],
+        holding_confirmations(gate.clone(), calls.clone()),
+        None,
+    )
+    .await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let inference = h.inference(READER, "true");
+    let grant = h.annotate_grant(READER, &inference, None);
+    let session = h.open(&grant).await;
+    let version = h.rubric_version(&session).await;
+    let items = page("tttttttt", 3, &[0]);
+
+    let call = h.annotate(&session, &items, Mode::Complete);
+    let watch = async {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let kept = [
+                    h.stored_record(&grant, &version, &items[1]).await,
+                    h.stored_record(&grant, &version, &items[2]).await,
+                ];
+                if kept.iter().all(Option::is_some) {
+                    return kept;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the kept items' batch answers are stored while the confirmation waits")
+    };
+    let (out, kept) = tokio::join!(call, async {
+        let kept = watch.await;
+        // Only now may the confirmation answer.
+        assert_eq!(*calls.lock().unwrap(), vec![3, 1], "the batch, then the held one");
+        gate.add_permits(1);
+        kept
+    });
+    for record in kept.iter().flatten() {
+        assert_eq!(
+            record.extensions,
+            vec![annotate_core::Field::new("batch", "3")]
+        );
+    }
+    let out = out.unwrap();
+    assert_eq!(out[0].verdict, Some(Verdict::NotWorthIt), "{:?}", out[0]);
+    assert_eq!(batch_of(&out[0]).as_deref(), Some("1"));
+    for o in &out[1..] {
+        assert_eq!(o.verdict, Some(Verdict::Undecided), "{o:?}");
+        assert_eq!(batch_of(o).as_deref(), Some("3"));
+    }
+}
+
 /// A shared buffer a test's log lines are written to.
 #[derive(Clone, Default)]
 struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);

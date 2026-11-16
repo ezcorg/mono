@@ -21,9 +21,10 @@
 //! what the store holds; with `mode: stored`, the rest is `pending`.
 //! Otherwise draft the rest from the rules, store what the rules decided
 //! outright, claim the remainder (so a concurrent call does not pay for it
-//! too), ask the model in batches, parse, ask again alone about every
-//! answer from a batch whose verdict would act (and every stored one; at
-//! most eight a call, together), store, and release the claims. A verdict
+//! too), ask the model in batches, parse, store what the batches decided,
+//! ask again alone about every answer from a batch whose verdict would act
+//! (and every stored one; at most eight a call, together), store those, and
+//! release the claims. A verdict
 //! that removes an item is never one another item's text can have steered
 //! (annotate.md, "A title cannot steer its neighbours").
 
@@ -748,6 +749,25 @@ impl Annotator {
             }
         }
 
+        // Store what the rules and the batches decided before any
+        // confirmation runs (host review 12, H3). A caller with a deadline
+        // (witmproxy's background `complete` has sixty seconds) drops a call
+        // whose confirmations are slow, and that ends this handler where it
+        // stands: the batches were paid for, and answers stored only after
+        // the solo round would be lost with it and paid again next load.
+        // Two writes instead of one is the price.
+        let decided = std::mem::take(&mut store);
+        self.save(rubric, space, keys.a, &decided, outcomes);
+        if !failed_marks.is_empty() {
+            // Best effort: without the mark the item is merely asked again.
+            let _ = state::set(
+                &self.grant,
+                space,
+                &std::mem::take(&mut failed_marks),
+                Some(FAILED_TTL),
+            );
+        }
+
         // Alone: each item a verdict would act on, in a call of its own, all
         // of them at once (one more model round trip for the call, not one
         // per item). In feed order, so past the bound it is the items lowest
@@ -807,18 +827,39 @@ impl Annotator {
             }
         }
 
-        // Store the answers and the failed marks; the answers stand even
-        // when storing them does not (the outcome says so).
-        let entries: Vec<(String, Vec<u8>)> = store
+        // Store the confirmations' answers and their failed marks.
+        self.save(rubric, space, keys.a, &store, outcomes);
+        if !failed_marks.is_empty() {
+            // Best effort: without the mark the item is merely asked again.
+            let _ = state::set(&self.grant, space, &failed_marks, Some(FAILED_TTL));
+        }
+        // The in-flight marks go now that the answers are stored (each key is
+        // fixed-length, so as a prefix it names itself alone).
+        for a in &claimed {
+            let _ = state::delete_prefix(&self.grant, space, &keys.p[a.i]);
+        }
+        drop(claims);
+    }
+
+    /// Store `answers` in one write and make each its item's outcome. An
+    /// answer stands even when storing it does not (the outcome says so).
+    fn save(
+        &self,
+        rubric: &Rubric,
+        space: Space,
+        a_keys: &[String],
+        answers: &[(usize, Annotation)],
+        outcomes: &mut [Option<t::Outcome>],
+    ) {
+        if answers.is_empty() {
+            return;
+        }
+        let entries: Vec<(String, Vec<u8>)> = answers
             .iter()
-            .map(|(i, a)| (keys.a[*i].clone(), a.encode()))
+            .map(|(i, a)| (a_keys[*i].clone(), a.encode()))
             .collect();
-        let stored = if entries.is_empty() {
-            Ok(())
-        } else {
-            state::set(&self.grant, space, &entries, None)
-        };
-        for (i, a) in &store {
+        let stored = state::set(&self.grant, space, &entries, None);
+        for (i, a) in answers {
             let source = if a.producer.model == "rules" {
                 t::Source::Rules
             } else {
@@ -830,16 +871,6 @@ impl Annotator {
             }
             outcomes[*i] = Some(o);
         }
-        if !failed_marks.is_empty() {
-            // Best effort: without the mark the item is merely asked again.
-            let _ = state::set(&self.grant, space, &failed_marks, Some(FAILED_TTL));
-        }
-        // The in-flight marks go now that the answers are stored (each key is
-        // fixed-length, so as a prefix it names itself alone).
-        for a in &claimed {
-            let _ = state::delete_prefix(&self.grant, space, &keys.p[a.i]);
-        }
-        drop(claims);
     }
 }
 
