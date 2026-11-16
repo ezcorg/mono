@@ -356,6 +356,9 @@ struct State {
     /// Connections a `prove` bound, with the registration generation it
     /// proved. A session is valid only while this matches the registry.
     bound: HashMap<u64, (String, u64)>,
+    /// The connections in `bound` that a `prove` bound over iroh: what
+    /// [`Applications::set_remote`] unbinds when the switch goes off.
+    over_iroh: HashSet<u64>,
     /// Names whose stored registration had another key than configuration
     /// gives now: what the old registration held is revoked once grants are
     /// restored ([`Applications::settle`]).
@@ -563,6 +566,7 @@ impl Applications {
                 let mut state = inner.state.lock().expect(STATE_LOCK);
                 state.drop_pending(conn);
                 state.bound.remove(&conn);
+                state.over_iroh.remove(&conn);
             }
         }));
         apps
@@ -656,10 +660,14 @@ impl Applications {
         Ok(())
     }
 
-    /// Allow or forbid `name` to bind over iroh (the tray's switch). A
-    /// configured application's setting is its configuration's, and is
-    /// refused here. Already bound remote sessions are not cut by turning
-    /// it off: removing the application does that.
+    /// Allow or forbid `name` to bind over iroh (the tray's switch, and
+    /// `icanhaz applications remote`). A configured application's setting
+    /// is its configuration's, and is refused here. Turning it off unbinds
+    /// every session `name` has bound over iroh (B4): each such connection
+    /// is no one from its next call, as if it had closed, and the routes it
+    /// declared go; a new handshake over iroh is refused. Its sessions on
+    /// this machine stay bound. As first built the switch was read only at
+    /// the handshake, so a remote session outlived it.
     pub async fn set_remote(&self, name: &str, remote: bool) -> Result<(), String> {
         let key = {
             let mut registry = self.registry();
@@ -675,6 +683,34 @@ impl Applications {
             (r.key, r.registered_unix)
         };
         let (key, registered_unix) = key;
+        if !remote {
+            // The lock order: `state` before `registry`, so not under the
+            // one above.
+            let cut: Vec<u64> = {
+                let mut state = self.state();
+                let state = &mut *state;
+                let cut: Vec<u64> = state
+                    .over_iroh
+                    .iter()
+                    .copied()
+                    .filter(|c| state.bound.get(c).is_some_and(|(app, _)| app == name))
+                    .collect();
+                for conn in &cut {
+                    state.bound.remove(conn);
+                    state.over_iroh.remove(conn);
+                }
+                state
+                    .routes
+                    .retain(|_, r| r.conn.is_none_or(|c| !cut.contains(&c)));
+                cut
+            };
+            for conn in cut {
+                tracing::info!(app = %name, conn, "application session over iroh unbound: remote binding turned off");
+                // The transport's binding too, and every forget hook (this
+                // registry's drops what is left of the connection's state).
+                self.inner.sessions.forget(conn);
+            }
+        }
         if let Some(db) = self.db() {
             let row = serde_json::to_vec(&RegisteredRow {
                 key,
@@ -1102,6 +1138,14 @@ impl Applications {
             let mut state = self.state();
             state.drop_pending_of(name);
             state.bound.retain(|_, (app, _)| app != name);
+            let bound = &state.bound;
+            let over_iroh: HashSet<u64> = state
+                .over_iroh
+                .iter()
+                .copied()
+                .filter(|c| bound.contains_key(c))
+                .collect();
+            state.over_iroh = over_iroh;
             state.routes.retain(|_, r| r.app != name);
             state.declarations.remove(name).unwrap_or_default()
         };
@@ -1647,6 +1691,11 @@ impl<C: AsOrigin + Send + Sync + 'static>
         }
         tracing::info!(app = %pending.name, conn, "application session bound");
         state.bound.insert(conn, (pending.name.clone(), generation));
+        if cx.peer().is_some() {
+            state.over_iroh.insert(conn);
+        } else {
+            state.over_iroh.remove(&conn);
+        }
         self.inner.sessions.bind(conn, pending.name);
         Ok(Ok(()))
     }

@@ -785,3 +785,99 @@ async fn a_bare_value_takes_its_declared_type() {
     );
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// Whether `client`'s session answers `held()`: the application is there.
+async fn holds(client: &impl wrpc_transport::Invoke<Context = ()>) -> bool {
+    matches!(
+        tokio::time::timeout(
+            DEADLINE,
+            icanhaz_host::applications::client::held(client, ())
+        )
+        .await,
+        Ok(Ok(Ok(_)))
+    )
+}
+
+/// B4: `applications remote <app> off` unbinds that application's live
+/// iroh sessions at once; as first built the switch was read only at the
+/// handshake, so a session bound over iroh kept acting as the application
+/// until it reconnected. Its session on this machine stays bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_remote_off_unbinds_a_live_iroh_session() {
+    use icanhaz_client::remote::{bind_endpoint, locator_identity, IrohClient};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let beta = ezcap::Keypair::generate().expect("key");
+    let mut daemon = start(dir.path(), &[], &[("ICANHAZ_IROH", "1")]).await;
+    let mut seen = String::new();
+
+    // `beta` registers on this machine (consent auto), and binds there.
+    let local = MuxClient::connect(&daemon.url).await.expect("connect");
+    let registered = icanhaz_client::applications::register(
+        &local,
+        (),
+        "beta",
+        &beta.public().to_string(),
+        "sync notes",
+        &bytes::Bytes::from_static(&[7; 32]),
+    )
+    .await
+    .expect("invoke");
+    assert!(registered.is_ok(), "{registered:?}");
+    icanhaz_host::applications::session(
+        &local,
+        (),
+        "beta",
+        &beta,
+        &daemon.identity,
+        &local.channel().await.expect("the socket"),
+    )
+    .await
+    .expect("beta's local session");
+    assert!(holds(&local).await);
+
+    // The operator lets it bind from another machine; it binds over iroh.
+    let ran = icanhaz(
+        &daemon.unix,
+        &["applications", "remote", "beta", "on"],
+        &mut seen,
+    );
+    assert!(ran.ok, "{}", ran.stderr);
+    let locator = broker::locator(&local, ()).await.expect("locator");
+    let (id, query) = locator.split_once('?').expect("direct addresses");
+    let port = query
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("addr="))
+        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .find(std::net::SocketAddr::is_ipv4)
+        .expect("an IPv4 address")
+        .port();
+    let locator = format!("{id}?addr=127.0.0.1:{port}");
+    let endpoint = bind_endpoint(&beta, None).await.expect("an endpoint");
+    let remote = IrohClient::new(
+        endpoint,
+        &locator,
+        Some(icanhaz_client::Session::new(
+            "beta",
+            beta.clone(),
+            icanhaz_client::FixedPin(locator_identity(&locator).expect("a locator")),
+        )),
+    )
+    .expect("a client");
+    tokio::time::timeout(DEADLINE, remote.establish())
+        .await
+        .expect("in time")
+        .expect("the session binds over iroh");
+    assert!(holds(&remote).await, "beta, over iroh");
+
+    // Off: the iroh session is no one from the next call (and a new
+    // handshake over iroh is refused); the local one is still beta.
+    let ran = icanhaz(
+        &daemon.unix,
+        &["applications", "remote", "beta", "off"],
+        &mut seen,
+    );
+    assert!(ran.ok, "{}", ran.stderr);
+    assert!(!holds(&remote).await, "still beta over iroh after `off`");
+    assert!(holds(&local).await, "the local session is untouched");
+    daemon.child.kill().await.expect("stop icanhazd");
+}
