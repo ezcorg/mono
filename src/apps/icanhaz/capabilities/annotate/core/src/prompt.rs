@@ -33,10 +33,22 @@ pub const TEMPLATE_VERSION: &str = "t2";
 /// the model spends before it answers too: current models think by default,
 /// and thinking is counted as output. The first real run used 64 + 96 per
 /// item; the model spent the whole of it on one line and its thinking, and
-/// four items of five came back with no answer. So: a floor for thinking,
-/// and room per item, capped where a full batch of 64 still fits.
+/// four items of five came back with no answer.
+///
+/// The thinking allowance does not shrink with the batch (L1, the mission 7
+/// live run): how long a model thinks depends little on how many lines it
+/// then writes. Under 1024 + 256 per item a call of one item had 1,280, and
+/// a confirmation was cut inside its `reason` at exactly that, its one line
+/// never closed; while batches of twenty settled at about 5,600 to 6,000
+/// tokens in and out together, and solo calls at 1,000 to 1,500. So a floor
+/// of 2,048 (about one and a half times the whole of the cut call's output,
+/// the answer included) plus 256 an item (two and a half answer lines):
+/// 2,304 for one item, 7,168 for twenty. The cap is the backends' 16,384,
+/// reached at 56 items. The bound is reserved against the lent grant's
+/// budget before each call and settled at what the call used, so a higher
+/// bound costs headroom while the call is in flight, not tokens.
 pub fn max_tokens(n: usize) -> u32 {
-    let wanted = 1024usize.saturating_add(256usize.saturating_mul(n));
+    let wanted = 2048usize.saturating_add(256usize.saturating_mul(n));
     u32::try_from(wanted.min(16_384)).unwrap_or(16_384)
 }
 
@@ -248,8 +260,10 @@ mod tests {
 
     #[test]
     fn max_tokens_grows_with_the_batch_and_is_capped() {
-        assert_eq!(max_tokens(1), 1280);
-        assert_eq!(max_tokens(20), 6144);
+        assert_eq!(max_tokens(1), 2304);
+        assert_eq!(max_tokens(20), 7168);
+        assert_eq!(max_tokens(55), 16_128);
+        assert_eq!(max_tokens(56), 16_384);
         assert_eq!(max_tokens(64), 16_384);
         assert_eq!(max_tokens(usize::MAX), 16_384);
     }

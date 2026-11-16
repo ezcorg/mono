@@ -422,11 +422,11 @@ impl<T> bindings::icanhaz::nocap::providers::HostWithStore<T> for RawData {
         // at debug (`annotate::observe_reply`). Nothing about the call changes.
         let asked = accessor
             .with(|mut a| crate::annotate::is_annotate_grant(&a.get().raw.grants, &grant))
-            .then(|| crate::annotate::items_asked(&request));
+            .then(|| (crate::annotate::items_asked(&request), request.max_tokens));
         match native(grant, request).await {
             Ok(out) => {
                 let out = match asked {
-                    Some(asked) => crate::annotate::observe_reply(asked, out),
+                    Some((asked, bound)) => crate::annotate::observe_reply(asked, bound, out),
                     None => out,
                 };
                 Ok(Ok(host_stream(accessor, out)?))

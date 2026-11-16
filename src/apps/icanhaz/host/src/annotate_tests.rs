@@ -2899,6 +2899,7 @@ async fn an_unusable_reply_is_logged_bounded_at_debug() {
         "{line}"
     );
     assert!(line.contains("\\u{7}") && line.contains("\\n"), "{line}");
+    assert!(line.contains("stopped_at_bound=false"), "{line}");
     assert!(!line.contains('\u{7}'));
     let xs = line.matches('x').count();
     assert!(
@@ -2910,4 +2911,93 @@ async fn an_unusable_reply_is_logged_bounded_at_debug() {
         !line.contains("Guidance") && !line.contains("Garbled"),
         "{line}"
     );
+}
+
+/// L1 (found by the mission 7 live run): a thinking model spent a solo
+/// call's whole output bound and its one line was cut inside `reason`. The
+/// strict parser does not guess at an unclosed line, so the item gets no
+/// verdict that acts (`failed`, kept); the debug line says the provider
+/// stopped at the bound; and the bound a confirmation asks for has the
+/// fixed allowance for thinking (`annotate_core::prompt::max_tokens`).
+#[tokio::test]
+async fn a_solo_reply_cut_at_the_bound_removes_nothing_and_says_so() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    // See `an_unusable_reply_is_logged_bounded_at_debug`.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+
+    // The bound each call asked for, by items asked.
+    let bounds: Arc<Mutex<Vec<(usize, u32)>>> = Arc::default();
+    let cut_at = |bound: u32| {
+        // One piece of output per space-separated word (`echo`), so a
+        // reason of `bound` words spends the bound before the line closes.
+        let words = "superlative ".repeat(usize::try_from(bound).unwrap());
+        format!(
+            r#"{{"i":0,"labels":{{"clickbait":1000}},"reason":"The title and description are generic {words}"#
+        )
+    };
+    let wrap = {
+        let bounds = bounds.clone();
+        move |inner: crate::raw::NativeComplete| -> crate::raw::NativeComplete {
+            Arc::new(move |grant, mut request: crate::raw::ClientRequest| {
+                let items = request
+                    .messages
+                    .last()
+                    .map_or(0, |m| m.content.lines().count());
+                bounds.lock().unwrap().push((items, request.max_tokens));
+                if let Some(m) = request.messages.last_mut() {
+                    m.content = if items == 1 {
+                        cut_at(request.max_tokens)
+                    } else {
+                        injected(&m.content).expect("the drafts are JSON")
+                    };
+                }
+                inner(grant, request)
+            })
+        }
+    };
+    let h = Harness::build(vec![echo_provider()], wrap, None).await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let inference = h.inference(READER, "true");
+    let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
+    let items = page("llllllll", 2, &[]);
+    let out = h.annotate(&session, &items, Mode::Complete).await.unwrap();
+    for o in &out {
+        assert_eq!(o.status, Status::Failed, "{o:?}");
+        assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
+    }
+
+    let bounds = bounds.lock().unwrap().clone();
+    assert_eq!(
+        bounds.len(),
+        3,
+        "the batch and two confirmations: {bounds:?}"
+    );
+    assert_eq!(bounds[0], (2, annotate_core::prompt::max_tokens(2)));
+    for &(items, bound) in &bounds[1..] {
+        assert_eq!(items, 1);
+        assert!(bound >= 2048, "the floor for thinking: {bound}");
+        assert_eq!(bound, annotate_core::prompt::max_tokens(1));
+    }
+
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("could not use"))
+        .collect();
+    assert_eq!(lines.len(), 2, "one line per cut confirmation: {log}");
+    for line in lines {
+        assert!(
+            line.contains("asked=1") && line.contains("parsed=0"),
+            "{line}"
+        );
+        assert!(line.contains("stopped_at_bound=true"), "{line}");
+        assert!(line.contains("cut=false"), "{line}");
+    }
 }

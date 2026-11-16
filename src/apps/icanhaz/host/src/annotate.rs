@@ -450,9 +450,19 @@ pub(crate) fn excerpt(reply: &str) -> String {
     out
 }
 
-/// The debug line for a finished reply to a call of `asked` items, when the
-/// component's parser finds an answer for fewer of them.
-fn describe(asked: usize, frames: &[u8], cut: bool) {
+/// The debug line for a finished reply to a call of `asked` items under the
+/// output bound `bound`, when the component's parser finds an answer for
+/// fewer of them.
+///
+/// `stopped_at_bound` says whether the provider stopped because the bound
+/// was spent (L1: a thinking model cut a solo reply inside its `reason`).
+/// The provider's stop reason does not reach this layer (the stream's
+/// frames carry text, usage, errors and tool calls), so it is read from the
+/// usage frame: output tokens at or over the bound the component asked. A
+/// backend whose `max-output` is lower clamps the bound below what was
+/// asked, and then this says `false`. Not `cut`, which says the reply was
+/// longer than this recorder keeps.
+fn describe(asked: usize, bound: u32, frames: &[u8], cut: bool) {
     let reply = annotate_core::frames::read_frames(frames);
     // No label names: a line the parser accepts is an answer whatever it
     // scored, exactly as the component counts it.
@@ -461,10 +471,15 @@ fn describe(asked: usize, frames: &[u8], cut: bool) {
         .filter(|a| a.is_some())
         .count();
     if parsed < asked || reply.error.is_some() {
+        let output_tokens = reply.usage.map(|(_, output)| output);
+        let stopped_at_bound = bound > 0 && output_tokens.is_some_and(|n| n >= u64::from(bound));
         tracing::debug!(
             asked,
             parsed,
             reply_bytes = reply.text.len(),
+            bound,
+            output_tokens = output_tokens.unwrap_or(0),
+            stopped_at_bound,
             provider_error = reply.error.is_some(),
             cut,
             excerpt = %excerpt(&reply.text),
@@ -474,16 +489,19 @@ fn describe(asked: usize, frames: &[u8], cut: bool) {
 }
 
 /// `frames` (a completion stream for the annotate component, asking about
-/// `asked` items), passed on unchanged and described at debug when it has
-/// ended ([`describe`]). A stream dropped before its end (the caller gone)
-/// is not described: what it would have said is unknown.
+/// `asked` items under the output bound `bound`), passed on unchanged and
+/// described at debug when it has ended ([`describe`]). A stream dropped
+/// before its end (the caller gone) is not described: what it would have
+/// said is unknown.
 pub(crate) fn observe_reply(
     asked: usize,
+    bound: u32,
     frames: wrpc_wasmtime::stream::BoxStream,
 ) -> wrpc_wasmtime::stream::BoxStream {
     struct Observed {
         inner: wrpc_wasmtime::stream::BoxStream,
         asked: usize,
+        bound: u32,
         kept: Vec<u8>,
         cut: bool,
         ended: bool,
@@ -506,7 +524,7 @@ pub(crate) fn observe_reply(
                 }
                 std::task::Poll::Ready(None) if !this.ended => {
                     this.ended = true;
-                    describe(this.asked, &this.kept, this.cut);
+                    describe(this.asked, this.bound, &this.kept, this.cut);
                 }
                 _ => {}
             }
@@ -516,6 +534,7 @@ pub(crate) fn observe_reply(
     Box::pin(Observed {
         inner: frames,
         asked,
+        bound,
         kept: Vec::new(),
         cut: false,
         ended: false,
