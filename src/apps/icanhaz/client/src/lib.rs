@@ -121,6 +121,20 @@ pub mod bindings {
         });
     }
 
+    /// `operator.wit`'s `operator-wrpc` world: the operator's grants and
+    /// applications (list, narrow, revoke; the remote switch), for a daemon
+    /// with no tray. Served on every transport and refused on all of them
+    /// but the operator's own socket.
+    pub mod operator {
+        wit_bindgen_wrpc::generate!({
+            world: "operator-wrpc",
+            path: "../wit",
+            with: {
+                "ezco:ezcap/types@0.1.0": crate::bindings::broker::ezco::ezcap::types,
+            },
+        });
+    }
+
     /// `inference.wit`'s `inference-client` world: an application that holds
     /// an `inference` grant (for itself or for a subject) opens a session on
     /// it and completes through the daemon's providers; the key never

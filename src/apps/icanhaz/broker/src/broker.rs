@@ -608,6 +608,14 @@ struct Grant<K> {
     /// through, outermost first: a provider whose interface one of them
     /// exports runs it in front of the native implementation.
     via: Vec<String>,
+    /// When it was issued (seconds since the Unix epoch): for the operator's
+    /// listing. A rescope keeps it; a narrowed child has its own. 0 for a
+    /// row persisted before it was kept.
+    issued_unix: u64,
+    /// The UTC day (days since the epoch, [`crate::store::today`]) its
+    /// `state.day_tokens` figure was last set for, so a listing can say
+    /// which day the figure belongs to ([`GrantStore::set_day_counter`]).
+    day: Option<i64>,
 }
 
 /// A grant held at another broker on this daemon's behalf.
@@ -1191,6 +1199,12 @@ struct DurableGrant {
     /// The approval whose budget it was minted under ([`Account`]).
     #[serde(default)]
     account: Option<String>,
+    /// When it was issued; 0 in a row written before it was kept.
+    #[serde(default)]
+    issued_unix: u64,
+    /// The day its `day_tokens` counter belongs to ([`Grant::day`]).
+    #[serde(default)]
+    day: Option<i64>,
 }
 
 fn kind_to_json(k: &CapabilityKind) -> serde_json::Value {
@@ -1531,6 +1545,38 @@ pub struct GrantView {
     pub scope_cel: EzScope,
     /// Scoped by clauses the daemon cannot evaluate (its application does).
     pub opaque: bool,
+    /// The grant's name where its token must not appear: [`grant_handle`].
+    pub handle: String,
+    /// The bearer token of the grant it was narrowed from. Never serialised:
+    /// a webview or a wire reply gets `parent_handle`.
+    #[serde(skip)]
+    pub parent: Option<String>,
+    /// The handle of the grant it was narrowed from, if any.
+    pub parent_handle: Option<String>,
+    /// Its membrane instance's counters (`state.calls`, `state.bytes`,
+    /// `state.tokens`, `state.day_tokens`, …), by name; empty for a grant
+    /// with no instance (opaque, unrestricted with no environment).
+    pub counters: std::collections::BTreeMap<String, i64>,
+    /// The UTC day (days since the epoch) `day_tokens` was last set for.
+    pub day: Option<i64>,
+    /// When it was issued (seconds since the epoch), if known.
+    pub issued_unix: Option<u64>,
+}
+
+/// A grant's name wherever its bearer token must not appear (a log line,
+/// the operator's command line): the first 16 hex digits of the token's
+/// SHA-256. Sixty-four bits tell a store's grants apart (a collision among
+/// a million live grants is a one-in-thirty-million event, and the
+/// operator interface refuses an ambiguous handle rather than guess) and
+/// say nothing about the token. witmproxy's log names tokens the same way
+/// (`plugins::mirror::fingerprint`), so the two logs and the listing agree.
+pub fn grant_handle(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// How a new grant is admitted: through a membrane instance, not at all here
@@ -1815,6 +1861,8 @@ impl<K: GrantKind> GrantStore<K> {
                 cancel: CancellationToken::new(),
                 remote: None,
                 via,
+                issued_unix: unix_now(),
+                day: None,
             },
         );
         if app_held {
@@ -2211,6 +2259,8 @@ impl<K: GrantKind> GrantStore<K> {
                 cancel: CancellationToken::new(),
                 remote: None,
                 via: Vec::new(),
+                issued_unix: unix_now(),
+                day: None,
             },
         );
         Ok(())
@@ -2505,6 +2555,8 @@ impl<K: GrantKind> GrantStore<K> {
                 cancel: CancellationToken::new(),
                 remote: None,
                 via: row.via,
+                issued_unix: row.issued_unix,
+                day: row.day,
             },
         );
         for sturdy in row.sturdy {
@@ -2576,6 +2628,8 @@ impl<K: GrantKind> GrantStore<K> {
                 .and_then(|id| self.membranes.counters(&grant.kind.env_key(), id))
                 .unwrap_or_default(),
             account: grant.account.clone(),
+            issued_unix: grant.issued_unix,
+            day: grant.day,
         };
         let Ok(json) = serde_json::to_vec(&row) else {
             return;
@@ -2808,6 +2862,8 @@ impl<K: GrantKind> GrantStore<K> {
                 cancel,
                 remote,
                 via,
+                issued_unix: unix_now(),
+                day: None,
             },
         );
         if app_held {
@@ -3064,6 +3120,24 @@ impl<K: GrantKind> GrantStore<K> {
         }
     }
 
+    /// [`GrantStore::set_counter`] for a figure that belongs to one UTC
+    /// `day` (`day_tokens`): also records the day on the grant and the
+    /// grants it was narrowed from (whose instances the figure is set on
+    /// too), so the operator's listing says which day the figure is for.
+    pub fn set_day_counter(&mut self, token: &str, counter: &str, value: i64, day: i64) {
+        self.set_counter(token, counter, value);
+        let mut at = Some(token.to_string());
+        while let Some(t) = at {
+            at = match self.grants.get_mut(&t) {
+                Some(g) => {
+                    g.day = Some(day);
+                    g.parent.clone()
+                }
+                None => None,
+            };
+        }
+    }
+
     /// A counter's current value on a grant's instance.
     pub fn counter(&self, token: &str, counter: &str) -> Option<i64> {
         let grant = self.grants.get(token)?;
@@ -3091,6 +3165,18 @@ impl<K: GrantKind> GrantStore<K> {
                 scope: ScopeText::of(&g.scope),
                 scope_cel: g.scope.clone(),
                 opaque: g.opaque,
+                handle: grant_handle(id),
+                parent: g.parent.clone(),
+                parent_handle: g.parent.as_deref().map(grant_handle),
+                counters: g
+                    .instance
+                    .as_ref()
+                    .and_then(|i| self.membranes.counters(&g.kind.env_key(), i))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                day: g.day,
+                issued_unix: (g.issued_unix != 0).then_some(g.issued_unix),
             })
             .collect()
     }
@@ -4455,6 +4541,12 @@ impl BrokerProvider {
     /// The grant store this broker issues into.
     pub fn grants(&self) -> &Arc<Mutex<GrantStore>> {
         &self.store
+    }
+
+    /// The pairings this broker records: what revoking or narrowing a
+    /// site's grant also forgets ([`revoke_and_unpair`]).
+    pub fn pairings(&self) -> &Arc<Mutex<Pairings>> {
+        &self.pairings
     }
 }
 

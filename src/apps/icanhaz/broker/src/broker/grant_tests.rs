@@ -182,6 +182,8 @@ fn a_restricted_grant_with_no_instance_is_denied() {
             cancel: CancellationToken::new(),
             remote: None,
             via: Vec::new(),
+            issued_unix: 0,
+            day: None,
         },
     );
     assert!(matches!(
@@ -573,6 +575,8 @@ async fn restore_drops_what_it_could_not_admit() {
         revision: 0,
         counters: HashMap::new(),
         account: None,
+        issued_unix: 0,
+        day: None,
     };
     db.state_set(
         "broker",
@@ -1033,6 +1037,8 @@ async fn no_entry_point_skips_the_canonical_scope() {
         revision: 0,
         counters: HashMap::new(),
         account: None,
+        issued_unix: 0,
+        day: None,
     };
     db.state_set(
         "broker",

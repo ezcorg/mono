@@ -106,10 +106,11 @@ impl InferenceProvider {
             .expect("the grant store lock is not poisoned: no holder panics while holding it");
         let spent = self.providers.day_spent(provider, day);
         grants.charge(token, "tokens", reservation.total());
-        grants.set_counter(
+        grants.set_day_counter(
             token,
             "day_tokens",
             spent.saturating_add(reservation.total()),
+            day,
         );
         if let Err(denied) = grants.admit(token, call) {
             grants.charge(token, "tokens", -reservation.total());
@@ -263,10 +264,11 @@ impl InferenceProvider {
                     })?;
                     {
                         let mut grants = me.store.lock().expect(POISON);
-                        grants.set_counter(
+                        grants.set_day_counter(
                             &token,
                             "day_tokens",
                             me.providers.day_spent(&peer, day),
+                            day,
                         );
                         grants
                             .admit(&token, admit)
@@ -404,7 +406,7 @@ impl InferenceProvider {
                         let mut g = grants.lock().expect(POISON);
                         g.charge(&token, "tokens", tokens);
                         if let Some(spent) = providers.add_day_spent(&peer, day, tokens) {
-                            g.set_counter(&token, "day_tokens", spent);
+                            g.set_day_counter(&token, "day_tokens", spent, day);
                         }
                         g.persist_counters(&token);
                     }
@@ -694,7 +696,7 @@ impl Hold {
                     .providers
                     .add_day_spent(&self.provider, self.day, delta)
                 {
-                    grants.set_counter(&self.token, "day_tokens", spent);
+                    grants.set_day_counter(&self.token, "day_tokens", spent, self.day);
                 }
             }
             grants.persist_counters(&self.token);

@@ -153,6 +153,37 @@ fn type_from_wire(t: TypeWire) -> InputType {
     }
 }
 
+fn type_to_wire(t: InputType) -> TypeWire {
+    match t {
+        InputType::Str => TypeWire::Str,
+        InputType::Boolean => TypeWire::Boolean,
+        InputType::Number => TypeWire::Number,
+        InputType::Select(options) => TypeWire::Select(options),
+        InputType::Datetime => TypeWire::Datetime,
+        InputType::Daterange => TypeWire::Daterange,
+        InputType::File => TypeWire::File,
+        InputType::Binary => TypeWire::Binary,
+        InputType::Secret => TypeWire::Secret,
+    }
+}
+
+/// A declared field as `configuration-editor.fields` answers it: a masked
+/// field's default is left out, as its value is.
+fn field_to_wire(f: Field) -> SchemaWire {
+    let default = if f.masked() {
+        None
+    } else {
+        f.default.map(value_to_wire)
+    };
+    SchemaWire {
+        name: f.name,
+        input_type: type_to_wire(f.input_type),
+        optional: f.optional,
+        default,
+        description: f.description,
+    }
+}
+
 pub fn value_from_wire(v: ActualWire) -> Value {
     match v {
         ActualWire::Str(s) => Value::Str(s),
@@ -449,6 +480,17 @@ impl ConfigurationProvider {
 impl<C: AsOrigin + Send + Sync + 'static>
     bindings::exports::icanhaz::nocap::configuration_editor::Handler<C> for ConfigurationProvider
 {
+    async fn fields(
+        &self,
+        _cx: C,
+        grant: String,
+    ) -> anyhow::Result<Result<Vec<SchemaWire>, String>> {
+        Ok(self
+            .editor_target(&grant, "fields", None, false)
+            .await
+            .map(|declared| declared.fields.into_iter().map(field_to_wire).collect()))
+    }
+
     async fn get(&self, _cx: C, grant: String) -> anyhow::Result<Result<SnapshotWire, String>> {
         let declared = match self.editor_target(&grant, "get", None, false).await {
             Ok(d) => d,

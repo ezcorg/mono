@@ -62,8 +62,15 @@ interface configuration {
 /// reaches them; the tray edits them in-process. Every function takes the
 /// grant first and acts on the declaration it names.
 interface configuration-editor {
-  use ezco:ezcap/forms@0.1.0.{ user-input };
+  use ezco:ezcap/forms@0.1.0.{ user-input, input-schema };
   use configuration.{ snapshot };
+
+  /// The fields of the grant's declaration: each one's name, type (a
+  /// select's values with it), whether it is optional, its description;
+  /// what a client needs to type a value it was given as text (the command
+  /// line's `name=value`). A secret or private field's default is left
+  /// out. Any grant naming the declaration, read or write.
+  fields: func(grant: string) -> result<list<input-schema>, string>;
 
   /// Every instance of the grant's declaration. Secret and private values
   /// are left out (masked): a grant reads what a person could read over

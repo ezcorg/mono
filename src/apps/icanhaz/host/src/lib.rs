@@ -61,8 +61,8 @@ mod remote_tests;
 // daemon, the tray app and tests address it as they always did.
 pub use icanhaz_broker::next_connection;
 pub use icanhaz_broker::{
-    applications, approve, broker, capabilities, configuration, configuration_serve, store,
-    AppSessions, AsOrigin, ReqCtx,
+    applications, approve, broker, capabilities, configuration, configuration_serve, operator,
+    store, AppSessions, AsOrigin, ReqCtx,
 };
 
 /// The daemon's side of the shipped `annotate` capability: its rubric

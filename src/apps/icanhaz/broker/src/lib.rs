@@ -28,6 +28,7 @@ pub mod capabilities;
 pub mod configuration;
 /// `icanhaz:nocap/configuration` over wRPC: other local hosts declare and read back.
 pub mod configuration_serve;
+pub mod operator;
 #[cfg(test)]
 mod scoped_tests;
 pub mod store;
@@ -103,6 +104,39 @@ impl ReqCtx {
             ..Default::default()
         }
     }
+}
+
+/// The operator's, and nobody else's (access round 3, the operator's
+/// decision): the tray in-process, or an anonymous caller on the daemon's
+/// `0600` Unix socket from the daemon's own uid ([`AsOrigin::is_operator`]).
+/// A page, a peer, an application and an anonymous program on loopback TCP
+/// (another account, anything forwarded into loopback) are refused, the
+/// last with the hint that the operator's connection is the socket.
+///
+/// The one entry every operator-only function passes (E3 with E8): the
+/// component store's `remove`, `publish`, `unpublish`, `set-visibility` and
+/// ungated `add`, and every function of `icanhaz:nocap/operator`. The
+/// decision is [`AsOrigin::is_operator`]; the rest only words the refusal.
+pub fn operator_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
+    if let Some(o) = cx.origin() {
+        return Err(format!("{what} is the operator's, not pages' ({o})"));
+    }
+    if cx.peer().is_some() {
+        return Err(format!("{what} is the operator's, not peers'"));
+    }
+    if let Some(app) = cx.application() {
+        return Err(format!(
+            "{what} is the operator's, not applications' ({app})"
+        ));
+    }
+    if !cx.is_operator() {
+        return Err(format!(
+            "{what} is the operator's: connect over the daemon's Unix socket \
+             (`icanhazd.sock` in its data directory, the `icanhaz` default); \
+             a loopback TCP connection has a local program's rights"
+        ));
+    }
+    Ok(())
 }
 
 /// A fresh connection id for a `ReqCtx`, unique for the life of the process.

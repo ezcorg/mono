@@ -217,6 +217,10 @@ struct Registered {
     /// credential. Set by registering over iroh (the prompt says so), by
     /// `ICANHAZ_APPLICATION=<name>=<key>,remote`, or at the tray.
     remote: bool,
+    /// When it registered over the wire (seconds since the epoch); `None`
+    /// for one given in configuration, or a row written before this was
+    /// kept.
+    registered_unix: Option<u64>,
 }
 
 #[derive(Default)]
@@ -226,7 +230,14 @@ struct Registry {
 }
 
 impl Registry {
-    fn insert(&mut self, name: &str, key: ezcap::PublicKey, configured: bool, remote: bool) -> u64 {
+    fn insert(
+        &mut self,
+        name: &str,
+        key: ezcap::PublicKey,
+        configured: bool,
+        remote: bool,
+        registered_unix: Option<u64>,
+    ) -> u64 {
         self.next_generation += 1;
         let generation = self.next_generation;
         self.by_name.insert(
@@ -236,6 +247,7 @@ impl Registry {
                 configured,
                 generation,
                 remote,
+                registered_unix,
             },
         );
         generation
@@ -318,6 +330,9 @@ struct RegisteredRow {
     /// every existing registration is local-only.
     #[serde(default)]
     remote: bool,
+    /// When it registered ([`Registered::registered_unix`]).
+    #[serde(default)]
+    registered_unix: Option<u64>,
 }
 
 struct Pending {
@@ -460,6 +475,13 @@ pub struct ApplicationView {
     pub remote: bool,
     /// How many live grants it holds.
     pub grants: usize,
+    /// When it registered over the wire (seconds since the epoch); `None`
+    /// for one given in configuration.
+    pub registered_unix: Option<u64>,
+    /// Whether a connection is bound to its current registration now (a
+    /// socket or iroh session that proved its key). The in-process
+    /// transport binds none, so an embedded application reads `false`.
+    pub connected: bool,
 }
 
 /// The applications registry and the `icanhaz:nocap/applications` handler.
@@ -573,6 +595,12 @@ impl Applications {
         self.inner.broker.grants()
     }
 
+    /// The broker this registry issues through (its grant store and
+    /// pairings): what the operator interface acts on.
+    pub fn broker(&self) -> &BrokerProvider {
+        &self.inner.broker
+    }
+
     /// The grant store, locked (see [`crate::broker::lock_store`]).
     fn store(&self) -> std::sync::MutexGuard<'_, GrantStore> {
         crate::broker::lock_store(self.grants())
@@ -624,7 +652,7 @@ impl Applications {
             }
             return Ok(());
         }
-        registry.insert(name, key, true, remote);
+        registry.insert(name, key, true, remote, None);
         Ok(())
     }
 
@@ -644,13 +672,15 @@ impl Applications {
                 ));
             }
             r.remote = remote;
-            r.key
+            (r.key, r.registered_unix)
         };
+        let (key, registered_unix) = key;
         if let Some(db) = self.db() {
             let row = serde_json::to_vec(&RegisteredRow {
                 key,
                 configured: false,
                 remote,
+                registered_unix,
             })
             .map_err(|e| format!("encode a registration: {e}"))?;
             db.state_set("broker", &format!("app:{name}"), &row)
@@ -719,7 +749,7 @@ impl Applications {
                             stale.push(key);
                         }
                         None => {
-                            registry.insert(&name, row.key, false, row.remote);
+                            registry.insert(&name, row.key, false, row.remote, row.registered_unix);
                         }
                     }
                 }
@@ -814,6 +844,7 @@ impl Applications {
                 key,
                 configured: true,
                 remote: false,
+                registered_unix: None,
             };
             match serde_json::to_vec(&row) {
                 Ok(bytes) => {
@@ -1019,22 +1050,37 @@ impl Applications {
 
     /// The registered applications, for the tray.
     pub fn list(&self) -> Vec<ApplicationView> {
-        let names: Vec<(String, ezcap::PublicKey, bool, bool)> = self
+        // The lock order: `state`, then the grant store, then `registry`.
+        let bound: Vec<(String, u64)> = self.state().bound.values().cloned().collect();
+        let grants = self.store();
+        let names: Vec<(String, ezcap::PublicKey, bool, bool, Option<u64>, u64)> = self
             .registry()
             .by_name
             .iter()
-            .map(|(n, r)| (n.clone(), r.key, r.configured, r.remote))
+            .map(|(n, r)| {
+                (
+                    n.clone(),
+                    r.key,
+                    r.configured,
+                    r.remote,
+                    r.registered_unix,
+                    r.generation,
+                )
+            })
             .collect();
-        let grants = self.store();
         let mut list: Vec<ApplicationView> = names
             .into_iter()
-            .map(|(name, key, configured, remote)| ApplicationView {
-                fingerprint: fingerprint(&key),
-                configured,
-                remote,
-                grants: grants.held(&name).len(),
-                name,
-            })
+            .map(
+                |(name, key, configured, remote, registered_unix, generation)| ApplicationView {
+                    fingerprint: fingerprint(&key),
+                    configured,
+                    remote,
+                    grants: grants.held(&name).len(),
+                    registered_unix,
+                    connected: bound.iter().any(|(b, g)| *b == name && *g == generation),
+                    name,
+                },
+            )
             .collect();
         list.sort_by(|a, b| a.name.cmp(&b.name));
         list
@@ -1695,6 +1741,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
         if !self.inner.broker.ask(&want, &reason, &requester).await {
             return Ok(Err(Denied::UserRejected));
         }
+        let registered_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
         {
             let mut registry = self.registry();
             // Two registrations may have raced through consent.
@@ -1704,13 +1754,14 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 Some(_) => return Ok(Err(Denied::NotAuthorized)),
                 None => {}
             }
-            registry.insert(&name, key, false, remote);
+            registry.insert(&name, key, false, remote, Some(registered_at));
         }
         if let Some(db) = self.db() {
             let row = serde_json::to_vec(&RegisteredRow {
                 key,
                 configured: false,
                 remote,
+                registered_unix: Some(registered_at),
             })
             .context("encode a registration")?;
             if let Err(err) = db.state_set("broker", &format!("app:{name}"), &row).await {

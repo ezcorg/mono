@@ -19,6 +19,9 @@ use wit_bindgen_wrpc::bytes::Bytes;
 use crate::broker::GrantKind as _;
 use crate::store::Store;
 use crate::AsOrigin;
+// The operator's, and nobody else's: the broker's one gate for every
+// operator function (this store's and the operator interface's).
+use icanhaz_broker::operator_only;
 
 pub mod bindings {
     wit_bindgen_wrpc::generate!({
@@ -851,34 +854,6 @@ impl ComponentsProvider {
         }
         Ok(to_wire(info))
     }
-}
-
-/// The operator's, and nobody else's (access round 3, the operator's
-/// decision): the tray in-process, or an anonymous caller on the daemon's
-/// `0600` Unix socket from the daemon's own uid ([`AsOrigin::is_operator`]).
-/// A page, a peer, an application and an anonymous program on loopback TCP
-/// (another account, anything forwarded into loopback) are refused, the
-/// last with the hint that the operator's connection is the socket.
-fn operator_only(cx: &impl AsOrigin, what: &str) -> Result<(), String> {
-    if let Some(o) = cx.origin() {
-        return Err(format!("{what} is the operator's, not pages' ({o})"));
-    }
-    if cx.peer().is_some() {
-        return Err(format!("{what} is the operator's, not peers'"));
-    }
-    if let Some(app) = cx.application() {
-        return Err(format!(
-            "{what} is the operator's, not applications' ({app})"
-        ));
-    }
-    if !cx.is_operator() {
-        return Err(format!(
-            "{what} is the operator's: connect over the daemon's Unix socket \
-             (`icanhazd.sock` in its data directory, the `icanhaz` default); \
-             a loopback TCP connection has a local program's rights"
-        ));
-    }
-    Ok(())
 }
 
 fn summary(info: &ComponentInfo) -> crate::broker::ComponentSummary {

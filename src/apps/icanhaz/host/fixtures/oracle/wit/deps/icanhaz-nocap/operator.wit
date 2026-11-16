@@ -1,0 +1,123 @@
+package icanhaz:nocap@0.1.0;
+
+/// What the tray does with grants and applications, for a daemon without
+/// one: a headless `icanhazd`, the child witmproxy starts. The `icanhaz
+/// grants` and `icanhaz applications` commands call it.
+///
+/// **The operator's only**: an anonymous caller on the daemon's `0600`
+/// Unix socket from the daemon's own uid (and the tray, in-process, which
+/// calls the services directly). Every function refuses a page, an iroh
+/// peer, an application session (witmproxy's included) and a loopback TCP
+/// caller, through the one gate the component store's operator functions
+/// pass too.
+///
+/// A grant is named by its **handle**, never its bearer token: the first
+/// 16 hex digits of the token's SHA-256, as the logs name it. A function
+/// taking a handle takes a unique prefix of one too (four digits at
+/// least); an unknown or ambiguous one is refused with a sentence. No reply
+/// carries a token.
+interface operator {
+  use ezco:ezcap/types@0.1.0.{ scope };
+
+  /// A scope as the tray shows it: canonical text and one sentence per
+  /// clause (no sentence for an unrestricted field).
+  record scope-view {
+    scope: scope,
+    when-text: list<string>,
+    allow-text: list<string>,
+  }
+
+  /// One `state.*` counter of a grant's membrane instance (`calls`,
+  /// `bytes`, `tokens`, `day_tokens`, …).
+  record counter {
+    name: string,
+    value: s64,
+  }
+
+  /// A live grant, as the operator lists it.
+  record grant-entry {
+    handle: string,
+    /// Who holds it, as consent named them: a site's origin, "a local
+    /// program", this machine's operator, a peer, an application.
+    holder: string,
+    /// The registered application holding it, and for which of its parts
+    /// (a plugin's subject).
+    app: option<string>,
+    subject: option<string>,
+    /// The kind's interface path (`inference`, `icanhaz:annotate/annotate@0.1.0`,
+    /// `witmproxy:plugin/capabilities.local-storage-client`).
+    kind: string,
+    /// What it is of, without the scope (`inference (any model)`); a kind
+    /// an application provides is named by its resource.
+    what: string,
+    /// The application providing it, for a kind one provides.
+    provided-by: option<string>,
+    /// Store components it is provided through, outermost first.
+    via: list<string>,
+    scope: scope-view,
+    /// Scoped by clauses its application evaluates, not the daemon (an
+    /// event grant's `when`): a narrowing goes to `when`.
+    opaque: bool,
+    /// What it has spent: every counter its instance has.
+    counters: list<counter>,
+    /// The UTC day (days since the epoch) `day_tokens` belongs to.
+    day: option<s64>,
+    /// When it was issued, seconds since the epoch, if known.
+    issued-unix: option<u64>,
+    /// The handle of the grant it was narrowed from.
+    parent: option<string>,
+    expires-in-secs: u64,
+    /// It does not lapse on its own (an application's, until revoked).
+    forever: bool,
+  }
+
+  /// Every live grant.
+  grants: func() -> result<list<grant-entry>, string>;
+
+  /// The scope `handle`'s grant would have with `clause` conjoined (to
+  /// `allow`; to `when` for an opaque grant), checked as `narrow` checks
+  /// it. Nothing changes.
+  check-narrowing: func(handle: string, clause: string) -> result<scope-view, string>;
+
+  /// Narrow the grant in place: the same token, its scope the old one AND
+  /// `clause` (never wider, whatever the clause says), its counters kept.
+  /// A clause that does not parse, exceeds the caps or names nothing in
+  /// the grant's environment is refused. Answers with the scope it now has,
+  /// once durable.
+  narrow: func(handle: string, clause: string) -> result<scope-view, string>;
+
+  /// Revoke the grant and everything narrowed from it (and a site's
+  /// pairing covering it); its application's change feed hears of it.
+  /// Whether one was live, once durable.
+  revoke: func(handle: string) -> result<bool, string>;
+
+  /// A registered application.
+  record application-entry {
+    name: string,
+    /// Its key's fingerprint, as the program prints it.
+    fingerprint: string,
+    /// Given in the daemon's configuration (`ICANHAZ_APPLICATION`).
+    configured: bool,
+    /// When it registered, seconds since the epoch; none when configured.
+    registered-unix: option<u64>,
+    /// A connection that proved its key is open now.
+    connected: bool,
+    /// May bind over iroh, from another machine.
+    remote: bool,
+    /// How many live grants it holds.
+    grants: u32,
+  }
+
+  applications: func() -> result<list<application-entry>, string>;
+
+  /// Allow or forbid an application to bind from another machine (the
+  /// tray's switch). A configured application's setting is its
+  /// configuration's, and is refused.
+  set-application-remote: func(name: string, remote: bool) -> result<_, string>;
+}
+
+/// Loopback world for the native wRPC bridge (client stub + server Handler).
+world operator-wrpc {
+  import operator;
+  export operator;
+}

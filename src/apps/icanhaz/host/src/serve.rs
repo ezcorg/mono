@@ -30,6 +30,7 @@ use crate::components::{bindings as components, ComponentsProvider};
 use crate::{AppSessions, AsOrigin, ReqCtx};
 use icanhaz_broker::applications::{bindings as applications, Applications};
 use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
+use icanhaz_broker::operator::{bindings as operator, Operator};
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -382,9 +383,15 @@ where
     // Native applications (witmproxy) register, prove a key per connection
     // and hold their grants here, on every transport: the handshake refuses
     // a page or a peer itself, so it needs no transport of its own.
-    let app_invs = applications::serve(&resets, apps_p)
+    let app_invs = applications::serve(&resets, apps_p.clone())
         .await
         .context("failed to serve applications")?;
+    // The operator's grants and applications (`icanhaz grants`): served on
+    // every transport, refused by its one gate on all but the operator's
+    // socket. Built over the same registry, so the same grant store.
+    let op_invs = operator::serve(&resets, Operator::new(apps_p.clone()))
+        .await
+        .context("failed to serve the operator interface")?;
     let cfg_invs = configuration::serve(&resets, cfg_p)
         .await
         .context("failed to serve configuration")?;
@@ -485,6 +492,11 @@ where
             .into_iter()
             .map(|(i, n, s)| s.map(move |r| (i, n, r))),
     );
+    let mut op_i = select_all(
+        op_invs
+            .into_iter()
+            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
+    );
     let mut cmp_i = select_all(
         cmp_invs
             .into_iter()
@@ -504,6 +516,10 @@ where
             Some((i, n, r)) = cfg_i.next() => match r {
                 Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
                 Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "configuration invocation") }
+            },
+            Some((i, n, r)) = op_i.next() => match r {
+                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
+                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "operator invocation") }
             },
             Some((i, n, r)) = cmp_i.next() => match r {
                 Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
