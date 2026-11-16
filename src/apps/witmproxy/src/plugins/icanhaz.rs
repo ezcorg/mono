@@ -880,8 +880,14 @@ async fn start_auto(
                 .context("the child's address")?;
             client.close().await;
             let mut icanhaz = Icanhaz::new(Client::Mux(client));
-            if let Ok(identity) = icanhaz_client::session::read_identity_file(dir) {
-                icanhaz = icanhaz.with_identity(&identity);
+            // Without the identity the saved copy cannot be matched to this
+            // daemon: said, and the copy is kept unrestored (`Mirror::load`).
+            match icanhaz_client::session::read_identity_file(dir) {
+                Ok(identity) => icanhaz = icanhaz.with_identity(&identity),
+                Err(err) => warn!(
+                    "icanhaz: the child's identity cannot be read ({err:#}): the saved copy of \
+                     the plugins' grants is not restored until it can"
+                ),
             }
             Ok(Some(Running {
                 icanhaz,

@@ -1523,6 +1523,19 @@ impl Mirror {
                 .context("read whose copy it is")?
                 .and_then(|row| row.try_get::<String, _>("value").ok())
                 .unwrap_or_default();
+        // Whose daemon this is cannot be said now (its identity file could
+        // not be read): the copy is neither restored nor discarded. It may
+        // well be this daemon's; deleting it on an unread file would lose
+        // the grants an outage is meant to keep serving (critique A11).
+        let known = self
+            .origin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        if !known && !saved_origin.is_empty() {
+            warn!(saved = %saved_origin, "the daemon's identity is unknown, so the saved copy of icanhaz grants is not restored (and is kept)");
+            return Ok(0);
+        }
         if saved_origin != self.origin() {
             warn!(saved = %saved_origin, now = %self.origin(), "the saved copy of icanhaz grants is another daemon's; discarded");
             sqlx::query("DELETE FROM icanhaz_mirror")

@@ -407,3 +407,80 @@ async fn a_relative_home_is_not_trusted() {
         resolution.warnings
     );
 }
+
+/// The outage path never deletes the saved grants on an identity it cannot
+/// read (critique A11). A child ran here, its plugins' grants were saved;
+/// then the binary is gone (an outage) and the child's `identity.pub`
+/// cannot be read: the restore is skipped and said, and the saved copy is
+/// kept (it used to be discarded as "another daemon's", the unread
+/// identity being `""`). With the file readable again, the copy serves.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_identity_on_an_outage_keeps_the_saved_grants() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let (db, _db_dir) = create_db().await;
+    let registry_over = |icanhaz: Icanhaz| {
+        let mut registry =
+            PluginRegistry::new(db.clone(), Runtime::try_default().expect("runtime"))
+                .expect("registry");
+        registry.set_icanhaz(Some(icanhaz));
+        registry
+    };
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("icanhazd starts")
+        .expect("not none");
+    let first = registry_over(running.icanhaz.clone());
+    install(&first, &test_component_path().expect("built"), false).await;
+    first.mirror().expect("a mirror").save().await;
+    drop(first);
+    running.daemon.expect("a child").stop().await;
+    let saved = || async {
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM icanhaz_mirror")
+            .fetch_one(&db.pool)
+            .await
+            .expect("count");
+        n
+    };
+    let before = saved().await;
+    assert!(before > 0, "the child's grants were saved");
+
+    // The outage, with the identity file closed to this uid's checks
+    // (writable by others: not trusted).
+    let identity = root
+        .join("icanhaz")
+        .join(icanhaz_client::session::IDENTITY_FILE);
+    let mode = std::fs::metadata(&identity)
+        .expect("the child wrote it")
+        .permissions()
+        .mode();
+    std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(0o666)).expect("chmod");
+    let outage = icanhaz::start_with(&auto(None), &root, &at(&home))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none");
+    let again = registry_over(outage.icanhaz.clone());
+    again.load_plugins().await.expect("loaded");
+    assert_eq!(
+        again
+            .load_saved_grants()
+            .await
+            .expect("skipped, not an error"),
+        0,
+        "nothing restored under an unknown identity"
+    );
+    assert_eq!(saved().await, before, "the saved copy is kept");
+    drop(again);
+
+    // Readable again: the copy serves.
+    std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    let outage = icanhaz::start_with(&auto(None), &root, &at(&home))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none");
+    let last = registry_over(outage.icanhaz.clone());
+    last.load_plugins().await.expect("loaded");
+    assert!(last.load_saved_grants().await.expect("loaded") > 0);
+}
