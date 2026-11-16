@@ -438,14 +438,15 @@ async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
     let items = match &args.items {
         Some(path) => read_items(
             &std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?,
-        )?,
+        )
+        .with_context(|| format!("parse the items in {}", path.display()))?,
         None if args.url.is_some() || args.title.is_some() || args.text.is_some() => {
             vec![ItemInput {
                 subject: args.url.clone().unwrap_or_default(),
                 medium: args.medium.clone(),
                 title: args.title.clone(),
-                fields: parse_pairs(&args.fields)?,
-                context: parse_pairs(&args.context)?,
+                fields: parse_pairs(&args.fields).context("parse the --field pairs")?,
+                context: parse_pairs(&args.context).context("parse the --context pairs")?,
                 text: args.text.clone(),
                 transcript: None,
             }]
@@ -909,7 +910,7 @@ fn compose(paths: &[PathBuf], out: &PathBuf) -> anyhow::Result<()> {
     let bytes = components::compose(&parts).context("compose the components")?;
     let info = components::validate(&bytes).context("validate the composition")?;
     std::fs::write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
-    print_info(&info, false)?;
+    print_info(&info, false).context("print the composition")?;
     Ok(())
 }
 
@@ -1065,7 +1066,8 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             subject,
             json,
         } => {
-            let all = answered("grants", operator_client::grants(&client, ()).await)?;
+            let all = answered("grants", operator_client::grants(&client, ()).await)
+                .context("list the live grants")?;
             let shown: Vec<&GrantEntry> = all
                 .iter()
                 .filter(|g| {
@@ -1112,7 +1114,8 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             }
         }
         GrantsCmd::Show { grant, json } => {
-            let all = answered("grants", operator_client::grants(&client, ()).await)?;
+            let all = answered("grants", operator_client::grants(&client, ()).await)
+                .context("list the live grants to find the one named")?;
             let wanted = grant.trim().to_ascii_lowercase();
             let found: Vec<&GrantEntry> = all
                 .iter()
@@ -1151,12 +1154,14 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
                 answered(
                     "check-narrowing",
                     operator_client::check_narrowing(&client, (), &grant, &clause).await,
-                )?
+                )
+                .with_context(|| format!("check narrowing {grant} by `{clause}`"))?
             } else {
                 answered(
                     "narrow",
                     operator_client::narrow(&client, (), &grant, &clause).await,
-                )?
+                )
+                .with_context(|| format!("narrow {grant} by `{clause}`"))?
             };
             if check {
                 println!("would become (nothing changed):");
@@ -1166,7 +1171,8 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             print_scope(&scope, "  ");
         }
         GrantsCmd::Revoke { grant } => {
-            let live = answered("revoke", operator_client::revoke(&client, (), &grant).await)?;
+            let live = answered("revoke", operator_client::revoke(&client, (), &grant).await)
+                .with_context(|| format!("revoke {grant}"))?;
             if live {
                 println!("revoked {grant}");
             } else {
@@ -1197,7 +1203,8 @@ async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Res
             let list = answered(
                 "applications",
                 operator_client::applications(&client, ()).await,
-            )?;
+            )
+            .context("list the applications")?;
             for a in &list {
                 if json {
                     println!("{}", application_json(a));
@@ -1232,7 +1239,8 @@ async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Res
             answered(
                 "set-application-remote",
                 operator_client::set_application_remote(&client, (), &name, remote).await,
-            )?;
+            )
+            .with_context(|| format!("set whether {name} may bind from another machine"))?;
             println!(
                 "{name}: {}",
                 if remote {
@@ -1271,7 +1279,7 @@ async fn main() -> anyhow::Result<()> {
         Capability::Inspect { wasm, json } => {
             let bytes = std::fs::read(&wasm).with_context(|| format!("read {}", wasm.display()))?;
             match components::validate(&bytes) {
-                Ok(info) => print_info(&info, json)?,
+                Ok(info) => print_info(&info, json).context("print the component")?,
                 Err(e) => {
                     let (name, imports, exports) = components::inspect(&bytes).unwrap_or_default();
                     eprintln!("not a capability component: {e:#}");
@@ -1297,10 +1305,12 @@ async fn main() -> anyhow::Result<()> {
             builder,
             visibility,
         } => {
-            let visibility = components::Visibility::parse(&visibility)?;
+            let visibility =
+                components::Visibility::parse(&visibility).context("parse --visibility")?;
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             if icanhaz_host::fetch::ComponentSource::is_source(&wasm) {
-                icanhaz_host::fetch::ComponentSource::parse(&wasm)?;
+                icanhaz_host::fetch::ComponentSource::parse(&wasm)
+                    .with_context(|| format!("parse the source {wasm}"))?;
                 match components_client::fetch(&client, (), &wasm)
                     .await
                     .context("call components.fetch")?
@@ -1316,7 +1326,7 @@ async fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             let bytes = std::fs::read(&wasm).with_context(|| format!("read {wasm}"))?;
-            components::validate(&bytes)?;
+            components::validate(&bytes).with_context(|| format!("validate {wasm}"))?;
             let provenance = source.map(|source| components_client::Provenance {
                 source,
                 revision,
@@ -1342,7 +1352,8 @@ async fn main() -> anyhow::Result<()> {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             match set {
                 Some(set) => {
-                    let visibility = components::Visibility::parse(&set)?;
+                    let visibility =
+                        components::Visibility::parse(&set).context("parse the visibility")?;
                     // Set exactly what was asked, private included.
                     set_visibility_always(&client, &hash, visibility)
                         .await
@@ -1492,7 +1503,7 @@ async fn main() -> anyhow::Result<()> {
                     reproducible: c.reproducible,
                     visibility,
                 };
-                print_info(&info, json)?;
+                print_info(&info, json).context("print the component")?;
             }
         }
         Capability::Get { hash, out, daemon } => {
@@ -1506,7 +1517,9 @@ async fn main() -> anyhow::Result<()> {
                 Err(e) => bail!("{e}"),
             }
         }
-        Capability::Compose { components, out } => compose(&components, &out)?,
+        Capability::Compose { components, out } => {
+            compose(&components, &out).context("compose the capability")?
+        }
         Capability::New {
             name,
             exports,
@@ -1527,7 +1540,8 @@ async fn main() -> anyhow::Result<()> {
                 &WorldSpec { exports, imports },
                 &wit.unwrap_or_else(scaffold::default_wit_dir),
                 false,
-            )?;
+            )
+            .context("scaffold the capability")?;
             println!("{}: a new capability. See AGENTS.md.", out.display());
         }
         Capability::Wrap {
@@ -1560,7 +1574,8 @@ async fn main() -> anyhow::Result<()> {
                 },
                 &wit.unwrap_or_else(scaffold::default_wit_dir),
                 true,
-            )?;
+            )
+            .context("scaffold the wrapping capability")?;
             println!("{}: a wrapper. See AGENTS.md.", out.display());
         }
     }
