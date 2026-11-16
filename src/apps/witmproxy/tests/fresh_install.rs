@@ -145,6 +145,19 @@ impl RunningProxy {
         output_of(&self.stdout, &self.stderr)
     }
 
+    /// SIGKILL, as a crash or the OOM killer would: nothing of the
+    /// proxy's own cleanup runs.
+    async fn kill(mut self) {
+        let pid = self.child.id().expect("the proxy is still running");
+        // SAFETY: `kill` with a pid this test spawned and has not reaped.
+        let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        assert_eq!(sent, 0, "SIGKILL is delivered");
+        tokio::time::timeout(READY, self.child.wait())
+            .await
+            .expect("a killed proxy exits")
+            .expect("the proxy can be waited for");
+    }
+
     fn output(&self) -> String {
         output_of(&self.stdout, &self.stderr)
     }
@@ -474,6 +487,58 @@ async fn a_stale_login_does_not_hide_the_operator_token() {
     assert!(
         status.success() && !out.contains("falling back to direct DB access"),
         "`witm plugin add` reaches the proxy with the operator token:\n{out}\n{}",
+        proxy.output()
+    );
+    proxy.stop().await;
+}
+
+/// A proxy killed outright leaves its token file behind; the next start
+/// replaces it (critique of item 1, 10): the old token is refused, the file
+/// holds the new one, and `witm plugin add` works.
+#[tokio::test]
+async fn after_a_sigkill_the_next_start_replaces_the_token() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+    let token_file = machine.root().join("operator.token");
+    let proxy = machine.start_proxy().await;
+    let old = std::fs::read_to_string(&token_file).expect("the proxy wrote its token");
+    proxy.kill().await;
+    assert_eq!(
+        std::fs::read_to_string(&token_file).ok().as_deref(),
+        Some(old.as_str()),
+        "a killed proxy cannot remove its token"
+    );
+    // `start_proxy` waits for `services.json`, which the killed proxy left
+    // too: gone, it says when the new one serves.
+    std::fs::remove_file(machine.root().join("services.json")).expect("stale services.json");
+    let proxy = machine.start_proxy().await;
+    // The token is written just after `services.json`.
+    let deadline = tokio::time::Instant::now() + READY;
+    let new = loop {
+        let now = std::fs::read_to_string(&token_file).unwrap_or_default();
+        if !now.is_empty() && now != old {
+            break now;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the new proxy did not replace the token within {READY:?}:\n{}",
+            proxy.output()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_ne!(new.trim(), old.trim());
+
+    let (status, out) = machine
+        .run_to_end(&["plugin", "add", &plugin, "--token", old.trim()])
+        .await;
+    assert!(
+        !status.success() && out.contains("rejected the token"),
+        "the killed proxy's token is refused:\n{out}"
+    );
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(
+        status.success() && !out.contains("falling back to direct DB access"),
+        "`witm plugin add` reaches the new proxy:\n{out}\n{}",
         proxy.output()
     );
     proxy.stop().await;
