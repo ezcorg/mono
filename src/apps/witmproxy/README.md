@@ -79,7 +79,8 @@ witm service list
 Per instance: the state directory (`/var/lib/witmproxy/instances/<name>` on
 Linux, `~/.witmproxy/instances/<name>` elsewhere) holding its `config.toml`,
 `policy.toml`, database, CA (`certs/`), `services.json` and logs; the
-database key's keychain entry (`witmproxy@<name>`); the service unit
+database key (its key file, or for an older install the keychain entry
+`witmproxy@<name>`); the service unit
 (`ez-witmproxy@<name>.service` on Linux, launchd label
 `co.ez.witmproxy.<name>` on macOS); and the login token
 (`~/.witmproxy/instances/<name>/auth.json`). Shared: the `witm` binary, and
@@ -138,13 +139,17 @@ Either order works on a fresh install: `witm plugin add` before the first
 (and `run` still creates the admin account and prints its password once);
 with the proxy running, `plugin add` goes through its management API with
 no `witm auth login`. The running proxy writes a fresh token `0600` to
-`operator.token` in its data directory at each start and removes it when
-it stops; `witm` uses it only when that file and the directory are its
+`operator.token` in its data directory at each start, once it serves,
+and removes it when it stops (Unix only); a login stored for it does not
+stand in front of it; `witm` uses it only when that file and the directory are its
 own uid's and closed to others (otherwise it warns and names the fix,
 `chmod 700 <dir>`). Other users, other machines, and web pages get nothing
 from it: they log in with `witm auth login` as before. With no
-`--db-password`, the database key is created on first use in the keychain
-or in `witmproxy.key` (`0600`) beside the database.
+`--db-password`, a new database's key is created on first use in
+`witmproxy.key` (`0600`) beside the database, never in the keychain (a
+service started at boot cannot reach a login keychain); an existing
+database keeps the source recorded for it, keychain included. One that
+exists with nothing recording its key is refused, not given a new one.
 
 ### When a plugin fails: fail closed or fail open
 
