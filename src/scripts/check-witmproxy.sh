@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Everything CI checks for witmproxy, runnable at home: formatting and clippy (LINT=0 skips the lint-only steps, which CI
 # runs on Linux alone), the signed test plugins, the library tests (with and without the `remote` feature), the docs,
-# and the binary.
+# the binary, and the binaries as an install has them (check-packaged.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 LINT=${LINT:-1}
@@ -35,3 +35,6 @@ if [ "$LINT" = 1 ]; then
   RUSTDOCFLAGS='-D warnings' cargo doc --package witmproxy --no-deps
 fi
 cargo build --package witmproxy --bin witm
+# The binaries as an install has them: copied out of the tree, which is hidden, `auto` resolving to a child and to
+# none, every shipped component served from inside `icanhazd` (about ten seconds).
+src/scripts/check-packaged.sh
