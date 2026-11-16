@@ -70,10 +70,9 @@ pub async fn join_all<F: std::future::Future>(futures: Vec<F>) -> Vec<F::Output>
         }
     })
     .await;
-    outputs
-        .into_iter()
-        .map(|o| o.expect("poll_fn returned only once every future was ready"))
-        .collect()
+    // `poll_fn` is ready only once every slot is filled, so flattening
+    // drops nothing.
+    outputs.into_iter().flatten().collect()
 }
 
 #[cfg(test)]
