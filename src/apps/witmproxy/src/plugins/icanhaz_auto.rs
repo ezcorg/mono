@@ -114,37 +114,47 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
             ),
             warnings,
         }),
-        Probe::Absent(why) => Ok(without_user_daemon(search, why, warnings)),
+        Probe::Absent(why) => without_user_daemon(search, why, warnings),
         Probe::Untrusted(why) => {
             warnings.push(format!(
                 "icanhaz: the user's daemon at {} is not trusted: {why}. witmproxy goes on as if \
                  there were none",
                 socket.display()
             ));
-            Ok(without_user_daemon(
+            without_user_daemon(
                 search,
                 format!("the socket at {} failed a check", socket.display()),
                 warnings,
-            ))
+            )
         }
     }
 }
 
 /// The rest of the table, once there is no user's daemon to use: a child,
-/// else none. `why` says why there is no user's daemon.
+/// else none. `why` says why there is no user's daemon. A
+/// `--plugins-icanhaz-bin` that is not a file is an error, as under
+/// `child`: the operator named the binary to run, and "none" would quietly
+/// run without it.
 pub fn without_user_daemon(
     search: &Search<'_>,
     why: String,
     mut warnings: Vec<String>,
-) -> Resolution {
+) -> Result<Resolution> {
+    if let Some(bin) = search.bin {
+        anyhow::ensure!(
+            bin.is_file(),
+            "--plugins-icanhaz-bin {}: not a file ({why}, so `auto` would start it as a child)",
+            bin.display()
+        );
+    }
     let bin = find_daemon_binary(search.bin, search.path);
     let store = search.child_dir.join(CHILD_STORE);
     if let Some(bin) = bin {
-        return Resolution {
+        return Ok(Resolution {
             reason: format!("{why}; starting `{}` as a child", bin.display()),
             to: Resolved::Child { bin: Some(bin) },
             warnings,
-        };
+        });
     }
     if store.exists() {
         // Once a child ran here, a missing binary is an outage.
@@ -155,11 +165,11 @@ pub fn without_user_daemon(
              beside witm or name it with --plugins-icanhaz-bin",
             search.child_dir.display()
         ));
-        return Resolution {
+        return Ok(Resolution {
             reason: format!("{why}; the child's store exists but no `icanhazd` is found"),
             to: Resolved::Child { bin: None },
             warnings,
-        };
+        });
     }
     warnings.push(format!(
         "icanhaz: none ({why}, and no `icanhazd` beside witm or on PATH). Plugins get what they \
@@ -167,11 +177,11 @@ pub fn without_user_daemon(
          `icanhazd` as this user, or install `icanhazd` beside witm (or name it with \
          --plugins-icanhaz-bin), and restart witm"
     ));
-    Resolution {
+    Ok(Resolution {
         reason: format!("{why}; no `icanhazd` to start"),
         to: Resolved::None,
         warnings,
-    }
+    })
 }
 
 /// What the well-known socket is.

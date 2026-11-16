@@ -277,8 +277,9 @@ For a child (`child`, or `auto` resolved to one):
   application, any other native kind, any request not from witmproxy's
   proved session), `surface` asks on a loopback approval page, `deny`
   refuses;
-- `--plugins-icanhaz-bin` (child) names `icanhazd` (default: beside `witm`,
-  else on `PATH`). The child exits by itself if witmproxy dies.
+- `--plugins-icanhaz-bin` (child, and `auto` when it starts one) names
+  `icanhazd` (default: beside `witm`, else on `PATH`); one named that is not
+  a file fails the start. The child exits by itself if witmproxy dies.
 
 **witmproxy's key, and the daemon's.** witmproxy has an Ed25519 key pair,
 `<instance root>/icanhaz-application.key` (`0600`, beside the CA key,

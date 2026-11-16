@@ -315,3 +315,31 @@ async fn grants_are_held_under_auto_resolved_to_the_users_daemon() {
 async fn grants_are_held_under_auto_resolved_to_a_child() {
     the_daemon_holds_the_plugins_grants(under_auto_child().await, "auto: child").await;
 }
+
+/// A `--plugins-icanhaz-bin` that is not a file is a failed start under
+/// `auto`, as under `child` (critique A2): it used to fall through to
+/// "none", and the operator who named a binary got no daemon and a line
+/// about installing one.
+#[tokio::test]
+async fn a_named_binary_that_is_missing_is_a_failed_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let missing = dir.path().join("no-such-icanhazd");
+    let err = icanhaz::start_with(&auto(Some(missing.clone())), &root, &at(&home))
+        .await
+        .err()
+        .expect("a failed start");
+    assert!(
+        format!("{err:#}").contains(&missing.display().to_string()),
+        "names the binary: {err:#}"
+    );
+    // A directory where the binary should be is no better.
+    let err = icanhaz::start_with(&auto(Some(dir.path().to_path_buf())), &root, &at(&home))
+        .await
+        .err()
+        .expect("a failed start");
+    assert!(
+        format!("{err:#}").contains("--plugins-icanhaz-bin"),
+        "{err:#}"
+    );
+}

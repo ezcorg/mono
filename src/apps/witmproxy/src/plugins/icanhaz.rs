@@ -853,7 +853,8 @@ async fn start_auto(
                     &search,
                     format!("the daemon at {} failed the handshake", socket.display()),
                     warnings,
-                );
+                )
+                .context("resolve --plugins-icanhaz auto")?;
             }
             Err(err) => return Err(err).context("connect to the user's icanhaz daemon"),
         }
