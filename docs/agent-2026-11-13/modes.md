@@ -793,7 +793,7 @@ one function in `icanhaz-client` that the daemon, the CLI and witm share.
 The tray and a standalone `icanhazd` both serve it. Nothing is searched
 beyond that path: no TCP port, no other user's home, no `/run`.
 
-**Trusted.** Four checks, all before a byte of a request is sent, and the
+**Trusted.** Four checks before a byte of a request is sent, and the
 handshake after:
 
 1. the directory: owned by witm's effective uid, not writable by group or
