@@ -192,12 +192,14 @@ impl ApiClient {
     /// the daemon's instance and the local daemon. `None` when no server is
     /// known.
     ///
-    /// With no token from the flags or a login, and the server being this
-    /// instance's own daemon on this machine, the token that daemon wrote
-    /// into its data directory for the uid that owns it is used
-    /// ([`crate::web::local_operator`]), so its operator needs no login. A
+    /// With the server being this instance's own daemon on this machine and
+    /// no `--token`, the token that daemon wrote into its data directory for
+    /// the uid that owns it is used ([`crate::web::local_operator`]), so its
+    /// operator needs no login; it wins over a stored login, which is for
+    /// other machines (and may have expired while the operator token is
+    /// fresh at every start). With no operator token, the login is used. A
     /// token file that is not private to this uid is refused with a warning
-    /// naming the fix, and the request goes without it.
+    /// naming the fix, and the request goes with the login, or without.
     pub fn resolve(args: &DaemonAuthArgs, local: LocalDaemon) -> Result<Option<Self>> {
         let stored = AuthStore::load(&local.instance).context("load the stored login")?;
         let Some((server, mut token)) =
@@ -209,9 +211,10 @@ impl ApiClient {
             .web_url
             .as_deref()
             .is_some_and(|url| normalise_server_url(url) == server);
-        if token.is_none() && is_local_daemon {
+        if args.token.is_none() && is_local_daemon {
             match crate::web::local_operator::read(&local.instance.root()) {
-                Ok(found) => token = found,
+                Ok(Some(operator)) => token = Some(operator),
+                Ok(None) => {}
                 Err(e) => eprintln!("warning: {e:#}"),
             }
         }

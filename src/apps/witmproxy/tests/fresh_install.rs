@@ -449,3 +449,32 @@ async fn witm_icanhaz_reaches_the_instances_child() {
     assert!(!status.success(), "icanhaz's failure is witm icanhaz's");
     proxy.stop().await;
 }
+
+/// A stored login does not stand in front of the operator token for this
+/// instance's own proxy (critique of item 1, 8): a login is for other
+/// machines. Here the login saved for the local proxy is stale (its token
+/// refused), and `witm plugin add` still gets in, with the operator token.
+#[tokio::test]
+async fn a_stale_login_does_not_hide_the_operator_token() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+    let proxy = machine.start_proxy().await;
+    let services: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(machine.root().join("services.json")).expect("services.json"),
+    )
+    .expect("services.json is JSON");
+    let web = services["web"].as_str().expect("the web address");
+    std::fs::write(
+        machine.root().join("auth.json"),
+        serde_json::json!({ "token": "a-login-that-expired", "server_url": format!("https://{web}") })
+            .to_string(),
+    )
+    .expect("a stored login");
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(
+        status.success() && !out.contains("falling back to direct DB access"),
+        "`witm plugin add` reaches the proxy with the operator token:\n{out}\n{}",
+        proxy.output()
+    );
+    proxy.stop().await;
+}
