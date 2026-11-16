@@ -471,12 +471,18 @@ daemon for the grant it needs (the daemon's consent decides, as for any
 request), uses it once and gives it back:
 
 ```sh
-icanhaz capability configure registry default username=me password:secret=pw   # the served registry's credential
+icanhaz capability configure registry default username=me password=-          # the served registry's credential, one line from stdin
 icanhaz capability configure inference spare kind=openai base_url=http://127.0.0.1:11434/v1 models=llama3   # a bare value takes the field's type
-icanhaz capability configure registries ghcr.io username=me password:secret=tok # a credential for another registry
+icanhaz capability configure inference default kind=anthropic api_key=@env:ANTHROPIC_API_KEY   # a secret from this shell's environment
+icanhaz capability configure registries ghcr.io username=me password:secret=@env:GHCR_TOKEN # a credential for another registry
 icanhaz capability unconfigure registries ghcr.io
 icanhaz capability settings annotate                                            # a read grant: secrets and private values left out
 ```
+
+Any value may be `name=@env:VAR` (from the command's environment) or
+`name=-` (one line from stdin). Give a secret that way: a value written on
+the command line stays in the shell's history, and every local user can
+read it from the process list while the command runs.
 
 The `icanhaz` command talks to a daemon over its multiplexed WebSocket, the
 same framing a page uses.

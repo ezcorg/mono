@@ -891,3 +891,101 @@ async fn turning_remote_off_unbinds_a_live_iroh_session() {
     assert!(holds(&local).await, "the local session is untouched");
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// B7: any value of `capability configure` may be `name=@env:VAR` (from
+/// the command's environment) or `name=-` (one line from stdin), so a
+/// secret need not be on the command line, where the shell's history and
+/// the process list keep it. Shown here with two plain fields, whose
+/// values `capability settings` prints back, and a secret, which it never
+/// prints; an unset variable is refused before the daemon is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_comes_from_the_environment_or_stdin() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut daemon = start(dir.path(), &[], &[]).await;
+    let configure = |args: &[&str], env: &[(&str, &str)], stdin: &str| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_icanhaz"));
+        cmd.args(["capability", "configure", "inference", "spare"])
+            .args(args)
+            .arg("--daemon")
+            .arg(&daemon.unix)
+            .env_remove("ICANHAZ_ANTHROPIC_API_KEY")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().expect("icanhaz runs");
+        child
+            .stdin
+            .take()
+            .expect("piped")
+            .write_all(stdin.as_bytes())
+            .expect("write stdin");
+        let out = child.wait_with_output().expect("icanhaz ends");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (ok, said) = configure(
+        &[
+            "kind=openai",
+            "models=@env:TEST_MODELS",
+            "base_url=-",
+            "api_key=@env:TEST_SECRET",
+        ],
+        &[
+            ("TEST_MODELS", "model-from-the-environment"),
+            ("TEST_SECRET", "sk-test-from-the-environment"),
+        ],
+        "http://127.0.0.1:7/from-stdin\r\n",
+    );
+    assert!(ok, "{said}");
+    let mut seen = String::new();
+    let ran = icanhaz(
+        &daemon.unix,
+        &["capability", "settings", "inference"],
+        &mut seen,
+    );
+    assert!(ran.ok, "{}", ran.stderr);
+    let spare: Vec<&str> = ran
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("spare\t"))
+        .collect();
+    assert!(
+        spare
+            .iter()
+            .any(|l| l.starts_with("spare\tmodels") && l.contains("model-from-the-environment")),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        spare.iter().any(|l| l.starts_with("spare\tbase_url")
+            && l.contains("http://127.0.0.1:7/from-stdin")
+            && !l.contains('\r')),
+        "{}",
+        ran.stdout
+    );
+    assert!(!seen.contains("sk-test") && !said.contains("sk-test"));
+
+    // Unset, or stdin already ended: refused, naming why, nothing set.
+    let (ok, said) = configure(&["models=@env:TEST_UNSET"], &[], "");
+    assert!(!ok && said.contains("TEST_UNSET"), "{said}");
+    let (ok, said) = configure(&["models=-"], &[], "");
+    assert!(!ok && said.contains("stdin"), "{said}");
+    let ran = icanhaz(
+        &daemon.unix,
+        &["capability", "settings", "inference"],
+        &mut seen,
+    );
+    assert!(
+        ran.stdout.contains("model-from-the-environment"),
+        "{}",
+        ran.stdout
+    );
+    daemon.child.kill().await.expect("stop icanhazd");
+}

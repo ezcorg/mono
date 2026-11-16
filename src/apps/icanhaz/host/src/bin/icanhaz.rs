@@ -485,13 +485,18 @@ enum Capability {
         #[arg(long, env = "ICANHAZ_WS")]
         daemon: Option<String>,
     },
-    /// Set one configured instance: `icanhaz capability configure inference default kind=anthropic model=claude-sonnet-4-5 api_key=sk-…`.
+    /// Set one configured instance: `icanhaz capability configure inference default kind=anthropic models=claude-sonnet-4-5 api_key=@env:ANTHROPIC_API_KEY`.
     /// Asks the daemon for a `configuration` grant first (consent at the
     /// daemon, "change the settings of inference").
     /// A value is `name=value`, typed as the declaration types the field (a
     /// select must be one of its values, a number a number, a boolean `true`
     /// or `false`, a secret is sent as one), or typed explicitly as
     /// `name:secret=`, `name:boolean=`, `name:number=`, `name:select=`.
+    /// Any value may instead be `name=@env:VAR` (read from this command's
+    /// environment) or `name=-` (one line from stdin): give a secret that
+    /// way, since a value written on the command line stays in the shell's
+    /// history and every local user can read it from the process list
+    /// while the command runs.
     Configure {
         capability: String,
         instance: String,
@@ -683,6 +688,49 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
                 })
         }
     }
+}
+
+/// The command line's `name=value` pairs with every value given by
+/// reference read: `name=@env:VAR` is `VAR` from this process's environment
+/// (refused when unset or not UTF-8), `name=-` the next line of `stdin`
+/// (each `-` reads one more; its line ending dropped). A secret given this
+/// way is never in the shell's history or the process list, where a value
+/// on the command line is for every local user.
+///
+/// TODO: an escape for a literal value of `-` or one starting `@env:`; no
+/// declared field wants one today.
+fn resolve_values(
+    values: &[String],
+    stdin: &mut dyn std::io::BufRead,
+) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::with_capacity(values.len());
+    for v in values {
+        let Some((key, value)) = v.split_once('=') else {
+            // Left for `typed_inputs` to refuse with its sentence.
+            out.push(v.clone());
+            continue;
+        };
+        let value = if let Some(var) = value.strip_prefix("@env:") {
+            std::env::var(var).with_context(|| {
+                format!("read `{key}` from the environment variable `{var}` (unset, or not UTF-8)")
+            })?
+        } else if value == "-" {
+            let mut line = String::new();
+            let read = stdin
+                .read_line(&mut line)
+                .with_context(|| format!("read `{key}` from stdin"))?;
+            anyhow::ensure!(
+                read > 0,
+                "`{key}=-` reads a line from stdin, and stdin has ended"
+            );
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            line.strip_suffix('\r').unwrap_or(line).to_string()
+        } else {
+            value.to_string()
+        };
+        out.push(format!("{key}={value}"));
+    }
+    Ok(out)
 }
 
 /// The command line's `name=value` pairs as typed inputs. A bare
@@ -1375,6 +1423,10 @@ async fn main() -> anyhow::Result<()> {
             values,
             daemon,
         } => {
+            // Read before the daemon is asked anything: a variable not set
+            // fails here, with no consent asked for.
+            let values = resolve_values(&values, &mut std::io::stdin().lock())
+                .context("read the values given as @env:VAR or -")?;
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, true)
                 .await
