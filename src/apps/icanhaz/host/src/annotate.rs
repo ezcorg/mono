@@ -433,7 +433,9 @@ pub(crate) fn items_asked(request: &crate::raw::ClientRequest) -> usize {
 }
 
 /// At most the first [`EXCERPT_BYTES`] bytes of `reply` (cut at a character
-/// boundary), control characters escaped, so the line stays one line.
+/// boundary), every character that would make the line show other than as
+/// written escaped ([`shown_escaped`]), so it stays one line and reads as
+/// what the model sent.
 pub(crate) fn excerpt(reply: &str) -> String {
     let mut end = reply.len().min(EXCERPT_BYTES);
     while !reply.is_char_boundary(end) {
@@ -443,11 +445,33 @@ pub(crate) fn excerpt(reply: &str) -> String {
     for c in reply[..end].chars() {
         if c.is_control() {
             out.extend(c.escape_default());
+        } else if shown_escaped(c) {
+            out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
     }
     out
+}
+
+/// Whether `c`, not a control character, is escaped in an excerpt
+/// (critique item 9): the line and paragraph separators (a new line to some
+/// viewers), the bidi embeddings, overrides and isolates (U+202A to U+202E,
+/// U+2066 to U+2069: text that reads in another order than it is), the
+/// zero-width characters (U+200B to U+200D, U+2060, U+FEFF: text that is not
+/// seen), and every whitespace but a plain space (one that looks like a
+/// space and is not).
+fn shown_escaped(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2028}'
+            | '\u{2029}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'..='\u{200D}'
+            | '\u{2060}'
+            | '\u{FEFF}'
+    ) || (c.is_whitespace() && c != ' ')
 }
 
 /// The debug line for a finished reply to a call of `asked` items under the
@@ -553,5 +577,20 @@ mod tests {
         assert!(cut.len() <= 300, "{}", cut.len());
         assert_eq!(cut.chars().count(), 150);
         assert_eq!(excerpt(&"x".repeat(1000)).len(), 300);
+
+        // Critique item 9: what makes a terminal or a log viewer show the
+        // line other than as written is escaped too: line and paragraph
+        // separators, the bidi controls, zero-width characters, and every
+        // whitespace but a space. A plain space and ordinary text stay.
+        for c in [
+            '\u{2028}', '\u{2029}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
+            '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{200B}', '\u{200C}', '\u{200D}',
+            '\u{2060}', '\u{FEFF}', '\u{00A0}', '\u{2003}', '\u{3000}', '\u{0085}',
+        ] {
+            let shown = excerpt(&format!("a{c}b"));
+            assert!(!shown.contains(c), "{c:?} shown as itself: {shown:?}");
+            assert_eq!(shown, format!("a{}b", c.escape_unicode()), "{c:?}");
+        }
+        assert_eq!(excerpt("a b é ü 中"), "a b é ü 中");
     }
 }
