@@ -2274,11 +2274,6 @@ The ytfilter plugin after host review m73, found on the way:
   change.
 - The guest has no timer (no `wasi:clocks` import in the plugin world), so
   a body that stalls between two chunks is only noticed at the next one.
-- The annotator does not log how many lines of a model's reply it could
-  use. In one live run the replies for a whole search page gave no usable
-  answer for most items (failed for ten minutes, then asked again and
-  answered); nothing says whether the reply was empty, cut, or in another
-  shape. A debug line per reply (lines asked, lines parsed) would.
 - A page's worth of items the model did not answer leaves that page
   unfiltered for ten minutes (`FAILED_TTL`) with one warning in the log.
   A shorter mark for a whole batch that came back empty, as against one
@@ -2302,3 +2297,21 @@ Store busy (`store-busy`), found while fixing:
   teardown order (sqlx's SQLite worker threads still running while the
   process's statics, SQLCipher's crypto among them, are destroyed); not
   investigated.
+
+## Mission 7, item 5: annotate confirmations (found on the way)
+
+- A test that captures logs with one scoped subscriber (`set_default`)
+  misses events at callsites another test's thread registered first:
+  while only one dispatcher is registered, tracing-core caches the first
+  registering thread's interest ("never") for everyone.
+  `owned_state::private_tests::saving_and_loading_the_goals_logs_none_of_them`
+  asserts an absence through such a capture, so it can pass vacuously.
+  `annotate_tests` keeps a second `Dispatch` alive to avoid it.
+- The annotate component stores every answer of a call at its end, after
+  the batches and now the confirmations: a caller that gives up (its
+  deadline) before then may leave nothing stored, so the next load pays
+  again. Storing each batch's answers as they arrive would not.
+- The component has no deadline of its own; only the caller's bounds a
+  call (and its confirmations). Whether a dropped wRPC call cancels the
+  guest task was not checked.
+

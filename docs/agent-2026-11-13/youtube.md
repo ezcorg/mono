@@ -93,7 +93,10 @@ any `service-error`: icanhaz down, the grant revoked, the budget spent)
 is kept, and the response goes out. A model takes a few seconds for a
 batch of twenty, so on a cold store the first page of a feed passes
 through untouched while witmproxy finishes the work in the background;
-the next continuation or reload is filtered from the store. witmproxy's ten
+the next continuation or reload is filtered from the store. (A removal
+takes one more, single-item round trip since mission 7, annotate.md "A
+title cannot steer its neighbours": on a warm-ish store it is a little more
+often `pending`, so kept, on the load that first sees it.) witmproxy's ten
 seconds an event count from the start of `handle`, **the body's download
 included** (host review m73, finding 2), and past them the page is lost.
 So the plugin keeps its own time from the start of `handle`: a body still
@@ -149,10 +152,12 @@ above) and for `request` (its own review path only); `annotator`;
   are labelled twenty to a model call, a title is text the model reads,
   so an uploader's title can raise a rival video's `clickbait` in the same
   batch and get it removed; and that verdict stays in icanhaz's store
-  until the rubric changes. What bounds it: the review page shows the
-  removal with its labels and reason, and the policy (what is removed) is
-  the user's. The fix is in annotate, not here: re-judge alone any item
-  whose verdict would remove it before storing it (next.md).
+  until the rubric changes. Fixed in annotate (mission 7; annotate.md, "A
+  title cannot steer its neighbours"): an answer from a batch that would
+  remove an item is asked again for that item alone, and that answer
+  stands. What remains: a title can still lower its neighbours' labels (so
+  one that deserved removal is kept), and can spend up to eight
+  single-item calls a load, leaving the rest of the page `pending`.
 - **Another web page** can make the user's browser request YouTube (a
   cross-site `fetch`, `<img>`, `<iframe>`): its responses are not asked
   about (host review m73, finding 1). Only a request the user's own

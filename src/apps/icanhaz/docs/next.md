@@ -148,18 +148,6 @@ repository root), not here.
   it (an error it can read, so it can stop rewriting early) is a change to
   the plugin WIT.
 
-- **Annotate: re-judge alone what would be removed** (host review m73,
-  finding 3). Items are labelled twenty to a model call, so a title in
-  the batch can steer its neighbours' labels (an uploader raising a
-  rival's `clickbait`), and the verdict is stored until the rubric
-  changes. Before storing a label set whose verdict is `not-worth-it`,
-  annotate could ask again for that item alone (batch of one) and keep the
-  second answer. Cost: one more model call per removal (a few per page),
-  paid from the same lent inference grant; the first answer still comes
-  back within the plugin's wait only if both calls fit, so a removal may
-  more often be `pending` on a cold page. Not built: a change to the
-  annotate component, not the plugin.
-
 ## Small and known
 
 - The tray's capability descriptors (`broker/src/capabilities.rs`: id,
