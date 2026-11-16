@@ -14,9 +14,9 @@ use wit_bindgen::StreamResult;
 
 use crate::feed::{Feed, Item, MAX_BODY_BYTES};
 use crate::filter::{
-    ANNOTATOR_BUDGET, Answer, Ask, Input, Outcome, Settings, annotate_wait, apply, ask_for,
-    content_scope, distinct_items, log_line, match_answers, relay_unparsed, request_scope,
-    requested_by_user, serves_review, storage_scope, surface_of,
+    ANNOTATOR_BUDGET, Answer, Ask, Call, Input, Kept, Off, Outcome, Settings, annotate_wait, apply,
+    ask_for, content_scope, distinct_items, log_line, match_answers, off, relay_unparsed,
+    request_scope, requested_by_user, serves_review, storage_scope, surface_of,
 };
 use crate::store::{
     self, ASKS_KEY, Asks, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, Verdict, decision_key,
@@ -378,8 +378,8 @@ impl Instance {
         Event::InboundContent(content)
     }
 
-    /// The body to send for `body`: rewritten when an item went, else the
-    /// original bytes.
+    /// The body to send for `body`: rewritten when an item went or a notice
+    /// is due (mission 7), else the original bytes.
     async fn filter(
         &self,
         content_type: &str,
@@ -401,6 +401,8 @@ impl Instance {
                 return body;
             }
         };
+        // No feed items: nothing to filter, and nothing to say (not a
+        // reason for a notice).
         if feed.items().is_empty() {
             return body;
         }
@@ -411,32 +413,39 @@ impl Instance {
         // 1): every wanted item is asked about, decided before or not. What
         // it has stored comes back at once and costs no model call, so a
         // reload is still free; and a policy edited at the tray reaches the
-        // next load, which a verdict kept here would not (the rubric
-        // version leaves the policy out by design). The plugin's own
-        // decisions are used only when icanhaz cannot be reached at all,
-        // and to tell a video seen before from a fresh one for the cap.
+        // next load. The plugin keeps no verdict of its own (mission 7):
+        // when icanhaz cannot answer, the feed passes through unfiltered
+        // and says why, rather than filtering from what was decided before.
         let Some(annotator) = cap.annotator().await else {
-            // Not granted, or revoked: the filter stops.
+            // Not granted, or revoked: the filter stops, and the page says
+            // so (the case the user most wants to know about).
             log.once(
                 "annotator",
                 "no annotator is granted; passed through".to_string(),
             )
             .await;
-            return body;
+            let off = off(Call::NoAnnotator, [], false);
+            return finish(feed, false, off, content_type, surface, body, log).await;
         };
-        let mut remembered: HashMap<String, Decision> = HashMap::new();
-        if let Some(s) = &storage
-            && let Some(rubric) = get(s, RUBRIC_KEY, log)
+
+        // Seen before: a mark at `d/<rubric>/<id>` (`store::SEEN`), kept
+        // only to tell a video icanhaz has decided from a fresh one for
+        // the cap below.
+        let mut seen: HashSet<String> = HashSet::new();
+        let looked_up = match &storage {
+            Some(s) => get(s, RUBRIC_KEY, log)
                 .await
                 .and_then(|b| String::from_utf8(b).ok())
-                .filter(|v| valid_rubric(v))
-        {
+                .filter(|v| valid_rubric(v)),
+            None => None,
+        };
+        if let (Some(s), Some(rubric)) = (&storage, &looked_up) {
             for item in &wanted {
-                let Some(key) = decision_key(&rubric, &item.id) else {
+                let Some(key) = decision_key(rubric, &item.id) else {
                     continue;
                 };
-                if let Some(d) = get(s, &key, log).await.and_then(|b| Decision::decode(&b)) {
-                    remembered.insert(item.id.clone(), d);
+                if get(s, &key, log).await.is_some() {
+                    seen.insert(item.id.clone());
                 }
             }
         }
@@ -445,11 +454,12 @@ impl Instance {
         // cost tokens, so at most `fresh-asks-per-minute` of them a minute
         // are asked about; seen ones always are (icanhaz answers them from
         // its store). Without storage the cap cannot be kept, and nothing
-        // fresh is asked.
+        // fresh is asked (that is not the cap, and gets no notice: TODO, a
+        // reason of its own if a narrowed storage grant ever matters).
         let now = timer.now_seconds().await;
         let fresh = wanted
             .iter()
-            .filter(|item| !remembered.contains_key(&item.id))
+            .filter(|item| !seen.contains(&item.id))
             .count();
         let admitted = match &storage {
             Some(s) => {
@@ -475,11 +485,12 @@ impl Instance {
             }
             None => 0,
         };
+        let capped = storage.is_some() && admitted < fresh;
         let mut fresh_left = admitted;
         let asked: Vec<&Item> = wanted
             .iter()
             .filter(|item| {
-                if remembered.contains_key(&item.id) {
+                if seen.contains(&item.id) {
                     return true;
                 }
                 let take = fresh_left > 0;
@@ -488,18 +499,22 @@ impl Instance {
             })
             .collect();
         if asked.is_empty() {
-            return body;
+            let off = off(Call::NotMade, [], capped);
+            return finish(feed, false, off, content_type, surface, body, log).await;
         }
 
         // The wait: the setting, or what is left of the event's ten
         // seconds after the download, a margin and the call's own
-        // allowance (m73, finding 2).
+        // allowance (m73, finding 2). No time left is not one of the
+        // notice's reasons: it is a body that took most of the event to
+        // arrive, and the next load is asked as usual.
         let Some(wait) = annotate_wait(timer.elapsed_ms().await, self.settings.deadline_ms) else {
             log.debug(format!(
                 "{surface}: no time left in the event to ask; passed through"
             ))
             .await;
-            return body;
+            let off = off(Call::NotMade, [], capped);
+            return finish(feed, false, off, content_type, surface, body, log).await;
         };
         let items: Vec<AnnotationItem> = asked
             .iter()
@@ -507,26 +522,11 @@ impl Instance {
             .collect();
         let mut decisions: HashMap<String, Decision> = HashMap::new();
         let mut kept: HashMap<&'static str, usize> = HashMap::new();
-        let mut from = "icanhaz";
-        match annotator.annotate(items, wait).await {
-            Err(ServiceError::Unreachable(why)) => {
-                // icanhaz is away: what was decided before still holds.
-                log.once(
-                    "annotate",
-                    format!(
-                        "unreachable ({}); filtered from what was decided before",
-                        text::for_log(&why, 200)
-                    ),
-                )
-                .await;
-                from = "storage";
-                decisions = remembered;
-            }
+        let reason = match annotator.annotate(items, wait).await {
             Err(e) => {
-                // A refusal (the grant denied or revoked) or the provider's
-                // error: icanhaz answered, and not with a verdict. The
-                // response passes through, and what the plugin remembers is
-                // not used: revoking the annotator stops the filter.
+                // icanhaz away, a refusal (the grant denied or revoked), or
+                // the provider's error: no verdict, so the response passes
+                // through, with the notice that says which.
                 log.once(
                     "annotate",
                     format!(
@@ -536,7 +536,13 @@ impl Instance {
                     ),
                 )
                 .await;
-                return body;
+                let call = match e {
+                    ServiceError::Unreachable(_) => Call::Unreachable,
+                    ServiceError::Capability(_) => Call::Refused,
+                    ServiceError::Failed(_) => Call::Failed,
+                };
+                let off = off(call, [], capped);
+                return finish(feed, false, off, content_type, surface, body, log).await;
             }
             Ok(outcomes) => {
                 let answers = outcomes.into_iter().map(answer_of).collect();
@@ -545,16 +551,23 @@ impl Instance {
                     Err(why) => {
                         log.once("annotate", format!("{why}; the batch passed through"))
                             .await;
-                        return body;
+                        let off = off(Call::Unmatched, [], capped);
+                        return finish(feed, false, off, content_type, surface, body, log).await;
                     }
                 };
                 let mut seen_rubric: Option<String> = None;
                 for item in &asked {
                     match matched.get(&item.id) {
                         Some(Outcome::Decided { rubric, decision }) => {
-                            if let (Some(s), Some(key)) = (&storage, decision_key(rubric, &item.id))
+                            // Marked once: again only under a rubric
+                            // other than the one looked up.
+                            let marked = seen.contains(&item.id)
+                                && looked_up.as_deref() == Some(rubric.as_str());
+                            if !marked
+                                && let (Some(s), Some(key)) =
+                                    (&storage, decision_key(rubric, &item.id))
                             {
-                                set(s, &key, decision.encode(), log).await;
+                                set(s, &key, store::SEEN.to_vec(), log).await;
                             }
                             if valid_rubric(rubric) {
                                 seen_rubric = Some(rubric.clone());
@@ -563,25 +576,26 @@ impl Instance {
                         }
                         Some(Outcome::Pending) => *kept.entry("pending").or_default() += 1,
                         Some(Outcome::Kept(status, detail)) => {
-                            *kept.entry(status).or_default() += 1;
+                            *kept.entry(status.name()).or_default() += 1;
                             if let Some(detail) = detail {
-                                log.once(status, text::for_log(detail, 200)).await;
+                                log.once(status.name(), text::for_log(detail, 200)).await;
                             }
                         }
                         None => {}
                     }
                 }
-                // The rubric in force, for the day icanhaz is unreachable.
+                // The rubric in force: the seen marks are kept under it.
                 if let (Some(s), Some(version)) = (&storage, seen_rubric) {
                     let known = get(s, RUBRIC_KEY, log).await;
                     if known.as_deref() != Some(version.as_bytes()) {
                         set(s, RUBRIC_KEY, version.into_bytes(), log).await;
                     }
                 }
+                off(Call::Answered, matched.values(), capped)
             }
-        }
+        };
         log.debug(format!(
-            "{surface}: {} items, {} asked, {} decided (from {from}), kept undecided: {kept:?}",
+            "{surface}: {} items, {} asked, {} decided, kept undecided: {kept:?}, notice: {reason:?}",
             feed.items().len(),
             asked.len(),
             decisions.len()
@@ -605,23 +619,16 @@ impl Instance {
             store::push_removals(&mut list, applied.removals);
             set(s, REMOVALS_KEY, store::encode_removals(&list), log).await;
         }
-        if !applied.changed {
-            return body;
-        }
-        // `encode` cannot fail (it writes a tree it parsed); a payload that
-        // does not read back is still caught, rather than sent broken.
-        let out = feed.encode();
-        match Feed::parse(content_type, &out) {
-            Ok(Some(_)) => out,
-            _ => {
-                log.once(
-                    "encode",
-                    format!("the rewritten {surface} feed did not read back; passed through"),
-                )
-                .await;
-                body
-            }
-        }
+        finish(
+            feed,
+            applied.changed,
+            reason,
+            content_type,
+            surface,
+            body,
+            log,
+        )
+        .await
     }
 
     // ==========================================================================
@@ -680,13 +687,13 @@ fn answer_of(outcome: AnnotationOutcome) -> Answer {
                 outcome: Outcome::Pending,
             };
         }
-        AnnotationStatus::Denied => Some("denied"),
-        AnnotationStatus::Failed => Some("failed"),
-        AnnotationStatus::Unavailable => Some("unavailable"),
+        AnnotationStatus::Denied => Some(Kept::Denied),
+        AnnotationStatus::Failed => Some(Kept::Failed),
+        AnnotationStatus::Unavailable => Some(Kept::Unavailable),
     };
     let outcome_of = match (status, outcome.annotation) {
         (Some(status), _) => Outcome::Kept(status, outcome.detail),
-        (None, None) => Outcome::Kept("failed", Some("annotated without an annotation".into())),
+        (None, None) => Outcome::Kept(Kept::Failed, Some("annotated without an annotation".into())),
         (None, Some(annotation)) => {
             let verdict = match outcome.verdict {
                 Some(AnnotationVerdict::NotWorthIt) => Verdict::NotWorthIt,
@@ -729,6 +736,36 @@ fn annotation_item(ask: Ask) -> AnnotationItem {
         metadata: fields(ask.metadata),
         context: fields(ask.context),
         parts: vec![],
+    }
+}
+
+/// The body to send: `feed` with the notice for `off` at the head of its
+/// list (when there is one, and a list to put it in), written back and
+/// read again (`Feed::encode_checked`: the same items, or the original
+/// bytes); `body`, the original, when nothing changed or on any doubt.
+async fn finish(
+    mut feed: Feed,
+    changed: bool,
+    off: Option<Off>,
+    content_type: &str,
+    surface: &str,
+    body: Vec<u8>,
+    log: &Log,
+) -> Vec<u8> {
+    let noticed = off.is_some_and(|off| feed.insert_notice(off.sentence()));
+    if !changed && !noticed {
+        return body;
+    }
+    match feed.encode_checked(content_type) {
+        Some(out) => out,
+        None => {
+            log.once(
+                "encode",
+                format!("the rewritten {surface} feed did not read back; passed through"),
+            )
+            .await;
+            body
+        }
     }
 }
 

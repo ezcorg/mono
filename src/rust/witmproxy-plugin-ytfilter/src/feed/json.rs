@@ -504,11 +504,34 @@ impl Node {
     /// compactly (`[a,b]`, `{"k":v}`) from its kept parts, each of which is
     /// again its source unless edited; member keys keep their source
     /// spelling, including whatever sat between the key and the value.
+    #[cfg(test)] // `Feed::encode` always goes through `emit_inserting`.
     pub(crate) fn emit(&self, text: &str, out: &mut String) {
+        self.emit_inserting(text, out, None);
+    }
+
+    /// [`Node::emit`], with `insert`: the path (relative to this node) of
+    /// an array, and JSON text to write as that array's first element (the
+    /// plugin's notice). Kept beside the tree rather than in it, so no
+    /// node grows and no element's index shifts under the paths that
+    /// [`super::Feed`] keeps; the path must have been [`touch`]ed, so the
+    /// walk down to it re-writes rather than copies.
+    pub(crate) fn emit_inserting(
+        &self,
+        text: &str,
+        out: &mut String,
+        insert: Option<(&[u32], &str)>,
+    ) {
         if !self.dirty {
             out.push_str(self.source(text));
             return;
         }
+        // The part of `insert` that lies under child `i`.
+        let below = |i: usize| {
+            insert.and_then(|(path, entry)| match path.split_first() {
+                Some((&step, rest)) if step as usize == i => Some((rest, entry)),
+                _ => None,
+            })
+        };
         match &self.kind {
             Kind::Scalar => out.push_str(self.source(text)),
             Kind::String { prefix, .. } => {
@@ -525,12 +548,16 @@ impl Node {
             Kind::Array(elements) => {
                 out.push('[');
                 let mut first = true;
-                for element in elements.iter().filter(|e| !e.removed) {
+                if let Some(([], entry)) = insert {
+                    out.push_str(entry);
+                    first = false;
+                }
+                for (i, element) in elements.iter().enumerate().filter(|(_, e)| !e.removed) {
                     if !first {
                         out.push(',');
                     }
                     first = false;
-                    element.emit(text, out);
+                    element.emit_inserting(text, out, below(i));
                 }
                 out.push(']');
             }
@@ -545,7 +572,7 @@ impl Node {
                         text.get(member.key.start()..member.value.start())
                             .unwrap_or_default(),
                     );
-                    member.value.emit(text, out);
+                    member.value.emit_inserting(text, out, below(i));
                 }
                 out.push('}');
             }

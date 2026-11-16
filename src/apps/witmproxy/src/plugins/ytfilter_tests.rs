@@ -355,12 +355,14 @@ async fn set_cap(under: &Under, registry: &PluginRegistry, subject: &str, n: f64
 /// The stand-in's host, as `request.host()` reads it (with its port).
 const LOOPBACK: &str = "request.host().startsWith('127.0.0.1:')";
 
-/// Install the shipped plugin, its host clause swapped for the stand-in's;
-/// every capability it asks for must be granted. Its subject.
+/// Install the shipped plugin, its host clause swapped for the stand-in's
+/// (and its annotator's budget for `budget`, when given); every capability
+/// it asks for must be granted. Its subject.
 async fn install_ytfilter(
     registry: &PluginRegistry,
     max_keys: Option<u64>,
     widened: bool,
+    budget: Option<&str>,
 ) -> String {
     let bytes = std::fs::read(ytfilter_plugin_path().expect("built")).expect("plugin built");
     let mut plugin = registry
@@ -389,6 +391,11 @@ async fn install_ytfilter(
             CapabilityKind::HandleEvent(EventKind::Request) => {
                 assert!(when.contains("/__witm/ytfilter/review"), "{when}");
                 *when = request_scope().replace(HOSTS_CLAUSE, LOOPBACK);
+            }
+            CapabilityKind::Annotator => {
+                if let Some(budget) = budget {
+                    cap.inner.scope.allow = budget.to_string();
+                }
             }
             _ => {}
         }
@@ -517,7 +524,8 @@ fn without(before: &[String], gone: &[String]) -> Vec<String> {
 }
 
 /// Assert `name` came back filtered: exactly the matching ids gone, the
-/// rest in order, the continuation kept.
+/// rest in order, the continuation kept, and no notice (mission 7: a
+/// filtered response says nothing).
 fn assert_filtered(name: &str, body: &[u8], expected: &[&str]) {
     let gone = matching(name);
     assert_eq!(gone, expected, "{name}: the ids the rules match");
@@ -527,7 +535,56 @@ fn assert_filtered(name: &str, body: &[u8], expected: &[&str]) {
         String::from_utf8_lossy(body).contains("continuationItemRenderer"),
         "{name}: the continuation stays"
     );
+    assert_no_notice(name, body);
     println!("{name}: removed {gone:?}");
+}
+
+// The notices (mission 7), as the design's table words them: written out
+// here rather than taken from `filter::Off`, so the test checks the table.
+const UNREACHABLE: &str = "ytfilter is off: icanhaz is not reachable.";
+const REFUSED: &str = "ytfilter is off: its grant at icanhaz was refused or revoked.";
+const ASKS_CAP: &str = "ytfilter: some new videos here were not checked (too many this minute).";
+
+/// The entry the plugin puts at the head of a list, and the comma after
+/// it (every list it inserts into holds items).
+fn notice_entry(sentence: &str) -> String {
+    format!(r#"{{"messageRenderer":{{"text":{{"simpleText":"{sentence}"}}}}}},"#)
+}
+
+/// How many times `needle` is in `body`.
+fn count(body: &[u8], needle: &str) -> usize {
+    body.windows(needle.len())
+        .filter(|w| *w == needle.as_bytes())
+        .count()
+}
+
+/// No byte of any notice: every sentence starts with the plugin's name,
+/// which no fixture holds.
+fn assert_no_notice(name: &str, body: &[u8]) {
+    assert_eq!(count(body, "ytfilter"), 0, "{name}: no notice");
+}
+
+/// Assert `name` came back unfiltered with `sentence` at the head of its
+/// list: every item there, the sentence once, and (for a JSON body, where
+/// the entry is written as is) the fixture byte for byte once the entry
+/// is taken out.
+fn assert_noticed(name: &str, body: &[u8], sentence: &str) {
+    assert_eq!(
+        ids(name, body),
+        ids(name, &fixture(name)),
+        "{name}: every item there"
+    );
+    assert_eq!(count(body, sentence), 1, "{name}: `{sentence}` once");
+    assert_eq!(count(body, "ytfilter"), 1, "{name}: one notice");
+    if name.ends_with(".json") {
+        let entry = notice_entry(sentence);
+        let text = String::from_utf8(body.to_vec()).expect("a JSON body is UTF-8");
+        assert_eq!(count(body, &entry), 1, "{name}: the entry as designed");
+        assert!(
+            text.replacen(&entry, "", 1).into_bytes() == fixture(name),
+            "{name}: the rest byte for byte"
+        );
+    }
 }
 
 // ==============================================================================
@@ -563,6 +620,16 @@ struct Setup {
 }
 
 async fn set_up(under: &Under, max_keys: Option<u64>, widened: bool) -> Setup {
+    set_up_with(under, max_keys, widened, None).await
+}
+
+/// [`set_up`], the annotator's budget (its `allow`) replaced by `budget`.
+async fn set_up_with(
+    under: &Under,
+    max_keys: Option<u64>,
+    widened: bool,
+    budget: Option<&str>,
+) -> Setup {
     let _ = rustls::crypto::ring::default_provider().install_default();
     configure_rubric(&under.configure, POLICY).await;
     let (ca, config) = create_ca_and_config().await;
@@ -580,7 +647,7 @@ async fn set_up(under: &Under, max_keys: Option<u64>, widened: bool) -> Setup {
         Protocol::Http2,
     )
     .await;
-    let subject = install_ytfilter(&registry, max_keys, widened).await;
+    let subject = install_ytfilter(&registry, max_keys, widened, budget).await;
     set_plugin(under, &registry, &subject, "remove", 6000.0).await;
 
     // The daemon's first annotate call instantiates its component and opens
@@ -897,30 +964,22 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
         "no model call since the Short's"
     );
 
-    // The daemon stops: a page decided before is filtered from the
-    // plugin's own store; unseen items pass through untouched; the proxy
-    // answers promptly.
+    // The daemon stops (mission 7, the opposite of mission 6's): a page
+    // decided before is not filtered from the plugin's own store, and says
+    // why; so does one never seen; another site's request says nothing;
+    // the proxy answers promptly.
     set_plugin(&under, registry, subject, "remove", 6000.0).await;
     (under.stop)().await;
     let body = fetch(&t.client, t.port, DESKTOP_HTML).await;
-    assert_filtered(
-        DESKTOP_HTML,
-        &body,
-        &[
-            "qIO-yiSFkHs",
-            "rBT6mAM3Y-Q",
-            "7MLi9tH9YOI",
-            "FPagvrUAdPU",
-            "HL3aFl45HYY",
-            "uZPXSEz2Q1I",
-        ],
+    assert_noticed(DESKTOP_HTML, &body, UNREACHABLE);
+    let image = fetch_as(&t.client, t.port, DESKTOP_HTML, CROSS_SITE_IMAGE).await;
+    assert!(
+        image == fixture(DESKTOP_HTML),
+        "{mode}: another site's request, no notice"
     );
     let started = Instant::now();
     let body = fetch(&t.client, t.port, WATCH_NEXT).await;
-    assert!(
-        body == fixture(WATCH_NEXT),
-        "{mode}: untouched without a daemon"
-    );
+    assert_noticed(WATCH_NEXT, &body, UNREACHABLE);
     // A child's socket closes with it, so the call fails at once; another
     // daemon's call may end only at the deadline.
     let bound = if mode == "child" {
@@ -989,11 +1048,24 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
             .is_none()
     })
     .await;
+    // Revoked: every item there, and the page says the grant is gone.
     let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
-    assert!(
-        body == fixture(DESKTOP_JSON),
-        "{mode}: revoked, the response is untouched"
-    );
+    assert_noticed(DESKTOP_JSON, &body, REFUSED);
+    (under.stop)().await;
+    t.youtube.shutdown().await;
+}
+
+/// The annotator's budget (its `allow`, the scope of the inference grant
+/// asked for on its behalf) is one token a day: the warm-up's call is let
+/// in at nothing spent, and spends more than that, so the next fresh items
+/// are denied by the gate. Inference says `denied` with its sentence, as
+/// it does for any refusal: the WIT does not say "budget", so the plugin
+/// says `Refused` (`filter::Off`).
+async fn a_spent_budget_says_so(under: Under, mode: &str) {
+    let t = set_up_with(&under, None, false, Some("state.day_tokens < 1")).await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, REFUSED);
+    println!("{mode}: the budget spent, the page says {REFUSED:?}");
     (under.stop)().await;
     t.youtube.shutdown().await;
 }
@@ -1038,12 +1110,23 @@ async fn who_asks_the_cap_and_the_events_time(under: Under, mode: &str) {
         vec!["capped00004"],
         "{mode}: the sixth fresh item not asked"
     );
+    // Mission 7: the response says some were not checked.
+    assert_eq!(count(&first, ASKS_CAP), 1, "{mode}: the cap's notice");
     let again = fetch(&t.client, t.port, "capped.json").await;
     assert_eq!(
         ids_of(&again),
         vec!["capped00004"],
         "{mode}: the seen ones still answered"
     );
+    assert_eq!(count(&again, ASKS_CAP), 1, "{mode}: the cap's notice again");
+
+    // The cap at its floor, 0: nothing fresh is asked, no call is made,
+    // and the page says so.
+    set_cap(&under, &t.registry, &t.subject, 0.0).await;
+    let calls = served.annotate_calls();
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, ASKS_CAP);
+    assert_eq!(served.annotate_calls(), calls, "{mode}: nothing asked");
 
     // A body that takes 7 s to arrive, `deadline-ms` at 6000: the plugin
     // stops buffering at five and relays the rest unread, rather than
@@ -1079,4 +1162,9 @@ async fn who_asks_the_cap_and_the_events_time_under_a_child_daemon() {
 #[tokio::test]
 async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
     a_revoked_annotator_stops_the_filter(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn a_spent_budget_says_so_under_a_child_daemon() {
+    a_spent_budget_says_so(under_child().await, "child").await;
 }

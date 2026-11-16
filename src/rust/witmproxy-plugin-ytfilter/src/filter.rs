@@ -400,13 +400,37 @@ pub enum Outcome {
     /// Annotated: icanhaz's verdict, under the rubric version its
     /// annotation names.
     Decided { rubric: String, decision: Decision },
-    /// Not ready within the wait: the item passes through, whatever the
-    /// plugin remembers (a pending item is one the rubric in force has not
-    /// judged).
+    /// Not ready within the wait: the item passes through (a pending item
+    /// is one the rubric in force has not judged yet).
     Pending,
     /// `denied`, `failed`, `unavailable`: the item passes through; the
     /// status, and the outcome's detail.
-    Kept(&'static str, Option<String>),
+    Kept(Kept, Option<String>),
+}
+
+/// Why an item was neither decided nor pending: the WIT's
+/// `annotation-status` cases other than `annotated` and `pending`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kept {
+    /// Inference refused the item's batch: a budget, a model, a grant the
+    /// gate no longer lets through.
+    Denied,
+    /// The provider failed, or its reply could not be used (also an
+    /// `annotated` outcome that carries no annotation).
+    Failed,
+    /// The annotator grant is gone.
+    Unavailable,
+}
+
+impl Kept {
+    /// The WIT's name for it, for the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kept::Denied => "denied",
+            Kept::Failed => "failed",
+            Kept::Unavailable => "unavailable",
+        }
+    }
 }
 
 /// An outcome and the canonical subject it names.
@@ -449,6 +473,125 @@ pub fn match_answers(
         }
     }
     Ok(matched)
+}
+
+// ==============================================================================
+// What the page is told (mission 7)
+// ==============================================================================
+
+/// Why the filter was not in force on a response the user asked for: the
+/// reason a notice at the head of its feed gives ([`Feed::insert_notice`],
+/// `docs/agent-2026-11-13/youtube.md`, mission 7). Declared in precedence
+/// order, which `Ord` follows: when several hold, the least is said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Off {
+    /// The annotate call could not reach icanhaz.
+    Unreachable,
+    /// No annotator was handed out, or the call or an item was denied or
+    /// revoked.
+    Refused,
+    /// Denied for the budget, where the outcome says so. The plugin WIT
+    /// (`witmproxy:plugin@0.0.9`) does not: a spent budget is `denied` (of
+    /// the call, or per item) with the gate's sentence, exactly as any other
+    /// refusal, and that sentence is daemon text the plugin does not parse.
+    /// So [`off`] never returns this, and a spent budget reads as
+    /// [`Off::Refused`].
+    ///
+    /// TODO: a `budget` case in the WIT's `annotation-status` (or a
+    /// structured denial) would let the plugin say it.
+    Budget,
+    /// The provider failed, or its replies could not be used.
+    Unusable,
+    /// Fresh items were left unasked by `fresh-asks-per-minute`.
+    AsksCap,
+}
+
+impl Off {
+    pub const ALL: [Off; 5] = [
+        Off::Unreachable,
+        Off::Refused,
+        Off::Budget,
+        Off::Unusable,
+        Off::AsksCap,
+    ];
+
+    /// The notice's sentence. Fixed text, chosen here and nowhere else: no
+    /// byte from the daemon, the model or the page is ever part of it.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Off::Unreachable => "ytfilter is off: icanhaz is not reachable.",
+            Off::Refused => "ytfilter is off: its grant at icanhaz was refused or revoked.",
+            Off::Budget => "ytfilter is off: today's budget is spent.",
+            Off::Unusable => "ytfilter is off: the model's replies could not be used.",
+            Off::AsksCap => {
+                "ytfilter: some new videos here were not checked (too many this minute)."
+            }
+        }
+    }
+}
+
+/// How the annotate call went, as far as the notice is concerned. The
+/// guest maps the WIT onto it; nothing in it carries text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Call {
+    /// `capability-provider.annotator` handed out none: not granted, or
+    /// revoked.
+    NoAnnotator,
+    /// No call was made: every item left to ask was fresh and kept back by
+    /// the cap, or the event had no time left to ask in.
+    NotMade,
+    /// `service-error.unreachable`: icanhaz could not be reached, or did
+    /// not answer within the call's deadline.
+    Unreachable,
+    /// `service-error.capability`: `denied` (a budget, a model, a scope)
+    /// or `unavailable` (the grant gone).
+    Refused,
+    /// `service-error.failed`: the provider answered with an error.
+    Failed,
+    /// Outcomes came back that are not about the items asked
+    /// ([`match_answers`] refused the batch).
+    Unmatched,
+    /// Outcomes came back, one per item asked.
+    Answered,
+}
+
+/// The reason to give, if any, for a response whose items were asked
+/// about with `call` (the matched `outcomes` are read only when it is
+/// [`Call::Answered`]); `capped` when the fresh-asks cap left at least one
+/// fresh item unasked in this response.
+///
+/// `None` when the filter was in force: every item decided, or `pending`
+/// (the answer is on its way and the next load has it; a notice on every
+/// cold page would be noise). An item `denied` or `unavailable` is
+/// [`Off::Refused`] and one `failed` is [`Off::Unusable`] even when others
+/// were decided: some of the feed was not filtered, and the page says why.
+pub fn off<'a>(
+    call: Call,
+    outcomes: impl IntoIterator<Item = &'a Outcome>,
+    capped: bool,
+) -> Option<Off> {
+    let mut reasons: Vec<Off> = Vec::new();
+    match call {
+        Call::NoAnnotator | Call::Refused => reasons.push(Off::Refused),
+        Call::Unreachable => reasons.push(Off::Unreachable),
+        Call::Failed | Call::Unmatched => reasons.push(Off::Unusable),
+        Call::NotMade => {}
+        Call::Answered => {
+            for outcome in outcomes {
+                match outcome {
+                    Outcome::Decided { .. } | Outcome::Pending => {}
+                    Outcome::Kept(Kept::Denied | Kept::Unavailable, _) => {
+                        reasons.push(Off::Refused);
+                    }
+                    Outcome::Kept(Kept::Failed, _) => reasons.push(Off::Unusable),
+                }
+            }
+        }
+    }
+    if capped {
+        reasons.push(Off::AsksCap);
+    }
+    reasons.into_iter().min()
 }
 
 // ==============================================================================
@@ -998,6 +1141,140 @@ mod tests {
             titles,
             vec!["[clickbait 1000] SHOCKING \u{7} truth", "A calm lecture"]
         );
+    }
+
+    #[test]
+    fn the_sentences_are_the_designs_table() {
+        let table = [
+            (
+                Off::Unreachable,
+                "ytfilter is off: icanhaz is not reachable.",
+            ),
+            (
+                Off::Refused,
+                "ytfilter is off: its grant at icanhaz was refused or revoked.",
+            ),
+            (Off::Budget, "ytfilter is off: today's budget is spent."),
+            (
+                Off::Unusable,
+                "ytfilter is off: the model's replies could not be used.",
+            ),
+            (
+                Off::AsksCap,
+                "ytfilter: some new videos here were not checked (too many this minute).",
+            ),
+        ];
+        assert_eq!(table.map(|(off, _)| off), Off::ALL, "in precedence order");
+        for (off, sentence) in table {
+            assert_eq!(off.sentence(), sentence);
+        }
+        let mut sorted = Off::ALL;
+        sorted.sort();
+        assert_eq!(sorted, Off::ALL, "`Ord` is the precedence");
+    }
+
+    #[test]
+    fn the_reason_from_every_combination_of_outcomes() {
+        let pending = Outcome::Pending;
+        let decided = decided(Verdict::NotWorthIt);
+        let denied = Outcome::Kept(Kept::Denied, Some("out of scope".into()));
+        let unavailable = Outcome::Kept(Kept::Unavailable, None);
+        let failed = Outcome::Kept(Kept::Failed, None);
+        // (the call, the outcomes, capped) -> the reason.
+        let cases: Vec<(Call, Vec<&Outcome>, bool, Option<Off>)> = vec![
+            // The filter in force: nothing to say, `pending` included.
+            (Call::Answered, vec![&decided], false, None),
+            (Call::Answered, vec![&decided, &pending], false, None),
+            (Call::Answered, vec![&pending, &pending], false, None),
+            (Call::Answered, vec![], false, None),
+            (Call::NotMade, vec![], false, None),
+            // Nothing could be asked.
+            (Call::NoAnnotator, vec![], false, Some(Off::Refused)),
+            (Call::NoAnnotator, vec![], true, Some(Off::Refused)),
+            (Call::NotMade, vec![], true, Some(Off::AsksCap)),
+            // The call failed before any item was judged; its outcomes,
+            // were there any, are not read.
+            (Call::Unreachable, vec![], false, Some(Off::Unreachable)),
+            (Call::Unreachable, vec![], true, Some(Off::Unreachable)),
+            (
+                Call::Unreachable,
+                vec![&failed],
+                false,
+                Some(Off::Unreachable),
+            ),
+            (Call::Refused, vec![], false, Some(Off::Refused)),
+            (Call::Refused, vec![], true, Some(Off::Refused)),
+            (Call::Failed, vec![], false, Some(Off::Unusable)),
+            (Call::Failed, vec![], true, Some(Off::Unusable)),
+            (Call::Unmatched, vec![], false, Some(Off::Unusable)),
+            (Call::Unmatched, vec![], true, Some(Off::Unusable)),
+            // Per item, also beside decided ones.
+            (
+                Call::Answered,
+                vec![&decided, &denied],
+                false,
+                Some(Off::Refused),
+            ),
+            (
+                Call::Answered,
+                vec![&unavailable],
+                false,
+                Some(Off::Refused),
+            ),
+            (
+                Call::Answered,
+                vec![&decided, &failed],
+                false,
+                Some(Off::Unusable),
+            ),
+            (Call::Answered, vec![&pending], true, Some(Off::AsksCap)),
+            (Call::Answered, vec![&decided], true, Some(Off::AsksCap)),
+            // Precedence: Refused over Off::Unusable over Off::AsksCap.
+            (
+                Call::Answered,
+                vec![&failed, &denied],
+                true,
+                Some(Off::Refused),
+            ),
+            (
+                Call::Answered,
+                vec![&failed, &pending],
+                true,
+                Some(Off::Unusable),
+            ),
+            (
+                Call::Answered,
+                vec![&unavailable, &failed, &decided],
+                false,
+                Some(Off::Refused),
+            ),
+        ];
+        for (call, outcomes, capped, want) in cases {
+            assert_eq!(
+                off(call, outcomes.iter().copied(), capped),
+                want,
+                "{call:?} {outcomes:?} capped={capped}"
+            );
+        }
+        // `Off::Budget` is never chosen: the WIT does not tell it from a refusal.
+        for call in [
+            Call::NoAnnotator,
+            Call::NotMade,
+            Call::Unreachable,
+            Call::Refused,
+            Call::Failed,
+            Call::Unmatched,
+            Call::Answered,
+        ] {
+            for outcomes in [vec![], vec![&denied], vec![&failed, &unavailable]] {
+                for capped in [false, true] {
+                    assert_ne!(
+                        off(call, outcomes.iter().copied(), capped),
+                        Some(Off::Budget)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

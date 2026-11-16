@@ -185,6 +185,11 @@ pub struct Feed {
     places: Vec<Place>,
     /// Each Shorts shelf an item sits in.
     shelves: Vec<Shelf>,
+    /// The notice to write at the head of a list ([`Feed::insert_notice`]):
+    /// the list's path and the entry's JSON text.
+    notice: Option<(Vec<u32>, String)>,
+    /// Where a notice would go, found at parse ([`notice_list`]).
+    notice_list: Option<Vec<u32>>,
     changed: bool,
 }
 
@@ -454,6 +459,74 @@ impl Feed {
         found
     }
 
+    /// Put a notice at the head of the list that holds the feed's items:
+    ///
+    /// ```json
+    /// {"messageRenderer":{"text":{"simpleText":"<sentence>"}}}
+    /// ```
+    ///
+    /// at index 0, which YouTube's own client draws as one plain line of
+    /// text on every surface tried live
+    /// (`docs/agent-2026-11-13/live/notice-probe.md`), and skips without
+    /// complaint should it ever stop knowing the renderer. Returns whether
+    /// it was put in; [`Feed::encode`] writes it (escaped as the payload's
+    /// form needs: JSON, then `\xHH` for mobile's string).
+    ///
+    /// The list is the array of the first item outside a Shorts shelf (in
+    /// the feed as parsed, so removals do not move it), when that array is
+    /// one the probe saw draw the entry: `itemSectionRenderer.contents`
+    /// (search pages, their continuations, the watch page's related
+    /// videos) or `appendContinuationItemsAction.continuationItems` (the
+    /// watch page's flat `/next` continuation). Any other shape gets no
+    /// notice, and no error.
+    ///
+    /// TODO: the rich grid of the home and channel pages
+    /// (`richGridRenderer.contents`, and a channel grid's continuation of
+    /// `richItemRenderer`s) was not probed, so it gets none.
+    ///
+    /// Also none when the list already holds this exact entry (the plugin
+    /// run again on its own output), or when one was put in already.
+    ///
+    /// `sentence` is `&'static str` on purpose: only text compiled into the
+    /// plugin can become a notice, never a string from the response, the
+    /// daemon or a model.
+    pub fn insert_notice(&mut self, sentence: &'static str) -> bool {
+        if self.notice.is_some() {
+            return false;
+        }
+        let Some(list) = self.notice_list.clone() else {
+            return false;
+        };
+        let mut entry = String::from(r#"{"messageRenderer":{"text":{"simpleText":""#);
+        json::escape_into(sentence, &mut entry);
+        entry.push_str(r#""}}}"#);
+        let already = json::at(&self.root, &list).is_some_and(|node| match &node.kind {
+            Kind::Array(elements) => elements
+                .iter()
+                .any(|e| !e.removed && e.source(&self.json) == entry),
+            _ => true,
+        });
+        if already || json::touch(&mut self.root, &list).is_none() {
+            return false;
+        }
+        self.notice = Some((list, entry));
+        self.changed = true;
+        true
+    }
+
+    /// [`Feed::encode`], then read back: `None` when the bytes do not parse
+    /// as a feed under `content_type`, or list other items than this feed
+    /// does now. A removal, a mark and a notice all go through it; `None`
+    /// means "send the original bytes": any doubt fails open.
+    pub fn encode_checked(self, content_type: &str) -> Option<Vec<u8>> {
+        let items = self.items.clone();
+        let out = self.encode();
+        match Feed::parse(content_type, &out) {
+            Ok(Some(again)) if again.items == items => Some(out),
+            _ => None,
+        }
+    }
+
     /// The body to send: the original bytes, untouched, when nothing was
     /// removed or marked; otherwise the payload written back in its
     /// original form (a JSON body, a desktop object literal with `<>&`
@@ -468,7 +541,11 @@ impl Feed {
         }
         let mut payload = String::with_capacity(self.json.len());
         payload.push_str(self.json.get(..self.root.start()).unwrap_or_default());
-        self.root.emit(&self.json, &mut payload);
+        let insert = self
+            .notice
+            .as_ref()
+            .map(|(path, entry)| (path.as_slice(), entry.as_str()));
+        self.root.emit_inserting(&self.json, &mut payload, insert);
         payload.push_str(self.json.get(self.root.end()..).unwrap_or_default());
         match self.source {
             Source::Json => payload.into_bytes(),
@@ -561,6 +638,18 @@ impl Feed {
             items.push(item);
             places.push(place);
         }
+        let notice_list = places
+            .iter()
+            // Not in a Shorts shelf, and not wrapped in the rich grid's
+            // `richItemRenderer` (a channel grid's continuation is a
+            // `continuationItems` of those, which was not probed).
+            .filter(|place| {
+                place.shelf.is_none() && place.renderer.len() == place.element.len() + 1
+            })
+            .find_map(|place| {
+                let (_, list) = place.element.split_last()?;
+                notice_list(&root, &json, list).then(|| list.to_vec())
+            });
         Some(Feed {
             source,
             json,
@@ -568,9 +657,37 @@ impl Feed {
             items,
             places,
             shelves,
+            notice: None,
+            notice_list,
             changed: false,
         })
     }
+}
+
+/// Whether the array at `list` is one a notice may head: the value of
+/// `contents` in an `itemSectionRenderer`, or of `continuationItems` in an
+/// `appendContinuationItemsAction` (the lists `notice-probe.md` saw draw
+/// it; [`Feed::insert_notice`]).
+fn notice_list(root: &Node, text: &str, list: &[u32]) -> bool {
+    // The key under which the value at `path` sits, and its object's path.
+    let key_of = |path: &[u32]| -> Option<(Node, Vec<u32>)> {
+        let (&member, object) = path.split_last()?;
+        match &json::at(root, object)?.kind {
+            Kind::Object(members) => {
+                Some((members.get(member as usize)?.key.clone(), object.to_vec()))
+            }
+            _ => None,
+        }
+    };
+    let Some((key, object)) = key_of(list) else {
+        return false;
+    };
+    let Some((parent, _)) = key_of(&object) else {
+        return false;
+    };
+    (key.str_eq(text, "contents") && parent.str_eq(text, "itemSectionRenderer"))
+        || (key.str_eq(text, "continuationItems")
+            && parent.str_eq(text, "appendContinuationItemsAction"))
 }
 
 /// Cut `s` to [`MAX_TEXT_BYTES`], on a character boundary.

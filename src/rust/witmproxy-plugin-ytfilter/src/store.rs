@@ -5,12 +5,19 @@
 //! Two prefixes, which the manifest's `local-storage` scope names and
 //! nothing else:
 //!
-//! * `d/<rubric version>/<video id>`: a [`Decision`], what the annotator
-//!   said about a video under that rubric. A reload of a feed is answered
-//!   from here without a call to icanhaz.
+//! * `d/<rubric version>/<video id>`: [`SEEN`], the mark that icanhaz has
+//!   decided this video under that rubric, which is all the fresh-asks cap
+//!   needs to know ([`Asks`]): a video seen before is answered from
+//!   icanhaz's store at no model cost, so it is always asked about. Since
+//!   mission 7 nothing reads a verdict here: with icanhaz unreachable the
+//!   feed passes through unfiltered (and says so), so the verdict, labels
+//!   and reason that were kept until then are no longer written. Any value
+//!   counts as the mark, so the records written before stay "seen".
 //! * `s/…`: the plugin's state: [`RUBRIC_KEY`] (the rubric version last seen
-//!   in an annotation) and [`REMOVALS_KEY`] (the last [`MAX_REMOVALS`]
-//!   removals, for the review page).
+//!   in an annotation, which the marks are looked up under: a new rubric
+//!   makes every video fresh again, as icanhaz must ask the model anew),
+//!   [`ASKS_KEY`] and [`REMOVALS_KEY`] (the last [`MAX_REMOVALS`] removals,
+//!   for the review page).
 //!
 //! **Keys are never built from text YouTube sent** other than a video id of
 //! the shape YouTube uses ([`valid_video_id`]), and a rubric version of the
@@ -19,8 +26,9 @@
 //! TODO: decisions of an old rubric are never deleted (local storage has no
 //! listing), and each counts against witmproxy's per-plugin key quota
 //! (4,096 by default). Past the quota a write is refused and the plugin
-//! falls back on icanhaz's own store, which answers without a model call;
-//! bucketing decisions by id prefix would bound the keys.
+//! counts every video past it as fresh, which the cap then holds to
+//! `fresh-asks-per-minute`; bucketing the marks by id prefix would bound
+//! the keys.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +36,10 @@ use crate::text;
 
 /// Every decision key starts with this.
 pub const DECISION_PREFIX: &str = "d/";
+/// The value kept at a decision key: one byte, the smallest record that
+/// says "seen". (An empty value would do as well if every host kept empty
+/// values apart from missing ones; one byte does not depend on it.)
+pub const SEEN: &[u8] = b"1";
 /// Every other key starts with this.
 pub const STATE_PREFIX: &str = "s/";
 /// The rubric version decisions are looked up under.
@@ -89,8 +101,9 @@ pub struct Label {
     pub score: u16,
 }
 
-/// What the annotator said about one video: enough to act on it again, to
-/// log why and to show it on the review page, without asking again.
+/// What the annotator said about one video: enough to act on it, to log
+/// why and to show it on the review page (as a [`Removal`]). Not kept
+/// under its decision key since mission 7 ([`SEEN`] is).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub verdict: Verdict,
@@ -118,16 +131,6 @@ impl Decision {
                 .collect(),
             reason: text::clean(reason, MAX_TEXT),
         }
-    }
-
-    pub fn encode(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_default()
-    }
-
-    /// `None` for anything that is not a decision this version wrote: a
-    /// miss, and the item is asked about again.
-    pub fn decode(bytes: &[u8]) -> Option<Decision> {
-        serde_json::from_slice(bytes).ok()
     }
 
     /// The labels that made the verdict, for a log line, a title's prefix
@@ -336,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_round_trips_and_anything_else_is_a_miss() {
+    fn a_decisions_reason_is_cleaned() {
         let d = Decision::new(
             Verdict::NotWorthIt,
             vec![Label {
@@ -346,9 +349,6 @@ mod tests {
             "rule: \"shocking\"\n\u{202e}",
         );
         assert_eq!(d.reason, "rule: \"shocking\"");
-        assert_eq!(Decision::decode(&d.encode()), Some(d));
-        assert_eq!(Decision::decode(b"not json"), None);
-        assert_eq!(Decision::decode(br#"{"verdict":"maybe"}"#), None);
     }
 
     #[test]

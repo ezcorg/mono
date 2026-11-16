@@ -453,3 +453,187 @@ fn shelves_count_toward_the_item_cap() {
             .is_some()
     );
 }
+
+// ==============================================================================
+// The notice (mission 7)
+// ==============================================================================
+
+/// Every captured response the feed layer reads.
+fn every_fixture() -> Vec<String> {
+    let dir = format!("{}/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("the fixtures are present")
+        .map(|e| {
+            e.expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8")
+        })
+        .filter(|n| (n.ends_with(".html") || n.ends_with(".json")) && n != "MANIFEST.json")
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 20, "{names:?}");
+    names
+}
+
+/// The bytes the notice for `sentence` adds to a response of `name`: the
+/// entry and the comma after it (every list it heads holds items), escaped
+/// as JSON, and then as mobile's `\x` string in a mobile page.
+fn inserted(name: &str, sentence: &str) -> String {
+    let mut entry = String::from(r#"{"messageRenderer":{"text":{"simpleText":""#);
+    json::escape_into(sentence, &mut entry);
+    entry.push_str(r#""}}},"#);
+    if name.starts_with("mobile-") && name.ends_with(".html") {
+        let mut literal = String::new();
+        js_string::encode(&entry, &mut literal);
+        literal
+    } else {
+        entry
+    }
+}
+
+/// The surfaces whose lists `notice-probe.md` saw draw the entry. The
+/// home pages and channel grids (`richGridRenderer`) and the player
+/// response get none.
+const NOTICED: &[&str] = &[
+    "desktop-search-knife.continuation.json",
+    "desktop-search-knife.html",
+    "desktop-search-rust.continuation.json",
+    "desktop-search-rust.html",
+    "desktop-search-shocking.continuation.json",
+    "desktop-search-shocking.html",
+    "desktop-watch-next-live.continuation.json",
+    "desktop-watch-next.continuation.json",
+    "desktop-watch.html",
+    "mobile-search-knife.continuation.json",
+    "mobile-search-knife.html",
+    "mobile-watch-next.continuation.json",
+    "mobile-watch.html",
+];
+
+#[test]
+fn a_notice_heads_the_list_and_nothing_else_changes() {
+    const SENTENCE: &str = "ytfilter is off: icanhaz is not reachable.";
+    let mut noticed = Vec::new();
+    for name in every_fixture() {
+        let (content_type, body) = fixture(&name);
+        let mut feed = parse(content_type, &body);
+        let items = feed.items().to_vec();
+        if !feed.insert_notice(SENTENCE) {
+            // No recognised list: nothing changes, nothing fails.
+            assert!(feed.encode() == body, "{name}: untouched without a list");
+            continue;
+        }
+        noticed.push(name.clone());
+        let list = feed.notice_list.clone().expect("a list");
+        let out = feed.encode_checked(content_type).expect("reads back");
+        let again = parse(content_type, &out);
+        assert_eq!(again.items(), &items[..], "{name}: the same items");
+        // The entry is the list's first element, as the probe put it.
+        let first = json::at(&again.root, &list)
+            .and_then(|node| match &node.kind {
+                Kind::Array(elements) => elements.first(),
+                _ => None,
+            })
+            .map(|node| node.source(&again.json).to_string());
+        assert_eq!(
+            first.as_deref(),
+            Some(
+                format!(r#"{{"messageRenderer":{{"text":{{"simpleText":"{SENTENCE}"}}}}}}"#)
+                    .as_str()
+            ),
+            "{name}"
+        );
+        // Byte for byte apart from the insertion.
+        let text = String::from_utf8(out).expect("UTF-8");
+        let entry = inserted(&name, SENTENCE);
+        assert_eq!(text.matches(&entry).count(), 1, "{name}: once");
+        assert!(
+            text.replacen(&entry, "", 1).into_bytes() == body,
+            "{name}: the rest byte for byte"
+        );
+    }
+    assert_eq!(noticed, NOTICED);
+}
+
+#[test]
+fn a_notice_is_never_put_in_twice() {
+    const SENTENCE: &str = "ytfilter is off: icanhaz is not reachable.";
+    for name in NOTICED {
+        let (content_type, body) = fixture(name);
+        let mut feed = parse(content_type, &body);
+        assert!(feed.insert_notice(SENTENCE), "{name}");
+        assert!(
+            !feed.insert_notice(SENTENCE),
+            "{name}: not twice in one pass"
+        );
+        let out = feed.encode_checked(content_type).expect("reads back");
+        // The plugin run again on its own output (a chain re-run): the
+        // same entry heads the list already, and the bytes stay.
+        let mut again = parse(content_type, &out);
+        assert!(!again.insert_notice(SENTENCE), "{name}: no duplicate");
+        assert!(again.encode() == out, "{name}");
+    }
+}
+
+#[test]
+fn a_shape_without_a_recognised_list_gets_no_notice() {
+    // Items in a list keyed by a name the probe did not see draw a notice.
+    let body = br#"{"contents":{"madeUpListRenderer":{"items":[
+      {"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Never Gonna Give You Up"}]}}}]}}}"#;
+    let mut feed = parse("application/json", body);
+    assert_eq!(feed.items().len(), 1);
+    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
+    assert!(feed.encode() == body.to_vec());
+    // Only a Shorts shelf's list: none either (a notice is not a Short).
+    let shelf = br#"{"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
+      {"reelShelfRenderer":{"items":[{"shortsLockupViewModel":{"onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"dQw4w9WgXcQ"}}},
+        "overlayMetadata":{"primaryText":{"content":"A Short"}}}}]}}]}}]}"#;
+    let mut feed = parse("application/json", shelf);
+    assert_eq!(feed.items().len(), 1, "the shelf's Short is read");
+    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
+}
+
+#[test]
+fn a_notice_and_removals_together_keep_the_rest() {
+    const SENTENCE: &str = "ytfilter is off: its grant at icanhaz was refused or revoked.";
+    for name in NOTICED {
+        let (content_type, body) = fixture(name);
+        let mut feed = parse(content_type, &body);
+        // Every item of the noticed list goes, and the notice stays alone
+        // at its head (`[entry]`, no comma).
+        let ids: HashSet<String> = feed.items().iter().map(|i| i.id.clone()).collect();
+        feed.remove(&ids);
+        assert!(feed.insert_notice(SENTENCE), "{name}");
+        let out = feed.encode_checked(content_type).expect("reads back");
+        let again = parse(content_type, &out);
+        assert!(again.items().is_empty(), "{name}");
+        let text = String::from_utf8(out).expect("UTF-8");
+        let mut alone = String::new();
+        json::escape_into(SENTENCE, &mut alone);
+        assert_eq!(text.matches(alone.as_str()).count(), 1, "{name}");
+    }
+}
+
+#[test]
+fn removing_the_inserted_entry_gives_the_original_bytes_back() {
+    // For any sentence (the five are tested in `filter`; here any text,
+    // quotes, `<>&`, controls and all) and any fixture with a list.
+    fn prop(which: usize, sentence: String) -> bool {
+        let name = NOTICED[which % NOTICED.len()];
+        let (content_type, body) = fixture(name);
+        let mut feed = parse(content_type, &body);
+        let sentence: &'static str = Box::leak(sentence.into_boxed_str());
+        if !feed.insert_notice(sentence) {
+            return false;
+        }
+        let Some(out) = feed.encode_checked(content_type) else {
+            return false;
+        };
+        let text = String::from_utf8(out).expect("UTF-8");
+        text.replacen(&inserted(name, sentence), "", 1).into_bytes() == body
+    }
+    quickcheck::QuickCheck::new()
+        .tests(60)
+        .quickcheck(prop as fn(usize, String) -> bool);
+}
