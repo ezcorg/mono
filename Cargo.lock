@@ -13113,7 +13113,6 @@ dependencies = [
  "hyper-util",
  "icanhaz-broker",
  "icanhaz-client",
- "icanhaz-host",
  "jsonwebtoken",
  "libc",
  "libsqlite3-sys",

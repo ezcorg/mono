@@ -81,8 +81,8 @@ const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
 pub const DEFAULT_INFERENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// witmproxy's handle on the icanhaz daemon, wherever it runs. Cheap to clone.
-/// witmproxy is an application at that daemon (in-process, or by its key on
-/// every socket), so plugin grants and settings live there.
+/// witmproxy is an application at that daemon (by its key on every socket),
+/// so plugin grants and settings live there.
 #[derive(Clone, Debug)]
 pub struct Icanhaz {
     client: Client,
@@ -122,7 +122,7 @@ impl std::fmt::Debug for ReplyHook {
 }
 
 /// A configured daemon: the handle, and the daemon itself when witmproxy
-/// owns it (embedded, child), to stop on shutdown.
+/// owns it (child), to stop on shutdown.
 pub struct Running {
     pub icanhaz: Icanhaz,
     pub daemon: Option<Daemon>,
@@ -475,7 +475,7 @@ async fn connect_remote(
 }
 
 /// [`start`], for a one-off command (`witm plugin add`) beside a proxy that
-/// may be running: in the modes that own a daemon (`embedded`, `child`),
+/// may be running: in the mode that owns a daemon (`child`),
 /// when a daemon already answers on the data directory's socket (the
 /// running proxy's), this command connects to it as witmproxy, trusting the
 /// identity in that directory, rather than start a second daemon over the
@@ -487,7 +487,7 @@ pub async fn start_for_command(
 ) -> Result<Option<Running>> {
     let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
     #[cfg(unix)]
-    if matches!(mode, Mode::Child | Mode::Embedded) {
+    if matches!(mode, Mode::Child) {
         let dir = options
             .dir
             .clone()
@@ -756,52 +756,6 @@ async fn start_mode(
                     .with_provided(serving),
                 daemon: Some(Daemon::Child(child)),
             }))
-        }
-        #[cfg(feature = "embedded")]
-        Mode::Embedded => {
-            let key = overrides
-                .db_key
-                .clone()
-                .map(|key| ezdb::KeySource::Provided(ezdb::Key::from(key)));
-            let bind = bind(None).context("read the embedded daemon's listener")?;
-            let consent = consent().context("read the embedded daemon's consent")?;
-            let embedded = daemons::EmbeddedDaemon::start(&dir, bind, consent, key.as_ref())
-                .await
-                .context("embed the icanhaz daemon")?;
-            // Serving over the in-memory transport: its reverse channel,
-            // taken once, and one declare (the pair never reconnects; the
-            // daemon lives and dies with this process).
-            let serving = serving().await?;
-            let local = embedded.client();
-            if let Some(serving) = &serving {
-                serving.hold_local(
-                    local
-                        .serve(serving.server())
-                        .context("serve over the in-memory transport")?,
-                );
-            }
-            let serves = serving.is_some();
-            let icanhaz = Icanhaz::new(Client::Local(local))
-                .with_identity(&embedded.ready().identity)
-                .with_provided(serving);
-            if serves {
-                icanhaz
-                    .declare_kinds()
-                    .await
-                    .context("declare what witmproxy serves to the embedded daemon")?;
-            }
-            Ok(Some(Running {
-                icanhaz,
-                daemon: Some(Daemon::Embedded(embedded)),
-            }))
-        }
-        #[cfg(not(feature = "embedded"))]
-        Mode::Embedded => {
-            let _ = (dir, bind, consent, overrides);
-            anyhow::bail!(
-                "--plugins-icanhaz embedded: this witm was built without the `embedded` feature \
-                 (use `child` with icanhazd, or rebuild with --features embedded)"
-            )
         }
     }
 }

@@ -12,8 +12,7 @@
 //! ([`icanhaz_client::MuxClient::declaring`]); the daemon gates each call
 //! against the caller's grant and forwards the admitted ones over
 //! witmproxy's own socket, where [`Serving`]'s server answers them
-//! ([`icanhaz_client::MuxClient::serving`]; embedded, over the in-memory
-//! transport, [`icanhaz_client::LocalClient::serve`]). Nothing listens at
+//! ([`icanhaz_client::MuxClient::serving`]). Nothing listens at
 //! witmproxy and nothing dials it. Over iroh the daemon forwards nothing yet,
 //! so witmproxy declares its kinds there without `serve`; with no daemon
 //! (`off`) nothing is served at all.
@@ -116,13 +115,11 @@ fn bounded(text: String) -> String {
 /// handlers registered on a [`ProvidedServer`], their invocations driven on
 /// a task, and the slot the plugin registry is attached to once it exists.
 /// Dropped with the last [`crate::plugins::icanhaz::Icanhaz`] holding it,
-/// which stops the task (and, embedded, the in-memory serve).
+/// which stops the task.
 pub struct Serving {
     server: Arc<ProvidedServer>,
     handlers: Handlers,
     _driver: tokio_util::task::AbortOnDropHandle<()>,
-    /// Embedded: the in-memory transport's serve, held for its life.
-    local: std::sync::Mutex<Option<tokio_util::task::AbortOnDropHandle<()>>>,
 }
 
 impl std::fmt::Debug for Serving {
@@ -166,7 +163,6 @@ impl Serving {
             server,
             handlers,
             _driver: tokio_util::task::AbortOnDropHandle::new(driver),
-            local: std::sync::Mutex::new(None),
         })
     }
 
@@ -182,11 +178,6 @@ impl Serving {
             .registry
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
-    }
-
-    /// Keep the in-memory transport's serve (embedded) for this server's life.
-    pub fn hold_local(&self, serve: tokio_util::task::AbortOnDropHandle<()>) {
-        *self.local.lock().unwrap_or_else(|e| e.into_inner()) = Some(serve);
     }
 
     /// Hold every call before it acts until the returned guard is dropped

@@ -11,8 +11,7 @@
 //! `child` and `ws://` start `icanhazd` (built by `src/scripts/check-witmproxy.sh`,
 //! or `cargo build -p icanhaz-host --bin icanhazd`; `$ICANHAZD` overrides
 //! where it is looked for), and every daemon serves the shipped capability
-//! components (`src/apps/icanhaz/scripts/build-wasm.sh`). `embedded` needs
-//! the `embedded` feature.
+//! components (`src/apps/icanhaz/scripts/build-wasm.sh`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::PathBuf;
@@ -57,33 +56,20 @@ pub(super) struct Under {
 
 /// The operator's hand on a daemon's own configuration: over the daemon's
 /// Unix socket from this uid (what `icanhaz config` does: a `configuration`
-/// grant, then `configuration-editor.set`), or, for an embedded daemon, the
-/// tray's in-process registry.
+/// grant, then `configuration-editor.set`).
 #[derive(Clone)]
 pub(crate) enum Configure {
     Wire(Client),
-    #[cfg(feature = "embedded")]
-    InProcess(
-        Arc<icanhaz_host::configuration::Registry>,
-        Arc<icanhaz_host::providers::Providers>,
-    ),
 }
 
-/// The tray's narrow and revoke, at the daemon. An embedded daemon's grant
-/// store is in this process, and the tray holds it (`rescope_and_unpair`,
-/// `revoke_and_unpair`, what the tray app calls). A child or a daemon
-/// somebody else runs is another process: there the stand-in is a second
+/// The tray's narrow and revoke, at the daemon. The daemon is another
+/// process (a child, or one somebody else runs): the stand-in is a second
 /// session of witmproxy's (`applications.restrict`) and the bearer's
 /// `broker.revoke`, both acting at the daemon, whose feed then tells the
 /// witmproxy under test as it would tell it of the tray's.
 #[derive(Clone)]
 pub(super) enum TrayGrants {
     Wire(Client),
-    #[cfg(feature = "embedded")]
-    Store(
-        Arc<std::sync::Mutex<icanhaz_broker::broker::GrantStore>>,
-        Arc<std::sync::Mutex<icanhaz_broker::broker::Pairings>>,
-    ),
 }
 
 impl TrayGrants {
@@ -102,12 +88,6 @@ impl TrayGrants {
                 .expect("the tray reaches the daemon");
                 assert!(narrowed.is_ok(), "narrowed: {narrowed:?}");
             }
-            #[cfg(feature = "embedded")]
-            TrayGrants::Store(grants, pairings) => {
-                icanhaz_broker::broker::rescope_and_unpair(grants, pairings, token, &extra)
-                    .await
-                    .expect("narrowed");
-            }
         }
     }
 
@@ -119,15 +99,6 @@ impl TrayGrants {
             )
             .await
             .expect("the tray reaches the daemon"),
-            #[cfg(feature = "embedded")]
-            TrayGrants::Store(grants, pairings) => {
-                assert!(
-                    icanhaz_broker::broker::revoke_and_unpair(grants, pairings, token)
-                        .await
-                        .expect("revoked"),
-                    "it was live"
-                );
-            }
         }
     }
 }
@@ -408,50 +379,6 @@ pub(super) async fn under_iroh() -> Under {
     }
 }
 
-/// `embedded`, through `start`: no listener by default, so the stand-in
-/// for the tray is the embedder's own (in-memory) client.
-#[cfg(feature = "embedded")]
-async fn under_embedded() -> Under {
-    under_embedded_consenting(None).await
-}
-
-/// [`under_embedded`], its consent `consent` (`--plugins-icanhaz-consent`).
-#[cfg(feature = "embedded")]
-pub(super) async fn under_embedded_consenting(consent: Option<&str>) -> Under {
-    let root = tempfile::tempdir().expect("tempdir");
-    let options = IcanhazOptions {
-        mode: Some("embedded".to_string()),
-        consent: consent.map(str::to_string),
-        ..Default::default()
-    };
-    let running = icanhaz::start_with(&options, root.path(), &overrides())
-        .await
-        .expect("the daemon embeds")
-        .expect("not off");
-    let daemon = running.daemon.expect("witmproxy owns it");
-    assert_eq!(daemon.ready().ws, None, "no listener unless one is named");
-    let crate::plugins::icanhaz_daemon::Daemon::Embedded(embedded) = &daemon else {
-        panic!("an embedded daemon")
-    };
-    let grants = TrayGrants::Store(
-        Arc::clone(embedded.grants()),
-        Arc::clone(embedded.pairings()),
-    );
-    let (registry, providers) = embedded.configuration();
-    let configure = Configure::InProcess(Arc::clone(registry), Arc::clone(providers));
-    Under {
-        tray: running.icanhaz.client().clone(),
-        grants,
-        stranger: None,
-        ws: None,
-        configure,
-        pid: None,
-        icanhaz: running.icanhaz,
-        stop: Box::new(move || Box::pin(daemon.stop())),
-        _dir: root,
-    }
-}
-
 pub(super) async fn install(registry: &PluginRegistry, path: &str, widen_content: bool) -> String {
     let bytes = std::fs::read(path).expect("plugin built");
     let mut plugin = registry
@@ -634,12 +561,6 @@ async fn under_a_child_daemon() {
 #[tokio::test]
 async fn under_a_daemon_somebody_else_runs() {
     the_daemon_decides_configures_and_its_absence_is_an_error(under_remote().await).await;
-}
-
-#[cfg(feature = "embedded")]
-#[tokio::test]
-async fn under_an_embedded_daemon() {
-    the_daemon_decides_configures_and_its_absence_is_an_error(under_embedded().await).await;
 }
 
 /// What a child is given and what it may touch: none of witmproxy's own
@@ -1741,12 +1662,6 @@ async fn an_iroh_locator_and_a_pin_must_name_one_daemon() {
     assert!(format!("{err:#}").contains("is not the node id"), "{err:#}");
 }
 
-#[cfg(feature = "embedded")]
-#[tokio::test]
-async fn grants_are_held_at_an_embedded_daemon() {
-    the_daemon_holds_the_plugins_grants(under_embedded().await, "embedded").await;
-}
-
 /// With a short lease (`--plugins-icanhaz-lease 1`), a daemon that goes away
 /// takes the plugin's daemon-held capabilities with it after the lease (its
 /// storage is `unavailable`, its event capabilities stop matching), while
@@ -1959,50 +1874,17 @@ mod inference;
 #[path = "ytfilter_tests.rs"]
 mod ytfilter;
 
-/// Second host review, 9. As found, the F6 fix did nothing in embedded
-/// mode (an embedded daemon serves no socket in its data directory), so a
-/// command beside a running proxy started a second embedded daemon over
-/// the same store. An embedded daemon now holds an exclusive lock on its
-/// data directory, and a second one is refused with what to do instead.
-#[cfg(feature = "embedded")]
-#[tokio::test]
-async fn a_second_embedded_daemon_on_one_store_is_refused() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let options = IcanhazOptions {
-        mode: Some("embedded".to_string()),
-        ..Default::default()
-    };
-    let running = icanhaz::start_with(&options, root.path(), &overrides())
-        .await
-        .expect("the daemon embeds")
-        .expect("not off");
-    let second = icanhaz::start_with(&options, root.path(), &overrides()).await;
-    let err = match second {
-        Ok(_) => panic!("a second embedded daemon on the same store"),
-        Err(err) => format!("{err:#}"),
-    };
-    assert!(err.contains("already"), "{err}");
-    running.daemon.expect("owned").stop().await;
-    // Once the first is gone, the directory is free again.
-    let again = icanhaz::start_with(&options, root.path(), &overrides())
-        .await
-        .expect("the lock went with the daemon")
-        .expect("not off");
-    again.daemon.expect("owned").stop().await;
-}
-
 // ==============================================================================
 // The provider key in a test's environment
 // ==============================================================================
 
 /// The tests never hand a daemon the provider settings of the shell they
 /// run in (agent shells here export a real key): a child started by a test
-/// inherits no `ICANHAZ_*_API_KEY`, `_BASE_URL` or `_MODELS`, and an
-/// embedded daemon reads none from the process, unless
+/// inherits no `ICANHAZ_*_API_KEY`, `_BASE_URL` or `_MODELS`, unless
 /// `ICANHAZ_REAL_MODEL_TESTS=1`. This test runs itself again with a
 /// stand-in key in its environment (set at the process's start: setting a
 /// variable in a running, threaded test process is not sound) and looks at
-/// what the daemons got.
+/// what the child got.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_test_daemon_inherits_no_provider_settings() {
@@ -2044,20 +1926,4 @@ async fn a_test_daemon_inherits_no_provider_settings() {
         "the child inherited the provider settings"
     );
     (under.stop)().await;
-    #[cfg(feature = "embedded")]
-    {
-        let under = under_embedded().await;
-        let Configure::InProcess(_, providers) = &under.configure else {
-            panic!("an embedded daemon")
-        };
-        assert!(
-            !providers
-                .models()
-                .iter()
-                .any(|(provider, _)| provider == "anthropic"),
-            "the embedded daemon read the provider settings: {:?}",
-            providers.models()
-        );
-        (under.stop)().await;
-    }
 }

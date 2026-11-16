@@ -4,8 +4,6 @@
 //! `--plugins-icanhaz` says where the daemon is:
 //!
 //! - `off` (the default): nowhere; plugins get what they propose.
-//! - `embedded`: in this process, on witmproxy's runtime, reached over the
-//!   in-memory transport (the `embedded` build feature links the daemon).
 //! - `child`: an `icanhazd` this process starts, waits for, connects to over
 //!   a Unix domain socket in the daemon's data directory, and stops on
 //!   shutdown. The child exits by itself when its stdin closes, so a
@@ -48,12 +46,9 @@ pub const START_DEADLINE: Duration = Duration::from_secs(30);
 /// How long a child gets to exit once its stdin closed, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
-/// The application name witmproxy is at every daemon: over the in-memory
-/// transport (embedded), configured at a child, registered at a tray.
+/// The application name witmproxy is at every daemon: configured at a
+/// child, registered at a tray.
 pub const APPLICATION: &str = "witmproxy";
-
-/// The file an embedded daemon locks in its data directory.
-pub const EMBEDDED_LOCK: &str = "embedded.lock";
 
 /// The Unix domain socket a child serves, in its data directory.
 pub const CHILD_SOCKET: &str = "icanhazd.sock";
@@ -68,8 +63,6 @@ pub enum Mode {
     /// No daemon: plugins get what they propose, settings stay in
     /// witmproxy's database.
     Off,
-    /// A daemon in this process, over the in-memory transport.
-    Embedded,
     /// An `icanhazd` this process starts, connects to and stops.
     Child,
     /// A daemon somebody else runs, at this `ws://` URL (or `unix:` socket).
@@ -85,14 +78,18 @@ impl Mode {
     pub fn parse(value: Option<&str>) -> Result<Self> {
         match value.map(str::trim) {
             None | Some("") | Some("off") => Ok(Mode::Off),
-            Some("embedded") => Ok(Mode::Embedded),
+            // Gone (mission 7): icanhaz is always a program of its own.
+            Some("embedded") => anyhow::bail!(
+                "--plugins-icanhaz embedded is gone: icanhaz now always runs as its own program; \
+                 use `child` to have witm start `icanhazd` for itself"
+            ),
             Some("child") => Ok(Mode::Child),
             Some(url) if url.starts_with("ws://") || url.starts_with("unix:") => {
                 Ok(Mode::Remote(url.to_string()))
             }
             Some(locator) if locator.starts_with("iroh:") => Ok(Mode::Iroh(locator.to_string())),
             Some(other) => anyhow::bail!(
-                "--plugins-icanhaz `{other}`: expected off, embedded, child, a ws:// url, a \
+                "--plugins-icanhaz `{other}`: expected off, child, a ws:// url, a \
                  unix: socket path or an iroh: locator"
             ),
         }
@@ -616,244 +613,9 @@ impl ChildDaemon {
     }
 }
 
-// ==============================================================================
-// Embedded mode
-// ==============================================================================
-
-#[cfg(feature = "embedded")]
-pub use embedded::EmbeddedDaemon;
-
-#[cfg(feature = "embedded")]
-mod embedded {
-    use super::*;
-    use icanhaz_host::broker::{Consent, GrantStore, Hosts, Pairings};
-    use icanhaz_host::daemon::{self, DaemonConfig, LocalServe, Services};
-
-    /// A daemon running on this process's runtime.
-    pub struct EmbeddedDaemon {
-        task: tokio_util::task::AbortOnDropHandle<anyhow::Result<()>>,
-        client: icanhaz_client::LocalClient,
-        ready: Ready,
-        /// The exclusive lock on the data directory, held for the daemon's
-        /// life (second host review, 9).
-        _lock: std::fs::File,
-        /// The daemon's grant store and pairings: what a tray in this
-        /// process lists, narrows and revokes through.
-        grants: std::sync::Arc<std::sync::Mutex<GrantStore>>,
-        pairings: std::sync::Arc<std::sync::Mutex<Pairings>>,
-        /// What the tray in this process configures through (tests): the
-        /// declared configuration and the inference providers it reloads.
-        #[cfg(test)]
-        configuration: (
-            std::sync::Arc<icanhaz_host::configuration::Registry>,
-            std::sync::Arc<icanhaz_host::providers::Providers>,
-        ),
-    }
-
-    impl EmbeddedDaemon {
-        /// Bring the daemon up with its data in `dir` and wait (at most
-        /// [`START_DEADLINE`]) until it serves. `key` overrides how its
-        /// store's key is found (tests); `None` is the daemon's own rule
-        /// (`$ICANHAZ_DB_KEY`, the keychain, a key file in `dir`).
-        pub async fn start(
-            dir: &Path,
-            bind: Option<SocketAddr>,
-            consent: ConsentMode,
-            key: Option<&ezdb::KeySource>,
-        ) -> Result<Self> {
-            crate::util::fs_secure::create_dir_secure(dir)
-                .with_context(|| format!("create the daemon's data directory {}", dir.display()))?;
-            // One daemon per store (second host review, 9): an embedded
-            // daemon serves no socket a command could reach it on, so one
-            // started beside a running proxy (`witm plugin add`) would be a
-            // second daemon over the same store. An exclusive lock on the
-            // directory, held while the daemon runs, refuses that instead,
-            // saying what to do. (Serving the operator socket instead would
-            // not help: witmproxy's key is not the embedded application's.)
-            let lock_path = dir.join(EMBEDDED_LOCK);
-            let lock = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&lock_path)
-                .with_context(|| format!("open {}", lock_path.display()))?;
-            match lock.try_lock() {
-                Ok(()) => {}
-                Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(
-                    "an icanhaz daemon is already embedded over {} (a running witmproxy's): \
-                     use that proxy (its web API, which `witm plugin add` tries first), or \
-                     stop it first",
-                    dir.display()
-                ),
-                Err(std::fs::TryLockError::Error(err)) => {
-                    return Err(err).with_context(|| format!("lock {}", lock_path.display()));
-                }
-            }
-            // TODO: ship the capability components with the binary. Until
-            // then an embedded daemon finds them where `icanhazd` does, in
-            // the source tree (or `$ICANHAZ_CAPABILITIES_DIR`).
-            let capabilities = std::env::var_os("ICANHAZ_CAPABILITIES_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../icanhaz/capabilities")
-                });
-            // In witmproxy's own tests, the daemon in this process reads no
-            // provider settings from the environment either (see
-            // `inherited`).
-            #[cfg(test)]
-            if std::env::var("ICANHAZ_REAL_MODEL_TESTS").as_deref() != Ok("1") {
-                icanhaz_host::providers::ignore_provider_environment();
-            }
-            let (client, listener) = icanhaz_client::local_pair();
-            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-            let mut config = DaemonConfig::embedded(dir, capabilities);
-            config.ws_bind = bind.map(|b| b.to_string());
-            config.local.push(LocalServe {
-                app: APPLICATION.to_string(),
-                listener,
-            });
-            config.ready = Some(ready_tx);
-            let (consent, label) = consent_of(consent).await?;
-            config.consent_label = label;
-            let services = Services::open_in(dir, key)
-                .await
-                .context("open the embedded daemon's store")?;
-            let (grants, pairings) = (GrantStore::shared(), Pairings::shared());
-            #[cfg(test)]
-            let configuration = (
-                std::sync::Arc::clone(&services.registry),
-                std::sync::Arc::clone(&services.providers),
-            );
-            let mut task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(daemon::run(
-                config,
-                std::sync::Arc::clone(&grants),
-                std::sync::Arc::clone(&pairings),
-                Hosts::shared(),
-                consent,
-                services,
-            )));
-            let ready = tokio::select! {
-                ready = ready_rx => ready,
-                // The daemon stopped before it was ready: say why.
-                res = &mut task => {
-                    let why = match res {
-                        Ok(Ok(())) => anyhow::anyhow!("it returned"),
-                        Ok(Err(err)) => err,
-                        Err(join) => anyhow::anyhow!("its task failed: {join}"),
-                    };
-                    return Err(why.context("the embedded icanhaz daemon stopped before it was ready"));
-                }
-                () = tokio::time::sleep(START_DEADLINE) => {
-                    anyhow::bail!("the embedded icanhaz daemon was not ready within {START_DEADLINE:?}")
-                }
-            }
-            .context("wait for the embedded icanhaz daemon")?;
-            let ready = Ready {
-                ws: ready.ws.map(|addr| format!("ws://{addr}")),
-                unix: ready.unix,
-                identity: ready.identity,
-            };
-            info!(
-                ws = ready.ws.as_deref().unwrap_or("none"),
-                identity = %ready.identity,
-                "icanhaz daemon embedded"
-            );
-            Ok(Self {
-                task,
-                client,
-                ready,
-                _lock: lock,
-                grants,
-                pairings,
-                #[cfg(test)]
-                configuration,
-            })
-        }
-
-        /// The daemon's grant store, as a tray in this process holds it.
-        pub fn grants(&self) -> &std::sync::Arc<std::sync::Mutex<GrantStore>> {
-            &self.grants
-        }
-
-        /// The declared configuration and the inference providers, as the
-        /// tray in this process edits them (tests).
-        #[cfg(test)]
-        pub fn configuration(
-            &self,
-        ) -> &(
-            std::sync::Arc<icanhaz_host::configuration::Registry>,
-            std::sync::Arc<icanhaz_host::providers::Providers>,
-        ) {
-            &self.configuration
-        }
-
-        /// The daemon's pairings, which the tray's narrow and revoke forget.
-        pub fn pairings(&self) -> &std::sync::Arc<std::sync::Mutex<Pairings>> {
-            &self.pairings
-        }
-
-        pub fn client(&self) -> icanhaz_client::LocalClient {
-            self.client.clone()
-        }
-
-        pub fn ready(&self) -> &Ready {
-            &self.ready
-        }
-
-        /// Stop the daemon: its transports close, and every call on its
-        /// clients fails from now on.
-        pub async fn stop(self) {
-            self.task.abort();
-            let mut task = self.task;
-            if let Ok(Err(err)) = (&mut task).await {
-                warn!("the embedded icanhaz daemon stopped with an error: {err:#}");
-            }
-        }
-    }
-
-    /// The broker's consent for a `--plugins-icanhaz-consent`.
-    async fn consent_of(mode: ConsentMode) -> Result<(Consent, String)> {
-        Ok(match mode {
-            ConsentMode::Auto => (
-                Consent::AutoApproveFor(APPLICATION.to_string()),
-                "auto: witmproxy's plugins as proposed, nothing else".to_string(),
-            ),
-            ConsentMode::Deny => (Consent::AutoDeny, "deny".to_string()),
-            #[cfg(test)]
-            ConsentMode::Yes => (
-                Consent::AutoApprove,
-                "yes to everything (tests)".to_string(),
-            ),
-            ConsentMode::Surface => {
-                use icanhaz_host::approve::{PendingConsent, open_approval_page, serve_approval};
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-                    .await
-                    .context("bind the approval page")?;
-                let url = format!(
-                    "http://{}",
-                    listener
-                        .local_addr()
-                        .context("read the approval page's address")?
-                );
-                let pending = PendingConsent::new(url.clone());
-                tokio::spawn(serve_approval(
-                    listener,
-                    pending.clone(),
-                    uuid::Uuid::new_v4().to_string(),
-                ));
-                info!("icanhaz consent: approve at {url}");
-                open_approval_page(&url);
-                (Consent::Surface(pending), format!("approve at {url}"))
-            }
-        })
-    }
-}
-
 /// A daemon witmproxy owns: started with it, stopped with it.
 pub enum Daemon {
     Child(ChildDaemon),
-    #[cfg(feature = "embedded")]
-    Embedded(EmbeddedDaemon),
 }
 
 impl Daemon {
@@ -861,18 +623,13 @@ impl Daemon {
     pub fn ready(&self) -> &Ready {
         match self {
             Daemon::Child(c) => c.ready(),
-            #[cfg(feature = "embedded")]
-            Daemon::Embedded(e) => e.ready(),
         }
     }
 
-    /// Stop the daemon (see [`ChildDaemon::stop`]; an embedded one is
-    /// aborted, which closes its transports).
+    /// Stop the daemon (see [`ChildDaemon::stop`]).
     pub async fn stop(self) {
         match self {
             Daemon::Child(c) => c.stop().await,
-            #[cfg(feature = "embedded")]
-            Daemon::Embedded(e) => e.stop().await,
         }
     }
 }
@@ -885,7 +642,8 @@ mod tests {
     fn the_modes_parse_and_an_old_url_is_still_a_url() {
         assert_eq!(Mode::parse(None).ok(), Some(Mode::Off));
         assert_eq!(Mode::parse(Some("off")).ok(), Some(Mode::Off));
-        assert_eq!(Mode::parse(Some("embedded")).ok(), Some(Mode::Embedded));
+        let gone = Mode::parse(Some("embedded")).expect_err("embedded is refused");
+        assert!(format!("{gone}").contains("`child`"), "{gone}");
         assert_eq!(Mode::parse(Some("child")).ok(), Some(Mode::Child));
         assert_eq!(
             Mode::parse(Some("ws://127.0.0.1:7777")).ok(),

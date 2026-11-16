@@ -6,8 +6,7 @@
 //! with grants of the `provided` kind.
 //!
 //! The daemon is `icanhazd` (a child of witmproxy's, or one somebody else
-//! runs) or, with the `embedded` feature, the daemon in this process;
-//! witmproxy is this process, its registry and proxy as `witm run` builds
+//! runs); witmproxy is this process, its registry and proxy as `witm run` builds
 //! them. The plugin writing the storage is `wasm-test-component`'s storage
 //! probe (`x-witm-probe: <key>` writes `<key>` = `1`), called through the
 //! proxy. Every "cannot" of the brief is tried here: another plugin's pin,
@@ -430,47 +429,6 @@ async fn served_through_a_child_daemon() {
 #[tokio::test]
 async fn served_through_a_daemon_somebody_else_runs() {
     witmproxy_serves_through_the_daemon(under_remote().await).await;
-}
-
-/// `embedded`, with a loopback listener so a second program has a socket:
-/// served over the in-memory transport.
-#[cfg(feature = "embedded")]
-#[tokio::test]
-async fn served_through_an_embedded_daemon() {
-    use super::modes_tests::{Configure, TrayGrants};
-    use crate::config::IcanhazOptions;
-    let root = tempfile::tempdir().expect("tempdir");
-    let options = IcanhazOptions {
-        mode: Some("embedded".to_string()),
-        consent: Some("test-yes".to_string()),
-        bind: Some("127.0.0.1:0".to_string()),
-        ..Default::default()
-    };
-    let running = icanhaz::start_with(&options, root.path(), &overrides())
-        .await
-        .expect("the daemon embeds")
-        .expect("not off");
-    let daemon = running.daemon.expect("witmproxy owns it");
-    let crate::plugins::icanhaz_daemon::Daemon::Embedded(embedded) = &daemon else {
-        panic!("an embedded daemon")
-    };
-    let ws = daemon.ready().ws.clone().expect("a listener");
-    let (config, providers) = embedded.configuration();
-    let under = Under {
-        tray: running.icanhaz.client().clone(),
-        grants: TrayGrants::Store(
-            Arc::clone(embedded.grants()),
-            Arc::clone(embedded.pairings()),
-        ),
-        stranger: Some(Client::mux(&ws).expect("url")),
-        ws: None,
-        configure: Configure::InProcess(Arc::clone(config), Arc::clone(providers)),
-        pid: None,
-        icanhaz: running.icanhaz,
-        stop: Box::new(move || Box::pin(daemon.stop())),
-        _dir: root,
-    };
-    witmproxy_serves_through_the_daemon(under).await;
 }
 
 // ==============================================================================

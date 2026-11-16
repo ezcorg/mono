@@ -67,13 +67,10 @@ serde_json = "1.0"
 ezcap = { path = "../../rust/ezcap" }
 # icanhaz's broker as a library: plugin capabilities are grants in its store.
 icanhaz-broker = { path = "../icanhaz/broker" }
-# How witmproxy reaches the icanhaz daemon (its WebSocket, in-process, or TCP
-# in tests) and the typed calls it makes there.
+# How witmproxy reaches the icanhaz daemon (its WebSocket, iroh with
+# `remote`, or TCP in tests) and the typed calls it makes there. The daemon
+# itself is always another program (`icanhazd`, the tray).
 icanhaz-client = { version = "0.0.0", path = "../icanhaz/client" }
-# The daemon itself, for `--plugins-icanhaz embedded` (the `embedded`
-# feature). wasmtime is shared with witmproxy; iroh, WebTransport, a PTY and
-# OCI clients come with it (the binary cost is in the README).
-icanhaz-host = { version = "0.0.0", path = "../icanhaz/host", optional = true }
 # The encrypted store (SQLCipher) with a keychain-first key source.
 ezdb = { path = "../../rust/ezdb" }
 toml = "0.9.8"
@@ -173,9 +170,6 @@ witmproxy-plugin-ytfilter = { path = "../../rust/witmproxy-plugin-ytfilter" }
 
 [features]
 default = ["otel"]
-# `--plugins-icanhaz embedded`: run the icanhaz daemon in this process. It
-# links iroh already, so it brings `remote` along at no further cost.
-embedded = ["dep:icanhaz-host", "remote"]
 # `--plugins-icanhaz iroh:<node id>`: a daemon on another machine, over iroh.
 remote = ["icanhaz-client/iroh"]
 # Feature to expose test utilities for integration tests in other crates

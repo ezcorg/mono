@@ -42,9 +42,12 @@ impl Claims {
 
 /// Select `jsonwebtoken`'s crypto provider (the pure-Rust one witmproxy asks
 /// for) before its first use. `jsonwebtoken` picks one from its features
-/// only when exactly one is on; `--features embedded` links the icanhaz
-/// daemon, whose OCI client turns `aws_lc_rs` on as well, and with both on
-/// every sign and verify panics instead.
+/// only when exactly one is on, and every sign and verify panics with two.
+/// A `witm` built alone (`-p witmproxy`, the release and the gate) has one;
+/// but a build of the whole workspace (`cargo build` at the root) unifies
+/// features across its members, and the icanhaz daemon's OCI client there
+/// turns `aws_lc_rs` on as well. Since `embedded` went, that build is the
+/// only reason left for this.
 fn jwt_provider() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {

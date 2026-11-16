@@ -11,7 +11,7 @@
 //! its proposal before consent, exactly as a manifest would have them.
 //!
 //! The daemon is configured as its operator would (over its Unix socket from
-//! this uid, or the tray's in-process registry for an embedded daemon) with
+//! this uid) with
 //! two backends: `echo` (returns the last user turn), and a stand-in
 //! Anthropic backend on loopback that this test drives: `held` answers one
 //! text delta and then waits until the test releases it (or the caller goes),
@@ -275,30 +275,6 @@ async fn configure_with(configure: &Configure, stand_in: &str, rules: &str, mode
                 assert!(set.is_ok(), "{capability}/{instance}: {set:?}");
             }
         }
-        #[cfg(feature = "embedded")]
-        Configure::InProcess(registry, providers) => {
-            use icanhaz_host::configuration::{UserInput as HostInput, Value};
-            for (capability, instance, inputs) in wanted {
-                let inputs: Vec<HostInput> = inputs
-                    .into_iter()
-                    .map(|u| HostInput {
-                        name: u.name,
-                        value: match u.value {
-                            ActualInput::Select(s) => Value::Select(s),
-                            ActualInput::Secret(s) => Value::Secret(s),
-                            ActualInput::Str(s) => Value::Str(s),
-                            other => panic!("not used here: {other:?}"),
-                        },
-                    })
-                    .collect();
-                registry
-                    .configure(capability, instance, &inputs)
-                    .await
-                    .expect("configured");
-            }
-            // What the daemon's configuration hook does after an edit.
-            providers.reload().await;
-        }
     }
 }
 
@@ -413,10 +389,7 @@ async fn proxied(icanhaz: &Icanhaz) -> Proxied {
 /// The deadline the tests run calls on the daemon's capabilities under:
 /// long enough for a loaded machine, and shorter than the plugin's own event
 /// timeout (ten seconds), so a call whose transport stalls is seen to end as
-/// `unreachable` at the deadline rather than as the event's timeout. (An
-/// embedded daemon stopped mid-stream is such a case: the tasks streaming
-/// its replies outlive it, so the stream neither ends nor errs; see
-/// SESSION.md.)
+/// `unreachable` at the deadline rather than as the event's timeout.
 const TEST_INFERENCE_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ==============================================================================
@@ -740,12 +713,6 @@ async fn inference_through_a_daemon_somebody_else_runs() {
     inference_through_the_proxy(under_remote().await, "ws://").await;
 }
 
-#[cfg(feature = "embedded")]
-#[tokio::test]
-async fn inference_through_an_embedded_daemon() {
-    inference_through_the_proxy(under_embedded().await, "embedded").await;
-}
-
 #[cfg(feature = "remote")]
 #[tokio::test]
 async fn inference_through_a_daemon_over_iroh() {
@@ -1010,17 +977,6 @@ async fn annotate_through_a_daemon_somebody_else_runs() {
     annotate_through_the_proxy(under_remote().await, "ws://").await;
 }
 
-// On a multi-threaded runtime, as witmproxy runs. The embedded daemon
-// shares the test's runtime, and on a single thread, with three annotate
-// calls held at the model, a fourth call's stored lookup is not answered
-// within its second: something on the daemon's path blocks the thread
-// (SESSION.md).
-#[cfg(feature = "embedded")]
-#[tokio::test(flavor = "multi_thread")]
-async fn annotate_through_an_embedded_daemon() {
-    annotate_through_the_proxy(under_embedded().await, "embedded").await;
-}
-
 #[cfg(feature = "remote")]
 #[tokio::test]
 async fn annotate_through_a_daemon_over_iroh() {
@@ -1098,7 +1054,7 @@ async fn a_real_model_through_the_proxy() {
     const REAL_BUDGET: &str = "state.day_tokens < 200000 && state.tokens < 30000";
     let under = under_child().await;
     // The rubric's model is the real one; no rules, so the model decides.
-    #[allow(irrefutable_let_patterns)] // without `embedded`, `Wire` is all there is
+    #[allow(irrefutable_let_patterns)] // `Wire` is all there is since `embedded` went
     if let Configure::Wire(operator) = &under.configure {
         use icanhaz_client::bindings::configuration::ezco::ezcap::forms::{ActualInput, UserInput};
         let want = WireKind::Configuration(ConfigurationRequest {
@@ -1361,8 +1317,7 @@ async fn removal_while_annotating_ends_the_work_and_releases_the_sessions() {
 /// The maintainer's decision (m70): in a daemon witmproxy owns, the install
 /// is the consent. Under the default `auto` consent a plugin that asks for
 /// `inference` and the annotator gets both, and calls them. The child is
-/// configured by its operator on its own socket (m70, b), the embedded
-/// daemon as its tray would, in-process.
+/// configured by its operator on its own socket (m70, b).
 async fn an_owned_daemon_grants_both(under: Under, mode: &str) {
     let stand_in = stand_in().await;
     configure(
@@ -1403,12 +1358,6 @@ async fn an_owned_daemon_grants_both(under: Under, mode: &str) {
 #[tokio::test]
 async fn an_owned_child_grants_a_plugins_model_and_annotator() {
     an_owned_daemon_grants_both(under_child().await, "child").await;
-}
-
-#[cfg(feature = "embedded")]
-#[tokio::test(flavor = "multi_thread")]
-async fn an_owned_embedded_daemon_grants_a_plugins_model_and_annotator() {
-    an_owned_daemon_grants_both(under_embedded().await, "embedded").await;
 }
 
 /// No key, no model (m70, 2): spending stays gated by the operator
@@ -1809,17 +1758,15 @@ async fn a_call_past_its_deadline_leaves_the_session_to_the_others() {
 
 /// Host review, 7: two plugins' budgets are their own. Each holds its own
 /// inference grant under `state.tokens < 1000`; the one plugin spends its
-/// budget out and is refused, the other is not, and the daemon's counters
-/// say which grant each call was charged to.
-#[cfg(feature = "embedded")]
+/// budget out and is refused, the other is not. (The daemon's counters,
+/// which said which grant each call was charged to, were read in-process
+/// while `embedded` existed; a child's are in another process, so the
+/// charge shows as when each plugin is refused.)
 #[tokio::test(flavor = "multi_thread")]
 async fn two_plugins_spend_two_budgets() {
-    let under = under_embedded().await;
+    let under = under_child().await;
     let stand_in = stand_in().await;
     configure(&under.configure, &stand_in.base_url, "").await;
-    let TrayGrants::Store(daemon_grants, _) = under.grants.clone() else {
-        panic!("an embedded daemon's grant store")
-    };
     let icanhaz = under
         .icanhaz
         .clone()
@@ -1840,13 +1787,6 @@ async fn two_plugins_spend_two_budgets() {
     };
     let (a, b) = (token_of(&one), token_of(&twin));
     assert_ne!(a, b, "two grants");
-    let spent = |token: &str| {
-        daemon_grants
-            .lock()
-            .expect("lock")
-            .counter(token, "tokens")
-            .unwrap_or(0)
-    };
     let billed = |who: &'static str| {
         let (client, port) = (p.client.clone(), p.port);
         async move {
@@ -1877,17 +1817,19 @@ async fn two_plugins_spend_two_budgets() {
         assert!(calls < 10, "the budget never ran out");
     };
     assert!(refused.starts_with("denied: "), "{refused}");
-    assert_eq!(
-        spent(&a),
-        210 * calls,
-        "every call charged to the one plugin's grant"
-    );
-    assert_eq!(spent(&b), 0, "nothing charged to the twin's");
-    // The twin is not refused, and is charged to its own.
+    // 210 tokens a call under `state.tokens < 1000`: the sixth is refused.
+    assert_eq!(calls, 5, "every call charged to the one plugin's grant");
+    // The twin spends as many before its own budget runs out: nothing of
+    // the first plugin's was charged to it, and nothing of its own to the
+    // first's (which stays refused).
+    for n in 0..calls {
+        let r = billed(TWIN).await;
+        assert!(r.starts_with("ok "), "the twin's call {n}: {r}");
+    }
     let r = billed(TWIN).await;
-    assert!(r.starts_with("ok "), "the twin's budget is its own: {r}");
-    assert_eq!(spent(&b), 210);
-    assert_eq!(spent(&a), 210 * calls);
+    assert!(r.starts_with("denied: "), "the twin's budget ran out: {r}");
+    let r = billed(ONE).await;
+    assert!(r.starts_with("denied: "), "the first stays refused: {r}");
     (under.stop)().await;
 }
 

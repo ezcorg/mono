@@ -295,28 +295,6 @@ async fn configure_rubric(configure: &Configure, policy: &str) {
                 assert!(set.is_ok(), "{capability}/{instance}: {set:?}");
             }
         }
-        #[cfg(feature = "embedded")]
-        Configure::InProcess(registry, providers) => {
-            use icanhaz_host::configuration::{UserInput as HostInput, Value};
-            for (capability, instance, inputs) in wanted {
-                let inputs: Vec<HostInput> = inputs
-                    .into_iter()
-                    .map(|u| HostInput {
-                        name: u.name,
-                        value: match u.value {
-                            ActualInput::Select(s) => Value::Select(s),
-                            ActualInput::Str(s) => Value::Str(s),
-                            other => panic!("not used here: {other:?}"),
-                        },
-                    })
-                    .collect();
-                registry
-                    .configure(capability, instance, &inputs)
-                    .await
-                    .expect("configured");
-            }
-            providers.reload().await;
-        }
     }
 }
 
@@ -563,8 +541,8 @@ const MOBILE_JSON: &str = "mobile-search-knife.continuation.json";
 const WATCH_NEXT: &str = "desktop-watch-next.continuation.json";
 
 /// The deadline on the daemon's calls: shorter than the plugin's event
-/// timeout (ten seconds), so a daemon that never answers (an embedded one
-/// stopped, whose streams outlive it) ends the call as `unreachable`, and
+/// timeout (ten seconds), so a daemon that never answers ends the call as
+/// `unreachable`, and
 /// the plugin passes the response through, before the event is lost; and
 /// long enough for 45 items under rules in a debug `icanhazd` while the
 /// whole suite runs (five seconds was not, one run in four).
@@ -943,8 +921,8 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
         body == fixture(WATCH_NEXT),
         "{mode}: untouched without a daemon"
     );
-    // A child's socket closes with it, so the call fails at once; an
-    // embedded daemon's call may end only at the deadline.
+    // A child's socket closes with it, so the call fails at once; another
+    // daemon's call may end only at the deadline.
     let bound = if mode == "child" {
         Duration::from_secs(2)
     } else {
@@ -1102,8 +1080,3 @@ async fn who_asks_the_cap_and_the_events_time_under_a_child_daemon() {
 async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
     a_revoked_annotator_stops_the_filter(under_child().await, "child").await;
 }
-
-// One mode only (the body takes any `Under`): under `embedded` as well it
-// added enough load to the suite's other daemon tests that their control
-// deadlines failed on a busy machine (SESSION.md). It passed there too
-// (embedded: the daemon stopped, answered in 45 ms).
