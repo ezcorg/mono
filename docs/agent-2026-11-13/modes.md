@@ -759,3 +759,168 @@ approved under an owned daemon, asked under a standalone one). Updates are
 logged; the directory's safety is checked at start (warned about when not
 owned by witm's user or writable by group or others), and
 `--plugin-dir-restrict` fixes it where witm owns it. Unix only.
+
+## Mission 7: `embedded` goes; the default finds the user's daemon
+
+Status: design (2026-11-16), written before the code. The maintainer's
+decision after reading mission 6's review: icanhaz is always a separate
+program. Question 1 of mission 6 is answered by removing its subject.
+
+### What goes
+
+`--plugins-icanhaz embedded`, the cargo feature `embedded`, its tests, its
+gate run, its rows in the docs, and the rustls crypto-provider workaround
+it forced if nothing else needs it. `icanhaz-host` keeps `daemon::run` and
+the in-memory transport: the tray embeds the daemon and the benchmark
+measures it. `embedded` as a flag value is refused with a sentence that
+names `child`.
+
+### The modes that remain
+
+```
+--plugins-icanhaz auto | off | child | unix:<socket> | ws://<ip>:<port> | iroh:<node id>[?addr=…]
+```
+
+`auto` is the default (unset means `auto`). `off`, `child`, an explicit
+locator and `iroh:` behave as before.
+
+### `auto`: the user's daemon if there is one, else a child
+
+**Found.** The user's daemon is the one serving the well-known socket of
+the uid witm runs as: `<icanhaz home>/icanhazd.sock`, where the home is
+what the daemon itself uses (`$ICANHAZ_DATA_DIR`, else `~/.icanhaz`), by
+one function in `icanhaz-client` that the daemon, the CLI and witm share.
+The tray and a standalone `icanhazd` both serve it. Nothing is searched
+beyond that path: no TCP port, no other user's home, no `/run`.
+
+**Trusted.** Four checks, all before a byte of a request is sent, and the
+handshake after:
+
+1. the directory: owned by witm's effective uid, not writable by group or
+   others (what E9 already asks of the identity file's directory);
+2. the socket: a socket, owned by that uid, no access for group or others;
+3. the connected peer: `SO_PEERCRED` (`getpeereid` on macOS) says the
+   process on the other end runs as that uid;
+4. the identity: `identity.pub` beside the socket, read with the checks
+   E9 put on it, is the pin; a pin witm recorded earlier for this socket
+   outranks the file, as in `unix:` mode (one function resolves the pin
+   in both);
+5. the session handshake of mission 6 (`hello`, `prove`, both signatures
+   over `unix:<canonical path>`) under that pin.
+
+A root witm therefore finds root's daemon only; a user's tray is reached
+from a root witm with `unix:<path>` and `--plugins-icanhaz-pin`, as
+before.
+
+**Chosen once per start, from what is present.** At start `auto` resolves
+to one of three and logs which, once, at info, with the reason:
+
+| what is there | resolves to | who decides a plugin's capabilities |
+|---|---|---|
+| this data directory has bound to the user's daemon before (a recorded pin for the well-known socket) | the user's daemon, **whether or not it is running now** | its human |
+| no such record; the socket is there, passes checks 1 to 4 and answers within 2 s | the user's daemon | its human |
+| no such record; no socket, or a stale one (connection refused); and this data directory has a child's store, or an `icanhazd` is found (`--plugins-icanhaz-bin`, beside `witm`, on `PATH`) | a child | the install (m70) |
+| none of the above | no icanhaz: as `off`, said once at warn with the two ways out | witm grants what it serves itself; inference and the annotator are not offered |
+
+A socket that is there and fails a check is not "absent": the warning
+names the check and the fix, and the start goes on as if there were no
+user daemon (a child, or none). Falling to a child there is safe: the
+child lives in witm's own `0700` directory and trusts nothing of the
+path that failed.
+
+**Never down by itself.** The order user's daemon, child, none is an
+order of who controls a plugin's grants: a human at the tray, the
+operator on the child's socket, nobody. If `auto` stepped down whenever
+the stronger daemon was missing, a revocation would last until the tray
+was next closed: revoke the annotator at the tray, restart the proxy with
+the tray off, and a child approves the manifest again. So:
+
+- Once a session with the user's daemon has been proved, the pin is
+  recorded (it already is: `PinStore::confirm`), and from then on `auto`
+  on this data directory *is* "the user's daemon". Its absence is an
+  outage, handled as connect mode handles one: the saved mirror serves
+  under the lease (`--plugins-icanhaz-lease`, default 0: trust the copy),
+  calls that need the daemon fail as results, new grants wait.
+- Once a child has run in this data directory (its store exists), a
+  missing `icanhazd` binary is an outage too, not a reason to run as
+  `off`.
+- Up is allowed: a data directory that ran a child binds to the user's
+  daemon at the first start that finds one. The plugins' grants are asked
+  again there, of the human; the child's store stays on disk, unused and
+  unmigrated.
+- The operator steps down on purpose with `--plugins-icanhaz child` (or
+  `off`), which is theirs to do; the log line says the recorded daemon is
+  being ignored.
+
+**While the proxy runs.** The choice does not change until the next
+start.
+
+- *The user's daemon goes away:* as connect mode today. Calls redial on
+  use; every reconnect proves both identities again; the mirror and the
+  lease decide what plugins may do meanwhile; a daemon that returns with
+  another identity is refused, said once, and waits for
+  `--plugins-icanhaz-pin`.
+- *The user's daemon appears while a child serves:* nothing. Moving
+  grants between daemons under running plugins would need a consent round
+  at the tray and an atomic swap of the mirror; a restart does it
+  plainly. witm does not watch the socket.
+- *The child dies:* as before (not restarted; the mirror and the lease).
+- *The human refuses witm's registration at the tray:* that is an answer,
+  not an absence. Plugins hold nothing at the daemon and the log says so;
+  no child is started behind the human's back. `child` is the way out.
+
+### The shipped components travel with the binary
+
+`icanhaz-host` embeds the seven shipped components (filesystem, process,
+terminal, watch, workspace, inference, annotate: about 950 KiB together)
+with `include_bytes!`, from the files `scripts/build-wasm.sh` builds. Its
+build script copies each into `OUT_DIR` and tells cargo to rerun when one
+changes; a component that is not built yet is embedded as absent with a
+`cargo:warning`, and the daemon then says "not shipped in this build" for
+it at start, as it says "not readable" today. At run time
+`$ICANHAZ_CAPABILITIES_DIR` still wins (developing a capability without
+rebuilding the daemon); with it unset the embedded bytes are used and no
+path of the build tree is read. Embedded, not installed beside the
+binary: one file to copy, nothing to find, and a megabyte.
+
+The tray takes the same `Option<PathBuf>`.
+
+Proof: `src/scripts/check-packaged.sh` copies the built `witm`,
+`icanhazd` and `icanhaz` to a fresh directory outside the repository,
+enters a mount namespace with an empty tmpfs over the repository (and
+over the builder's worktree), and there: starts `icanhazd`, sees every
+shipped component register, annotates one item under `echo`; then runs
+`witm run` with no icanhaz flag and no user daemon, sees it resolve to a
+child that serves the annotator; then with neither daemon nor binary,
+sees it start and say so.
+
+### Hostile parties
+
+- **A local process of another uid** cannot create or replace anything
+  under a `0700` home of the user's, cannot pass the peer-uid check, and
+  cannot make `auto` step down: making the user's daemon unreachable only
+  makes it an outage. If the home is writable by others the path is not
+  trusted at all.
+- **A local process of the same uid** is inside the boundary, as before:
+  it can read witm's key and the daemon's store.
+- **A web page, a remote peer, a plugin**: nothing new listens anywhere;
+  `auto` makes one outbound connect to a Unix socket. The child is
+  mission 6's child.
+- **A hostile site that can make the tray crash** (it cannot reach it,
+  but suppose): no step down, by the rule above.
+- **Whoever sets witm's environment** (`HOME`, `ICANHAZ_DATA_DIR`,
+  `PATH`) chooses the daemon and the child binary: that is the operator.
+  The resolved binary path is logged absolutely at start.
+
+### What tests must show
+
+`auto` with: nothing (resolves to none, starts, one warning); only a
+binary (child); a running daemon in a temporary home (bound, pin
+recorded); then the same home with the daemon stopped (still "the user's
+daemon", plugins served from the mirror, no child process started); a
+socket with group access, a directory writable by others, an identity
+file that does not match the daemon (each refused with its sentence, a
+child started); `embedded` refused. The mission-6 body
+(`grants_are_held_at_…`) runs in `auto` resolved both ways. No test
+reads the developer's real `~/.icanhaz`: the test harness's default mode
+stays `off`, and tests of `auto` name a temporary home.
