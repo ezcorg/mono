@@ -84,6 +84,21 @@ const CHILD_STORE: &str = "icanhaz.db";
 /// Resolve `auto` from what is present now.
 pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
     let socket = icanhaz_client::home::socket_in(search.home);
+    // A relative home (no `HOME`: `./.icanhaz`) names a different daemon in
+    // every directory witm is started in: not the user's, and no pin is
+    // looked up or recorded for it.
+    if !search.home.is_absolute() {
+        let warnings = vec![format!(
+            "icanhaz: the icanhaz home {} is relative, so what it names depends on the \
+             directory witm was started in: not trusted. witmproxy goes on as if there were no \
+             user's daemon (set HOME, or ICANHAZ_DATA_DIR to an absolute path)",
+            search.home.display()
+        )];
+        return without_user_daemon(search, "the icanhaz home is relative".to_string(), warnings);
+    }
+    // The pin is keyed by the canonical socket path
+    // (`icanhaz_client::normalized_address`), so `x/../.icanhaz` or a
+    // symlink to the home finds what the plain spelling recorded.
     let url = format!("unix:{}", socket.display());
     let pins = PinFile::new(search.instance_root, &url).context("open witmproxy's pins")?;
     if let Some(identity) = pins.recorded().context("read the recorded pin")? {

@@ -343,3 +343,67 @@ async fn a_named_binary_that_is_missing_is_a_failed_start() {
         "{err:#}"
     );
 }
+
+/// "Never down" does not depend on how the home is spelled (critique A3):
+/// the pin is keyed by the canonical home joined with the socket's name, so
+/// a pin recorded under one spelling is found under another (`x/../home`,
+/// a symlink to it), and `auto` treats the daemon as the user's (an outage,
+/// here: none runs) instead of starting a child.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pin_recorded_under_one_spelling_of_the_home_is_found_under_another() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(dir.path().join("x")).expect("x");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&home, &link).expect("symlink");
+    let dotted = dir.path().join("x").join("..").join("home");
+    let identity = ezcap::Keypair::generate().expect("a key").public();
+    let spellings = [home.clone(), dotted, link];
+    for recorded_as in &spellings {
+        let _ = std::fs::remove_file(root.join(icanhaz::PINS_FILE));
+        std::fs::create_dir_all(&root).expect("root");
+        let url = format!(
+            "unix:{}",
+            icanhaz_client::home::socket_in(recorded_as).display()
+        );
+        icanhaz::PinFile::new(&root, &url)
+            .expect("pins")
+            .set(&identity)
+            .expect("pinned");
+        for found_as in &spellings {
+            let resolution = resolve(found_as, &root, Some(&icanhazd())).await;
+            assert!(
+                matches!(resolution.to, Resolved::UserDaemon { recorded: true, .. }),
+                "recorded as {}, found as {}: {resolution:?}",
+                recorded_as.display(),
+                found_as.display()
+            );
+        }
+    }
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&spellings[2]))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none");
+    assert!(running.daemon.is_none(), "no child started");
+}
+
+/// A relative icanhaz home is not trusted: what it names depends on the
+/// directory witm was started in (critique A3).
+#[tokio::test]
+async fn a_relative_home_is_not_trusted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let resolution = resolve(Path::new("relative/.icanhaz"), &root, None).await;
+    assert_eq!(resolution.to, Resolved::None, "{resolution:?}");
+    assert!(
+        resolution
+            .warnings
+            .iter()
+            .any(|w| w.contains("is relative")),
+        "{:?}",
+        resolution.warnings
+    );
+}

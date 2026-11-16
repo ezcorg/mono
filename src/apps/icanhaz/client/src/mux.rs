@@ -215,10 +215,29 @@ fn ip_literal(url: &str) -> anyhow::Result<std::net::SocketAddr> {
 /// One spelling per daemon address, for what is keyed by address (an
 /// application's pins): `ws://<ip>:<port>` with the port explicit, an IPv6
 /// address in its canonical form and brackets, no path and no trailing
-/// `/`; `unix:<path>` as given.
+/// `/`; `unix:<path>` with the socket's directory canonical (`..`, `.` and
+/// symlinks resolved, [`std::fs::canonicalize`]) and the socket's name
+/// joined to it, so a pin recorded under one spelling of a home is found
+/// under another. The socket itself need not exist (a daemon that is down
+/// keeps its pin); a directory that does not exist yet is kept as given. A
+/// relative path is refused: what it names depends on the directory the
+/// process was started in.
 pub fn normalized_address(url: &str) -> anyhow::Result<String> {
     Ok(match dial_of(url).context("read the daemon's address")?.0 {
-        Dial::Unix(path) => format!("unix:{}", path.display()),
+        Dial::Unix(path) => {
+            anyhow::ensure!(
+                path.is_absolute(),
+                "`{url}`: a socket is named by an absolute path; a relative one names a \
+                 different socket in every directory"
+            );
+            let canonical = match (path.parent(), path.file_name()) {
+                (Some(dir), Some(name)) => std::fs::canonicalize(dir)
+                    .map(|dir| dir.join(name))
+                    .unwrap_or_else(|_| path.clone()),
+                _ => path.clone(),
+            };
+            format!("unix:{}", canonical.display())
+        }
         Dial::Tcp(addr) => format!("ws://{addr}"),
     })
 }
@@ -806,9 +825,16 @@ mod authority_tests {
             ("ws://127.0.0.1", "ws://127.0.0.1:80"),
             ("ws://[0:0::1]:7777", "ws://[::1]:7777"),
             ("unix:/run/x.sock", "unix:/run/x.sock"),
+            ("unix:/run/../run/./x.sock", "unix:/run/x.sock"),
+            // A directory that does not exist is kept as given.
+            (
+                "unix:/no-such-dir-here/x.sock",
+                "unix:/no-such-dir-here/x.sock",
+            ),
         ] {
             assert_eq!(super::normalized_address(spelled).expect("valid"), normal);
         }
+        assert!(super::normalized_address("unix:relative/x.sock").is_err());
         for (url, loopback) in [
             ("unix:/run/x.sock", true),
             ("ws://127.0.0.1:7777", true),
