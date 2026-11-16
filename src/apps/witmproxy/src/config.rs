@@ -754,9 +754,13 @@ pub struct PluginConfig {
     /// How witmproxy reaches icanhaz, which decides at install time which of
     /// the capabilities a plugin wants it gets (the human sees each one at
     /// the tray, may narrow its scope, and witmproxy enforces the result)
-    /// and holds plugin settings. `off` (or unset): no daemon, every wanted
-    /// capability granted as proposed. `child`: an `icanhazd` this process
-    /// starts and stops. `unix:<path>` or `ws://host:port`: a
+    /// and holds plugin settings. `auto` (or unset): the user's daemon (the
+    /// tray, `icanhazd`) at `<icanhaz home>/icanhazd.sock` if it is there and
+    /// trusted, or if this data directory bound to it before (then whether
+    /// or not it runs now); else a child, if one ran here before or an
+    /// `icanhazd` is found; else none, said once. Chosen at start, logged
+    /// with the reason. `off`: no daemon, every wanted capability granted as
+    /// proposed. `child`: an `icanhazd` this process starts and stops. `unix:<path>` or `ws://host:port`: a
     /// daemon someone else runs (the tray app, `icanhazd`), by its socket
     /// or on loopback; witmproxy registers there once (consent at the
     /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
@@ -780,25 +784,25 @@ pub struct PluginConfig {
     )]
     pub plugin_dir_restrict: bool,
 
-    /// child: the daemon's data directory (its store, components
+    /// auto, child: the child's data directory (its store, components
     /// and jail). Unset: `<instance root>/icanhaz`. ws://, unix:: where the
     /// daemon keeps its data, for its identity file.
     #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
     pub icanhaz_dir: Option<PathBuf>,
 
-    /// child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
+    /// auto, child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
     /// `PATH`.
     #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
     pub icanhaz_bin: Option<PathBuf>,
 
-    /// child: a TCP port where other clients (the `icanhaz`
+    /// auto, child: a TCP port where other clients (the `icanhaz`
     /// command line) reach the daemon; loopback only. Unset: none (a child
     /// is reached over the Unix socket `<dir>/icanhazd.sock`, which the
     /// command line takes as `--daemon unix:<path>`).
     #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
     pub icanhaz_bind: Option<String>,
 
-    /// child: how the daemon decides. `auto` (unset): approve what
+    /// auto, child: how a child decides. `auto` (unset): approve what
     /// witmproxy's installed plugins ask for, `inference` and the annotator
     /// included (the install is the consent), and the operator's
     /// configuration on a child's own socket; refuse every other request.
@@ -806,7 +810,7 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
 
-    /// ws://, unix:: trust the daemon at that address as this identity (its
+    /// auto, ws://, unix:: trust the daemon at that address as this identity (its
     /// base64url public key, which `icanhaz identity` prints where it runs),
     /// replacing any identity recorded for it. Without it, witmproxy trusts
     /// the identity it recorded once a daemon proved it, else the identity
@@ -820,7 +824,7 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-iroh-bind", env = "PLUGINS_ICANHAZ_IROH_BIND")]
     pub icanhaz_iroh_bind: Option<String>,
 
-    /// child, ws://, unix:: how many seconds witmproxy's copy of
+    /// auto, child, ws://, unix:: how many seconds witmproxy's copy of
     /// its plugins' grants is trusted after icanhaz last answered. The
     /// default, 0, trusts it for as long as the daemon is away, so a filter
     /// keeps working through an outage; a positive lease fails closed
@@ -829,7 +833,7 @@ pub struct PluginConfig {
     #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
     pub icanhaz_lease: Option<u64>,
 
-    /// child, ws://, unix:: the most milliseconds one call a plugin
+    /// auto, child, ws://, unix:: the most milliseconds one call a plugin
     /// makes on a capability icanhaz serves (`inference`, `annotator`) may
     /// take, a whole streamed completion included (default: 60000). Past it
     /// the call is `unreachable`; the plugin's own event timeout usually
@@ -1394,9 +1398,13 @@ pub struct PluginScopedConfig {
     /// How witmproxy reaches icanhaz, which decides at install time which of
     /// the capabilities a plugin wants it gets (the human sees each one at
     /// the tray, may narrow its scope, and witmproxy enforces the result)
-    /// and holds plugin settings. `off` (or unset): no daemon, every wanted
-    /// capability granted as proposed. `child`: an `icanhazd` this process
-    /// starts and stops. `unix:<path>` or `ws://host:port`: a
+    /// and holds plugin settings. `auto` (or unset): the user's daemon (the
+    /// tray, `icanhazd`) at `<icanhaz home>/icanhazd.sock` if it is there and
+    /// trusted, or if this data directory bound to it before (then whether
+    /// or not it runs now); else a child, if one ran here before or an
+    /// `icanhazd` is found; else none, said once. Chosen at start, logged
+    /// with the reason. `off`: no daemon, every wanted capability granted as
+    /// proposed. `child`: an `icanhazd` this process starts and stops. `unix:<path>` or `ws://host:port`: a
     /// daemon someone else runs (the tray app, `icanhazd`), by its socket
     /// or on loopback; witmproxy registers there once (consent at the
     /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
@@ -1405,25 +1413,25 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
-    /// child: the daemon's data directory (its store, components
+    /// auto, child: the child's data directory (its store, components
     /// and jail). Unset: `<instance root>/icanhaz`. ws://, unix:: where the
     /// daemon keeps its data, for its identity file.
     #[arg(long = "plugins-icanhaz-dir", env = "PLUGINS_ICANHAZ_DIR")]
     pub icanhaz_dir: Option<PathBuf>,
 
-    /// child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
+    /// auto, child: the daemon binary. Unset: `icanhazd` beside `witm`, else on
     /// `PATH`.
     #[arg(long = "plugins-icanhaz-bin", env = "PLUGINS_ICANHAZ_BIN")]
     pub icanhaz_bin: Option<PathBuf>,
 
-    /// child: a TCP port where other clients (the `icanhaz`
+    /// auto, child: a TCP port where other clients (the `icanhaz`
     /// command line) reach the daemon; loopback only. Unset: none (a child
     /// is reached over the Unix socket `<dir>/icanhazd.sock`, which the
     /// command line takes as `--daemon unix:<path>`).
     #[arg(long = "plugins-icanhaz-bind", env = "PLUGINS_ICANHAZ_BIND")]
     pub icanhaz_bind: Option<String>,
 
-    /// child: how the daemon decides. `auto` (unset): approve what
+    /// auto, child: how a child decides. `auto` (unset): approve what
     /// witmproxy's installed plugins ask for, `inference` and the annotator
     /// included (the install is the consent), and the operator's
     /// configuration on a child's own socket; refuse every other request.
@@ -1431,7 +1439,7 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-consent", env = "PLUGINS_ICANHAZ_CONSENT")]
     pub icanhaz_consent: Option<String>,
 
-    /// ws://, unix:: trust the daemon at that address as this identity (its
+    /// auto, ws://, unix:: trust the daemon at that address as this identity (its
     /// base64url public key, which `icanhaz identity` prints where it runs),
     /// replacing any identity recorded for it. Without it, witmproxy trusts
     /// the identity it recorded once a daemon proved it, else the identity
@@ -1445,7 +1453,7 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-iroh-bind", env = "PLUGINS_ICANHAZ_IROH_BIND")]
     pub icanhaz_iroh_bind: Option<String>,
 
-    /// child, ws://, unix:: how many seconds witmproxy's copy of
+    /// auto, child, ws://, unix:: how many seconds witmproxy's copy of
     /// its plugins' grants is trusted after icanhaz last answered. The
     /// default, 0, trusts it for as long as the daemon is away, so a filter
     /// keeps working through an outage; a positive lease fails closed
@@ -1454,7 +1462,7 @@ pub struct PluginScopedConfig {
     #[arg(long = "plugins-icanhaz-lease", env = "PLUGINS_ICANHAZ_LEASE")]
     pub icanhaz_lease: Option<u64>,
 
-    /// child, ws://, unix:: the most milliseconds one call a plugin
+    /// auto, child, ws://, unix:: the most milliseconds one call a plugin
     /// makes on a capability icanhaz serves (`inference`, `annotator`) may
     /// take, a whole streamed completion included (default: 60000). Past it
     /// the call is `unreachable`; the plugin's own event timeout usually
@@ -1476,7 +1484,7 @@ impl PluginScopedConfig {
     /// The icanhaz settings, as `plugins::icanhaz` reads them.
     pub fn icanhaz(&self) -> IcanhazOptions {
         IcanhazOptions {
-            mode: self.icanhaz.clone(),
+            mode: icanhaz_mode(self.icanhaz.as_deref()),
             dir: self.icanhaz_dir.clone(),
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),
@@ -1489,12 +1497,24 @@ impl PluginScopedConfig {
     }
 }
 
+/// `--plugins-icanhaz` as configured. Unset is `auto` for `witm`, but `off`
+/// in witmproxy's own tests: whatever config a test builds, no test starts
+/// looking at the developer's own icanhaz home or starts a child it did not
+/// ask for. Tests of `auto` name it, and a temporary home.
+fn icanhaz_mode(configured: Option<&str>) -> Option<String> {
+    match configured {
+        Some(mode) => Some(mode.to_string()),
+        None if cfg!(test) => Some("off".to_string()),
+        None => None,
+    }
+}
+
 /// How witmproxy reaches icanhaz, as configured (`--plugins-icanhaz*`), the
 /// same whether a command took them from [`PluginConfig`] or
 /// [`PluginScopedConfig`]. Interpreted by `plugins::icanhaz`.
 #[derive(Clone, Debug, Default)]
 pub struct IcanhazOptions {
-    /// `--plugins-icanhaz`: `off`, `child`, a `ws://` URL, a `unix:` socket
+    /// `--plugins-icanhaz`: `auto`, `off`, `child`, a `ws://` URL, a `unix:` socket
     /// or an `iroh:` locator.
     pub mode: Option<String>,
     /// `--plugins-icanhaz-dir`: an owned daemon's data directory.
@@ -1522,7 +1542,7 @@ impl PluginConfig {
     /// The icanhaz settings, as `plugins::icanhaz` reads them.
     pub fn icanhaz(&self) -> IcanhazOptions {
         IcanhazOptions {
-            mode: self.icanhaz.clone(),
+            mode: icanhaz_mode(self.icanhaz.as_deref()),
             dir: self.icanhaz_dir.clone(),
             bin: self.icanhaz_bin.clone(),
             bind: self.icanhaz_bind.clone(),

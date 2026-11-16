@@ -451,15 +451,14 @@ async fn reload(
 }
 
 /// The Unix domain socket a daemon serves in its data directory.
-pub const UNIX_SOCKET: &str = "icanhazd.sock";
+pub const UNIX_SOCKET: &str = icanhaz_client::home::SOCKET;
 
 /// The data directory a daemon with no other told uses: the store's
 /// (`~/.icanhaz`, or the directory of `$ICANHAZ_DB`).
 pub fn default_data_dir() -> PathBuf {
-    Store::default_path()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+    // The one rule every program shares (`icanhaz_client::home`), and the
+    // directory of `Store::default_path()`.
+    icanhaz_client::home::default_home()
 }
 
 /// Where a daemon with its data in `data_dir` serves its Unix socket:

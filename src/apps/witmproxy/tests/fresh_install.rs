@@ -53,6 +53,10 @@ impl Machine {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
             .env("WITM_USER", "1")
+            // The harness's icanhaz mode is `off`, as in the library's
+            // tests: `auto`, the default, would start the `icanhazd` built
+            // beside this `witm`.
+            .env("PLUGINS_ICANHAZ", "off")
             // No network: the update checks would reach GitHub.
             .env("UPDATE_CLI_UPDATE_WARNING", "false")
             .env("UPDATE_AUTO_UPDATE", "false")

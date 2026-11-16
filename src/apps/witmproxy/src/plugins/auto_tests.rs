@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `--plugins-icanhaz auto` (`docs/agent-2026-11-13/modes.md`, "Mission 7",
+//! "What tests must show"): what it resolves to with nothing, with only a
+//! binary, with a user's daemon in a temporary home (bound, then the same
+//! home with the daemon stopped), with a user's daemon that fails each
+//! check; and the mission-6 grants body under `auto` resolved both ways.
+//!
+//! Every test names a temporary icanhaz home and its own `PATH`
+//! (`StartOverrides`), so none reads the developer's `~/.icanhaz` or finds
+//! an `icanhazd` it did not name.
+
+use std::ffi::OsStr;
+use std::path::Path;
+
+use super::*;
+use crate::plugins::icanhaz_auto::{self, Resolved, Search};
+use crate::plugins::icanhaz_daemon::Daemon;
+
+/// `auto`, the child's binary named or not.
+fn auto(bin: Option<PathBuf>) -> IcanhazOptions {
+    IcanhazOptions {
+        mode: Some("auto".to_string()),
+        bin,
+        ..Default::default()
+    }
+}
+
+/// The overrides of every test here: the store key, a temporary home, an
+/// empty `PATH`.
+fn at(home: &Path) -> StartOverrides {
+    StartOverrides {
+        home: Some(home.to_path_buf()),
+        path: Some("".into()),
+        ..overrides()
+    }
+}
+
+/// What `auto` resolves to for `home` and `root` now.
+async fn resolve(home: &Path, root: &Path, bin: Option<&Path>) -> icanhaz_auto::Resolution {
+    icanhaz_auto::resolve(&Search {
+        home,
+        instance_root: root,
+        child_dir: &root.join("icanhaz"),
+        bin,
+        path: Some(OsStr::new("")),
+    })
+    .await
+    .expect("resolves")
+}
+
+#[tokio::test]
+async fn auto_with_nothing_starts_without_icanhaz_and_says_so_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let resolution = resolve(&home, &root, None).await;
+    assert_eq!(resolution.to, Resolved::None);
+    assert_eq!(resolution.warnings.len(), 1, "{:?}", resolution.warnings);
+    assert!(
+        resolution.warnings[0].contains("--plugins-icanhaz-bin"),
+        "names the ways out: {:?}",
+        resolution.warnings
+    );
+    let running = icanhaz::start_with(&auto(None), &root, &at(&home))
+        .await
+        .expect("witm starts");
+    assert!(running.is_none(), "as `off`");
+}
+
+#[tokio::test]
+async fn auto_with_only_a_binary_starts_a_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("icanhazd starts")
+        .expect("not none");
+    let resolution = running.resolution.clone().expect("auto");
+    assert!(
+        matches!(resolution.to, Resolved::Child { bin: Some(_) }),
+        "{resolution:?}"
+    );
+    assert!(resolution.warnings.is_empty(), "{:?}", resolution.warnings);
+    assert!(matches!(running.daemon, Some(Daemon::Child(_))));
+    running.daemon.expect("a child").stop().await;
+}
+
+#[tokio::test]
+async fn embedded_is_refused_naming_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = IcanhazOptions {
+        mode: Some("embedded".to_string()),
+        ..Default::default()
+    };
+    let err = icanhaz::start_with(&options, dir.path(), &at(&dir.path().join("home")))
+        .await
+        .err()
+        .expect("refused");
+    assert!(format!("{err:#}").contains("use `child`"), "{err:#}");
+}
+
+/// A user's daemon in a temporary home: `auto` binds to it (no child, even
+/// with a binary at hand), its pin is recorded, and a plugin's grants are
+/// held there. Then the same home with the daemon stopped: still the user's
+/// daemon (an outage), the plugin served from witmproxy's saved copy, and
+/// no child started.
+#[tokio::test]
+async fn auto_binds_to_the_users_daemon_and_stays_bound_when_it_stops() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let daemon = tray_daemon(&home).await;
+    let socket = icanhaz_client::home::socket_in(&home);
+    assert_eq!(daemon.ready().unix.as_deref(), Some(socket.as_path()));
+    let options = auto(Some(icanhazd()));
+    let running = icanhaz::start_with(&options, &root, &at(&home))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert_eq!(
+        running.resolution.as_ref().map(|r| r.to.clone()),
+        Some(Resolved::UserDaemon {
+            socket: socket.clone(),
+            recorded: false
+        })
+    );
+    assert!(running.daemon.is_none(), "no child");
+    let pins = std::fs::read_to_string(root.join(icanhaz::PINS_FILE)).expect("pinned");
+    assert!(
+        pins.contains(&daemon.ready().identity.to_string()),
+        "the proved identity is recorded for the well-known socket: {pins}"
+    );
+    // A plugin's grants, held at the user's daemon and saved.
+    let (db, _db_dir) = create_db().await;
+    let registry_over = |icanhaz: Icanhaz| {
+        let mut registry =
+            PluginRegistry::new(db.clone(), Runtime::try_default().expect("runtime"))
+                .expect("registry");
+        registry.set_icanhaz(Some(icanhaz));
+        registry
+    };
+    let first = registry_over(running.icanhaz.clone());
+    let id = install(&first, &test_component_path().expect("built"), false).await;
+    let subject = first.plugins().get(&id).expect("installed").subject();
+    first.mirror().expect("a mirror").save().await;
+    drop(first);
+    drop(running);
+    daemon.stop().await;
+
+    // The same home, the daemon stopped: the recorded pin makes it the
+    // user's daemon still, and its absence an outage.
+    let resolution = resolve(&home, &root, Some(&icanhazd())).await;
+    assert_eq!(
+        resolution.to,
+        Resolved::UserDaemon {
+            socket: socket.clone(),
+            recorded: true
+        }
+    );
+    let running = icanhaz::start_with(&options, &root, &at(&home))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none");
+    assert!(running.daemon.is_none(), "no child started");
+    assert!(
+        !root.join("icanhaz").join("icanhaz.db").exists(),
+        "no child's store either"
+    );
+    let again = registry_over(running.icanhaz.clone());
+    again.load_plugins().await.expect("loaded");
+    assert!(again.load_saved_grants().await.expect("loaded") > 0);
+    assert!(
+        again
+            .mirror()
+            .expect("a mirror")
+            .enforces(&subject, &CapabilityKind::LocalStorage),
+        "the plugin is served from the saved copy"
+    );
+}
+
+/// A user's daemon whose socket or home fails a check, or whose identity
+/// file names another key: each refused with its sentence, and a child
+/// started in its place (in witmproxy's own `0700` directory, trusting
+/// nothing of the path that failed).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_users_daemon_that_fails_a_check_is_refused_and_a_child_starts() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chmod = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let another = ezcap::Keypair::generate().expect("a key").public();
+    type Spoil = Box<dyn Fn(&Path)>;
+    let cases: [(&str, Spoil, &str); 3] = [
+        (
+            "a socket with group access",
+            Box::new(move |home| chmod(&icanhaz_client::home::socket_in(home), 0o660)),
+            "gives its group or others access",
+        ),
+        (
+            "a home writable by others",
+            Box::new(move |home| chmod(home, 0o707)),
+            "writable by group or others",
+        ),
+        (
+            "an identity file naming another key",
+            Box::new(move |home| {
+                std::fs::write(home.join("identity.pub"), another.to_string()).expect("write")
+            }),
+            "does not prove the identity",
+        ),
+    ];
+    for (what, spoil, sentence) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+        let daemon = tray_daemon(&home).await;
+        spoil(&home);
+        let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+            .await
+            .unwrap_or_else(|e| panic!("{what}: witm starts: {e:#}"))
+            .expect("not none");
+        let resolution = running.resolution.clone().expect("auto");
+        assert!(
+            matches!(resolution.to, Resolved::Child { bin: Some(_) }),
+            "{what}: {resolution:?}"
+        );
+        assert_eq!(resolution.warnings.len(), 1, "{what}: {resolution:?}");
+        assert!(
+            resolution.warnings[0].contains(sentence),
+            "{what}: {:?}",
+            resolution.warnings
+        );
+        assert!(
+            matches!(running.daemon, Some(Daemon::Child(_))),
+            "{what}: a child"
+        );
+        assert!(
+            !std::fs::read_to_string(root.join(icanhaz::PINS_FILE))
+                .unwrap_or_default()
+                .contains(&daemon.ready().identity.to_string()),
+            "{what}: nothing recorded for the daemon that failed"
+        );
+        running.daemon.expect("a child").stop().await;
+        daemon.stop().await;
+    }
+}
+
+/// `auto` resolved to the user's daemon, as an [`Under`]: the daemon is the
+/// stand-in tray in a temporary home.
+async fn under_auto_users_daemon() -> Under {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let daemon = tray_daemon(&home).await;
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert!(running.daemon.is_none(), "the user's daemon, not a child");
+    let unix = unix_of(daemon.ready());
+    let key = icanhaz::application_key(&root).expect("witmproxy's key");
+    let tray = || {
+        Client::Mux(
+            MuxClient::authenticated(
+                &unix,
+                Session::new(APPLICATION, key.clone(), FixedPin(daemon.ready().identity)),
+            )
+            .expect("url"),
+        )
+    };
+    Under {
+        icanhaz: running.icanhaz,
+        tray: tray(),
+        grants: TrayGrants::Wire(tray()),
+        stranger: Some(Client::mux(&unix).expect("url")),
+        ws: None,
+        configure: Configure::Wire(Client::mux(&unix).expect("url")),
+        pid: None,
+        stop: Box::new(move || Box::pin(daemon.stop())),
+        _dir: dir,
+    }
+}
+
+/// `auto` resolved to a child (no user's daemon, the binary named), as an
+/// [`Under`].
+async fn under_auto_child() -> Under {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("icanhazd starts")
+        .expect("not none");
+    let daemon = running.daemon.expect("a child");
+    let ready = daemon.ready().clone();
+    let pid = match &daemon {
+        Daemon::Child(child) => child.pid(),
+    };
+    Under {
+        icanhaz: running.icanhaz,
+        tray: as_witmproxy(&root, &ready),
+        grants: TrayGrants::Wire(as_witmproxy(&root, &ready)),
+        stranger: Some(Client::mux(&unix_of(&ready)).expect("url")),
+        ws: None,
+        configure: Configure::Wire(Client::mux(&unix_of(&ready)).expect("url")),
+        pid,
+        stop: Box::new(move || Box::pin(daemon.stop())),
+        _dir: dir,
+    }
+}
+
+#[tokio::test]
+async fn grants_are_held_under_auto_resolved_to_the_users_daemon() {
+    the_daemon_holds_the_plugins_grants(under_auto_users_daemon().await, "auto: user's daemon")
+        .await;
+}
+
+#[tokio::test]
+async fn grants_are_held_under_auto_resolved_to_a_child() {
+    the_daemon_holds_the_plugins_grants(under_auto_child().await, "auto: child").await;
+}

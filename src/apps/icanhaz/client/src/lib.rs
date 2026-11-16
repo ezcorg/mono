@@ -50,6 +50,8 @@ use std::net::SocketAddr;
 use bytes::Bytes;
 use wrpc_transport::Invoke;
 
+/// The icanhaz home: where the user's daemon is, by one shared rule.
+pub mod home;
 mod local;
 mod mux;
 mod provide;

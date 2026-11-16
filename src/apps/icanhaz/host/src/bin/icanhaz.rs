@@ -667,11 +667,7 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
     match daemon {
         Some(url) => icanhaz_host::ws_client::MuxClient::connect_any_owner(url).await,
         None => {
-            // TODO(mission 7, item 2): the shared "icanhaz home directory"
-            // function `icanhaz-client` is to have, once it lands.
-            let dir = std::env::var_os("ICANHAZ_DATA_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(icanhaz_host::daemon::default_data_dir);
+            let dir = icanhaz_client::home::home();
             let socket = icanhaz_host::daemon::unix_socket_for(&dir).with_context(|| {
                 "no Unix socket on this platform: name the daemon with --daemon ws://…"
             })?;
@@ -1260,14 +1256,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Grants { cmd, daemon } => return grants(cmd, daemon.as_deref()).await,
         Cmd::Applications { cmd, daemon } => return applications(cmd, daemon.as_deref()).await,
         Cmd::Identity { dir } => {
-            let dir = dir
-                .or_else(|| std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from))
-                .unwrap_or_else(|| {
-                    icanhaz_host::store::Store::default_path()
-                        .parent()
-                        .map(std::path::Path::to_path_buf)
-                        .unwrap_or_default()
-                });
+            let dir = dir.unwrap_or_else(icanhaz_client::home::home);
             let identity = icanhaz_client::session::read_identity_file(&dir)
                 .context("read the daemon's identity file")?;
             println!("{identity}");

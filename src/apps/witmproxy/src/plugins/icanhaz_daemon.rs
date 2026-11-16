@@ -3,7 +3,9 @@
 //!
 //! `--plugins-icanhaz` says where the daemon is:
 //!
-//! - `off` (the default): nowhere; plugins get what they propose.
+//! - `auto` (the default): the user's daemon if there is one, else a child,
+//!   else none ([`crate::plugins::icanhaz_auto`]).
+//! - `off`: nowhere; plugins get what they propose.
 //! - `child`: an `icanhazd` this process starts, waits for, connects to over
 //!   a Unix domain socket in the daemon's data directory, and stops on
 //!   shutdown. The child exits by itself when its stdin closes, so a
@@ -60,6 +62,9 @@ const MAX_SOCKET_PATH: usize = 103;
 /// Where the daemon is (`--plugins-icanhaz`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// The default: the user's daemon, else a child, else none, resolved
+    /// once at start ([`crate::plugins::icanhaz_auto`]).
+    Auto,
     /// No daemon: plugins get what they propose, settings stay in
     /// witmproxy's database.
     Off,
@@ -73,11 +78,12 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Read `--plugins-icanhaz`. A bare URL (the flag's only form before
-    /// the modes) is still a URL.
+    /// Read `--plugins-icanhaz`; unset is `auto`. A bare URL (the flag's
+    /// only form before the modes) is still a URL.
     pub fn parse(value: Option<&str>) -> Result<Self> {
         match value.map(str::trim) {
-            None | Some("") | Some("off") => Ok(Mode::Off),
+            None | Some("") | Some("auto") => Ok(Mode::Auto),
+            Some("off") => Ok(Mode::Off),
             // Gone (mission 7): icanhaz is always a program of its own.
             Some("embedded") => anyhow::bail!(
                 "--plugins-icanhaz embedded is gone: icanhaz now always runs as its own program; \
@@ -89,7 +95,7 @@ impl Mode {
             }
             Some(locator) if locator.starts_with("iroh:") => Ok(Mode::Iroh(locator.to_string())),
             Some(other) => anyhow::bail!(
-                "--plugins-icanhaz `{other}`: expected off, child, a ws:// url, a \
+                "--plugins-icanhaz `{other}`: expected auto, off, child, a ws:// url, a \
                  unix: socket path or an iroh: locator"
             ),
         }
@@ -640,7 +646,8 @@ mod tests {
 
     #[test]
     fn the_modes_parse_and_an_old_url_is_still_a_url() {
-        assert_eq!(Mode::parse(None).ok(), Some(Mode::Off));
+        assert_eq!(Mode::parse(None).ok(), Some(Mode::Auto));
+        assert_eq!(Mode::parse(Some("auto")).ok(), Some(Mode::Auto));
         assert_eq!(Mode::parse(Some("off")).ok(), Some(Mode::Off));
         let gone = Mode::parse(Some("embedded")).expect_err("embedded is refused");
         assert!(format!("{gone}").contains("`child`"), "{gone}");

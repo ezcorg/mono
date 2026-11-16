@@ -125,6 +125,8 @@ pub(super) fn overrides() -> StartOverrides {
     StartOverrides {
         db_key: Some(DB_KEY.to_string()),
         child_env: Vec::new(),
+        home: None,
+        path: None,
     }
 }
 
@@ -1868,6 +1870,11 @@ async fn a_command_beside_a_running_child_uses_it() {
 /// proxy, under the daemons above.
 #[path = "inference_tests.rs"]
 mod inference;
+
+/// `auto`, the default mode: what it resolves to, and the grants body under
+/// it.
+#[path = "auto_tests.rs"]
+mod auto;
 
 /// The ytfilter plugin with the recorded YouTube fixtures, through the proxy
 /// over a daemon whose annotate rubric is rules (`echo`).

@@ -24,6 +24,7 @@ pub mod cel;
 pub mod decisions;
 pub mod grants;
 pub mod icanhaz;
+pub mod icanhaz_auto;
 pub mod icanhaz_daemon;
 pub mod limits;
 pub mod mirror;

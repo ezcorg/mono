@@ -63,6 +63,7 @@ use tracing::{info, warn};
 use crate::config::IcanhazOptions;
 use crate::plugins::capabilities::Capability as PluginCapability;
 use crate::plugins::grants;
+use crate::plugins::icanhaz_auto;
 use crate::plugins::icanhaz_daemon::{self as daemons, ConsentMode, Daemon, Mode};
 use crate::plugins::mirror::{Mirror, proposal_of};
 use crate::plugins::provided;
@@ -126,6 +127,9 @@ impl std::fmt::Debug for ReplyHook {
 pub struct Running {
     pub icanhaz: Icanhaz,
     pub daemon: Option<Daemon>,
+    /// What `auto` resolved to and why, when the mode was `auto` (what the
+    /// start logged).
+    pub resolution: Option<crate::plugins::icanhaz_auto::Resolution>,
 }
 
 /// What tests set when they bring a daemon up through [`start`]: the store
@@ -136,6 +140,12 @@ pub(crate) struct StartOverrides {
     /// Variables a child gets beside what it inherits (tests: a provider
     /// the operator would have set in witmproxy's environment).
     pub(crate) child_env: Vec<(String, String)>,
+    /// The icanhaz home `auto` looks in, instead of the process's
+    /// ([`icanhaz_client::home::home`]): no test reads the developer's own.
+    pub(crate) home: Option<std::path::PathBuf>,
+    /// The `PATH` `auto` looks for an `icanhazd` on, instead of the
+    /// process's.
+    pub(crate) path: Option<std::ffi::OsString>,
 }
 
 /// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
@@ -342,8 +352,8 @@ impl icanhaz_client::PinStore for PinFile {
 /// Where the identity file of the daemon at `url` is looked for when it
 /// runs on this machine, one rule: `--plugins-icanhaz-dir` when given, else
 /// the directory of a `unix:` socket (a daemon serves its socket in its data
-/// directory), else icanhaz's default data directory (`~/.icanhaz`, the
-/// tray's and a plain `icanhazd`'s).
+/// directory), else the icanhaz home (`~/.icanhaz`, the tray's and a plain
+/// `icanhazd`'s; [`icanhaz_client::home`]).
 pub fn identity_dir(url: &str, dir: Option<&Path>) -> std::path::PathBuf {
     if let Some(dir) = dir {
         return dir.to_path_buf();
@@ -354,10 +364,7 @@ pub fn identity_dir(url: &str, dir: Option<&Path>) -> std::path::PathBuf {
     {
         return parent.to_path_buf();
     }
-    icanhaz_broker::store::Store::default_path()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+    icanhaz_client::home::home()
 }
 
 /// A client for the daemon at `url` that somebody else runs (the tray), as
@@ -374,6 +381,7 @@ async fn connect_remote(
     dir: Option<&Path>,
     instance_root: &Path,
     serve: bool,
+    refusal: OnRefusal,
 ) -> Result<Icanhaz> {
     // Plain WebSocket is neither encrypted nor bound to the session the
     // handshake proves: beyond this machine, anyone on the path reads the
@@ -462,7 +470,25 @@ async fn connect_remote(
         Err(icanhaz_client::CallError::Unreachable(err))
             if icanhaz_client::session::is_refused(&err) =>
         {
-            return Err(err).with_context(|| format!("the icanhaz daemon at {url}"));
+            match refusal {
+                OnRefusal::Fatal => {
+                    return Err(err).with_context(|| format!("the icanhaz daemon at {url}"));
+                }
+                // Not a daemon `auto` has bound to before, and not the one
+                // its identity file names: the caller goes on as if there
+                // were no user's daemon.
+                OnRefusal::Auto { recorded: false } if answered_as(&err).is_some() => {
+                    return Err(err).with_context(|| format!("the icanhaz daemon at {url}"));
+                }
+                // An answer, not an absence (the human refused witmproxy,
+                // or the daemon this data directory bound to came back as
+                // another identity): no child is started behind its back,
+                // and plugins hold nothing at it until that changes.
+                OnRefusal::Auto { .. } => warn!(
+                    url,
+                    "the user's icanhaz daemon refused witmproxy ({err:#}): plugins hold                      nothing there until that changes, and no child is started in its place                      (`--plugins-icanhaz child` is the way out)"
+                ),
+            }
         }
         Err(err) => tracing::warn!(
             url,
@@ -474,20 +500,39 @@ async fn connect_remote(
         .with_provided(provided))
 }
 
+/// What [`connect_remote`] does when the daemon refuses witmproxy at start.
+#[derive(Clone, Copy, Debug)]
+enum OnRefusal {
+    /// The start fails (a daemon named explicitly).
+    Fatal,
+    /// `auto`'s user's daemon: an identity that is not the identity file's
+    /// fails (`recorded: false`, so the caller falls to a child); anything
+    /// else is said and the start goes on.
+    Auto { recorded: bool },
+}
+
+/// The identity a refusing daemon answered as, when that was the refusal.
+fn answered_as(err: &anyhow::Error) -> Option<ezcap::PublicKey> {
+    err.chain()
+        .find_map(|e| e.downcast_ref::<icanhaz_client::Refused>())
+        .and_then(|refused| refused.answered)
+}
+
 /// [`start`], for a one-off command (`witm plugin add`) beside a proxy that
-/// may be running: in the mode that owns a daemon (`child`),
+/// may be running: in the modes that may own a daemon (`child`, `auto`),
 /// when a daemon already answers on the data directory's socket (the
 /// running proxy's), this command connects to it as witmproxy, trusting the
 /// identity in that directory, rather than start a second daemon over the
 /// same store (host review F6). With nothing answering there it starts its
-/// own, as [`start`] does.
+/// own, as [`start`] does (`auto` resolving as at a proxy's start, by the
+/// same function).
 pub async fn start_for_command(
     options: &IcanhazOptions,
     instance_root: &Path,
 ) -> Result<Option<Running>> {
     let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
     #[cfg(unix)]
-    if matches!(mode, Mode::Child) {
+    if matches!(mode, Mode::Child | Mode::Auto) {
         let dir = options
             .dir
             .clone()
@@ -499,13 +544,21 @@ pub async fn start_for_command(
             // Not serving: the running proxy serves, and a declare with
             // `serve` from here would move the daemon's route to this
             // short-lived socket.
-            let running = connect_remote(&url, None, Some(&dir), instance_root, false)
-                .await
-                .context("connect to the running icanhaz daemon")?;
+            let running = connect_remote(
+                &url,
+                None,
+                Some(&dir),
+                instance_root,
+                false,
+                OnRefusal::Fatal,
+            )
+            .await
+            .context("connect to the running icanhaz daemon")?;
             let lease = Duration::from_secs(options.lease.unwrap_or(0));
             return Ok(Some(Running {
                 icanhaz: running.with_lease(lease),
                 daemon: None,
+                resolution: None,
             }));
         }
     }
@@ -646,6 +699,7 @@ async fn start_serving(
                 .with_lease(lease)
                 .with_inference_timeout(inference_timeout),
             daemon: running.daemon,
+            resolution: running.resolution,
         }))
 }
 
@@ -655,30 +709,21 @@ async fn start_mode(
     overrides: &StartOverrides,
     serve: bool,
 ) -> Result<Option<Running>> {
-    let serving = || async {
-        if serve {
-            provided::Serving::start()
-                .await
-                .map(|serving| Some(Arc::new(serving)))
-                .context("serve witmproxy's interfaces")
-        } else {
-            Ok(None)
-        }
-    };
     let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
     let dir = options
         .dir
         .clone()
         .unwrap_or_else(|| instance_root.join("icanhaz"));
-    // The bind and the consent are an owned daemon's: read (and refused if
-    // malformed) only when there is one.
-    let consent =
-        || ConsentMode::parse(options.consent.as_deref()).context("read --plugins-icanhaz-consent");
-    let bind = |default| {
-        daemons::parse_bind(options.bind.as_deref(), default).context("read --plugins-icanhaz-bind")
-    };
+    let home = overrides
+        .home
+        .clone()
+        .unwrap_or_else(icanhaz_client::home::home);
     match mode {
-        Mode::Off => Ok(None),
+        Mode::Auto => start_auto(options, instance_root, overrides, serve, &home, &dir).await,
+        Mode::Off => {
+            stepping_down(instance_root, &home, "off");
+            Ok(None)
+        }
         Mode::Remote(url) => Ok(Some(Running {
             icanhaz: connect_remote(
                 &url,
@@ -686,10 +731,12 @@ async fn start_mode(
                 options.dir.as_deref(),
                 instance_root,
                 serve,
+                OnRefusal::Fatal,
             )
             .await
             .context("connect to the icanhaz daemon")?,
             daemon: None,
+            resolution: None,
         })),
         #[cfg(feature = "remote")]
         Mode::Iroh(locator) => Ok(Some(Running {
@@ -702,6 +749,7 @@ async fn start_mode(
             .await
             .context("connect to the icanhaz daemon over iroh")?,
             daemon: None,
+            resolution: None,
         })),
         #[cfg(not(feature = "remote"))]
         Mode::Iroh(locator) => anyhow::bail!(
@@ -709,55 +757,225 @@ async fn start_mode(
              (rebuild with --features remote)"
         ),
         Mode::Child => {
-            // witmproxy itself connects over the child's Unix socket; a TCP
-            // port is served only when the operator names one, for the
-            // command line.
-            let tcp = bind(None).context("read the child's TCP listener")?;
-            let key = application_key(instance_root).context("load witmproxy's key")?;
-            let bin = daemons::daemon_binary(options.bin.as_deref());
-            let extra: Vec<(&str, std::ffi::OsString)> = overrides
-                .db_key
-                .iter()
-                .map(|key| ("ICANHAZ_DB_KEY", key.into()))
-                .chain(
-                    overrides
-                        .child_env
-                        .iter()
-                        .map(|(name, value)| (name.as_str(), value.into())),
-                )
-                .collect();
-            let serving = serving().await?;
-            let child = daemons::ChildDaemon::start_serving(
-                &bin,
-                &dir,
-                tcp,
-                consent().context("read the child's consent")?,
-                Some(&key),
-                &extra,
-                serving.as_ref().map(|s| (s.server(), declaration(true))),
+            stepping_down(instance_root, &home, "child");
+            let bin = icanhaz_auto::find_daemon_binary(
+                options.bin.as_deref(),
+                path_of(overrides).as_deref(),
             )
-            .await
-            .context("start the icanhaz daemon as a child")?;
-            // The first session now: a child that is not the one started, or
-            // will not have witmproxy's key, is a failed start, not a
-            // surprise at the first plugin.
-            let client = child.client();
-            if let Err(err) = Client::call(SESSION_DEADLINE, client.establish()).await {
-                child.stop().await;
-                return Err(anyhow::Error::new(err))
-                    .context("prove witmproxy's key to the icanhaz daemon it started");
-            }
-            // witmproxy is an application on this socket, so plugin settings
-            // are declared and kept at the child, where only witmproxy's own
-            // session reaches them.
-            Ok(Some(Running {
-                icanhaz: Icanhaz::new(Client::Mux(client))
-                    .with_identity(&child.ready().identity)
-                    .with_provided(serving),
-                daemon: Some(Daemon::Child(child)),
-            }))
+            .unwrap_or_else(|| daemons::daemon_binary(options.bin.as_deref()));
+            start_child(options, instance_root, overrides, serve, &bin, &dir)
+                .await
+                .map(Some)
         }
     }
+}
+
+/// The `PATH` an `icanhazd` is looked for on.
+fn path_of(overrides: &StartOverrides) -> Option<std::ffi::OsString> {
+    overrides.path.clone().or_else(|| std::env::var_os("PATH"))
+}
+
+/// An operator who names `off` or `child` steps down on purpose from a user's
+/// daemon this data directory bound to before: theirs to do, and said.
+fn stepping_down(instance_root: &Path, home: &Path, mode: &str) {
+    let socket = icanhaz_client::home::socket_in(home);
+    let recorded = PinFile::new(instance_root, &format!("unix:{}", socket.display()))
+        .and_then(|pins| pins.recorded());
+    if let Ok(Some(_)) = recorded {
+        info!(
+            socket = %socket.display(),
+            "--plugins-icanhaz {mode}: ignoring the user's icanhaz daemon this data directory \
+             bound to before (`auto` would use it)"
+        );
+    }
+}
+
+/// `auto` (`docs/agent-2026-11-13/modes.md`, "Mission 7"): resolved once,
+/// here, by [`icanhaz_auto::resolve`], and said in one line; then the
+/// user's daemon, a child, or none. The choice holds until the next start.
+async fn start_auto(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+    serve: bool,
+    home: &Path,
+    dir: &Path,
+) -> Result<Option<Running>> {
+    let path = path_of(overrides);
+    let search = icanhaz_auto::Search {
+        home,
+        instance_root,
+        child_dir: dir,
+        bin: options.bin.as_deref(),
+        path: path.as_deref(),
+    };
+    let mut resolution = icanhaz_auto::resolve(&search)
+        .await
+        .context("resolve --plugins-icanhaz auto")?;
+    // The user's daemon: the session under the pin (the recorded one, else
+    // the identity file beside the socket; `connect_remote` resolves it as
+    // for `unix:`). A daemon this data directory never bound to that
+    // answers as another identity than its file names is not the user's
+    // daemon: said, and the start goes on without it.
+    if let icanhaz_auto::Resolved::UserDaemon { socket, recorded } = &resolution.to {
+        let url = format!("unix:{}", socket.display());
+        match connect_remote(
+            &url,
+            options.pin.as_deref(),
+            Some(home),
+            instance_root,
+            serve,
+            OnRefusal::Auto {
+                recorded: *recorded,
+            },
+        )
+        .await
+        {
+            Ok(icanhaz) => {
+                say(&resolution, "the user's daemon");
+                return Ok(Some(Running {
+                    icanhaz,
+                    daemon: None,
+                    resolution: Some(resolution.clone()),
+                }));
+            }
+            Err(err) if !*recorded && answered_as(&err).is_some() => {
+                let mut warnings = std::mem::take(&mut resolution.warnings);
+                warnings.push(format!(
+                    "icanhaz: the user's daemon at {} is not trusted: it does not prove the \
+                     identity in its {} ({err:#}). witmproxy goes on as if there were none",
+                    socket.display(),
+                    icanhaz_client::session::IDENTITY_FILE
+                ));
+                resolution = icanhaz_auto::without_user_daemon(
+                    &search,
+                    format!("the daemon at {} failed the handshake", socket.display()),
+                    warnings,
+                );
+            }
+            Err(err) => return Err(err).context("connect to the user's icanhaz daemon"),
+        }
+    }
+    match &resolution.to {
+        icanhaz_auto::Resolved::Child { bin: Some(bin) } => {
+            say(&resolution, "a child");
+            let running = start_child(options, instance_root, overrides, serve, bin, dir)
+                .await
+                .context("start the child `auto` resolved to")?;
+            Ok(Some(Running {
+                resolution: Some(resolution.clone()),
+                ..running
+            }))
+        }
+        icanhaz_auto::Resolved::Child { bin: None } => {
+            say(&resolution, "a child (not found: an outage)");
+            // The outage: a client that fails every call at once, bound to
+            // the child's identity as it was, so the saved copy of the
+            // plugins' grants serves under the lease.
+            let socket = daemons::child_socket(dir).context("place the daemon's socket")?;
+            let client = icanhaz_client::MuxClient::lazy(&format!("unix:{}", socket.display()))
+                .context("the child's address")?;
+            client.close().await;
+            let mut icanhaz = Icanhaz::new(Client::Mux(client));
+            if let Ok(identity) = icanhaz_client::session::read_identity_file(dir) {
+                icanhaz = icanhaz.with_identity(&identity);
+            }
+            Ok(Some(Running {
+                icanhaz,
+                daemon: None,
+                resolution: Some(resolution.clone()),
+            }))
+        }
+        // `UserDaemon` returned above, or was replaced by the rest of the
+        // table, which never resolves to it.
+        icanhaz_auto::Resolved::None | icanhaz_auto::Resolved::UserDaemon { .. } => {
+            say(&resolution, "none");
+            Ok(None)
+        }
+    }
+}
+
+/// The start's one line on what `auto` resolved to and why, and its
+/// warnings, each once.
+fn say(resolution: &icanhaz_auto::Resolution, to: &str) {
+    info!("icanhaz: auto resolved to {to}: {}", resolution.reason);
+    for warning in &resolution.warnings {
+        warn!("{warning}");
+    }
+}
+
+/// Start `bin` as a child with its data in `dir`, prove witmproxy's key to
+/// it, and hand back the client and the daemon.
+async fn start_child(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+    serve: bool,
+    bin: &Path,
+    dir: &Path,
+) -> Result<Running> {
+    // The bind and the consent are an owned daemon's: read (and refused if
+    // malformed) only when there is one. witmproxy itself connects over the
+    // child's Unix socket; a TCP port is served only when the operator names
+    // one, for the command line.
+    let tcp = daemons::parse_bind(options.bind.as_deref(), None)
+        .context("read --plugins-icanhaz-bind")?;
+    let consent =
+        ConsentMode::parse(options.consent.as_deref()).context("read --plugins-icanhaz-consent")?;
+    let key = application_key(instance_root).context("load witmproxy's key")?;
+    // Whoever sets witmproxy's environment chooses the binary: said, by
+    // its full path.
+    info!(bin = %std::path::absolute(bin).unwrap_or_else(|_| bin.to_path_buf()).display(), "starting icanhazd");
+    let extra: Vec<(&str, std::ffi::OsString)> = overrides
+        .db_key
+        .iter()
+        .map(|key| ("ICANHAZ_DB_KEY", key.into()))
+        .chain(
+            overrides
+                .child_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.into())),
+        )
+        .collect();
+    let serving = if serve {
+        Some(Arc::new(
+            provided::Serving::start()
+                .await
+                .context("serve witmproxy's interfaces")?,
+        ))
+    } else {
+        None
+    };
+    let child = daemons::ChildDaemon::start_serving(
+        bin,
+        dir,
+        tcp,
+        consent,
+        Some(&key),
+        &extra,
+        serving.as_ref().map(|s| (s.server(), declaration(true))),
+    )
+    .await
+    .context("start the icanhaz daemon as a child")?;
+    // The first session now: a child that is not the one started, or will
+    // not have witmproxy's key, is a failed start, not a surprise at the
+    // first plugin.
+    let client = child.client();
+    if let Err(err) = Client::call(SESSION_DEADLINE, client.establish()).await {
+        child.stop().await;
+        return Err(anyhow::Error::new(err))
+            .context("prove witmproxy's key to the icanhaz daemon it started");
+    }
+    // witmproxy is an application on this socket, so plugin settings are
+    // declared and kept at the child, where only witmproxy's own session
+    // reaches them.
+    Ok(Running {
+        icanhaz: Icanhaz::new(Client::Mux(client))
+            .with_identity(&child.ready().identity)
+            .with_provided(serving),
+        daemon: Some(Daemon::Child(child)),
+        resolution: None,
+    })
 }
 
 /// The configuration prefix a plugin's settings live under in the store.
