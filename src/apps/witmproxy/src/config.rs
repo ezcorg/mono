@@ -993,7 +993,8 @@ pub struct PluginConfig {
     /// host applies their outcome without running them there:
     /// `fail-open-only` (default: a tripped fail-open plugin is skipped
     /// there), `all` (a tripped fail-closed plugin refuses there without
-    /// running), `off`.
+    /// running), `off`. Read and validated, not yet enforced: the breaker
+    /// is built (`plugins/breaker.rs`) but not wired into the chain.
     #[arg(
         long = "plugin-breaker",
         env = "PLUGINS_BREAKER",

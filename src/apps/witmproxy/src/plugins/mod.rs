@@ -19,6 +19,7 @@ use crate::{
     },
 };
 
+pub mod breaker;
 pub mod capabilities;
 pub mod cel;
 pub mod decisions;
