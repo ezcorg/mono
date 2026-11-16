@@ -33,6 +33,24 @@ coarse at the threshold ("Unfinished" below has the rest).
 | `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
 
+## Mission 7 (2026-11-16): the follow-up
+
+The maintainer read this document and decided eight things; mission 7
+builds those and nothing else. The brief's order is the table's order.
+Builders' commits carry the trailer of the model that wrote them (Opus
+5.5); the lead's carry Fable 5.2.
+
+| # | what | commits | how to try it | state |
+|---|---|---|---|---|
+| 1 | `witm plugin add` on a fresh install: `witm run` and the CLI get the database key from one function, and a running proxy writes a `0600` operator token the local CLI presents as a bearer, so either order works with no login ([install.md](install.md)) | `1e8840b4`, `9d619dc1`, `48c93a00` | `cargo test -p witmproxy --test fresh_install` (two real `witm` processes from an empty directory, both orders); by hand: `witm --config-dir /tmp/fresh plugin add <plugin.wasm>` then `witm --config-dir /tmp/fresh run`, or the reverse in two terminals | landed; Opus-built; both tests failing first; gated (421/436/428, 2) |
+| 2 | `embedded` goes; the default mode finds the user's daemon, else starts a child; the shipped components travel in the binary ([modes.md](modes.md#mission-7-embedded-goes-the-default-finds-the-users-daemon)) | design `32d5d01a` | | designed; building |
+| 3 | grants at a headless daemon: `icanhaz grants list/show/narrow/revoke`, `icanhaz applications list`, on the daemon's own socket | | | building |
+| 4 | what happens when a plugin fails is the operator's policy, per plugin; the body kept for fail-open; a breaker per tenant, plugin and host ([recovery.md](recovery.md)) | design `7999c4e3`, after its critique `335d6311` | | designed, attacked (14 findings, answered in the note), revised; builds after 2 |
+| 5 | annotate: a verdict that would remove an item is asked again for that item alone, and the second answer stands; at most 8 confirmations a call; a failed one keeps the item ([annotate.md](annotate.md)) | `90f8a24a`, `f51df9d0`, `e60f2345`, `8db93a92`, `2d7e5166` | `src/scripts/check-icanhaz.sh` (`annotate_tests`: the injected batch played by a scripted backend, the bound, a stored record that starts to act) | landed; Opus-built; ten tests failing first; gated (42, 27, 136, 26, 182; 21, 8, 3, 3) |
+| 6 | ytfilter: unreachable means unfiltered, and the page says so, by one `messageRenderer` entry in the feed's own JSON ([youtube.md](youtube.md#mission-7-unreachable-means-unfiltered-and-the-page-says-so)) | design `84bc3d7b`, the live probe `ab9e125b`, `348b603f` | `PROBE_PLAYWRIGHT=… node docs/agent-2026-11-13/live/notice-probe.mjs` (the probe: no proxy, rewrites YouTube's own responses in Chromium) | designed; the notice's shape confirmed live on desktop search, watch-next and mobile search; code after 3 |
+| 7 | plugin pages on the proxy's own origin ([youtube.md](youtube.md#mission-7-plugin-pages-on-the-proxys-own-origin)) | design `84bc3d7b` | | designed |
+| 8 | load-sensitive tests | | | not started |
+
 ## What the branch contains
 
 | commit | what | why | how to try it | status |
