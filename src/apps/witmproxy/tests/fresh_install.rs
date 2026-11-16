@@ -74,16 +74,24 @@ impl Machine {
     /// `services.json` after both are), or fail with what it printed if it
     /// exits first.
     async fn start_proxy(&self) -> RunningProxy {
+        self.start_proxy_with(&[]).await
+    }
+
+    /// [`Self::start_proxy`] with `env` set on top of the harness's.
+    async fn start_proxy_with(&self, env: &[(&str, &str)]) -> RunningProxy {
         let stdout = self.home.path().join("run.stdout");
         let stderr = self.home.path().join("run.stderr");
-        let mut child = self
-            .witm(&[
-                "run",
-                "--proxy-bind-addr",
-                "127.0.0.1:0",
-                "--web-bind-addr",
-                "127.0.0.1:0",
-            ])
+        let mut cmd = self.witm(&[
+            "run",
+            "--proxy-bind-addr",
+            "127.0.0.1:0",
+            "--web-bind-addr",
+            "127.0.0.1:0",
+        ]);
+        for (name, value) in env {
+            cmd.env(name, value);
+        }
+        let mut child = cmd
             .stdout(std::fs::File::create(&stdout).expect("stdout file"))
             .stderr(std::fs::File::create(&stderr).expect("stderr file"))
             .spawn()
@@ -390,5 +398,54 @@ async fn a_failed_second_run_leaves_the_live_proxys_token() {
         "`witm plugin add` reaches the live proxy:\n{out}\n{}",
         proxy.output()
     );
+    proxy.stop().await;
+}
+
+/// `witm icanhaz <args>` runs the `icanhaz` command line against the daemon
+/// this instance uses (W1): here the child a running `witm run` started,
+/// found under `auto` by its socket answering. `identity` reads the child's
+/// identity file; `grants list` reaches the child itself.
+#[tokio::test]
+async fn witm_icanhaz_reaches_the_instances_child() {
+    let machine = Machine::new();
+    let proxy = machine
+        .start_proxy_with(&[("PLUGINS_ICANHAZ", "child")])
+        .await;
+    let witm_icanhaz = |args: &[&str]| {
+        let mut cmd = machine.witm(&[&["icanhaz"], args].concat());
+        cmd.env("PLUGINS_ICANHAZ", "auto");
+        run_command(cmd)
+    };
+
+    let (status, out) = witm_icanhaz(&["identity"]).await;
+    assert!(
+        status.success(),
+        "`witm icanhaz identity` failed:\n{out}\n{}",
+        proxy.output()
+    );
+    let identity = std::fs::read_to_string(machine.root().join("icanhaz/identity.pub"))
+        .expect("the child wrote its identity");
+    assert!(
+        out.contains(identity.trim()),
+        "the child's identity is printed:\n{out}"
+    );
+    let socket = machine.root().join("icanhaz/icanhazd.sock");
+    assert!(
+        out.contains(&format!(
+            "witm icanhaz: the daemon at unix:{}",
+            socket.display()
+        )),
+        "it says which daemon, once:\n{out}"
+    );
+
+    let (status, out) = witm_icanhaz(&["grants", "list"]).await;
+    assert!(
+        status.success(),
+        "`witm icanhaz grants list` failed:\n{out}\n{}",
+        proxy.output()
+    );
+    // The command line's own failure is its exit status.
+    let (status, _) = witm_icanhaz(&["no-such-subcommand"]).await;
+    assert!(!status.success(), "icanhaz's failure is witm icanhaz's");
     proxy.stop().await;
 }

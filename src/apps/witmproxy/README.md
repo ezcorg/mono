@@ -268,8 +268,12 @@ For a child (`child`, or `auto` resolved to one):
   only. A child is always reachable, by its own user only, on the Unix
   socket `<dir>/icanhazd.sock` (`0600`), the operator's connection (the
   daemon checks the peer's uid; the client checks the socket's owner):
-  `icanhaz … --daemon unix:<dir>/icanhazd.sock`. Where there are no Unix
-  sockets (Windows), a child listens on a free loopback port instead;
+  `icanhaz … --daemon unix:<dir>/icanhazd.sock`, or, with nothing to look
+  up, `witm icanhaz <args>` (`witm icanhaz grants list`), which runs the
+  `icanhaz` beside `witm` (else on `PATH`) against whichever daemon this
+  instance uses, starting none, and says which on stderr. Where there are
+  no Unix sockets (Windows), a child listens on a free loopback port
+  instead;
 - `--plugins-icanhaz-consent` is how it decides: `auto` (default) approves
   what witmproxy's installed plugins ask for, as their manifests propose
   (`inference` and the annotator included: in an owned daemon the install
@@ -406,6 +410,7 @@ storage-holding plugin's storage; witmproxy answers at most 64 of its
 calls at once and refuses parameters past 4 MiB. From the command line:
 
 ```sh
+witm icanhaz witmproxy plugins                                       # the same, against this instance's daemon
 icanhaz witmproxy plugins --daemon unix:<dir>/icanhazd.sock          # one JSON line each, with its `subject`
 icanhaz witmproxy storage keys --plugin <subject> seen/ --daemon …   # one key a line, as a JSON string
 icanhaz witmproxy storage get  --plugin <subject> seen/a --daemon …  # the value's bytes

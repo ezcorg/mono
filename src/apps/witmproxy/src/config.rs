@@ -765,7 +765,8 @@ pub struct PluginConfig {
     /// or on loopback; witmproxy registers there once (consent at the
     /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
     /// a daemon on another machine (needs the `remote` build feature); the
-    /// node id is the pin.
+    /// node id is the pin. To ask the daemon an instance uses anything:
+    /// `witm icanhaz grants list` (any `icanhaz` command).
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 
@@ -1489,7 +1490,8 @@ pub struct PluginScopedConfig {
     /// or on loopback; witmproxy registers there once (consent at the
     /// tray) and pins the identity the daemon answers. `iroh:<node id>`:
     /// a daemon on another machine (needs the `remote` build feature); the
-    /// node id is the pin.
+    /// node id is the pin. To ask the daemon an instance uses anything:
+    /// `witm icanhaz grants list` (any `icanhaz` command).
     #[arg(long = "plugins-icanhaz", env = "PLUGINS_ICANHAZ")]
     pub icanhaz: Option<String>,
 

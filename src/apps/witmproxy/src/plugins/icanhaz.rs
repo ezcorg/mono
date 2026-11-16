@@ -588,6 +588,108 @@ pub async fn start_for_command(
     start_serving(options, instance_root, &StartOverrides::default(), false).await
 }
 
+/// The daemon `witm icanhaz` hands the `icanhaz` command line: the one this
+/// instance uses, found without starting anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandDaemon {
+    /// Its address (`unix:<socket>`, `ws://…`).
+    pub url: String,
+    /// Its data directory when the socket is the one there
+    /// (`<dir>/icanhazd.sock`): the command line is pointed at the
+    /// directory, so it takes the operator's connection (the socket's peer
+    /// checked to be this user) and `icanhaz identity` reads the identity
+    /// file there.
+    pub data_dir: Option<std::path::PathBuf>,
+    /// Why this one, for the one line `witm icanhaz` says.
+    pub why: String,
+}
+
+/// Which daemon this instance uses, for `witm icanhaz` (W1): resolved as
+/// `witm plugin add` resolves it with the proxy down, starting nothing.
+/// A proxy running with a child: that child's socket (it answers). Else
+/// `--plugins-icanhaz`: a URL as given; `child` the child's socket, running
+/// or not; `auto` what [`icanhaz_auto::resolve`] says now (the user's
+/// daemon by its recorded pin or its socket, else the child's socket).
+/// `off`, `auto` resolving to none, and iroh are errors that say so.
+pub async fn daemon_for_command(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    home: &Path,
+) -> Result<CommandDaemon> {
+    let mode = Mode::parse(options.mode.as_deref()).context("read --plugins-icanhaz")?;
+    let dir = options
+        .dir
+        .clone()
+        .unwrap_or_else(|| instance_root.join("icanhaz"));
+    let child_socket = daemons::child_socket(&dir).context("place the child's socket")?;
+    let child = |why: String| CommandDaemon {
+        url: format!("unix:{}", child_socket.display()),
+        data_dir: Some(dir.clone()),
+        why,
+    };
+    #[cfg(unix)]
+    if matches!(mode, Mode::Child | Mode::Auto)
+        && tokio::net::UnixStream::connect(&child_socket).await.is_ok()
+    {
+        return Ok(child("the running proxy's child".to_string()));
+    }
+    match mode {
+        Mode::Off => anyhow::bail!(
+            "this instance runs with --plugins-icanhaz off: it uses no icanhaz daemon"
+        ),
+        Mode::Iroh(locator) => anyhow::bail!(
+            "this instance's daemon is reached over iroh ({locator}), which the icanhaz \
+             command line does not dial; run it where that daemon runs"
+        ),
+        Mode::Remote(url) => {
+            let data_dir = url
+                .strip_prefix("unix:")
+                .map(Path::new)
+                .filter(|socket| {
+                    socket.file_name() == Some(std::ffi::OsStr::new(daemons::CHILD_SOCKET))
+                })
+                .and_then(Path::parent)
+                .map(Path::to_path_buf);
+            Ok(CommandDaemon {
+                url,
+                data_dir,
+                why: "--plugins-icanhaz".to_string(),
+            })
+        }
+        Mode::Child => Ok(child(
+            "--plugins-icanhaz child (not running now: `witm run` starts it)".to_string(),
+        )),
+        Mode::Auto => {
+            let path = std::env::var_os("PATH");
+            let resolution = icanhaz_auto::resolve(&icanhaz_auto::Search {
+                home,
+                instance_root,
+                child_dir: &dir,
+                bin: options.bin.as_deref(),
+                path: path.as_deref(),
+            })
+            .await
+            .context("resolve --plugins-icanhaz auto")?;
+            match resolution.to {
+                icanhaz_auto::Resolved::UserDaemon { socket, .. } => Ok(CommandDaemon {
+                    url: format!("unix:{}", socket.display()),
+                    data_dir: socket.parent().map(Path::to_path_buf),
+                    why: format!("auto: the user's daemon; {}", resolution.reason),
+                }),
+                icanhaz_auto::Resolved::Child { .. } => Ok(child(format!(
+                    "auto: this instance's child, not running now; {}",
+                    resolution.reason
+                ))),
+                icanhaz_auto::Resolved::None => anyhow::bail!(
+                    "--plugins-icanhaz auto resolves to none here ({}): there is no daemon to \
+                     talk to",
+                    resolution.reason
+                ),
+            }
+        }
+    }
+}
+
 /// A client for the daemon on another machine at `locator`
 /// (`iroh:<node id>[?addr=…]`), over iroh, as witmproxy (the maintainer's
 /// decision; `modes.md`, "A remote daemon, over iroh").

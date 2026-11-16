@@ -36,6 +36,7 @@ use tracing::{error, info, warn};
 pub mod api_client;
 pub mod auth;
 pub mod group;
+mod icanhaz;
 pub(crate) mod plugin;
 pub mod plugin_dir;
 mod proxy;
@@ -202,6 +203,25 @@ enum Command {
     /// Fetch and output the OpenAPI specification from a running server
     #[conf(serde(rename = "config"))]
     Openapi(OpenapiArgs),
+    /// Run the `icanhaz` command line against the icanhaz daemon this
+    /// instance uses (`witm icanhaz grants list`; arguments that look like
+    /// witm's own flags go after `--`)
+    #[conf(serde(rename = "config"))]
+    Icanhaz(IcanhazArgs),
+}
+
+/// `witm icanhaz <args>`: the instance's icanhaz settings to find its
+/// daemon, and the `icanhaz` command line's arguments.
+#[derive(Conf)]
+#[conf(serde(allow_unknown_fields))]
+pub struct IcanhazArgs {
+    #[conf(flatten)]
+    globals: GlobalArgs,
+    #[conf(flatten, serde(flatten))]
+    config: crate::config::PluginScopedConfig,
+    /// The `icanhaz` command line's arguments (`grants list`, `identity`, ...)
+    #[arg(repeat, pos, allow_hyphen_values, serde(skip))]
+    args: Vec<String>,
 }
 
 /// Full config + plugin-dir/auto flags; shared shape for the proxy-running
@@ -442,6 +462,7 @@ impl Command {
                 Default::default(),
                 a.command.scope().1.verbose,
             ),
+            Command::Icanhaz(a) => (Default::default(), Default::default(), a.globals.verbose),
             Command::Ca(a) => (
                 Default::default(),
                 Default::default(),
@@ -889,6 +910,11 @@ impl Cli {
                 let handler = plugin::PluginHandler::new(config, instance, globals.verbose);
                 Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
                     .await
+            }
+            Command::Icanhaz(args) => {
+                let instance = args.globals.instance();
+                let config = args.config.with_resolved_paths(&instance)?;
+                icanhaz::run(&config, &instance, &args.args).await
             }
             Command::Ca(args) => {
                 let (scoped, globals) = args.command.scope();
