@@ -297,7 +297,15 @@ impl Declared {
                 } else {
                     format!("`{}`", describe(&input.value))
                 };
-                bail!("{shown} is not a valid value for `{}`", field.name);
+                // A select's values are the declaration's, public: name them.
+                let admitted = match &field.input_type {
+                    InputType::Select(options) => format!(": one of {}", options.join(", ")),
+                    _ => String::new(),
+                };
+                bail!(
+                    "{shown} is not a valid value for `{}`{admitted}",
+                    field.name
+                );
             }
         }
         let supplied_of = |field: &Field| {

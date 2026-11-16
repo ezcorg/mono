@@ -402,11 +402,13 @@ enum Capability {
         #[arg(long, env = "ICANHAZ_WS")]
         daemon: Option<String>,
     },
-    /// Set one configured instance: `icanhaz capability configure registry default username=theo password:secret=pw`.
+    /// Set one configured instance: `icanhaz capability configure inference default kind=anthropic model=claude-sonnet-4-5 api_key=sk-…`.
     /// Asks the daemon for a `configuration` grant first (consent at the
-    /// daemon, "change the settings of registry").
-    /// A value is `key=value` (text), or typed as `key:secret=`, `key:boolean=`,
-    /// `key:number=`, `key:select=`.
+    /// daemon, "change the settings of inference").
+    /// A value is `name=value`, typed as the declaration types the field (a
+    /// select must be one of its values, a number a number, a boolean `true`
+    /// or `false`, a secret is sent as one), or typed explicitly as
+    /// `name:secret=`, `name:boolean=`, `name:number=`, `name:select=`.
     Configure {
         capability: String,
         instance: String,
@@ -600,6 +602,87 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
                 })
         }
     }
+}
+
+/// The command line's `name=value` pairs as typed inputs. A bare
+/// `name=value` takes the declared type of the field it names: a select
+/// must be one of its values, a number must parse, a boolean is `true` or
+/// `false`, a secret is sent as a secret. A value the type does not admit
+/// is refused here, with a sentence naming what it admits. `name:type=value`
+/// is sent as written (the daemon still checks it). A name the declaration
+/// does not have is sent as text, for the daemon to refuse by name.
+fn typed_inputs(
+    values: &[String],
+    fields: &[icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::InputSchema],
+) -> anyhow::Result<Vec<icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::UserInput>>
+{
+    use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::{
+        ActualInput, InputType, UserInput,
+    };
+    let mut inputs = Vec::new();
+    for v in values {
+        let (key, value) = v
+            .split_once('=')
+            .with_context(|| format!("`{v}` is not name=value"))?;
+        let value_of = |what: &str| format!("`{value}` is not a value of `{key}`: {what}");
+        let (name, actual) = match key.split_once(':') {
+            Some((name, ty)) => (
+                name,
+                match ty {
+                    "str" => ActualInput::Str(value.to_string()),
+                    "secret" => ActualInput::Secret(value.to_string()),
+                    "select" => ActualInput::Select(value.to_string()),
+                    "boolean" => ActualInput::Boolean(
+                        value
+                            .parse()
+                            .with_context(|| format!("`{value}` is not a boolean"))?,
+                    ),
+                    "number" => ActualInput::Number(
+                        value
+                            .parse()
+                            .with_context(|| format!("`{value}` is not a number"))?,
+                    ),
+                    "datetime" => ActualInput::Datetime(value.to_string()),
+                    other => bail!(
+                        "`{other}` is not an input type (str, secret, select, boolean, number, datetime)"
+                    ),
+                },
+            ),
+            None => (
+                key,
+                match fields.iter().find(|f| f.name == key).map(|f| &f.input_type) {
+                    None | Some(InputType::Str) => ActualInput::Str(value.to_string()),
+                    Some(InputType::Secret) => ActualInput::Secret(value.to_string()),
+                    Some(InputType::Datetime) => ActualInput::Datetime(value.to_string()),
+                    Some(InputType::Select(options)) => {
+                        if !options.iter().any(|o| o == value) {
+                            bail!(value_of(&format!("one of {}", options.join(", "))));
+                        }
+                        ActualInput::Select(value.to_string())
+                    }
+                    Some(InputType::Boolean) => match value {
+                        "true" => ActualInput::Boolean(true),
+                        "false" => ActualInput::Boolean(false),
+                        _ => bail!(value_of("true or false")),
+                    },
+                    Some(InputType::Number) => match value.parse::<f64>() {
+                        Ok(n) if n.is_finite() => ActualInput::Number(n),
+                        _ => bail!(value_of("a number")),
+                    },
+                    // TODO: a date range, a file or bytes from the command
+                    // line (`--file name=path`), when a declaration has one.
+                    Some(InputType::Daterange | InputType::File | InputType::Binary) => {
+                        bail!("`{key}` is not set from the command line (a date range, a file or bytes)")
+                    }
+                },
+            ),
+        };
+        inputs.push(UserInput {
+            name: name.to_string(),
+            value: actual,
+        });
+    }
+    Ok(inputs)
 }
 
 /// Ask the daemon for a `configuration` grant on `capability` (one of its
@@ -873,33 +956,26 @@ async fn main() -> anyhow::Result<()> {
             values,
             daemon,
         } => {
-            use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::{
-                ActualInput, UserInput,
-            };
-            let mut inputs = Vec::new();
-            for v in &values {
-                let (key, value) = v
-                    .split_once('=')
-                    .with_context(|| format!("`{v}` is not key=value"))?;
-                let (name, ty) = key.split_once(':').unwrap_or((key, "str"));
-                let value = match ty {
-                    "str" => ActualInput::Str(value.to_string()),
-                    "secret" => ActualInput::Secret(value.to_string()),
-                    "select" => ActualInput::Select(value.to_string()),
-                    "boolean" => ActualInput::Boolean(value.parse().with_context(|| format!("`{value}` is not a boolean"))?),
-                    "number" => ActualInput::Number(value.parse().with_context(|| format!("`{value}` is not a number"))?),
-                    "datetime" => ActualInput::Datetime(value.to_string()),
-                    other => bail!("`{other}` is not an input type (str, secret, select, boolean, number, datetime)"),
-                };
-                inputs.push(UserInput {
-                    name: name.to_string(),
-                    value,
-                });
-            }
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, true)
                 .await
                 .context("obtain a configuration grant")?;
+            // The declared fields, to type each bare `name=value` by.
+            let fields = editor_client::fields(&client, (), &grant)
+                .await
+                .context("calling configuration-editor.fields");
+            let inputs = match fields {
+                Ok(Ok(fields)) => typed_inputs(&values, &fields),
+                Ok(Err(e)) => Err(anyhow::anyhow!("{e}")),
+                Err(e) => Err(e),
+            };
+            let inputs = match inputs {
+                Ok(inputs) => inputs,
+                Err(e) => {
+                    release(&client, &grant).await;
+                    return Err(e).context("read the values to configure");
+                }
+            };
             let res = editor_client::set(&client, (), &grant, &instance, &inputs)
                 .await
                 .context("calling configuration-editor.set");
