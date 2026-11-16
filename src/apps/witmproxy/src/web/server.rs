@@ -5,6 +5,7 @@ use crate::config::AppConfig;
 use crate::plugins::registry::PluginRegistry;
 use crate::proxy::egress::Egress;
 use crate::proxy::tenant_resolver::TenantResolver;
+use crate::web::local_operator::LocalOperator;
 use crate::web::{acl_middleware::acl_check, auth::jwt_auth, auth_endpoints, management};
 use anyhow::Result;
 use rust_embed::RustEmbed;
@@ -38,6 +39,9 @@ pub struct WebServer {
     tenant_resolver: Option<Arc<dyn TenantResolver>>,
     /// The proxy's policy stack, which the tenant policy endpoints edit.
     egress: Option<Arc<Egress>>,
+    /// The token the local `witm` CLI presents instead of a login, when the
+    /// proxy issued one (see [`crate::web::local_operator`]).
+    local_operator: Option<LocalOperator>,
     shutdown_notify: Arc<Notify>,
     handle: Option<ServerHandle>,
 }
@@ -61,6 +65,7 @@ impl WebServer {
             db_pool: None,
             tenant_resolver: None,
             egress: None,
+            local_operator: None,
             shutdown_notify: Arc::new(Notify::new()),
             handle: None,
         }
@@ -83,6 +88,13 @@ impl WebServer {
     /// tenants and their addresses take effect on the next connection.
     pub fn with_tenant_resolver(mut self, resolver: Arc<dyn TenantResolver>) -> Self {
         self.tenant_resolver = Some(resolver);
+        self
+    }
+
+    /// Accept `operator`'s token as the bearer of its admin account (the
+    /// local CLI's way in without a login).
+    pub fn with_local_operator(mut self, operator: LocalOperator) -> Self {
+        self.local_operator = Some(operator);
         self
     }
 
@@ -191,6 +203,9 @@ impl WebServer {
         }
         if let Some(ref egress) = self.egress {
             app = app.hoop(affix_state::inject(Arc::clone(egress)));
+        }
+        if let Some(ref operator) = self.local_operator {
+            app = app.hoop(affix_state::inject(operator.clone()));
         }
 
         // Global plugin-management routes only need the plugin registry (already

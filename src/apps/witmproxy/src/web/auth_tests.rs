@@ -8,6 +8,7 @@ use crate::test_utils::create_ca_and_config;
 use crate::wasm::Runtime;
 use crate::web::WebServer;
 use crate::web::auth::{Claims, create_token};
+use crate::web::local_operator::{self, LocalOperator};
 use std::sync::Arc;
 use tempfile::tempdir;
 
@@ -19,6 +20,14 @@ async fn setup_auth_server() -> (reqwest::Client, String, sqlx::SqlitePool, temp
 /// [`setup_auth_server`] with the policy stack the management API edits.
 async fn setup_auth_server_with(
     egress: Arc<Egress>,
+) -> (reqwest::Client, String, sqlx::SqlitePool, tempfile::TempDir) {
+    setup_auth_server_full(egress, None).await
+}
+
+/// [`setup_auth_server_with`], accepting `operator`'s local token too.
+async fn setup_auth_server_full(
+    egress: Arc<Egress>,
+    operator: Option<LocalOperator>,
 ) -> (reqwest::Client, String, sqlx::SqlitePool, tempfile::TempDir) {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -39,6 +48,9 @@ async fn setup_auth_server_with(
 
     let mut web_server = WebServer::new(ca, Some(plugin_registry), config);
     web_server = web_server.with_db_pool(pool.clone()).with_egress(egress);
+    if let Some(operator) = operator {
+        web_server = web_server.with_local_operator(operator);
+    }
     web_server.start().await.unwrap();
     let bind_addr = web_server.listen_addr().unwrap();
 
@@ -918,4 +930,111 @@ async fn management_tenant_policy_flow() {
     assert_eq!(resp.status(), 404);
     let resp = client.get(&url).bearer_auth(&token).send().await.unwrap();
     assert_eq!(resp.status(), 404);
+}
+
+// ---------------------------------------------------------------------------
+// The local operator token (mission 7): the bearer of the token the proxy
+// wrote for the uid that owns its data directory acts as the admin account;
+// nothing else gains anything from it existing.
+// ---------------------------------------------------------------------------
+
+/// A server that accepts a local operator token for `t-admin` (an account
+/// that may read tenants), and the token as the CLI would read it.
+async fn setup_operator_server() -> (reqwest::Client, String, String, OperatorFixture) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let data_dir = tempdir().unwrap();
+    std::fs::set_permissions(data_dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (operator, issued) =
+        local_operator::issue(data_dir.path(), "t-admin", Some("admin@test.com")).unwrap();
+    let token = local_operator::read(data_dir.path()).unwrap().unwrap();
+
+    let (client, base_url, pool, dir) =
+        setup_auth_server_full(Arc::new(Egress::permissive()), Some(operator)).await;
+    Tenant::create(
+        &pool,
+        "t-admin",
+        "Admin",
+        Some("admin@test.com"),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    Group::create(&pool, "g-admin", "admins", "").await.unwrap();
+    Group::add_member(&pool, "g-admin", "t-admin")
+        .await
+        .unwrap();
+    Group::add_permission(&pool, "p1", "g-admin", "grant", "tenants:*:read")
+        .await
+        .unwrap();
+    (client, base_url, token, (data_dir, issued, dir))
+}
+
+/// What must live as long as the test: the data directory, the token file
+/// and the database directory.
+type OperatorFixture = (
+    tempfile::TempDir,
+    local_operator::IssuedToken,
+    tempfile::TempDir,
+);
+
+#[tokio::test]
+async fn the_local_operator_token_acts_as_the_admin_account() {
+    let (client, base_url, token, _dir) = setup_operator_server().await;
+    let resp = client
+        .get(format!("{base_url}/api/manage/tenants"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+#[tokio::test]
+async fn without_the_token_or_with_another_nothing_is_gained() {
+    let (client, base_url, token, _dir) = setup_operator_server().await;
+    let url = format!("{base_url}/api/manage/tenants");
+
+    // No credential at all: a remote client, a plugin, another uid.
+    let resp = client.get(&url).send().await.unwrap();
+    assert_eq!(resp.status(), 401, "no credential");
+
+    // A wrong one, and one that differs in its last character only.
+    let mut near = token.clone();
+    let last = near.pop().unwrap();
+    near.push(if last == '0' { '1' } else { '0' });
+    for wrong in ["not-the-token".to_string(), near, format!("{token}0")] {
+        let resp = client
+            .get(&url)
+            .header("Authorization", format!("Bearer {wrong}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401, "a wrong token");
+    }
+}
+
+/// CSRF: what a browser attaches on its own for a page (cookies) carries no
+/// authority, even if it held the token's value; only the bearer header,
+/// which a page cannot set without knowing the token, does.
+#[tokio::test]
+async fn a_browser_style_request_gains_nothing() {
+    let (client, base_url, token, _dir) = setup_operator_server().await;
+    let resp = client
+        .get(format!("{base_url}/api/manage/tenants"))
+        .header("Cookie", format!("token={token}; operator.token={token}"))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "a cookie is not a credential");
+    let resp = client
+        .post(format!("{base_url}/api/plugins"))
+        .header("Cookie", format!("token={token}"))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "nor for a plugin upload");
 }

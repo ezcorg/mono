@@ -59,6 +59,8 @@ pub struct WitmProxy {
     /// Who may dial what, shared by the proxy (which asks it) and the
     /// management API (which edits tenants' policies in it).
     egress: Option<Arc<proxy::egress::Egress>>,
+    /// The local CLI's token for the management API, when issued.
+    local_operator: Option<web::local_operator::LocalOperator>,
     proxy_server: Option<ProxyServer>,
     web_server: Option<WebServer>,
     shutdown_notify: Arc<Notify>,
@@ -84,6 +86,7 @@ impl WitmProxy {
             db_pool: None,
             tenant_resolver: None,
             egress: None,
+            local_operator: None,
             proxy_server: None,
             web_server: None,
             shutdown_notify: Arc::new(Notify::new()),
@@ -119,6 +122,13 @@ impl WitmProxy {
     /// Set the config file path so the management API can persist changes.
     pub fn with_config_path(mut self, path: std::path::PathBuf) -> Self {
         self.config_path = Some(path);
+        self
+    }
+
+    /// Let the management API accept `operator`'s token (the local CLI's
+    /// way in without a login, see [`web::local_operator`]).
+    pub fn with_local_operator(mut self, operator: web::local_operator::LocalOperator) -> Self {
+        self.local_operator = Some(operator);
         self
     }
 
@@ -186,6 +196,9 @@ impl WitmProxy {
             web_server = web_server.with_tenant_resolver(Arc::clone(resolver));
         }
         web_server = web_server.with_egress(Arc::clone(&egress));
+        if let Some(operator) = &self.local_operator {
+            web_server = web_server.with_local_operator(operator.clone());
+        }
         web_server.start().await?;
         let web_addr = web_server
             .listen_addr()

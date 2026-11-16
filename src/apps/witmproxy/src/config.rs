@@ -657,8 +657,9 @@ pub struct DbConfig {
     pub db_path: PathBuf,
 
     /// The database password used to encrypt the local SQLite database
-    /// (SQLCipher). Only required by commands that open the database; the
-    /// daemon generates and persists one on first startup if unset. Passing
+    /// (SQLCipher). If unset, whichever command opens the database first
+    /// (`witm run`, `witm plugin add`, ...) creates a key in the keychain or
+    /// a 0600 key file beside the database, and every later one uses it. Passing
     /// a value on the command line exposes it to shell history and process
     /// listings; pass the bare flag to be prompted instead.
     //

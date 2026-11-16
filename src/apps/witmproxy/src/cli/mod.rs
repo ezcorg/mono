@@ -508,7 +508,7 @@ fn mirror_config_for_nested_commands(mut doc: toml::Value) -> toml::Value {
 }
 
 /// Generate a random secret (32 bytes of OS entropy, hex-encoded) — used for
-/// the first-startup database password and JWT signing secret.
+/// the first-startup JWT signing secret.
 fn generate_secret() -> crate::config::Secret {
     use argon2::password_hash::rand_core::{OsRng, RngCore};
     let mut bytes = [0u8; 32];
@@ -527,9 +527,10 @@ pub(crate) struct Provisioned {
 }
 
 /// Ensure everything the proxy needs before serving exists: the database key
-/// (generated + persisted on first run), the migrated schema, the JWT signing
-/// secret, and the default admin account. Generates and persists whatever is
-/// missing to `cfg_path`.
+/// (created on first use, see [`crate::config::DbConfig::resolve_password`]),
+/// the migrated schema, the JWT signing secret, and the default admin
+/// account. Generates whatever is missing; the JWT secret is persisted to
+/// `cfg_path`.
 ///
 /// `create_admin` distinguishes the interactive callers (`witm run`,
 /// `witm service install`, which have a real stdout) from the background daemon
@@ -541,6 +542,7 @@ pub(crate) struct Provisioned {
 pub(crate) async fn provision(
     config: &AppConfig,
     cfg_path: &std::path::Path,
+    instance: &Instance,
     create_admin: bool,
 ) -> Result<Provisioned> {
     use crate::db::tenants::{Group, Tenant};
@@ -552,39 +554,21 @@ pub(crate) async fn provision(
 
     let mut effective_config = config.clone();
 
-    // Database password: explicit value > prompt (bare flag) > generated on
-    // first startup (no password AND no database yet), persisted like the JWT
-    // secret. An unpersisted generated key would orphan the new database, so a
-    // save failure here is fatal.
-    let db_password = match &effective_config.db.db_password {
-        Some(secret) if !secret.is_empty() => secret.clone(),
-        Some(_) => crate::util::secret::prompt("Database password")?,
-        None if !effective_config.db.db_path.exists() => {
-            let secret = generate_secret();
-            effective_config.db.db_password = Some(secret.clone());
-            effective_config.save(cfg_path).map_err(|e| {
-                anyhow::anyhow!(
-                    "generated a database password but could not persist it to {:?}: {}.\n  \
-                     Refusing to create a database whose key would be lost.",
-                    cfg_path,
-                    e
-                )
-            })?;
-            info!(
-                "Generated a database password and persisted it to {:?}",
-                cfg_path
-            );
-            secret
-        }
-        None => {
-            return Err(anyhow::anyhow!(
-                "the database at {} exists but no password was provided.\n  \
-                 Set the DB_PASSWORD environment variable, pass --db-password <value>,\n  \
-                 or pass a bare --db-password to be prompted.",
-                effective_config.db.db_path.display()
-            ));
-        }
-    };
+    // Database key: the one function every command that opens the database
+    // goes through (`witm plugin add` and the rest of the CLI included), so
+    // whichever of them runs first on a fresh data directory creates the key
+    // where the others look: an explicit `--db-password` / `DB_PASSWORD` (or
+    // one an older `witm run` persisted to the config file), a prompt for the
+    // bare flag, else the keychain or a 0600 key file beside the database,
+    // created on first use and recorded so it is never created twice.
+    //
+    // This used to generate a password here and persist it to the config
+    // file, while the CLI used the key source: a database `plugin add` made
+    // before the first `witm run` was one `run` refused to open (mission 6).
+    let db_password = effective_config
+        .db
+        .resolve_password(instance)
+        .context("resolve the database key")?;
 
     let db = Db::from_path(effective_config.db.db_path.clone(), db_password.expose()).await?;
     drop(db_password);
@@ -1226,9 +1210,37 @@ impl ResolvedCli {
             db,
             effective_config,
             generated_admin_password,
-        } = provision(&self.config, &cfg_path, self.interactive).await?;
+        } = provision(&self.config, &cfg_path, &self.instance, self.interactive).await?;
         if let Some(password) = &generated_admin_password {
             print_admin_credentials(&effective_config.auth.admin_email, password);
+        }
+
+        // The local operator token: the CLI of the uid that owns this data
+        // directory reaches the management API with it instead of a login
+        // (`web::local_operator`). Fresh at every start, removed when
+        // `_operator_token` drops at the end of this function. It acts as
+        // the admin account, so without one (a daemon whose install did not
+        // create it) there is nothing to issue, and with auth off nothing
+        // is needed.
+        let mut local_operator = None;
+        let mut _operator_token = None;
+        if effective_config.auth.enabled {
+            let email = &effective_config.auth.admin_email;
+            match crate::db::tenants::Tenant::by_email(&db.pool, email).await {
+                Ok(Some(admin)) => {
+                    match crate::web::local_operator::issue(&app_dir, &admin.id, Some(email)) {
+                        Ok((operator, issued)) => {
+                            local_operator = Some(operator);
+                            _operator_token = Some(issued);
+                        }
+                        Err(e) => warn!(
+                            "no local operator token (the CLI here needs `witm auth login`): {e:#}"
+                        ),
+                    }
+                }
+                Ok(None) => info!("no admin account, so no local operator token"),
+                Err(e) => warn!("no local operator token: looking up {email} failed: {e:#}"),
+            }
         }
 
         // Keep a pool handle for transparent proxy tenant resolution
@@ -1319,6 +1331,9 @@ impl ResolvedCli {
             .with_config_path(config_path)
             .with_db_pool(db_pool.clone())
             .with_tenant_resolver(Arc::clone(&tenant_resolver));
+        if let Some(operator) = local_operator {
+            proxy = proxy.with_local_operator(operator);
+        }
         proxy.start().await?;
 
         // Capture the bound addresses

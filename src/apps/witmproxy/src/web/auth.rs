@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 use crate::config::AuthConfig;
+use crate::web::local_operator::LocalOperator;
 
 /// JWT claims for witmproxy management tokens.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -128,6 +129,25 @@ pub async fn jwt_auth(
             return;
         }
     };
+
+    // The local operator token (the CLI of the uid that owns the data
+    // directory, see `local_operator`): the instance's admin account, still
+    // judged by the ACL like a login. Only ever read from the bearer header
+    // above, never a cookie, so a browser has nothing to attach for a page.
+    if let Ok(operator) = depot.obtain::<LocalOperator>()
+        && operator.admits(&token)
+    {
+        let claims = Claims::new(
+            operator.tenant_id(),
+            operator.email(),
+            auth_config.jwt_issuer.as_deref().unwrap_or("witmproxy"),
+            0,
+        );
+        debug!("local operator token accepted for tenant: {}", claims.sub);
+        depot.insert("tenant_id", claims.sub.clone());
+        depot.insert("claims", claims);
+        return;
+    }
 
     // Try local secret first
     if let Some(ref secret) = auth_config.jwt_secret {

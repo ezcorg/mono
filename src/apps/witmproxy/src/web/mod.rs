@@ -4,6 +4,7 @@ pub mod auth;
 pub mod auth_endpoints;
 pub mod cert_distribution;
 pub mod device_detection;
+pub mod local_operator;
 pub mod management;
 pub mod server;
 pub mod templates;

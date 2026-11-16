@@ -29,6 +29,9 @@ cargo test --package witmproxy --lib
 cargo test --package witmproxy --lib --features embedded
 # `remote` alone (`embedded` turns it on too): a daemon over iroh, `icanhazd` with iroh on.
 cargo test --package witmproxy --lib --features remote
+# A fresh install as an operator meets it: separate `witm` processes on an empty data directory, no login
+# (tests/fresh_install.rs; it adds the signed noop plugin built above).
+cargo test --package witmproxy --test fresh_install
 if [ "$LINT" = 1 ]; then
   cargo check --package witmproxy --no-default-features   # `otel` is on by default; nothing else exercises it off
   RUSTDOCFLAGS='-D warnings' cargo doc --package witmproxy --no-deps

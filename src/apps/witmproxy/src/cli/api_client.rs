@@ -184,13 +184,30 @@ impl ApiClient {
     /// Build a client from the command's auth flags, the login stored for
     /// the daemon's instance and the local daemon. `None` when no server is
     /// known.
+    ///
+    /// With no token from the flags or a login, and the server being this
+    /// instance's own daemon on this machine, the token that daemon wrote
+    /// into its data directory for the uid that owns it is used
+    /// ([`crate::web::local_operator`]), so its operator needs no login. A
+    /// token file that is not private to this uid is refused with a warning
+    /// naming the fix, and the request goes without it.
     pub fn resolve(args: &DaemonAuthArgs, local: LocalDaemon) -> Result<Option<Self>> {
-        let stored = AuthStore::load(&local.instance)?;
-        let Some((server, token)) =
+        let stored = AuthStore::load(&local.instance).context("load the stored login")?;
+        let Some((server, mut token)) =
             resolve_endpoint(args, stored.as_ref(), local.web_url.as_deref())
         else {
             return Ok(None);
         };
+        let is_local_daemon = local
+            .web_url
+            .as_deref()
+            .is_some_and(|url| normalise_server_url(url) == server);
+        if token.is_none() && is_local_daemon {
+            match crate::web::local_operator::read(&local.instance.root()) {
+                Ok(found) => token = found,
+                Err(e) => eprintln!("warning: {e:#}"),
+            }
+        }
         Ok(Some(Self::new(&server, token.as_deref(), local.root_cert)?))
     }
 

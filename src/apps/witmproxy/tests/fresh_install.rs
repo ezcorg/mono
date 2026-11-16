@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A fresh install, as an operator meets it: the real `witm` binary, one
+//! process per command, an empty data directory, no password given and no
+//! `witm auth login`. Mission 6's live run found that neither order worked
+//! without a dance (`docs/agent-2026-11-13/install.md`):
+//!
+//! - `witm plugin add`, then `witm run`: the database the first made, `run`
+//!   refused to open;
+//! - `witm run`, then `witm plugin add`: the running proxy refused the CLI
+//!   until it logged in.
+//!
+//! Each test gets its own `$HOME` and runs a *user* instance (`WITM_USER=1`),
+//! so its data directory is `$HOME/.local/state/witmproxy` and nothing of the
+//! machine's (`/var/lib/witmproxy`, the keychain) is touched: the
+//! environment is cleared, so no D-Bus session reaches a Secret Service and
+//! the database key lands in the key file beside the database.
+
+// A test fails by panicking (clippy.toml exempts unit tests, not this file).
+#![allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+/// How long a `witm run` may take to bind its listeners. Generous: a busy
+/// machine starts the binary slowly, and the test is not about speed.
+const READY: Duration = Duration::from_secs(90);
+
+/// One operator's machine: a home directory with nothing in it yet.
+struct Machine {
+    home: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        Self {
+            home: tempfile::tempdir().expect("a temp dir can be made"),
+        }
+    }
+
+    /// The instance's data directory (a user instance's root).
+    fn root(&self) -> PathBuf {
+        self.home.path().join(".local/state/witmproxy")
+    }
+
+    /// `witm <args>` as this operator: only `PATH` survives from the test's
+    /// environment, so no `DB_PASSWORD`, `WITM_TOKEN`, provider key or
+    /// session bus leaks in.
+    fn witm(&self, args: &[&str]) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_witm"));
+        cmd.args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home.path())
+            .env("WITM_USER", "1")
+            // No network: the update checks would reach GitHub.
+            .env("UPDATE_CLI_UPDATE_WARNING", "false")
+            .env("UPDATE_AUTO_UPDATE", "false")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        cmd
+    }
+
+    /// Run a short command to completion: its status and what it printed.
+    async fn run_to_end(&self, args: &[&str]) -> (ExitStatus, String) {
+        let out = self
+            .witm(args)
+            .output()
+            .await
+            .expect("the witm binary starts");
+        let text = format!(
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status, text)
+    }
+
+    /// Start `witm run` and wait until it has bound its listeners (it writes
+    /// `services.json` after both are), or fail with what it printed if it
+    /// exits first.
+    async fn start_proxy(&self) -> RunningProxy {
+        let stdout = self.home.path().join("run.stdout");
+        let stderr = self.home.path().join("run.stderr");
+        let mut child = self
+            .witm(&[
+                "run",
+                "--proxy-bind-addr",
+                "127.0.0.1:0",
+                "--web-bind-addr",
+                "127.0.0.1:0",
+            ])
+            .stdout(std::fs::File::create(&stdout).expect("stdout file"))
+            .stderr(std::fs::File::create(&stderr).expect("stderr file"))
+            .spawn()
+            .expect("the witm binary starts");
+        let services = self.root().join("services.json");
+        let deadline = tokio::time::Instant::now() + READY;
+        loop {
+            if services.is_file() {
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("the child can be polled") {
+                panic!(
+                    "`witm run` exited ({status}) before it served:\n{}",
+                    output_of(&stdout, &stderr)
+                );
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "`witm run` did not bind within {READY:?}:\n{}",
+                output_of(&stdout, &stderr)
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        RunningProxy {
+            child,
+            stdout,
+            stderr,
+        }
+    }
+}
+
+/// A `witm run` in the background, stopped (SIGTERM, as a service manager
+/// would) by [`RunningProxy::stop`] or killed when dropped.
+struct RunningProxy {
+    child: tokio::process::Child,
+    stdout: PathBuf,
+    stderr: PathBuf,
+}
+
+impl RunningProxy {
+    /// SIGTERM, then wait for the process to exit; what it printed.
+    async fn stop(mut self) -> String {
+        let pid = self.child.id().expect("the proxy is still running");
+        // SAFETY: `kill` with a pid this test spawned and has not reaped.
+        let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        assert_eq!(sent, 0, "SIGTERM is delivered");
+        tokio::time::timeout(READY, self.child.wait())
+            .await
+            .expect("the proxy stops on SIGTERM")
+            .expect("the proxy can be waited for");
+        output_of(&self.stdout, &self.stderr)
+    }
+
+    fn output(&self) -> String {
+        output_of(&self.stdout, &self.stderr)
+    }
+}
+
+fn output_of(stdout: &Path, stderr: &Path) -> String {
+    format!(
+        "stdout:\n{}\nstderr:\n{}",
+        std::fs::read_to_string(stdout).unwrap_or_default(),
+        std::fs::read_to_string(stderr).unwrap_or_default()
+    )
+}
+
+/// The signed no-op plugin `src/scripts/check-witmproxy.sh` builds
+/// (`make -C src/rust/witmproxy-plugin-noop`), found in the target directory
+/// this test binary was built into.
+fn noop_plugin() -> String {
+    let witm = PathBuf::from(env!("CARGO_BIN_EXE_witm"));
+    let target = witm
+        .parent()
+        .and_then(Path::parent)
+        .expect("the binary is in <target>/<profile>/");
+    let plugin = target.join("wasm32-wasip2/release/witmproxy_plugin_noop.signed.wasm");
+    assert!(
+        plugin.is_file(),
+        "{} is missing: build it with `make -C src/rust/witmproxy-plugin-noop`",
+        plugin.display()
+    );
+    plugin.to_string_lossy().into_owned()
+}
+
+/// Add, then run: the database `plugin add` creates is one `witm run` opens,
+/// and `run` still creates the admin account and says its password once.
+#[tokio::test]
+async fn plugin_add_then_run_on_an_empty_data_directory() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(status.success(), "`witm plugin add` failed:\n{out}");
+
+    let proxy = machine.start_proxy().await;
+    let (status, listed) = machine.run_to_end(&["plugin", "list"]).await;
+    assert!(status.success(), "`witm plugin list` failed:\n{listed}");
+    assert!(
+        listed.contains("noop"),
+        "the plugin added before the first start is listed:\n{listed}\n{}",
+        proxy.output()
+    );
+    let printed = proxy.stop().await;
+    assert!(
+        printed.contains("Number of plugins loaded: 1"),
+        "the proxy loaded the plugin at start:\n{printed}"
+    );
+    assert_eq!(
+        printed.matches("Password: ").count(),
+        1,
+        "the generated admin password is said, once:\n{printed}"
+    );
+}
+
+/// Run, then add: the CLI of the uid that owns the data directory reaches
+/// the running proxy's admin API with no login, through the operator token
+/// the proxy wrote there; the token is gone when the proxy stops.
+#[tokio::test]
+async fn run_then_plugin_add_on_an_empty_data_directory() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+
+    let proxy = machine.start_proxy().await;
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(
+        status.success(),
+        "`witm plugin add` beside a running proxy failed:\n{out}\n{}",
+        proxy.output()
+    );
+    assert!(
+        !out.contains("falling back to direct DB access"),
+        "it went through the running proxy, not around it:\n{out}"
+    );
+    let (status, listed) = machine.run_to_end(&["plugin", "list"]).await;
+    assert!(status.success(), "`witm plugin list` failed:\n{listed}");
+    assert!(listed.contains("noop"), "the plugin is listed:\n{listed}");
+    let token = machine.root().join("operator.token");
+    assert!(
+        token.is_file(),
+        "the running proxy wrote {}",
+        token.display()
+    );
+
+    proxy.stop().await;
+    assert!(
+        !token.exists(),
+        "the operator token is removed when the proxy stops"
+    );
+}

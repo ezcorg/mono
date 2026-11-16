@@ -547,7 +547,7 @@ impl ServiceHandler {
         // could not show a generated admin password to anyone. This also
         // generates + persists the db key and JWT secret up front, so the
         // daemon just opens an already-provisioned database.
-        let provisioned = super::provision(&config_to_save, &config_path, true)
+        let provisioned = super::provision(&config_to_save, &config_path, &self.instance, true)
             .await
             .context("Failed to provision database and admin account")?;
         if let Some(password) = &provisioned.generated_admin_password {
