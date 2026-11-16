@@ -575,6 +575,9 @@ pub enum LimitKind {
     LogMessages,
     ResponseBodyBytes,
     EventRecoveryBufferBytes,
+    /// All recordings together (`--plugin-recovery-total-bytes`): global,
+    /// so it has no per-plugin override.
+    RecoveryTotalBytes,
 }
 
 impl LimitKind {
@@ -593,6 +596,7 @@ impl LimitKind {
             Self::LogMessages => "max_log_messages_per_event",
             Self::ResponseBodyBytes => "max_response_body_bytes",
             Self::EventRecoveryBufferBytes => "max_event_recovery_buffer_bytes",
+            Self::RecoveryTotalBytes => "plugin_recovery_total_bytes",
         }
     }
 }

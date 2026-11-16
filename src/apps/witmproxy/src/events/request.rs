@@ -26,8 +26,7 @@ impl Event for WasiRequest {
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,
-        limit: u64,
-        breaches: std::sync::Arc<crate::plugins::limits::BreachRecorder>,
+        terms: crate::events::recovery::RecordingTerms,
     ) -> Result<(WasmEvent, Option<crate::events::recovery::EventShadow>)> {
         use crate::events::recovery::{EventShadow, TeeBody};
         use http_body_util::BodyExt;
@@ -48,7 +47,7 @@ impl Event for WasiRequest {
         let body = body
             .map_err(crate::proxy::utils::wasi_error_to_code)
             .boxed_unsync();
-        let (teed, recording) = TeeBody::wrap(body, limit, breaches);
+        let (teed, recording) = TeeBody::wrap(body, terms);
 
         let mut rebuilt = hyper::Request::new(teed);
         *rebuilt.method_mut() = parts.method;

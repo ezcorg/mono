@@ -42,8 +42,7 @@ impl Event for TimerEvent {
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,
-        _limit: u64,
-        _breaches: std::sync::Arc<crate::plugins::limits::BreachRecorder>,
+        _terms: crate::events::recovery::RecordingTerms,
     ) -> Result<(WasmEvent, Option<crate::events::recovery::EventShadow>)> {
         // A timer carries no stream and no resource, so it is always
         // recoverable at zero cost.

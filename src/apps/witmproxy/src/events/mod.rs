@@ -46,8 +46,7 @@ pub trait Event: Send {
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,
-        _limit: u64,
-        _breaches: std::sync::Arc<crate::plugins::limits::BreachRecorder>,
+        _terms: crate::events::recovery::RecordingTerms,
     ) -> Result<(WasmEvent, Option<crate::events::recovery::EventShadow>)> {
         Ok((self.into_event_data(store)?, None))
     }

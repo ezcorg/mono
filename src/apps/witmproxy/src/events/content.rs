@@ -64,8 +64,7 @@ impl Event for InboundContent {
     fn into_event_data_recoverable(
         mut self: Box<Self>,
         store: &mut Store<Host>,
-        limit: u64,
-        breaches: std::sync::Arc<crate::plugins::limits::BreachRecorder>,
+        terms: crate::events::recovery::RecordingTerms,
     ) -> Result<(WasmEvent, Option<crate::events::recovery::EventShadow>)> {
         use crate::events::recovery::{EventShadow, TeeBody};
 
@@ -81,7 +80,7 @@ impl Event for InboundContent {
         let content_type = self.content_type.clone();
         let request = self.request.clone();
 
-        let (teed, recording) = TeeBody::wrap(body, limit, breaches);
+        let (teed, recording) = TeeBody::wrap(body, terms);
         self.body = Some(teed);
 
         let shadow = EventShadow::InboundContent {

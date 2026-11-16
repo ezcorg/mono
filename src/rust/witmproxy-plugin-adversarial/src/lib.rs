@@ -72,6 +72,10 @@ enum Mode {
     /// Panic while a body stream is mid-flight, so the host is left holding a
     /// partially-consumed event rather than an untouched one.
     PanicMidBody,
+    /// Read exactly this many bytes of a content body (or all of it, if it
+    /// is shorter), then panic: the recovery property's failing plugin
+    /// (`panic-after:<bytes>`).
+    PanicAfter(usize),
     /// Report a structured failure the host can act on.
     ErrorConfig,
     /// Report a missing capability, naming which one.
@@ -113,7 +117,10 @@ impl Mode {
             "error-config" => Self::ErrorConfig,
             "error-capability" => Self::ErrorCapability,
             "error-internal" => Self::ErrorInternal,
-            _ => Self::Passthrough,
+            other => match other.strip_prefix("panic-after:").map(str::parse) {
+                Some(Ok(n)) => Self::PanicAfter(n),
+                _ => Self::Passthrough,
+            },
         }
     }
 }
@@ -243,6 +250,24 @@ impl GuestPlugin for PluginInstance {
                 }
                 panic!("adversarial plugin panicking on purpose");
             }
+            Mode::PanicAfter(wanted) => {
+                if let Event::InboundContent(content) = ev {
+                    let (mut body, _content) = Content::consume_body(content).await;
+                    let mut read = 0usize;
+                    while read < wanted {
+                        // Never ask for more than is still wanted, so the
+                        // host's producer hands over exactly `wanted`.
+                        let ask = (wanted - read).min(4096);
+                        let (status, _buf) = body.read(Vec::with_capacity(ask)).await;
+                        match status {
+                            StreamResult::Complete(n) => read += n,
+                            _ => break,
+                        }
+                    }
+                    panic!("adversarial plugin panicking after {read} body bytes");
+                }
+                panic!("adversarial plugin panicking on purpose");
+            }
             Mode::ErrorConfig => {
                 return Err(PluginError::InvalidConfiguration(Some(
                     "`mode` is not a value this plugin understands".to_string(),
@@ -328,7 +353,8 @@ impl GuestPlugin for PluginInstance {
             | Mode::ErrorCapability
             | Mode::ErrorInternal
             | Mode::Panic
-            | Mode::PanicMidBody => {}
+            | Mode::PanicMidBody
+            | Mode::PanicAfter(_) => {}
 
             Mode::Spin => {
                 // A tight loop with no host calls and no allocation: nothing

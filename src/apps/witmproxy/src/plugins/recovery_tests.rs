@@ -358,3 +358,187 @@ async fn a_scope_that_errors_refuses_under_fail_closed_and_is_skipped_under_fail
     }
     Ok(())
 }
+
+// ==============================================================================
+// The recording's costs (section 2)
+// ==============================================================================
+
+/// The property, through the registry and the real component: a plugin that
+/// reads k bytes of a content body and traps leaves the client with the
+/// decoded original exactly, trailers included, for k across the frame
+/// boundaries and the end, in three framings; and for a gzip body, whose
+/// original (what the plugin was handed) is the decoded one.
+#[tokio::test]
+async fn a_plugin_that_reads_k_bytes_and_traps_leaves_the_decoded_original() -> Result<()> {
+    let len = 10_000usize;
+    let data: Vec<u8> = (b'a'..=b'z').cycle().take(len).collect();
+    let mut trailers = hyper::HeaderMap::new();
+    trailers.insert("x-digest", hyper::header::HeaderValue::from_static("d1"));
+    let ks = [0, 1, 999, 1000, 1001, len - 1, len, len + 1];
+
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        recovery: RecoveryPolicy::FailOpen,
+        ..ResolvedLimits::DEFAULTS
+    });
+    for k in ks {
+        // One registry per k: the plugin's mode is its configuration.
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: RecoveryPolicy::FailOpen,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(
+            &registry,
+            &format!("panic-after:{k}"),
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        for chunk in [7usize, 1000, len] {
+            let mut frames: Vec<std::result::Result<http_body::Frame<Bytes>, ErrorCode>> = data
+                .chunks(chunk)
+                .map(|c| Ok(http_body::Frame::data(Bytes::copy_from_slice(c))))
+                .collect();
+            frames.push(Ok(http_body::Frame::trailers(trailers.clone())));
+            let body =
+                http_body_util::StreamBody::new(futures::stream::iter(frames)).boxed_unsync();
+            let (event, mut store) = registry.handle_event(content_over(body)?).await?;
+            let crate::wasm::bindgen::Event::InboundContent(content) = event else {
+                anyhow::bail!("content")
+            };
+            // The store handed back is the host's only after a recovery:
+            // proof the plugin failed rather than passed the body through.
+            assert_eq!(
+                store.data().witmproxy_ctx.breaches.plugin_id(),
+                "<event>",
+                "k {k} chunk {chunk}: the plugin failed"
+            );
+            let content = store.data_mut().table.delete(content)?;
+            let collected = content
+                .into_response()?
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| anyhow::anyhow!("k {k} chunk {chunk}: {e:?}"))?;
+            assert_eq!(collected.trailers(), Some(&trailers), "k {k} chunk {chunk}");
+            assert_eq!(
+                collected.to_bytes().as_ref(),
+                data.as_slice(),
+                "k {k} chunk {chunk}"
+            );
+        }
+
+        // Gzip on the wire: the plugin is handed the decoded body, and that
+        // is what recovery forwards (without `Content-Encoding`).
+        let gzipped = {
+            use tokio::io::AsyncReadExt as _;
+            let mut out = Vec::new();
+            async_compression::tokio::bufread::GzipEncoder::new(data.as_slice())
+                .read_to_end(&mut out)
+                .await?;
+            out
+        };
+        let (mut parts, _) = hyper::Response::new(()).into_parts();
+        parts.headers.insert(
+            hyper::header::CONTENT_ENCODING,
+            hyper::header::HeaderValue::from_static("gzip"),
+        );
+        let body = frames_of(Bytes::from(gzipped));
+        let event: Box<dyn Event> = Box::new(InboundContent::new(
+            parts,
+            "text/html".to_string(),
+            body,
+            test_request_context(),
+        )?);
+        let (event, mut store) = registry.handle_event(event).await?;
+        let crate::wasm::bindgen::Event::InboundContent(content) = event else {
+            anyhow::bail!("content")
+        };
+        assert_eq!(store.data().witmproxy_ctx.breaches.plugin_id(), "<event>");
+        let response = store.data_mut().table.delete(content)?.into_response()?;
+        assert!(
+            response
+                .headers()
+                .get(hyper::header::CONTENT_ENCODING)
+                .is_none()
+        );
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| anyhow::anyhow!("gzip k {k}: {e:?}"))?
+            .to_bytes();
+        assert_eq!(body.as_ref(), data.as_slice(), "gzip k {k}");
+    }
+    assert_eq!(registry.recording_budget().held(), 0);
+    Ok(())
+}
+
+fn frames_of(bytes: Bytes) -> http_body_util::combinators::UnsyncBoxBody<Bytes, ErrorCode> {
+    frames(bytes, 1, false)
+}
+
+/// Past the plugin's cap, and past the total for all recordings, a failure
+/// refuses the request, and the error says which.
+#[tokio::test]
+async fn past_the_cap_or_the_total_a_failure_refuses_and_says_why() -> Result<()> {
+    for (per_event, total, says) in [
+        (1024, 0, "recording cap"),
+        (0, 16 * 1024, "--plugin-recovery-total-bytes"),
+    ] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: RecoveryPolicy::FailOpen,
+            max_event_recovery_buffer_bytes: per_event,
+            ..ResolvedLimits::DEFAULTS
+        });
+        registry.set_recovery_total_bytes(total);
+        register_adversarial_for(
+            &registry,
+            "panic-mid-body",
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let event = content_over(frames(Bytes::from(vec![b'x'; 4096]), 16, false))?;
+        let error = registry
+            .handle_event(event)
+            .await
+            .err()
+            .expect("unrecoverable: refused");
+        let text = format!("{error:#}");
+        assert!(text.contains(says), "{text}");
+        assert_eq!(registry.recording_budget().held(), 0, "nothing left held");
+    }
+    Ok(())
+}
+
+/// A fail-closed plugin's events start no recording at all, even when the
+/// plugin reads the whole body; a fail-open one's start one, and hold
+/// nothing once the event is over.
+#[tokio::test]
+async fn a_fail_closed_plugin_allocates_no_recording() -> Result<()> {
+    for (policy, started) in [
+        (RecoveryPolicy::FailClosed, 0),
+        (RecoveryPolicy::FailOpen, 1),
+    ] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: policy,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(
+            &registry,
+            "panic-mid-body",
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let event = content_over(frames(Bytes::from(vec![b'x'; 4096]), 8, false))?;
+        let _ = registry.handle_event(event).await;
+        assert_eq!(registry.recording_budget().started(), started, "{policy:?}");
+        assert_eq!(registry.recording_budget().held(), 0, "{policy:?}");
+    }
+    Ok(())
+}

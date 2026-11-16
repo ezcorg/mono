@@ -107,6 +107,9 @@ pub struct PluginRegistry {
     /// plugin and so touches none of its grants. Cleared when the plugin is
     /// replaced (a reload reads the row the change was written to).
     live_limits: Mutex<HashMap<String, LimitOverrides>>,
+    /// What all fail-open recordings hold together, against
+    /// `--plugin-recovery-total-bytes`.
+    recording_budget: Arc<crate::events::recovery::RecordingBudget>,
     /// Each tenant's plugin policy as last read from the database, kept for
     /// [`TENANT_POLICY_TTL`] so an event costs no queries. An absent policy
     /// (a tenant the database does not know, or has disabled) is cached too.
@@ -122,6 +125,10 @@ pub struct PluginRegistry {
 /// client's read timeout (300 s), which is an idle bound like the relay's
 /// own, not a total.
 pub const RELAY_CAP: Duration = Duration::from_secs(600);
+
+/// `--plugin-recovery-total-bytes`'s default: 256 MiB for all recordings
+/// together, sixteen events at the per-event cap.
+pub const DEFAULT_RECOVERY_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// How long a tenant's plugin policy is reused before the database is read
 /// again. Short enough that an edit at the management API is live within a
@@ -219,6 +226,9 @@ impl PluginRegistry {
             instance_pre_resolutions: AtomicUsize::new(0),
             breaches: Mutex::new(HashMap::new()),
             live_limits: Mutex::new(HashMap::new()),
+            recording_budget: crate::events::recovery::RecordingBudget::new(
+                DEFAULT_RECOVERY_TOTAL_BYTES,
+            ),
             tenant_policies: Mutex::new(HashMap::new()),
             #[cfg(test)]
             storage_race: Mutex::new(None),
@@ -256,6 +266,18 @@ impl PluginRegistry {
     /// removes an operator's ability to loosen it for one plugin.
     pub fn set_limits(&mut self, limits: ResolvedLimits) {
         self.runtime.limits = limits;
+    }
+
+    /// Bound what all fail-open recordings may hold together (`0`:
+    /// unbounded). Before any event runs: recordings in flight keep the
+    /// budget they started under.
+    pub fn set_recovery_total_bytes(&mut self, total: u64) {
+        self.recording_budget = crate::events::recovery::RecordingBudget::new(total);
+    }
+
+    /// What all recordings hold now, and how many were ever started.
+    pub fn recording_budget(&self) -> &crate::events::recovery::RecordingBudget {
+        &self.recording_budget
     }
 
     /// Get (or lazily create) the persistent local-storage client for a plugin.
@@ -1581,15 +1603,24 @@ impl PluginRegistry {
                             drop(store);
                             return Ok((GuestStep::Next(event), self.new_store()?));
                         }
-                        Some(_) => {
+                        Some(shadow) => {
+                            let why = shadow
+                                .unrecoverable()
+                                .map(|why| why.to_string())
+                                .unwrap_or_else(|| "the record was dropped".to_string());
                             warn!(
                                 target: "plugins",
                                 plugin_id = %plugin_id,
                                 event_kind = kind.to_string(),
-                                "Plugin failed and the event is no longer recoverable \
-                                 (the body outgrew max_event_recovery_buffer_bytes); \
+                                error = %e,
+                                unrecoverable = %why,
+                                "Plugin failed and the event is no longer recoverable; \
                                  failing closed"
                             );
+                            return Err(e.context(format!(
+                                "plugin {plugin_id} failed while handling a {kind} event, \
+                                 and the event cannot be rebuilt: {why}"
+                            )));
                         }
                         None => {
                             warn!(
@@ -2064,8 +2095,11 @@ impl PluginRegistry {
             let (event_data, shadow) = if plugin_limits.recovery == RecoveryPolicy::FailOpen {
                 current_event.into_event_data_recoverable(
                     &mut store,
-                    plugin_limits.max_event_recovery_buffer_bytes,
-                    self.breaches_for(&plugin_id),
+                    crate::events::recovery::RecordingTerms {
+                        per_event: plugin_limits.max_event_recovery_buffer_bytes,
+                        budget: Arc::clone(&self.recording_budget),
+                        breaches: self.breaches_for(&plugin_id),
+                    },
                 )?
             } else {
                 (current_event.into_event_data(&mut store)?, None)

@@ -27,6 +27,7 @@
 //! [`RecoveryPolicy::FailOpen`]: crate::plugins::limits::RecoveryPolicy::FailOpen
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
@@ -43,19 +44,124 @@ use crate::plugins::limits::{BreachRecorder, LimitKind};
 /// The body type carried throughout the event pipeline.
 pub type EventBody = UnsyncBoxBody<Bytes, ErrorCode>;
 
+// ==============================================================================
+// What a recording costs, and the budget all recordings share
+// ==============================================================================
+
+/// What one recorded frame costs beyond its bytes: the `Bytes` handle (four
+/// words) and its slot in the record, rounded up. Charged so a body sent in
+/// one-byte frames cannot make the handles outweigh the bytes they hold.
+pub const FRAME_OVERHEAD: u64 = 64;
+
+/// The bytes all recordings hold together, against
+/// `--plugin-recovery-total-bytes`: a recording that cannot grow within it
+/// becomes unrecoverable, as one past its own cap does. Without it a
+/// thousand slow fail-open events could each hold their own cap.
+#[derive(Debug)]
+pub struct RecordingBudget {
+    /// `0` means unbounded.
+    limit: u64,
+    held: AtomicU64,
+    /// Recordings ever started (tests: a fail-closed plugin starts none).
+    started: AtomicU64,
+}
+
+impl RecordingBudget {
+    pub fn new(limit: u64) -> Arc<Self> {
+        Arc::new(Self {
+            limit,
+            held: AtomicU64::new(0),
+            started: AtomicU64::new(0),
+        })
+    }
+
+    /// Take `n` bytes if they fit.
+    fn reserve(&self, n: u64) -> bool {
+        self.held
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                let after = held.saturating_add(n);
+                (self.limit == 0 || after <= self.limit).then_some(after)
+            })
+            .is_ok()
+    }
+
+    fn give_back(&self, n: u64) {
+        let _ = self
+            .held
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                Some(held.saturating_sub(n))
+            });
+    }
+
+    /// Bytes held by all recordings now.
+    pub fn held(&self) -> u64 {
+        self.held.load(Ordering::Acquire)
+    }
+
+    /// Recordings started so far.
+    pub fn started(&self) -> u64 {
+        self.started.load(Ordering::Acquire)
+    }
+
+    /// The limit (`0`: unbounded).
+    pub fn limit(&self) -> u64 {
+        self.limit
+    }
+}
+
+/// What a recording is bounded by: its own cap, the shared budget, and who
+/// is told when it outgrows either.
+#[derive(Clone)]
+pub struct RecordingTerms {
+    /// The cap for this plugin's recording of this event (`0`: unbounded).
+    pub per_event: u64,
+    pub budget: Arc<RecordingBudget>,
+    pub breaches: Arc<BreachRecorder>,
+}
+
+/// Why a recording can no longer rebuild its event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unrecoverable {
+    /// It outgrew its own cap (`--plugin-recovery-buffer-bytes`, or the
+    /// plugin's).
+    Cap,
+    /// All recordings together reached `--plugin-recovery-total-bytes`.
+    Total,
+}
+
+impl std::fmt::Display for Unrecoverable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cap => {
+                "the body the plugin read outgrew its recording cap \
+                          (--plugin-recovery-buffer-bytes)"
+            }
+            Self::Total => "all recordings together reached --plugin-recovery-total-bytes",
+        })
+    }
+}
+
+/// One frame the guest pulled, kept to be replayed.
+enum Recorded {
+    Data(Bytes),
+    Trailers(http::HeaderMap),
+}
+
 /// Shared state behind a [`TeeBody`]: what the guest has consumed so far, plus
 /// the not-yet-consumed remainder.
 struct Recorder {
     /// Frames the guest has already pulled, retained so they can be replayed.
-    recorded: Vec<Bytes>,
-    /// Bytes in `recorded`.
-    bytes: u64,
+    recorded: Vec<Recorded>,
+    /// What `recorded` is charged: its bytes and [`FRAME_OVERHEAD`] a frame.
+    /// The same amount is held in `budget`.
+    charged: u64,
     /// `0` means unbounded.
     limit: u64,
-    /// Set once the budget is exceeded. Recording stops and recovery becomes
-    /// unavailable -- retaining a partial prefix would let us rebuild a
-    /// *truncated* event, which is worse than admitting we cannot rebuild one.
-    overflowed: bool,
+    /// Set once the cap or the shared budget is exceeded. Recording stops and
+    /// recovery becomes unavailable -- retaining a partial prefix would let us
+    /// rebuild a *truncated* event, which is worse than admitting we cannot
+    /// rebuild one.
+    overflowed: Option<Unrecoverable>,
     /// The body itself. Held here rather than inside the guest's resource so
     /// that a guest dropping the resource does not destroy the remainder.
     remainder: Option<EventBody>,
@@ -72,6 +178,61 @@ struct Recorder {
     /// a clean, short body (the critique's finding 4).
     terminal: Option<ErrorCode>,
     breaches: Arc<BreachRecorder>,
+    budget: Arc<RecordingBudget>,
+}
+
+impl Recorder {
+    /// Drop what is recorded, giving its charge back to the budget.
+    fn drop_record(&mut self) {
+        self.recorded = Vec::new();
+        self.budget.give_back(self.charged);
+        self.charged = 0;
+    }
+
+    /// Keep `frame`, charged `cost`, if both the cap and the budget allow
+    /// it; otherwise give up on the whole record, once, and say so.
+    fn keep(&mut self, frame: Recorded, cost: u64) {
+        if self.overflowed.is_some() {
+            return;
+        }
+        let projected = self.charged.saturating_add(cost);
+        let why = if self.limit > 0 && projected > self.limit {
+            Some((
+                Unrecoverable::Cap,
+                LimitKind::EventRecoveryBufferBytes,
+                self.limit,
+            ))
+        } else if !self.budget.reserve(cost) {
+            Some((
+                Unrecoverable::Total,
+                LimitKind::RecoveryTotalBytes,
+                self.budget.limit(),
+            ))
+        } else {
+            None
+        };
+        match why {
+            None => {
+                self.recorded.push(frame);
+                self.charged = projected;
+            }
+            Some((why, kind, limit)) => {
+                // Drop what we have: a partial prefix would let us rebuild a
+                // truncated event, which is worse than admitting recovery is
+                // unavailable. The plugin runs on; if it then fails, the
+                // request fails.
+                self.overflowed = Some(why);
+                self.drop_record();
+                self.breaches.record(kind, projected, limit);
+            }
+        }
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.budget.give_back(self.charged);
+    }
 }
 
 /// Handle to a body being recorded as a guest consumes it.
@@ -81,12 +242,18 @@ pub struct BodyRecording(Arc<Mutex<Recorder>>);
 impl BodyRecording {
     /// True when the whole body is still recoverable.
     pub fn is_recoverable(&self) -> bool {
-        !self.lock().overflowed
+        self.lock().overflowed.is_none()
     }
 
-    /// Bytes retained so far.
+    /// Why the body is no longer recoverable, if it is not.
+    pub fn unrecoverable(&self) -> Option<Unrecoverable> {
+        self.lock().overflowed
+    }
+
+    /// What the recording is charged now: bytes retained plus
+    /// [`FRAME_OVERHEAD`] a frame.
     pub fn recorded_bytes(&self) -> u64 {
-        self.lock().bytes
+        self.lock().charged
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Recorder> {
@@ -105,8 +272,7 @@ impl BodyRecording {
     pub fn release(&self) {
         let mut guard = self.lock();
         guard.released = true;
-        guard.recorded = Vec::new();
-        guard.bytes = 0;
+        guard.drop_record();
     }
 
     /// Whether the body the guest read ended in an error (the upstream's).
@@ -124,21 +290,24 @@ impl BodyRecording {
         use futures::StreamExt;
 
         let mut guard = self.lock();
-        if guard.overflowed {
+        if guard.overflowed.is_some() {
             return None;
         }
         let recorded = std::mem::take(&mut guard.recorded);
-        guard.bytes = 0;
+        // The replay owns the frames now; the budget is the record's, and
+        // the record is gone.
+        guard.drop_record();
         guard.released = true;
         let remainder = guard.remainder.take();
         let terminal = guard.terminal.take();
         drop(guard);
 
-        let replayed = futures::stream::iter(
-            recorded
-                .into_iter()
-                .map(|b| Ok::<_, ErrorCode>(Frame::data(b))),
-        );
+        let replayed = futures::stream::iter(recorded.into_iter().map(|r| {
+            Ok::<_, ErrorCode>(match r {
+                Recorded::Data(b) => Frame::data(b),
+                Recorded::Trailers(t) => Frame::trailers(t),
+            })
+        }));
         // The error goes where the upstream gave it: after the bytes read
         // before it. Whatever the remainder would yield after an error is
         // not the upstream's body.
@@ -164,21 +333,19 @@ pub struct TeeBody {
 
 impl TeeBody {
     /// Wrap `body`, returning the tee to hand onward and the recording handle
-    /// to keep. `limit` of `0` means unbounded.
-    pub fn wrap(
-        body: EventBody,
-        limit: u64,
-        breaches: Arc<BreachRecorder>,
-    ) -> (EventBody, BodyRecording) {
+    /// to keep.
+    pub fn wrap(body: EventBody, terms: RecordingTerms) -> (EventBody, BodyRecording) {
+        terms.budget.started.fetch_add(1, Ordering::AcqRel);
         let shared = BodyRecording(Arc::new(Mutex::new(Recorder {
             recorded: Vec::new(),
-            bytes: 0,
-            limit,
-            overflowed: false,
+            charged: 0,
+            limit: terms.per_event,
+            overflowed: None,
             remainder: Some(body),
             released: false,
             terminal: None,
-            breaches,
+            breaches: terms.breaches,
+            budget: terms.budget,
         })));
         let tee = TeeBody {
             shared: shared.clone(),
@@ -210,26 +377,18 @@ impl Body for TeeBody {
                 Poll::Ready(Some(Err(error)))
             }
             Poll::Ready(Some(Ok(frame))) => {
+                // A frame handle is shared, not copied: recording costs the
+                // frame's lifetime, not a second copy of its bytes.
                 if let Some(data) = frame.data_ref() {
-                    let len = data.len() as u64;
-                    let projected = guard.bytes.saturating_add(len);
-                    if guard.limit > 0 && projected > guard.limit && !guard.overflowed {
-                        guard.overflowed = true;
-                        // Drop what we have: a partial prefix would let us
-                        // rebuild a truncated event, which is worse than
-                        // admitting recovery is unavailable.
-                        guard.recorded.clear();
-                        guard.bytes = 0;
-                        let limit = guard.limit;
-                        guard.breaches.record(
-                            LimitKind::EventRecoveryBufferBytes,
-                            projected,
-                            limit,
-                        );
-                    } else if !guard.overflowed {
-                        guard.recorded.push(data.clone());
-                        guard.bytes = projected;
-                    }
+                    let cost = (data.len() as u64).saturating_add(FRAME_OVERHEAD);
+                    guard.keep(Recorded::Data(data.clone()), cost);
+                } else if let Some(trailers) = frame.trailers_ref() {
+                    let cost = trailers
+                        .iter()
+                        .map(|(k, v)| (k.as_str().len() + v.len()) as u64 + FRAME_OVERHEAD)
+                        .sum::<u64>()
+                        .saturating_add(FRAME_OVERHEAD);
+                    guard.keep(Recorded::Trailers(trailers.clone()), cost);
                 }
                 Poll::Ready(Some(Ok(frame)))
             }
@@ -322,6 +481,11 @@ impl EventShadow {
         if let Some(recording) = self.recording() {
             recording.release();
         }
+    }
+
+    /// Why the event can no longer be rebuilt, if it cannot.
+    pub fn unrecoverable(&self) -> Option<Unrecoverable> {
+        self.recording().and_then(BodyRecording::unrecoverable)
     }
 
     /// Whether the body under the plugin failed (the upstream's failure,
@@ -423,6 +587,14 @@ mod tests {
     use super::*;
     use http_body_util::Full;
 
+    fn terms(per_event: u64, breaches: Arc<BreachRecorder>) -> RecordingTerms {
+        RecordingTerms {
+            per_event,
+            budget: RecordingBudget::new(0),
+            breaches,
+        }
+    }
+
     fn body(data: &[u8]) -> EventBody {
         Full::new(Bytes::copy_from_slice(data))
             .map_err(|_| ErrorCode::InternalError(None))
@@ -439,7 +611,7 @@ mod tests {
     #[tokio::test]
     async fn untouched_body_rebuilds_identically() {
         let rec = BreachRecorder::new("t");
-        let (tee, recording) = TeeBody::wrap(body(b"hello world"), 1024, rec);
+        let (tee, recording) = TeeBody::wrap(body(b"hello world"), terms(1024, rec));
         // Nothing consumed the tee: the whole body is still the remainder.
         drop(tee);
         let rebuilt = recording.rebuild().expect("recoverable");
@@ -449,7 +621,7 @@ mod tests {
     #[tokio::test]
     async fn fully_consumed_body_rebuilds_from_the_recording() {
         let rec = BreachRecorder::new("t");
-        let (tee, recording) = TeeBody::wrap(body(b"hello world"), 1024, rec);
+        let (tee, recording) = TeeBody::wrap(body(b"hello world"), terms(1024, rec));
         assert_eq!(drain(tee).await, b"hello world");
         assert!(recording.is_recoverable());
         let rebuilt = recording.rebuild().expect("recoverable");
@@ -461,7 +633,7 @@ mod tests {
     #[tokio::test]
     async fn exceeding_the_budget_makes_recovery_unavailable() {
         let rec = BreachRecorder::new("t");
-        let (tee, recording) = TeeBody::wrap(body(&[0u8; 4096]), 128, Arc::clone(&rec));
+        let (tee, recording) = TeeBody::wrap(body(&[0u8; 4096]), terms(128, Arc::clone(&rec)));
         let _ = drain(tee).await;
         assert!(!recording.is_recoverable(), "must give up past the budget");
         assert!(recording.rebuild().is_none());
@@ -478,7 +650,7 @@ mod tests {
     #[tokio::test]
     async fn a_released_tee_records_nothing() {
         let rec = BreachRecorder::new("t");
-        let (tee, recording) = TeeBody::wrap(body(&[1u8; 4096]), 128, Arc::clone(&rec));
+        let (tee, recording) = TeeBody::wrap(body(&[1u8; 4096]), terms(128, Arc::clone(&rec)));
         recording.release();
         assert_eq!(drain(tee).await.len(), 4096);
         assert_eq!(recording.recorded_bytes(), 0);
@@ -494,7 +666,8 @@ mod tests {
             Err(ErrorCode::ConnectionTerminated),
         ]);
         let rec = BreachRecorder::new("t");
-        let (mut tee, recording) = TeeBody::wrap(StreamBody::new(frames).boxed_unsync(), 1024, rec);
+        let (mut tee, recording) =
+            TeeBody::wrap(StreamBody::new(frames).boxed_unsync(), terms(1024, rec));
         while let Some(frame) = tee.frame().await {
             if frame.is_err() {
                 break;
@@ -510,10 +683,120 @@ mod tests {
         ));
     }
 
+    /// `chunks` of `chunk` bytes (a running byte pattern), then trailers.
+    fn chunked(len: usize, chunk: usize) -> (EventBody, Vec<u8>, http::HeaderMap) {
+        let data: Vec<u8> = (0..=250u8).cycle().take(len).collect();
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("x-checksum", http::HeaderValue::from_static("abc"));
+        let mut frames: Vec<Result<Frame<Bytes>, ErrorCode>> = data
+            .chunks(chunk.max(1))
+            .map(|c| Ok(Frame::data(Bytes::copy_from_slice(c))))
+            .collect();
+        frames.push(Ok(Frame::trailers(trailers.clone())));
+        (
+            StreamBody::new(futures::stream::iter(frames)).boxed_unsync(),
+            data,
+            trailers,
+        )
+    }
+
+    /// The property recovery promises: whatever a guest read (k bytes, in
+    /// whatever framing the body came in) and then failed, the rebuilt body
+    /// is the original exactly, trailers included. Exhaustive over small
+    /// lengths, framings and k, rather than sampled.
+    #[tokio::test]
+    async fn a_rebuilt_body_is_the_original_for_every_k_and_framing() {
+        for len in [0usize, 1, 2, 7, 64, 257] {
+            for chunk in [1usize, 3, 7, 64, 4096] {
+                for k in 0..=len + 1 {
+                    let (body, data, trailers) = chunked(len, chunk);
+                    let rec = BreachRecorder::new("t");
+                    let (mut tee, recording) = TeeBody::wrap(body, terms(0, rec));
+                    // The guest pulls frames until it has k bytes (k past
+                    // the end: it reads the trailers too).
+                    let mut read = 0usize;
+                    while read < k {
+                        match tee.frame().await {
+                            Some(Ok(f)) => read += f.data_ref().map_or(0, Bytes::len),
+                            _ => break,
+                        }
+                        if read >= len && k > len {
+                            let _ = tee.frame().await;
+                            break;
+                        }
+                    }
+                    drop(tee);
+                    let collected = recording
+                        .rebuild()
+                        .expect("unbounded: recoverable")
+                        .collect()
+                        .await
+                        .expect("no error");
+                    let got_trailers = collected.trailers().cloned();
+                    assert_eq!(
+                        collected.to_bytes().as_ref(),
+                        data.as_slice(),
+                        "len {len} chunk {chunk} k {k}"
+                    );
+                    assert_eq!(
+                        got_trailers.as_ref(),
+                        Some(&trailers),
+                        "len {len} chunk {chunk} k {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Each frame is charged its length plus [`FRAME_OVERHEAD`]: a body in
+    /// one-byte frames reaches the cap long before its bytes would.
+    #[tokio::test]
+    async fn one_byte_frames_are_charged_their_handles() {
+        let (body, _, _) = chunked(4096, 1);
+        let rec = BreachRecorder::new("t");
+        let (tee, recording) = TeeBody::wrap(body, terms(64 * 1024, Arc::clone(&rec)));
+        let _ = drain(tee).await;
+        assert_eq!(
+            recording.unrecoverable(),
+            Some(Unrecoverable::Cap),
+            "4096 frames at 65 bytes each outgrow 64 KiB"
+        );
+        assert_eq!(rec.count(), 1);
+    }
+
+    /// All recordings share one budget: a second recording that cannot grow
+    /// within it is unrecoverable for that reason, and a record's charge
+    /// comes back when it is released or dropped.
+    #[tokio::test]
+    async fn recordings_share_the_total_budget() {
+        let budget = RecordingBudget::new(12 * 1024);
+        let terms = |rec| RecordingTerms {
+            per_event: 0,
+            budget: Arc::clone(&budget),
+            breaches: rec,
+        };
+        let (first, first_rec) = TeeBody::wrap(body(&[1u8; 8192]), terms(BreachRecorder::new("a")));
+        let (second, second_rec) =
+            TeeBody::wrap(body(&[2u8; 8192]), terms(BreachRecorder::new("b")));
+        let _ = drain(first).await;
+        let _ = drain(second).await;
+        assert!(first_rec.is_recoverable());
+        assert_eq!(second_rec.unrecoverable(), Some(Unrecoverable::Total));
+        assert_eq!(budget.held(), 8192 + FRAME_OVERHEAD);
+        first_rec.release();
+        assert_eq!(budget.held(), 0, "released");
+        let (third, third_rec) = TeeBody::wrap(body(&[3u8; 100]), terms(BreachRecorder::new("c")));
+        let _ = drain(third).await;
+        assert!(budget.held() > 0);
+        drop(third_rec);
+        assert_eq!(budget.held(), 0, "dropped");
+        assert_eq!(budget.started(), 3);
+    }
+
     #[tokio::test]
     async fn zero_budget_means_unbounded() {
         let rec = BreachRecorder::new("t");
-        let (tee, recording) = TeeBody::wrap(body(&[7u8; 64 * 1024]), 0, Arc::clone(&rec));
+        let (tee, recording) = TeeBody::wrap(body(&[7u8; 64 * 1024]), terms(0, Arc::clone(&rec)));
         let _ = drain(tee).await;
         assert!(recording.is_recoverable());
         assert_eq!(rec.count(), 0);
