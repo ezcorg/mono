@@ -79,6 +79,28 @@ fn plain_response(
         .expect("plain_response builder cannot fail with a valid status and static body")
 }
 
+/// The body of the 502 a client gets when a plugin's failure refuses its
+/// request. One fixed text: the plugin's id and its error go to the log,
+/// not to the page, where they would tell whoever wrote the page which
+/// filter it tripped and how.
+pub(crate) const PLUGIN_REFUSAL_BODY: &str =
+    "witmproxy: a plugin could not handle this request, so the request was refused.\n";
+
+/// The response for a chain that failed at `stage` (`request`, `response`
+/// or `content`): the error logged, the fixed body sent.
+pub(crate) fn plugin_refusal(
+    stage: &'static str,
+    error: &anyhow::Error,
+) -> Response<UnsyncBoxBody<Bytes, ErrorCode>> {
+    error!(
+        target: "plugins",
+        stage,
+        error = %format!("{error:#}"),
+        "a plugin's failure refused the request"
+    );
+    plain_response(StatusCode::BAD_GATEWAY, PLUGIN_REFUSAL_BODY)
+}
+
 #[derive(Clone)]
 pub struct ProxyServer {
     listen_addr: Option<SocketAddr>,
@@ -797,10 +819,7 @@ where
 
                 let upstream_start = std::time::Instant::now();
                 let initial_response = match request_event_result {
-                    Err(e) => plain_response(
-                        StatusCode::BAD_GATEWAY,
-                        format!("Plugin event handling error: {}", e),
-                    ),
+                    Err(e) => plugin_refusal("request", &e),
                     Ok((event_data, mut store)) => match event_data {
                         WasmEvent::Request(rq) => {
                             let rq = match store.data_mut().http().table.delete(rq) {
@@ -919,13 +938,7 @@ where
                                 ));
                             }
                         },
-                        Err(e) => {
-                            error!("Response event handling error: {}", e);
-                            return Ok(plain_response(
-                                StatusCode::BAD_GATEWAY,
-                                format!("Plugin response event handling error: {}", e),
-                            ));
-                        }
+                        Err(e) => return Ok(plugin_refusal("response", &e)),
                     };
                     let response = match store.data_mut().http().table.delete(response) {
                         Ok(r) => r,
@@ -1004,13 +1017,7 @@ where
                         let (event, mut store) =
                             match registry.handle_event_for(content, &tenant).await {
                                 Ok(v) => v,
-                                Err(e) => {
-                                    error!("InboundContent event handling error: {}", e);
-                                    return Ok(plain_response(
-                                        StatusCode::BAD_GATEWAY,
-                                        format!("Plugin content event handling error: {}", e),
-                                    ));
-                                }
+                                Err(e) => return Ok(plugin_refusal("content", &e)),
                             };
                         debug!(
                             "InboundContent event handled in {:?}",

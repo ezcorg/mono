@@ -91,6 +91,7 @@ impl Event for InboundContent {
             content_type,
             request,
             recording,
+            upstream_failed: self.upstream_failure(),
         };
         Ok((self.into_event_data(store)?, Some(shadow)))
     }
@@ -295,12 +296,15 @@ impl InboundContent {
     /// Rebuild content from parts whose body has ALREADY been decoded.
     ///
     /// `new` decompresses on the way in; a recovered body has been through
-    /// that once already, so this skips it. Only for recovery.
+    /// that once already, so this skips it. Only for recovery, which hands
+    /// over the original content's upstream-failure slot: an upstream that
+    /// failed under the failed plugin still fails the client's response.
     pub(crate) fn from_decoded(
         parts: Parts,
         content_type: String,
         body: UnsyncBoxBody<Bytes, ErrorCode>,
         request: RequestContext,
+        upstream_failed: UpstreamFailure,
     ) -> Self {
         Self {
             parts,
@@ -308,7 +312,7 @@ impl InboundContent {
             request,
             body: Some(body),
             passthrough: false,
-            upstream_failed: UpstreamFailure::default(),
+            upstream_failed,
         }
     }
 

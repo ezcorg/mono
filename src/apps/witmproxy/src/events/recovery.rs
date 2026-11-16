@@ -59,6 +59,18 @@ struct Recorder {
     /// The body itself. Held here rather than inside the guest's resource so
     /// that a guest dropping the resource does not destroy the remainder.
     remainder: Option<EventBody>,
+    /// Set when the plugin's run ended (it succeeded, or the event was
+    /// rebuilt): from then on the tee is a pass-through and records nothing.
+    /// Without this a plugin that only read headers left a recorder on the
+    /// body for whatever pulled it next (the next plugin, the client), which
+    /// pinned up to the cap for every large body that followed (the
+    /// critique's finding 1).
+    released: bool,
+    /// The error the body ended in, if the guest saw it end in one. A guest
+    /// sees an upstream failure as the end of what it reads; a rebuilt event
+    /// must end in the same error, or recovery turns an upstream reset into
+    /// a clean, short body (the critique's finding 4).
+    terminal: Option<ErrorCode>,
     breaches: Arc<BreachRecorder>,
 }
 
@@ -88,8 +100,23 @@ impl BodyRecording {
         }
     }
 
+    /// The plugin's run ended without a failure: drop what was recorded and
+    /// let the body pass through from now on.
+    pub fn release(&self) {
+        let mut guard = self.lock();
+        guard.released = true;
+        guard.recorded = Vec::new();
+        guard.bytes = 0;
+    }
+
+    /// Whether the body the guest read ended in an error (the upstream's).
+    pub fn ended_in_error(&self) -> bool {
+        self.lock().terminal.is_some()
+    }
+
     /// Rebuild the body as it was before the guest touched it: everything
-    /// recorded, followed by everything not yet consumed.
+    /// recorded, followed by everything not yet consumed, or by the error
+    /// the body ended in when the guest saw it end in one.
     ///
     /// Returns `None` when the recording overflowed its budget, in which case
     /// the caller must fail closed.
@@ -102,7 +129,9 @@ impl BodyRecording {
         }
         let recorded = std::mem::take(&mut guard.recorded);
         guard.bytes = 0;
+        guard.released = true;
         let remainder = guard.remainder.take();
+        let terminal = guard.terminal.take();
         drop(guard);
 
         let replayed = futures::stream::iter(
@@ -110,6 +139,14 @@ impl BodyRecording {
                 .into_iter()
                 .map(|b| Ok::<_, ErrorCode>(Frame::data(b))),
         );
+        // The error goes where the upstream gave it: after the bytes read
+        // before it. Whatever the remainder would yield after an error is
+        // not the upstream's body.
+        if let Some(error) = terminal {
+            return Some(
+                StreamBody::new(replayed.chain(futures::stream::iter([Err(error)]))).boxed_unsync(),
+            );
+        }
         match remainder {
             Some(rest) => Some(
                 StreamBody::new(replayed.chain(http_body_util::BodyStream::new(rest)))
@@ -139,6 +176,8 @@ impl TeeBody {
             limit,
             overflowed: false,
             remainder: Some(body),
+            released: false,
+            terminal: None,
             breaches,
         })));
         let tee = TeeBody {
@@ -161,7 +200,15 @@ impl Body for TeeBody {
             return Poll::Ready(None);
         };
 
-        match Pin::new(body).poll_frame(cx) {
+        let polled = Pin::new(body).poll_frame(cx);
+        if guard.released {
+            return polled;
+        }
+        match polled {
+            Poll::Ready(Some(Err(error))) => {
+                guard.terminal = Some(error.clone());
+                Poll::Ready(Some(Err(error)))
+            }
             Poll::Ready(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
                     let len = data.len() as u64;
@@ -238,6 +285,10 @@ pub enum EventShadow {
         content_type: String,
         request: crate::wasm::bindgen::witmproxy::plugin::capabilities::RequestContext,
         recording: BodyRecording,
+        /// The content's upstream-failure slot (host review 11, finding 6),
+        /// carried over to the rebuilt content so its response still ends
+        /// in the upstream's error.
+        upstream_failed: crate::events::content::UpstreamFailure,
     },
     /// Timers carry no consumable resource, so recovery is free and always
     /// available.
@@ -254,6 +305,36 @@ impl EventShadow {
             | Self::Response { recording, .. }
             | Self::InboundContent { recording, .. } => recording.is_recoverable(),
         }
+    }
+
+    fn recording(&self) -> Option<&BodyRecording> {
+        match self {
+            Self::Timer { .. } => None,
+            Self::Request { recording, .. }
+            | Self::Response { recording, .. }
+            | Self::InboundContent { recording, .. } => Some(recording),
+        }
+    }
+
+    /// The plugin's run ended without a failure: nothing more is recorded,
+    /// and what was is dropped.
+    pub fn release(self) {
+        if let Some(recording) = self.recording() {
+            recording.release();
+        }
+    }
+
+    /// Whether the body under the plugin failed (the upstream's failure,
+    /// not the plugin's): the tee saw an error, or the content's slot holds
+    /// one.
+    pub fn upstream_failed(&self) -> bool {
+        let slot = match self {
+            Self::InboundContent {
+                upstream_failed, ..
+            } => upstream_failed.get().is_some(),
+            _ => false,
+        };
+        slot || self.recording().is_some_and(BodyRecording::ended_in_error)
     }
 
     /// Rebuild the event as the failing plugin received it.
@@ -313,6 +394,7 @@ impl EventShadow {
                 content_type,
                 request,
                 recording,
+                upstream_failed,
             } => {
                 let body = recording
                     .rebuild()
@@ -328,6 +410,7 @@ impl EventShadow {
                         content_type,
                         body,
                         request,
+                        upstream_failed,
                     ),
                 ))
             }
@@ -388,6 +471,43 @@ mod tests {
             0,
             "a truncated prefix must not be retained"
         );
+    }
+
+    /// Once the plugin's run ended, the tee is a pass-through: whatever
+    /// reads the body next costs nothing and trips nothing.
+    #[tokio::test]
+    async fn a_released_tee_records_nothing() {
+        let rec = BreachRecorder::new("t");
+        let (tee, recording) = TeeBody::wrap(body(&[1u8; 4096]), 128, Arc::clone(&rec));
+        recording.release();
+        assert_eq!(drain(tee).await.len(), 4096);
+        assert_eq!(recording.recorded_bytes(), 0);
+        assert_eq!(rec.count(), 0, "no breach for a plugin that has finished");
+    }
+
+    /// A body that ended in an error, rebuilt, ends in that error after
+    /// the bytes that came before it.
+    #[tokio::test]
+    async fn a_body_that_failed_is_rebuilt_failing() {
+        let frames = futures::stream::iter([
+            Ok(Frame::data(Bytes::from_static(b"half"))),
+            Err(ErrorCode::ConnectionTerminated),
+        ]);
+        let rec = BreachRecorder::new("t");
+        let (mut tee, recording) = TeeBody::wrap(StreamBody::new(frames).boxed_unsync(), 1024, rec);
+        while let Some(frame) = tee.frame().await {
+            if frame.is_err() {
+                break;
+            }
+        }
+        assert!(recording.ended_in_error());
+        let mut rebuilt = recording.rebuild().expect("recoverable");
+        let first = rebuilt.frame().await.expect("a frame").expect("data");
+        assert_eq!(first.into_data().ok(), Some(Bytes::from_static(b"half")));
+        assert!(matches!(
+            rebuilt.frame().await,
+            Some(Err(ErrorCode::ConnectionTerminated))
+        ));
     }
 
     #[tokio::test]

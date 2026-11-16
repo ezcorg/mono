@@ -46,7 +46,8 @@ use crate::wasm::{Admission, LocalStorageClient, Logger, body_chunk_admitted};
 
 /// A minimal request context for content fixtures that are not answering any
 /// real request.
-fn test_request_context() -> crate::wasm::bindgen::witmproxy::plugin::capabilities::RequestContext {
+pub(super) fn test_request_context()
+-> crate::wasm::bindgen::witmproxy::plugin::capabilities::RequestContext {
     crate::wasm::bindgen::witmproxy::plugin::capabilities::RequestContext {
         scheme: "https".to_string(),
         host: "127.0.0.1".to_string(),
@@ -247,7 +248,7 @@ async fn register_adversarial(
     register_adversarial_for(registry, mode, limits, EventKind::Request).await
 }
 
-async fn register_adversarial_for(
+pub(super) async fn register_adversarial_for(
     registry: &crate::PluginRegistry,
     mode: &str,
     limits: LimitOverrides,
@@ -311,7 +312,7 @@ async fn register_adversarial_for(
 /// compiled CEL program `can_handle` returns false, the plugin is silently
 /// never executed, and every containment assertion passes vacuously. Any test
 /// that does not otherwise prove the guest ran (e.g. by timing) must call this.
-fn assert_plugin_will_run(registry: &crate::PluginRegistry, event: &dyn Event) {
+pub(super) fn assert_plugin_will_run(registry: &crate::PluginRegistry, event: &dyn Event) {
     let plugins = registry.plugins();
     assert!(
         plugins.values().any(|p| p.can_handle(event)),

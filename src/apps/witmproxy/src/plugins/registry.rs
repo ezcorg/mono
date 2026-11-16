@@ -287,6 +287,12 @@ impl PluginRegistry {
         )
     }
 
+    /// The plugin's breach recorder (tests).
+    #[cfg(test)]
+    pub(crate) fn breaches_for_test(&self, plugin_id: &str) -> Arc<BreachRecorder> {
+        self.breaches_for(plugin_id)
+    }
+
     /// A counter of a grant in the registry's store (tests).
     #[cfg(test)]
     pub(crate) fn grants_counter_for_test(&self, token: &str, counter: &str) -> Option<i64> {
@@ -1449,6 +1455,19 @@ impl PluginRegistry {
             Err(e) => Err(e.into()),
         };
 
+        // The plugin's run is over. Unless it failed, nothing it read needs
+        // keeping: the tee stops recording and drops what it holds, so the
+        // body passes through to whatever reads it next (the critique's
+        // finding 1).
+        let shadow = match (&outcome, shadow) {
+            (Err(_), shadow) => shadow,
+            (Ok(_), Some(shadow)) => {
+                shadow.release();
+                None
+            }
+            (Ok(_), None) => None,
+        };
+
         match outcome {
             Ok(Err(plugin_error)) => {
                 let described = describe_plugin_error(&plugin_error);
@@ -1505,7 +1524,14 @@ impl PluginRegistry {
                                  already performed are NOT undone."
                             );
                             let event = shadow.rebuild()?;
-                            return Ok((GuestStep::Next(event), store));
+                            // The rebuilt event is the host's own: nothing in
+                            // it lives in the failed plugin's store. That
+                            // store (up to `max_memory_mb`, with whatever
+                            // tasks the guest left) is dropped here, not
+                            // handed on and driven until the client has read
+                            // the rest (the critique's finding 9).
+                            drop(store);
+                            return Ok((GuestStep::Next(event), self.new_store()?));
                         }
                         Some(_) => {
                             warn!(
@@ -1883,39 +1909,55 @@ impl PluginRegistry {
             // operator's change takes effect on the next request without a
             // restart.
             let plugin_limits = self.limits_for(&plugin.limits);
-            let component = if let Some(c) = &plugin.component {
-                c
-            } else {
-                warn!(
-                    target: "plugins",
-                    plugin_id = %plugin.id(),
-                    event_kind = kind.to_string(),
-                    "Plugin component missing; skipping"
-                );
-                continue;
-            };
 
             // Resolve+cache the component's imports once (InstancePre), then pay
             // only the cheap per-event instantiation on this and future events.
-            let instantiated = match self.instance_pre_for(&plugin_id, component) {
-                Ok(pre) => {
-                    self.runtime
-                        .instantiate_from_pre(&pre, &plugin_limits, self.breaches_for(&plugin_id))
-                        .await
-                }
-                Err(e) => Err(e),
+            //
+            // A plugin that cannot be started has failed, under its policy
+            // like any other failure: it used to be skipped under either, so
+            // a fail-closed plugin whose memory limit was set too low was
+            // silently absent and its traffic went through unfiltered (the
+            // critique's finding 2). Nothing was handed to it, so under
+            // fail-open the event goes on as it is.
+            let instantiated = match &plugin.component {
+                Some(component) => match self.instance_pre_for(&plugin_id, component) {
+                    Ok(pre) => {
+                        self.runtime
+                            .instantiate_from_pre(
+                                &pre,
+                                &plugin_limits,
+                                self.breaches_for(&plugin_id),
+                            )
+                            .await
+                    }
+                    Err(e) => Err(e),
+                },
+                None => Err(anyhow::anyhow!("the plugin's component is missing")),
             };
             let (plugin_instance, component_store) = match instantiated {
                 Ok(pi) => pi,
+                Err(e) if plugin_limits.recovery == RecoveryPolicy::FailOpen => {
+                    warn!(
+                        target: "plugins",
+                        plugin_id = %plugin.id(),
+                        event_kind = kind.to_string(),
+                        error = %e,
+                        "Plugin could not be started; it fails open, so the event \
+                         goes on without it"
+                    );
+                    continue;
+                }
                 Err(e) => {
                     warn!(
                         target: "plugins",
                         plugin_id = %plugin.id(),
                         event_kind = kind.to_string(),
                         error = %e,
-                        "Failed to instantiate plugin component; skipping"
+                        "Plugin could not be started; failing closed"
                     );
-                    continue;
+                    return Err(e.context(format!(
+                        "plugin {plugin_id} could not be started for a {kind} event"
+                    )));
                 }
             };
 
