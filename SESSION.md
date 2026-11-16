@@ -2329,3 +2329,10 @@ Store busy (`store-busy`), found while fixing:
 - A database key in the keychain (now also for a fresh `witm run` /
   `service install` on a desktop) is unreachable to a `--user` service
   started at boot before the login keychain unlocks.
+
+## Mission 7, item 6 probe (found on the way)
+
+- The live scripts (`docs/agent-2026-11-13/live/drive.js`, `cross-site.js`)
+  load Playwright from the checkout's own `src/typescript/markdown-editor/node_modules`,
+  which a fresh worktree does not have. `notice-probe.mjs` takes
+  `PROBE_PLAYWRIGHT`; the others take no override.
