@@ -2200,12 +2200,13 @@ The ytfilter plugin, found while building it:
   local operator token (`install.md`).
 - `witm run` prints the generated admin password in a box on stdout: under
   a service manager that is the journal.
-- A headless daemon has no command that lists grants or what they have
+- ~~A headless daemon has no command that lists grants or what they have
   spent (`state.tokens`, `state.day_tokens`): only the tray does. The debug
-  log line per settled call is the only other way to see spend.
-- `icanhaz capability configure … kind=anthropic` fails ("not a valid value
+  log line per settled call is the only other way to see spend.~~: fixed
+  (`icanhaz grants`, mission 7 item 3).
+- ~~`icanhaz capability configure … kind=anthropic` fails ("not a valid value
   for `kind`"): a select field needs `kind:select=anthropic`. The CLI could
-  coerce text to the declared type of the field.
+  coerce text to the declared type of the field.~~: fixed (mission 7 item 3).
 - ~~`a_restarted_witmproxy_reconciles_…` failed a second time with
   `database is locked` at `register_plugin`~~: fixed (store-busy).
 - The dev shell's `CHROMIUM_BIN` names a Chromium that does not start on
@@ -2336,3 +2337,17 @@ Store busy (`store-busy`), found while fixing:
   load Playwright from the checkout's own `src/typescript/markdown-editor/node_modules`,
   which a fresh worktree does not have. `notice-probe.mjs` takes
   `PROBE_PLAYWRIGHT`; the others take no override.
+
+## Mission 7, item 3 (found on the way)
+
+- The broker logs bearer tokens in full at warn level: `rescope` ("a
+  descendant could not be rescoped", `token = %t`) and `restore_row` (three
+  lines, `token`). `grant_handle(token)` is the form to log instead.
+- witmproxy's `plugins::mirror::fingerprint` is `icanhaz_broker::broker::grant_handle`
+  written again; it could call it, so the two can never drift.
+- `applications list` reads `connected: false` for an embedded
+  application: the in-process transport binds no connection.
+- No command removes an application (`remove_application`): the tray asks
+  twice first, and the command line has no confirmation yet.
+- A grant issued before this change lists "issued: unknown" (its row has
+  no time), and a `day_tokens` figure restored from such a row has no day.

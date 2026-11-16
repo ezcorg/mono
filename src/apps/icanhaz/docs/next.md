@@ -209,8 +209,9 @@ repository root), not here.
   is a later change), and the consent card shows "remember this site" for
   an application's request, where there is no site.
 - The tray's `list_grants` uses a grant's bearer token as its `id`, so the
-  window holds every token (it never renders one); a separate handle would
-  keep tokens out of the webview. When the store will not open the daemon
+  window holds every token (it never renders one); `GrantView::handle`
+  (what the operator interface and `icanhaz grants` name a grant by) would
+  keep tokens out of the webview, with `Operator::resolve` at the commands. When the store will not open the daemon
   runs with an ephemeral identity but leaves the old `identity.pub` in
   place, so an application pins a key the daemon no longer has. The scope
   renderer has no sentence for `size(x) < n`.

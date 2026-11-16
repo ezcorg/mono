@@ -1163,3 +1163,89 @@ declared witmproxy's plugin WIT, and asked for a storage grant with a
 clause and an event grant for `@ezco/noshorts@…` and an inference grant
 for `@ezco/summary@…`; a second asked for a process grant over loopback
 TCP. Each was approved in the window.
+
+## Mission 7: the command line
+
+**What.** A headless daemon (`icanhazd` alone, and the child witmproxy
+starts by default) had no way to list grants, show what one has spent,
+narrow or revoke one: only the tray could, in-process. Now
+`icanhaz:nocap/operator` (`wit/operator.wit`) serves what the tray's
+Grants tab and applications list do, and the `icanhaz` command line calls
+it over the daemon's Unix socket:
+
+| Command | Function | As the tray's |
+| --- | --- | --- |
+| `icanhaz grants list [--holder] [--subject] [--json]`, `grants show <grant>` | `grants` | `list_grants` (grouped by holder, then subject) |
+| `icanhaz grants narrow <grant> '<clause>' --check` | `check-narrowing` | `check_grant_narrowing` |
+| `icanhaz grants narrow <grant> '<clause>'` | `narrow` | `narrow_grant` (`rescope_and_unpair`) |
+| `icanhaz grants revoke <grant>` | `revoke` | `revoke_grant` (`revoke_and_unpair`) |
+| `icanhaz applications list [--json]` | `applications` | `list_applications` |
+| `icanhaz applications remote <name> on\|off` | `set-application-remote` | `set_application_remote` |
+
+A listed grant carries its kind, what it is of, its scope as sentences and
+canonical text, every counter of its membrane instance (`calls`, `bytes`,
+`tokens`, `day_tokens`, …), the UTC day `day_tokens` was set for, when it
+was issued, when it lapses, and the handle of the grant it was narrowed
+from. The store did not keep the issue time or the day: both are now on
+the grant and its durable row (`serde(default)`, so an older row reads
+"unknown"); the day is set by `GrantStore::set_day_counter` wherever
+inference sets the figure. An application is listed with its fingerprint,
+when it registered (none if configured), whether a session is bound to it
+now, its grant count and its remote switch. `remove_application` is not
+offered: the tray's two-step confirmation has no command-line form yet.
+
+Narrowing goes through the tray's path: the clause (to `allow`, or to
+`when` for an opaque grant) passes `Narrowing::canonical` (the parser, the
+4 KiB cap, the depth count), is conjoined with the scope the grant has,
+type-checked against its kind, and applied in place, so the lineage's
+counters carry on. Before applying, the result is also checked to be
+contained in the old scope (`Scope::contains`); unreachable while
+narrowing only conjoins, a refusal rather than a widening if that ever
+changes.
+
+**The handle.** A grant's token is its authority, so the operator
+interface never sends one and the command line never prints or accepts
+one. A grant is named by `grant_handle(token)`: the first 16 hex digits of
+the token's SHA-256, the form witmproxy's log already uses
+(`plugins::mirror::fingerprint`). Sixty-four bits keep a store's grants
+apart; a unique prefix of four or more digits is accepted, and an unknown
+or ambiguous one is refused with a sentence (resolved at the daemon,
+never guessed). `--json` carries the same fields.
+
+**Who may call.** The operator only: every function passes
+`icanhaz_broker::operator_only`, moved there from the component store so
+that its `remove`/`publish`/`unpublish`/`set-visibility` and these share
+one gate, whose decision is the existing `AsOrigin::is_operator` (the
+daemon's `0600` socket from its own uid, access round 3). The interface is
+served on every transport like the rest of the control plane, so the
+refusal is the gate's.
+
+**What a hostile party gains: nothing.**
+
+| Who | Can now | Test |
+| --- | --- | --- |
+| a local process of another uid (socket loosened) | nothing: `grants list` refused | `the_sockets_peer_and_owner_are_checked` (extended) |
+| a loopback TCP program (another account, a forward) | nothing: every function refused, the CLI over `ws://` told to use the socket | `only_the_operator_reaches_the_operator_interface` |
+| an application session (witmproxy included) | nothing: refused; it narrows or releases its own grants through `applications` as before | the same |
+| an iroh peer | nothing: refused | the same |
+| a web page | nothing: refused (an origin is never the operator) | the same |
+| the operator | list, narrow (never wider), revoke, the remote switch | `the_operator_lists_narrows_and_revokes_from_the_command_line` |
+
+And the tests in `host/tests/grants_daemon.rs` against a real `icanhazd`
+with the echo model: the listing shows a store component's grant, an
+inference grant whose `tokens` and `day_tokens` equal what the usage
+frames reported, and an application's `request-for` grant under its
+subject; a narrowed grant refuses the next out-of-scope call and admits
+one inside, with its spend continuing; `true`, `x || true`, a `//`
+comment and an unbalanced `) || (` leave the scope contained in what it
+was; `--check` changes nothing; a revoked plugin grant is heard on its
+application's feed and refused; no output, `--json` included, contains
+any token the test holds.
+
+**`capability configure` types a bare value.** `kind=anthropic` failed
+("not a valid value for `kind`") because the command line sent every bare
+value as text. `configuration-editor.fields` now answers a grant holder
+the declaration's field types (a masked field's default left out), and a
+bare `name=value` takes the field's type; a value the type does not admit
+is refused naming what it admits (`kind=nonsense`: "one of openai,
+anthropic, echo"). `a_bare_value_takes_its_declared_type` failed first.

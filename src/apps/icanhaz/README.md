@@ -333,6 +333,61 @@ a socket another account serves, unless named with `--daemon unix:…`.
 `--daemon ws://127.0.0.1:7777` still works, with a local program's
 rights; an operator-only call over it says to use the socket.
 
+### Grants and applications from the command line
+
+What the tray's Grants tab and applications list do, for a daemon with no
+tray (a headless `icanhazd`, or the child witmproxy starts: name its
+socket with `--daemon unix:<its data directory>/icanhazd.sock`). The
+operator's only: from loopback TCP, an application session or an iroh
+peer every one of these is refused (`icanhaz:nocap/operator`).
+
+```sh
+icanhaz grants list [--holder witmproxy] [--subject <plugin>] [--json]
+icanhaz grants show <grant>
+icanhaz grants narrow <grant> '<clause>' [--check]   # --check: show the result, change nothing
+icanhaz grants revoke <grant>                        # and what was narrowed from it
+icanhaz applications list [--json]
+icanhaz applications remote witmproxy on|off         # may it bind from another machine (iroh)
+```
+
+A grant is named by its **handle**, 16 hex digits (a unique prefix of four
+or more will do), never its bearer token: no output carries a token. The
+listing groups grants by holder and, under an application, by plugin, and
+shows each one's scope as sentences and as canonical text, what it has
+spent (every `state.*` counter it has, `day_tokens` with its UTC day),
+when it was issued and the handle it was narrowed from.
+
+Capping the YouTube plugin's labelling budget, then reading what it spent:
+
+```console
+$ icanhaz grants list --subject @ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
+witmproxy (application)
+  @ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
+    6e7d4827accf0646  inference  [inference (any configured model)]
+        allow: day tokens so far is below 200000
+          allow state.day_tokens < 200000
+        spent: bytes 0, calls 41, day_tokens 18230 (on 2026-11-16), tokens 18230
+        issued 2026-11-14 09:12 UTC; until revoked
+    b04c19e2d7a35f18  icanhaz:annotate/annotate@0.1.0  [annotate]
+        scope: unrestricted
+        spent: calls 41
+        issued 2026-11-14 09:12 UTC; until revoked
+$ icanhaz grants narrow 6e7d 'state.tokens < 50000' --check
+would become (nothing changed):
+  allow: day tokens so far is below 200000
+  allow: tokens so far is below 50000
+    allow (state.day_tokens < 200000) && (state.tokens < 50000)
+$ icanhaz grants narrow 6e7d 'state.tokens < 50000'
+narrowed; now: …
+```
+
+The clause is conjoined with the scope the grant has (to `allow`; to
+`when` for a grant its application scopes, an event grant), so the result
+is never wider whatever the clause says; the grant keeps its token and its
+spend, and witmproxy's copy follows on its change feed. A clause that does
+not parse, is too large, or names nothing the grant's calls bind is refused
+with the daemon's sentence.
+
 ## Authoring a capability
 
 ```sh
@@ -407,6 +462,7 @@ request), uses it once and gives it back:
 
 ```sh
 icanhaz capability configure registry default username=me password:secret=pw   # the served registry's credential
+icanhaz capability configure inference spare kind=openai base_url=http://127.0.0.1:11434/v1 models=llama3   # a bare value takes the field's type
 icanhaz capability configure registries ghcr.io username=me password:secret=tok # a credential for another registry
 icanhaz capability unconfigure registries ghcr.io
 icanhaz capability settings annotate                                            # a read grant: secrets and private values left out
