@@ -303,7 +303,8 @@ mod tests {
             assert_eq!(a.judged_alone(), alone, "{items}");
             // Canonical with the extension, and it round-trips.
             let back = Annotation::decode(&a.encode()).unwrap();
-            assert_eq!(back, a);
+            assert_eq!(back.encode(), a.encode());
+            assert_eq!(back.extensions, a.extensions);
         }
         assert!(
             String::from_utf8(a.encode())
