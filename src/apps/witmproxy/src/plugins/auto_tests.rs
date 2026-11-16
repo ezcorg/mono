@@ -634,3 +634,17 @@ async fn the_human_refusing_registration_starts_no_child() {
     assert!(running.daemon.is_none(), "no child in its place");
     daemon.stop().await;
 }
+
+/// The identity `auto`'s probe read from the file beside the socket is the
+/// one the session pins (critique A12): resolved once, not read a second
+/// time when connecting, where a file replaced in between would be
+/// believed.
+#[tokio::test]
+async fn the_probes_identity_is_the_pin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let daemon = tray_daemon(&home).await;
+    let resolution = resolve(&home, &root, None).await;
+    assert_eq!(resolution.identity, Some(daemon.ready().identity));
+    daemon.stop().await;
+}

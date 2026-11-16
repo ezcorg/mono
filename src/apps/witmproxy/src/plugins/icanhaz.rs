@@ -375,9 +375,17 @@ pub fn identity_dir(url: &str, dir: Option<&Path>) -> std::path::PathBuf {
 ///
 /// A daemon that is not there yet is not fatal (the first call connects); a
 /// daemon that is there and fails the check, or refuses witmproxy, is.
+///
+/// `read` is the daemon's identity file as the caller already read it
+/// (`auto`'s probe): used in its place, so the file is not read twice.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each says where the daemon is or how it is trusted; one call site each"
+)]
 async fn connect_remote(
     url: &str,
     pin: Option<&str>,
+    read: Option<ezcap::PublicKey>,
     dir: Option<&Path>,
     instance_root: &Path,
     serve: bool,
@@ -405,9 +413,18 @@ async fn connect_remote(
                 .with_context(|| format!("read --plugins-icanhaz-pin `{pin}`"))?,
             "--plugins-icanhaz-pin".to_string(),
         ),
-        None => match pins.recorded().context("read the recorded pin")? {
-            Some(recorded) => (recorded, format!("the pin recorded in {PINS_FILE}")),
-            None => match icanhaz_client::session::read_identity_file(&identity_dir) {
+        None => match (pins.recorded().context("read the recorded pin")?, read) {
+            (Some(recorded), _) => (recorded, format!("the pin recorded in {PINS_FILE}")),
+            (None, Some(read)) => (
+                read,
+                format!(
+                    "{}, as auto's probe read it",
+                    identity_dir
+                        .join(icanhaz_client::session::IDENTITY_FILE)
+                        .display()
+                ),
+            ),
+            (None, None) => match icanhaz_client::session::read_identity_file(&identity_dir) {
                 Ok(identity) => (
                     identity,
                     format!(
@@ -548,6 +565,7 @@ pub async fn start_for_command(
             // short-lived socket.
             let running = connect_remote(
                 &url,
+                None,
                 None,
                 Some(&dir),
                 instance_root,
@@ -739,6 +757,7 @@ async fn start_mode(
             icanhaz: connect_remote(
                 &url,
                 options.pin.as_deref(),
+                None,
                 options.dir.as_deref(),
                 instance_root,
                 serve,
@@ -833,6 +852,7 @@ async fn start_auto(
         match connect_remote(
             &url,
             options.pin.as_deref(),
+            resolution.identity,
             Some(home),
             instance_root,
             serve,

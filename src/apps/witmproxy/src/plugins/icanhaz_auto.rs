@@ -60,6 +60,11 @@ pub struct Resolution {
     pub to: Resolved,
     pub reason: String,
     pub warnings: Vec<String>,
+    /// A user's daemon found by the probe (not recorded before): the
+    /// identity its file named when the probe checked it, which the
+    /// session then pins. Read once: a file replaced between the probe and
+    /// the connection is not believed.
+    pub identity: Option<ezcap::PublicKey>,
 }
 
 /// Where `auto` looks, and with what (tests name a temporary home and a
@@ -114,11 +119,12 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
                 icanhaz_client::session::fingerprint(&identity)
             ),
             warnings: Vec::new(),
+            identity: None,
         });
     }
     let mut warnings = Vec::new();
     match probe(search.home, &socket).await {
-        Probe::Trusted => Ok(Resolution {
+        Probe::Trusted(identity) => Ok(Resolution {
             to: Resolved::UserDaemon {
                 socket: socket.clone(),
                 recorded: false,
@@ -128,6 +134,7 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
                 socket.display()
             ),
             warnings,
+            identity: Some(identity),
         }),
         Probe::Absent(why) => without_user_daemon(search, why, warnings),
         Probe::Untrusted(why) => {
@@ -169,6 +176,7 @@ pub fn without_user_daemon(
             reason: format!("{why}; starting `{}` as a child", bin.display()),
             to: Resolved::Child { bin: Some(bin) },
             warnings,
+            identity: None,
         });
     }
     if store.exists() {
@@ -184,6 +192,7 @@ pub fn without_user_daemon(
             reason: format!("{why}; the child's store exists but no `icanhazd` is found"),
             to: Resolved::Child { bin: None },
             warnings,
+            identity: None,
         });
     }
     warnings.push(format!(
@@ -196,6 +205,7 @@ pub fn without_user_daemon(
         reason: format!("{why}; no `icanhazd` to start"),
         to: Resolved::None,
         warnings,
+        identity: None,
     })
 }
 
@@ -205,8 +215,9 @@ enum Probe {
     Absent(String),
     /// There, and a check failed: not trusted (said, then as if absent).
     Untrusted(String),
-    /// There, every local check passed, and it answered.
-    Trusted,
+    /// There, every local check passed, and it answered: with the identity
+    /// its file names.
+    Trusted(ezcap::PublicKey),
 }
 
 #[cfg(unix)]
@@ -267,9 +278,10 @@ async fn probe(home: &Path, socket: &Path) -> Probe {
     }
     // 4. The identity file beside it, which is the pin (read with E9's
     //    checks); read here so a socket without one is not used.
-    if let Err(err) = icanhaz_client::session::read_identity_file(home) {
-        return Probe::Untrusted(format!("{err:#}"));
-    }
+    let identity = match icanhaz_client::session::read_identity_file(home) {
+        Ok(identity) => identity,
+        Err(err) => return Probe::Untrusted(format!("{err:#}")),
+    };
     // It answers, and 3. the peer runs as this uid. A refused connection is
     // a stale socket from a daemon that is gone: absent, not untrusted.
     let stream = match tokio::time::timeout(
@@ -291,7 +303,7 @@ async fn probe(home: &Path, socket: &Path) -> Probe {
         }
     };
     match stream.peer_cred() {
-        Ok(cred) if cred.uid() == own => Probe::Trusted,
+        Ok(cred) if cred.uid() == own => Probe::Trusted(identity),
         Ok(cred) => Probe::Untrusted(format!(
             "the process serving it runs as uid {}, not witm's uid {own}",
             cred.uid()
