@@ -1252,8 +1252,14 @@ impl ResolvedCli {
         // function. It acts as the admin account, so without one (a daemon
         // whose install did not create it) there is nothing to issue, and
         // with auth off nothing is needed.
+        //
+        // Unix only: elsewhere `local_operator::read` believes no token
+        // file (it has no owner or ACL checks there), so a token written
+        // would be a credential on disk that no client reads.
+        // TODO: issue it on Windows once `read` checks the file's owner and
+        // ACL there.
         let mut local_operator = None;
-        if effective_config.auth.enabled {
+        if cfg!(unix) && effective_config.auth.enabled {
             let email = &effective_config.auth.admin_email;
             match crate::db::tenants::Tenant::by_email(&db.pool, email).await {
                 Ok(Some(admin)) => {
