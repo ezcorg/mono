@@ -2397,3 +2397,9 @@ Store busy (`store-busy`), found while fixing:
 - `witm plugin configure` writes the database directly even when the proxy
   runs (no `ApiClient` path), so the running proxy does not see the change
   until a reload.
+- Not done in item 4 (recovery): the breaker's wiring into the chain, its
+  views, `witm plugin breaker reset`; the section 2 measurements; finding
+  13: the task `proxy/mod.rs` spawns to drive a guest-streamed body
+  (`keep_store_driven`, and the content path's `run_concurrent`) drops its
+  result, so a guest that fails mid-body is not logged with the plugin's
+  id, nor told apart from a client that went away.

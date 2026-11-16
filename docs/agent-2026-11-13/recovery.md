@@ -392,3 +392,75 @@ each changed.
 What it said holds: tying the breaker's effect to the plugin's own
 policy; the per-host key and in-memory state; dropping the whole record
 past the cap and letting the plugin run on.
+
+## As built (mission 7, item 4)
+
+Commits on `wip/m7a`: the four bugs and the fixed 502; the policy per
+plugin; the recording's costs; the breaker as a state machine.
+
+**Built as written.**
+
+- The critique's findings 1, 2, 4 and 9, each with a test that failed
+  first (`plugins/recovery_tests.rs`): the tee is released when the run
+  ends; a plugin that cannot start (or has no component) fails under its
+  policy; the tee records the error the body ended in and the rebuilt
+  content keeps the upstream-failure slot; recovery returns a fresh store
+  and drops the failed one. The 502 body is one fixed sentence
+  (`proxy::PLUGIN_REFUSAL_BODY`).
+- The policy per plugin: `witm plugin add --recovery --breaker`, `witm
+  plugin recovery` (every flag takes `inherit`; zero is refused for the
+  breaker's numbers; with no flags it shows), `witm plugin list` (each
+  value set here or inherited). Through `ApiClient` when the proxy runs,
+  the database when it does not. The plugin resource carries `recovery`;
+  `PUT /api/plugins/{ns}/{name}/recovery`; `POST /api/plugins` takes
+  `?recovery=&breaker=`. The global flags, with
+  `--max-event-recovery-buffer-bytes` (and its env) kept as an alias.
+- A returned error and a scope that cannot be evaluated are failures
+  under the policy. Setting fail-open prints `FAIL_OPEN_NOTICE`.
+- Costs: 64 bytes a frame on top of its length (`FRAME_OVERHEAD`),
+  trailers recorded, `--plugin-recovery-total-bytes` shared by all
+  recordings; past either bound the failure refuses and the error says
+  which. "The decoded original" is tested exhaustively on the tee and
+  swept through the registry (`panic-after:<bytes>`, a new adversarial
+  mode), gzip included.
+- `plugins/breaker.rs`: the state machine of section 3 over an injected
+  clock, with the tests the note lists for it (trip at exactly N within
+  the window, thirty overlapping failures once, other hosts and tenants
+  unaffected, cross-site never counted nor the probe, uncounted failures
+  never trip, half-open both ways, a dropped probe frees the slot,
+  `manual`, reset, 10,000 hosts bounded at 256).
+
+**What differs, and why.**
+
+- Storage: every load path selected only `component, enabled`, so the
+  `limits` column was never read and stored overrides had no effect at
+  all; all three now select it. `deny_unknown_fields` was dropped from
+  `LimitOverrides` (one field from a newer version discarded every
+  override in the row); the new fields are omitted when unset, so a row
+  that sets nothing new stays readable by older versions.
+- A policy change does not reload the plugin: reloading revokes and
+  reissues its grants. The registry keeps the changed overrides in a side
+  map that wins over the loaded copy and is cleared when the plugin is
+  replaced.
+- The scope's error is a failure in the chain only. The CONNECT decision
+  (whether to intercept) still reads an erroring scope as "no match".
+- A failure past the cap is logged by the breach recorder (capped at 32
+  warnings a plugin, as every breach) and named in the refusal's error.
+
+**Not built.**
+
+- The breaker's wiring: an origin (normalised host, request class)
+  computed once by the proxy from the client's request and passed to the
+  registry for the request, response and content events; admission
+  before each plugin, the outcome after (with the "whose stall" filter,
+  which needs the body producer to stamp "waiting on the upstream" apart
+  from "moved"); the `breaker` view on the plugin resource and in `witm
+  plugin list`; `witm plugin breaker reset` and `POST
+  .../breaker/reset`; closing a plugin's breakers on a policy change or
+  an update. Until then `--plugin-breaker*` are validated and inert,
+  and no end-to-end breaker test exists (trip, covered traffic without a
+  guest call, other host unaffected, fail-closed never forwards, reset).
+- The measurements of section 2 (requests a second and peak RSS through
+  a body-reading plugin, 64 KiB / 1 MiB / 16 MiB, fail-closed against
+  fail-open, and a plugin that reads nothing): not taken.
+- Finding 13 (the guest-streamed body's task result): in SESSION.md.

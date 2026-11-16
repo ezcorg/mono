@@ -202,6 +202,12 @@ filter to hold against the site it filters should know them.
 Fail-open is for plugins whose target is not their adversary: a site that
 can make the plugin fail on its own pages gets those pages unfiltered.
 
+The breaker (`--plugin-breaker`, and `witm plugin recovery --breaker*`:
+after repeated failures of one plugin on one host, apply their outcome
+there without running it) is designed and its settings are stored and
+validated, but it is not enforced yet: every event still runs every
+plugin it is for.
+
 ### Who decides what a plugin gets: icanhaz
 
 A plugin's manifest proposes its capabilities and their scopes. With
