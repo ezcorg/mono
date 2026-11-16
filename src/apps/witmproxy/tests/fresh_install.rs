@@ -67,17 +67,7 @@ impl Machine {
 
     /// Run a short command to completion: its status and what it printed.
     async fn run_to_end(&self, args: &[&str]) -> (ExitStatus, String) {
-        let out = self
-            .witm(args)
-            .output()
-            .await
-            .expect("the witm binary starts");
-        let text = format!(
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        (out.status, text)
+        run_command(self.witm(args)).await
     }
 
     /// Start `witm run` and wait until it has bound its listeners (it writes
@@ -150,6 +140,17 @@ impl RunningProxy {
     fn output(&self) -> String {
         output_of(&self.stdout, &self.stderr)
     }
+}
+
+/// Run `cmd` to completion: its status and what it printed.
+async fn run_command(mut cmd: tokio::process::Command) -> (ExitStatus, String) {
+    let out = cmd.output().await.expect("the witm binary starts");
+    let text = format!(
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status, text)
 }
 
 fn output_of(stdout: &Path, stderr: &Path) -> String {
@@ -249,4 +250,59 @@ async fn run_then_plugin_add_on_an_empty_data_directory() {
         !token.exists(),
         "the operator token is removed when the proxy stops"
     );
+}
+
+/// The CLI talks to its own proxy's admin API directly, never through an
+/// HTTP proxy from the environment (H1 of host review 12): with
+/// `HTTPS_PROXY` pointing at witm itself (`--auto` sets the system proxy),
+/// the request carrying the operator token would go through the MITM that
+/// shows traffic to plugins. Here the environment's proxy is a listener that
+/// counts the connections it gets and answers none of them.
+#[tokio::test]
+async fn the_cli_reaches_its_own_proxy_without_the_environments_proxy() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+    let proxy = machine.start_proxy().await;
+
+    let decoy = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port can be bound");
+    let decoy_url = format!("http://{}", decoy.local_addr().expect("bound"));
+    let dialed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&dialed);
+    let accepting = tokio::spawn(async move {
+        while let Ok((conn, _)) = decoy.accept().await {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(conn);
+        }
+    });
+
+    let mut add = machine.witm(&["plugin", "add", &plugin]);
+    for var in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
+        add.env(var, &decoy_url);
+    }
+    let (status, out) = run_command(add).await;
+    accepting.abort();
+    assert!(
+        status.success(),
+        "`witm plugin add` failed:\n{out}\n{}",
+        proxy.output()
+    );
+    assert_eq!(
+        dialed.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the CLI dialed the environment's proxy:\n{out}"
+    );
+    assert!(
+        !out.contains("falling back to direct DB access"),
+        "it went to the running proxy, directly:\n{out}"
+    );
+    proxy.stop().await;
 }

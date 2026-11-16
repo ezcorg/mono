@@ -167,7 +167,14 @@ impl ApiClient {
         token: Option<&str>,
         root_cert: Option<reqwest::Certificate>,
     ) -> Result<Self> {
-        let mut builder = reqwest::Client::builder();
+        // Never through a proxy from the environment: this client carries a
+        // bearer token (the operator token, a login), and the proxy most
+        // likely to be in `HTTPS_PROXY` on this machine is witm itself
+        // (`--auto` makes it the system proxy), whose plugins see what it
+        // intercepts. The management API is reached directly.
+        // TODO: an explicit `--proxy` for a remote server only reachable
+        // through one (none has needed it yet).
+        let mut builder = reqwest::Client::builder().no_proxy();
         if let Some(cert) = root_cert {
             // The local daemon serves its management API under its own CA.
             builder = builder.add_root_certificate(cert);
