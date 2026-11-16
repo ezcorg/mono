@@ -71,11 +71,9 @@ fn daemon_config() -> DaemonConfig {
                 .expect("invalid ICANHAZ_WT_BIND"),
         ),
         root,
-        capabilities_dir: std::env::var("ICANHAZ_CAPABILITIES_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../capabilities")
-            }),
+        // The shipped components are in the daemon library; the variable
+        // names a directory of other builds of them.
+        capabilities_dir: icanhaz_host::shipped::dir_from_env(),
         registry_bind: std::env::var("ICANHAZ_REGISTRY_BIND")
             .ok()
             .map(|b| b.parse().expect("invalid ICANHAZ_REGISTRY_BIND")),

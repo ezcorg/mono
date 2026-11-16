@@ -21,9 +21,10 @@ pub const NAME: &str = "annotate";
 /// The interface it provides.
 pub const INTERFACE: &str = "icanhaz:annotate/annotate@0.1.0";
 
-/// Where the daemon finds the component under its capabilities directory.
+/// Where the component is under a capabilities directory laid out as the
+/// source tree (the daemon embeds it otherwise: [`crate::shipped`]).
 pub fn component_path(capabilities_dir: &std::path::Path) -> std::path::PathBuf {
-    capabilities_dir.join("annotate/target/wasm32-wasip2/release/annotate_capability.wasm")
+    crate::shipped::path_in(capabilities_dir, NAME)
 }
 
 pub mod bindings {

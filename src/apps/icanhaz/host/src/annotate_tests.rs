@@ -1221,7 +1221,7 @@ async fn the_command_line_annotates_through_a_running_daemon() {
     // it serves rather than polled.
     let mut config = crate::daemon::DaemonConfig::embedded(
         &dir.path().join("daemon"),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../capabilities"),
+        Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../capabilities")),
     );
     config.root = dir.path().join("root");
     config.ws_bind = Some("127.0.0.1:0".to_string());

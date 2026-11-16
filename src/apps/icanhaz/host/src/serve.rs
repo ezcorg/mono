@@ -19,8 +19,6 @@ use tokio::net::TcpListener;
 use tokio::select;
 use tokio::task::JoinSet;
 
-use std::path::PathBuf;
-
 use crate::broker::{bindings as broker, BrokerProvider, GrantStore};
 use crate::component_serve::{
     component_router, serve_capability, serve_interface, serve_resource_drop, ChainSource, Handles,
@@ -46,8 +44,9 @@ use wrpc_websockets::tokio_websockets::WebSocketStream;
 /// terminal, watch, workspace and inference, gated by the shared `grants`.
 #[derive(Clone)]
 pub struct CapabilitiesServe {
-    /// The shipped capability components, by name, and where their bytes are.
-    pub components: Vec<(String, PathBuf)>,
+    /// The shipped capability components, by name, and their bytes (what
+    /// [`crate::shipped::load`] gave the daemon at start).
+    pub components: Vec<(String, Arc<[u8]>)>,
     pub grants: Arc<std::sync::Mutex<GrantStore>>,
     /// Composes the chain a grant names in front of the shipped component
     /// providing its interface (see `components::capability_chain`).
@@ -416,17 +415,10 @@ where
     .await
     .context("failed to serve the resource-drop op")?;
     _capability_handlers.push(drop_handlers);
-    for (name, path) in &capabilities.components {
-        let bytes = std::fs::read(path).with_context(|| {
-            format!(
-                "read the {name} capability component {} (build the wasm guests first: \
-                     src/apps/icanhaz/scripts/build-wasm.sh)",
-                path.display()
-            )
-        })?;
+    for (name, bytes) in &capabilities.components {
         let handlers = serve_capability(
             srv_ref,
-            &bytes,
+            bytes,
             wrpc_transport::tcp::Client::from("127.0.0.1:1".to_string()),
             (),
             Arc::clone(&capabilities.grants),

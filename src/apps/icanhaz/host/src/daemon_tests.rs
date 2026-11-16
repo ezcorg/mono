@@ -57,8 +57,8 @@ async fn start_with(
     consent: Consent,
     configure: impl FnOnce(&mut DaemonConfig),
 ) -> Daemon {
-    let capabilities = Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities");
-    let mut config = DaemonConfig::embedded(dir, capabilities);
+    // The shipped components as an installed daemon has them: embedded.
+    let mut config = DaemonConfig::embedded(dir, None);
     let (local, listener) = local_pair();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     config.ws_bind = Some(ws_bind.to_string());

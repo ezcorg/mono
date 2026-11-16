@@ -86,6 +86,8 @@ pub mod registry;
 pub mod remote;
 /// Scaffolds for authoring capabilities (`icanhaz capability new|wrap`).
 pub mod scaffold;
+/// The shipped capability components, embedded in the binary.
+pub mod shipped;
 pub mod wit_value;
 #[cfg(test)]
 mod wit_value_stubs_tests;

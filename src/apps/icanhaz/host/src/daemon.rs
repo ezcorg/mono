@@ -46,10 +46,13 @@ pub struct DaemonConfig {
     pub wt_bind: Option<SocketAddr>,
     /// The jail: the directory filesystem grants are rooted under.
     pub root: std::path::PathBuf,
-    /// Where the shipped capability components live: `<dir>/<name>/target/
-    /// wasm32-wasip2/release/<name>_capability.wasm` for filesystem, process,
-    /// terminal, watch, workspace and inference.
-    pub capabilities_dir: std::path::PathBuf,
+    /// Where the shipped capability components are read from at start:
+    /// `None` (the default) for the bytes embedded in this binary
+    /// ([`crate::shipped`]); a directory laid out as the source tree
+    /// (`<dir>/<name>/target/wasm32-wasip2/release/<name>_capability.wasm`)
+    /// to use other builds without rebuilding the daemon
+    /// (`$ICANHAZ_CAPABILITIES_DIR`, [`crate::shipped::dir_from_env`]).
+    pub capabilities_dir: Option<std::path::PathBuf>,
     /// Serve the daemon's own OCI registry here (`ICANHAZ_REGISTRY_BIND`);
     /// `None` serves none.
     pub registry_bind: Option<SocketAddr>,
@@ -123,7 +126,7 @@ impl DaemonConfig {
     /// no demo seeding, no banner, no browsers, no WebSocket until the
     /// embedder names a bind, and configuration for applications only.
     /// Consent is the embedder's [`Consent`].
-    pub fn embedded(data_dir: &Path, capabilities_dir: PathBuf) -> Self {
+    pub fn embedded(data_dir: &Path, capabilities_dir: Option<PathBuf>) -> Self {
         Self {
             ws_bind: None,
             ws_unix: None,
@@ -695,59 +698,45 @@ pub async fn run(
         models: Some(inference_models),
         state: owned_state,
     });
-    // The shipped capability components: registered in the store (so a chain
-    // or a novel component can be composed with them by hash) and served.
-    let mut shipped: Vec<(String, PathBuf)> = Vec::new();
-    for name in [
-        "filesystem",
-        "process",
-        "terminal",
-        "watch",
-        "workspace",
-        "inference",
-    ] {
-        shipped.push((
-            name.to_string(),
-            config
-                .capabilities_dir
-                .join(name)
-                .join("target/wasm32-wasip2/release")
-                .join(format!("{name}_capability.wasm")),
-        ));
+    // The shipped capability components: embedded in this binary, or read
+    // from the directory the operator named (`crate::shipped`); registered in
+    // the store (so a chain or a novel component can be composed with them
+    // by hash) and served. One that is missing is said once here and left
+    // out: the daemon serves the others.
+    let capabilities_dir = config.capabilities_dir.as_deref();
+    if let Some(dir) = capabilities_dir {
+        tracing::info!(dir = %dir.display(), "the shipped capabilities are read from this directory, not the binary");
     }
-    for (name, path) in &shipped {
-        match std::fs::read(path) {
-            Ok(bytes) => match services.components.add(&bytes, None).await {
-                Ok(info) => {
-                    services.components.register_shipped(&info);
-                    tracing::info!(hash = %info.hash, capability = %name, "shipped capability registered in the component store");
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, capability = %name, "shipped capability did not validate")
-                }
-            },
+    let mut shipped: Vec<(String, Arc<[u8]>)> = Vec::new();
+    for name in crate::shipped::NAMES {
+        let bytes = match crate::shipped::load(capabilities_dir, name) {
+            Ok(bytes) => bytes,
+            Err(missing) => {
+                tracing::warn!(capability = %name, "shipped capability {missing}");
+                continue;
+            }
+        };
+        let info = match services.components.add(&bytes, None).await {
+            Ok(info) => info,
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), capability = %name, "shipped capability not readable")
+                tracing::warn!(error = %e, capability = %name, "shipped capability did not validate");
+                continue;
             }
-        }
-    }
-    // The shipped components that provide a novel interface (annotate):
-    // stored like any component and served through the store's routers, but
-    // recorded as shipped under their name (the owner of their state and
-    // settings) and as their interface's default provider.
-    let annotate_path = crate::annotate::component_path(&config.capabilities_dir);
-    match std::fs::read(&annotate_path) {
-        Ok(bytes) => match services.components.add(&bytes, None).await {
-            Ok(info) => {
-                services
-                    .components
-                    .register_shipped_provider(crate::annotate::NAME, &info);
-                tracing::info!(hash = %info.hash, "annotate registered in the component store");
-            }
-            Err(e) => tracing::warn!(error = %e, "the annotate component did not validate"),
-        },
-        Err(e) => {
-            tracing::warn!(error = %e, path = %annotate_path.display(), "the annotate component is not readable")
+        };
+        if name == crate::annotate::NAME {
+            // A shipped component that provides a novel interface
+            // (annotate): stored like any component and served through the
+            // store's routers, but recorded as shipped under its name (the
+            // owner of its state and settings) and as its interface's
+            // default provider.
+            services
+                .components
+                .register_shipped_provider(crate::annotate::NAME, &info);
+            tracing::info!(hash = %info.hash, "annotate registered in the component store");
+        } else {
+            services.components.register_shipped(&info);
+            tracing::info!(hash = %info.hash, capability = %name, "shipped capability registered in the component store");
+            shipped.push((name.to_string(), bytes));
         }
     }
     // A grant provided through a chain (`via`, chosen at consent) is acquired

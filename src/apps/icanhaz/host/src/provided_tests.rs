@@ -229,7 +229,7 @@ async fn start_with(
     components: &[&[u8]],
 ) -> Daemon {
     let capabilities = Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities");
-    let mut config = DaemonConfig::embedded(dir, capabilities);
+    let mut config = DaemonConfig::embedded(dir, Some(capabilities));
     let (local, listener) = local_pair();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     config.ws_bind = Some(bind.to_string());

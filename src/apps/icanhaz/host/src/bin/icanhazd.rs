@@ -18,7 +18,8 @@
 //!
 //! Env: `ICANHAZ_WS_BIND` (default `127.0.0.1:7777`), `ICANHAZ_WT_BIND` (default
 //! `127.0.0.1:7778`), `ICANHAZ_ROOT` (the fs root the jail lives under),
-//! `ICANHAZ_CAPABILITIES_DIR` (the shipped capability components), `ICANHAZ_CERT` +
+//! `ICANHAZ_CAPABILITIES_DIR` (other builds of the shipped capability components
+//! than the ones in this binary), `ICANHAZ_CERT` +
 //! `ICANHAZ_KEY` (PEM paths; a self-signed cert is generated if either is
 //! absent), `ICANHAZ_CONSENT` (`prompt` default · `surface` · `auto` · `deny`),
 //! `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`), and
@@ -205,9 +206,9 @@ async fn main() -> anyhow::Result<()> {
         ws_unix,
         wt_bind,
         root,
-        capabilities_dir: std::env::var("ICANHAZ_CAPABILITIES_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../capabilities")),
+        // The shipped components are in this binary; the variable names a
+        // directory of other builds of them (developing a capability).
+        capabilities_dir: icanhaz_host::shipped::dir_from_env(),
         registry_bind: match std::env::var("ICANHAZ_REGISTRY_BIND") {
             Ok(bind) => Some(bind.parse().context("invalid ICANHAZ_REGISTRY_BIND")?),
             Err(_) => None,

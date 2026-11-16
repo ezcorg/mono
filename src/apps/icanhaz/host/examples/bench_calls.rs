@@ -246,7 +246,7 @@ async fn main() -> anyhow::Result<()> {
     let grants = GrantStore::shared();
     let (local, listener) = local_pair();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-    let mut config = DaemonConfig::embedded(dir.path(), manifest.join("../capabilities"));
+    let mut config = DaemonConfig::embedded(dir.path(), Some(manifest.join("../capabilities")));
     config.ws_bind = Some("127.0.0.1:0".to_string());
     config.local.push(LocalServe {
         app: "kvapp".to_string(),
