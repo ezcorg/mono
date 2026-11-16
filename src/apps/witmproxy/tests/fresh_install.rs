@@ -183,6 +183,13 @@ async fn plugin_add_then_run_on_an_empty_data_directory() {
 
     let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
     assert!(status.success(), "`witm plugin add` failed:\n{out}");
+    // The data directory it made is owner-only, as `witm run` makes it.
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = std::fs::metadata(machine.root())
+        .expect("plugin add made the data directory")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "the data directory is private");
 
     let proxy = machine.start_proxy().await;
     let (status, listed) = machine.run_to_end(&["plugin", "list"]).await;

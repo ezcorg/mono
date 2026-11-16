@@ -13,7 +13,7 @@
 //! structs of commands that actually open the database, so a command like
 //! `witm service uninstall` never demands `DB_PASSWORD`.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use conf::Conf;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -692,6 +692,13 @@ impl DbConfig {
                     .parent()
                     .map(std::path::Path::to_path_buf)
                     .unwrap_or_else(|| std::path::PathBuf::from("."));
+                // The first command on a fresh install makes the data
+                // directory: owner-only, as `witm run` makes it, whichever
+                // command that is. A directory that exists is left as it is.
+                if !dir.exists() {
+                    crate::util::fs_secure::create_dir_secure(&dir)
+                        .context("create the database's directory")?;
+                }
                 let key = ezdb::KeySource::default_for(&instance.keychain_app(), dir)
                     .resolve()
                     .map_err(|e| {
