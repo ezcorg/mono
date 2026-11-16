@@ -976,6 +976,12 @@ What differs from the design above, and why (item 2 of the mission).
   built yet watches the nearest existing directory towards it, since a
   missing watched path would rerun the script on every build. The
   scaffold's WIT is still read from the tree (SESSION.md).
+- **Binary size.** Not measured again: neither `witm` nor `witm --features
+  remote` linked `icanhaz-host` before, and their dependency graphs are
+  unchanged (the lockfile only drops `icanhaz-host` from witmproxy's
+  `embedded`-only dependencies), so the iroh stream's figures stand:
+  60,295,784 and 67,991,112 bytes (release, unstripped). The 81.9 MB
+  `--features embedded` build no longer exists.
 - **`check-packaged.sh`** runs in about ten seconds on what the gate builds,
   so `check-witmproxy.sh` runs it last. No `strace` in the dev shell: the
   hidden trees are the proof. Without root it uses a user namespace, and
