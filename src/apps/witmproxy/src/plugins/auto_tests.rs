@@ -484,3 +484,153 @@ async fn an_unreadable_identity_on_an_outage_keeps_the_saved_grants() {
     last.load_plugins().await.expect("loaded");
     assert!(last.load_saved_grants().await.expect("loaded") > 0);
 }
+
+// ==============================================================================
+// The never-down rows (critique A10)
+// ==============================================================================
+
+/// A child's store and no binary: an outage, not `off`. witm starts, with
+/// a client that fails every call (the saved copy serves), and says it.
+#[tokio::test]
+async fn a_childs_store_without_a_binary_is_an_outage_not_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    std::fs::create_dir_all(root.join("icanhaz")).expect("child dir");
+    std::fs::write(root.join("icanhaz").join("icanhaz.db"), b"").expect("a child's store");
+    let resolution = resolve(&home, &root, None).await;
+    assert_eq!(
+        resolution.to,
+        Resolved::Child { bin: None },
+        "{resolution:?}"
+    );
+    assert!(
+        resolution.warnings.iter().any(|w| w.contains("outage")),
+        "{:?}",
+        resolution.warnings
+    );
+    let running = icanhaz::start_with(&auto(None), &root, &at(&home))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none: an outage keeps the client");
+    assert!(running.daemon.is_none(), "nothing to start");
+}
+
+/// A stale socket (its daemon gone: connection refused) is no daemon: the
+/// rest of the table runs, here a child.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stale_socket_is_no_daemon_and_a_child_starts() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let identity = home.join(icanhaz_client::session::IDENTITY_FILE);
+    let key = ezcap::Keypair::generate().expect("a key").public();
+    std::fs::write(&identity, key.to_string()).expect("identity");
+    std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let socket = icanhaz_client::home::socket_in(&home);
+    drop(std::os::unix::net::UnixListener::bind(&socket).expect("a socket"));
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("witm starts")
+        .expect("not none");
+    let resolution = running.resolution.clone().expect("auto");
+    assert!(
+        matches!(resolution.to, Resolved::Child { bin: Some(_) }),
+        "{resolution:?}"
+    );
+    assert!(resolution.reason.contains("stale"), "{resolution:?}");
+    running.daemon.expect("a child").stop().await;
+}
+
+/// A recorded pin, and the daemon at the socket answers as another
+/// identity: refused, said, and neither a child started nor the pin given
+/// up (the operator steps down with `off` or `child`, never witm).
+#[tokio::test]
+async fn a_recorded_pin_answered_by_another_identity_is_refused_without_a_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let daemon = tray_daemon(&home).await;
+    std::fs::create_dir_all(&root).expect("root");
+    let before = ezcap::Keypair::generate().expect("a key").public();
+    let url = format!("unix:{}", icanhaz_client::home::socket_in(&home).display());
+    icanhaz::PinFile::new(&root, &url)
+        .expect("pins")
+        .set(&before)
+        .expect("pinned");
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("a refusal of a recorded daemon is said, not a failed start")
+        .expect("not none");
+    assert!(
+        matches!(
+            running.resolution.as_ref().map(|r| &r.to),
+            Some(Resolved::UserDaemon { recorded: true, .. })
+        ),
+        "{:?}",
+        running.resolution
+    );
+    assert!(running.daemon.is_none(), "no child behind its back");
+    assert_eq!(
+        icanhaz::PinFile::new(&root, &url)
+            .expect("pins")
+            .recorded()
+            .expect("readable"),
+        Some(before),
+        "the recorded pin stands"
+    );
+    daemon.stop().await;
+}
+
+/// A pin store that cannot be read is a failed start: guessing past it
+/// could start a child beside the user's daemon.
+#[tokio::test]
+async fn a_corrupt_pin_store_fails_the_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(root.join(icanhaz::PINS_FILE), b"{ not json").expect("corrupt");
+    let err = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .err()
+        .expect("a failed start");
+    assert!(format!("{err:#}").contains("pins"), "{err:#}");
+}
+
+/// The human at the user's daemon refuses witmproxy's registration: an
+/// answer, not an absence. witm starts on that daemon, plugins hold
+/// nothing there, and no child is started in its place.
+#[tokio::test]
+async fn the_human_refusing_registration_starts_no_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let daemon = ChildDaemon::start_with(
+        &icanhazd(),
+        &home,
+        Some(crate::plugins::icanhaz_daemon::ANY_LOOPBACK_PORT),
+        ConsentMode::Deny,
+        None,
+        &[
+            ("ICANHAZ_DB_KEY", DB_KEY.into()),
+            ("ICANHAZ_CONSENT", "deny".into()),
+        ],
+    )
+    .await
+    .expect("icanhazd starts");
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&home))
+        .await
+        .expect("a refusal is said, not a failed start")
+        .expect("not none");
+    assert!(
+        matches!(
+            running.resolution.as_ref().map(|r| &r.to),
+            Some(Resolved::UserDaemon { .. })
+        ),
+        "{:?}",
+        running.resolution
+    );
+    assert!(running.daemon.is_none(), "no child in its place");
+    daemon.stop().await;
+}
