@@ -428,7 +428,7 @@ impl Instance {
             return finish(feed, false, off, content_type, surface, body, log).await;
         };
 
-        // Seen before: a mark at `d/<rubric>/<id>` (`store::SEEN`), kept
+        // Seen before: a mark at `d2/<rubric>/<id>` (`store::SEEN`), kept
         // only to tell a video icanhaz has decided from a fresh one for
         // the cap below.
         let mut seen: HashSet<String> = HashSet::new();

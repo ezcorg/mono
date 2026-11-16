@@ -1051,7 +1051,7 @@ mod tests {
         assert!(request_scope().ends_with("request.path() == '/__witm/ytfilter/review'"));
         assert_eq!(
             storage_scope(),
-            "call.args.key.startsWith('d/') || call.args.key.startsWith('s/')"
+            "call.args.key.startsWith('d2/') || call.args.key.startsWith('s/')"
         );
         assert_eq!(surface_of("/youtubei/v1/next"), "watch-next");
         assert_eq!(surface_of("/@veritasium/videos"), "channel");

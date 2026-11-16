@@ -5,7 +5,7 @@
 //! Two prefixes, which the manifest's `local-storage` scope names and
 //! nothing else:
 //!
-//! * `d/<rubric version>/<video id>`: [`SEEN`], the mark that icanhaz has
+//! * `d2/<rubric version>/<video id>`: [`SEEN`], the mark that icanhaz has
 //!   decided this video under that rubric, which is all the fresh-asks cap
 //!   needs to know ([`Asks`]): a video seen before is answered from
 //!   icanhaz's store at no model cost, so it is always asked about. Since
@@ -34,8 +34,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::text;
 
-/// Every decision key starts with this.
-pub const DECISION_PREFIX: &str = "d/";
+/// Every decision key starts with this. `d2/`, not the `d/` of before
+/// (host review finding 7): the rows under `d/` were written before
+/// annotate confirmed a batch's removals alone, and some hold a
+/// `not-worth-it` from a batch it would not repeat. Nothing reads `d/`
+/// again, not even as "seen before", and the manifest's `local-storage`
+/// scope no longer allows it. TODO: delete the old rows (storage has no
+/// listing; witmproxy could drop keys outside a plugin's scope).
+pub const DECISION_PREFIX: &str = "d2/";
 /// The value kept at a decision key: one byte, the smallest record that
 /// says "seen". (An empty value would do as well if every host kept empty
 /// values apart from missing ones; one byte does not depend on it.)
@@ -321,7 +327,7 @@ mod tests {
     fn keys_come_only_from_well_formed_ids_and_versions() {
         assert_eq!(
             decision_key("r1-0011223344556677", "dQw4w9WgXcQ").as_deref(),
-            Some("d/r1-0011223344556677/dQw4w9WgXcQ")
+            Some("d2/r1-0011223344556677/dQw4w9WgXcQ")
         );
         for id in [
             "",

@@ -1070,6 +1070,76 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
     t.youtube.shutdown().await;
 }
 
+/// Host review finding 7 (H7): a row the plugin kept before annotate
+/// re-judged batch removals alone, `d/<rubric>/<id>` with a
+/// `not-worth-it` verdict, is never read again, neither as a verdict nor
+/// as "seen before". Seeded for a video no rule matches, under the rubric
+/// in force: with the cap at its floor the video stays fresh (nothing is
+/// asked, the page says some were not checked); the daemon working, it
+/// stays; the daemon stopped, it stays and the page says why.
+async fn an_old_decision_row_changes_nothing(under: Under, mode: &str) {
+    let t = set_up(&under, None, false).await;
+    let plugin = t
+        .registry
+        .plugins()
+        .values()
+        .find(|p| p.subject() == t.subject)
+        .map(|p| (**p).clone())
+        .expect("installed");
+    let storage = t.registry.storage_for_test(&plugin);
+    let rubric = storage
+        .get("s/rubric")
+        .await
+        .expect("the warm-up's rubric is kept");
+    let rubric = String::from_utf8(rubric.to_vec()).expect("a version");
+    let kept = ids(DESKTOP_JSON, &fixture(DESKTOP_JSON));
+    let plain = kept
+        .iter()
+        .find(|id| !matching(DESKTOP_JSON).contains(id))
+        .expect("an item no rule matches")
+        .clone();
+    let row = br#"{"verdict":"not-worth-it","labels":[{"name":"clickbait","score":1000}],"reason":"an old batch verdict"}"#;
+    assert!(
+        storage
+            .set(format!("d/{rubric}/{plain}"), row.to_vec())
+            .await,
+        "seeded"
+    );
+
+    // The cap at its floor: the seeded video is fresh, so nothing is asked.
+    set_cap(&under, &t.registry, &t.subject, 0.0).await;
+    let calls = t.served.annotate_calls();
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, ASKS_CAP);
+    assert_eq!(
+        t.served.annotate_calls(),
+        calls,
+        "{mode}: the old row is not \"seen\""
+    );
+
+    // Asked as usual: only what the rules match goes.
+    set_cap(&under, &t.registry, &t.subject, 256.0).await;
+    let body = Fallbacks::default().filtered(&t, mode, DESKTOP_JSON).await;
+    assert!(ids(DESKTOP_JSON, &body).contains(&plain), "{mode}: kept");
+    assert_filtered(
+        DESKTOP_JSON,
+        &body,
+        &[
+            "7MLi9tH9YOI",
+            "JV01lwh8whc",
+            "BJvOi5GshTA",
+            "NtwIzDAvW_U",
+            "3SnSzbb4jo8",
+        ],
+    );
+
+    // icanhaz away: nothing is filtered, the old row least of all.
+    (under.stop)().await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, UNREACHABLE);
+    t.youtube.shutdown().await;
+}
+
 /// The rest of host review m73's findings 1 and 2, on a plugin whose
 /// content scope was widened past who asks (so the guest's own check is
 /// what stands): another site's request is still not asked about; at most
@@ -1167,4 +1237,9 @@ async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
 #[tokio::test]
 async fn a_spent_budget_says_so_under_a_child_daemon() {
     a_spent_budget_says_so(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn an_old_decision_row_changes_nothing_under_a_child_daemon() {
+    an_old_decision_row_changes_nothing(under_child().await, "child").await;
 }
