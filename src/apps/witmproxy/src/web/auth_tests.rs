@@ -1038,3 +1038,37 @@ async fn a_browser_style_request_gains_nothing() {
         .unwrap();
     assert_eq!(resp.status(), 401, "nor for a plugin upload");
 }
+
+/// A plugin's recovery policy is the admin API's like plugin install: no
+/// credential gets nothing, and a credential without write on plugins
+/// (here the operator's, granted only `tenants:*:read`) cannot switch a
+/// plugin to fail open.
+#[tokio::test]
+async fn setting_a_plugins_recovery_needs_the_admin_api() {
+    let (client, base_url, token, _dir) = setup_operator_server().await;
+    let url = format!("{base_url}/api/plugins/ezco/ytfilter/recovery");
+    let body = serde_json::json!({"mode": "fail-open"});
+    let resp = client.put(&url).json(&body).send().await.unwrap();
+    assert_eq!(resp.status(), 401, "no credential");
+    let resp = client
+        .put(&url)
+        .header("Cookie", format!("token={token}"))
+        .header("Origin", "https://evil.example")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "a cookie is not a credential");
+    let resp = client
+        .put(&url)
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        403,
+        "read on tenants is not write on plugins"
+    );
+}
