@@ -2190,12 +2190,14 @@ The ytfilter plugin, found while building it:
 
 ### Mission 6, the live run (found on the way)
 
-- `witm plugin add` before the proxy's first `witm run` creates a database
+- ~~`witm plugin add` before the proxy's first `witm run` creates a database
   (keyed from `witmproxy.key`) that `witm run` then refuses to open ("exists
-  but no password was provided"); and a running proxy refuses `plugin add`
-  until `witm auth login`. A fresh install has to start the proxy once,
-  stop it, add, and start again, or log in with the password printed at
-  first start. One of the two paths should work without the dance.
+  but no password was provided")~~: fixed (m7a), `run` resolves the key as
+  the CLI does (`docs/agent-2026-11-13/install.md`).
+- ~~a running proxy refuses `plugin add` until `witm auth login`. A fresh
+  install has to start the proxy once, stop it, add, and start again, or
+  log in with the password printed at first start~~: fixed (m7a), the
+  local operator token (`install.md`).
 - `witm run` prints the generated admin password in a box on stdout: under
   a service manager that is the journal.
 - A headless daemon has no command that lists grants or what they have
@@ -2315,3 +2317,15 @@ Store busy (`store-busy`), found while fixing:
   call (and its confirmations). Whether a dropped wRPC call cancels the
   guest task was not checked.
 
+
+### Mission 7, m7a `plugin add` on a fresh install (found on the way)
+
+- With no `--db-password`, a database that exists but has no recorded key
+  source (no `<app>.key-source`, no key) gets a fresh key file and marker
+  created, then fails to open with SQLCipher's error, not the old "exists
+  but no password" message; the stray marker and key stay behind.
+- `services.json` is written with `std::fs::write` (umask mode), unlike the
+  other files in the data directory; it holds only addresses.
+- A database key in the keychain (now also for a fresh `witm run` /
+  `service install` on a desktop) is unreachable to a `--user` service
+  started at boot before the login keychain unlocks.

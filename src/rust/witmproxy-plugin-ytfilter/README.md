@@ -72,7 +72,6 @@ src/apps/icanhaz/scripts/build-wasm.sh
 cargo build -p icanhaz-host --bin icanhazd
 make -C src/rust/witmproxy-plugin-ytfilter
 export ICANHAZ_ANTHROPIC_API_KEY=…        # no key: the plugin installs, and passes everything
-witm run --plugins-icanhaz child          # once, so it creates its database and CA; then stop it
 witm plugin add --plugins-icanhaz child \
   target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
 witm run --plugins-icanhaz child
@@ -103,22 +102,17 @@ target/debug/icanhaz capability configure inference anthropic \
   kind:select=anthropic base_url=https://api.anthropic.com api_key:secret="$ANTHROPIC_API_KEY" models=claude-haiku-5-5
 target/debug/icanhaz capability configure annotate default model=claude-haiku-5-5
 
-# The proxy once, so it creates its database and CA (stop it with Ctrl-C);
-# then the plugin, decided at that daemon (direct database access); then
-# the proxy again.
+# The plugin, decided at that daemon; then the proxy.
 make -C src/rust/witmproxy-plugin-ytfilter
-witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock     # once, then stop it
 witm plugin add --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock \
   target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wasm
 witm run --plugins-icanhaz unix:$HOME/.icanhaz/icanhazd.sock
 ```
 
-`kind` is a select, so it is given as `kind:select=…`. `witm plugin add`
-before the proxy's first `witm run` creates a database the proxy then
-refuses to open ("exists but no password"); and while the proxy runs,
-`plugin add` wants `witm auth login` first (`--email admin@localhost`,
-the password printed at its first start), after which it adds to the
-running proxy.
+`kind` is a select, so it is given as `kind:select=…`. Either order of
+`witm plugin add` and `witm run` works, on a fresh install too: with the
+proxy running, `plugin add` (as the uid that runs it) adds through it
+without `witm auth login`.
 
 (`ICANHAZ_CONSENT=auto` approves everything anyone who reaches the daemon
 asks for: for a machine of your own, or tests.)

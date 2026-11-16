@@ -66,9 +66,10 @@ witm service start --instance agent-1
 witm service status --instance agent-1   # the unit is ez-witmproxy@agent-1.service
 witm service logs -f --instance agent-1
 
-# Each instance is its own server, with its own accounts and login
-witm auth login --instance agent-1 --email admin@localhost
+# Each instance is its own server, with its own accounts and login. As the
+# uid that runs it, on its machine, no login is needed (see "Add plugins").
 witm plugin add @ezco/noop --instance agent-1
+witm auth login --instance agent-1 --email admin@localhost   # anyone else, or from elsewhere
 witm tenant list --instance agent-1
 
 # Every instance on this host: name, root, unit state, bound addresses
@@ -131,6 +132,19 @@ Plugins are how you can extend `witmproxy` with whatever functionality your hear
 witm plugin add @ezco/noop # add a plugin from the witmproxy.rs registry
 witm plugin add ./path/to/component.wasm # add a local plugin
 ```
+
+Either order works on a fresh install: `witm plugin add` before the first
+`witm run` creates the data directory and the database `run` then opens
+(and `run` still creates the admin account and prints its password once);
+with the proxy running, `plugin add` goes through its management API with
+no `witm auth login`. The running proxy writes a fresh token `0600` to
+`operator.token` in its data directory at each start and removes it when
+it stops; `witm` uses it only when that file and the directory are its
+own uid's and closed to others (otherwise it warns and names the fix,
+`chmod 700 <dir>`). Other users, other machines, and web pages get nothing
+from it: they log in with `witm auth login` as before. With no
+`--db-password`, the database key is created on first use in the keychain
+or in `witmproxy.key` (`0600`) beside the database.
 
 ### Who decides what a plugin gets: icanhaz
 
