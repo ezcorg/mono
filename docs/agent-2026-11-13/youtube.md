@@ -639,41 +639,63 @@ question 7 of mission 6.
 
 ### How a sentence gets into YouTube's page
 
-Constraints, to be confirmed live before the code is settled: YouTube
-sends a nonce-based `script-src` and `require-trusted-types-for`; after
-the first document nearly every feed arrives as a JSON continuation
-(`youtubei/v1/search|browse|next`), which no injected element or script
-in the document would learn about without wrapping the page's `fetch`.
+Checked live in Chromium against the real site before any plugin code
+([live/notice-probe.md](live/notice-probe.md), `live/notice-probe.mjs`:
+Playwright's `page.route` rewriting YouTube's own responses, no proxy).
+
+What an injected element or script would meet: the search document
+enforces three policies, a host-allowlist `script-src`,
+`require-trusted-types-for 'script'`, and `script-src 'nonce-…'
+'strict-dynamic'` with `base-uri 'self'` and `object-src 'none'`; no
+`style-src`. And after the first document nearly every feed arrives as a
+JSON continuation (`youtubei/v1/search|browse|next`), which nothing
+injected into the document learns about without wrapping the page's
+`fetch`.
 
 **Chosen: the notice is data, not markup.** The plugin already rewrites
 the feed's JSON, in the document (`ytInitialData`) and in continuations.
-It inserts one extra entry at the head of the list it filtered: a
-renderer YouTube's own client knows how to draw as a line of text (the
-candidates, to be tried live in this order: `messageRenderer` inside an
-`itemSectionRenderer`, `infoPanelContainerRenderer`,
-`backgroundPromoRenderer`; mobile has `messageRenderer` too). So:
+It inserts one entry at index 0 of the list it filtered:
 
-- no script and no style of ours runs in the page, and CSP and trusted
-  types have nothing to refuse;
-- single-page navigation needs nothing: each response says for itself
-  whether it was filtered, and a response that was filtered carries no
-  notice ("gone when the filter is back");
-- **fail to nothing**: a renderer the client stops knowing is skipped by
-  it (to be shown live with a made-up renderer name); the insertion goes
-  through the same encode-then-parse-again check as a removal, and any
-  doubt returns the original bytes. A surface with no working candidate
-  gets no notice, said in the table below.
+```json
+{"messageRenderer":{"text":{"simpleText":"ytfilter is off: icanhaz is not reachable."}}}
+```
+
+YouTube's own client draws it as a line of text on every surface tried:
+
+| surface | response | drawn | screenshot |
+|---|---|---|---|
+| desktop search | the document, a typed second search, a continuation | yes | [search](shots/notice-probe-desktop-search.jpg), [continuation](shots/notice-probe-desktop-continuation.jpg) |
+| desktop watch-next | the document, `/next` | yes | [watch](shots/notice-probe-watch-next.jpg) |
+| mobile search | the document (re-encoded as its `\xHH` string), a continuation | yes | [mobile](shots/notice-probe-mobile-search.png) |
+
+Four other
+renderers drew too (`backgroundPromoRenderer`,
+`infoPanelContainerRenderer`, and on desktop `clarificationRenderer` and
+`showingResultsForRenderer`); `messageRenderer` is the plainest and the
+only one tried that drew everywhere.
+
+- No script and no style of ours runs in the page, so CSP and trusted
+  types have nothing to refuse.
+- Single-page navigation needs nothing: each response says for itself
+  whether it was filtered. A notice in a continuation is drawn where
+  that response's items begin, mid-page, above exactly the items it
+  speaks for. A response that was filtered carries none ("gone when the
+  filter is back"); what an earlier response drew stays above its own
+  items, which is true of them.
+- **Fail to nothing**, shown live: an entry with a made-up renderer name
+  was skipped on all seven responses, results intact, no error overlay,
+  no page exception. The insertion goes through the same
+  encode-then-parse-again check as a removal, and any doubt returns the
+  original bytes. A list shape the plugin does not recognise gets no
+  notice.
 
 Rejected: an element injected into the document (stale after the first
 navigation; needs script to update); a script with the page's nonce
-(works until the page's `fetch` wrapper or trusted types change; runs
-our code in YouTube's origin); prefixing the first video's title (always
-draws, but lies about a video).
+(runs our code in YouTube's origin, and lasts until trusted types or the
+page's `fetch` change); prefixing the first video's title (always draws,
+but lies about a video).
 
-Method for the live check: first without the proxy, Playwright's
-`page.route` rewriting YouTube's real responses in Chromium to try each
-candidate on desktop search, a search continuation, watch-next and the
-mobile search; then the plugin through witmproxy with each reason
+Still to do with the plugin built, through witmproxy: each reason
 provoked (daemon stopped; annotator revoked with `icanhaz grants
 revoke`; a `state.day_tokens` budget of one; `fresh-asks-per-minute` of
 1; the rubric's model pointed at a backend that answers nonsense), a
