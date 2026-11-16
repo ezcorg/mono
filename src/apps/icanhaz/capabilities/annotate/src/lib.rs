@@ -41,7 +41,9 @@ use std::collections::{HashMap, HashSet};
 
 use annotate_core::confirm::{MAX_CONFIRMATIONS, acts, join_all, must_confirm};
 use annotate_core::frames::read_frames;
-use annotate_core::prompt::{decided_by_rules, draft, draft_line, max_tokens, system_prompt};
+use annotate_core::prompt::{
+    alone_line, decided_by_rules, draft, draft_line, max_tokens, system_prompt,
+};
 use annotate_core::record::{
     ANNOTATOR_KEY, Annotation, Label, Producer, VERSION_KEY, annotation_key, batch_extension,
     failed_key, pending_key, version_prefixes,
@@ -689,11 +691,17 @@ impl Annotator {
         let batched: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Batch).collect();
         let mut alone: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Alone).collect();
         for batch in batched.chunks(rubric.batch.max(1)) {
-            let lines: Vec<String> = batch
-                .iter()
-                .enumerate()
-                .map(|(j, a)| draft_line(j, &a.labels, &a.reason, &prepared[a.i]))
-                .collect();
+            // A batch of one is stored as judged alone, so it is asked as a
+            // confirmation is: without `context` (`alone_line`, critique
+            // item 5).
+            let lines: Vec<String> = match batch {
+                [a] => vec![alone_line(&a.labels, &a.reason, &prepared[a.i])],
+                _ => batch
+                    .iter()
+                    .enumerate()
+                    .map(|(j, a)| draft_line(j, &a.labels, &a.reason, &prepared[a.i]))
+                    .collect(),
+            };
             let answers = match session.get_or_insert_with(|| inference::open(&self.grant)) {
                 Ok(s) => ask(s, rubric, &lines).await,
                 Err(e) => Err(BatchError::of(e.clone())),
@@ -811,7 +819,7 @@ impl Annotator {
                     Ok(s) => {
                         let s: &inference::Session = s;
                         let calls = alone.iter().map(|a| {
-                            let line = [draft_line(0, &a.labels, &a.reason, &prepared[a.i])];
+                            let line = [alone_line(&a.labels, &a.reason, &prepared[a.i])];
                             async move { ask(s, rubric, &line).await }
                         });
                         join_all(calls.collect()).await

@@ -25,7 +25,11 @@ use crate::rubric::Rubric;
 
 /// The template's version: bump it whenever the text below changes what a
 /// model is asked. It is part of the rubric version.
-pub const TEMPLATE_VERSION: &str = "t2";
+///
+/// `t3`: a call of one item is asked without `context` (critique item 5);
+/// the bump also drops every record a `t2` call stored, which may include
+/// an acting one a hostile `context` steered.
+pub const TEMPLATE_VERSION: &str = "t3";
 
 /// The output-token bound for a call of `n` items.
 ///
@@ -122,8 +126,8 @@ pub fn decided_by_rules(rubric: &Rubric, labels: &[Label]) -> bool {
 
 /// The item as the model sees it: medium, the metadata by name (a name the
 /// line itself uses is prefixed `meta:`; repeated names become a list), the
-/// context, and the parts by role.
-fn item_json(item: &Prepared) -> Value {
+/// context when `with_context`, and the parts by role.
+fn item_json(item: &Prepared, with_context: bool) -> Value {
     let mut obj = Map::new();
     obj.insert("medium".to_string(), Value::String(item.medium.clone()));
     for f in &item.metadata {
@@ -143,7 +147,7 @@ fn item_json(item: &Prepared) -> Value {
             }
         }
     }
-    if !item.context.is_empty() {
+    if with_context && !item.context.is_empty() {
         let mut context = Map::new();
         for f in &item.context {
             context.insert(f.name.clone(), Value::String(f.value.clone()));
@@ -162,6 +166,26 @@ fn item_json(item: &Prepared) -> Value {
 /// One draft line: `{"i":…,"labels":{…},"reason":…,"item":{…}}`, on one
 /// line (JSON strings escape their newlines).
 pub fn draft_line(i: usize, labels: &[Label], reason: &str, item: &Prepared) -> String {
+    line(i, labels, reason, item, true)
+}
+
+/// The draft line of a call of one item, whose answer is stored as judged
+/// alone (a confirmation, or a batch of one): the same line with no
+/// `context`.
+///
+/// The store key (the content digest) leaves `context` out (views, the
+/// page around the item: it changes from call to call), so with
+/// `shared-store` on, another holder could send this item with a hostile
+/// `context` and the answer would be stored as acting for everyone sending
+/// the same item (critique item 5). Judged on what the digest covers and
+/// nothing else, a record that acts is a function of keyed fields only. A
+/// batch answer may still have read a hostile `context`, but one that acts
+/// is never returned before this line judges it again.
+pub fn alone_line(labels: &[Label], reason: &str, item: &Prepared) -> String {
+    line(0, labels, reason, item, false)
+}
+
+fn line(i: usize, labels: &[Label], reason: &str, item: &Prepared, with_context: bool) -> String {
     let mut scores = Map::new();
     for l in labels {
         scores.insert(l.name.clone(), Value::from(l.score));
@@ -170,7 +194,7 @@ pub fn draft_line(i: usize, labels: &[Label], reason: &str, item: &Prepared) -> 
         "{{\"i\":{i},\"labels\":{},\"reason\":{},\"item\":{}}}",
         Value::Object(scores),
         Value::String(reason.to_string()),
-        item_json(item)
+        item_json(item, with_context)
     )
 }
 
@@ -242,6 +266,16 @@ mod tests {
         assert_eq!(v["item"]["meta:text"], "a field named text");
         assert_eq!(v["item"]["text"], "line one\nline two");
         assert_eq!(v["item"]["context"]["views"], "1.2M");
+
+        // Alone: the same line, number 0, and no context (critique item 5).
+        let alone: Value = serde_json::from_str(&alone_line(&labels, &reason, &p)).unwrap();
+        let mut without = v.clone();
+        without["i"] = Value::from(0);
+        without["item"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("context");
+        assert_eq!(alone, without);
     }
 
     #[test]

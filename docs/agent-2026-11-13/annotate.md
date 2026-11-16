@@ -506,6 +506,13 @@ item is kept with the solo labels.
   acts. A later call asks again (the failed mark holds an item the model
   gave no answer for ten minutes, as for a batch). The WIT witmproxy's
   plugins see is unchanged: no new status.
+- **Without `context`.** A call of one item (a confirmation, or a batch of
+  one) is asked with the item as the digest covers it and no `context`
+  (`annotate_core::prompt::alone_line`; template `t3`). The store key leaves
+  `context` out, so with `shared-store` on another holder could send this
+  item with a hostile `context` and have the answer stored as acting for
+  every holder sending the same item (critique item 5); a record that acts
+  is now a function of keyed fields only.
 - **Concurrent.** The confirmations of a call run together (a small
   `join_all` in `annotate-core`: every single-item call in flight at once on
   the one inference session), after the batches.
@@ -545,6 +552,14 @@ filtered from the store on the next.
   neighbour that deserved removal is kept. Accepted: it is the fail-open
   direction (an unfiltered item, as on a cold page), and confirming every
   verdict alone is one call per item, the shape the batch exists to avoid.
+- A confirmation judges without `context` (views, the page around the
+  item), so the verdict that removes an item never weighs it: a context
+  that would rightly tip an item into removal does not. That is the price
+  of a stored acting record depending on keyed fields only (item 5). A
+  hostile `context` can still steer a *batch* answer, but only toward
+  keeping (an acting batch answer is confirmed without it), and with
+  `shared-store` on such a kept record is every holder's: the fail-open
+  direction again.
 - A hostile title spending the confirmations: rating all its neighbours to
   act costs at most eight single-item calls per load, paid from the lent
   grant, and leaves the rest of the page `pending` (unfiltered) for that
