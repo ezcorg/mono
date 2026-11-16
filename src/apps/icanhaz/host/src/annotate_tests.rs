@@ -2372,9 +2372,10 @@ async fn the_injected_batch_costs_the_bound_and_no_more() {
 }
 
 /// Past the bound: ten items the batch would remove, eight confirmations.
-/// The last two come back `pending` (no annotation, no verdict) and nothing
-/// is stored for them; a later call asks for them (a batch of two) and
-/// confirms them alone.
+/// The last two come back `pending` (no annotation, no verdict); their
+/// batch answer is stored with its `batch` (host review 12, H4), never
+/// returned as a verdict (`stored` says `pending`), and a later call
+/// confirms each alone: one call each, no batch slot paid again.
 #[tokio::test]
 async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
     let calls = Calls::default();
@@ -2398,9 +2399,13 @@ async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
     for (j, o) in out.iter().enumerate().take(10).skip(CONFIRMATIONS) {
         assert_eq!(o.status, Status::Pending, "{o:?}");
         assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
-        assert!(
-            h.stored_record(&grant, &version, &items[j]).await.is_none(),
-            "nothing stored for {j}"
+        let row = h
+            .stored_record(&grant, &version, &items[j])
+            .await
+            .expect("the batch answer is stored");
+        assert_eq!(
+            row.extensions,
+            vec![annotate_core::Field::new("batch", "12")]
         );
     }
     for o in &out[10..] {
@@ -2408,9 +2413,17 @@ async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
         assert_eq!(batch_of(o).as_deref(), Some("12"));
     }
 
+    // The stored batch rows act, so they are not a verdict: `pending`.
     calls.lock().unwrap().clear();
+    let stored = h.annotate(&session, &items, Mode::Stored).await.unwrap();
+    for o in &stored[CONFIRMATIONS..10] {
+        assert_eq!(o.status, Status::Pending, "{o:?}");
+        assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
+    }
+    assert_eq!(items_per_call(&calls), Vec::<usize>::new());
+
     let later = h.annotate(&session, &items, Mode::Complete).await.unwrap();
-    assert_eq!(items_per_call(&calls), vec![2, 1, 1]);
+    assert_eq!(items_per_call(&calls), vec![1, 1]);
     for o in &later[CONFIRMATIONS..10] {
         assert_eq!(o.source, Some(Source::Model), "{o:?}");
         assert_eq!(o.verdict, Some(Verdict::NotWorthIt), "{o:?}");
@@ -2547,9 +2560,11 @@ async fn an_old_row_with_no_batch_marker_is_confirmed_before_it_acts() {
     assert_eq!(batch_of(&out[0]).as_deref(), Some("1"));
 }
 
-/// A confirmation that fails yields no verdict that acts, and stores
-/// nothing for the item: here the backend fails every single-item call
-/// after the injected batch.
+/// A confirmation that fails yields no verdict that acts: here the backend
+/// fails every single-item call after the injected batch. The batch's
+/// answer is stored with its `batch` (host review 12, H4), so the next call
+/// pays one solo call per item, not the batch again; that row is never
+/// returned as a verdict.
 #[tokio::test]
 async fn a_confirmation_that_fails_removes_nothing() {
     let calls = Calls::default();
@@ -2573,13 +2588,33 @@ async fn a_confirmation_that_fails_removes_nothing() {
         assert_eq!(o.status, Status::Failed, "{o:?}");
         assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
         assert!(o.detail.as_deref().unwrap().contains("down"), "{o:?}");
-        assert!(h.stored_record(&grant, &version, item).await.is_none());
+        let row = h
+            .stored_record(&grant, &version, item)
+            .await
+            .expect("the batch answer is stored");
+        assert_eq!(
+            row.extensions,
+            vec![annotate_core::Field::new("batch", "3")]
+        );
     }
+
+    calls.lock().unwrap().clear();
+    let stored = h.annotate(&session, &items, Mode::Stored).await.unwrap();
+    assert!(
+        stored
+            .iter()
+            .all(|o| o.status == Status::Pending && o.verdict.is_none()),
+        "{stored:?}"
+    );
+    let again = h.annotate(&session, &items, Mode::Complete).await.unwrap();
+    assert_eq!(items_per_call(&calls), vec![1, 1, 1], "no batch again");
+    assert!(again.iter().all(|o| o.verdict.is_none()), "{again:?}");
 }
 
 /// A confirmation the lent grant's budget refuses yields no verdict that
-/// acts (`denied`, with the gate's sentence) and stores nothing for it; its
-/// neighbour stands. The budget is sized from a probe's reservations so the
+/// acts (`denied`, with the gate's sentence); what is stored for it is the
+/// batch's answer with its `batch` (H4), which acts only once judged alone;
+/// its neighbour stands. The budget is sized from a probe's reservations so the
 /// batch fits and the confirmation does not.
 #[tokio::test]
 async fn a_confirmation_the_budget_refuses_removes_nothing() {
@@ -2626,7 +2661,14 @@ async fn a_confirmation_the_budget_refuses_removes_nothing() {
     assert!(out[0].annotation.is_none() && out[0].verdict.is_none());
     let detail = out[0].detail.as_deref().unwrap_or_default();
     assert!(detail.contains("out of scope"), "{detail}");
-    assert!(h.stored_record(&grant, &version, &items[0]).await.is_none());
+    let row = h
+        .stored_record(&grant, &version, &items[0])
+        .await
+        .expect("the batch answer is stored");
+    assert_eq!(
+        row.extensions,
+        vec![annotate_core::Field::new("batch", "2")]
+    );
     assert_eq!(out[1].verdict, Some(Verdict::Undecided));
     assert!(h.stored_record(&grant, &version, &items[1]).await.is_some());
     assert_eq!(h.tokens(&inference), batch_costs);
@@ -2742,17 +2784,38 @@ async fn the_batch_answers_are_stored_before_the_confirmations_run() {
     };
     let (out, kept) = tokio::join!(call, async {
         let kept = watch.await;
+        let acting = h.stored_record(&grant, &version, &items[0]).await;
         // Only now may the confirmation answer.
-        assert_eq!(*calls.lock().unwrap(), vec![3, 1], "the batch, then the held one");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![3, 1],
+            "the batch, then the held one"
+        );
         gate.add_permits(1);
-        kept
+        (kept, acting)
     });
+    let (kept, acting) = kept;
     for record in kept.iter().flatten() {
         assert_eq!(
             record.extensions,
             vec![annotate_core::Field::new("batch", "3")]
         );
     }
+    // H4: the acting item's batch answer is stored too, as judged in a
+    // batch (never returned as a verdict); its confirmation replaces it.
+    let acting = acting.expect("the acting item's batch answer is stored");
+    assert_eq!(
+        acting.extensions,
+        vec![annotate_core::Field::new("batch", "3")]
+    );
+    let confirmed = h
+        .stored_record(&grant, &version, &items[0])
+        .await
+        .expect("the confirmation is stored");
+    assert_eq!(
+        confirmed.extensions,
+        vec![annotate_core::Field::new("batch", "1")]
+    );
     let out = out.unwrap();
     assert_eq!(out[0].verdict, Some(Verdict::NotWorthIt), "{:?}", out[0]);
     assert_eq!(batch_of(&out[0]).as_deref(), Some("1"));

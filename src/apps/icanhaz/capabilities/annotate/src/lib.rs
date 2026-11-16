@@ -683,6 +683,8 @@ impl Annotator {
         // with this session's own grant; the daemon substitutes the delegated
         // inference grant.
         let mut failed_marks = Vec::new();
+        // Batch answers that would act: stored, never an outcome.
+        let mut held: Vec<(usize, Annotation)> = Vec::new();
         let mut session: Option<Result<inference::Session, String>> = None;
         let batched: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Batch).collect();
         let mut alone: Vec<&Asking> = claimed.iter().filter(|a| a.next == Next::Alone).collect();
@@ -701,10 +703,26 @@ impl Annotator {
                     for (a, answer) in batch.iter().zip(answers) {
                         match answer {
                             // Labels other items' text was beside, whose
-                            // verdict would act: dropped, and the item asked
-                            // again alone. The second answer replaces this
-                            // one entirely, whatever it says.
+                            // verdict would act: never returned, and the item
+                            // asked again alone. The second answer replaces
+                            // this one entirely, whatever it says. Until then
+                            // it is stored as what it is, a batch answer
+                            // (host review 12, H4): `must_confirm` holds such
+                            // a row back as `pending`, so an item past the
+                            // bound, or whose confirmation fails or is
+                            // refused, costs one solo call next time instead
+                            // of a batch slot and then a solo call.
                             Some(answer) if batch.len() > 1 && acts(rubric, &answer.labels) => {
+                                held.push((
+                                    a.i,
+                                    record(
+                                        a.i,
+                                        answer.labels,
+                                        answer.reason,
+                                        &rubric.model,
+                                        batch.len(),
+                                    ),
+                                ));
                                 alone.push(a)
                             }
                             Some(answer) => store.push((
@@ -757,7 +775,7 @@ impl Annotator {
         // the solo round would be lost with it and paid again next load.
         // Two writes instead of one is the price.
         let decided = std::mem::take(&mut store);
-        self.save(rubric, space, keys.a, &decided, outcomes);
+        self.save(rubric, space, keys.a, &decided, &held, outcomes);
         if !failed_marks.is_empty() {
             // Best effort: without the mark the item is merely asked again.
             let _ = state::set(
@@ -771,10 +789,11 @@ impl Annotator {
         // Alone: each item a verdict would act on, in a call of its own, all
         // of them at once (one more model round trip for the call, not one
         // per item). In feed order, so past the bound it is the items lowest
-        // on the page that wait; they are `pending` (kept) and nothing is
-        // stored for them, so a later call asks again. Whatever goes wrong
-        // here (no answer, a refusal, a failure) is that item's outcome, never
-        // a verdict: the failure direction is keeping the item.
+        // on the page that wait; they are `pending` (kept), their batch
+        // answer is stored as one, and a later call judges them alone.
+        // Whatever goes wrong here (no answer, a refusal, a failure) is that
+        // item's outcome, never a verdict: the failure direction is keeping
+        // the item.
         alone.sort_by_key(|a| a.i);
         let later = alone.split_off(alone.len().min(MAX_CONFIRMATIONS));
         for a in later {
@@ -828,7 +847,7 @@ impl Annotator {
         }
 
         // Store the confirmations' answers and their failed marks.
-        self.save(rubric, space, keys.a, &store, outcomes);
+        self.save(rubric, space, keys.a, &store, &[], outcomes);
         if !failed_marks.is_empty() {
             // Best effort: without the mark the item is merely asked again.
             let _ = state::set(&self.grant, space, &failed_marks, Some(FAILED_TTL));
@@ -841,21 +860,25 @@ impl Annotator {
         drop(claims);
     }
 
-    /// Store `answers` in one write and make each its item's outcome. An
-    /// answer stands even when storing it does not (the outcome says so).
+    /// Store `answers` and `held` in one write and make each answer its
+    /// item's outcome; a `held` row (a batch answer still to be judged
+    /// alone) is stored only. An answer stands even when storing it does not
+    /// (the outcome says so).
     fn save(
         &self,
         rubric: &Rubric,
         space: Space,
         a_keys: &[String],
         answers: &[(usize, Annotation)],
+        held: &[(usize, Annotation)],
         outcomes: &mut [Option<t::Outcome>],
     ) {
-        if answers.is_empty() {
+        if answers.is_empty() && held.is_empty() {
             return;
         }
         let entries: Vec<(String, Vec<u8>)> = answers
             .iter()
+            .chain(held)
             .map(|(i, a)| (a_keys[*i].clone(), a.encode()))
             .collect();
         let stored = state::set(&self.grant, space, &entries, None);
