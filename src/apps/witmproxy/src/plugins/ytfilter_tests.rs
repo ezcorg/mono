@@ -299,7 +299,11 @@ async fn configure_rubric(configure: &Configure, policy: &str) {
 }
 
 /// The human sets the plugin's `mode` and `deadline-ms` at the tray; the
-/// next settings poll hands them to the plugin's next event.
+/// next settings poll hands them to the plugin's next event. The cap on
+/// fresh asks goes to its most: the proof asks about more than its default
+/// of 256 fresh videos, often within one minute, and a capped response
+/// says `AsksCap` where a test expects another reason ([`set_cap`] sets it
+/// for the tests about it).
 async fn set_plugin(under: &Under, registry: &PluginRegistry, subject: &str, mode: &str, ms: f64) {
     let saved = Client::call(
         CONTROL_DEADLINE,
@@ -316,6 +320,10 @@ async fn set_plugin(under: &Under, registry: &PluginRegistry, subject: &str, mod
                 UserInput {
                     name: "deadline-ms".to_string(),
                     value: ActualInput::Number(ms),
+                },
+                UserInput {
+                    name: "fresh-asks-per-minute".to_string(),
+                    value: ActualInput::Number(10_000.0),
                 },
             ],
         ),
