@@ -272,7 +272,6 @@ fn allowed_in_child(name: &str) -> bool {
         "no_proxy",
         "ICANHAZ_ECHO",
         "ICANHAZ_DB_KEY",
-        "ICANHAZ_CAPABILITIES_DIR",
         "RUST_LOG",
     ];
     if EXACT.contains(&name) || name.starts_with("LC_") {
@@ -689,6 +688,9 @@ mod tests {
             ("ICANHAZ_PAIRINGS", "/home/u/.icanhaz-pairings.json"),
             ("ICANHAZ_HOSTS", "/home/u/.icanhaz-hosts.json"),
             ("ICANHAZ_ROOT", "/"),
+            // A child serves the components embedded in its binary, never
+            // a directory the parent's environment names (H6).
+            ("ICANHAZ_CAPABILITIES_DIR", "/tmp/planted"),
         ]
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
         let kept: Vec<String> = child_environment(parent)

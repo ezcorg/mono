@@ -224,8 +224,9 @@ A fresh reviewer's round, fixed on the same branch:
   opening one more closes the socket.
 - **The child's environment is an allowlist** (`PATH`, `HOME`, `LANG`,
   `LC_*`, `TMPDIR`, certificates, proxies, `ICANHAZ_*_API_KEY|BASE_URL|MODELS`,
-  `ICANHAZ_ECHO`, `ICANHAZ_DB_KEY`, `ICANHAZ_CAPABILITIES_DIR`, `RUST_LOG`)
-  plus what the supervisor sets; witmproxy's secrets never reach it, nor
+  `ICANHAZ_ECHO`, `ICANHAZ_DB_KEY`, `RUST_LOG`) plus what the supervisor
+  sets (not `ICANHAZ_CAPABILITIES_DIR`: a child serves the components
+  embedded in its binary, H6); witmproxy's secrets never reach it, nor
   the processes its capabilities spawn. With `ICANHAZ_DATA_DIR`, `icanhazd`
   keeps pairings and hosts in its own store and never imports (and so
   deletes) the user's `~/.icanhaz-*.json`.
