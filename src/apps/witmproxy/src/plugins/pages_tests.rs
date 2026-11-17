@@ -9,7 +9,7 @@
 //! redirects, oversized and wrongly typed bodies and stalls turned into the
 //! fixed 502; and what a caller without the bearer, or a plugin without the
 //! grant, or another plugin, gets: nothing.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -64,11 +64,13 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
         None,
     )
     .await
-    .unwrap();
-    Group::create(&pool, "g-admin", "admins", "").await.unwrap();
+    .expect("the test fixture works");
+    Group::create(&pool, "g-admin", "admins", "")
+        .await
+        .expect("the test fixture works");
     Group::add_member(&pool, "g-admin", "t-admin")
         .await
-        .unwrap();
+        .expect("the test fixture works");
     Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:pages")
         .await
         .expect("a permission");
@@ -117,20 +119,27 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     Group::add_permission(&pool, "p4", "g-denied", "deny", "plugins:test/a:pages")
         .await
         .expect("a permission");
-    let root = reqwest::Certificate::from_der(&ca.get_root_certificate_der().unwrap()).unwrap();
+    let root = reqwest::Certificate::from_der(
+        &ca.get_root_certificate_der()
+            .expect("the test fixture works"),
+    )
+    .expect("the test fixture works");
     let mut server =
         WebServer::new(ca, Some(Arc::clone(registry)), config).with_db_pool(pool.clone());
-    server.start().await.unwrap();
-    let base = format!("https://{}", server.listen_addr().unwrap());
+    server.start().await.expect("the test fixture works");
+    let base = format!(
+        "https://{}",
+        server.listen_addr().expect("the test fixture works")
+    );
     let claims = Claims::new("t-admin", Some("admin@test.com"), "witmproxy", 3600);
     Admin {
         client: reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
             .no_proxy()
             .build()
-            .unwrap(),
+            .expect("the test fixture works"),
         base,
-        token: create_token(&claims, SECRET).unwrap(),
+        token: create_token(&claims, SECRET).expect("the test fixture works"),
         reader: create_token(
             &Claims::new("t-reader", Some("reader@test.com"), "witmproxy", 3600),
             SECRET,
@@ -172,6 +181,7 @@ impl Got {
             ("referrer-policy", "no-referrer"),
             ("cache-control", "no-store"),
             ("cross-origin-resource-policy", "same-origin"),
+            ("x-dns-prefetch-control", "off"),
         ] {
             assert_eq!(self.header(name).as_deref(), Some(want), "{what}: {name}");
         }
@@ -204,11 +214,11 @@ impl Admin {
             .header("user-agent", "the-callers-browser")
             .send()
             .await
-            .unwrap();
+            .expect("the test fixture works");
         Got {
             status: resp.status().as_u16(),
             headers: resp.headers().clone(),
-            body: resp.text().await.unwrap(),
+            body: resp.text().await.expect("the test fixture works"),
         }
     }
 }
@@ -217,14 +227,16 @@ fn runs(registry: &PluginRegistry, id: &str) -> u64 {
     registry
         .runs
         .lock()
-        .unwrap()
+        .expect("the test fixture works")
         .get(id)
         .copied()
         .unwrap_or_default()
 }
 
 async fn registry() -> (Arc<PluginRegistry>, tempfile::TempDir) {
-    let (registry, dir) = create_plugin_registry().await.unwrap();
+    let (registry, dir) = create_plugin_registry()
+        .await
+        .expect("the test fixture works");
     (Arc::new(registry), dir)
 }
 
@@ -240,7 +252,7 @@ async fn a_page_reaches_its_plugin_alone_with_none_of_the_callers_headers() {
             &[(EventKind::Request, &pages_under(prefix))],
         )
         .await
-        .unwrap();
+        .expect("the test fixture works");
     }
     let admin = serve(&registry).await;
 
@@ -316,10 +328,10 @@ async fn a_page_reaches_its_plugin_alone_with_none_of_the_callers_headers() {
         .get(format!("{}/api/docs/openapi.json", admin.base))
         .send()
         .await
-        .unwrap()
+        .expect("the test fixture works")
         .text()
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert!(
         doc.contains("/api/plugins/{namespace}/{name}/pages/"),
         "the page route is documented"
@@ -342,7 +354,7 @@ async fn without_the_bearer_a_page_is_401_from_any_origin() {
         &[(EventKind::Request, &pages_under("/"))],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     let admin = serve(&registry).await;
     let url = format!("{}/api/plugins/test/a/pages/review", admin.base);
     for cookie in [None, Some(format!("token={}", admin.token))] {
@@ -353,9 +365,9 @@ async fn without_the_bearer_a_page_is_401_from_any_origin() {
         if let Some(cookie) = cookie {
             req = req.header("cookie", cookie);
         }
-        let resp = req.send().await.unwrap();
+        let resp = req.send().await.expect("the test fixture works");
         assert_eq!(resp.status(), 401);
-        let body = resp.text().await.unwrap();
+        let body = resp.text().await.expect("the test fixture works");
         assert!(!body.contains("pages.witm.invalid"), "{body}");
     }
     let resp = admin
@@ -364,7 +376,7 @@ async fn without_the_bearer_a_page_is_401_from_any_origin() {
         .bearer_auth("not-a-token")
         .send()
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert_eq!(resp.status(), 401);
     assert_eq!(runs(&registry, "test/a"), 0, "the plugin never ran");
 }
@@ -382,7 +394,7 @@ async fn without_a_grant_admitting_the_page_it_is_404() {
         &[(EventKind::Request, "request.host() == 'www.youtube.com'")],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     register_adversarial_events(
         &registry,
         "contentonly",
@@ -391,7 +403,7 @@ async fn without_a_grant_admitting_the_page_it_is_404() {
         &[(EventKind::InboundContent, "true")],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     // TODO: a disabled plugin (`deliver_page` checks `enabled`) is not
     // here: the unsigned fixture cannot be reloaded from the database,
     // which `set_plugin_enabled` does.
@@ -444,7 +456,7 @@ async fn a_hostile_plugins_page_gets_through_only_a_typed_body() {
             &[(EventKind::Request, &pages_under("/"))],
         )
         .await
-        .unwrap();
+        .expect("the test fixture works");
     }
     let admin = serve(&registry).await;
 
@@ -509,7 +521,7 @@ async fn a_tripped_breaker_does_not_stop_a_page() {
         &[(EventKind::Request, &pages_under("/"))],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     let now = Instant::now();
     let settings = BreakerSettings {
         failures: 1,
@@ -552,9 +564,10 @@ async fn the_cli_fetches_a_page_through_its_api_client() {
         &[(EventKind::Request, &pages_under("/"))],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     let admin = serve(&registry).await;
-    let client = ApiClient::new(&admin.base, Some(&admin.token), Some(admin.root.clone())).unwrap();
+    let client = ApiClient::new(&admin.base, Some(&admin.token), Some(admin.root.clone()))
+        .expect("the test fixture works");
     for (path, line) in [
         (
             Some("review?since=1"),
@@ -563,16 +576,19 @@ async fn the_cli_fetches_a_page_through_its_api_client() {
         (Some("/review"), "GET https://pages.witm.invalid/review\n"),
         (None, "GET https://pages.witm.invalid/\n"),
     ] {
-        let resp = client.get(&page_api_path("test", "a", path)).await.unwrap();
+        let resp = client
+            .get(&page_api_path("test", "a", path))
+            .await
+            .expect("the test fixture works");
         assert_eq!(resp.status(), 200, "{path:?}");
-        let body = client.body(resp).await.unwrap();
+        let body = client.body(resp).await.expect("the test fixture works");
         assert!(body.starts_with(line), "{path:?}: {body}");
     }
     let resp = ApiClient::new(&admin.base, None, Some(admin.root.clone()))
-        .unwrap()
+        .expect("the test fixture works")
         .get(&page_api_path("test", "a", Some("review")))
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert_eq!(resp.status(), 401, "without a credential");
 }
 
@@ -591,7 +607,7 @@ async fn a_ticket_opens_one_page_without_a_header() {
         &[(EventKind::Request, &pages_under("/"))],
     )
     .await
-    .unwrap();
+    .expect("the test fixture works");
     let admin = serve(&registry).await;
     let tickets = format!("{}/api/plugins/test/a/pages/tickets", admin.base);
     let body = serde_json::json!({ "path": "review?since=1" });
@@ -604,7 +620,7 @@ async fn a_ticket_opens_one_page_without_a_header() {
         .json(&body)
         .send()
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert_eq!(resp.status(), 401);
 
     let resp = admin
@@ -614,9 +630,9 @@ async fn a_ticket_opens_one_page_without_a_header() {
         .json(&body)
         .send()
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert_eq!(resp.status(), 200);
-    let reply: TicketReply = resp.json().await.unwrap();
+    let reply: TicketReply = resp.json().await.expect("the test fixture works");
     assert_eq!(reply.expires_in_secs, 300);
     let ticket = reply
         .url
@@ -628,11 +644,16 @@ async fn a_ticket_opens_one_page_without_a_header() {
     // The URL alone opens the page it was issued for, again on a reload,
     // under the same confinement.
     for _ in 0..2 {
-        let resp = admin.client.get(&reply.url).send().await.unwrap();
+        let resp = admin
+            .client
+            .get(&reply.url)
+            .send()
+            .await
+            .expect("the test fixture works");
         let got = Got {
             status: resp.status().as_u16(),
             headers: resp.headers().clone(),
-            body: resp.text().await.unwrap(),
+            body: resp.text().await.expect("the test fixture works"),
         };
         assert_eq!(got.status, 200, "{}", got.body);
         got.assert_confined("ticket");
@@ -677,7 +698,7 @@ async fn a_ticket_opens_one_page_without_a_header() {
 
     // A ticket one character off, and no ticket: the fixed 404.
     let mut near = ticket.clone();
-    let last = near.pop().unwrap();
+    let last = near.pop().expect("the test fixture works");
     near.push(if last == '0' { '1' } else { '0' });
     for wrong in [near.as_str(), "x"] {
         let resp = admin
@@ -685,9 +706,12 @@ async fn a_ticket_opens_one_page_without_a_header() {
             .get(format!("{}/plugin-pages/{wrong}", admin.base))
             .send()
             .await
-            .unwrap();
+            .expect("the test fixture works");
         assert_eq!(resp.status(), 404);
-        assert_eq!(resp.text().await.unwrap(), PAGE_NOT_FOUND);
+        assert_eq!(
+            resp.text().await.expect("the test fixture works"),
+            PAGE_NOT_FOUND
+        );
     }
 
     // No such plugin: no ticket.
@@ -701,7 +725,7 @@ async fn a_ticket_opens_one_page_without_a_header() {
         .json(&body)
         .send()
         .await
-        .unwrap();
+        .expect("the test fixture works");
     assert_eq!(resp.status(), 404);
     assert_eq!(runs(&registry, "test/a"), 3, "only the three loads ran it");
 }

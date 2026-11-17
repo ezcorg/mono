@@ -296,7 +296,7 @@ impl PluginRegistry {
         driver.abort();
         let body = match read {
             Err(_elapsed) => anyhow::bail!("the page's body did not end within {deadline:?}"),
-            Ok(Err(why)) => return Err(why),
+            Ok(Err(why)) => return Err(why.context("read the page's body")),
             Ok(Ok(body)) => body,
         };
         Ok(PageDelivery::Answered {
@@ -331,7 +331,9 @@ async fn read_capped(
 ) -> Result<Bytes> {
     let mut out = bytes::BytesMut::new();
     while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|e| anyhow::anyhow!("the page's body failed: {e:?}"))?;
+        let frame = frame
+            .map_err(|e| anyhow::anyhow!("{e:?}"))
+            .context("read a frame of the page's body")?;
         if let Ok(data) = frame.into_data() {
             if out.len() + data.len() > cap {
                 anyhow::bail!("the page's body is over {cap} bytes");

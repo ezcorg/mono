@@ -252,10 +252,17 @@ pub fn write_answer(res: &mut Response, answer: PageAnswer) {
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
-    headers.insert(
-        header::HeaderName::from_static("cross-origin-resource-policy"),
-        HeaderValue::from_static("same-origin"),
-    );
+    for (name, value) in [
+        ("cross-origin-resource-policy", "same-origin"),
+        // A page's `dns-prefetch` hints are not under CSP in every
+        // browser (critique finding 7).
+        ("x-dns-prefetch-control", "off"),
+    ] {
+        headers.insert(
+            header::HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
     res.body(answer.body);
 }
 
@@ -489,7 +496,7 @@ pub async fn create_ticket(
     // Whose ticket: the account `jwt_auth` put in the depot.
     let owner = depot
         .get::<String>("tenant_id")
-        .map(String::clone)
+        .cloned()
         .unwrap_or_default();
     let Some(ticket) = tickets.issue(
         &owner,
