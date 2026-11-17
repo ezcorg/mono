@@ -2483,3 +2483,11 @@ Store busy (`store-busy`), found while fixing:
   same thing.
 - `PluginConfigureArgs` has no `--server`/`--token` (the other plugin
   commands do); `configure` reads `WITM_SERVER`/`WITM_TOKEN` only.
+- A daemon busy with a plugin's own background annotate batches can take
+  longer than witmproxy's two-second `STORED_ALLOWANCE` to answer the next
+  stored lookup, which then reads as `unreachable`: ytfilter says "icanhaz
+  is not reachable" while it is only busy (seen in the slow-answers test with
+  three 40-item pages under `echo`: after witmproxy's tasks were done,
+  even the warm-up's stored lookup said `unreachable`, the daemon
+  apparently still working through a batch witmproxy had given up on). A separate reason, or a
+  lookup that is not queued behind annotation work, would say it right.

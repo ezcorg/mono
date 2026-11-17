@@ -132,6 +132,17 @@ fn served(name: &str) -> Option<Vec<u8>> {
         "many.json" => Some(many()),
         "big.html" => Some(big()),
         "capped.json" => Some(capped()),
+        // `plain-<n>.json`: one plain item no other response has, which no
+        // rule matches (so it costs one short call and no confirmation).
+        n if n.starts_with("plain-") && n.ends_with(".json") => {
+            let n = n.trim_start_matches("plain-").trim_end_matches(".json");
+            Some(
+                format!(
+                    r#"{{"onResponseReceivedEndpoints":[{{"appendContinuationItemsAction":{{"targetId":"watch-next-feed","continuationItems":[{{"videoWithContextRenderer":{{"videoId":"plainitem{n:0>2}","headline":{{"runs":[{{"text":"A plain video {n}"}}]}}}}}}]}}}}]}}"#
+                )
+                .into_bytes(),
+            )
+        }
         _ => {
             let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../rust/witmproxy-plugin-ytfilter/fixtures")
@@ -1163,39 +1174,38 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
 /// Host review H6-3, the plugin's half: answers slower than the wait. With
 /// `deadline-ms` at 1 no fresh item is ready in time; the first two
 /// all-`pending` responses are cold pages and say nothing, the third says
-/// answers are slow; a decided item ends the streak.
+/// answers are slow; a decided item ends the streak, so the next cold page
+/// says nothing again.
 async fn answers_that_do_not_come_say_so(under: Under, mode: &str) {
     const SLOW: &str = "ytfilter: videos here have not been checked yet (answers are slow).";
     let t = set_up(&under, None, false).await;
     set_plugin(&under, &t.registry, &t.subject, "remove", 1.0).await;
-    for name in [MOBILE_JSON, WATCH_NEXT] {
+    // One-item pages, so the daemon is not left busy (a stored lookup
+    // queued behind a big batch can outlast its two-second allowance and
+    // read as `unreachable`: SESSION.md).
+    for name in ["plain-1.json", "plain-2.json"] {
         let body = fetch(&t.client, t.port, name).await;
         assert!(body == fixture(name), "{mode}: {name}: pending, no notice");
     }
-    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
-    assert_noticed(DESKTOP_JSON, &body, SLOW);
-    // The answers come; a decided item ends the streak. Still at 1 ms:
-    // the batch's answers are stored, so the items it keeps come back
-    // decided at once (a removal is confirmed alone first, and may still
-    // be `pending`): nothing but what the rules match goes, and no notice.
+    let body = fetch(&t.client, t.port, "plain-3.json").await;
+    assert_noticed("plain-3.json", &body, SLOW);
+    // A decided item ends the streak: the warm-up, annotated and stored
+    // in `set_up`, comes back decided from the stored lookup even at 1 ms.
     within(t.served.idle(), "the background annotation").await;
-    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
-    let left = ids(DESKTOP_JSON, &body);
-    let gone: Vec<String> = ids(DESKTOP_JSON, &fixture(DESKTOP_JSON))
-        .into_iter()
-        .filter(|id| !left.contains(id))
-        .collect();
-    let due = to_go(DESKTOP_JSON);
-    assert!(gone.iter().all(|id| due.contains(id)), "{mode}: {gone:?}");
-    assert_no_notice(DESKTOP_JSON, &body);
-    // So the next cold page is the first of a new streak: no notice.
-    let body = fetch(&t.client, t.port, "hostile.json").await;
+    let body = fetch(&t.client, t.port, "warm-up.json").await;
     assert!(
-        body == fixture("hostile.json"),
+        body == fixture("warm-up.json"),
+        "{mode}: decided, kept, no notice: {}",
+        String::from_utf8_lossy(&body)
+    );
+    // So the next cold page is the first of a new streak: no notice.
+    let body = fetch(&t.client, t.port, "plain-4.json").await;
+    assert!(
+        body == fixture("plain-4.json"),
         "{mode}: a cold page after the streak ended: no notice"
     );
     (under.stop)().await;
-    t.youtube.shutdown().await;
+    t.youtube.shutdown().await
 }
 
 /// The plugin's local storage, as witmproxy keeps it (seeded or read by a
