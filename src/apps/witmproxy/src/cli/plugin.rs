@@ -914,7 +914,10 @@ impl PluginHandler {
         let not_running = || {
             anyhow::anyhow!("no proxy is running: a plugin's pages are served by the running proxy")
         };
-        let Some(client) = self.daemon_client(&args.auth)? else {
+        let Some(client) = self
+            .daemon_client(&args.auth)
+            .context("find the running proxy")?
+        else {
             return Err(not_running());
         };
         if args.open {
@@ -935,7 +938,10 @@ impl PluginHandler {
                     Ok(())
                 }
                 other => {
-                    if Self::daemon_outcome(&client, other, "Ticket issued").await? {
+                    if Self::daemon_outcome(&client, other, "Ticket issued")
+                        .await
+                        .context("ask the running proxy for a ticket")?
+                    {
                         return Ok(());
                     }
                     Err(not_running())
@@ -958,7 +964,10 @@ impl PluginHandler {
             }
             other => {
                 // A refusal, with its hint; or no proxy there.
-                if Self::daemon_outcome(&client, other, "Page fetched").await? {
+                if Self::daemon_outcome(&client, other, "Page fetched")
+                    .await
+                    .context("fetch the page from the running proxy")?
+                {
                     return Ok(());
                 }
                 Err(not_running())
