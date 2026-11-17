@@ -250,11 +250,12 @@ its output count includes thinking tokens.
 | 11-14 18:21 to 18:36 | the live checks after m73 in the default mode (another site's fetches: no call; the policy edited on the owned daemon; a search re-asked after ten minutes), 21 calls; and one 20-item batch through the command line beside them | 72,033 in and out together | | at most 0.036 | 0.13 |
 | 11-14 20:39 | the last live run on the final tree, default mode, five calls | 21,638 in and out together | | at most 0.011 | 0.14 |
 | 11-16 23:20 to 23:27 | mission 7: the notice's live run (three batch calls and their solo confirmations on two searches, then the off states, most of which call no model), 36 calls | 66,551 in and out together | | at most 0.034 | 0.17 |
+| 11-17 04:27 | mission 7: the last live run on the merged tree (one search and its reload, eight removals confirmed alone), 13 calls | 19,556 in and out together | | at most 0.010 | 0.18 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
-token were output: an upper bound. **Total for the mission: at most 0.14
-USD of the 30.** Every real-model grant carried a `state.day_tokens`
+token were output: an upper bound. **Total for missions 6 and 7 together: at most
+0.18 USD of the 30** (mission 6: 0.14; mission 7: 0.04). Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
 One caveat the final pass found. On this VM the key's variable

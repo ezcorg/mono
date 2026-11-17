@@ -1095,3 +1095,29 @@ The sentences are now eight, in this precedence: `Unreachable`,
 that it could not before: an uploader can cause the partial sentence
 (above), nothing more; a page embedding YouTube can no longer get its
 player's requests annotated; a slow provider is now said, not silent.
+
+### The last live run (2026-11-17, 04:27 to 04:31Z)
+
+On the merged tree at `4423168f` (every item and every fix round but the
+last one on plugin pages), the gate's own binaries, `live/notice.sh` from
+an empty directory: `witm plugin add --user <plugin> --recovery fail-open`,
+then `witm run --user` with no icanhaz flag (`auto` resolved to a child),
+no login.
+
+- A clickbait-heavy search: 19 results on the cold load, 11 after the
+  reload, **eight removed**, each confirmed alone, no notice
+  ([the page](shots/notice-final-in-force.jpg)). Thirteen model calls;
+  no reply was unusable (the one-item bound of L1 holds).
+- `witm plugin page --user ezco/ytfilter review` printed the review page
+  from the proxy's own origin: the eight removals with their labels and
+  reasons. `--open` printed a ticket URL.
+- `witm icanhaz --user grants list` showed the plugin's grants at the
+  child with what they had spent: `inference … calls 13, day_tokens
+  19556`, the figure the daemon's log settles at.
+- `witm plugin list --user`: `recovery: fail-open (set here)`, `breaker:
+  on (inherited)`, `breakers: none tripped`.
+- The child stopped, the proxy left running: `ytfilter is off: icanhaz is
+  not reachable.`, all 20 results present
+  ([the page](shots/notice-final-unreachable.jpg)).
+
+Cost: 13 calls, 19,556 tokens, at most 0.01 USD.
