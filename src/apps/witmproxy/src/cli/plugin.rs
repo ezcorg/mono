@@ -344,14 +344,13 @@ impl PluginHandler {
             PluginCommands::List(a) => self.list_plugins(&a.auth).await,
             PluginCommands::New(a) => self.create_new_plugin(a).await,
             PluginCommands::Add(a) => {
-                let change = crate::plugins::limits::RecoveryChange::parse(
+                let change = crate::plugins::limits::RecoveryChange::parse_for_install(
                     &crate::plugins::limits::RecoveryWords {
                         mode: a.recovery.as_deref(),
                         breaker: a.breaker.as_deref(),
                         ..Default::default()
                     },
                 )
-                .and_then(crate::plugins::limits::RecoveryChange::for_install)
                 .map_err(|why| anyhow::anyhow!("{why}"))?;
                 self.add_plugin(
                     &a.source,

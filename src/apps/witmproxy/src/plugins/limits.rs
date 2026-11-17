@@ -558,6 +558,27 @@ impl RecoveryChange {
         Ok(self)
     }
 
+    /// [`Self::parse`] then [`Self::for_install`], for `witm plugin add`
+    /// and the install API: an unknown word is refused with the words an
+    /// install takes (`inherit`, which [`Self::parse`] lists, is not one).
+    pub fn parse_for_install(words: &RecoveryWords<'_>) -> Result<Self, String> {
+        if let Some(w) = words.mode
+            && !matches!(w, "fail-open" | "fail-closed" | "inherit")
+        {
+            return Err(format!(
+                "at install `--recovery` is `fail-open` or `fail-closed`, not `{w}`"
+            ));
+        }
+        if let Some(w) = words.breaker
+            && !matches!(w, "on" | "off" | "inherit")
+        {
+            return Err(format!(
+                "at install `--breaker` is `on` or `off`, not `{w}`"
+            ));
+        }
+        Self::parse(words).and_then(Self::for_install)
+    }
+
     /// Whether the change asks for nothing.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -965,6 +986,34 @@ mod tests {
     /// refused for the breaker's numbers, unknown words are refused.
     /// R6: `inherit` is refused at install, with the sentence that names
     /// `witm plugin recovery`.
+    /// An unknown word at install lists what install takes, not
+    /// `inherit`, which it refuses (final pass, 3).
+    #[test]
+    fn an_unknown_word_at_install_lists_only_what_install_takes() {
+        for words in [
+            RecoveryWords {
+                mode: Some("bogus"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker: Some("bogus"),
+                ..Default::default()
+            },
+        ] {
+            let why = RecoveryChange::parse_for_install(&words).expect_err("refused");
+            assert!(!why.contains("inherit"), "{why}");
+            assert!(why.contains("bogus"), "{why}");
+        }
+        assert!(
+            RecoveryChange::parse_for_install(&RecoveryWords {
+                mode: Some("fail-closed"),
+                breaker: Some("off"),
+                ..Default::default()
+            })
+            .is_ok()
+        );
+    }
+
     #[test]
     fn inherit_is_refused_at_install() {
         let inherit = RecoveryChange::parse(&RecoveryWords {

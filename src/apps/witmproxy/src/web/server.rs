@@ -524,15 +524,13 @@ async fn upsert_plugin(
     depot: &mut Depot,
     res: &mut salvo::Response,
 ) {
-    let change = match crate::plugins::limits::RecoveryChange::parse(
+    let change = match crate::plugins::limits::RecoveryChange::parse_for_install(
         &crate::plugins::limits::RecoveryWords {
             mode: recovery.as_deref(),
             breaker: breaker.as_deref(),
             ..Default::default()
         },
-    )
-    .and_then(crate::plugins::limits::RecoveryChange::for_install)
-    {
+    ) {
         Ok(change) => change,
         Err(why) => {
             res.status_code(salvo::http::StatusCode::BAD_REQUEST);
