@@ -1147,6 +1147,15 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
         "{mode}: the denied load was asked about"
     );
     println!("{mode}: the budget spent, the page says {REFUSED:?}");
+
+    // The reload, with no wait at all (H6-3): a denial is not stored at
+    // icanhaz, so the stored lookup alone says `pending`; the host
+    // remembers how the last background task for these items ended, and
+    // the page still says why.
+    set_plugin(&under, &t.registry, &t.subject, "remove", 0.0).await;
+    within(t.served.idle(), "the background annotation").await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, REFUSED);
     (under.stop)().await;
     t.youtube.shutdown().await;
 }

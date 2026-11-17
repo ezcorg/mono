@@ -318,6 +318,9 @@ pub struct Served {
     annotate: tokio::sync::Mutex<Option<Opened>>,
     /// Items being annotated now, with the task's result to wait on.
     in_flight: Mutex<HashMap<Key, Waiter>>,
+    /// How the last background task for an item ended when it did not
+    /// annotate it ([`Endings`]).
+    endings: Mutex<Endings>,
     tasks: Arc<Semaphore>,
     /// The plugin's inference calls in flight (`MAX_CALLS`).
     calls: Arc<Semaphore>,
@@ -398,6 +401,7 @@ impl Served {
             inference: tokio::sync::Mutex::new(None),
             annotate: tokio::sync::Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
+            endings: Mutex::new(Endings::default()),
             tasks: Arc::new(Semaphore::new(MAX_ANNOTATE_TASKS)),
             calls: Arc::new(Semaphore::new(MAX_CALLS)),
             lookups: Arc::new(Semaphore::new(MAX_CALLS)),
@@ -1179,6 +1183,11 @@ impl AnnotatorClient {
                             .zip(outcomes)
                             .collect::<HashMap<_, _>>()
                     });
+                    served
+                        .endings
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record(&batch_keys, &done, Instant::now());
                     tx.send_replace(Some(Arc::new(done)));
                     let mut in_flight = served.in_flight.lock().unwrap_or_else(|e| e.into_inner());
                     for key in batch_keys {
@@ -1223,7 +1232,91 @@ impl AnnotatorClient {
         if counted {
             served.waiting.send_modify(|w| *w -= 1);
         }
+        // Still `pending`: how the last task for the item ended, if it
+        // refused or failed it (host review H6-3). A denial is not stored
+        // at icanhaz, so without this the next load's stored lookup says
+        // `pending` and the page is silent while nothing will ever come.
+        {
+            let endings = served.endings.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            for (outcome, key) in outcomes.iter_mut().zip(&keys) {
+                if outcome.status == wit::AnnotationStatus::Pending
+                    && let Some((status, detail)) = endings.get(key, now)
+                {
+                    outcome.status = status;
+                    outcome.detail = Some(detail);
+                }
+            }
+        }
         Ok(outcomes)
+    }
+}
+
+/// How long an ending is told: past the next load or two, short enough
+/// that a raised budget or a provider back up is asked again soon (each
+/// load still starts a fresh task for a pending item; its answer, when it
+/// comes within the wait, is what the plugin gets).
+const ENDING_LIFE: Duration = Duration::from_secs(120);
+/// The most endings one plugin keeps: two minutes of feeds at the
+/// fresh-asks cap's default (256 a minute) twice over. Each is a key (a
+/// canonical subject and a content digest) and a detail of at most
+/// `MAX_DETAIL` bytes, so a few MB at most.
+const MAX_ENDINGS: usize = 1024;
+
+/// The endings of background annotate tasks that did not annotate an item
+/// (host review H6-3): `denied`, `unavailable` or `failed`, per item, from
+/// the task's own outcomes or its call's error. Not `unreachable` (the
+/// next call says that itself), and not `pending`. An item annotated
+/// since is forgotten. Bounded by [`MAX_ENDINGS`] and [`ENDING_LIFE`].
+#[derive(Default)]
+struct Endings {
+    by_key: HashMap<Key, (Instant, wit::AnnotationStatus, String)>,
+}
+
+impl Endings {
+    fn record(&mut self, keys: &[Key], done: &Finished, now: Instant) {
+        for key in keys {
+            let ending = match done {
+                Ok(by_key) => match by_key.get(key).map(|o| (o.status, o.detail.clone())) {
+                    Some((at::Status::Annotated, _)) => {
+                        self.by_key.remove(key);
+                        continue;
+                    }
+                    Some((at::Status::Denied, detail)) => {
+                        (wit::AnnotationStatus::Denied, detail.unwrap_or_default())
+                    }
+                    Some((at::Status::Failed, detail)) => {
+                        (wit::AnnotationStatus::Failed, detail.unwrap_or_default())
+                    }
+                    Some((at::Status::Pending, _)) | None => continue,
+                },
+                Err(err) => match background_ending(err) {
+                    Some(ending) => ending,
+                    None => continue,
+                },
+            };
+            if self.by_key.len() >= MAX_ENDINGS && !self.by_key.contains_key(key) {
+                self.by_key
+                    .retain(|_, (at, _, _)| now.duration_since(*at) < ENDING_LIFE);
+                if self.by_key.len() >= MAX_ENDINGS
+                    && let Some(oldest) = self
+                        .by_key
+                        .iter()
+                        .min_by_key(|(_, (at, _, _))| *at)
+                        .map(|(k, _)| k.clone())
+                {
+                    self.by_key.remove(&oldest);
+                }
+            }
+            let (status, detail) = ending;
+            self.by_key
+                .insert(key.clone(), (now, status, cut(detail, MAX_DETAIL)));
+        }
+    }
+
+    fn get(&self, key: &Key, now: Instant) -> Option<(wit::AnnotationStatus, String)> {
+        let (at, status, detail) = self.by_key.get(key)?;
+        (now.duration_since(*at) < ENDING_LIFE).then(|| (*status, detail.clone()))
     }
 }
 
@@ -1798,6 +1891,61 @@ mod tests {
             background_ending(&gone),
             Some((wit::AnnotationStatus::Unavailable, _))
         ));
+    }
+
+    /// Host review H6-3: a background task's refusal or failure is told to
+    /// the next lookup of the same items, for a while; an annotation since
+    /// forgets it; losing icanhaz is not recorded; the record is bounded.
+    #[test]
+    fn a_background_tasks_ending_is_told_to_the_next_lookup() {
+        let key = |n: usize| {
+            (
+                format!("https://www.youtube.com/watch?v={n:011}"),
+                "c".to_string(),
+            )
+        };
+        let outcome = |status: at::Status| at::Outcome {
+            subject: key(0).0,
+            status,
+            annotation: None,
+            source: None,
+            verdict: None,
+            detail: Some("inference denied: out of scope".into()),
+        };
+        let t = Instant::now();
+        let mut endings = Endings::default();
+        let denied: Finished = Ok(HashMap::from([(key(0), outcome(at::Status::Denied))]));
+        endings.record(&[key(0)], &denied, t);
+        assert!(matches!(
+            endings.get(&key(0), t + Duration::from_secs(60)),
+            Some((wit::AnnotationStatus::Denied, _))
+        ));
+        assert_eq!(endings.get(&key(0), t + ENDING_LIFE), None, "a short life");
+        // Annotated since: forgotten.
+        let annotated: Finished = Ok(HashMap::from([(key(0), outcome(at::Status::Annotated))]));
+        endings.record(&[key(0)], &annotated, t);
+        assert_eq!(endings.get(&key(0), t), None);
+        // A call's error, for every item of the task; not `unreachable`.
+        let failed: Finished = Err(ServiceError::Failed("the provider answered 501".into()));
+        endings.record(&[key(1), key(2)], &failed, t);
+        assert!(matches!(
+            endings.get(&key(2), t),
+            Some((wit::AnnotationStatus::Failed, _))
+        ));
+        let lost: Finished = Err(ServiceError::Unreachable("the deadline".into()));
+        endings.record(&[key(3)], &lost, t);
+        assert_eq!(endings.get(&key(3), t), None);
+        // Bounded: the oldest goes first.
+        for n in 10..10 + 2 * MAX_ENDINGS {
+            endings.record(&[key(n)], &failed, t + Duration::from_millis(n as u64));
+        }
+        assert_eq!(endings.by_key.len(), MAX_ENDINGS);
+        assert_eq!(endings.get(&key(10), t + Duration::from_secs(1)), None);
+        assert!(
+            endings
+                .get(&key(9 + 2 * MAX_ENDINGS), t + Duration::from_secs(1))
+                .is_some()
+        );
     }
 
     /// A daemon that accepts and never answers.
