@@ -22,6 +22,17 @@ session; a model is called only if the operator put a key in the proxy's
 environment; and the judgement is a small model's reading of a title,
 coarse at the threshold ("Unfinished" below has the rest).
 
+**Mission 7 (2026-11-16 to 17), the follow-up:** the maintainer read
+this document and decided eight things; all eight are built, each with a
+code critique, and the operator's reviewer read them on the host four
+times (reviews 12 to 15). Start at ["Mission 7"](#mission-7-2026-11-16-the-follow-up)
+below: what changed, the commits, how to try each, the reviews and where
+every finding went, the last gates, the last live run, the final pass.
+Then "Unfinished" and the questions (10 to 15 are new). What differs
+most from mission 6's text below: there is no `embedded` mode any more,
+the default mode is `auto`, and the plugin does not filter from its own
+store.
+
 ## State
 
 | stream | state | note |
