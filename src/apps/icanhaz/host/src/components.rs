@@ -1312,6 +1312,32 @@ mod title_tests {
         );
     }
 
+    /// Critique of B 7: `shipped` is the daemon's table of hashes, both
+    /// registrations (by interface for the native six, by name for a
+    /// novel one), and nothing else.
+    #[test]
+    fn shipped_is_the_daemons_table() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ComponentStore::new(dir.path().to_path_buf(), None);
+        let inference = shipped("inference");
+        let annotate = shipped("annotate");
+        assert!(
+            !store.described(inference.clone()).shipped,
+            "not registered yet"
+        );
+        store.register_shipped(&inference);
+        store.register_shipped_provider("annotate", &annotate);
+        let described = store.described(inference.clone());
+        assert!(described.shipped);
+        assert_eq!(described.title, "inference");
+        assert!(store.described(annotate.clone()).shipped);
+        let mut brought = inference;
+        brought.hash = "sha256:0000brought".into();
+        let brought = store.described(brought);
+        assert!(!brought.shipped);
+        assert!(brought.title.starts_with("inference (not shipped, "));
+    }
+
     /// A wrapper: imports a capability's interface and exports it again.
     #[test]
     fn a_wrapper_reads_as_wrapping() {

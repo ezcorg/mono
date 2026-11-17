@@ -695,10 +695,41 @@ mod model_tests {
             None,
         );
         let served = resolve_model(None, &providers).await;
+        assert_eq!(served.model, rubric::DEFAULT_MODEL);
         assert_eq!(
             served.provider,
             Some(("work".to_string(), "echo".to_string()))
         );
         assert_eq!(served.offered.len(), 2);
+    }
+
+    /// Critique of B 7: a model stored in annotate's settings is the one
+    /// asked, and the backend serving it is found.
+    #[tokio::test]
+    async fn a_stored_model_is_the_one_annotate_asks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("a store");
+        declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[crate::configuration::UserInput {
+                    name: "model".into(),
+                    value: Value::Str("echo-large".into()),
+                }],
+            )
+            .await
+            .expect("saved");
+        let providers = Providers::new(vec![backend("local", &["echo", "echo-large"])], None);
+        let got = resolve_model(Some(&store), &providers).await;
+        assert_eq!(got.model, "echo-large");
+        assert!(got.configured);
+        assert_eq!(
+            got.provider,
+            Some(("local".to_string(), "echo".to_string()))
+        );
     }
 }

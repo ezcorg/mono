@@ -1757,3 +1757,36 @@ mod redirect_tests {
         }
     }
 }
+
+/// Critique of B 7: `models`, one per line (B1), is what the backend
+/// serves; commas still separate, as stored before.
+#[cfg(test)]
+mod models_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn models_one_per_line_are_the_backends_models() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("a store");
+        let input = |name: &str, value: Value| UserInput {
+            name: name.to_string(),
+            value,
+        };
+        Providers::declared()
+            .set(
+                &store,
+                "work",
+                &[
+                    input("kind", Value::Select("echo".into())),
+                    input("models", Value::Str("one\ntwo, three\n\nfour\n".into())),
+                ],
+            )
+            .await
+            .expect("saved");
+        let configs = Providers::from_store(&store).await.expect("read");
+        assert_eq!(configs[0].models, ["one", "two", "three", "four"]);
+    }
+}

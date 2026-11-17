@@ -419,7 +419,8 @@ mod tests {
         assert_eq!(got, Err(DiscoverError::Timeout));
         let took = started.elapsed();
         assert!(
-            took >= DEADLINE && took < DEADLINE + Duration::from_secs(20),
+            // Ends at the deadline, not long after (critique of B 7).
+            took >= DEADLINE && took < DEADLINE + Duration::from_secs(3),
             "{took:?}"
         );
     }
@@ -428,6 +429,26 @@ mod tests {
     async fn a_body_past_the_cap_is_refused() {
         let five_mib = format!(r#"{{"data":[{{"id":"{}"}}]}}"#, "m".repeat(5 * 1024 * 1024));
         let (base, _) = fake(move |_| Reply::Json(200, five_mib.clone())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await;
+        assert!(
+            matches!(got, Err(DiscoverError::Malformed(ref why)) if why.contains("1024 KiB")),
+            "{got:?}"
+        );
+    }
+
+    /// Critique of B 7: just past the cap (1.5 MiB against 1 MiB) is
+    /// refused too, not only a body five times it.
+    #[tokio::test]
+    async fn a_body_just_past_the_cap_is_refused() {
+        let over = format!(
+            r#"{{"data":[{{"id":"{}"}}]}}"#,
+            "m".repeat(MAX_PAGE_BYTES / 2 * 3)
+        );
+        let (base, _) = fake(move |_| Reply::Json(200, over.clone())).await;
         let got = discover_models(
             &reqwest::Client::new(),
             &backend(ProviderKind::OpenAi, &base),

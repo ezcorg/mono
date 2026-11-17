@@ -1040,3 +1040,35 @@ async fn a_socket_that_keeps_being_refused_is_closed() {
     );
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// B1's round trip, as the gate runs it (critique of B 7): a value of
+/// three lines given with `@file:` reaches a real daemon and comes back
+/// out of `settings --field` byte for byte, its last newline included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_line_value_round_trips_through_the_command_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start(dir.path(), &[]).await;
+    let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+    let file = dir.path().join("labels.txt");
+    std::fs::write(&file, three).expect("written");
+    let given = format!("labels=@file:{}", file.display());
+    let out = cli(
+        &daemon,
+        &["capability", "configure", "annotate", "default", &given],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = cli(
+        &daemon,
+        &["capability", "settings", "annotate", "--field", "labels"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, three.as_bytes());
+}
