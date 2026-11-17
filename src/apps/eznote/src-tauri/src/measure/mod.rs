@@ -4,8 +4,8 @@
 //! frame while it is scrolled or a pane's edge dragged (`measure.js`,
 //! injected before the page's own scripts), and reports it here, printed
 //! on stderr as one JSON line (`scripts/measure-scroll.sh` reads it).
-//! Without the variable nothing is injected and the command prints only
-//! what a page sends it.
+//! Without the variable nothing is injected and the command refuses
+//! (prints nothing).
 
 /// The page's instrument.
 const SCRIPT: &str = include_str!("measure.js");
@@ -27,10 +27,43 @@ pub fn wanted() -> bool {
     std::env::var("EZNOTE_MEASURE").is_ok_and(|v| v == "scroll")
 }
 
-/// A page's report, on stderr.
+/// A page's report, on stderr (critique C+D 6): only while this run
+/// measures (`EZNOTE_MEASURE=scroll`; otherwise an error and nothing
+/// printed, so a page cannot write to the app's stderr), as one line (any
+/// line break escaped) of at most 64 KiB.
 #[tauri::command]
-pub fn measure_report(report: String) {
-    eprintln!("eznote: measure: {report}");
+pub fn measure_report(report: String) -> Result<(), String> {
+    eprintln!("{}", report_line(wanted(), &report)?);
+    Ok(())
+}
+
+/// The most of a report printed.
+const MOST: usize = 64 * 1024;
+
+/// What `measure_report` prints for `report`, or why nothing.
+fn report_line(measuring: bool, report: &str) -> Result<String, String> {
+    if !measuring {
+        return Err("not measuring (EZNOTE_MEASURE is not set)".to_string());
+    }
+    // Every line break and control character escaped (a JSON report has
+    // none outside its strings' escapes, so it reads as sent).
+    let mut text = String::with_capacity(report.len().min(MOST + 16));
+    for c in report.chars() {
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            text.extend(c.escape_default());
+        } else {
+            text.push(c);
+        }
+    }
+    if text.len() > MOST {
+        let mut cut = MOST;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("… (cut)");
+    }
+    Ok(format!("eznote: measure: {text}"))
 }
 
 /// `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0|1`: WebKitGTK's smooth scrolling
@@ -49,4 +82,32 @@ pub fn apply_webkit_settings<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>
             settings.set_enable_smooth_scrolling(smooth);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::report_line;
+
+    #[test]
+    fn says_nothing_unless_measuring() {
+        assert!(report_line(false, "{}").is_err());
+        assert_eq!(
+            report_line(true, "{\"a\":1}").as_deref(),
+            Ok("eznote: measure: {\"a\":1}")
+        );
+    }
+
+    #[test]
+    fn prints_one_line_whatever_the_page_sends() {
+        let line = report_line(true, "a\nb\r\nc\u{2028}d").expect("measuring");
+        assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
+        assert!(line.contains("\\n"), "{line:?}");
+    }
+
+    #[test]
+    fn caps_what_it_prints_at_64_kib() {
+        let line = report_line(true, &"x".repeat(1 << 20)).expect("measuring");
+        assert!(line.len() <= 64 * 1024 + 64, "{}", line.len());
+        assert!(line.ends_with("… (cut)"));
+    }
 }
