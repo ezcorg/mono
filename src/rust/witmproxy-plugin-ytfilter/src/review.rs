@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The review page: `GET https://www.youtube.com/__witm/ytfilter/review`
-//! (and on `m.`), answered by the plugin itself from its list of the last
-//! removals.
+//! The review page: `GET https://pages.witm.invalid/review`, the request
+//! witmproxy builds for `witm plugin page ezco/ytfilter review` (its admin
+//! API's page route), answered by the plugin itself from its list of the
+//! last removals. Nothing is answered on YouTube's origin.
 //!
-//! It is served on YouTube's origin, so whatever it renders runs with that
-//! origin's privileges: every string is HTML-escaped (after it was cleaned
-//! of control characters when stored), the only URLs are built from
-//! validated video ids, and the page needs no script, which its
-//! `content-security-policy` ([`CSP`]) then forbids outright.
+//! witmproxy writes the response: it keeps the body and the content type
+//! and sends them under its own sandboxing CSP, dropping every header set
+//! here. The page is still built as if it ran with privileges: every string
+//! is HTML-escaped (after it was cleaned of control characters when
+//! stored), the only URLs are built from validated video ids, and the page
+//! needs no script, which its own [`CSP`] forbids too (for a host that
+//! passed it on).
 
 use crate::store::{self, Action, Removal};
 use crate::text::html;

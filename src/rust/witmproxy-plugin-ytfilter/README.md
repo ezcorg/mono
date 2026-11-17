@@ -30,15 +30,15 @@ no hiding after the fact, and in-app navigation is filtered the same way.
   the notice that says which. Revoking the annotator stops the filter at
   the next response. An item `pending` passes through.
 - **You can see what it did.** One log line per removal, and
-  <https://www.youtube.com/__witm/ytfilter/review> (also on `m.`) lists the
-  last 200 removals: title, channel, labels, the reason, when, and a link.
-  It answers only a navigation you make (typed, or a bookmark: the
-  browser's `sec-fetch-site: none`, `sec-fetch-mode: navigate`,
-  `sec-fetch-dest: document`, which a page's scripts cannot set), so
-  YouTube's scripts cannot read it with `fetch`; anything else goes on to
-  YouTube as if the plugin were not there. What remains: a service worker
-  of the site sees that navigation's response. TODO: serve the page from
-  the proxy's own origin instead.
+  `witm plugin page ezco/ytfilter review` prints the review page: the
+  last 200 removals, with title, channel, labels, the reason, when, and a
+  link. witmproxy serves it on its own origin, through its admin API
+  (the CLI's credential: the local operator token or a login), as a
+  request for `https://pages.witm.invalid/review` delivered to this plugin
+  alone; the proxy never carries that name for a client, and nothing is
+  answered on YouTube's origin, so neither YouTube's scripts nor its
+  service worker see the page. witmproxy writes the response under its
+  own sandboxing CSP (`src/apps/witmproxy/README.md`, "Plugin pages").
 
 ## The notice
 
@@ -163,10 +163,16 @@ What it asks for, each listed (and narrowable, revocable) at the tray:
 |---|---|
 | `handle-event(connect)` | `www.youtube.com`, `m.youtube.com` (so the proxy intercepts them) |
 | `handle-event(inbound-content)` | those hosts; HTML at `/`, `/results`, `/watch`, channel pages; JSON at `/youtubei/v1/{browse,search,next}` |
-| `handle-event(request)` | those hosts, `/__witm/ytfilter/review` only |
+| `handle-event(request)` | `pages.witm.invalid`, `/review` only: the review page on witmproxy's own origin, never a request of YouTube's |
 | `annotator` | `allow: state.day_tokens < 500000`: the budget of the inference grant held for it (it never gets a model of its own) |
 | `local-storage` | keys under `d2/` and `s/` only, and `delete` alone under `d/` (to give back the slots of the rows versions before mission 7 kept there) |
 | `clock`, `logger` | |
+
+Upgrading from a version before mission 7's plugin pages: the
+`handle-event(request)` scope changed (from YouTube's hosts and
+`/__witm/ytfilter/review` to the reserved host and `/review`), so the
+upgrade asks for its grants again, at the tray or under the daemon's
+consent mode, as any manifest change does.
 
 ## Settings
 

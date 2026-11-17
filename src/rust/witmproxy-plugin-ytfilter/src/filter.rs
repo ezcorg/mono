@@ -169,8 +169,13 @@ impl Settings {
 // Which responses
 // ==============================================================================
 
-/// The page the plugin serves itself, on both YouTube hosts.
-pub const REVIEW_PATH: &str = "/__witm/ytfilter/review";
+/// The host of the plugin pages witmproxy serves on its own origin
+/// (`witm plugin page ezco/ytfilter review`): a name the proxy never
+/// carries, so a request for it is one witmproxy built for the operator.
+pub const PAGES_HOST: &str = "pages.witm.invalid";
+
+/// The review page's path, on [`PAGES_HOST`].
+pub const REVIEW_PATH: &str = "/review";
 
 /// The hosts, as the CEL clause every event scope starts with. One string,
 /// so a test can swap it for a loopback stand-in's.
@@ -257,9 +262,10 @@ pub fn content_scope() -> String {
     )
 }
 
-/// `request`'s `when`: the review page only.
+/// `request`'s `when`: the review page only, on witmproxy's own origin.
+/// Nothing on YouTube's: no request of YouTube's wakes the plugin.
 pub fn request_scope() -> String {
-    format!("{HOSTS_CLAUSE} && request.path() == '{REVIEW_PATH}'")
+    format!("request.host() == '{PAGES_HOST}' && request.path() == '{REVIEW_PATH}'")
 }
 
 /// `local-storage`'s `allow`: the two prefixes ([`store`]), and `delete`
@@ -764,24 +770,15 @@ pub fn pending_streak<'a>(
 // ==============================================================================
 
 /// Whether a request is one the plugin answers with the review page: a
-/// `GET` of [`REVIEW_PATH`] that the browser marks as a top-level
-/// navigation the user made (`sec-fetch-site: none`, `sec-fetch-mode:
-/// navigate`, `sec-fetch-dest: document`). A page's scripts cannot set
-/// those headers, so `fetch('/__witm/ytfilter/review')` from youtube.com
-/// is not answered (fix round, finding 2): it goes on to YouTube as if the
-/// plugin were not there. Nor is `HEAD`.
-///
-/// TODO: a service worker of the site still sees the navigation's
-/// response. The real answer is serving the page from the proxy's own
-/// origin.
-pub fn serves_review(method: &str, path: &str, header: impl Fn(&str) -> Option<String>) -> bool {
-    let is =
-        |name: &str, want: &str| header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(want));
+/// `GET` of [`REVIEW_PATH`] on [`PAGES_HOST`], which witmproxy builds
+/// only for its admin API's page route (it never carries that name for a
+/// client). The host is checked here as well as in the scope, which can
+/// be widened at the tray: the page is never answered on YouTube's
+/// origin, whatever the scope admits.
+pub fn serves_review(method: &str, authority: &str, path: &str) -> bool {
     method.eq_ignore_ascii_case("GET")
+        && authority.eq_ignore_ascii_case(PAGES_HOST)
         && path == REVIEW_PATH
-        && is("sec-fetch-site", "none")
-        && is("sec-fetch-mode", "navigate")
-        && is("sec-fetch-dest", "document")
 }
 
 // ==============================================================================
@@ -1097,48 +1094,20 @@ mod tests {
     }
 
     #[test]
-    fn the_review_page_answers_only_a_top_level_navigation() {
-        let navigation = [
-            ("sec-fetch-site", "none"),
-            ("sec-fetch-mode", "navigate"),
-            ("sec-fetch-dest", "document"),
-        ];
-        let with = |pairs: &[(&'static str, &'static str)]| {
-            let pairs = pairs.to_vec();
-            move |name: &str| {
-                pairs
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, v)| v.to_string())
-            }
-        };
-        assert!(serves_review("GET", REVIEW_PATH, with(&navigation)));
-        // A page's fetch: no navigation headers, or the site's own.
-        assert!(!serves_review("GET", REVIEW_PATH, with(&[])));
-        let mut same_origin = navigation;
-        same_origin[0] = ("sec-fetch-site", "same-origin");
-        assert!(!serves_review("GET", REVIEW_PATH, with(&same_origin)));
-        let mut cors = navigation;
-        cors[1] = ("sec-fetch-mode", "cors");
-        assert!(!serves_review("GET", REVIEW_PATH, with(&cors)));
-        let mut iframe = navigation;
-        iframe[2] = ("sec-fetch-dest", "iframe");
-        assert!(!serves_review("GET", REVIEW_PATH, with(&iframe)));
-        for method in ["POST", "HEAD"] {
-            assert!(
-                !serves_review(method, REVIEW_PATH, with(&navigation)),
-                "{method}"
-            );
+    fn the_review_page_is_answered_on_the_proxys_origin_only() {
+        assert!(serves_review("GET", PAGES_HOST, REVIEW_PATH));
+        assert!(serves_review("get", "Pages.Witm.Invalid", REVIEW_PATH));
+        for host in ["www.youtube.com", "m.youtube.com", "127.0.0.1:443", ""] {
+            assert!(!serves_review("GET", host, REVIEW_PATH), "{host}");
         }
-        assert!(!serves_review(
-            "GET",
-            "/__witm/ytfilter/other",
-            with(&navigation)
-        ));
-        // Both hosts are in the request scope; the decision is the host's
-        // nowhere else.
-        assert!(request_scope().contains("'m.youtube.com'"));
-        assert!(request_scope().contains("'www.youtube.com'"));
+        for method in ["POST", "HEAD"] {
+            assert!(!serves_review(method, PAGES_HOST, REVIEW_PATH), "{method}");
+        }
+        assert!(!serves_review("GET", PAGES_HOST, "/other"));
+        assert!(!serves_review("GET", PAGES_HOST, "/__witm/ytfilter/review"));
+        // The request scope names the reserved host alone, no YouTube host.
+        assert!(request_scope().contains("'pages.witm.invalid'"));
+        assert!(!request_scope().contains("youtube"));
     }
 
     fn headers(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
@@ -1300,7 +1269,7 @@ mod tests {
     fn the_scopes_name_the_hosts_paths_and_prefixes() {
         assert!(content_scope().starts_with(HOSTS_CLAUSE));
         assert!(content_scope().contains("'/youtubei/v1/next'"));
-        assert!(request_scope().ends_with("request.path() == '/__witm/ytfilter/review'"));
+        assert!(request_scope().ends_with("request.path() == '/review'"));
         assert_eq!(
             storage_scope(),
             "call.args.key.startsWith('d2/') || call.args.key.startsWith('s/') || \

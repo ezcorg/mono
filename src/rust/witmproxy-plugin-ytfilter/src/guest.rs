@@ -693,20 +693,14 @@ impl Instance {
         let path = path_with_query
             .split_once('?')
             .map_or(path_with_query.as_str(), |(p, _)| p);
-        // Only a top-level navigation the user made (`filter::serves_review`);
-        // anything else goes on to YouTube as if the plugin were not here.
+        // Only the page request witmproxy built (`filter::serves_review`);
+        // anything else goes on as if the plugin were not here.
         let method = match req.get_method() {
             Method::Get => "GET",
             _ => "other",
         };
-        let headers = req.get_headers();
-        let header = |name: &str| {
-            headers
-                .get(name)
-                .first()
-                .map(|v| String::from_utf8_lossy(v).into_owned())
-        };
-        if !serves_review(method, path, header) {
+        let authority = req.get_authority().unwrap_or_default();
+        if !serves_review(method, &authority, path) {
             return Event::Request(req);
         }
         let log = Log::new(None);

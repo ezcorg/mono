@@ -31,9 +31,7 @@ use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
 use icanhaz_client::bindings::configuration::icanhaz::nocap::configuration_editor;
 use tokio_rustls::TlsAcceptor;
 use witmproxy_plugin_ytfilter::feed::Feed;
-use witmproxy_plugin_ytfilter::filter::{
-    HOSTS_CLAUSE, USER_CLAUSE, content_scope, distinct_items, request_scope,
-};
+use witmproxy_plugin_ytfilter::filter::{HOSTS_CLAUSE, USER_CLAUSE, content_scope, distinct_items};
 
 use crate::test_utils::ytfilter_plugin_path;
 
@@ -407,9 +405,11 @@ async fn install_ytfilter(
                     assert!(!when.contains("sec-fetch"), "{when}");
                 }
             }
+            // The review page's scope names witmproxy's reserved host, not
+            // YouTube's: kept as the manifest declares it.
             CapabilityKind::HandleEvent(EventKind::Request) => {
-                assert!(when.contains("/__witm/ytfilter/review"), "{when}");
-                *when = request_scope().replace(HOSTS_CLAUSE, LOOPBACK);
+                assert!(when.contains("pages.witm.invalid"), "{when}");
+                assert!(!when.contains("youtube"), "{when}");
             }
             _ => {}
         }
@@ -754,9 +754,10 @@ impl Fallbacks {
     }
 }
 
-/// A request for the review page with these headers; its status, headers
+/// A request for the review page's old address on YouTube's origin
+/// (`/__witm/ytfilter/review`), with these headers; its status, headers
 /// and body.
-async fn review(
+async fn old_review(
     t: &Setup,
     method: reqwest::Method,
     headers: &[(&str, &str)],
@@ -917,20 +918,13 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
     let body = fetch(&t.client, t.port, "big.html").await;
     assert!(body == big(), "a body over 8 MiB passes through untouched");
 
-    // The review page answers a navigation the user made, and lists what
-    // went: escaped, cleaned, linked.
-    let (status, headers, page) = review(&t, reqwest::Method::GET, NAVIGATION).await;
-    assert_eq!(status, 200);
-    let header = |name: &str| {
-        headers
-            .get(name)
-            .map(|v| v.to_str().unwrap_or_default().to_string())
-            .unwrap_or_default()
-    };
-    assert!(header("content-security-policy").starts_with("default-src 'none'"));
-    assert_eq!(header("cache-control"), "no-store");
-    assert_eq!(header("x-content-type-options"), "nosniff");
-    assert!(header("content-type").starts_with("text/html"));
+    // The review page, on witmproxy's own origin (`witm plugin page
+    // ezco/ytfilter review`), lists what went: escaped, cleaned, linked.
+    // (The headers the host adds to it are `plugin_pages`' tests'.)
+    let answer = crate::web::plugin_pages::serve(registry, "ezco/ytfilter", "/review", None).await;
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.content_type, "text/html; charset=utf-8");
+    let page = String::from_utf8(answer.body.to_vec()).expect("UTF-8");
     for id in [
         "FPagvrUAdPU",
         "uZPXSEz2Q1I",
@@ -952,23 +946,43 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
         "no control or bidi character"
     );
     assert!(page.contains("clickbait=1000"));
-    // Anything else goes on to YouTube (the stand-in's 404), as if the
-    // plugin were not there: a page's fetch, a same-origin request, a POST.
-    let same_origin = [
-        ("sec-fetch-site", "same-origin"),
-        ("sec-fetch-mode", "navigate"),
-        ("sec-fetch-dest", "document"),
-    ];
+    // Its other paths are no page of the plugin's.
+    let answer = crate::web::plugin_pages::serve(registry, "ezco/ytfilter", "/other", None).await;
+    assert_eq!(answer.status, 404);
+    // Nothing is answered on YouTube's origin any more: the old address,
+    // even as a navigation the user made, goes to YouTube (the stand-in's
+    // 404), as if the plugin were not there.
     for (what, method, headers) in [
+        ("a navigation", reqwest::Method::GET, NAVIGATION),
         ("a fetch", reqwest::Method::GET, &[][..]),
-        ("same-origin", reqwest::Method::GET, &same_origin[..]),
         ("a POST", reqwest::Method::POST, NAVIGATION),
-        ("a HEAD", reqwest::Method::HEAD, NAVIGATION),
     ] {
-        let (status, _, page) = review(&t, method, headers).await;
-        assert_eq!(status, 404, "{what}: {page}");
-        assert!(!page.contains("ytfilter"), "{what}");
+        let (status, _, page) = old_review(&t, method, headers).await;
+        assert_eq!((status, page.as_str()), (404, "not found"), "{what}");
     }
+
+    // The page's grant revoked at the daemon: the page is the fixed 404 at
+    // the next request.
+    let mirror = Arc::clone(registry.mirror().expect("a mirror"));
+    let page_kind = CapabilityKind::HandleEvent(EventKind::Request);
+    let (token, _) = mirror
+        .held_for(subject, &page_kind)
+        .expect("the page's grant held");
+    under.grants.revoke(&token).await;
+    let page_event = || -> Box<dyn crate::events::Event> {
+        Box::new(crate::web::plugin_pages::page_request("/review", None).expect("in bounds"))
+    };
+    wait_for(&mirror, "the page grant's revocation", || {
+        mirror.event_verdict(subject, &page_kind, &*page_event())
+            != crate::plugins::ScopeVerdict::Match
+    })
+    .await;
+    let answer = crate::web::plugin_pages::serve(registry, "ezco/ytfilter", "/review", None).await;
+    assert_eq!(answer.status, 404);
+    assert_eq!(
+        answer.body,
+        crate::web::plugin_pages::PAGE_NOT_FOUND.as_bytes()
+    );
 
     // The policy is edited at the tray: icanhaz's verdict on the next load
     // replaces the plugin's, both ways (finding 1). The model is asked
