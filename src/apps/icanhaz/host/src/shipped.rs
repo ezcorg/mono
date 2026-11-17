@@ -142,6 +142,18 @@ pub fn embedded(name: &str) -> Result<Arc<[u8]>, Missing> {
         .ok_or(Missing::NotShipped)
 }
 
+/// The name this binary ships the component `hash` under, if it ships it
+/// (its own embedded bytes, hashed). For a client that sees a daemon's
+/// components over the wire, where "shipped" is not said: a daemon of
+/// another build ships other bytes, and its components then read as not
+/// shipped with this one.
+pub fn name_of_hash(hash: &str) -> Option<&'static str> {
+    use sha2::{Digest as _, Sha256};
+    NAMES.into_iter().find(|name| {
+        embedded(name).is_ok_and(|bytes| format!("sha256:{:x}", Sha256::digest(&bytes)) == hash)
+    })
+}
+
 /// Whether `dir` itself may serve the shipped components: why not, when it
 /// may not. The daemon asks once, at start; [`load`] checks again below it.
 pub fn check_dir(dir: &Path) -> Result<(), String> {

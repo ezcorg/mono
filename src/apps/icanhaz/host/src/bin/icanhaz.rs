@@ -953,7 +953,8 @@ fn print_info(info: &components::ComponentInfo, json: bool) -> anyhow::Result<()
     }
     // What it provides, not its world's name (`root` for nearly all).
     let title = if info.title.is_empty() {
-        components::title_of(info, None)
+        let shipped = icanhaz_host::shipped::name_of_hash(&info.hash);
+        components::title_of(info, shipped, shipped.is_some())
     } else {
         info.title.clone()
     };

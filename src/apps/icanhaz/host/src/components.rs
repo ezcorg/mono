@@ -205,13 +205,30 @@ pub fn capabilities_wrapped(info: &ComponentInfo) -> Vec<String> {
 /// first servable export, without the version (`icanhaz:annotate/annotate`);
 /// else the world name its author chose (never the toolchain's `root`);
 /// else the hash's first twelve digits.
-pub fn title_of(info: &ComponentInfo, shipped: Option<&str>) -> String {
+///
+/// A component the daemon does not ship (`is_shipped` false) never reads
+/// as one that it does (critique of B 4): a title taken from the
+/// capabilities it provides says so, `inference (not shipped, 3f2a…)`,
+/// so a brought wrapper of inference cannot pass for the shipped one in
+/// a grant's "via" or a consent prompt.
+pub fn title_of(info: &ComponentInfo, shipped: Option<&str>, is_shipped: bool) -> String {
     if let Some(name) = shipped.filter(|n| !n.is_empty()) {
         return name.to_string();
     }
+    let hash12: String = info
+        .hash
+        .trim_start_matches("sha256:")
+        .chars()
+        .take(12)
+        .collect();
     let provides = capabilities_provided(info);
     if !provides.is_empty() {
-        return provides.join(", ");
+        let names = provides.join(", ");
+        return if is_shipped {
+            names
+        } else {
+            format!("{names} (not shipped, {hash12})")
+        };
     }
     // A `types` interface only carries the others' records: the one after
     // it is what the component is for (`icanhaz:annotate/annotate`).
@@ -507,7 +524,7 @@ impl ComponentStore {
                 .unwrap_or_else(|e| e.into_inner())
                 .values()
                 .any(|h| *h == info.hash);
-        info.title = title_of(&info, shipped.as_deref());
+        info.title = title_of(&info, shipped.as_deref(), info.shipped);
         info.provides = capabilities_provided(&info);
         info.wraps = capabilities_wrapped(&info);
         info
@@ -1250,11 +1267,11 @@ mod title_tests {
         for ((name, title, provides), (_, info)) in table.iter().zip(&infos) {
             assert_eq!(info.name.as_deref(), Some(DEFAULT_WORLD), "{name}'s world");
             assert_eq!(
-                title_of(info, Some(name)),
+                title_of(info, Some(name), true),
                 *name,
                 "{name} by its shipped name"
             );
-            assert_eq!(title_of(info, None), *title, "{name} without one");
+            assert_eq!(title_of(info, None, true), *title, "{name} without one");
             assert_eq!(capabilities_provided(info), *provides, "{name} provides");
             assert!(
                 capabilities_wrapped(info).is_empty(),
@@ -1284,11 +1301,26 @@ mod title_tests {
         let mut info = shipped("filesystem");
         info.exports = vec!["wasi:cli/run@0.2.0".into()];
         assert_eq!(
-            title_of(&info, None),
+            title_of(&info, None, false),
             info.hash.trim_start_matches("sha256:")[..12]
         );
         info.name = Some("link-preview".into());
-        assert_eq!(title_of(&info, None), "link-preview");
+        assert_eq!(title_of(&info, None, false), "link-preview");
+    }
+
+    /// Critique of B 4: a component the daemon does not ship never reads as
+    /// a shipped one. A brought component exporting inference's interface
+    /// (here the shipped bytes, as if brought) is "inference (not shipped,
+    /// <hash>)", so a grant's "via" cannot pass it off as the shipped one.
+    #[test]
+    fn a_brought_component_never_takes_a_shipped_title() {
+        let info = shipped("inference");
+        let hash = &info.hash.trim_start_matches("sha256:")[..12];
+        assert_eq!(title_of(&info, None, true), "inference");
+        assert_eq!(
+            title_of(&info, None, false),
+            format!("inference (not shipped, {hash})")
+        );
     }
 
     /// A wrapper: imports a capability's interface and exports it again.
