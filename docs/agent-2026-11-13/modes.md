@@ -1007,3 +1007,123 @@ other builder's.
 | A12: the probe's identity was read twice | `Probe::Trusted` carries it, and the session pins it |
 | W1: `witm icanhaz …` | runs the `icanhaz` beside `witm` against this instance's daemon (starting none), as `ICANHAZ_DATA_DIR=<dir>` rather than `--daemon` (a per-subcommand flag, dialled without the operator check) |
 
+
+## Mission 8: a daemon that is gone (`auto` steps down)
+
+Status: design (2026-11-17), written before the code. The maintainer's
+answer to question 12: a daemon that is installed but not running is an
+outage, as now. A daemon that is **no longer installed** is gone, and at
+its next start the proxy goes back to a child. Mission 7's "never down by
+itself" becomes "never down for an absence; down for a removal".
+
+### What "no longer installed" means
+
+The proxy cannot list the ways a person runs a daemon (a package, an
+app bundle, an AppImage in Downloads, a Nix profile, `cargo run`), so it
+does not look for one. It asks one thing it can answer exactly: **does
+the program that served this socket still exist?** The daemon says which
+program that was.
+
+**The install record.** Whoever serves the well-known socket (`icanhazd`,
+the tray) writes `<home>/daemon.json` each time it starts serving, `0600`,
+by a temporary file and a rename:
+
+```json
+{ "version": 1, "programs": ["/usr/bin/icanhazd"], "kind": "icanhazd", "started": 1794000000 }
+```
+
+`programs` are absolute paths, any one of which starts this daemon again:
+the running executable (`current_exe`); the path it was invoked by, when
+that differs and is absolute or resolves on `PATH` (a profile's symlink
+outlives the store path it points at); `$APPIMAGE` when set (the mounted
+executable vanishes at exit, the image does not). On macOS the
+executable is inside the bundle, so moving the app to the Trash moves it.
+The record is not removed at exit: it has to outlive the run. An
+in-memory daemon (the benchmark) and a child (witm's own, in witm's
+directory) write none.
+
+**Gone** is decided only at the proxy's start, only when `auto` resolves
+to "the user's daemon" by a recorded pin, and only when the socket does
+not answer (absent, or refusing). Then, with the home passing the checks
+`auto` already makes of it (owned by witm's uid, not writable by group or
+others):
+
+| what the home shows | means |
+|---|---|
+| the home, or the daemon's `identity.pub` in it, does not exist | **gone**: the identity this proxy pinned can never answer again |
+| `daemon.json` is there, well formed, and none of its `programs` exists | **gone**: the program that served the socket was removed |
+| `daemon.json` is there and one of its programs exists | installed, not running: an outage, as now |
+| no `daemon.json` (a daemon from before this mission) and the identity is there | cannot tell: an outage, as now |
+| anything that is not a plain "no such file" (permission denied, an I/O error, a malformed record, a record that is not a regular `0600` file of this uid, a home that fails the checks) | cannot tell: an outage, said once with the reason |
+
+Only a definite absence counts. Every doubt resolves to "outage", which
+is the side where no grant is approved again.
+
+Considered and not used: **a unit or an autostart entry** (neither
+necessary nor sufficient: a person starts the tray by hand with no entry,
+and an entry outlives the program it names; the program is what an entry
+would start, so its existence is the test); **searching known install
+paths** (misses an AppImage or a Nix profile, and a miss would step down
+on every restart with the tray closed: the hole mission 7 closed);
+**the socket file** (it is the absence, not the reason); **the proxy
+recording the peer's executable itself** (`/proc/<pid>/exe`: Linux only,
+and it races the daemon's exit).
+
+### What stepping down does
+
+At that start, once:
+
+1. One line at warn: the daemon this proxy was bound to is no longer
+   installed, why (the missing identity file, or the missing programs by
+   path), that it goes back to a child, and that grants and revocations
+   made at the old daemon do not carry over.
+2. The binding is forgotten: the recorded pin for the well-known socket
+   and the saved mirror of that daemon's grants are removed (a child must
+   not serve from another daemon's grants). Not kept "in case it comes
+   back": a daemon that returns is found by the next start, as stepping
+   up finds any daemon, and asks the human again.
+3. `auto` resolves as a data directory with no record does: a child if an
+   `icanhazd` is found or a child's store exists, else no icanhaz, said.
+4. On the child the plugins' grants are asked again, as stepping up asks
+   them of the human: witm holds no token of the old daemon's and
+   requests each plugin's manifest afresh; the child answers as an owned
+   daemon does (the install is the consent, m70). A child's store from
+   before the step up is its own record and is used as it stands: what
+   its operator narrowed or revoked there is still narrowed or revoked.
+
+Nothing changes while the proxy runs, as before.
+
+### Hostile parties
+
+- **A plugin, a web page, a remote peer**: none can remove a file under
+  the user's home or witm's directory; none can make a daemon "gone".
+  Making it unreachable is still only an outage.
+- **A local process of another uid**: cannot write the home (checked
+  before the record is read: a home it could write proves nothing and is
+  "cannot tell"), cannot remove the user's program unless it is root.
+- **A local process of the same uid** can delete the record's program or
+  the identity and so move the proxy to a child at its next start. It is
+  inside the boundary already: it can start `witm run --plugins-icanhaz
+  child` itself, or read witm's key.
+- **The revocation hole mission 7 closed** (revoke at the tray, restart
+  the proxy with the tray closed, a child approves again) stays closed:
+  a closed tray leaves its program on disk, so it is an outage. It opens
+  only for a person who uninstalls the daemon, which is the maintainer's
+  rule: what was revoked at a daemon that no longer exists is not
+  remembered by the child.
+
+### What tests must show
+
+Bound to a daemon in a temporary home, then the daemon stopped, then
+`witm` started again with: the record's program present (outage: no
+child process, the mirror serves, no warning of removal); the record's
+program deleted (the warning once, a child started, the pin and the old
+mirror gone, the plugin's grant issued by the child); `identity.pub`
+deleted (the same); the record deleted and the identity present
+(outage); a malformed record, a record with group access, a home
+writable by others (outage, each said); gone and no `icanhazd` in reach
+(no icanhaz, said); after a step down, a daemon serving again is stepped
+up to at the next start. `icanhazd` writes the record at start (`0600`,
+its own executable in `programs`) and rewrites it at the next; the tray
+writes it through the same function; a child and the in-memory daemon
+write none.
