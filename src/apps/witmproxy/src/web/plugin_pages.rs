@@ -293,8 +293,11 @@ pub async fn plugin_page(
 // put an ambient credential on an origin whose CORS admits every origin. So
 // an authenticated caller asks for a ticket, and the ticket's URL is the
 // credential: for one page (path and query) of one plugin, for five
-// minutes, any number of loads within them (a reload works). At most 64 are
-// alive at once; past that a request for one is refused until some expire.
+// minutes, any number of loads within them (a reload works). Each caller
+// (the bearer's account) has at most 8 alive, its own oldest giving way to
+// a new one, so one caller cannot use up the tickets of everyone else; 64
+// in all is the backstop, past which a request is refused until some
+// expire.
 //
 // A ticket is 256 random bits (hex). The store keeps only its SHA-256, and
 // a presented ticket is looked up by its own digest, so how long a lookup
@@ -304,8 +307,11 @@ pub async fn plugin_page(
 /// How long a ticket opens its page.
 pub const TICKET_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-/// The most tickets alive at once.
+/// The most tickets alive at once, all callers together.
 pub const MAX_TICKETS: usize = 64;
+
+/// The most tickets one caller has alive; its oldest gives way past it.
+pub const MAX_TICKETS_PER_CALLER: usize = 8;
 
 /// The path of a ticket's URL, before the ticket.
 pub const TICKET_PREFIX: &str = "/plugin-pages/";
@@ -318,6 +324,9 @@ pub struct Tickets {
 
 /// What a ticket opens, and until when.
 struct Ticketed {
+    /// Who asked for it (the bearer's account; empty with auth off).
+    owner: String,
+    issued: Instant,
     plugin_id: String,
     path: String,
     query: Option<String>,
@@ -345,11 +354,13 @@ impl Tickets {
         }
     }
 
-    /// A fresh ticket for `plugin_id`'s page at `path` and `query`, alive
-    /// from `now` for [`TICKET_LIFETIME`]; `None` when [`MAX_TICKETS`] are
-    /// alive.
+    /// A fresh ticket for `owner`, for `plugin_id`'s page at `path` and
+    /// `query`, alive from `now` for [`TICKET_LIFETIME`]. `owner`'s oldest
+    /// gives way when it has [`MAX_TICKETS_PER_CALLER`]; `None` when
+    /// [`MAX_TICKETS`] are alive all the same.
     pub fn issue(
         &self,
+        owner: &str,
         plugin_id: &str,
         path: &str,
         query: Option<&str>,
@@ -358,6 +369,16 @@ impl Tickets {
         use argon2::password_hash::rand_core::{OsRng, RngCore};
         let mut alive = self.lock();
         alive.retain(|_, t| t.expires > now);
+        let mine: Vec<([u8; 32], Instant)> = alive
+            .iter()
+            .filter(|(_, t)| t.owner == owner)
+            .map(|(k, t)| (*k, t.issued))
+            .collect();
+        if mine.len() >= MAX_TICKETS_PER_CALLER
+            && let Some((oldest, _)) = mine.iter().min_by_key(|(_, issued)| *issued)
+        {
+            alive.remove(oldest);
+        }
         if alive.len() >= MAX_TICKETS {
             return None;
         }
@@ -367,6 +388,8 @@ impl Tickets {
         alive.insert(
             digest(&ticket),
             Ticketed {
+                owner: owner.to_string(),
+                issued: now,
                 plugin_id: plugin_id.to_string(),
                 path: path.to_string(),
                 query: query.map(str::to_string),
@@ -420,7 +443,8 @@ pub fn split_page_path(path: Option<&str>) -> (String, Option<String>) {
 /// POST /api/plugins/{namespace}/{name}/pages/tickets -- a ticket for one
 /// page of the plugin: `https://<this origin>/plugin-pages/<ticket>`
 /// opens it in a browser, with no header, for five minutes. 256 random
-/// bits; at most 64 alive (429 past that). Needs the same permission as
+/// bits; 8 alive per caller (its oldest gives way), 64 in all (429 past
+/// that). Needs the same permission as
 /// reading the page.
 #[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 429))]
 pub async fn create_ticket(
@@ -443,7 +467,13 @@ pub async fn create_ticket(
     let tickets = depot
         .obtain::<Arc<Tickets>>()
         .map_err(|e| crate::web::internal_error("Internal server error", e))?;
-    let Some(ticket) = tickets.issue(&plugin_id, &path, query.as_deref(), Instant::now()) else {
+    // Whose ticket: the account `jwt_auth` put in the depot.
+    let owner = depot
+        .get::<String>("tenant_id")
+        .map(String::clone)
+        .unwrap_or_default();
+    let Some(ticket) = tickets.issue(&owner, &plugin_id, &path, query.as_deref(), Instant::now())
+    else {
         return Err(StatusError::too_many_requests()
             .brief("too many page tickets are alive; try again in five minutes"));
     };

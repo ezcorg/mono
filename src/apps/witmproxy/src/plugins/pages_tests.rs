@@ -676,27 +676,59 @@ async fn a_ticket_opens_one_page_without_a_header() {
 }
 
 #[test]
-fn tickets_expire_and_at_most_64_are_alive() {
-    use crate::web::plugin_pages::{MAX_TICKETS, TICKET_LIFETIME, Tickets};
+fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
+    use crate::web::plugin_pages::{MAX_TICKETS, MAX_TICKETS_PER_CALLER, TICKET_LIFETIME, Tickets};
     let tickets = Tickets::default();
     let now = Instant::now();
-    let first = tickets.issue("test/a", "/review", None, now).unwrap();
+    let first = tickets
+        .issue("t-mallory", "test/a", "/review", None, now)
+        .expect("room");
     assert_eq!(
         tickets.redeem(&first, now + TICKET_LIFETIME - Duration::from_secs(1)),
         Some(("test/a".to_string(), "/review".to_string(), None))
     );
-    for _ in 1..MAX_TICKETS {
-        assert!(tickets.issue("test/a", "/review", None, now).is_some());
+    // One caller asking for many: its own oldest give way, and it never
+    // holds more than its share (critique finding 4).
+    let mut last = first.clone();
+    for i in 1..100u64 {
+        last = tickets
+            .issue(
+                "t-mallory",
+                "test/a",
+                "/review",
+                None,
+                now + Duration::from_millis(i),
+            )
+            .expect("a caller's own oldest gives way");
+    }
+    assert_eq!(tickets.redeem(&first, now), None, "the oldest gave way");
+    assert!(tickets.redeem(&last, now).is_some());
+    // Everyone else still gets theirs, up to the backstop.
+    let callers = (MAX_TICKETS - MAX_TICKETS_PER_CALLER) / MAX_TICKETS_PER_CALLER;
+    for caller in 0..callers {
+        for _ in 0..MAX_TICKETS_PER_CALLER {
+            assert!(
+                tickets
+                    .issue(&format!("t-{caller}"), "test/a", "/review", None, now)
+                    .is_some(),
+                "caller {caller}"
+            );
+        }
     }
     assert!(
-        tickets.issue("test/a", "/review", None, now).is_none(),
-        "the 65th is refused"
+        tickets
+            .issue("t-late", "test/a", "/review", None, now)
+            .is_none(),
+        "64 alive: the backstop"
     );
-    // Five minutes on, every one has expired: none opens, and there is
-    // room again.
-    let later = now + TICKET_LIFETIME;
-    assert_eq!(tickets.redeem(&first, later), None);
-    assert!(tickets.issue("test/a", "/review", None, later).is_some());
+    // Five minutes on, every one has expired: none opens, there is room.
+    let later = now + Duration::from_secs(1) + TICKET_LIFETIME;
+    assert_eq!(tickets.redeem(&last, later), None);
+    assert!(
+        tickets
+            .issue("t-late", "test/a", "/review", None, later)
+            .is_some()
+    );
 }
 
 /// A request through the chain, as the proxy hands it in.
