@@ -1636,6 +1636,28 @@ impl PluginRegistry {
         // phase below).
         let progress = store.data().witmproxy_ctx.progress.clone();
         let handle_progress = progress.clone();
+        // The epoch deadline counts the plugin's time too, and a guest that
+        // waited on the upstream past it would trap the moment its bytes
+        // arrived (R1). So reaching the deadline traps only if nothing moved
+        // for `timeout_ms`; otherwise the guest gets what is left of that
+        // since the last movement (a stamp is set when bytes reach the guest,
+        // before it runs again).
+        if timeout_ms > 0 {
+            let bound = Duration::from_millis(timeout_ms);
+            let moved = progress.clone();
+            store.epoch_deadline_callback(move |_store| {
+                let idle = moved.idle();
+                if idle < bound {
+                    Ok(wasmtime::UpdateDeadline::Continue(
+                        crate::wasm::epoch_ticks(bound - idle),
+                    ))
+                } else {
+                    Err(wasmtime::Error::msg(format!(
+                        "plugin execution exceeded timeout of {timeout_ms}ms"
+                    )))
+                }
+            });
+        }
         // Set when the run is cut for time while the guest waits on the
         // upstream (only `RELAY_CAP` cuts then): the upstream's slowness, not
         // the plugin's failure. Any other failure while a read is pending (a
