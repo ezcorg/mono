@@ -135,6 +135,16 @@ pub fn parse_layout(layout: &str) -> Layout {
     Layout { start, end }
 }
 
+/// GTK's own default for `gtk-decoration-layout`, what it draws when the
+/// setting is not set: minimize, maximize and close at the end.
+pub const GTK_DEFAULT_LAYOUT: &str = "menu:minimize,maximize,close";
+
+/// The controls for GTK's setting as read (`None`: not set, GTK's own
+/// default), at start and on every change alike (critique C+D 7).
+pub fn layout_or_default(setting: Option<&str>) -> Layout {
+    parse_layout(setting.unwrap_or(GTK_DEFAULT_LAYOUT))
+}
+
 /// What the page is told before its first paint: the mode (a class on the
 /// root, `is-linux-client` / `is-linux-server`) and the controls.
 #[derive(Debug, Clone, Serialize)]
@@ -166,25 +176,22 @@ mod gtk_side {
     use super::*;
     use gtk::prelude::*;
 
-    /// GTK's decoration layout now (GNOME's default, `appmenu:close`, when
-    /// GTK says none).
+    /// GTK's decoration layout now (its own default when not set).
     pub fn current_layout() -> Layout {
-        let layout = gtk::Settings::default()
+        let setting = gtk::Settings::default()
             .and_then(|settings| settings.gtk_decoration_layout())
-            .map(|layout| layout.to_string())
-            .unwrap_or_else(|| "appmenu:close".to_string());
-        parse_layout(&layout)
+            .map(|layout| layout.to_string());
+        layout_or_default(setting.as_deref())
     }
 
     /// `f` called with the layout whenever GTK's changes.
     pub fn on_layout_change(f: impl Fn(Layout) + 'static) {
         if let Some(settings) = gtk::Settings::default() {
             settings.connect_gtk_decoration_layout_notify(move |settings| {
-                let layout = settings
+                let setting = settings
                     .gtk_decoration_layout()
-                    .map(|layout| layout.to_string())
-                    .unwrap_or_default();
-                f(parse_layout(&layout));
+                    .map(|layout| layout.to_string());
+                f(layout_or_default(setting.as_deref()));
             });
         }
     }
@@ -259,6 +266,30 @@ mod tests {
                     end: end.to_vec()
                 },
                 "{layout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_a_missing_setting_as_gtks_own_default_everywhere() {
+        // Critique C+D 7: the start read a missing setting as GNOME's
+        // `appmenu:close`, the change as `""` (no controls, no close).
+        // One function now, at start and on change.
+        let cases: &[(Option<&str>, &[Control], &[Control])] = &[
+            (None, &[], &[Minimize, Maximize, Close]),
+            (Some("appmenu:close"), &[], &[Close]),
+            // Set, and empty: no controls, as GTK reads it.
+            (Some(""), &[], &[]),
+            (Some(":"), &[], &[]),
+        ];
+        for (setting, start, end) in cases {
+            assert_eq!(
+                layout_or_default(*setting),
+                Layout {
+                    start: start.to_vec(),
+                    end: end.to_vec()
+                },
+                "{setting:?}"
             );
         }
     }
