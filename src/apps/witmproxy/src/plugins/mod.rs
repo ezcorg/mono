@@ -44,6 +44,9 @@ mod perf_tests;
 pub(crate) mod adversarial_tests;
 
 #[cfg(test)]
+mod pages_tests;
+
+#[cfg(test)]
 mod recovery_tests;
 
 #[cfg(test)]

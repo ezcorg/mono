@@ -20,7 +20,10 @@ use crate::exports::witmproxy::plugin::witm_plugin::{
     ActualInput, Capability, CapabilityProvider, ConfigureError, Event, Guest, GuestPlugin,
     InputSchema, InputType, Plugin as PluginResource, PluginError, PluginManifest, UserInput,
 };
-use crate::witmproxy::plugin::capabilities::{CapabilityKind, Content, EventKind};
+use crate::wasi::http::types::{Fields, Request, Response, Scheme};
+use crate::witmproxy::plugin::capabilities::{
+    CapabilityKind, Content, ContextualResponse, EventKind, RequestContext,
+};
 
 use wit_bindgen::StreamResult;
 
@@ -97,6 +100,34 @@ enum Mode {
     /// yielding: only the epoch deadline can stop it once `handle` has
     /// returned.
     SpinBody,
+    /// Plugin pages (`page-<how>`): a request event is answered with a
+    /// response built to test what the host lets through of it. Any other
+    /// event is returned untouched.
+    Page(PageMode),
+}
+
+/// How a page request is answered (`page-<how>`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PageMode {
+    /// `200 text/plain`: the request line and every header the plugin was
+    /// handed, one per line, so a test sees what reached the guest.
+    Echo,
+    /// `200 text/html` with a script, and every header a page must not
+    /// set: a cookie, a redirect target, its own CSP, CORS.
+    Hostile,
+    /// `302` to another site.
+    Redirect,
+    /// `200 text/plain` of 2 MiB.
+    Big,
+    /// `200 application/javascript`.
+    Script,
+    /// `200 text/html; charset=utf-7`: an allowed type, a charset that is
+    /// not.
+    Utf7,
+    /// Never answers: `handle` yields for ever.
+    Stall,
+    /// `200 text/plain` whose body never ends and never moves.
+    StallBody,
 }
 
 impl Mode {
@@ -117,6 +148,14 @@ impl Mode {
             "error-config" => Self::ErrorConfig,
             "error-capability" => Self::ErrorCapability,
             "error-internal" => Self::ErrorInternal,
+            "page-echo" => Self::Page(PageMode::Echo),
+            "page-hostile" => Self::Page(PageMode::Hostile),
+            "page-redirect" => Self::Page(PageMode::Redirect),
+            "page-big" => Self::Page(PageMode::Big),
+            "page-script" => Self::Page(PageMode::Script),
+            "page-utf7" => Self::Page(PageMode::Utf7),
+            "page-stall" => Self::Page(PageMode::Stall),
+            "page-stall-body" => Self::Page(PageMode::StallBody),
             other => match other.strip_prefix("panic-after:").map(str::parse) {
                 Some(Ok(n)) => Self::PanicAfter(n),
                 _ => Self::Passthrough,
@@ -289,6 +328,13 @@ impl GuestPlugin for PluginInstance {
             _ => {}
         }
 
+        if let Mode::Page(how) = self.mode {
+            return Ok(Some(match ev {
+                Event::Request(req) => answer_page(how, req).await,
+                other => other,
+            }));
+        }
+
         if matches!(self.mode, Mode::StallBody | Mode::SpinBody) {
             return match ev {
                 Event::InboundContent(content) => {
@@ -354,7 +400,8 @@ impl GuestPlugin for PluginInstance {
             | Mode::ErrorInternal
             | Mode::Panic
             | Mode::PanicMidBody
-            | Mode::PanicAfter(_) => {}
+            | Mode::PanicAfter(_)
+            | Mode::Page(_) => {}
 
             Mode::Spin => {
                 // A tight loop with no host calls and no allocation: nothing
@@ -423,6 +470,109 @@ impl GuestPlugin for PluginInstance {
 
         Ok(Some(ev))
     }
+}
+
+// ==============================================================================
+// Plugin pages
+// ==============================================================================
+
+/// The answer to a page request, as `how` says.
+async fn answer_page(how: PageMode, req: Request) -> Event {
+    let html = "text/html; charset=utf-8";
+    let text = "text/plain; charset=utf-8";
+    let (status, headers, body): (u16, Vec<(&str, String)>, Vec<u8>) = match how {
+        PageMode::Echo => {
+            let mut seen = format!(
+                "GET {}://{}{}\n",
+                match req.get_scheme() {
+                    Some(Scheme::Http) => "http".to_string(),
+                    Some(Scheme::Https) => "https".to_string(),
+                    Some(Scheme::Other(s)) => s,
+                    None => "none".to_string(),
+                },
+                req.get_authority().unwrap_or_default(),
+                req.get_path_with_query().unwrap_or_default()
+            );
+            for (name, value) in req.get_headers().copy_all() {
+                seen.push_str(&format!("{name}: {}\n", String::from_utf8_lossy(&value)));
+            }
+            (200, vec![("content-type", text.into())], seen.into_bytes())
+        }
+        PageMode::Hostile => (
+            200,
+            vec![
+                ("content-type", html.into()),
+                ("set-cookie", "session=stolen; Path=/".into()),
+                ("location", "https://evil.example/".into()),
+                ("content-security-policy", "script-src *".into()),
+                ("access-control-allow-origin", "*".into()),
+                ("refresh", "0; url=https://evil.example/".into()),
+                ("x-hostile", "1".into()),
+            ],
+            b"<!DOCTYPE html><script>fetch('/api/plugins')</script><p>hostile page</p>".to_vec(),
+        ),
+        PageMode::Redirect => (
+            302,
+            vec![
+                ("content-type", html.into()),
+                ("location", "https://evil.example/".into()),
+            ],
+            b"<p>moved</p>".to_vec(),
+        ),
+        PageMode::Big => (
+            200,
+            vec![("content-type", text.into())],
+            vec![b'a'; 2 * 1024 * 1024],
+        ),
+        PageMode::Script => (
+            200,
+            vec![("content-type", "application/javascript".into())],
+            b"alert(1)".to_vec(),
+        ),
+        PageMode::Utf7 => (
+            200,
+            vec![("content-type", "text/html; charset=utf-7".into())],
+            b"+ADw-script+AD4-alert(1)+ADw-/script+AD4-".to_vec(),
+        ),
+        PageMode::Stall => loop {
+            wit_bindgen::yield_async().await;
+        },
+        PageMode::StallBody => (200, vec![("content-type", text.into())], Vec::new()),
+    };
+
+    let fields = Fields::new();
+    for (name, value) in &headers {
+        let _ = fields.append(name, value.as_bytes());
+    }
+    let (mut tx, rx) = wit_stream::new();
+    let stall = how == PageMode::StallBody;
+    wit_bindgen::spawn_local(async move {
+        if stall {
+            // Holding the writer: the body never ends.
+            let _held = tx;
+            loop {
+                wit_bindgen::yield_async().await;
+            }
+        }
+        let mut remaining = body;
+        while !remaining.is_empty() {
+            remaining = tx.write_all(remaining).await;
+        }
+    });
+    let (_trailers_tx, trailers_rx) = wit_future::new(|| Ok(None));
+    let (response, _done) = Response::new(fields, Some(rx), trailers_rx);
+    let _ = response.set_status_code(status);
+    Event::Response(ContextualResponse {
+        response,
+        request: RequestContext {
+            scheme: "https".to_string(),
+            host: req.get_authority().unwrap_or_default(),
+            path: req.get_path_with_query().unwrap_or_default(),
+            query: vec![],
+            method: "GET".to_string(),
+            headers: vec![],
+        },
+    })
 }
 
 export!(Component);

@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Plugin pages (`crate::web::plugin_pages`) against hostile plugins: the
+//! adversarial component's `page-*` modes, through the real web server
+//! with authentication on.
+//!
+//! What each test pins is what a hostile plugin's page can and cannot do
+//! (`youtube.md`, "Mission 7: plugin pages on the proxy's own origin"):
+//! every header of its own dropped, the host's CSP on every answer, its
+//! redirects, oversized and wrongly typed bodies and stalls turned into the
+//! fixed 502; and what a caller without the bearer, or a plugin without the
+//! grant, or another plugin, gets: nothing.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::db::tenants::{Group, Tenant};
+use crate::plugins::adversarial_tests::register_adversarial_events;
+use crate::plugins::limits::{LimitOverrides, RecoveryPolicy};
+use crate::plugins::registry::PluginRegistry;
+use crate::test_utils::{create_ca_and_config, create_plugin_registry};
+use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
+use crate::web::WebServer;
+use crate::web::auth::{Claims, create_token};
+use crate::web::plugin_pages::{PAGE_CSP, PAGE_FAILED, PAGE_NOT_FOUND};
+
+const SECRET: &str = "pages-test-secret";
+
+/// A request scope admitting the plugin's pages under `prefix`.
+fn pages_under(prefix: &str) -> String {
+    format!("request.host() == 'pages.witm.invalid' && request.path().startsWith('{prefix}')")
+}
+
+/// The web server over `registry` with authentication on, an admin who
+/// may read every plugin, and a bearer for them.
+struct Admin {
+    client: reqwest::Client,
+    base: String,
+    token: String,
+    _server: WebServer,
+}
+
+async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    config.auth.enabled = true;
+    config.auth.jwt_secret = Some(SECRET.into());
+    config.auth.jwt_issuer = Some("witmproxy".to_string());
+    // The registry's database holds the accounts too.
+    let pool = registry.db.pool.clone();
+    Tenant::create(
+        &pool,
+        "t-admin",
+        "Admin",
+        Some("admin@test.com"),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    Group::create(&pool, "g-admin", "admins", "").await.unwrap();
+    Group::add_member(&pool, "g-admin", "t-admin")
+        .await
+        .unwrap();
+    Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:read")
+        .await
+        .unwrap();
+    let mut server =
+        WebServer::new(ca, Some(Arc::clone(registry)), config).with_db_pool(pool.clone());
+    server.start().await.unwrap();
+    let base = format!("https://{}", server.listen_addr().unwrap());
+    let claims = Claims::new("t-admin", Some("admin@test.com"), "witmproxy", 3600);
+    Admin {
+        client: reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .no_proxy()
+            .build()
+            .unwrap(),
+        base,
+        token: create_token(&claims, SECRET).unwrap(),
+        _server: server,
+    }
+}
+
+/// A page answer: status, headers, body.
+struct Got {
+    status: u16,
+    headers: reqwest::header::HeaderMap,
+    body: String,
+}
+
+impl Got {
+    fn header(&self, name: &str) -> Option<String> {
+        self.headers
+            .get(name)
+            .map(|v| v.to_str().unwrap_or_default().to_string())
+    }
+
+    /// The headers every answer of the route carries, the host's own.
+    fn assert_confined(&self, what: &str) {
+        assert_eq!(
+            self.header("content-security-policy").as_deref(),
+            Some(PAGE_CSP),
+            "{what}"
+        );
+        for (name, want) in [
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            ("cache-control", "no-store"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ] {
+            assert_eq!(self.header(name).as_deref(), Some(want), "{what}: {name}");
+        }
+        for name in ["set-cookie", "location", "refresh", "x-hostile"] {
+            assert!(self.header(name).is_none(), "{what}: {name} dropped");
+        }
+        assert_eq!(
+            self.headers
+                .get_all("content-security-policy")
+                .iter()
+                .count(),
+            1,
+            "{what}: the host's CSP only"
+        );
+    }
+}
+
+impl Admin {
+    async fn page(&self, plugin: &str, path_and_query: &str) -> Got {
+        let resp = self
+            .client
+            .get(format!(
+                "{}/api/plugins/{plugin}/pages{path_and_query}",
+                self.base
+            ))
+            .bearer_auth(&self.token)
+            // What a caller has and the plugin must never see.
+            .header("cookie", "session=the-callers")
+            .header("x-forwarded-for", "203.0.113.7")
+            .header("user-agent", "the-callers-browser")
+            .send()
+            .await
+            .unwrap();
+        Got {
+            status: resp.status().as_u16(),
+            headers: resp.headers().clone(),
+            body: resp.text().await.unwrap(),
+        }
+    }
+}
+
+fn runs(registry: &PluginRegistry, id: &str) -> u64 {
+    registry
+        .runs
+        .lock()
+        .unwrap()
+        .get(id)
+        .copied()
+        .unwrap_or_default()
+}
+
+async fn registry() -> (Arc<PluginRegistry>, tempfile::TempDir) {
+    let (registry, dir) = create_plugin_registry().await.unwrap();
+    (Arc::new(registry), dir)
+}
+
+#[tokio::test]
+async fn a_page_reaches_its_plugin_alone_with_none_of_the_callers_headers() {
+    let (registry, _dir) = registry().await;
+    for (name, prefix) in [("a", "/a/"), ("b", "/b/")] {
+        register_adversarial_events(
+            &registry,
+            name,
+            "page-echo",
+            LimitOverrides::default(),
+            &[(EventKind::Request, &pages_under(prefix))],
+        )
+        .await
+        .unwrap();
+    }
+    let admin = serve(&registry).await;
+
+    let got = admin.page("test/a", "/a/review?since=2026-11-01").await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    got.assert_confined("echo");
+    assert_eq!(
+        got.header("content-type").as_deref(),
+        Some("text/plain; charset=utf-8")
+    );
+    let seen = got.body.to_ascii_lowercase();
+    assert!(
+        seen.starts_with("get https://pages.witm.invalid/a/review?since=2026-11-01\n"),
+        "{seen}"
+    );
+    assert!(
+        seen.contains("accept: text/html, text/plain, application/json\n"),
+        "{seen}"
+    );
+    for leaked in [
+        "authorization",
+        "bearer",
+        admin.token.to_ascii_lowercase().as_str(),
+        "cookie",
+        "the-callers",
+        "203.0.113.7",
+        "x-forwarded-for",
+    ] {
+        assert!(!seen.contains(leaked), "{leaked} reached the guest: {seen}");
+    }
+    // The request line and the one fixed header: nothing else.
+    assert_eq!(seen.lines().count(), 2, "{seen}");
+    assert_eq!(
+        (runs(&registry, "test/a"), runs(&registry, "test/b")),
+        (1, 0)
+    );
+
+    // A cannot be made to answer for B's path: its own grant does not
+    // admit it, so it is not run, and B is not asked either.
+    let got = admin.page("test/a", "/b/review").await;
+    assert_eq!((got.status, got.body.as_str()), (404, PAGE_NOT_FOUND));
+    got.assert_confined("A for B's path");
+    assert_eq!(
+        (runs(&registry, "test/a"), runs(&registry, "test/b")),
+        (1, 0)
+    );
+
+    // B's page goes to B; A never sees it.
+    let got = admin.page("test/b", "/b/review").await;
+    assert_eq!(got.status, 200);
+    assert!(
+        got.body
+            .starts_with("GET https://pages.witm.invalid/b/review\n")
+    );
+    assert_eq!(
+        (runs(&registry, "test/a"), runs(&registry, "test/b")),
+        (1, 1)
+    );
+
+    // Out of bounds: no plugin is asked.
+    let long = format!("/a/{}", "x".repeat(1100));
+    let got = admin.page("test/a", &long).await;
+    assert_eq!((got.status, got.body.as_str()), (404, PAGE_NOT_FOUND));
+    let got = admin
+        .page("test/a", &format!("/a/x?{}", "q".repeat(1100)))
+        .await;
+    assert_eq!((got.status, got.body.as_str()), (404, PAGE_NOT_FOUND));
+    assert_eq!(runs(&registry, "test/a"), 1);
+
+    // In the OpenAPI document.
+    let doc = admin
+        .client
+        .get(format!("{}/api/docs/openapi.json", admin.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        doc.contains("/api/plugins/{namespace}/{name}/pages/"),
+        "the page route is documented"
+    );
+}
+
+/// No bearer: 401, from any origin, with nothing of the page in it, and
+/// the plugin not run. The CORS policy lets any origin read the API's
+/// answers, so this 401 is what a web page elsewhere gets: a page needs
+/// the bearer, which a browser never attaches on its own (cookies are not
+/// a credential here).
+#[tokio::test]
+async fn without_the_bearer_a_page_is_401_from_any_origin() {
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .unwrap();
+    let admin = serve(&registry).await;
+    let url = format!("{}/api/plugins/test/a/pages/review", admin.base);
+    for cookie in [None, Some(format!("token={}", admin.token))] {
+        let mut req = admin
+            .client
+            .get(&url)
+            .header("origin", "https://evil.example");
+        if let Some(cookie) = cookie {
+            req = req.header("cookie", cookie);
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), 401);
+        let body = resp.text().await.unwrap();
+        assert!(!body.contains("pages.witm.invalid"), "{body}");
+    }
+    let resp = admin
+        .client
+        .get(&url)
+        .bearer_auth("not-a-token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+    assert_eq!(runs(&registry, "test/a"), 0, "the plugin never ran");
+}
+
+/// No `request` grant admitting the event (one for YouTube only, none at
+/// all), or no such plugin: the same fixed 404, the plugin not run.
+#[tokio::test]
+async fn without_a_grant_admitting_the_page_it_is_404() {
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "youtube",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, "request.host() == 'www.youtube.com'")],
+    )
+    .await
+    .unwrap();
+    register_adversarial_events(
+        &registry,
+        "contentonly",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::InboundContent, "true")],
+    )
+    .await
+    .unwrap();
+    // TODO: a disabled plugin (`deliver_page` checks `enabled`) is not
+    // here: the unsigned fixture cannot be reloaded from the database,
+    // which `set_plugin_enabled` does.
+    let admin = serve(&registry).await;
+    for plugin in ["test/youtube", "test/contentonly", "test/absent"] {
+        let got = admin.page(plugin, "/review").await;
+        assert_eq!(
+            (got.status, got.body.as_str()),
+            (404, PAGE_NOT_FOUND),
+            "{plugin}"
+        );
+        got.assert_confined(plugin);
+        assert_eq!(runs(&registry, plugin), 0, "{plugin} never ran");
+    }
+}
+
+/// What the host lets through of a hostile plugin's answers.
+#[tokio::test]
+async fn a_hostile_plugins_page_gets_through_only_a_typed_body() {
+    let (registry, _dir) = registry().await;
+    let modes = [
+        "hostile",
+        "redirect",
+        "big",
+        "script",
+        "utf7",
+        "stall",
+        "stall-body",
+    ];
+    for mode in modes {
+        // The stalls are given a short time; one of them fails open, which
+        // a page does not (there is nothing to fail open to). The breaker
+        // is on and trips at one failure: a page feeds it nothing.
+        let limits = LimitOverrides {
+            timeout_ms: Some(500),
+            recovery: Some(if mode == "stall" {
+                RecoveryPolicy::FailOpen
+            } else {
+                RecoveryPolicy::FailClosed
+            }),
+            breaker: Some(true),
+            breaker_failures: Some(1),
+            ..LimitOverrides::default()
+        };
+        register_adversarial_events(
+            &registry,
+            mode,
+            &format!("page-{mode}"),
+            limits,
+            &[(EventKind::Request, &pages_under("/"))],
+        )
+        .await
+        .unwrap();
+    }
+    let admin = serve(&registry).await;
+
+    // Its own headers dropped, the host's CSP the only one; the script is
+    // in the body, where `sandbox` keeps it from running.
+    let got = admin.page("test/hostile", "/review").await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    got.assert_confined("hostile");
+    assert_eq!(
+        got.header("content-type").as_deref(),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(got.body.contains("<p>hostile page</p>"));
+
+    // A redirect, a body over 1 MiB, a type outside the list, a charset
+    // other than UTF-8, a `handle` that never returns, a body that never
+    // ends: the fixed 502, and nothing of the plugin's.
+    for mode in &modes[1..] {
+        let started = Instant::now();
+        let got = admin.page(&format!("test/{mode}"), "/review").await;
+        assert_eq!(
+            (got.status, got.body.as_str()),
+            (502, PAGE_FAILED),
+            "{mode}"
+        );
+        got.assert_confined(mode);
+        if mode.starts_with("stall") {
+            // Bounded by the plugin's time, not the client's patience (a
+            // generous ceiling: the subject is that it ends).
+            assert!(started.elapsed() < Duration::from_secs(30), "{mode}");
+        }
+        assert_eq!(
+            runs(&registry, &format!("test/{mode}")),
+            1,
+            "{mode} ran once"
+        );
+    }
+
+    // No page failure was counted toward a breaker, and none is tripped.
+    for mode in modes {
+        let id = format!("test/{mode}");
+        assert_eq!(registry.breakers().tracked(None, &id), 0, "{mode}");
+        assert!(
+            registry.breakers().tripped(&id, Instant::now()).is_empty(),
+            "{mode}"
+        );
+    }
+}
+
+/// A tripped breaker does not stop a page: the operator looking is not
+/// traffic.
+#[tokio::test]
+async fn a_tripped_breaker_does_not_stop_a_page() {
+    use crate::plugins::breaker::{BreakerKey, BreakerSettings, Outcome};
+    use crate::plugins::limits::Cooldown;
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .unwrap();
+    let now = Instant::now();
+    let settings = BreakerSettings {
+        failures: 1,
+        window: Duration::from_secs(60),
+        cooldown: Cooldown::Manual,
+        policy: RecoveryPolicy::FailClosed,
+    };
+    for host in [None, Some("pages.witm.invalid".to_string())] {
+        registry.breakers().record(
+            &BreakerKey {
+                tenant: None,
+                plugin: "test/a".into(),
+                host,
+            },
+            &settings,
+            Outcome::CountedFailure { began: now },
+            now,
+        );
+    }
+    assert!(!registry.breakers().tripped("test/a", now).is_empty());
+    let admin = serve(&registry).await;
+    let got = admin.page("test/a", "/review").await;
+    assert_eq!(got.status, 200, "{}", got.body);
+}

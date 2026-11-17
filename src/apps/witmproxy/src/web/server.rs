@@ -241,6 +241,9 @@ impl WebServer {
                         .post(reset_plugin_breaker)
                         .options(preflight),
                 )
+                // A plugin's pages (`plugin_pages`): an admin resource like
+                // the rest, so behind the same hoops.
+                .push(crate::web::plugin_pages::authenticated_routes())
                 .push(
                     Router::with_path("/api/plugins/{namespace}/{name}")
                         .delete(delete_plugin)
@@ -390,7 +393,7 @@ impl WebServer {
 /// Responds to CORS preflight OPTIONS requests with 204 No Content.
 /// The CORS hoop adds the Access-Control-Allow-* headers automatically.
 #[endpoint]
-async fn preflight(res: &mut salvo::Response) {
+pub(crate) async fn preflight(res: &mut salvo::Response) {
     res.status_code(salvo::http::StatusCode::NO_CONTENT);
 }
 

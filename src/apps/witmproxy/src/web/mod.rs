@@ -6,6 +6,7 @@ pub mod cert_distribution;
 pub mod device_detection;
 pub mod local_operator;
 pub mod management;
+pub mod plugin_pages;
 pub mod server;
 pub mod templates;
 
