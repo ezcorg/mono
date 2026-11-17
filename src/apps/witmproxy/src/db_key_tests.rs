@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::{DbConfig, Instance, KeySourceChoice, key_marker, resolve_key};
 
 /// The process's fake keychain, installed once.
-fn fake() -> Arc<ezdb::MemoryKeychain> {
+pub(crate) fn fake() -> Arc<ezdb::MemoryKeychain> {
     static FAKE: std::sync::OnceLock<Arc<ezdb::MemoryKeychain>> = std::sync::OnceLock::new();
     FAKE.get_or_init(|| {
         let fake = Arc::new(ezdb::MemoryKeychain::default());
@@ -152,7 +152,7 @@ fn a_keychain_recorded_database_with_no_keychain_is_one_error() {
             "{err}"
         );
         assert!(err.contains("witm db key move --to file"), "{err}");
-        assert!(err.contains("not reachable"), "{err}");
+        assert!(err.contains("cannot reach a keychain"), "{err}");
     }
     assert!(
         !dir.path().join(format!("{app}.key")).exists(),

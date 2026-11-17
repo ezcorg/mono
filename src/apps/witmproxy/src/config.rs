@@ -658,9 +658,10 @@ pub struct DbConfig {
 
     /// The database password used to encrypt the local SQLite database
     /// (SQLCipher). If unset, whichever command opens a new database first
-    /// (`witm run`, `witm plugin add`, ...) creates a key in a 0600 key file
-    /// beside it, and every later one uses it; an existing database keeps the
-    /// key source recorded beside it (the keychain, for older installs). Passing
+    /// (`witm run`, `witm plugin add`, ...) creates a key where
+    /// `--db-key-source` says (the keychain when reachable, else a 0600 key
+    /// file beside it), and every later one uses it; an existing database
+    /// keeps the key source recorded beside it (`witm db key show`). Passing
     /// a value on the command line exposes it to shell history and process
     /// listings; pass the bare flag to be prompted instead.
     //
@@ -1898,7 +1899,7 @@ pub struct UpdateScopedConfig {
 
 #[cfg(test)]
 #[path = "db_key_tests.rs"]
-mod db_key_tests;
+pub(crate) mod db_key_tests;
 
 #[cfg(test)]
 mod tests {

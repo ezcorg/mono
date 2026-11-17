@@ -85,3 +85,121 @@ A. One commit each on `wip/m7a`.
 | 6: a token no client reads off Unix | issued on Unix only, TODO for Windows |
 | 8: a stored login hid the operator token | the token wins for this instance's own proxy; `--token` still wins over both |
 | 10: SIGKILL, then start | tested: old token refused, new one in the file, `plugin add` works |
+
+# Mission 8: the database key (A2)
+
+The maintainer's answer to mission 7's question 10: "On a desktop the
+default is the native keychain where one is reachable; there is an option
+to choose (keychain or key file). Keep what made the key file necessary
+working: `witm run` and `witm plugin add` agree on the source, and a
+service started at boot with no keychain still opens its database. An
+existing database follows its recorded source."
+
+## Design
+
+1. **An existing database follows its marker** (`<app>.key-source`:
+   `keychain` or `file`), always; only `witm db key move` changes it. A
+   database with no marker is handled as mission 7 did (a key a source
+   already holds is used and recorded; none is created).
+2. **A new database**: `--db-key-source auto|keychain|file`
+   (`DB_KEY_SOURCE`, `db_key_source` under `[db]`) on every command that
+   opens the database, decided by one function under the marker's `flock`
+   (the one that guards creation), the marker written before the database
+   is first opened. `auto` (default): the keychain if a bounded (2 s)
+   probe finds it reachable (a write read back and removed; on Linux no
+   session bus, no Secret Service or a locked collection that would
+   prompt are "not reachable"; nothing left behind), else the key file.
+   `keychain`: required, an error naming `--db-key-source file` if not
+   reachable. `file`: the `0600` file in the `0700` root, as before.
+3. **Logged once at info by the creator**, with why; later opens at
+   debug.
+4. **A service at boot with no keychain**: a new database gets the file
+   (`auto`), said. An existing `keychain` one fails with one error (whose
+   keychain, why none here, the command that fixes it); never a second
+   key, never a file that does not hold the key.
+5. **`witm db key show`** (the source, never the key) and **`witm db key
+   move --to file|keychain`**: read from the recorded source, write to
+   the other, verify by opening the database with the key read back,
+   update the marker, remove the old copy last; any failure before the
+   marker leaves the old source recorded and holding the key.
+6. Tests as the brief lists them.
+
+## As built
+
+- **One decision**: `config::resolve_key` through
+  `ezdb::resolve_or_create`, which holds the marker's lock while it reads
+  the marker, and, with neither marker nor database, runs the choice (the
+  probe too), creates the key and writes the marker. `KeyPlan` is gone:
+  the same three cases are taken under the lock instead of before it.
+- **The seam**: `ezdb::Keychain` (get, set, delete, and a known reason it
+  is unreachable), `PlatformKeychain` through `keyring`, a process-wide
+  slot (`set_keychain`), and `MemoryKeychain` for tests (every service
+  unreachable until a test opens its own, so other tests still see no
+  keychain; a write can be made to fail). On Linux an unset
+  `DBUS_SESSION_BUS_ADDRESS` is "not reachable" without trying (keyring
+  would try to autolaunch a bus). The probe runs on a thread it abandons
+  after 2 s, so a prompt never blocks the start; its item is a fresh
+  account under the instance's service, removed again (a failed removal
+  counts as not reachable).
+- **The log line**, e.g. `INFO witmproxy::config: the database's key: a key
+  file at …/witmproxy.key: no session bus (DBUS_SESSION_BUS_ADDRESS is
+  unset)`; `the keychain: reachable`; `…: chosen with --db-key-source
+  file`.
+- **The one error** (run here, a marker rewritten to `keychain`):
+
+  ```
+  Error: resolve the database password
+  Caused by:
+      the database at …/witmproxy.db's key is in the keychain of the session that
+      created it (as …/witmproxy.key-source records), and this process cannot
+      reach a keychain: no session bus (DBUS_SESSION_BUS_ADDRESS is unset).
+      Nothing was created or changed. In a desktop session of this user, run
+      `witm db key move --to file` (add the same --instance or --user) …
+  ```
+- **The move decides the interleaving by the lock**, not by refusing a
+  running proxy: it runs under the marker's `flock`, which every command
+  takes to read the marker, so a command started meanwhile waits and then
+  reads the new record; a running proxy holds its key in memory and the
+  database is not re-encrypted (the key moves, not the database), so it
+  is unaffected and its next start reads the new record. Both directions
+  need the keychain reachable (it is read or written); without it the
+  move is refused before anything is touched. A failure before the marker
+  removes the new copy again; a failure removing the old copy leaves the
+  new one recorded and both holding the same key.
+- **`witm db key show`** says the source and where (the file's path, the
+  keychain item `<app>/database`), or that there is no database yet.
+
+Tests: `config/db_key_tests.rs` (fake keychain: `auto` reachable takes
+the keychain and leaves no probe item, a second command agrees whatever
+its flag; `auto` with none takes the file; `file` with a keychain;
+`keychain` with none refused, nothing created; a keychain-recorded
+database with none: the one error, no second key, untouched; six threads
+racing on an empty directory under `file`, `keychain` and `auto`-none,
+one key each round); `cli/db.rs` (the move both ways, the database
+opening after; a failure injected at each of the four steps and a
+keychain refusing the write, each leaving the database openable by what
+the next command resolves; six resolves during a move all get the one
+key; no move without a keychain); `tests/fresh_install.rs` (the real
+binary: both orders under `file` and under `auto` with no keychain,
+which is the service-at-boot case, the creator's log line once; H2's
+racing commands alternating the two; a keychain-recorded database with
+no keychain: one error from `plugin list` and from `run`, the key file,
+database and marker unchanged). None failed first: they test new
+behaviour.
+
+**Not exercised here**: the real Secret Service and the macOS Keychain
+(this VM has no session bus and no Secret Service). On a desktop, the
+maintainer should try:
+
+```sh
+witm plugin list --instance keytest -v      # a new database: "the database's key: the keychain: reachable"
+witm db key move --instance keytest --to file && witm db key show --instance keytest
+env -u DBUS_SESSION_BUS_ADDRESS witm plugin list --instance keytest   # after `move --to keychain`: the one error (Linux)
+```
+
+**Hostile parties.** A plugin, a web page, a remote peer: nothing new;
+none reaches the key, the marker or the CLI. A local process of another
+uid: cannot read the `0600` key file in the `0700` root, nor this user's
+keychain; cannot take the marker's lock file (`0600`) to stall a start.
+The probe's item is this user's, removed at once. The same uid could read
+the key already (file or keychain).

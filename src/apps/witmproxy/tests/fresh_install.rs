@@ -29,13 +29,28 @@ const READY: Duration = Duration::from_secs(90);
 /// One operator's machine: a home directory with nothing in it yet.
 struct Machine {
     home: tempfile::TempDir,
+    /// Set on every command (`DB_KEY_SOURCE=file`, ...).
+    env: Vec<(&'static str, &'static str)>,
 }
 
 impl Machine {
     fn new() -> Self {
+        Self::with_env(&[])
+    }
+
+    fn with_env(env: &[(&'static str, &'static str)]) -> Self {
         Self {
             home: tempfile::tempdir().expect("a temp dir can be made"),
+            env: env.to_vec(),
         }
+    }
+
+    /// The source the database's marker records (`file`, `keychain`).
+    fn key_source(&self) -> String {
+        std::fs::read_to_string(self.root().join("witmproxy.key-source"))
+            .expect("a marker")
+            .trim()
+            .to_string()
     }
 
     /// The instance's data directory (a user instance's root).
@@ -62,6 +77,9 @@ impl Machine {
             .env("UPDATE_AUTO_UPDATE", "false")
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        for (name, value) in &self.env {
+            cmd.env(name, value);
+        }
         cmd
     }
 
@@ -202,9 +220,21 @@ fn noop_plugin() -> String {
 
 /// Add, then run: the database `plugin add` creates is one `witm run` opens,
 /// and `run` still creates the admin account and says its password once.
+/// The sources a new database's key can be created in here: the key file
+/// chosen with `--db-key-source file`, and `auto` with no keychain
+/// reachable (the cleared environment has no session bus), which is what a
+/// service started at boot meets. The keychain is not on this machine: its
+/// cases are in-process (`config::db_key_tests`, `cli::db`).
+const SOURCES: [&[(&str, &str)]; 2] = [&[("DB_KEY_SOURCE", "file")], &[]];
+
 #[tokio::test]
 async fn plugin_add_then_run_on_an_empty_data_directory() {
-    let machine = Machine::new();
+    for env in SOURCES {
+        plugin_add_then_run(Machine::with_env(env)).await;
+    }
+}
+
+async fn plugin_add_then_run(machine: Machine) {
     let plugin = noop_plugin();
 
     let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
@@ -235,6 +265,13 @@ async fn plugin_add_then_run_on_an_empty_data_directory() {
         1,
         "the generated admin password is said, once:\n{printed}"
     );
+    // The key file, whichever way it was chosen; the run that opened what
+    // `plugin add` made did not say it again (that is at debug).
+    assert_eq!(machine.key_source(), "file");
+    assert!(
+        !printed.contains("the database's key:"),
+        "only the creator says the source:\n{printed}"
+    );
 }
 
 /// Run, then add: the CLI of the uid that owns the data directory reaches
@@ -242,10 +279,28 @@ async fn plugin_add_then_run_on_an_empty_data_directory() {
 /// the proxy wrote there; the token is gone when the proxy stops.
 #[tokio::test]
 async fn run_then_plugin_add_on_an_empty_data_directory() {
-    let machine = Machine::new();
+    for env in SOURCES {
+        run_then_plugin_add(Machine::with_env(env)).await;
+    }
+}
+
+async fn run_then_plugin_add(machine: Machine) {
     let plugin = noop_plugin();
 
     let proxy = machine.start_proxy().await;
+    // The creator says where the key went, and why, once.
+    let said = proxy.output();
+    let why = if machine.env.is_empty() {
+        "no session bus"
+    } else {
+        "chosen with --db-key-source file"
+    };
+    assert_eq!(
+        said.matches("the database's key: a key file at").count(),
+        1,
+        "{said}"
+    );
+    assert!(said.contains(why), "{said}");
     let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
     assert!(
         status.success(),
@@ -342,7 +397,7 @@ async fn commands_started_together_on_an_empty_data_directory_agree_on_one_key()
     const AT_ONCE: usize = 4;
     let plugin = noop_plugin();
     for round in 0..ROUNDS {
-        let machine = Machine::new();
+        let machine = Machine::with_env(SOURCES[round % SOURCES.len()]);
         let runs: Vec<_> = (0..AT_ONCE)
             .map(|_| run_command(machine.witm(&["plugin", "list"])))
             .collect();
@@ -601,4 +656,69 @@ async fn a_refused_value_in_the_config_file_is_named() {
         out.contains("breaker_failures") && out.contains(&config.display().to_string()),
         "names the key and the file:\n{out}"
     );
+}
+
+/// A database recorded as `keychain`, opened by a process with no keychain
+/// (a service at boot; here, no session bus): one error that says whose
+/// keychain holds the key, why there is none, and the command that fixes
+/// it; no second key, nothing changed. (Made here by rewriting the marker
+/// of a key-file database: the keychain itself is not on this machine.)
+#[tokio::test]
+async fn a_keychain_recorded_database_with_no_keychain_fails_with_one_error() {
+    let machine = Machine::new();
+    let (status, out) = machine.run_to_end(&["plugin", "list"]).await;
+    assert!(status.success(), "{out}");
+    let root = machine.root();
+    let key = std::fs::read(root.join("witmproxy.key")).expect("the key file");
+    let db = std::fs::read(root.join("witmproxy.db")).expect("the database");
+    std::fs::write(root.join("witmproxy.key-source"), "keychain\n").expect("the marker");
+    for args in [&["plugin", "list"][..], &["db", "key", "show"][..]] {
+        let (status, out) = machine.run_to_end(args).await;
+        if args[0] == "db" {
+            // `show` reads the record only.
+            assert!(status.success() && out.contains("in the keychain"), "{out}");
+            continue;
+        }
+        assert!(!status.success(), "{out}");
+        assert_eq!(out.matches("Error:").count(), 1, "one error:\n{out}");
+        for said in [
+            "keychain of the session that created it",
+            "no session bus",
+            "witm db key move --to file",
+        ] {
+            assert!(out.contains(said), "{said}:\n{out}");
+        }
+    }
+    let proxy_err = machine
+        .witm(&[
+            "run",
+            "--proxy-bind-addr",
+            "127.0.0.1:0",
+            "--web-bind-addr",
+            "127.0.0.1:0",
+        ])
+        .output()
+        .await
+        .expect("witm runs");
+    let out = String::from_utf8_lossy(&proxy_err.stderr).into_owned()
+        + &String::from_utf8_lossy(&proxy_err.stdout);
+    assert!(!proxy_err.status.success(), "{out}");
+    assert!(
+        out.contains("keychain of the session that created it"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read(root.join("witmproxy.key")).expect("kept"),
+        key
+    );
+    assert_eq!(std::fs::read(root.join("witmproxy.db")).expect("kept"), db);
+    assert_eq!(machine.key_source(), "keychain", "the record untouched");
+    let keys = std::fs::read_dir(&root)
+        .expect("the root")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".key"))
+        })
+        .count();
+    assert_eq!(keys, 1, "no second key file");
 }

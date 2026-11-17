@@ -144,12 +144,32 @@ and removes it when it stops (Unix only); a login stored for it does not
 stand in front of it; `witm` uses it only when that file and the directory are its
 own uid's and closed to others (otherwise it warns and names the fix,
 `chmod 700 <dir>`). Other users, other machines, and web pages get nothing
-from it: they log in with `witm auth login` as before. With no
-`--db-password`, a new database's key is created on first use in
-`witmproxy.key` (`0600`) beside the database, never in the keychain (a
-service started at boot cannot reach a login keychain); an existing
-database keeps the source recorded for it, keychain included. One that
-exists with nothing recording its key is refused, not given a new one.
+from it: they log in with `witm auth login` as before.
+
+With no `--db-password`, whichever command first opens a new database
+decides where its key goes, under a lock, and records it beside the
+database (`witmproxy.key-source`); every later command follows that
+record. `--db-key-source auto` (the default, also `DB_KEY_SOURCE`): the
+native keychain if it is reachable (it accepts a write and reads it back
+within 2 s; on Linux the Secret Service on the session bus; a prompt is
+never waited for), else `witmproxy.key` (`0600`) beside the database,
+which is what a service started at boot with no session gets.
+`--db-key-source keychain` fails if there is none; `file` always takes
+the file. The creator logs the choice and why once. A database recorded
+as `keychain` that is opened with no keychain fails with one error that
+names the fix; one that exists with nothing recording its key is
+refused, not given a new one.
+
+```sh
+witm db key show                  # where the key is (never the key)
+witm db key move --to file        # e.g. before running it as a service at boot
+witm db key move --to keychain
+```
+
+The move reads the key from where it is recorded, writes it to the other,
+checks it by opening the database, updates the record and removes the old
+copy last; it needs the keychain reachable either way, and a failure
+leaves the database openable.
 
 ### When a plugin fails: fail closed or fail open
 

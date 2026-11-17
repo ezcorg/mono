@@ -35,6 +35,7 @@ use tracing::{error, info, warn};
 
 pub mod api_client;
 pub mod auth;
+pub mod db;
 pub mod group;
 mod icanhaz;
 pub(crate) mod plugin;
@@ -208,6 +209,9 @@ enum Command {
     /// witm's own flags go after `--`)
     #[conf(serde(rename = "config"))]
     Icanhaz(IcanhazArgs),
+    /// The database's key: where it is and moving it (`witm db key show`,
+    /// `witm db key move --to file|keychain`)
+    Db(db::DbArgs),
 }
 
 /// `witm icanhaz <args>`: the instance's icanhaz settings to find its
@@ -463,6 +467,14 @@ impl Command {
                 a.command.scope().1.verbose,
             ),
             Command::Icanhaz(a) => (Default::default(), Default::default(), a.globals.verbose),
+            Command::Db(a) => {
+                let db::DbCommands::Key(key) = &a.command;
+                (
+                    Default::default(),
+                    Default::default(),
+                    key.command.scope().1.verbose,
+                )
+            }
             Command::Ca(a) => (
                 Default::default(),
                 Default::default(),
@@ -516,6 +528,18 @@ fn mirror_config_for_nested_commands(mut doc: toml::Value) -> toml::Value {
         return doc;
     };
     if let Some(root) = doc.as_table_mut() {
+        // Two levels down: `witm db key show|move`.
+        let db = root
+            .entry("db".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::value::Table::new()));
+        if let Some(db) = db.as_table_mut() {
+            let key = db
+                .entry("key".to_string())
+                .or_insert_with(|| toml::Value::Table(toml::value::Table::new()));
+            if let Some(key) = key.as_table_mut() {
+                key.insert("config".to_string(), config.clone());
+            }
+        }
         for parent in DISPATCHER_COMMANDS {
             let entry = root
                 .entry((*parent).to_string())
@@ -916,6 +940,10 @@ impl Cli {
                 let instance = args.globals.instance();
                 let config = args.config.with_resolved_paths(&instance)?;
                 icanhaz::run(&config, &instance, &args.args).await
+            }
+            Command::Db(args) => {
+                let db::DbCommands::Key(key) = &args.command;
+                db::run(&key.command).await
             }
             Command::Ca(args) => {
                 let (scoped, globals) = args.command.scope();
