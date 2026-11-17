@@ -390,10 +390,15 @@ impl Breakers {
                 }
                 entry.last_counted_end = Some(now);
                 entry.counted.push_back(now);
-                while entry
-                    .counted
-                    .front()
-                    .is_some_and(|t| now.saturating_duration_since(*t) > settings.window)
+                // Only the last `failures` matter, and only within the window.
+                let keep = usize::try_from(settings.failures)
+                    .unwrap_or(usize::MAX)
+                    .max(1);
+                while entry.counted.len() > keep
+                    || entry
+                        .counted
+                        .front()
+                        .is_some_and(|t| now.saturating_duration_since(*t) > settings.window)
                 {
                     entry.counted.pop_front();
                 }
@@ -401,8 +406,11 @@ impl Breakers {
                     || (entry.state == State::Closed
                         && entry.counted.len() as u64 >= settings.failures);
                 if trips {
+                    // A cool-down past what the clock can hold reads as
+                    // `manual` (open until reset): never a panic, never
+                    // shorter than asked.
                     let until = match settings.cooldown {
-                        Cooldown::Secs(s) => Some(now + Duration::from_secs(s)),
+                        Cooldown::Secs(s) => now.checked_add(Duration::from_secs(s)),
                         Cooldown::Manual => None,
                     };
                     entry.state = State::Open { since: now, until };
@@ -847,6 +855,30 @@ mod tests {
             "covered",
             "tripped: evicted last"
         );
+    }
+
+    /// A cool-down too long for the clock reads as `manual`; the record of
+    /// counted failures holds at most `failures` of them.
+    #[test]
+    fn huge_numbers_neither_panic_nor_grow() {
+        let t0 = Instant::now();
+        let s = BreakerSettings {
+            failures: 3,
+            cooldown: Cooldown::Secs(u64::MAX),
+            ..settings(Cooldown::Manual)
+        };
+        let b = Breakers::new();
+        let k = key(None, "a.example");
+        for i in 0..3 {
+            fail(&b, &k, &s, t0, i * 2, i * 2 + 1);
+        }
+        assert_eq!(admitted(&b, &k, t0, 1_000_000), "covered");
+        let tables = b.lock();
+        let entry = tables
+            .get(&(None, PLUGIN.to_string()))
+            .and_then(|t| t.get(&k.host))
+            .expect("tracked");
+        assert!(entry.counted.len() <= 3);
     }
 
     #[test]

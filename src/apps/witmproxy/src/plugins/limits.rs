@@ -93,6 +93,12 @@ impl BreakerMode {
     }
 }
 
+/// The most counted failures a breaker may ask for.
+pub const MAX_BREAKER_FAILURES: u64 = 1_000;
+
+/// The longest window and cool-down, in seconds: a day.
+pub const MAX_BREAKER_SECS: u64 = 86_400;
+
 /// How long a tripped breaker stays open before it lets a probe through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CooldownRepr", into = "CooldownRepr")]
@@ -112,6 +118,9 @@ impl Cooldown {
         }
         match s.parse::<u64>() {
             Ok(0) => Err("a cool-down of zero is refused; use `--breaker off`".to_string()),
+            Ok(n) if n > MAX_BREAKER_SECS => Err(format!(
+                "a cool-down is at most {MAX_BREAKER_SECS} s (a day); for longer, `manual`"
+            )),
             Ok(n) => Ok(Self::Secs(n)),
             Err(_) => Err(format!("`{s}` is neither a number of seconds nor `manual`")),
         }
@@ -453,9 +462,10 @@ impl RecoveryChange {
     /// switch, and zero for the breaker's numbers (zero has meant three
     /// different things across these flags; here it means nothing).
     pub fn parse(words: &RecoveryWords<'_>) -> Result<Self, String> {
-        let positive = |what: &'static str| {
+        let positive = |what: &'static str, max: u64| {
             move |w: &str| match w.parse::<u64>() {
                 Ok(0) => Err(format!("{what} of zero is refused")),
+                Ok(n) if n > max => Err(format!("{what} is at most {max}")),
                 Ok(n) => Ok(n),
                 Err(_) => Err(format!("{what}: `{w}` is not a number or `inherit`")),
             }
@@ -483,11 +493,11 @@ impl RecoveryChange {
             })?,
             breaker_failures: Setting::parse_with(
                 words.breaker_failures,
-                positive("a failure count"),
+                positive("a failure count", MAX_BREAKER_FAILURES),
             )?,
             breaker_window_secs: Setting::parse_with(
                 words.breaker_window_secs,
-                positive("a window"),
+                positive("a window", MAX_BREAKER_SECS),
             )?,
             breaker_cooldown: Setting::parse_with(words.breaker_cooldown_secs, Cooldown::parse)?,
         })
@@ -945,6 +955,18 @@ mod tests {
             },
             RecoveryWords {
                 breaker: Some("maybe"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker_failures: Some("1001"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker_window_secs: Some("86401"),
+                ..Default::default()
+            },
+            RecoveryWords {
+                breaker_cooldown_secs: Some("18446744073709551615"),
                 ..Default::default()
             },
         ] {

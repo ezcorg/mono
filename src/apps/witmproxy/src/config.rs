@@ -1092,11 +1092,12 @@ impl PluginConfig {
     /// breaker number of zero and a breaker mode it does not know.
     pub fn resolved_limits(&self) -> anyhow::Result<crate::plugins::limits::ResolvedLimits> {
         use crate::plugins::limits::{BreakerMode, Cooldown};
-        if self.breaker_failures == 0 {
-            anyhow::bail!("--plugin-breaker-failures must be at least 1");
+        use crate::plugins::limits::{MAX_BREAKER_FAILURES, MAX_BREAKER_SECS};
+        if !(1..=MAX_BREAKER_FAILURES).contains(&self.breaker_failures) {
+            anyhow::bail!("--plugin-breaker-failures must be 1 to {MAX_BREAKER_FAILURES}");
         }
-        if self.breaker_window_secs == 0 {
-            anyhow::bail!("--plugin-breaker-window-secs must be at least 1");
+        if !(1..=MAX_BREAKER_SECS).contains(&self.breaker_window_secs) {
+            anyhow::bail!("--plugin-breaker-window-secs must be 1 to {MAX_BREAKER_SECS}");
         }
         let breaker = BreakerMode::parse(&self.breaker).ok_or_else(|| {
             anyhow::anyhow!(
