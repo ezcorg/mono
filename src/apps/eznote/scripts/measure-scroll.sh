@@ -67,6 +67,7 @@ note=$home/Documents/eznote/long-note.md
     printf '\n## Section %s\n\n' "$i"
     for _ in 1 2 3; do printf 'A paragraph of prose that wraps over a line or two, with **bold**, *italic* and a [[link]]. '; done
     printf '\n\n- an item\n- another item\n  - nested\n\n'
+    # shellcheck disable=SC2016 # backticks are the note's text
     printf '```ts\nexport function f%s(x: number): number {\n  const y = x * %s\n  return y + 1\n}\n```\n' "$i" "$i"
     if [ $((i % 4)) -eq 0 ]; then printf '\n![an image](attachments/picture.svg)\n'; fi
     if [ $((i % 5)) -eq 0 ]; then printf '\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n'; fi
