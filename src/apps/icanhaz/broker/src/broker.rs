@@ -941,6 +941,16 @@ struct Writer {
     unclaimed: Arc<Mutex<Unclaimed>>,
 }
 
+/// A row key as a log line may show it: a grant's row is keyed by its
+/// bearer token (`grant:<token>`), a credential no log line names (S1), so
+/// it shows as `grant:<handle>`; any other key as it is.
+fn logged_key(key: &str) -> String {
+    match key.strip_prefix("grant:") {
+        Some(token) => format!("grant:{}", grant_handle(token)),
+        None => key.to_string(),
+    }
+}
+
 /// What a reply says when its write did not land: the change stands in
 /// memory but would not survive a restart.
 pub fn not_persisted(reason: &str) -> Denied {
@@ -961,14 +971,14 @@ impl Writer {
                     WriteOp::Set(key, value, done) => {
                         let res = store.state_set("broker", &key, &value).await;
                         if let Err(err) = &res {
-                            tracing::warn!(?err, key, "could not persist a grant");
+                            tracing::warn!(?err, key = %logged_key(&key), "could not persist a grant");
                         }
                         (res.map(drop), done)
                     }
                     WriteOp::Delete(key, done) => {
                         let res = store.state_delete("broker", &key).await;
                         if let Err(err) = &res {
-                            tracing::warn!(?err, key, "could not delete a persisted grant");
+                            tracing::warn!(?err, key = %logged_key(&key), "could not delete a persisted grant");
                         }
                         (res.map(drop), done)
                     }
@@ -2150,7 +2160,7 @@ impl<K: GrantKind> GrantStore<K> {
             }
         }
         for t in fail_closed {
-            tracing::warn!(token = %t, "a descendant could not be rescoped; revoked");
+            tracing::warn!(grant = %grant_handle(&t), "a descendant could not be rescoped; revoked");
             self.revoke(&t);
         }
         Ok(())
@@ -2467,7 +2477,7 @@ impl<K: GrantKind> GrantStore<K> {
             .as_deref()
             .is_some_and(|p| self.depth_of(p) >= MAX_LINEAGE_DEPTH)
         {
-            tracing::warn!(token, "a persisted grant is narrowed too deep; dropped");
+            tracing::warn!(grant = %grant_handle(token), "a persisted grant is narrowed too deep; dropped");
             return None;
         }
         // The scope entry, as for issuing: a persisted scope with no
@@ -2482,7 +2492,7 @@ impl<K: GrantKind> GrantStore<K> {
                 row.scope = scope;
             }
             Err(err) => {
-                tracing::warn!(%err, token, "a persisted scope has no canonical form; dropped");
+                tracing::warn!(%err, grant = %grant_handle(token), "a persisted scope has no canonical form; dropped");
                 return None;
             }
         }
@@ -2502,7 +2512,7 @@ impl<K: GrantKind> GrantStore<K> {
                         Err(err) => {
                             tracing::warn!(
                                 ?err,
-                                token,
+                                grant = %grant_handle(token),
                                 "a persisted child no longer mints under its parent; dropped"
                             );
                             return None;
@@ -2515,7 +2525,7 @@ impl<K: GrantKind> GrantStore<K> {
             Err(denied) => {
                 tracing::warn!(
                     ?denied,
-                    token,
+                    grant = %grant_handle(token),
                     "a persisted grant can no longer be admitted; dropped"
                 );
                 return None;
@@ -6199,6 +6209,127 @@ mod tests {
         };
         assert!(!decides(register("witmproxy")).await);
         assert!(!decides(register("squatter")).await);
+    }
+
+    /// A shared buffer a test's log lines are written to.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// S1: a bearer token is a credential, and no log line names one (the
+    /// rule mission 6 made for witmproxy). The broker's warnings name the
+    /// grant by its handle instead: here a rescope whose descendant cannot
+    /// be rescoped (its instance gone) and the restore of a persisted row
+    /// that can no longer be admitted. As found, both logged the token.
+    #[tokio::test]
+    async fn no_log_line_names_a_token() {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        // A second live dispatcher, so a callsite another test's thread hit
+        // first is asked again here (see the host's annotate log test).
+        let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+        let kind = CapabilityKind::Process(ProcessRequest {
+            image: "echo".into(),
+            args: vec![],
+            guest_chooses_argv: true,
+        });
+
+        // A rescope that warns: the child's instance is gone.
+        let store = GrantStore::shared();
+        let (parent, child) = {
+            let mut s = store.lock().unwrap();
+            let parent = s
+                .issue_scoped(
+                    kind.clone(),
+                    EzScope::allow("true"),
+                    "process (echo)".into(),
+                    Duration::from_secs(600),
+                    anonymous_principal(),
+                )
+                .unwrap();
+            let child = s
+                .narrow_grant(&parent, Narrowing::allow("size(call.args.args) < 3"))
+                .unwrap();
+            let id = s.grants[&child].instance.clone().expect("an instance");
+            s.membranes.revoke(&kind.env_key(), &id);
+            s.rescope(&parent, &Narrowing::allow("size(call.args.args) < 2"))
+                .unwrap();
+            (parent, child)
+        };
+
+        // The restore of a row whose scope no longer compiles.
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let db = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .unwrap();
+        let key = Keypair::generate().unwrap();
+        let before = GrantStore::shared();
+        before.lock().unwrap().set_identity(key.clone());
+        GrantStore::restore(&before, &db).await;
+        let persisted = before.lock().unwrap().issue(
+            kind.clone(),
+            "process (echo)".into(),
+            Duration::from_secs(600),
+            anonymous_principal(),
+        );
+        before
+            .lock()
+            .unwrap()
+            .certify(
+                &persisted,
+                Audience::Any,
+                Duration::from_secs(300),
+                Narrowing::allow("true"),
+            )
+            .unwrap();
+        GrantStore::flushed(&before).await.unwrap();
+        let row_key = format!("grant:{persisted}");
+        let mut row: serde_json::Value = serde_json::from_slice(
+            &db.state_get("broker", &row_key)
+                .await
+                .unwrap()
+                .expect("the row is there"),
+        )
+        .unwrap();
+        row["scope"]["allow"] = "no_such_variable == 1".into();
+        db.state_set("broker", &row_key, &serde_json::to_vec(&row).unwrap())
+            .await
+            .unwrap();
+        let after = GrantStore::shared();
+        after.lock().unwrap().set_identity(key);
+        GrantStore::restore(&after, &db).await;
+        assert!(after.lock().unwrap().validate_process(&persisted).is_err());
+
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("could not be rescoped"), "{log}");
+        assert!(log.contains("can no longer be admitted"), "{log}");
+        for token in [&parent, &child, &persisted] {
+            assert!(!log.contains(token.as_str()), "a token in the log: {log}");
+        }
+        assert!(log.contains(&grant_handle(&child)), "{log}");
+        assert!(log.contains(&grant_handle(&persisted)), "{log}");
+        // The writer's failures name a grant's row by its handle too.
+        assert_eq!(
+            logged_key(&row_key),
+            format!("grant:{}", grant_handle(&persisted))
+        );
+        assert_eq!(logged_key("feed-revision"), "feed-revision");
     }
 
     /// A certified grant persists; after a "restart" (a fresh store with the

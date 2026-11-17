@@ -4253,6 +4253,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "wit-component 0.254.0",
  "wit-parser 0.254.0",
