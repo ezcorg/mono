@@ -9,6 +9,10 @@ use tracing::{debug, warn};
 use crate::config::AuthConfig;
 use crate::web::local_operator::LocalOperator;
 
+/// The depot key `jwt_auth` sets when the bearer was the local operator
+/// token.
+pub const LOCAL_OPERATOR_MARK: &str = "local_operator";
+
 /// JWT claims for witmproxy management tokens.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
@@ -149,6 +153,9 @@ pub async fn jwt_auth(
         debug!("local operator token accepted for tenant: {}", claims.sub);
         depot.insert("tenant_id", claims.sub.clone());
         depot.insert("claims", claims);
+        // Read by `acl_check` for what only the proxy's operator may do
+        // (a plugin-wide page).
+        depot.insert(LOCAL_OPERATOR_MARK, true);
         return;
     }
 

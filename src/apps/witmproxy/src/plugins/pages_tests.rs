@@ -41,6 +41,11 @@ struct Admin {
     /// (`plugins:*:pages`, denied `plugins:test/a:pages`).
     reader: String,
     denied: String,
+    /// `t-scoped`: `plugins:*:*` and its own tenant only; and the local
+    /// operator's token (account `t-op`, `plugins:*:pages`).
+    scoped: String,
+    operator: String,
+    _operator: (tempfile::TempDir, crate::web::local_operator::IssuedToken),
     /// The web server's CA, as the CLI trusts the local daemon's.
     root: reqwest::Certificate,
     _server: WebServer,
@@ -74,6 +79,34 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:pages")
         .await
         .expect("a permission");
+    // A page is plugin-wide: reading it needs reading every tenant (H7-2).
+    Group::add_permission(&pool, "p1t", "g-admin", "grant", "tenants:*:read")
+        .await
+        .expect("a permission");
+    // One tenant's principal with every plugin right: not the operator.
+    for (id, group, perms) in [
+        (
+            "t-scoped",
+            "g-scoped",
+            &["plugins:*:*", "tenants:t-scoped:read"][..],
+        ),
+        // The local operator's account, with `pages` only: it is the
+        // operator, so it needs no read on the tenants.
+        ("t-op", "g-op", &["plugins:*:pages"][..]),
+    ] {
+        Tenant::create(&pool, id, id, None, None, None, None)
+            .await
+            .expect("a tenant");
+        Group::create(&pool, group, group, "")
+            .await
+            .expect("a group");
+        Group::add_member(&pool, group, id).await.expect("a member");
+        for (n, perm) in perms.iter().enumerate() {
+            Group::add_permission(&pool, &format!("{group}-{n}"), group, "grant", perm)
+                .await
+                .expect("a permission");
+        }
+    }
     // A reader of plugin metadata, which is not reading their pages.
     Tenant::create(
         &pool,
@@ -119,13 +152,28 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     Group::add_permission(&pool, "p4", "g-denied", "deny", "plugins:test/a:pages")
         .await
         .expect("a permission");
+    Group::add_permission(&pool, "p5", "g-denied", "grant", "tenants:*:read")
+        .await
+        .expect("a permission");
+    let operator_dir = tempfile::tempdir().expect("a directory");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(operator_dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("private");
+    }
+    let (operator, issued) =
+        crate::web::local_operator::issue(operator_dir.path(), "t-op", None).expect("issued");
+    let operator_token = crate::web::local_operator::read(operator_dir.path())
+        .expect("read")
+        .expect("a token");
     let root = reqwest::Certificate::from_der(
         &ca.get_root_certificate_der()
             .expect("the test fixture works"),
     )
     .expect("the test fixture works");
-    let mut server =
-        WebServer::new(ca, Some(Arc::clone(registry)), config).with_db_pool(pool.clone());
+    let mut server = WebServer::new(ca, Some(Arc::clone(registry)), config)
+        .with_db_pool(pool.clone())
+        .with_local_operator(operator);
     server.start().await.expect("the test fixture works");
     let base = format!(
         "https://{}",
@@ -150,6 +198,10 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
             SECRET,
         )
         .expect("a token"),
+        scoped: create_token(&Claims::new("t-scoped", None, "witmproxy", 3600), SECRET)
+            .expect("a token"),
+        operator: operator_token,
+        _operator: (operator_dir, issued),
         root,
         _server: server,
     }
@@ -1003,4 +1055,45 @@ async fn at_most_four_page_runs_of_a_plugin_at_once() {
         assert_eq!(run.await.expect("joined"), 502, "a stall is the 502");
     }
     assert_eq!(runs(&registry, "test/stall"), 4, "the fifth never ran");
+}
+
+/// Host review H7-2: a page is plugin-wide (ytfilter's lists removals
+/// from every tenant's traffic), so it is the whole proxy's operator's: a
+/// principal scoped to one tenant is refused the page and the ticket even
+/// with `plugins:*:*`; `pages` with `tenants:*:read`, or the local
+/// operator, is served.
+#[tokio::test]
+async fn a_tenant_scoped_principal_does_not_read_a_plugin_wide_page() {
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .expect("registers");
+    let admin = serve(&registry).await;
+    let page = format!("{}/api/plugins/test/a/pages/review", admin.base);
+    let tickets = format!("{}/api/plugins/test/a/pages/tickets", admin.base);
+    let body = serde_json::json!({"path": "review"});
+    let get = |token: String| {
+        let req = admin.client.get(&page).bearer_auth(token);
+        async move { req.send().await.expect("sent").status().as_u16() }
+    };
+    let ticket = |token: String| {
+        let req = admin.client.post(&tickets).bearer_auth(token).json(&body);
+        async move { req.send().await.expect("sent").status().as_u16() }
+    };
+    assert_eq!(
+        get(admin.scoped.clone()).await,
+        403,
+        "one tenant's: no page"
+    );
+    assert_eq!(ticket(admin.scoped.clone()).await, 403, "nor a ticket");
+    assert_eq!(runs(&registry, "test/a"), 0);
+    assert_eq!(get(admin.token.clone()).await, 200, "every tenant's reader");
+    assert_eq!(get(admin.operator.clone()).await, 200, "the local operator");
+    assert_eq!(ticket(admin.operator.clone()).await, 200);
 }

@@ -98,7 +98,21 @@ pub async fn acl_check(
         permissions.len()
     );
 
-    if acl::evaluate(&permissions, &resource) {
+    // A plugin's page is plugin-wide (its storage holds every tenant's
+    // traffic's), so it is the whole proxy's operator's to read: besides
+    // `pages` on the plugin, read on every tenant (the rule a breaker's
+    // anonymous hosts are shown by), or the local operator (host review
+    // H7-2). A principal scoped to one tenant is refused.
+    let operator = depot
+        .get::<bool>(crate::web::auth::LOCAL_OPERATOR_MARK)
+        .is_ok_and(|b| *b);
+    let wide_enough = resource.action != acl::Action::Pages
+        || operator
+        || acl::evaluate(
+            &permissions,
+            &acl::Resource::all(acl::Kind::Tenants, acl::Action::Read),
+        );
+    if wide_enough && acl::evaluate(&permissions, &resource) {
         debug!("ACL granted: {} -> {}", tenant_id, resource);
         // Store permissions in depot for potential further use
         depot.insert("acl_permissions", permissions);
