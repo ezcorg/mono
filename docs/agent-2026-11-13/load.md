@@ -25,3 +25,26 @@ Load average sampled every 30 s across the run; other builders were working too.
 | 1 | `ed7305c5` | 493 + 7 failed (stopped) | 136 + 1 failed (stopped) | 57, 15, 1 | 4 ytfilter e2e, 3 `provided_tests` (daemon ready > 30 s), broker persistence: last two fixed | 28 / 65 |
 | 2 | `2d3066ba` | 500, 507, 8, ok | 42, 27, 137, 26, 190; 21, 8, 5, 3, 3 | 57, 15, 1 | none | 18 / 37 |
 | 3 | `15877de6` (docs only since 2) | 500, 507, 8, ok | 42, 27, 137, 26, 190; 21, 8, 5, 3, 3 | 57, 15, 1 | none | 24 / 52 |
+
+## The ytfilter end-to-end tests (`16b27ad1`)
+
+What run 1's four failures waited on, and what they wait on now
+(`plugins/ytfilter_tests.rs`):
+
+- The file's own `within` (10 s): `test_utils::within`; the settings and rubric calls: `EVENT_DEADLINE`.
+- `DAEMON_DEADLINE` 8 s (a 45-item batch was cut under load and never decided): 60 s, with the plugin's event timeout raised to match (`witmproxy_over_limited`).
+- `Fallbacks` (a pass that fell back passed): gone. A filtering pass is `settled`: one load to ask (filtered, or failing open with only what should go gone and no notice), the served work waited on, the next load asserted outright. The plugin's own wait (six seconds at most) is its own; the fail-open path is one test, `an_answer_not_ready_within_the_wait_fails_open`, certain at `deadline-ms` 0.
+- The cap test slept to the next minute and expected four ids gone: it reads the minute's count (`s/asks`) at the cap and the cap's notice on each load, whichever minute; a seen video is asked at a cap of 0.
+- The spent budget looped three loads: one load, the work waited on, one assertion.
+- "the warm-up's rubric is kept": the warm-up's first load could be `pending`; `set_up` loads it again once decided.
+
+Proof: the ytfilter tests five times in a row beside a release build of
+witmproxy looping in its own target directory, load sampled every 30 s:
+8 passed each time (27, 16, 17, 17, 38 s); load 5.7 to 26.9, mean 12
+(lighter than run 1's 28 to 65: the other builders were quiet). Then
+`check-witmproxy.sh`: 517 and 524 (1 ignored each), 8, packaged ok.
+
+Left: under heavy load a stored lookup queued behind a busy daemon can
+outlast the plugin's two-second allowance and read as `unreachable`
+(SESSION.md); the slow-answers test, at `deadline-ms` 1, is the one most
+exposed to it.
