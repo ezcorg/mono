@@ -26,6 +26,31 @@ resolve and create notes, what links to a note is listed under it, renaming
 a note rewrites every link to it, and each note is given a stable `id:` in
 its front matter the first time it is opened.
 
+## What of the editor is on
+
+Every feature `@joinezco/markdown-editor` offers a host is on in eznote,
+except where the table says why not (m8 D1). "Checked" is in the
+release build under Xvfb (WebKitGTK 2.52), shots in the mission's
+hand-off (`D1-*-after.png`). `--read-only` turns off what writes
+(autosave, ids, the version log, stand-in files, terminals).
+
+| Feature | On | Notes |
+|---|---|---|
+| Comments (threads as documents, the tag in the line, the card, the panel ⌘⇧M, reactions) | yes | behind the library's switch until it ships (`comments-feature.ts`): eznote calls `enableComments()` before any editor is made; written as the local user (`comments.author`), reactions in the vault's state. Checked: tag, card, reply field |
+| History (⌥⌘Y / Ctrl+Alt+Y: versions beside the note, restore, undo) | yes | reads the vault's version log; checked |
+| Link previews (cards under a URL, on hover, in the link popover) | yes | fetched by the Rust side (`link_preview`); the CSP's `img-src https:` shows the image. Checked (example.org) |
+| Embeds: video, audio, providers' players behind a card | yes | the card is drawn without fetching; a pressed card loads the player in a frame (`frame-src https:`). The card checked; the player not (this machine's network re-signs TLS, which WebKit refuses) |
+| Terminal (```` ```terminal ````) | yes | the login shell in a PTY (`terminal:default`); checked |
+| Doodle (```` ```doodle file.svg ````) | yes | checked (sheet and tools) |
+| Code blocks, language servers, stand-in files, tabs of fences | yes | the TypeScript server starts on a fence's first focus |
+| Outline, file tree (⌘⇧E), the rail and its fold (⌘⌥B) | yes | checked |
+| Backlinks under the note (⌘⇧L) | yes | the vault's link index; checked |
+| Settings (the field's `settings` mode, `.settings/` files) | yes | checked |
+| The reader's style sheet (`editor.css`, the setting "The note › Css") | yes | a setting; nothing for the host to do |
+| Math, footnotes, callouts, images (pasted into `attachments/`), front matter and ids, emoji, slash commands, the selection, block and link menus, path completion, typing replacements, folding, the conflict notice | yes | the library's defaults; math, footnote and callout checked |
+| Sharing and live mode ("Share this note…", "Edit live") | no | needs a transport to the peers, which the app has none of: the demo's are its dev server's WebSocket relay and iroh-web over the internet's relays (`?iroh`), neither wired into the Tauri shell (an iroh endpoint on the Rust side is the way; not built) |
+| Prose actions (rewrite, summarize, continue) | no | needs a model (`inference`): icanhaz's inference capability or a provider's API; the Tauri shell has no such host (and no key store for one) |
+
 ## The command line
 
 ```

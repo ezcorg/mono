@@ -16,6 +16,13 @@ import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
 import { ThemeToggle, WindowChrome, isMac, windowHandles, type ThemeMode } from "./lib/window-chrome";
 import "./App.css";
+// The comments work is behind the library's switch until it ships
+// (comments-feature.ts): eznote turns it on, as the demo does (m8 D1:
+// "Enable every available markdown-editor feature"). Before any editor
+// is made.
+import { enableComments } from "@joinezco/markdown-editor/extensions/comments-feature";
+
+enableComments();
 
 /** System-wide hotkey that summons the window and opens a fresh scratch note. */
 const SCRATCH_SHORTCUT = "CommandOrControl+Alt+N";
