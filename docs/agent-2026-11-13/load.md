@@ -24,4 +24,4 @@ Load average sampled every 30 s across the run; other builders were working too.
 |---|---|---|---|---|---|---|
 | 1 | `ed7305c5` | 493 + 7 failed (stopped) | 136 + 1 failed (stopped) | 57, 15, 1 | 4 ytfilter e2e, 3 `provided_tests` (daemon ready > 30 s), broker persistence: last two fixed | 28 / 65 |
 | 2 | `2d3066ba` | 500, 507, 8, ok | 42, 27, 137, 26, 190; 21, 8, 5, 3, 3 | 57, 15, 1 | none | 18 / 37 |
-| 3 | RUN3 | RUN3 | RUN3 | RUN3 | RUN3 | RUN3 |
+| 3 | `15877de6` (docs only since 2) | 500, 507, 8, ok | 42, 27, 137, 26, 190; 21, 8, 5, 3, 3 | 57, 15, 1 | none | 24 / 52 |
