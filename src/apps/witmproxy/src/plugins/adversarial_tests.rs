@@ -331,6 +331,50 @@ pub(super) async fn register_adversarial_scoped(
     registry.register_plugin_for_test(plugin).await
 }
 
+/// [`register_adversarial_named`] as another publisher's plugin: the same
+/// id, `publickey` as its key, so another subject.
+pub(super) async fn register_adversarial_signed(
+    registry: &crate::PluginRegistry,
+    publickey: Vec<u8>,
+    limits: LimitOverrides,
+) -> Result<crate::plugins::registry::Installed> {
+    let component_bytes = std::fs::read(adversarial_component_path()?)?;
+    let component = Some(wasmtime::component::Component::from_binary(
+        &registry.runtime.engine,
+        &component_bytes,
+    )?);
+    let plugin = WitmPlugin {
+        limits,
+        namespace: "test".into(),
+        name: "adversarial".into(),
+        version: "0.0.2".into(),
+        author: "test".into(),
+        description: "hostile".into(),
+        license: "AGPL-3.0-only".into(),
+        url: "https://example.invalid".into(),
+        publickey,
+        enabled: true,
+        capabilities: vec![Capability {
+            granted: true,
+            inner: WitCapability {
+                kind: CapabilityKind::HandleEvent(EventKind::InboundContent),
+                scope: Scope {
+                    when: "true".into(),
+                    allow: "true".into(),
+                },
+            },
+            when: None,
+            token: None,
+        }],
+        metadata: std::collections::HashMap::new(),
+        input_schema: vec![],
+        configuration: vec![],
+        component,
+        component_bytes,
+    };
+    registry.register_plugin_for_test_reporting(plugin).await
+}
+
 /// Assert the registered plugin actually matches the event about to be sent.
 ///
 /// Guards against the failure mode these tests hit during development: with no

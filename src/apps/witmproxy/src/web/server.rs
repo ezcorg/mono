@@ -574,57 +574,41 @@ async fn upsert_plugin(
         return;
     }
 
-    // The policy asked for, over what an earlier install stored, in the row
-    // the install writes: no event runs under the global policy first.
-    let mut notice = String::new();
-    if !change.is_empty() {
-        let stored = match crate::plugins::registry::stored_overrides(
-            &registry.db,
-            &plugin.namespace,
-            &plugin.name,
-        )
-        .await
-        {
-            Ok(stored) => stored.unwrap_or_default(),
-            Err(e) => {
-                warn!("Failed to read the plugin's stored limits: {e:#}");
-                registry.discard_plugin(plugin).await;
-                res.status_code(salvo::http::StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(salvo::writing::Text::Plain(
-                    "Failed to read the plugin's limits",
-                ));
-                return;
-            }
-        };
-        let mut overrides = stored;
-        change.apply(&mut overrides);
-        plugin.limits = overrides;
-        if overrides.resolve(registry.global_limits()).recovery
-            == crate::plugins::limits::RecoveryPolicy::FailOpen
-        {
-            notice = format!("\n{}", crate::plugins::limits::FAIL_OPEN_NOTICE);
-        }
-    }
+    // The policy asked for goes over what an earlier install of the same
+    // publisher stored (the registry merges it), in the row the install
+    // writes: no event runs under the global policy first.
+    change.apply(&mut plugin.limits);
+    let plugin_id = plugin.id();
 
     // What was granted, said (m70): in a daemon witmproxy owns the install
     // is the consent, so the operator sees what that consent was.
     let decided = crate::plugins::decisions::decision_lines(&plugin, registry.mirror().is_some());
-    let result = registry.register_plugin(plugin).await;
+    let result = registry.register_plugin_reporting(plugin).await;
     match result {
-        Ok(_) => {
+        Ok(installed) => {
+            let mut said = format!("Plugin added/updated successfully\n{}", decided.join("\n"));
+            if installed.dropped_overrides {
+                said.push('\n');
+                said.push_str(crate::plugins::registry::DROPPED_OVERRIDES_NOTICE);
+            }
+            let fails_open = registry.plugins().get(&plugin_id).is_some_and(|p| {
+                registry
+                    .overrides_of(p)
+                    .resolve(registry.global_limits())
+                    .recovery
+                    == crate::plugins::limits::RecoveryPolicy::FailOpen
+            });
+            if fails_open {
+                said.push('\n');
+                said.push_str(crate::plugins::limits::FAIL_OPEN_NOTICE);
+            }
             res.status_code(salvo::http::StatusCode::OK);
-            res.render(salvo::writing::Text::Plain(format!(
-                "Plugin added/updated successfully\n{}{notice}",
-                decided.join("\n")
-            )));
+            res.render(salvo::writing::Text::Plain(said));
         }
         Err(e) => {
-            warn!("Failed to add/update plugin: {}", e);
+            warn!("Failed to add/update plugin: {e:#}");
             res.status_code(salvo::http::StatusCode::INTERNAL_SERVER_ERROR);
-            res.render(salvo::writing::Text::Plain(format!(
-                "Failed to add/update plugin: {}",
-                e
-            )));
+            res.render(salvo::writing::Text::Plain("Failed to add/update plugin"));
         }
     }
 }

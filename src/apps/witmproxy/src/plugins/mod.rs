@@ -589,24 +589,20 @@ impl Insert for WitmPlugin {
         let mut tx: Transaction<'_, Sqlite> =
             db.pool.begin().await.context("begin writing the plugin")?;
 
-        // Re-installing a plugin (an upgrade, say) must not silently discard an
-        // operator's per-plugin limit overrides: that would quietly widen the
-        // blast radius of the very plugin someone had deliberately constrained.
-        // `INSERT OR REPLACE` writes a whole new row, so the stored value is
-        // carried forward (read before the row is replaced) unless this
-        // instance is itself carrying overrides.
-        let limits = if self.limits.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&self.limits).context("serialize the plugin's limits")?)
-        };
+        // The limits are written as they are: the registry has already
+        // carried a same-publisher row's overrides over into them (or dropped
+        // another publisher's), see `PluginRegistry::register_plugin`. An
+        // insert that kept the old row's value regardless left the running
+        // plugin with none (it was built with none) and handed one
+        // publisher's policy to another's plugin.
+        let limits =
+            serde_json::to_string(&self.limits).context("serialize the plugin's limits")?;
 
         // Insert or replace into plugins table (triggers on delete for related tables)
         query(
             "
             INSERT OR REPLACE INTO plugins (namespace, name, version, author, description, license, url, publickey, enabled, component, limits)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                COALESCE(?, (SELECT limits FROM plugins WHERE namespace = ? AND name = ?), '{}'))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ",
         )
         .bind(self.namespace.clone())
@@ -620,8 +616,6 @@ impl Insert for WitmPlugin {
         .bind(self.enabled)
         .bind(self.component_bytes.clone())
         .bind(limits)
-        .bind(self.namespace.clone())
-        .bind(self.name.clone())
         .execute(&mut *tx)
         .await
         .context("write the plugin's row")?;

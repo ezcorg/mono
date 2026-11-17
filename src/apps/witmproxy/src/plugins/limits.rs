@@ -302,6 +302,39 @@ impl LimitOverrides {
         *self == Self::default()
     }
 
+    /// These overrides, with `base`'s for every dimension these leave
+    /// unset: what an install carrying `self` keeps of the stored `base`.
+    pub fn over(&self, base: &LimitOverrides) -> LimitOverrides {
+        LimitOverrides {
+            max_fuel: self.max_fuel.or(base.max_fuel),
+            max_memory_mb: self.max_memory_mb.or(base.max_memory_mb),
+            timeout_ms: self.timeout_ms.or(base.timeout_ms),
+            max_table_elements: self.max_table_elements.or(base.max_table_elements),
+            max_instances: self.max_instances.or(base.max_instances),
+            max_local_storage_bytes: self
+                .max_local_storage_bytes
+                .or(base.max_local_storage_bytes),
+            max_local_storage_keys: self.max_local_storage_keys.or(base.max_local_storage_keys),
+            max_log_bytes_per_event: self
+                .max_log_bytes_per_event
+                .or(base.max_log_bytes_per_event),
+            max_log_messages_per_event: self
+                .max_log_messages_per_event
+                .or(base.max_log_messages_per_event),
+            max_response_body_bytes: self
+                .max_response_body_bytes
+                .or(base.max_response_body_bytes),
+            max_event_recovery_buffer_bytes: self
+                .max_event_recovery_buffer_bytes
+                .or(base.max_event_recovery_buffer_bytes),
+            recovery: self.recovery.or(base.recovery),
+            breaker: self.breaker.or(base.breaker),
+            breaker_failures: self.breaker_failures.or(base.breaker_failures),
+            breaker_window_secs: self.breaker_window_secs.or(base.breaker_window_secs),
+            breaker_cooldown: self.breaker_cooldown.or(base.breaker_cooldown),
+        }
+    }
+
     /// Apply these overrides on top of a global baseline.
     pub fn resolve(&self, global: &ResolvedLimits) -> ResolvedLimits {
         ResolvedLimits {

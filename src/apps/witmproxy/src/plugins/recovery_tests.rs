@@ -542,3 +542,56 @@ async fn a_fail_closed_plugin_allocates_no_recording() -> Result<()> {
     }
     Ok(())
 }
+
+// ==============================================================================
+// The code critique of the first pass
+// ==============================================================================
+
+/// Critique 1: an update without `?recovery=` keeps the stored policy in
+/// the running plugin, not only in the row (it used to run with none until
+/// a restart: a fail-closed filter under a global fail-open failed open).
+/// Another publisher's plugin under the id gets none of it, and is told.
+#[tokio::test]
+async fn an_update_keeps_its_policy_and_another_publisher_does_not() -> Result<()> {
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        recovery: RecoveryPolicy::FailOpen,
+        ..ResolvedLimits::DEFAULTS
+    });
+    let kept = LimitOverrides {
+        recovery: Some(RecoveryPolicy::FailClosed),
+        max_memory_mb: Some(256),
+        ..Default::default()
+    };
+    super::adversarial_tests::register_adversarial_signed(&registry, vec![], kept).await?;
+    // The same publisher's update, carrying nothing.
+    let installed = super::adversarial_tests::register_adversarial_signed(
+        &registry,
+        vec![],
+        LimitOverrides::default(),
+    )
+    .await?;
+    assert!(!installed.dropped_overrides);
+    let plugin = registry.plugins().get(PLUGIN).cloned().expect("installed");
+    assert_eq!(
+        registry.overrides_of(&plugin),
+        kept,
+        "the running plugin keeps them"
+    );
+
+    // Another publisher under the same id.
+    let installed = super::adversarial_tests::register_adversarial_signed(
+        &registry,
+        vec![7; 32],
+        LimitOverrides::default(),
+    )
+    .await?;
+    assert!(installed.dropped_overrides, "the install says so");
+    let plugin = registry.plugins().get(PLUGIN).cloned().expect("installed");
+    assert_eq!(registry.overrides_of(&plugin), LimitOverrides::default());
+    let stored = crate::plugins::registry::stored_overrides(&registry.db, "test", "adversarial")
+        .await?
+        .expect("a row");
+    assert_eq!(stored, LimitOverrides::default(), "and the row has none");
+    Ok(())
+}

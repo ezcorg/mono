@@ -687,30 +687,30 @@ impl PluginHandler {
             plugin.namespace, plugin.name, plugin.version
         );
 
-        // The policy asked for, over what an earlier install stored, in the
-        // row the install writes.
-        let mut notice = None;
-        if !recovery.is_empty() {
-            let mut overrides = crate::plugins::registry::stored_overrides(
-                &registry.db,
-                &plugin.namespace,
-                &plugin.name,
-            )
-            .await
-            .context("read the plugin's stored limits")?
-            .unwrap_or_default();
-            recovery.apply(&mut overrides);
-            plugin.limits = overrides;
-            if overrides.recovery == Some(RecoveryPolicy::FailOpen) {
-                notice = Some(crate::plugins::limits::FAIL_OPEN_NOTICE);
-            }
-        }
+        // The policy asked for goes over what an earlier install of the
+        // same publisher stored (the registry merges it).
+        recovery.apply(&mut plugin.limits);
+        let plugin_id = plugin.id();
 
         // What was granted, said (m70): in a daemon witmproxy owns the
         // install is the consent, so the operator sees what it was.
         let decided = granted_report(&plugin, registry.mirror().is_some());
         // Register the plugin
-        registry.register_plugin(plugin).await?;
+        let installed = registry
+            .register_plugin_reporting(plugin)
+            .await
+            .context("register the plugin")?;
+        let mut notice = Vec::new();
+        if installed.dropped_overrides {
+            notice.push(crate::plugins::registry::DROPPED_OVERRIDES_NOTICE);
+        }
+        if registry
+            .plugins()
+            .get(&plugin_id)
+            .is_some_and(|p| registry.overrides_of(p).recovery == Some(RecoveryPolicy::FailOpen))
+        {
+            notice.push(crate::plugins::limits::FAIL_OPEN_NOTICE);
+        }
         // A daemon started for this command stops with it (on an error
         // above, dropping it kills or aborts it instead).
         if let Some(daemon) = icanhaz.and_then(|running| running.daemon) {
@@ -719,8 +719,8 @@ impl PluginHandler {
 
         info!("Plugin successfully added from {}", source);
         println!("{decided}");
-        if let Some(notice) = notice {
-            println!("{notice}");
+        for line in notice {
+            println!("{line}");
         }
         Ok(())
     }

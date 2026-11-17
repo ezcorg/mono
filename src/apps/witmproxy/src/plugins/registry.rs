@@ -59,6 +59,20 @@ pub struct Removal {
     pub unreleased: Vec<String>,
 }
 
+/// What an install did beyond installing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// Another publisher's plugin took the id, and the overrides stored for
+    /// the previous one were dropped.
+    pub dropped_overrides: bool,
+}
+
+/// The sentence an install says when it dropped the previous publisher's
+/// overrides.
+pub const DROPPED_OVERRIDES_NOTICE: &str = "This plugin is another publisher's than the one \
+     installed under its id before: the recovery policy and limits set for that one were \
+     dropped; set them again with `witm plugin recovery` if you want them.";
+
 pub struct PluginRegistry {
     /// Copy-on-write plugin map: readers take an `Arc` snapshot and never hold
     /// a lock across guest execution; mutators clone the map, apply the change,
@@ -833,6 +847,18 @@ impl PluginRegistry {
         self.register_plugin(plugin).await
     }
 
+    /// [`PluginRegistry::register_plugin_for_test`], reporting.
+    #[cfg(test)]
+    pub(crate) async fn register_plugin_for_test_reporting(
+        &self,
+        plugin: WitmPlugin,
+    ) -> Result<Installed> {
+        let plugin = plugin
+            .compile_scopes(self.env, &self.grants, self.authority())
+            .context("compile the plugin's scopes")?;
+        self.register_plugin_reporting(plugin).await
+    }
+
     /// Hold plugins' grants and settings at an icanhaz daemon: from now on
     /// every daemon-held capability admits through a mirror of what the
     /// daemon holds, trusted for the daemon handle's lease. Call before
@@ -1021,6 +1047,18 @@ impl PluginRegistry {
     }
 
     pub async fn register_plugin(&self, plugin: WitmPlugin) -> Result<()> {
+        self.register_plugin_reporting(plugin).await.map(|_| ())
+    }
+
+    /// [`PluginRegistry::register_plugin`], saying what became of the
+    /// overrides stored for the id.
+    ///
+    /// The plugin's own overrides (what an install asks for) go over the
+    /// stored row's when the row is the same publisher's (an update), so the
+    /// running plugin has the policy the row has. When another publisher's
+    /// plugin takes the id the stored overrides are dropped, as its storage
+    /// and consent are: an operator's policy was for that publisher's code.
+    pub async fn register_plugin_reporting(&self, plugin: WitmPlugin) -> Result<Installed> {
         let subject = plugin.subject();
         let registered = self.register_installing(plugin).await;
         // In the database now (or not installed at all): either way no
@@ -1031,7 +1069,35 @@ impl PluginRegistry {
         registered
     }
 
-    async fn register_installing(&self, mut plugin: WitmPlugin) -> Result<()> {
+    async fn register_installing(&self, mut plugin: WitmPlugin) -> Result<Installed> {
+        let mut installed = Installed::default();
+        let stored =
+            sqlx::query("SELECT limits, publickey FROM plugins WHERE namespace = ? AND name = ?")
+                .bind(&plugin.namespace)
+                .bind(&plugin.name)
+                .fetch_optional(&self.db.pool)
+                .await
+                .context("read the stored row of the plugin's id")?;
+        if let Some(row) = stored {
+            let publickey: Vec<u8> =
+                sqlx::Row::try_get(&row, "publickey").context("read the stored publisher key")?;
+            let json: String =
+                sqlx::Row::try_get(&row, "limits").context("read the stored limits")?;
+            let base = parse_stored_overrides(&plugin.id(), &json);
+            if crate::plugins::subject_of(&plugin.namespace, &plugin.name, &publickey)
+                == plugin.subject()
+            {
+                plugin.limits = plugin.limits.over(&base);
+            } else if !base.is_empty() {
+                installed.dropped_overrides = true;
+                warn!(
+                    target: "plugins::limits",
+                    plugin_id = %plugin.id(),
+                    "another publisher's plugin takes this id: the overrides stored for the \
+                     previous one (its recovery policy and limits) are dropped"
+                );
+            }
+        }
         // Its settings live at the daemon when one is configured.
         if let Err(e) = self.sync_settings(&mut plugin).await {
             self.revoke_grants_of(&plugin);
@@ -1078,7 +1144,7 @@ impl PluginRegistry {
         // previous one must go with it: otherwise events keep instantiating
         // the old code until the daemon restarts.
         Self::lock_cache(&self.instance_pre_cache).remove(&plugin_id);
-        Ok(())
+        Ok(installed)
     }
 
     /// Set values in a plugin's global configuration (what anonymous traffic
@@ -2188,15 +2254,24 @@ pub async fn stored_overrides(
         return Ok(None);
     };
     let json: String = sqlx::Row::try_get(&row, "limits").context("read the limits column")?;
-    Ok(Some(serde_json::from_str(&json).unwrap_or_else(|e| {
+    Ok(Some(parse_stored_overrides(
+        &format!("{namespace}/{name}"),
+        &json,
+    )))
+}
+
+/// A stored `limits` value, read; a malformed one is warned about and
+/// treated as empty.
+fn parse_stored_overrides(plugin_id: &str, json: &str) -> LimitOverrides {
+    serde_json::from_str(json).unwrap_or_else(|e| {
         warn!(
             target: "plugins::limits",
-            plugin_id = %format!("{namespace}/{name}"),
+            plugin_id = %plugin_id,
             error = %e,
             "stored per-plugin limit overrides are malformed; treating them as empty"
         );
         LimitOverrides::default()
-    })))
+    })
 }
 
 /// Apply `change` to a plugin's stored overrides and write them back; the
