@@ -1119,11 +1119,14 @@ impl PluginConfig {
             max_log_messages_per_event: self.max_log_messages_per_event,
             max_response_body_bytes: self.max_response_body_bytes,
             max_event_recovery_buffer_bytes: self.max_event_recovery_buffer_bytes,
-            // An unrecognised value must not silently widen the blast radius,
-            // so anything other than an explicit `fail-open` stays closed.
+            // An unrecognised value is refused: read as fail-closed it hid
+            // a typo of `fail-open` the operator meant.
             recovery: match self.recovery.as_str() {
                 "fail-open" => crate::plugins::limits::RecoveryPolicy::FailOpen,
-                _ => crate::plugins::limits::RecoveryPolicy::FailClosed,
+                "fail-closed" => crate::plugins::limits::RecoveryPolicy::FailClosed,
+                other => anyhow::bail!(
+                    "--plugin-recovery is `fail-closed` or `fail-open`, not `{other}`"
+                ),
             },
             breaker,
             breaker_failures: self.breaker_failures,
@@ -1708,6 +1711,42 @@ pub struct UpdateScopedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--plugin-recovery` takes its two words and refuses the rest (a typo
+    /// of `fail-open` used to mean fail-closed, silently); the breaker's
+    /// numbers are bounded.
+    #[test]
+    fn the_recovery_flags_are_validated() {
+        let good = PluginConfig {
+            recovery: "fail-open".into(),
+            breaker: "fail-open-only".into(),
+            breaker_failures: 5,
+            breaker_window_secs: 120,
+            breaker_cooldown_secs: "600".into(),
+            ..Default::default()
+        };
+        assert!(good.resolved_limits().is_ok());
+        for bad in [
+            PluginConfig {
+                recovery: "fail-opne".into(),
+                ..good.clone()
+            },
+            PluginConfig {
+                breaker_failures: 1_001,
+                ..good.clone()
+            },
+            PluginConfig {
+                breaker_window_secs: 0,
+                ..good.clone()
+            },
+            PluginConfig {
+                breaker_cooldown_secs: "86401".into(),
+                ..good.clone()
+            },
+        ] {
+            assert!(bad.resolved_limits().is_err(), "{bad:?}");
+        }
+    }
 
     /// Where a database's key goes (critique of item 1, 2): a new database's
     /// key is created in the key file, never the keychain; an existing one

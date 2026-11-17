@@ -1746,7 +1746,10 @@ impl PluginRegistry {
                             // handed on and driven until the client has read
                             // the rest (the critique's finding 9).
                             drop(store);
-                            return Ok((GuestStep::Next(event), self.new_store()?));
+                            return Ok((
+                                GuestStep::Next(event),
+                                self.new_store().context("make a fresh store")?,
+                            ));
                         }
                         Some(shadow) => {
                             let why = shadow
@@ -2139,8 +2142,10 @@ impl PluginRegistry {
                 "No plugins with matching capability and scope; skipping plugin processing for event of kind: {:?}",
                 event.kind()
             );
-            let mut store = self.new_store()?;
-            let event_data = event.into_event_data(&mut store)?;
+            let mut store = self.new_store().context("make the event's store")?;
+            let event_data = event
+                .into_event_data(&mut store)
+                .context("hand the event over")?;
             return Ok((event_data, store));
         }
 
@@ -2150,7 +2155,7 @@ impl PluginRegistry {
         );
 
         let mut current_event = event;
-        let mut store = self.new_store()?;
+        let mut store = self.new_store().context("make the event's store")?;
         let mut executed_plugins = HashSet::new();
 
         while let Some((plugin, verdict)) = Self::find_first_unexecuted_in(
@@ -2343,16 +2348,23 @@ impl PluginRegistry {
             // pays nothing.
             let upstream_slot = current_event.upstream_failure_slot();
             let (event_data, shadow) = if plugin_limits.recovery == RecoveryPolicy::FailOpen {
-                current_event.into_event_data_recoverable(
-                    &mut store,
-                    crate::events::recovery::RecordingTerms {
-                        per_event: plugin_limits.max_event_recovery_buffer_bytes,
-                        budget: Arc::clone(&self.recording_budget),
-                        breaches: self.breaches_for(&plugin_id),
-                    },
-                )?
+                current_event
+                    .into_event_data_recoverable(
+                        &mut store,
+                        crate::events::recovery::RecordingTerms {
+                            per_event: plugin_limits.max_event_recovery_buffer_bytes,
+                            budget: Arc::clone(&self.recording_budget),
+                            breaches: self.breaches_for(&plugin_id),
+                        },
+                    )
+                    .context("hand the event over with a recording")?
             } else {
-                (current_event.into_event_data(&mut store)?, None)
+                (
+                    current_event
+                        .into_event_data(&mut store)
+                        .context("hand the event over")?,
+                    None,
+                )
             };
 
             // Build the capability provider, handing the plugin its PERSISTENT
@@ -2374,7 +2386,11 @@ impl PluginRegistry {
                 mirror: self.mirror.as_deref().map(|m| (m, subject.as_str())),
                 served: served.as_ref(),
             });
-            let cap_resource = store.data_mut().table.push(provider)?;
+            let cap_resource = store
+                .data_mut()
+                .table
+                .push(provider)
+                .context("hand the plugin its capabilities")?;
             // The tenant's values over the global ones; the global ones alone
             // for anonymous traffic.
             let config = match &policy {
@@ -2405,7 +2421,7 @@ impl PluginRegistry {
                 )
                 .await;
             feed(report);
-            let (step, next_store) = ran?;
+            let (step, next_store) = ran.context("run the plugin")?;
             store = next_store;
             match step {
                 GuestStep::Next(event) => current_event = event,
@@ -2416,7 +2432,9 @@ impl PluginRegistry {
                     // proceed, and the caller surfaces that as a failure.
                     if kind == EventKind::Timer {
                         let timer_event = crate::events::timer::TimerEvent::now();
-                        let event_data = Box::new(timer_event).into_event_data(&mut store)?;
+                        let event_data = Box::new(timer_event)
+                            .into_event_data(&mut store)
+                            .context("hand a fresh timer event back")?;
                         return Ok((event_data, store));
                     }
                     anyhow::bail!("plugin {plugin_id} terminated handling of a {kind} event");
@@ -2425,8 +2443,11 @@ impl PluginRegistry {
         }
 
         let kind = current_event.kind();
-        let event_data = current_event.into_event_data(&mut store)?;
-        kind.validate_output(&event_data)?;
+        let event_data = current_event
+            .into_event_data(&mut store)
+            .context("hand the final event back")?;
+        kind.validate_output(&event_data)
+            .context("check the final event")?;
         Ok((event_data, store))
     }
 }

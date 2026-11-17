@@ -339,11 +339,14 @@ impl PluginHandler {
             }
             Err(e) => {
                 let reqwest_err = e.downcast_ref::<reqwest::Error>();
-                if reqwest_err.is_some_and(|e| e.is_connect() || e.is_timeout()) {
+                // Only a refused connection means "no proxy here": a timeout
+                // is a proxy that is there and slow, and writing the
+                // database under it would race the running proxy.
+                if reqwest_err.is_some_and(|e| e.is_connect() && !e.is_timeout()) {
                     debug!("Daemon unreachable: {}", e);
                     Ok(false)
                 } else {
-                    Err(e)
+                    Err(e.context("reach the running proxy"))
                 }
             }
         }
@@ -439,17 +442,27 @@ impl PluginHandler {
     }
 
     async fn list_plugins(&self, auth: &DaemonAuthArgs) -> Result<()> {
-        let running = self.running_plugin_views(auth).await?;
-        let db_password = self.config.db.resolve_password(&self.instance)?;
-        let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose()).await?;
+        let running = self
+            .running_plugin_views(auth)
+            .await
+            .context("ask the running proxy for its plugins")?;
+        let db_password = self
+            .config
+            .db
+            .resolve_password(&self.instance)
+            .context("resolve the database password")?;
+        let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose())
+            .await
+            .context("open the database")?;
         drop(db_password);
-        db.migrate().await?;
+        db.migrate().await.context("migrate the database")?;
 
         let rows = sqlx::query(
             "SELECT namespace, name, version, author, description, license, url, enabled, limits FROM plugins ORDER BY namespace, name",
         )
         .fetch_all(&db.pool)
-        .await?;
+        .await
+        .context("read the installed plugins")?;
 
         if rows.is_empty() {
             println!("No plugins installed.");
@@ -458,14 +471,20 @@ impl PluginHandler {
 
         println!("Installed plugins:\n");
         for row in &rows {
-            let namespace: String = sqlx::Row::try_get(row, "namespace")?;
-            let name: String = sqlx::Row::try_get(row, "name")?;
-            let version: String = sqlx::Row::try_get(row, "version")?;
-            let author: String = sqlx::Row::try_get(row, "author")?;
-            let description: String = sqlx::Row::try_get(row, "description")?;
-            let license: String = sqlx::Row::try_get(row, "license")?;
-            let url: String = sqlx::Row::try_get(row, "url")?;
-            let enabled: bool = sqlx::Row::try_get(row, "enabled")?;
+            let namespace: String =
+                sqlx::Row::try_get(row, "namespace").context("read the namespace column")?;
+            let name: String = sqlx::Row::try_get(row, "name").context("read the name column")?;
+            let version: String =
+                sqlx::Row::try_get(row, "version").context("read the version column")?;
+            let author: String =
+                sqlx::Row::try_get(row, "author").context("read the author column")?;
+            let description: String =
+                sqlx::Row::try_get(row, "description").context("read the description column")?;
+            let license: String =
+                sqlx::Row::try_get(row, "license").context("read the license column")?;
+            let url: String = sqlx::Row::try_get(row, "url").context("read the url column")?;
+            let enabled: bool =
+                sqlx::Row::try_get(row, "enabled").context("read the enabled column")?;
 
             println!("  {}/{} v{}", namespace, name, version);
             if !description.is_empty() {
@@ -489,7 +508,8 @@ impl PluginHandler {
             .bind(&namespace)
             .bind(&name)
             .fetch_all(&db.pool)
-            .await?;
+            .await
+            .context("read the plugin's capabilities")?;
             if !cap_rows.is_empty() {
                 let caps: Vec<String> = cap_rows
                     .iter()
@@ -863,15 +883,24 @@ impl PluginHandler {
             }
         }
 
-        let db_password = self.config.db.resolve_password(&self.instance)?;
-        let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose()).await?;
+        let db_password = self
+            .config
+            .db
+            .resolve_password(&self.instance)
+            .context("resolve the database password")?;
+        let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose())
+            .await
+            .context("open the database")?;
         drop(db_password);
-        db.migrate().await?;
+        db.migrate().await.context("migrate the database")?;
         let overrides = if change.is_empty() {
-            crate::plugins::registry::stored_overrides(&db, &namespace, &name).await?
+            crate::plugins::registry::stored_overrides(&db, &namespace, &name)
+                .await
+                .context("read the plugin's stored overrides")?
         } else {
             crate::plugins::registry::change_stored_recovery(&db, &namespace, &name, &change)
-                .await?
+                .await
+                .context("write the plugin's recovery settings")?
         };
         let Some(overrides) = overrides else {
             anyhow::bail!("no plugin {namespace}/{name} is installed");
