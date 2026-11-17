@@ -3,6 +3,7 @@
 //! `tests/fixtures.rs` only use the public surface).
 
 use super::*;
+use crate::filter::Off;
 use serde_json::Value;
 
 fn fixture(name: &str) -> (&'static str, Vec<u8>) {
@@ -530,13 +531,14 @@ const NOTICED: &[&str] = &[
 
 #[test]
 fn a_notice_heads_the_list_and_nothing_else_changes() {
+    const OFF: Off = Off::Unreachable;
     const SENTENCE: &str = "ytfilter is off: icanhaz is not reachable.";
     let mut noticed = Vec::new();
     for name in every_fixture() {
         let (content_type, body) = fixture(&name);
         let mut feed = parse(content_type, &body);
         let items = feed.items().to_vec();
-        if !feed.insert_notice(SENTENCE) {
+        if !feed.insert_notice(OFF) {
             // No recognised list: nothing changes, nothing fails.
             assert!(feed.encode() == body, "{name}: untouched without a list");
             continue;
@@ -572,20 +574,17 @@ fn a_notice_heads_the_list_and_nothing_else_changes() {
 
 #[test]
 fn a_notice_is_never_put_in_twice() {
-    const SENTENCE: &str = "ytfilter is off: icanhaz is not reachable.";
+    const OFF: Off = Off::Unreachable;
     for name in NOTICED {
         let (content_type, body) = fixture(name);
         let mut feed = parse(content_type, &body);
-        assert!(feed.insert_notice(SENTENCE), "{name}");
-        assert!(
-            !feed.insert_notice(SENTENCE),
-            "{name}: not twice in one pass"
-        );
+        assert!(feed.insert_notice(OFF), "{name}");
+        assert!(!feed.insert_notice(OFF), "{name}: not twice in one pass");
         let out = feed.encode_checked(content_type).expect("reads back");
         // The plugin run again on its own output (a chain re-run): the
         // same entry heads the list already, and the bytes stay.
         let mut again = parse(content_type, &out);
-        assert!(!again.insert_notice(SENTENCE), "{name}: no duplicate");
+        assert!(!again.insert_notice(OFF), "{name}: no duplicate");
         assert!(again.encode() == out, "{name}");
     }
 }
@@ -597,25 +596,26 @@ fn a_shape_without_a_recognised_list_gets_no_notice() {
       {"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Never Gonna Give You Up"}]}}}]}}}"#;
     let mut feed = parse("application/json", body);
     assert_eq!(feed.items().len(), 1);
-    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
+    assert!(!feed.insert_notice(Off::Unreachable));
     assert!(feed.encode() == body.to_vec());
     // Grid cells in a grid the probe never saw: none.
     let grid = br#"{"contents":{"madeUpGridRenderer":{"contents":[
       {"richItemRenderer":{"content":{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Never Gonna Give You Up"}]}}}}}]}}}"#;
     let mut feed = parse("application/json", grid);
     assert_eq!(feed.items().len(), 1);
-    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
+    assert!(!feed.insert_notice(Off::Unreachable));
     // Only a Shorts shelf's list: none either (a notice is not a Short).
     let shelf = br#"{"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
       {"reelShelfRenderer":{"items":[{"shortsLockupViewModel":{"onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"dQw4w9WgXcQ"}}},
         "overlayMetadata":{"primaryText":{"content":"A Short"}}}}]}}]}}]}"#;
     let mut feed = parse("application/json", shelf);
     assert_eq!(feed.items().len(), 1, "the shelf's Short is read");
-    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
+    assert!(!feed.insert_notice(Off::Unreachable));
 }
 
 #[test]
 fn a_notice_and_removals_together_keep_the_rest() {
+    const OFF: Off = Off::Refused;
     const SENTENCE: &str = "ytfilter is off: its grant at icanhaz was refused or revoked.";
     for name in NOTICED {
         let (content_type, body) = fixture(name);
@@ -624,7 +624,7 @@ fn a_notice_and_removals_together_keep_the_rest() {
         // at its head (`[entry]`, no comma).
         let ids: HashSet<String> = feed.items().iter().map(|i| i.id.clone()).collect();
         feed.remove(&ids);
-        assert!(feed.insert_notice(SENTENCE), "{name}");
+        assert!(feed.insert_notice(OFF), "{name}");
         let out = feed.encode_checked(content_type).expect("reads back");
         let again = parse(content_type, &out);
         assert!(again.items().is_empty(), "{name}");
@@ -637,14 +637,14 @@ fn a_notice_and_removals_together_keep_the_rest() {
 
 #[test]
 fn removing_the_inserted_entry_gives_the_original_bytes_back() {
-    // For any sentence (the five are tested in `filter`; here any text,
-    // quotes, `<>&`, controls and all) and any fixture with a list.
-    fn prop(which: usize, sentence: String) -> bool {
+    // For any reason and any fixture with a list.
+    fn prop(which: usize, reason: usize) -> bool {
         let name = NOTICED[which % NOTICED.len()];
+        let off = Off::ALL[reason % Off::ALL.len()];
+        let sentence = off.sentence();
         let (content_type, body) = fixture(name);
         let mut feed = parse(content_type, &body);
-        let sentence: &'static str = Box::leak(sentence.into_boxed_str());
-        if !feed.insert_notice(sentence) {
+        if !feed.insert_notice(off) {
             return false;
         }
         let Some(out) = feed.encode_checked(content_type) else {
@@ -655,5 +655,5 @@ fn removing_the_inserted_entry_gives_the_original_bytes_back() {
     }
     quickcheck::QuickCheck::new()
         .tests(60)
-        .quickcheck(prop as fn(usize, String) -> bool);
+        .quickcheck(prop as fn(usize, usize) -> bool);
 }

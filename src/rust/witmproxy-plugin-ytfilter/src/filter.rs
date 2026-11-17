@@ -236,7 +236,9 @@ fn referer_path(url: &str) -> &str {
     let Some((_, rest)) = url.trim().split_once("://") else {
         return "";
     };
-    rest.find('/').and_then(|at| rest.get(at..)).unwrap_or_default()
+    rest.find('/')
+        .and_then(|at| rest.get(at..))
+        .unwrap_or_default()
 }
 
 /// `inbound-content`'s `when`: the hosts, who asked ([`USER_CLAUSE`]), and
@@ -1064,7 +1066,10 @@ mod tests {
             ("referer", "https://www.youtube.com/embed/dQw4w9WgXcQ"),
             ("x-youtube-client-name", "56"),
         ];
-        assert!(!requested_by_user(headers(&embed_next)), "the embed's /next");
+        assert!(
+            !requested_by_user(headers(&embed_next)),
+            "the embed's /next"
+        );
         // Either sign alone is enough: the referer (a page may strip the
         // client name) or the client name (a referrer policy may strip
         // the path).
@@ -1086,14 +1091,20 @@ mod tests {
                 ("sec-fetch-site", "same-origin"),
                 ("sec-fetch-mode", "same-origin"),
                 ("sec-fetch-dest", "empty"),
-                ("referer", "https://www.youtube.com/results?search_query=embed"),
+                (
+                    "referer",
+                    "https://www.youtube.com/results?search_query=embed",
+                ),
                 ("x-youtube-client-name", "1"),
             ][..],
             &[
                 ("sec-fetch-site", "same-origin"),
                 ("sec-fetch-mode", "same-origin"),
                 ("sec-fetch-dest", "empty"),
-                ("referer", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=/embed/"),
+                (
+                    "referer",
+                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=/embed/",
+                ),
             ][..],
         ] {
             assert!(requested_by_user(headers(page)), "{page:?}");

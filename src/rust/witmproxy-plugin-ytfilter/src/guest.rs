@@ -763,7 +763,7 @@ async fn finish(
     body: Vec<u8>,
     log: &Log,
 ) -> Vec<u8> {
-    let noticed = off.is_some_and(|off| feed.insert_notice(off.sentence()));
+    let noticed = off.is_some_and(|off| feed.insert_notice(off));
     if !changed && !noticed {
         return body;
     }

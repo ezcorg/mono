@@ -32,6 +32,7 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::ops::Range;
 
+use crate::filter::Off;
 use extract::{ITEM_RENDERERS, SHELF_RENDERERS, SKIPPED_RENDERERS, V};
 use json::{Kind, Node, ParseError, ParseErrorKind};
 
@@ -494,10 +495,20 @@ impl Feed {
     /// Also none when the list already holds this exact entry (the plugin
     /// run again on its own output), or when one was put in already.
     ///
-    /// `sentence` is `&'static str` on purpose: only text compiled into the
-    /// plugin can become a notice, never a string from the response, the
-    /// daemon or a model.
-    pub fn insert_notice(&mut self, sentence: &'static str) -> bool {
+    /// It takes the reason, not text (code critique 7): the sentence is
+    /// [`Off::sentence`]'s, chosen by a `match` on a fixed enum, so no
+    /// string from the response, the daemon or a model can become a notice.
+    /// A string does not compile:
+    ///
+    /// ```compile_fail
+    /// # use witmproxy_plugin_ytfilter::feed::Feed;
+    /// # fn with(feed: &mut Feed, title_from_the_page: &'static str) {
+    /// // `expected Off, found &str`: only a reason is a notice.
+    /// feed.insert_notice(title_from_the_page);
+    /// # }
+    /// ```
+    pub fn insert_notice(&mut self, off: Off) -> bool {
+        let sentence = off.sentence();
         if self.notice.is_some() {
             return false;
         }
