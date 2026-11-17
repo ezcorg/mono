@@ -2472,3 +2472,14 @@ Store busy (`store-busy`), found while fixing:
 - The per-tenant recording share takes a small mutex per recorded frame
   (`RecordingBudget::reserve`); fine for fail-open plugins' frames, but
   a sharded counter would avoid it.
+
+
+## Mission 7, fix round B item 6 (found on the way)
+
+- `plugins::icanhaz::tests::a_saved_copy_is_its_daemons_and_ages` failed
+  once under the gate on a busy machine (`lease.holds()`): it ages the
+  saved copy to 5 s under a 6 s lease, leaving one second for loading the
+  plugins and the grants. A wider margin (age 2 s under 6) would test the
+  same thing.
+- `PluginConfigureArgs` has no `--server`/`--token` (the other plugin
+  commands do); `configure` reads `WITM_SERVER`/`WITM_TOKEN` only.
