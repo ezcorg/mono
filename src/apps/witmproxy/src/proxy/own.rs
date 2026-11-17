@@ -96,6 +96,53 @@ impl OwnListeners {
     }
 }
 
+/// The listener addresses the configuration names (`--proxy-bind-addr`,
+/// `--web-bind-addr`), recorded at start before anything binds, for checks
+/// that run before the listeners do (the child daemon's environment).
+static CONFIGURED: OnceLock<Vec<SocketAddr>> = OnceLock::new();
+
+/// Record the configured listener addresses (the first call wins). A port
+/// of `0` names nothing yet and is left out.
+pub fn set_configured(addrs: impl IntoIterator<Item = SocketAddr>) {
+    let _ = CONFIGURED.set(addrs.into_iter().filter(|a| a.port() != 0).collect());
+}
+
+/// The configured listener addresses, if recorded.
+pub fn configured() -> &'static [SocketAddr] {
+    CONFIGURED.get().map_or(&[], Vec::as_slice)
+}
+
+/// Whether a proxy URL (`HTTPS_PROXY`'s value: `http://host:port`, or bare
+/// `host:port`) names one of `listeners` on this machine. The host is an IP
+/// literal or resolved here (blocking: called once, at start); a value that
+/// does not parse or resolve names none of ours.
+pub fn url_names_own_listener(url: &str, listeners: &[SocketAddr]) -> bool {
+    use std::net::ToSocketAddrs as _;
+    if listeners.is_empty() {
+        return false;
+    }
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let resolved: Vec<IpAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) => (host, port)
+            .to_socket_addrs()
+            .map(|addrs| addrs.map(|a| a.ip()).collect())
+            .unwrap_or_default(),
+    };
+    let bound: Vec<(OwnListener, SocketAddr)> =
+        listeners.iter().map(|a| (OwnListener::Proxy, *a)).collect();
+    own_destination(&bound, &resolved, port, &machine_addresses()).is_some()
+}
+
 /// The addresses of this machine's interfaces now. A failure to list them
 /// leaves loopback and unspecified, which [`is_this_machine`] knows anyway.
 fn machine_addresses() -> Vec<IpAddr> {

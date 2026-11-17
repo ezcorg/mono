@@ -1286,6 +1286,17 @@ impl ResolvedCli {
             let mut registry = PluginRegistry::new(db, runtime)?;
             // Wherever `--plugins-icanhaz` puts the daemon (in this process,
             // a child, someone else's), the registry sees one client.
+            // What witm's own listeners will be, for the child daemon's
+            // environment: a proxy variable naming them is not passed.
+            crate::proxy::own::set_configured(
+                [
+                    self.config.proxy.proxy_bind_addr.as_deref(),
+                    self.config.web.web_bind_addr.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.parse::<std::net::SocketAddr>().ok()),
+            );
             icanhaz = crate::plugins::icanhaz::start(&self.config.plugins.icanhaz(), &app_dir)
                 .await
                 .context("bring up icanhaz")?;

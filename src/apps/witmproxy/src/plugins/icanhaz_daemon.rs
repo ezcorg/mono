@@ -305,13 +305,50 @@ fn inherited() -> Vec<(OsString, OsString)> {
     vars.collect()
 }
 
-/// The child's environment, from the parent's.
+/// Whether `name` is one of the proxy variables.
+fn is_proxy_variable(name: &str) -> bool {
+    matches!(
+        name,
+        "HTTPS_PROXY" | "HTTP_PROXY" | "https_proxy" | "http_proxy" | "ALL_PROXY" | "all_proxy"
+    )
+}
+
+/// The child's environment, from the parent's. A proxy variable that names
+/// one of witm's own listeners (`own`) is not passed, and that is said once:
+/// the daemon's calls to its provider, the API key in them, would otherwise
+/// go through witm's own proxy, be intercepted, and be shown to any plugin
+/// scoped to the provider's host (lead's T2). One that names another proxy
+/// (a machine behind an egress proxy) is passed, as before.
 fn child_environment(
     parent: impl IntoIterator<Item = (OsString, OsString)>,
+    own: &[std::net::SocketAddr],
 ) -> Vec<(OsString, OsString)> {
     parent
         .into_iter()
         .filter(|(name, _)| name.to_str().is_some_and(allowed_in_child))
+        .filter(|(name, value)| {
+            let Some(name) = name.to_str() else {
+                return false;
+            };
+            if !is_proxy_variable(name) {
+                return true;
+            }
+            let names_us = value
+                .to_str()
+                .is_some_and(|v| crate::proxy::own::url_names_own_listener(v, own));
+            if names_us {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    tracing::warn!(
+                        variable = name,
+                        "a proxy variable names witm's own proxy: not passed to the icanhaz \
+                         daemon, whose provider calls (and their API key) would otherwise be \
+                         intercepted by witm itself"
+                    );
+                });
+            }
+            !names_us
+        })
         .collect()
 }
 
@@ -390,7 +427,10 @@ impl ChildDaemon {
         let (unix, tcp): (Option<PathBuf>, _) = (None, tcp.or(Some(ANY_LOOPBACK_PORT)));
         let mut cmd = tokio::process::Command::new(bin);
         cmd.env_clear()
-            .envs(child_environment(inherited()))
+            .envs(child_environment(
+                inherited(),
+                crate::proxy::own::configured(),
+            ))
             .env("ICANHAZ_DATA_DIR", dir)
             .env(
                 "ICANHAZ_WS_BIND",
@@ -693,7 +733,7 @@ mod tests {
             ("ICANHAZ_CAPABILITIES_DIR", "/tmp/planted"),
         ]
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
-        let kept: Vec<String> = child_environment(parent)
+        let kept: Vec<String> = child_environment(parent, &[])
             .into_iter()
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
@@ -709,6 +749,27 @@ mod tests {
                 "ICANHAZ_DB_KEY"
             ]
         );
+    }
+
+    /// A proxy variable naming witm's own proxy listener is not passed to
+    /// the child (its provider calls would go through witm and be shown to
+    /// plugins); one naming another proxy is.
+    #[test]
+    fn a_proxy_variable_naming_witm_itself_is_not_passed() {
+        let own: Vec<std::net::SocketAddr> = vec!["127.0.0.1:8080".parse().expect("an address")];
+        let parent = [
+            ("PATH", "/bin"),
+            ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+            ("http_proxy", "localhost:8080"),
+            ("HTTP_PROXY", "http://proxy.corp.example:3128"),
+            ("https_proxy", "http://127.0.0.1:9999"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let kept: Vec<String> = child_environment(parent, &own)
+            .into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, ["PATH", "HTTP_PROXY", "https_proxy"]);
     }
 
     #[test]
