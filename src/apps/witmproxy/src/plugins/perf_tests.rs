@@ -224,3 +224,110 @@ async fn admission_through_the_mirror_is_cheap() {
     eprintln!("admission through the mirror: {per:?} per event match and provider admission");
     assert!(per < Duration::from_millis(1), "{per:?}");
 }
+
+/// The measurements of `recovery.md` section 2: requests a second and peak
+/// resident memory through a content plugin that reads the body (the test
+/// component, which rewrites it) and one that reads nothing (the
+/// adversarial component's `passthrough`), fail-closed against fail-open,
+/// for 64 KiB, 1 MiB and 16 MiB bodies.
+///
+/// Ignored: run in a release build, one configuration per process (peak
+/// RSS is the process's), by `src/scripts/measure-recovery.sh`, which sets
+/// `RECOVERY_MEASURE=<policy>,<bytes>,<reader|nothing>`.
+#[tokio::test]
+#[ignore = "a measurement, not a test: run by src/scripts/measure-recovery.sh"]
+async fn measure_recovery_costs() {
+    use crate::events::content::InboundContent;
+    use crate::plugins::limits::{LimitOverrides, RecoveryPolicy, ResolvedLimits};
+    use http_body_util::BodyExt;
+    let Ok(spec) = std::env::var("RECOVERY_MEASURE") else {
+        return;
+    };
+    let mut parts = spec.split(',');
+    let policy = match parts.next() {
+        Some("fail-open") => RecoveryPolicy::FailOpen,
+        _ => RecoveryPolicy::FailClosed,
+    };
+    let bytes: usize = parts
+        .next()
+        .and_then(|b| b.parse().ok())
+        .expect("RECOVERY_MEASURE=<policy>,<bytes>,<reader|nothing>");
+    let reader = parts.next() == Some("reader");
+
+    let (mut registry, _tmp) = create_plugin_registry().await.expect("a registry");
+    registry.set_limits(ResolvedLimits {
+        recovery: policy,
+        ..ResolvedLimits::DEFAULTS
+    });
+    if reader {
+        crate::test_utils::register_test_component(&registry)
+            .await
+            .expect("the test component");
+    } else {
+        super::adversarial_tests::register_adversarial_named(
+            &registry,
+            "adversarial",
+            "passthrough",
+            LimitOverrides::default(),
+            crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind::InboundContent,
+        )
+        .await
+        .expect("the adversarial component");
+    }
+    let chunk = Bytes::from(vec![b'x'; 16 * 1024]);
+    let frames = bytes.div_ceil(chunk.len());
+    let event = || -> Box<dyn Event> {
+        let data = (0..frames).map({
+            let chunk = chunk.clone();
+            move |_| Ok(http_body::Frame::data(chunk.clone()))
+        });
+        let body = http_body_util::StreamBody::new(futures::stream::iter(data)).boxed_unsync();
+        let (parts, _) = hyper::Response::new(()).into_parts();
+        Box::new(
+            InboundContent::new(
+                parts,
+                "text/html".to_string(),
+                body,
+                super::adversarial_tests::test_request_context(),
+            )
+            .expect("content"),
+        )
+    };
+    // Warm up, then as many requests as fit in three seconds (at least 5).
+    let _ = registry.handle_event(event()).await;
+    let started = Instant::now();
+    let mut done = 0u64;
+    while done < 5 || started.elapsed() < Duration::from_secs(3) {
+        let (ev, mut store) = registry.handle_event(event()).await.expect("handled");
+        let crate::wasm::bindgen::Event::InboundContent(c) = ev else {
+            panic!("content")
+        };
+        let content = store.data_mut().table.delete(c).expect("content");
+        let body = content
+            .into_response()
+            .expect("a response")
+            .into_body()
+            .collect()
+            .await
+            .expect("a body");
+        let body = body.to_bytes();
+        assert!(body.len() >= bytes);
+        // The reader really read and rewrote it (else this measures nothing).
+        assert_eq!(
+            reader,
+            String::from_utf8_lossy(&body).contains("Processed by"),
+            "the plugin ran as configured"
+        );
+        done += 1;
+    }
+    let rate = done as f64 / started.elapsed().as_secs_f64();
+    let peak_kib = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+        })
+        .unwrap_or_default();
+    println!("MEASURE {spec} requests_per_s={rate:.1} peak_rss_kib={peak_kib} requests={done}");
+}
