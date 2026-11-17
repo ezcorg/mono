@@ -2,7 +2,7 @@
 //! Performance-characteristic tests for the plugin execution path.
 
 use crate::events::Event;
-use crate::test_utils::{create_plugin_registry, test_component_path};
+use crate::test_utils::{create_plugin_registry, test_component_path, within};
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::{Method, Request};
@@ -65,15 +65,21 @@ async fn instantiation_cost_is_not_repaid_per_event() {
 /// in-flight event, and — because a queued writer on a fair RwLock would also
 /// block every NEW reader — must not stall new requests either. Production
 /// shares the registry between the proxy request path (which uses it across
-/// guest execution, bounded only by `plugins.timeout_ms`, default 1000ms) and
-/// the web server's plugin-management endpoints.
+/// guest execution, bounded only by `plugins.timeout_ms`) and the web
+/// server's plugin-management endpoints.
 ///
 /// This simulates an in-flight event holding a plugin-map snapshot (what
-/// `handle_event` holds across guest execution) for 500ms and asserts a
-/// concurrent registration completes promptly instead of waiting for the
-/// in-flight event to finish. Before the lock-free registry this test held
-/// `Arc<tokio::sync::RwLock<PluginRegistry>>`'s read side instead, and the
-/// registration took the full ~450ms.
+/// `handle_event` holds across guest execution) until the registration has
+/// returned, and asserts the registration completes while the snapshot is
+/// still held. Serialized behind the snapshot, it would never complete (the
+/// snapshot is let go only after it), and the outer deadline fails the test.
+/// Before the lock-free registry this test held
+/// `Arc<tokio::sync::RwLock<PluginRegistry>>`'s read side instead.
+///
+/// It used to time the registration against a bound (200 ms, then 400 ms)
+/// with the snapshot held for a fixed 500 ms: under the full suite's load
+/// the registration took 215 ms, and the test failed for being slow, not
+/// for being serialized. No clock is needed to tell the two apart.
 #[tokio::test]
 async fn mutation_is_not_serialized_behind_inflight_event() {
     let (registry, _tmp) = create_plugin_registry().await.unwrap();
@@ -83,16 +89,20 @@ async fn mutation_is_not_serialized_behind_inflight_event() {
     // Share the registry the way production does (lib.rs / proxy / web server).
     let registry = std::sync::Arc::new(registry);
 
-    // Parse/compile the plugin up front so only the registration itself is timed.
+    // Parse/compile the plugin up front: only the registration is waited on.
     let plugin = registry.plugin_from_component(bytes).await.unwrap();
 
     // Simulate an in-flight event: handle_event takes one snapshot of the
-    // plugin map and uses it across guest execution.
+    // plugin map and uses it across guest execution. It says when it holds
+    // the snapshot, and holds it until it is told the registration ended.
+    let (taken_tx, taken_rx) = tokio::sync::oneshot::channel::<()>();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     let inflight = {
         let registry = registry.clone();
         tokio::spawn(async move {
             let snapshot = registry.plugins();
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            taken_tx.send(()).expect("the test waits for the snapshot");
+            done_rx.await.expect("the test says when it registered");
             // The snapshot is isolated: the mutation that happened meanwhile
             // must not be visible to the in-flight event's view.
             assert!(
@@ -101,25 +111,21 @@ async fn mutation_is_not_serialized_behind_inflight_event() {
             );
         })
     };
-    // Let the in-flight task actually take its snapshot.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    within(taken_rx, "the in-flight event's snapshot")
+        .await
+        .expect("the in-flight task lives");
 
-    let t = Instant::now();
-    registry.register_plugin(plugin).await.unwrap();
-    let elapsed = t.elapsed();
-
-    // Serialized, it would wait out the ~450 ms the in-flight event still
-    // holds its snapshot; anything well under that is not serialized. The
-    // bound was 200 ms: an install now also reads the stored row of its id
-    // (to carry a same-publisher policy over), and under the full suite's
-    // load the registration took 215 ms twice.
-    assert!(
-        elapsed < Duration::from_millis(400),
-        "plugin registration took {elapsed:?}; it serialized behind the in-flight event"
-    );
+    within(
+        registry.register_plugin(plugin),
+        "the registration while an event holds a snapshot (it serialized behind it)",
+    )
+    .await
+    .unwrap();
     // A fresh snapshot (a new request) sees the registered plugin immediately,
     // even while the in-flight event is still running.
+    assert!(!inflight.is_finished(), "the snapshot is still held");
     assert_eq!(registry.plugins().len(), 1);
+    done_tx.send(()).expect("the in-flight task waits");
     inflight.await.unwrap();
 }
 
