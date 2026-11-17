@@ -57,40 +57,79 @@ pub const FRAME_OVERHEAD: u64 = 64;
 /// `--plugin-recovery-total-bytes`: a recording that cannot grow within it
 /// becomes unrecoverable, as one past its own cap does. Without it a
 /// thousand slow fail-open events could each hold their own cap.
+///
+/// Each tenant (anonymous traffic counting as one) may hold at most a
+/// quarter of the total (critique 4): one site's stalled events, through
+/// one tenant's browsing, cannot exhaust it for every other tenant.
 #[derive(Debug)]
 pub struct RecordingBudget {
     /// `0` means unbounded.
     limit: u64,
     held: AtomicU64,
+    /// What each tenant's recordings hold.
+    by_tenant: Mutex<std::collections::HashMap<Option<String>, u64>>,
     /// Recordings ever started (tests: a fail-closed plugin starts none).
     started: AtomicU64,
 }
+
+/// A tenant's share of the total: a quarter.
+const TENANT_SHARE_DIVISOR: u64 = 4;
 
 impl RecordingBudget {
     pub fn new(limit: u64) -> Arc<Self> {
         Arc::new(Self {
             limit,
             held: AtomicU64::new(0),
+            by_tenant: Mutex::new(std::collections::HashMap::new()),
             started: AtomicU64::new(0),
         })
     }
 
-    /// Take `n` bytes if they fit.
-    fn reserve(&self, n: u64) -> bool {
+    fn tenants(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<Option<String>, u64>> {
+        // No invariant spans entries; a poisoned lock is a panic elsewhere.
+        match self.by_tenant.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Take `n` bytes for `tenant` if they fit its share and the total; say
+    /// which bound refused otherwise.
+    fn reserve(&self, tenant: &Option<String>, n: u64) -> Result<(), Unrecoverable> {
+        let mut tenants = self.tenants();
+        let mine = tenants.get(tenant).copied().unwrap_or(0);
+        if self.limit > 0 {
+            let share = (self.limit / TENANT_SHARE_DIVISOR).max(1);
+            if mine.saturating_add(n) > share {
+                return Err(Unrecoverable::TenantShare);
+            }
+        }
         self.held
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 let after = held.saturating_add(n);
                 (self.limit == 0 || after <= self.limit).then_some(after)
             })
-            .is_ok()
+            .map_err(|_| Unrecoverable::Total)?;
+        tenants.insert(tenant.clone(), mine.saturating_add(n));
+        Ok(())
     }
 
-    fn give_back(&self, n: u64) {
+    fn give_back(&self, tenant: &Option<String>, n: u64) {
+        if n == 0 {
+            return;
+        }
         let _ = self
             .held
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 Some(held.saturating_sub(n))
             });
+        let mut tenants = self.tenants();
+        if let Some(mine) = tenants.get_mut(tenant) {
+            *mine = mine.saturating_sub(n);
+            if *mine == 0 {
+                tenants.remove(tenant);
+            }
+        }
     }
 
     /// Bytes held by all recordings now.
@@ -117,6 +156,9 @@ pub struct RecordingTerms {
     pub per_event: u64,
     pub budget: Arc<RecordingBudget>,
     pub breaches: Arc<BreachRecorder>,
+    /// Whose traffic the event is (`None`: anonymous): its share of the
+    /// budget is what it may hold.
+    pub tenant: Option<String>,
 }
 
 /// Why a recording can no longer rebuild its event.
@@ -127,6 +169,8 @@ pub enum Unrecoverable {
     Cap,
     /// All recordings together reached `--plugin-recovery-total-bytes`.
     Total,
+    /// This tenant's recordings reached their share of it (a quarter).
+    TenantShare,
 }
 
 impl std::fmt::Display for Unrecoverable {
@@ -137,6 +181,10 @@ impl std::fmt::Display for Unrecoverable {
                           (--plugin-recovery-buffer-bytes)"
             }
             Self::Total => "all recordings together reached --plugin-recovery-total-bytes",
+            Self::TenantShare => {
+                "this tenant's recordings reached their share (a quarter) of \
+                 --plugin-recovery-total-bytes"
+            }
         })
     }
 }
@@ -179,13 +227,14 @@ struct Recorder {
     terminal: Option<ErrorCode>,
     breaches: Arc<BreachRecorder>,
     budget: Arc<RecordingBudget>,
+    tenant: Option<String>,
 }
 
 impl Recorder {
     /// Drop what is recorded, giving its charge back to the budget.
     fn drop_record(&mut self) {
         self.recorded = Vec::new();
-        self.budget.give_back(self.charged);
+        self.budget.give_back(&self.tenant, self.charged);
         self.charged = 0;
     }
 
@@ -202,14 +251,11 @@ impl Recorder {
                 LimitKind::EventRecoveryBufferBytes,
                 self.limit,
             ))
-        } else if !self.budget.reserve(cost) {
-            Some((
-                Unrecoverable::Total,
-                LimitKind::RecoveryTotalBytes,
-                self.budget.limit(),
-            ))
         } else {
-            None
+            match self.budget.reserve(&self.tenant, cost) {
+                Ok(()) => None,
+                Err(why) => Some((why, LimitKind::RecoveryTotalBytes, self.budget.limit())),
+            }
         };
         match why {
             None => {
@@ -231,7 +277,7 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.budget.give_back(self.charged);
+        self.budget.give_back(&self.tenant, self.charged);
     }
 }
 
@@ -346,6 +392,7 @@ impl TeeBody {
             terminal: None,
             breaches: terms.breaches,
             budget: terms.budget,
+            tenant: terms.tenant,
         })));
         let tee = TeeBody {
             shared: shared.clone(),
@@ -592,6 +639,7 @@ mod tests {
             per_event,
             budget: RecordingBudget::new(0),
             breaches,
+            tenant: None,
         }
     }
 
@@ -764,33 +812,62 @@ mod tests {
         assert_eq!(rec.count(), 1);
     }
 
+    /// One tenant may hold a quarter of the total, so another tenant's
+    /// recordings still fit when the first one's stall.
+    #[tokio::test]
+    async fn one_tenant_cannot_take_the_whole_budget() {
+        let budget = RecordingBudget::new(64 * 1024);
+        let terms = |tenant: &str| RecordingTerms {
+            per_event: 0,
+            budget: Arc::clone(&budget),
+            breaches: BreachRecorder::new("t"),
+            tenant: Some(tenant.to_string()),
+        };
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            let (tee, rec) = TeeBody::wrap(body(&[1u8; 10 * 1024]), terms("alice"));
+            let _ = drain(tee).await;
+            held.push(rec);
+        }
+        assert!(held.first().is_some_and(BodyRecording::is_recoverable));
+        assert!(
+            held.iter()
+                .any(|r| r.unrecoverable() == Some(Unrecoverable::TenantShare)),
+            "alice is stopped at her quarter"
+        );
+        let (tee, bob) = TeeBody::wrap(body(&[2u8; 10 * 1024]), terms("bob"));
+        let _ = drain(tee).await;
+        assert!(bob.is_recoverable(), "bob still records");
+    }
+
     /// All recordings share one budget: a second recording that cannot grow
     /// within it is unrecoverable for that reason, and a record's charge
     /// comes back when it is released or dropped.
     #[tokio::test]
     async fn recordings_share_the_total_budget() {
-        let budget = RecordingBudget::new(12 * 1024);
-        let terms = |rec| RecordingTerms {
+        // Five tenants' recordings of 9 KiB each under 40 KiB: each fits its
+        // quarter (10 KiB), the fifth does not fit the total.
+        let budget = RecordingBudget::new(40 * 1024);
+        let terms = |tenant: usize| RecordingTerms {
             per_event: 0,
             budget: Arc::clone(&budget),
-            breaches: rec,
+            breaches: BreachRecorder::new("t"),
+            tenant: Some(format!("t{tenant}")),
         };
-        let (first, first_rec) = TeeBody::wrap(body(&[1u8; 8192]), terms(BreachRecorder::new("a")));
-        let (second, second_rec) =
-            TeeBody::wrap(body(&[2u8; 8192]), terms(BreachRecorder::new("b")));
-        let _ = drain(first).await;
-        let _ = drain(second).await;
-        assert!(first_rec.is_recoverable());
-        assert_eq!(second_rec.unrecoverable(), Some(Unrecoverable::Total));
-        assert_eq!(budget.held(), 8192 + FRAME_OVERHEAD);
-        first_rec.release();
-        assert_eq!(budget.held(), 0, "released");
-        let (third, third_rec) = TeeBody::wrap(body(&[3u8; 100]), terms(BreachRecorder::new("c")));
-        let _ = drain(third).await;
-        assert!(budget.held() > 0);
-        drop(third_rec);
+        let mut recs = Vec::new();
+        for t in 0..5 {
+            let (tee, rec) = TeeBody::wrap(body(&[1u8; 9 * 1024]), terms(t));
+            let _ = drain(tee).await;
+            recs.push(rec);
+        }
+        assert!(recs.iter().take(4).all(BodyRecording::is_recoverable));
+        assert_eq!(recs[4].unrecoverable(), Some(Unrecoverable::Total));
+        assert_eq!(budget.held(), 4 * (9 * 1024 + FRAME_OVERHEAD));
+        recs[0].release();
+        assert_eq!(budget.held(), 3 * (9 * 1024 + FRAME_OVERHEAD), "released");
+        recs.truncate(1);
         assert_eq!(budget.held(), 0, "dropped");
-        assert_eq!(budget.started(), 3);
+        assert_eq!(budget.started(), 5);
     }
 
     #[tokio::test]

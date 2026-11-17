@@ -2356,6 +2356,7 @@ impl PluginRegistry {
                             per_event: plugin_limits.max_event_recovery_buffer_bytes,
                             budget: Arc::clone(&self.recording_budget),
                             breaches: self.breaches_for(&plugin_id),
+                            tenant: tenant.tenant_id.clone(),
                         },
                     )
                     .context("hand the event over with a recording")?
