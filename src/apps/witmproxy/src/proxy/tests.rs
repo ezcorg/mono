@@ -10,20 +10,21 @@ use crate::test_utils::{
 struct TestCase {
     client_proto: Protocol,
     server_proto: Protocol,
-    proxy_port: u16,
-    target_port: u16,
 }
 
+/// Both ends on ports the kernel picks: these tests named fixed ports
+/// (2345-2348, 1234-1237), which another run of this suite on the machine
+/// (another worktree's, the `remote` feature set's) or anything else
+/// listening there takes, failing a test that is about protocols.
 async fn run_test(test: TestCase) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ca, mut config) = create_ca_and_config().await;
-    let server_handle =
-        create_hello_server("127.0.0.1", test.target_port, ca.clone(), test.server_proto).await;
+    let server_handle = create_hello_server("127.0.0.1", 0, ca.clone(), test.server_proto).await;
+    let target_port = server_handle.listen_addr().port();
     let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
     register_noop_plugin(&registry).await.unwrap();
 
-    // Set the specific proxy port for testing
-    config.proxy.proxy_bind_addr = Some(format!("127.0.0.1:{}", test.proxy_port));
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
 
     let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
     proxy.start().await.unwrap();
@@ -35,7 +36,7 @@ async fn run_test(test: TestCase) {
     )
     .await;
     let resp = client
-        .get(format!("https://127.0.0.1:{}", test.target_port))
+        .get(format!("https://127.0.0.1:{target_port}"))
         .send()
         .await
         .unwrap();
@@ -50,8 +51,6 @@ async fn test_http1_to_http1() {
     run_test(TestCase {
         client_proto: Protocol::Http1,
         server_proto: Protocol::Http1,
-        proxy_port: 2345,
-        target_port: 1234,
     })
     .await;
 }
@@ -61,8 +60,6 @@ async fn test_http2_to_http1() {
     run_test(TestCase {
         client_proto: Protocol::Http2,
         server_proto: Protocol::Http1,
-        proxy_port: 2346,
-        target_port: 1235,
     })
     .await;
 }
@@ -72,8 +69,6 @@ async fn test_http2_to_http2() {
     run_test(TestCase {
         client_proto: Protocol::Http2,
         server_proto: Protocol::Http2,
-        proxy_port: 2347,
-        target_port: 1236,
     })
     .await;
 }
@@ -83,8 +78,6 @@ async fn test_http1_to_http2() {
     run_test(TestCase {
         client_proto: Protocol::Http1,
         server_proto: Protocol::Http2,
-        proxy_port: 2348,
-        target_port: 1237,
     })
     .await;
 }
@@ -144,12 +137,11 @@ async fn a_connect_the_policy_forbids_is_refused_before_the_tunnel() {
 
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ca, mut config) = create_ca_and_config().await;
-    let permitted_port = 1240;
-    let forbidden_port = 1241;
-    let permitted =
-        create_hello_server("127.0.0.1", permitted_port, ca.clone(), Protocol::Http1).await;
-    let forbidden =
-        create_hello_server("127.0.0.1", forbidden_port, ca.clone(), Protocol::Http1).await;
+    // Ports the kernel picks (see `run_test`), named in the policy below.
+    let permitted = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let forbidden = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let permitted_port = permitted.listen_addr().port();
+    let forbidden_port = forbidden.listen_addr().port();
 
     let dir = tempfile::tempdir().unwrap();
     let policy = dir.path().join("policy.toml");
@@ -161,7 +153,7 @@ async fn a_connect_the_policy_forbids_is_refused_before_the_tunnel() {
     )
     .unwrap();
     config.proxy.policy_file = Some(policy);
-    config.proxy.proxy_bind_addr = Some("127.0.0.1:2350".to_string());
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
     let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
     register_noop_plugin(&registry).await.unwrap();
 
