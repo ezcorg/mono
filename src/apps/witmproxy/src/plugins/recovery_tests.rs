@@ -922,6 +922,48 @@ mod breaker {
         Ok(())
     }
 
+    /// Critique 5 and host review R2: a plugin that read a body to its end
+    /// (the upstream paused between chunks) and then trapped has failed by
+    /// itself. The "waiting on the upstream" mark, left set at the end of
+    /// the body, used to excuse it, so the breaker never counted it.
+    #[tokio::test]
+    async fn a_trap_after_the_body_ended_is_counted() -> Result<()> {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits::DEFAULTS);
+        register_adversarial_for(
+            &registry,
+            "panic-after:100000",
+            open_after(1),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let victim = origin("slow.example", RequestClass::Countable);
+        // Two chunks, then a pause, then the end: the guest's last read
+        // waits, and the body ends while it does.
+        let frames = futures::stream::unfold(0usize, |i| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            (i < 2).then(|| {
+                (
+                    Ok::<_, ErrorCode>(http_body::Frame::data(Bytes::from_static(b"<p>x</p>"))),
+                    i + 1,
+                )
+            })
+        });
+        let event = content_over(http_body_util::StreamBody::new(frames).boxed_unsync())?;
+        registry
+            .handle_event_from(event, &tenant(None), Some(&victim))
+            .await?;
+        assert_eq!(
+            registry
+                .breakers()
+                .tripped(PLUGIN, std::time::Instant::now())
+                .len(),
+            1,
+            "the trap counted (one failure trips it)"
+        );
+        Ok(())
+    }
+
     /// The default (fail-closed, `fail-open-only`) never trips.
     #[tokio::test]
     async fn the_fail_closed_default_never_trips() -> Result<()> {

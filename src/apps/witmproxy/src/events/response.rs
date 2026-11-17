@@ -33,6 +33,32 @@ impl Event for ContextualResponse {
         Ok(WasmEvent::Response(response))
     }
 
+    fn into_event_data_watched(
+        self: Box<Self>,
+        store: &mut Store<Host>,
+        watch: crate::events::recovery::BodyWatch,
+    ) -> Result<WasmEvent> {
+        use http_body_util::BodyExt;
+        let Self { request, response } = *self;
+        // Handle moves, as for the recoverable path: no bytes are copied.
+        let res = response
+            .into_http(&mut *store, async { Ok(()) })
+            .map_err(|e| anyhow::anyhow!("failed to unwrap response to watch it: {e:?}"))?;
+        let res = res.map(|body| {
+            crate::events::recovery::WatchedBody::wrap(
+                body.map_err(crate::proxy::utils::wasi_error_to_code)
+                    .boxed_unsync(),
+                watch,
+            )
+        });
+        let (wasi, _io) = Response::from_http(wasmtime_wasi_http::default_hooks(), res);
+        let handle = store.data_mut().http().table.push(wasi)?;
+        Ok(WasmEvent::Response(WasiContextualResponse {
+            request,
+            response: handle,
+        }))
+    }
+
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,
@@ -57,6 +83,10 @@ impl Event for ContextualResponse {
         let body = body
             .map_err(crate::proxy::utils::wasi_error_to_code)
             .boxed_unsync();
+        let body = match &terms.watch {
+            Some(watch) => crate::events::recovery::WatchedBody::wrap(body, watch.clone()),
+            None => body,
+        };
         let (teed, recording) = TeeBody::wrap(body, terms);
 
         let mut rebuilt = hyper::Response::new(teed);

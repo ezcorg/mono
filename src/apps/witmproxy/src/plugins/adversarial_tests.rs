@@ -1087,7 +1087,11 @@ async fn the_registry_survives_a_guest_panic_and_keeps_serving() -> Result<()> {
 
 /// A content event whose upstream body is `chunks` pieces `every` apart,
 /// then (if `stall`) nothing more for ever.
-fn dribbled_content(chunks: usize, every: Duration, stall: bool) -> Result<Box<dyn Event>> {
+pub(super) fn dribbled_content(
+    chunks: usize,
+    every: Duration,
+    stall: bool,
+) -> Result<Box<dyn Event>> {
     use crate::events::content::InboundContent;
     use http_body_util::BodyExt;
     let frames = futures::stream::unfold(0usize, move |i| async move {

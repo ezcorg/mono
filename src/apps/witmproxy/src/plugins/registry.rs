@@ -1552,8 +1552,13 @@ impl PluginRegistry {
         // When a content body last moved through this store (see the relay
         // phase below).
         let progress = store.data().witmproxy_ctx.progress.clone();
-        let progress_after = progress.clone();
         let handle_progress = progress.clone();
+        // Set when the run is cut for time while the guest waits on the
+        // upstream (only `RELAY_CAP` cuts then): the upstream's slowness, not
+        // the plugin's failure. Any other failure while a read is pending (a
+        // trap, an error) is the plugin's (R2, critique 5).
+        let cut_while_waiting = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cut_flag = Arc::clone(&cut_while_waiting);
 
         let guest = store.run_concurrent(async move |store| {
             let started = Instant::now();
@@ -1617,6 +1622,9 @@ impl PluginRegistry {
                             });
                         }
                         Err(_elapsed) => {
+                            if handle_progress.is_waiting_on_upstream() {
+                                cut_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                             anyhow::bail!("plugin execution exceeded timeout of {timeout_ms}ms")
                         }
                     }
@@ -1675,6 +1683,9 @@ impl PluginRegistry {
                         let idle = progress.idle();
                         let now = Instant::now();
                         if now >= cap_at {
+                            if progress.is_waiting_on_upstream() {
+                                cut_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                             anyhow::bail!("plugin's body relay ran past {RELAY_CAP:?}");
                         }
                         // Idle while the guest waits on the upstream is the
@@ -1768,7 +1779,7 @@ impl PluginRegistry {
                 .as_ref()
                 .is_some_and(|slot| slot.get().is_some())
                 || shadow.as_ref().is_some_and(|s| s.upstream_failed())
-                || (kind == EventKind::InboundContent && progress_after.is_waiting_on_upstream());
+                || cut_while_waiting.load(std::sync::atomic::Ordering::Relaxed);
         }
 
         // The plugin's run is over. Unless it failed, nothing it read needs
@@ -2502,7 +2513,20 @@ impl PluginRegistry {
             // can be rebuilt if this plugin fails. Nothing is copied until the
             // guest actually reads, so a plugin that only inspects headers
             // pays nothing.
-            let upstream_slot = current_event.upstream_failure_slot();
+            //
+            // A request's or response's body is watched under either policy
+            // (host review m85, R2): the upstream's error, and whether the
+            // guest waits on it, are then known for those events as for
+            // content, whose own producer reports both.
+            let watch = matches!(kind, EventKind::Request | EventKind::Response).then(|| {
+                crate::events::recovery::BodyWatch {
+                    progress: store.data().witmproxy_ctx.progress.clone(),
+                    failed: Default::default(),
+                }
+            });
+            let upstream_slot = current_event
+                .upstream_failure_slot()
+                .or_else(|| watch.as_ref().map(|w| Arc::clone(&w.failed)));
             let (event_data, shadow) = if plugin_limits.recovery == RecoveryPolicy::FailOpen {
                 current_event
                     .into_event_data_recoverable(
@@ -2512,14 +2536,20 @@ impl PluginRegistry {
                             budget: Arc::clone(&self.recording_budget),
                             breaches: self.breaches_for(&plugin_id),
                             tenant: tenant.tenant_id.clone(),
+                            watch,
                         },
                     )
                     .context("hand the event over with a recording")?
             } else {
                 (
-                    current_event
-                        .into_event_data(&mut store)
-                        .context("hand the event over")?,
+                    match watch {
+                        Some(watch) => current_event
+                            .into_event_data_watched(&mut store, watch)
+                            .context("hand the event over, watched")?,
+                        None => current_event
+                            .into_event_data(&mut store)
+                            .context("hand the event over")?,
+                    },
                     None,
                 )
             };

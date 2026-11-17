@@ -159,6 +159,9 @@ pub struct RecordingTerms {
     /// Whose traffic the event is (`None`: anonymous): its share of the
     /// budget is what it may hold.
     pub tenant: Option<String>,
+    /// What the run learns of the body under the tee (request and
+    /// response events).
+    pub watch: Option<BodyWatch>,
 }
 
 /// Why a recording can no longer rebuild its event.
@@ -460,6 +463,66 @@ impl Body for TeeBody {
     }
 }
 
+// ==============================================================================
+// Watching a request's or response's body for the upstream's failure
+// ==============================================================================
+
+/// What a plugin's run learns of the body under it, for request and
+/// response events (host review m85, R2): whether the upstream's body
+/// failed, and whether the guest is waiting on it now. Content events learn
+/// both through their own body producer.
+#[derive(Clone)]
+pub struct BodyWatch {
+    pub progress: crate::wasm::BodyProgress,
+    pub failed: crate::events::content::UpstreamFailure,
+}
+
+/// A body that tells `watch` what happens under it and keeps nothing: an
+/// error is recorded as the upstream's failure, a poll that finds nothing
+/// yet marks the guest waiting, a frame or the end clears it. Cheap enough
+/// for every request and response event a plugin is handed, under either
+/// policy.
+pub struct WatchedBody {
+    inner: EventBody,
+    watch: BodyWatch,
+}
+
+impl WatchedBody {
+    pub fn wrap(inner: EventBody, watch: BodyWatch) -> EventBody {
+        Self { inner, watch }.boxed_unsync()
+    }
+}
+
+impl Body for WatchedBody {
+    type Data = Bytes;
+    type Error = ErrorCode;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let polled = Pin::new(&mut self.inner).poll_frame(cx);
+        match &polled {
+            Poll::Pending => self.watch.progress.waiting_on_upstream(),
+            Poll::Ready(Some(Ok(_))) => self.watch.progress.stamp(),
+            Poll::Ready(Some(Err(e))) => {
+                let _ = self.watch.failed.set(format!("{e:?}"));
+                self.watch.progress.not_waiting();
+            }
+            Poll::Ready(None) => self.watch.progress.not_waiting(),
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
 /// Enough to rebuild an event after a guest failed part-way through it.
 ///
 /// Holds owned host-side data, never a resource index: the previous
@@ -640,6 +703,7 @@ mod tests {
             budget: RecordingBudget::new(0),
             breaches,
             tenant: None,
+            watch: None,
         }
     }
 
@@ -822,6 +886,7 @@ mod tests {
             budget: Arc::clone(&budget),
             breaches: BreachRecorder::new("t"),
             tenant: Some(tenant.to_string()),
+            watch: None,
         };
         let mut held = Vec::new();
         for _ in 0..4 {
@@ -853,6 +918,7 @@ mod tests {
             budget: Arc::clone(&budget),
             breaches: BreachRecorder::new("t"),
             tenant: Some(format!("t{tenant}")),
+            watch: None,
         };
         let mut recs = Vec::new();
         for t in 0..5 {
@@ -868,6 +934,38 @@ mod tests {
         recs.truncate(1);
         assert_eq!(budget.held(), 0, "dropped");
         assert_eq!(budget.started(), 5);
+    }
+
+    /// The watched body (R2) records the upstream's error, marks the guest
+    /// waiting while nothing has arrived, and clears the mark when a frame
+    /// arrives or the body ends; it keeps no bytes.
+    #[tokio::test]
+    async fn a_watched_body_reports_the_upstreams_error_and_waits() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, ErrorCode>>(4);
+        let inner = StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed_unsync();
+        let watch = BodyWatch {
+            progress: crate::wasm::BodyProgress::default(),
+            failed: Default::default(),
+        };
+        let mut body = WatchedBody::wrap(inner, watch.clone());
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        assert!(Pin::new(&mut body).poll_frame(&mut cx).is_pending());
+        assert!(watch.progress.is_waiting_on_upstream(), "waiting");
+        tx.send(Ok(Frame::data(Bytes::from_static(b"x"))))
+            .await
+            .expect("open");
+        assert!(body.frame().await.is_some());
+        assert!(!watch.progress.is_waiting_on_upstream(), "a frame moved");
+        tx.send(Err(ErrorCode::ConnectionTerminated))
+            .await
+            .expect("open");
+        assert!(matches!(body.frame().await, Some(Err(_))));
+        assert!(
+            watch.failed.get().is_some(),
+            "the upstream's failure recorded"
+        );
+        assert!(!watch.progress.is_waiting_on_upstream());
     }
 
     #[tokio::test]

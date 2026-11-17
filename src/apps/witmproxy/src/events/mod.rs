@@ -43,6 +43,17 @@ pub trait Event: Send {
     /// hands the event over unchanged and reports that recovery is
     /// unavailable, which is the correct answer for an event type whose
     /// payload the host cannot duplicate.
+    /// Like [`Self::into_event_data`], with the body watched for the
+    /// upstream's failure and for the guest waiting on it (request and
+    /// response events; the default hands the event over as it is).
+    fn into_event_data_watched(
+        self: Box<Self>,
+        store: &mut Store<Host>,
+        _watch: crate::events::recovery::BodyWatch,
+    ) -> Result<WasmEvent> {
+        self.into_event_data(store)
+    }
+
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,

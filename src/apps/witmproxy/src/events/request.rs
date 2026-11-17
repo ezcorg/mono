@@ -23,6 +23,28 @@ impl Event for WasiRequest {
         Ok(WasmEvent::Request(handle))
     }
 
+    fn into_event_data_watched(
+        self: Box<Self>,
+        store: &mut Store<Host>,
+        watch: crate::events::recovery::BodyWatch,
+    ) -> Result<WasmEvent> {
+        use http_body_util::BodyExt;
+        // Handle moves, as for the recoverable path: no bytes are copied.
+        let (req, _options) = (*self)
+            .into_http(&mut *store, async { Ok(()) })
+            .map_err(|e| anyhow::anyhow!("failed to unwrap request to watch it: {e:?}"))?;
+        let req = req.map(|body| {
+            crate::events::recovery::WatchedBody::wrap(
+                body.map_err(crate::proxy::utils::wasi_error_to_code)
+                    .boxed_unsync(),
+                watch,
+            )
+        });
+        let (wasi, _io) = WasiRequest::from_http(wasmtime_wasi_http::default_hooks(), req);
+        let handle: Resource<WasiRequest> = store.data_mut().http().table.push(wasi)?;
+        Ok(WasmEvent::Request(handle))
+    }
+
     fn into_event_data_recoverable(
         self: Box<Self>,
         store: &mut Store<Host>,
@@ -47,6 +69,10 @@ impl Event for WasiRequest {
         let body = body
             .map_err(crate::proxy::utils::wasi_error_to_code)
             .boxed_unsync();
+        let body = match &terms.watch {
+            Some(watch) => crate::events::recovery::WatchedBody::wrap(body, watch.clone()),
+            None => body,
+        };
         let (teed, recording) = TeeBody::wrap(body, terms);
 
         let mut rebuilt = hyper::Request::new(teed);
