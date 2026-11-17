@@ -26,8 +26,8 @@ use crate::config::IcanhazOptions;
 use crate::plugins::icanhaz::{self, Icanhaz, StartOverrides};
 use crate::plugins::icanhaz_daemon::{ANY_LOOPBACK_PORT, APPLICATION, ChildDaemon, ConsentMode};
 use crate::test_utils::{
-    Protocol, create_ca_and_config, create_client, create_db, create_html_server, noop_plugin_path,
-    noshorts_plugin_path, test_component_path,
+    EVENT_DEADLINE, Protocol, create_ca_and_config, create_client, create_db, create_html_server,
+    noop_plugin_path, noshorts_plugin_path, test_component_path,
 };
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::{CapabilityKind, EventKind};
 use crate::{PluginRegistry, Runtime, WitmProxy};
@@ -81,7 +81,7 @@ impl TrayGrants {
                     allow: extra.allow.unwrap_or_else(|| "true".to_string()),
                 };
                 let narrowed = Client::call(
-                    CONTROL_DEADLINE,
+                    EVENT_DEADLINE,
                     icanhaz_client::applications::restrict(client, (), token, &scope),
                 )
                 .await
@@ -94,7 +94,7 @@ impl TrayGrants {
     pub(super) async fn revoke(&self, token: &str) {
         match self {
             TrayGrants::Wire(client) => Client::call(
-                CONTROL_DEADLINE,
+                EVENT_DEADLINE,
                 icanhaz_client::broker::revoke(client, (), token),
             )
             .await
@@ -446,7 +446,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     // and writes none of them.
     let prefix = icanhaz::owner_prefix(&settings_key);
     let declared = Client::call(
-        CONTROL_DEADLINE,
+        EVENT_DEADLINE,
         configuration::configured(&under.tray, (), &prefix),
     )
     .await
@@ -497,7 +497,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     // The human turns the CSS off at the daemon; the next poll applies it,
     // and the plugin's next event has it.
     let saved = Client::call(
-        CONTROL_DEADLINE,
+        EVENT_DEADLINE,
         configuration::configure(
             &under.tray,
             (),
@@ -531,24 +531,29 @@ async fn stop_and_see_calls_fail(
     client: &reqwest::Client,
     port: u16,
 ) {
-    (under.stop)().await;
-    let t = Instant::now();
-    registry.poll_settings().await;
-    assert!(under.icanhaz.settings(id).await.is_err());
+    // Compiled before the daemon goes: compiling a component is seconds of
+    // CPU on a loaded machine (5.3 s once, against the bound below), and is
+    // not what "promptly" is about.
     let mut noop = registry
         .plugin_from_component(std::fs::read(noop_plugin_path().expect("built")).expect("read"))
         .await
         .expect("a plugin");
+    (under.stop)().await;
+    // From the daemon's being gone: three calls to it, none of which may
+    // wait out the control deadline (each would take all of it).
+    let t = Instant::now();
+    registry.poll_settings().await;
+    assert!(under.icanhaz.settings(id).await.is_err());
     assert!(
         registry.consent_for(&mut noop).await.is_err(),
         "nothing is granted by a daemon that is not there"
     );
-    registry.discard_plugin(noop).await;
     assert!(
-        t.elapsed() < Duration::from_secs(5),
+        t.elapsed() < CONTROL_DEADLINE,
         "failed promptly: {:?}",
         t.elapsed()
     );
+    registry.discard_plugin(noop).await;
     assert!(
         !page(client, port).await.contains(CSS),
         "the plugin kept the settings it had"
@@ -709,7 +714,7 @@ fn kill(daemon: &ChildDaemon) {
 }
 
 async fn wait_closed(client: &MuxClient) {
-    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+    let closed = tokio::time::timeout(EVENT_DEADLINE, async {
         while !client.is_closed() {
             tokio::task::yield_now().await;
         }
@@ -1231,18 +1236,20 @@ async fn seen_by_the_plugin(
         if done(&p) {
             return since.elapsed();
         }
+        // Only the outer bound on the event; the caller asserts the
+        // delay tightly.
         assert!(
-            since.elapsed() < Duration::from_secs(10),
+            since.elapsed() < EVENT_DEADLINE,
             "the plugin never saw it: {p:?}"
         );
     }
 }
 
-/// Wait (at most ten seconds) until `done` holds of the mirror, waking on
-/// each change it makes: no sleeps.
+/// Wait (at most [`EVENT_DEADLINE`]) until `done` holds of the mirror,
+/// waking on each change it makes: no sleeps.
 async fn wait_for(mirror: &crate::plugins::mirror::Mirror, what: &str, done: impl Fn() -> bool) {
     let mut changes = mirror.subscribe();
-    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+    let waited = tokio::time::timeout(EVENT_DEADLINE, async {
         while !done() {
             changes.changed().await.expect("the mirror lives");
         }
@@ -1309,8 +1316,9 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         assert!(p.response_ran && p.content_ran, "{p:?}");
     }
 
-    // Narrowed at the daemon.
-    let t = Instant::now();
+    // Narrowed at the daemon. Each delay below runs from the daemon's
+    // acknowledgement of the change, not from before the tray's call: how
+    // long the daemon takes to answer the tray is not what is measured.
     under
         .grants
         .narrow(
@@ -1318,6 +1326,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
             ezcap::Narrowing::allow(r#"call.args.key.startsWith("in/")"#),
         )
         .await;
+    let t = Instant::now();
     let narrowed = seen_by_the_plugin(&client, port, "out/1", t, |p| {
         p.storage
             .as_deref()
@@ -1336,8 +1345,8 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     );
 
     // Revoked at the daemon.
-    let t = Instant::now();
     under.grants.revoke(&token_of(&storage)).await;
+    let t = Instant::now();
     let revoked = seen_by_the_plugin(&client, port, "in/10", t, |p| {
         p.storage.as_deref() == Some("unavailable")
     })
@@ -1350,7 +1359,6 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     // A narrowing whose `when` does not compile against witmproxy's event
     // environment disables the capability: the plugin no longer runs for
     // responses.
-    let t = Instant::now();
     under
         .grants
         .narrow(
@@ -1358,14 +1366,15 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
             ezcap::Narrowing::when("nonsense.x == 1"),
         )
         .await;
+    let t = Instant::now();
     let disabled = seen_by_the_plugin(&client, port, "in/11", t, |p| !p.response_ran).await;
     let p = probe(&client, port, "in/11").await;
     assert!(!p.response_ran && p.storage.is_none(), "{p:?}");
 
     // An event capability revoked: the plugin stops being run for content.
     assert!(probe(&client, port, "in/12").await.content_ran);
-    let t = Instant::now();
     under.grants.revoke(&token_of(&content)).await;
+    let t = Instant::now();
     let event_revoked = seen_by_the_plugin(&client, port, "in/13", t, |p| !p.content_ran).await;
     assert!(!probe(&client, port, "in/13").await.content_ran);
 
@@ -1374,8 +1383,9 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
          narrowed {narrowed:?}, revoked {revoked:?}, `when` disabled {disabled:?}, \
          event revoked {event_revoked:?}"
     );
-    // A bound that holds on a loaded machine: each figure is the tray's
-    // call, the feed's wake and one or more calls through the proxy.
+    // A bound that holds on a loaded machine: each figure is the feed's
+    // wake and one or more calls through the (warm) plugin, from the
+    // daemon's acknowledgement of the change.
     for delay in [narrowed, revoked, disabled, event_revoked] {
         assert!(delay < Duration::from_secs(1), "{delay:?}");
     }
@@ -1671,9 +1681,10 @@ async fn an_iroh_locator_and_a_pin_must_name_one_daemon() {
 /// takes the plugin's daemon-held capabilities with it after the lease (its
 /// storage is `unavailable`, its event capabilities stop matching), while
 /// the proxy keeps answering; when the daemon is back the feed reconciles
-/// and they come back, without reinstalling the plugin. This test waits on
-/// the lease itself: up to five seconds, polling every 100 ms, for the
-/// lapse to show.
+/// and they come back, without reinstalling the plugin. The lapse is the
+/// lease's own arithmetic (no notification): the test waits until the
+/// mirror's lease says it no longer holds, sleeping only until the instant
+/// it is due, and then the very next call must be refused.
 #[tokio::test]
 async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -1712,24 +1723,30 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
     );
 
     daemon.stop().await;
-    let lapsed = Instant::now();
+    // The lease runs from the daemon's last answer, which nothing renews
+    // now: wait for its end (not a fixed time; the outer deadline only
+    // turns a lease that never ends into a failure).
+    let lease = Arc::clone(mirror.lease());
+    crate::test_utils::within(
+        async {
+            while lease.holds() {
+                let due = lease.limit().saturating_sub(lease.answered_age());
+                tokio::time::sleep(due + Duration::from_millis(10)).await;
+            }
+        },
+        "the lease's lapse",
+    )
+    .await;
     // Fail-closed (the default): past the lease the authority is held but
     // unavailable, so the plugin's traffic is refused, not let through
     // unseen (critique 3 of item 4's first pass).
-    let status = || async {
-        client
-            .get(format!("https://127.0.0.1:{port}/"))
-            .header("x-witm-probe", "b")
-            .send()
-            .await
-            .expect("the proxy answers")
-            .status()
-    };
-    let mut refused = status().await;
-    while refused.is_success() && lapsed.elapsed() < Duration::from_secs(5) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        refused = status().await;
-    }
+    let refused = client
+        .get(format!("https://127.0.0.1:{port}/"))
+        .header("x-witm-probe", "b")
+        .send()
+        .await
+        .expect("the proxy answers")
+        .status();
     assert_eq!(refused, 502, "past the lease a fail-closed plugin refuses");
     // Fail-open: the plugin is skipped, and its event capabilities match
     // nothing, as before.
