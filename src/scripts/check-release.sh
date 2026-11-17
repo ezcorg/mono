@@ -4,7 +4,7 @@
 # The release builds build, from a clean tree, and leave it clean
 # ==============================================================================
 #
-#   src/scripts/check-release.sh [--allow-dirty] [--no-smoke]
+#   src/scripts/check-release.sh [--allow-dirty] [--no-smoke] [--only <app>]
 #                                [--bundles <list> | --no-bundle]
 #
 # Builds, in release, what a maintainer ships from this repository, each by
@@ -23,6 +23,9 @@
 # after `pnpm install --frozen-lockfile`. Then (`--smoke`, the default)
 # starts each binary once, and last checks the tree: `git status
 # --porcelain` (untracked files included, ignored ones not) must be empty.
+#
+# `--only tray|eznote|witm|icanhaz` builds and smokes that one app (with the
+# wasm guests first for `icanhaz` and the tray); the tree check is the same.
 #
 # It refuses to start on a dirty tree, since "the build dirtied it" cannot
 # be told from "it was dirty" otherwise. `--allow-dirty` (for iterating on
@@ -68,7 +71,7 @@ cd "$(dirname "$0")/../.."
 
 usage() { sed -n '7,8p' "$0" | sed 's/^#   //'; }
 
-allow_dirty=0 smoke=1
+allow_dirty=0 smoke=1 only=
 bundle_args=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -79,6 +82,9 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { usage >&2; exit 64; }
       bundle_args=(--bundles "$2"); shift ;;
     --no-bundle) bundle_args=(--no-bundle) ;;
+    --only)
+      case ${2:-} in tray | eznote | witm | icanhaz) only=$2 ;; *) usage >&2; exit 64 ;; esac
+      shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
   esac
@@ -151,15 +157,20 @@ step() {
 # The builds
 # ------------------------------------------------------------------------------
 
-step "pnpm install" pnpm install --frozen-lockfile
+# `--only <app>` builds (and smokes) one app, with what it needs first:
+# the wasm guests for `icanhaz` (icanhazd and icanhaz) and the tray, which
+# embed them; pnpm's install for the two Tauri apps. The tree check at the
+# end is the same.
+wants() { [ -z "$only" ] || [ "$only" = "$1" ]; }
+if wants tray || wants eznote; then step "pnpm install" pnpm install --frozen-lockfile; fi
 # First: `icanhazd` and the tray embed what this builds (host/build.rs); a
 # daemon built before it ships without its components.
-step "wasm guests" src/apps/icanhaz/scripts/build-wasm.sh
-step "witm" cargo build --release --package witmproxy --bin witm
-step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz
+if wants icanhaz || wants tray; then step "wasm guests" src/apps/icanhaz/scripts/build-wasm.sh; fi
+if wants witm; then step "witm" cargo build --release --package witmproxy --bin witm; fi
+if wants icanhaz; then step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz; fi
 tauri_build() { (cd "$1" && pnpm tauri build "${bundle_args[@]}"); }
-step "tray" tauri_build src/apps/icanhaz/app
-step "eznote" tauri_build src/apps/eznote
+if wants tray; then step "tray" tauri_build src/apps/icanhaz/app; fi
+if wants eznote; then step "eznote" tauri_build src/apps/eznote; fi
 
 # ------------------------------------------------------------------------------
 # The smoke step
@@ -171,9 +182,11 @@ fail() { echo "check-release: smoke: $*" >&2; exit 1; }
 # A smoke process's environment: no provider key, whatever the caller had.
 quiet_env=(env -u ICANHAZ_ANTHROPIC_API_KEY -u ICANHAZ_OPENAI_API_KEY)
 
-smoke_cli() {
+smoke_witm() {
   "${quiet_env[@]}" "$bin/witm" version > "$scratch/witm.out" 2>&1 || { cat "$scratch/witm.out" >&2; fail "witm version failed"; }
   grep -q '^witmproxy ' "$scratch/witm.out" || fail "witm version printed no version"
+}
+smoke_icanhaz() {
   "${quiet_env[@]}" "$bin/icanhaz" --help > "$scratch/icanhaz.out" 2>&1 || { cat "$scratch/icanhaz.out" >&2; fail "icanhaz --help failed"; }
 }
 
@@ -278,13 +291,18 @@ smoke_app() {
 }
 
 if [ "$smoke" = 1 ]; then
-  step "smoke: witm, icanhaz" smoke_cli
-  step "smoke: icanhazd" smoke_icanhazd
-  ensure_display
-  step "smoke: tray" smoke_app tray "$bin/icanhaz-app" \
-    ICANHAZ_DATA_DIR="$scratch/tray/data" ICANHAZ_DB_KEY=check-release-smoke \
-    ICANHAZ_WS_BIND=127.0.0.1:0 ICANHAZ_WT_BIND=127.0.0.1:0 ICANHAZ_IROH=0 ICANHAZ_WS_UNIX=none
-  step "smoke: eznote" smoke_app eznote "$bin/eznote"
+  if wants witm; then step "smoke: witm" smoke_witm; fi
+  if wants icanhaz; then
+    step "smoke: icanhaz" smoke_icanhaz
+    step "smoke: icanhazd" smoke_icanhazd
+  fi
+  if wants tray || wants eznote; then ensure_display; fi
+  if wants tray; then
+    step "smoke: tray" smoke_app tray "$bin/icanhaz-app" \
+      ICANHAZ_DATA_DIR="$scratch/tray/data" ICANHAZ_DB_KEY=check-release-smoke \
+      ICANHAZ_WS_BIND=127.0.0.1:0 ICANHAZ_WT_BIND=127.0.0.1:0 ICANHAZ_IROH=0 ICANHAZ_WS_UNIX=none
+  fi
+  if wants eznote; then step "smoke: eznote" smoke_app eznote "$bin/eznote"; fi
   [ -z "$xvfb_pid" ] || kill "$xvfb_pid"
   running=()
 fi
