@@ -534,6 +534,11 @@ pub enum Off {
     Budget,
     /// The provider failed, or its replies could not be used.
     Unusable,
+    /// Every asked item `pending`, on the third response in a row or later
+    /// ([`pending_streak`]): answers are coming slower than the wait, or
+    /// not at all (a hung provider; host review H6-3). One `pending`
+    /// response is a cold page, and says nothing.
+    Slow,
     /// Some asked items were decided, and others `denied` or
     /// `unavailable`: the filter was in force for part of the response.
     PartlyRefused,
@@ -547,11 +552,12 @@ pub enum Off {
 }
 
 impl Off {
-    pub const ALL: [Off; 7] = [
+    pub const ALL: [Off; 8] = [
         Off::Unreachable,
         Off::Refused,
         Off::Budget,
         Off::Unusable,
+        Off::Slow,
         Off::PartlyRefused,
         Off::PartlyUnusable,
         Off::AsksCap,
@@ -565,6 +571,7 @@ impl Off {
             Off::Refused => "ytfilter is off: its grant at icanhaz was refused or revoked.",
             Off::Budget => "ytfilter is off: today's budget is spent.",
             Off::Unusable => "ytfilter is off: the model's replies could not be used.",
+            Off::Slow => "ytfilter: videos here have not been checked yet (answers are slow).",
             Off::PartlyRefused => {
                 "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked)."
             }
@@ -613,7 +620,9 @@ pub enum Call {
 /// The reason to give, if any, for a response whose items were asked
 /// about with `call` (the matched `outcomes` are read only when it is
 /// [`Call::Answered`]); `capped` when the fresh-asks cap left at least one
-/// fresh item unasked in this response.
+/// fresh item unasked in this response; `slow` when this response's
+/// [`pending_streak`] [`is_slow`] (read only when every outcome is
+/// `pending`).
 ///
 /// `None` when the filter was in force: every item decided, or `pending`
 /// (the answer is on its way and the next load has it; a notice on every
@@ -627,6 +636,7 @@ pub fn off<'a>(
     call: Call,
     outcomes: impl IntoIterator<Item = &'a Outcome>,
     capped: bool,
+    slow: bool,
 ) -> Option<Off> {
     let mut reasons: Vec<Off> = Vec::new();
     match call {
@@ -637,7 +647,9 @@ pub fn off<'a>(
         Call::Answered => {
             let mut decided = false;
             let (mut refused, mut unusable) = (false, false);
+            let mut all_pending = true;
             for outcome in outcomes {
+                all_pending &= *outcome == Outcome::Pending;
                 match outcome {
                     Outcome::Decided { .. } => decided = true,
                     Outcome::Pending => {}
@@ -659,12 +671,54 @@ pub fn off<'a>(
                     Off::Unusable
                 });
             }
+            if all_pending && slow {
+                reasons.push(Off::Slow);
+            }
         }
     }
     if capped {
         reasons.push(Off::AsksCap);
     }
     reasons.into_iter().min()
+}
+
+/// From this many responses in a row whose every asked item was
+/// `pending`, the page says answers are slow ([`Off::Slow`]).
+pub const SLOW_AFTER: u8 = 3;
+
+/// Whether a streak of all-`pending` responses is long enough to say so.
+pub fn is_slow(streak: u8) -> bool {
+    streak >= SLOW_AFTER
+}
+
+/// The count of consecutive responses in which every asked item came back
+/// `pending` (kept in one byte at `store::SLOW_KEY`), after this one: one
+/// more when every outcome is `pending`, back to 0 when any is not (a
+/// decided item, or a refusal or failure, which says so itself). Left as
+/// it is when no outcomes came back (no call, or the call failed: that
+/// says so itself), and when the wait was 0: with `deadline-ms` at 0 every
+/// fresh item is `pending` by the user's choice, not by slowness.
+pub fn pending_streak<'a>(
+    previous: u8,
+    wait_ms: u32,
+    call: Call,
+    outcomes: impl IntoIterator<Item = &'a Outcome>,
+) -> u8 {
+    if call != Call::Answered || wait_ms == 0 {
+        return previous;
+    }
+    let mut any = false;
+    for outcome in outcomes {
+        any = true;
+        if *outcome != Outcome::Pending {
+            return 0;
+        }
+    }
+    if any {
+        previous.saturating_add(1)
+    } else {
+        previous
+    }
 }
 
 // ==============================================================================
@@ -1294,6 +1348,10 @@ mod tests {
                 "ytfilter is off: the model's replies could not be used.",
             ),
             (
+                Off::Slow,
+                "ytfilter: videos here have not been checked yet (answers are slow).",
+            ),
+            (
                 Off::PartlyRefused,
                 "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).",
             ),
@@ -1424,7 +1482,7 @@ mod tests {
         ];
         for (call, outcomes, capped, want) in cases {
             assert_eq!(
-                off(call, outcomes.iter().copied(), capped),
+                off(call, outcomes.iter().copied(), capped, false),
                 want,
                 "{call:?} {outcomes:?} capped={capped}"
             );
@@ -1442,12 +1500,59 @@ mod tests {
             for outcomes in [vec![], vec![&denied], vec![&failed, &unavailable]] {
                 for capped in [false, true] {
                     assert_ne!(
-                        off(call, outcomes.iter().copied(), capped),
+                        off(call, outcomes.iter().copied(), capped, true),
                         Some(Off::Budget)
                     );
                 }
             }
         }
+    }
+
+    /// Host review H6-3, the plugin's half: answers that never come.
+    #[test]
+    fn three_responses_all_pending_in_a_row_say_answers_are_slow() {
+        let pending = Outcome::Pending;
+        let decided = decided(Verdict::WorthIt);
+        let failed = Outcome::Kept(Kept::Failed, None);
+        // The streak: every asked item pending adds one; anything else
+        // ends it; a wait of 0 (the user's choice: never wait) and no call
+        // leave it as it is.
+        let all_pending = [&pending, &pending];
+        assert_eq!(pending_streak(0, 1500, Call::Answered, all_pending), 1);
+        assert_eq!(pending_streak(2, 1500, Call::Answered, all_pending), 3);
+        assert_eq!(pending_streak(255, 1500, Call::Answered, all_pending), 255);
+        assert_eq!(
+            pending_streak(5, 1500, Call::Answered, [&pending, &decided]),
+            0
+        );
+        assert_eq!(
+            pending_streak(5, 1500, Call::Answered, [&failed, &pending]),
+            0
+        );
+        assert_eq!(pending_streak(2, 0, Call::Answered, all_pending), 2);
+        assert_eq!(pending_streak(2, 1500, Call::Answered, []), 2);
+        assert_eq!(pending_streak(2, 1500, Call::Unreachable, []), 2);
+        assert_eq!(pending_streak(2, 1500, Call::NotMade, []), 2);
+        // From the third on, the sixth sentence; it yields to the "off"
+        // ones and comes before the cap's.
+        assert!(!is_slow(2) && is_slow(3) && is_slow(200));
+        assert_eq!(
+            off(Call::Answered, all_pending, false, true),
+            Some(Off::Slow)
+        );
+        assert_eq!(
+            off(Call::Answered, all_pending, true, true),
+            Some(Off::Slow)
+        );
+        assert_eq!(
+            off(Call::Answered, all_pending, true, false),
+            Some(Off::AsksCap)
+        );
+        assert_eq!(off(Call::Answered, all_pending, false, false), None);
+        assert_eq!(
+            off(Call::Unreachable, [], false, true),
+            Some(Off::Unreachable)
+        );
     }
 
     #[test]

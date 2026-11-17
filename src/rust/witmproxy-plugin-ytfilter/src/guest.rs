@@ -15,12 +15,12 @@ use wit_bindgen::StreamResult;
 use crate::feed::{Feed, Item, MAX_BODY_BYTES};
 use crate::filter::{
     ANNOTATOR_BUDGET, Answer, Ask, Call, Input, Kept, Off, Outcome, Settings, annotate_wait, apply,
-    ask_for, content_scope, distinct_items, log_line, match_answers, off, relay_unparsed,
-    request_scope, requested_by_user, serves_review, storage_scope, surface_of,
+    ask_for, content_scope, distinct_items, is_slow, log_line, match_answers, off, pending_streak,
+    relay_unparsed, request_scope, requested_by_user, serves_review, storage_scope, surface_of,
 };
 use crate::store::{
-    self, ASKS_KEY, Asks, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, Verdict, decision_key,
-    valid_rubric,
+    self, ASKS_KEY, Asks, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, SLOW_KEY, Verdict,
+    decision_key, valid_rubric,
 };
 use crate::{review, text};
 
@@ -424,7 +424,7 @@ impl Instance {
                 "no annotator is granted; passed through".to_string(),
             )
             .await;
-            let off = off(Call::NoAnnotator, [], false);
+            let off = off(Call::NoAnnotator, [], false, false);
             return finish(feed, false, off, content_type, surface, body, log).await;
         };
 
@@ -510,7 +510,7 @@ impl Instance {
             } else {
                 Call::NotMade
             };
-            let off = off(call, [], capped);
+            let off = off(call, [], capped, false);
             return finish(feed, false, off, content_type, surface, body, log).await;
         }
 
@@ -524,7 +524,7 @@ impl Instance {
                 "{surface}: no time left in the event to ask; passed through"
             ))
             .await;
-            let off = off(Call::NotMade, [], capped);
+            let off = off(Call::NotMade, [], capped, false);
             return finish(feed, false, off, content_type, surface, body, log).await;
         };
         let items: Vec<AnnotationItem> = asked
@@ -552,7 +552,7 @@ impl Instance {
                     ServiceError::Capability(_) => Call::Refused,
                     ServiceError::Failed(_) => Call::Failed,
                 };
-                let off = off(call, [], capped);
+                let off = off(call, [], capped, false);
                 return finish(feed, false, off, content_type, surface, body, log).await;
             }
             Ok(outcomes) => {
@@ -562,7 +562,7 @@ impl Instance {
                     Err(why) => {
                         log.once("annotate", format!("{why}; the batch passed through"))
                             .await;
-                        let off = off(Call::Unmatched, [], capped);
+                        let off = off(Call::Unmatched, [], capped, false);
                         return finish(feed, false, off, content_type, surface, body, log).await;
                     }
                 };
@@ -602,7 +602,24 @@ impl Instance {
                         set(s, RUBRIC_KEY, version.into_bytes(), log).await;
                     }
                 }
-                off(Call::Answered, matched.values(), capped)
+                // Answers that never come (H6-3): the streak of responses
+                // whose every asked item was `pending`, one byte at
+                // `s/slow`, written only when it changes.
+                let streak = match &storage {
+                    Some(s) => {
+                        let before = get(s, SLOW_KEY, log)
+                            .await
+                            .and_then(|b| b.first().copied())
+                            .unwrap_or(0);
+                        let after = pending_streak(before, wait, Call::Answered, matched.values());
+                        if after != before {
+                            set(s, SLOW_KEY, vec![after], log).await;
+                        }
+                        after
+                    }
+                    None => 0,
+                };
+                off(Call::Answered, matched.values(), capped, is_slow(streak))
             }
         };
         log.debug(format!(

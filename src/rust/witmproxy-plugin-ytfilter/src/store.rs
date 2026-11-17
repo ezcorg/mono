@@ -54,6 +54,9 @@ pub const RUBRIC_KEY: &str = "s/rubric";
 pub const REMOVALS_KEY: &str = "s/removals";
 /// This minute's count of fresh asks ([`Asks`]).
 pub const ASKS_KEY: &str = "s/asks";
+/// One byte: how many responses in a row had every asked item `pending`
+/// (`filter::pending_streak`).
+pub const SLOW_KEY: &str = "s/slow";
 /// How many removals the review page can show.
 pub const MAX_REMOVALS: usize = 200;
 

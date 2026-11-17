@@ -57,13 +57,15 @@ is ever part of one), the first that holds:
 | no annotator or no local storage is granted (without storage nothing new is ever asked), or the call was denied or revoked, or every item that came back was | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
 | the budget is spent, where icanhaz says so (today it does not: see below) | `ytfilter is off: today's budget is spent.` |
 | the provider failed, or its replies could not be used, for every item that came back | `ytfilter is off: the model's replies could not be used.` |
+| every video asked about was still being checked, on the third response in a row (`deadline-ms` above 0) | `ytfilter: videos here have not been checked yet (answers are slow).` |
 | some videos were filtered, others denied or revoked | `ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).` |
 | some videos were filtered, the model's replies for others could not be used | `ytfilter: some videos here were not checked (the model's replies could not be used).` |
 | new videos were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
 
 A spent budget currently reads as the second sentence: icanhaz reports it
 as a refusal, like any other, and the plugin does not parse its wording.
-No notice for an answer still coming (`pending`), a response that took
+No notice for an answer still coming (`pending`) on its first two
+responses in a row, a response that took
 so long to arrive that the event had no time left to ask (the next load
 asks as usual), another site's request,
 a response with no feed, or `mode: mark` as such. The notice goes on
@@ -191,8 +193,9 @@ In the plugin's local storage at witmproxy:
   the plugin is removed.)
 - `s/removals`: the last 200 removals, newest first, each with the title,
   channel, labels, reason, surface and time: what the review page shows.
-- `s/rubric`, `s/asks`: the rubric version last seen, and this minute's
-  count of fresh asks.
+- `s/rubric`, `s/asks`, `s/slow`: the rubric version last seen, this
+  minute's count of fresh asks, and how many responses in a row were
+  still being checked (one byte).
 
 Who can read it: the operator of witmproxy (it is in witmproxy's
 database), and any program the operator granted `plugin-storage` for this

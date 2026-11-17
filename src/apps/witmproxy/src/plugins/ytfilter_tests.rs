@@ -1160,6 +1160,43 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
     t.youtube.shutdown().await;
 }
 
+/// Host review H6-3, the plugin's half: answers slower than the wait. With
+/// `deadline-ms` at 1 no fresh item is ready in time; the first two
+/// all-`pending` responses are cold pages and say nothing, the third says
+/// answers are slow; a decided item ends the streak.
+async fn answers_that_do_not_come_say_so(under: Under, mode: &str) {
+    const SLOW: &str = "ytfilter: videos here have not been checked yet (answers are slow).";
+    let t = set_up(&under, None, false).await;
+    set_plugin(&under, &t.registry, &t.subject, "remove", 1.0).await;
+    for name in [MOBILE_JSON, WATCH_NEXT] {
+        let body = fetch(&t.client, t.port, name).await;
+        assert!(body == fixture(name), "{mode}: {name}: pending, no notice");
+    }
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, SLOW);
+    // The answers come; a decided item ends the streak.
+    within(t.served.idle(), "the background annotation").await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_filtered(
+        DESKTOP_JSON,
+        &body,
+        &[
+            "7MLi9tH9YOI",
+            "JV01lwh8whc",
+            "BJvOi5GshTA",
+            "NtwIzDAvW_U",
+            "3SnSzbb4jo8",
+        ],
+    );
+    let body = fetch(&t.client, t.port, "hostile.json").await;
+    assert!(
+        body == fixture("hostile.json"),
+        "{mode}: a cold page after the streak ended: no notice"
+    );
+    (under.stop)().await;
+    t.youtube.shutdown().await;
+}
+
 /// The plugin's local storage, as witmproxy keeps it (seeded or read by a
 /// test, past the plugin's own scope).
 fn storage_of(t: &Setup) -> crate::wasm::LocalStorageClient {
@@ -1344,4 +1381,9 @@ async fn a_spent_budget_says_so_under_a_child_daemon() {
 #[tokio::test]
 async fn an_old_decision_row_changes_nothing_under_a_child_daemon() {
     an_old_decision_row_changes_nothing(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn answers_that_do_not_come_say_so_under_a_child_daemon() {
+    answers_that_do_not_come_say_so(under_child().await, "child").await;
 }
