@@ -2531,3 +2531,22 @@ Store busy (`store-busy`), found while fixing:
   in a test; the disabled case of `deliver_page` is untested for that.
 - Pages run with the plugin's global configuration; a tenant's own
   configuration of the plugin does not apply to a page it asks for.
+
+## Mission 7, the final pass (found on the way)
+
+- An empty `icanhaz grants list` / `icanhaz applications list` prints
+  nothing at all (no "no grants" line).
+- `icanhaz capability settings` prints values as `ActualInput::Str("…")`
+  (the Rust `Debug` form), not the value.
+- `icanhazd`'s start banner lists six capabilities, not the annotator.
+- `provision` saves the whole effective configuration of the first `witm
+  run` to `config.toml` when it generates the JWT secret, transient flags
+  included (`--proxy-bind-addr 127.0.0.1:0` and the rest), so they become
+  every later run's defaults; only the secret needs persisting.
+- `witm plugin list` crashed once at exit ("double free or corruption
+  (fasttop)", after printing its list) in `tests/fresh_install.rs`'s
+  four-at-once test; not reproduced in two more runs. A native library's
+  teardown (SQLCipher, the keychain client) racing exit is the suspect.
+- witm's shared flags belong to each subcommand: `witm --user icanhaz …`
+  (and `witm --user plugin list`) is refused; they go after it.
+

@@ -149,7 +149,8 @@ witm plugin add target/wasm32-wasip2/release/witmproxy_plugin_ytfilter.signed.wa
 witm run
 ```
 
-`kind` is a select, so it is given as `kind:select=…`. Either order of
+A bare `kind=anthropic` is enough: a bare value takes the field's declared
+type (`kind:select=…` still works). Either order of
 `witm plugin add` and `witm run` works, on a fresh install too: with the
 proxy running, `plugin add` (as the uid that runs it) adds through it
 without `witm auth login`.
@@ -182,7 +183,7 @@ Edited at the tray (or `witm plugin configure ezco/ytfilter --set …`):
 |---|---|---|
 | `mode` | `remove` | `remove` takes items judged not worth it out of the feed; `mark` keeps them and prefixes their titles with the labels that judged them (`[clickbait 1000] …`): a dry run |
 | `log-removals` | `ids` | what the log says of a removal: `ids` the video's id, its labels and the surface; `full` also its title and the annotator's reason; `off` nothing |
-| `fresh-asks-per-minute` | `256` | at most this many videos not seen before are sent to the annotator a minute (0 to 10,000); past it they are shown unfiltered. A search page and its continuations are 20 to 45 videos each |
+| `fresh-asks-per-minute` | `256` | at most this many videos not seen before are sent to the annotator a minute (0 to 10,000: `witm plugin configure` stores a larger value, since a declared number carries no maximum, and the plugin then refuses its configuration with `fresh-asks-per-minute: … is not between 0 and 10000`, which witm handles as the plugin failing); past it they are shown unfiltered. A search page and its continuations are 20 to 45 videos each |
 | `deadline-ms` | `1500` | how long a response waits for annotations (0 to 6000: witmproxy gives a plugin ten seconds an event, and a call may take two seconds more than its wait to read what is stored) |
 
 ## What it stores, and who can read it

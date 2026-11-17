@@ -106,7 +106,8 @@ enum GrantsCmd {
         /// holder as listed (`a local program`, an origin).
         #[arg(long)]
         holder: Option<String>,
-        /// Only grants held for this subject (`@ezco/noshorts@<publisher>`).
+        /// Only grants held for this subject, as the listing shows it
+        /// (`ezco/noshorts@<publisher>`, no leading `@`).
         #[arg(long)]
         subject: Option<String>,
         /// One JSON object a line, the same fields (never a token).
@@ -1129,6 +1130,23 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
                         .is_none_or(|s| g.subject.as_deref() == Some(s))
                 })
                 .collect();
+            // A filter that matches nothing is said, not an empty success
+            // the operator reads as "no grants" (a mistyped subject, say).
+            if shown.is_empty() && (holder.is_some() || subject.is_some()) {
+                let mut named = Vec::new();
+                if let Some(h) = &holder {
+                    named.push(format!("--holder {h}"));
+                }
+                if let Some(s) = &subject {
+                    named.push(format!("--subject {s}"));
+                }
+                eprintln!(
+                    "no live grant matches {} (of {} live grants; subjects are listed as \
+                     `<namespace>/<name>@<publisher>`)",
+                    named.join(" "),
+                    all.len()
+                );
+            }
             if json {
                 for g in shown {
                     println!("{}", grant_json(g));

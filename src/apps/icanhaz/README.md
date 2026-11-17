@@ -357,7 +357,7 @@ icanhaz grants show <grant>
 icanhaz grants narrow <grant> '<clause>' [--check]   # --check: show the result, change nothing
 icanhaz grants revoke <grant>                        # and what was narrowed from it
 icanhaz applications list [--json]
-icanhaz applications remote witmproxy on|off         # may it bind from another machine (iroh)
+icanhaz applications remote witmproxy on|off         # may it bind from another machine (iroh); refused on a child witm owns, where it is given in the daemon's configuration
 ```
 
 A grant is named by its **handle**, 16 hex digits (a unique prefix of four
@@ -370,9 +370,9 @@ when it was issued and the handle it was narrowed from.
 Capping the YouTube plugin's labelling budget, then reading what it spent:
 
 ```console
-$ icanhaz grants list --subject @ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
+$ icanhaz grants list --subject ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
 witmproxy (application)
-  @ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
+  ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
     6e7d4827accf0646  inference  [inference (any configured model)]
         allow: day tokens so far is below 200000
           allow state.day_tokens < 200000
@@ -473,7 +473,7 @@ request), uses it once and gives it back:
 ```sh
 icanhaz capability configure registry default username=me password=-          # the served registry's credential, one line from stdin
 icanhaz capability configure inference spare kind=openai base_url=http://127.0.0.1:11434/v1 models=llama3   # a bare value takes the field's type
-icanhaz capability configure inference default kind=anthropic api_key=@env:ANTHROPIC_API_KEY   # a secret from this shell's environment
+icanhaz capability configure inference default kind=anthropic api_key=@env:ANTHROPIC_API_KEY models=claude-haiku-5-5   # a secret from this shell's environment (`models` is required)
 icanhaz capability configure registries ghcr.io username=me password:secret=@env:GHCR_TOKEN # a credential for another registry
 icanhaz capability unconfigure registries ghcr.io
 icanhaz capability settings annotate                                            # a read grant: secrets and private values left out
