@@ -131,6 +131,14 @@ fn derive_resource_from_request(req: &Request) -> acl::Resource {
     // /api/plugins/:ns/:name   -> plugins, "<ns>/<name>"
     if let Some(rest) = path.strip_prefix("/api/plugins") {
         let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        // The router matches the decoded path, this the raw one: a
+        // percent-encoded id (`ez%63o/ytfilter`) or route word
+        // (`p%61ges`) would be judged as another resource than the one
+        // served, past a deny rule (critique finding 8). Such a path is
+        // `Unknown`, which only an all-wildcard grant reaches.
+        if segs.iter().take(3).any(|s| s.contains('%')) {
+            return Resource::all(Kind::Unknown, action);
+        }
         return match segs.as_slice() {
             [] => Resource::all(Kind::Plugins, action),
             // A plugin's pages, and a ticket for one: an action of their
@@ -157,6 +165,10 @@ fn derive_resource_from_request(req: &Request) -> acl::Resource {
         .filter(|s| !s.is_empty())
         .collect();
 
+    // As for plugins: an encoded id is not judged as another one.
+    if segments.iter().take(3).any(|s| s.contains('%')) {
+        return Resource::all(Kind::Unknown, action);
+    }
     match segments.as_slice() {
         ["tenants"] => Resource::all(Kind::Tenants, action),
         ["tenants", id] => Resource::new(Kind::Tenants, Some(*id), action),

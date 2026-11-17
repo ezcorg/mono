@@ -818,3 +818,46 @@ async fn a_page_needs_the_pages_action_not_read() {
     assert_eq!(resp.status(), 200, "pages is");
     assert_eq!(runs(&registry, "test/a"), 1, "the reader ran nothing");
 }
+/// Critique finding 8: the ACL judged the raw path and the router served
+/// the decoded one, so a percent-encoded plugin id slipped past a deny
+/// rule on it.
+#[tokio::test]
+async fn a_percent_encoded_plugin_id_does_not_pass_a_deny_rule() {
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .expect("registers");
+    let admin = serve(&registry).await;
+    for path in [
+        "test/a/pages",
+        "te%73t/a/pages",
+        "test/%61/pages",
+        "%74est/a/pages",
+        "test/a/p%61ges",
+    ] {
+        let resp = admin
+            .client
+            .get(format!("{}/api/plugins/{path}/review", admin.base))
+            .bearer_auth(&admin.denied)
+            .send()
+            .await
+            .expect("sent");
+        assert_eq!(resp.status(), 403, "{path}");
+    }
+    // Nor does `read` reach a page through an encoded route word.
+    let resp = admin
+        .client
+        .get(format!("{}/api/plugins/test/a/p%61ges/review", admin.base))
+        .bearer_auth(&admin.reader)
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(resp.status(), 403);
+    assert_eq!(runs(&registry, "test/a"), 0);
+}
