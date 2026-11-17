@@ -1730,9 +1730,10 @@ Found by the `grants` stream (daemon half):
   until revoked).
 - The tray's `narrow_grant`/`check_grant_narrowing` and the applications
   list have Rust commands only; the window does not call them yet.
-- `adversarial_tests::log_flood_is_contained` failed once in the full
+- ~~`adversarial_tests::log_flood_is_contained` failed once in the full
   witmproxy suite while another builder loaded the machine (it takes ~4 s
-  alone against a 5 s event timeout) and passed on rerun: timing-sensitive.
+  alone against a 5 s event timeout) and passed on rerun: timing-sensitive.~~
+  fixed (mission 7, item 8: `docs/agent-2026-11-13/load.md`).
 
 Found by the `annotate` stream (daemon side):
 
@@ -2073,9 +2074,10 @@ Inference and annotate fix round (`inference-fix`), found while fixing:
   component's in-memory claims or the state host calls serialise there is
   not known; witmproxy's allowance for the lookup is two seconds. An
   embedded daemon answers five concurrent lookups on one session past two
-  seconds too, so the four-task cap test counts the calls that were
+  seconds too, so ~~the four-task cap test counts the calls that were
   answered (five in `child`, `ws://`, `iroh:`; four embedded) and asserts
-  `min(answered, 4)` tasks.
+  `min(answered, 4)` tasks~~ (fixed (mission 7, item 8): a call left
+  `unreachable` is asked again, and exactly four tasks are asserted).
 
 Host review of the iroh stream (items 1 to 10), found while fixing:
 
@@ -2086,11 +2088,11 @@ Host review of the iroh stream (items 1 to 10), found while fixing:
   and the call deadline bound it.
 - The headless daemon's host list is still permissive while empty for
   ordinary peer requests; only registration needs approval by name.
-- `plugins::icanhaz::tests::a_saved_copy_is_its_daemons_and_ages` failed
+- ~~`plugins::icanhaz::tests::a_saved_copy_is_its_daemons_and_ages` failed
   once in a full `check-witmproxy.sh` run (`lease.holds()`): it ages the
   copy 5 s under a 6 s lease and has one second for everything after, which
   a loaded machine can exceed. It passes alone (three runs); not part of
-  this round.
+  this round.~~ fixed (mission 7, item 8: a 60 s lease).
 
 The tray's window (grants grouped, narrowing, applications), found while
 building it:
@@ -2132,12 +2134,13 @@ found while building it:
   so editing `wit/` did not regenerate the declaration until HEAD moved
   (fixed here: `rerun-if-changed=wit`); its `../../.git/HEAD` path does not
   name the repository's `.git` from `src/apps/witmproxy` either.
-- `cargo test -p witmproxy --lib` is flaky under load (load average ~11,
+- ~~`cargo test -p witmproxy --lib` is flaky under load (load average ~11,
   another build on the machine): one run in three fails one of the tests
   with real daemons and ten-second waits (`two_plugins_do_not_share_work_in_flight`,
   `a_saved_copy_is_its_daemons_and_ages`, `annotate_through_a_child_daemon`,
   and on the base commit `a_short_lease_fails_closed_and_a_returning_daemon_reconciles`),
-  a different one each time; each passes alone.
+  a different one each time; each passes alone.~~ fixed (mission 7, item 8:
+  `docs/agent-2026-11-13/load.md`).
 
 Served fix round (the host's review of the plugin's side), found while fixing:
 
@@ -2186,7 +2189,11 @@ The ytfilter plugin, found while building it:
   ("database is locked": explained and fixed, store-busy) and `proxy::tests::test_http2_to_http*` each
   failed once; with `--skip ytfilter` the suite passed twice. Load
   flakiness in the daemon tests, made likelier by one more daemon test;
-  the full `check-witmproxy.sh` then passed.
+  the full `check-witmproxy.sh` then passed. (~~The tray's revoke,
+  `two_plugins_…`, `test_http2_to_http*`~~: fixed (mission 7, item 8):
+  the tray's calls under a 60 s deadline, the event waits too, the proxy
+  tests on ports the kernel picks. The 45-item annotation time is
+  ytfilter's, not changed.)
 
 ### Mission 6, the live run (found on the way)
 
@@ -2491,3 +2498,25 @@ Store busy (`store-busy`), found while fixing:
   even the warm-up's stored lookup said `unreachable`, the daemon
   apparently still working through a batch witmproxy had given up on). A separate reason, or a
   lookup that is not queued behind annotation work, would say it right.
+
+## Mission 7, item 8: load-sensitive tests (found on the way)
+
+- The broker's `Persist::save` spawns one task per change, fire and forget:
+  two changes in quick succession can land out of order, the older JSON
+  last, leaving stale pairings or hosts in the store. One ordered writer
+  (as the grants' `Writer`) would not.
+- `check-witmproxy.sh` stops at its first failing step (`set -e`): a failed
+  default lib run hides the `remote` set's, `fresh_install`'s and
+  `check-packaged.sh`'s results (item 8's run 1 saw only the first).
+- `annotate_through_the_proxy`'s first asks still need the model's answer
+  within the component's default 5 s wait (`annotated,model`); not seen
+  failing under load 65, not hardened.
+- ytfilter's end-to-end tests failed 4 of 5 in item 8's run 1 (load 28
+  mean, 65 peak; at the base `4901e6f3`, before the other builder's
+  rework of that file): items not removed within the wait, the cap test
+  seeing five ids, "the warm-up's rubric is kept"; and
+  `a_spent_budget_says_so` in the unloaded baseline. Not changed here
+  (the other builder's file).
+- A debug `icanhazd` took more than 30 s to say it was ready under load 50
+  (it compiles every shipped component first); a release one on a busy
+  laptop may come near the product's `START_DEADLINE` too.
