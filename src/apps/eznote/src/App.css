@@ -55,96 +55,62 @@ body {
 }
 
 /* ──────────────────────────────────────────────────────────────
-   Titlebar — draggable (data-tauri-drag-region), holds the centered
-   search toolbar and the theme toggle. The native macOS traffic
-   lights are drawn by the OS over our content (titleBarStyle:
-   Overlay), so we only reserve space for them.
+   The title row (m8 D2): the top panes' heads are the window's title
+   bar, as in the markdown editor's demo (`chrome: 'window'`). Their
+   names are centred 15px above the heads' floor; the row's own parts
+   (the macOS lights' room, the theme toggle) are laid over the heads'
+   insets and centred on the same line: 20px down, so the heads are 35px
+   tall (the library's rule: controls centred C px down, heads C + 15px).
+   The macOS lights are tuned to that line (`trafficLightPosition`, below).
    ────────────────────────────────────────────────────────────── */
-.titlebar {
+.app {
   position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 40px;
-  padding: 0 14px;
-  /* A neutral translucent overlay reads as a subtle titlebar on both light
-     and dark window surfaces. */
-  background: rgba(127, 127, 127, 0.08);
+  --ezco-mde-head-height: 35px;
 }
 
-/* Clearance for the native traffic-light buttons (top-left on macOS). Where
-   they are drawn is `trafficLightPosition` (tauri.conf.json), but its `y` is
-   not the discs' top edge: tao (`inset_traffic_lights`) makes the native
-   title bar `y` taller than the close button's frame and leaves the button
-   where AppKit put it in that frame, so the lights land at an offset from
-   `y` that depends on the macOS version. On macOS 26 the button frame is
-   14pt tall and stands 9pt up from the bar's bottom, so the discs' centre is
-   `y - 2` from the window's top: `y: 22` centres them on this bar's 20px
-   middle line, level with the 28px search field and theme toggle (`y: 14`,
-   read as the discs' top edge, drew them 8px too high). `x` is the close
-   button's left edge, as it reads: 14px in, then 20px per button. */
-.titlebar-lights-spacer {
-  flex: none;
-  width: 68px;
+/* Over the heads, as tall as twice the names' line, so what it centres
+   stands on that line. It takes no press itself: a press on its empty
+   part lands on the head under it (a window handle). */
+.window-chrome {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: calc(2 * (var(--ezco-mde-head-height) - 15px));
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.window-chrome-start,
+.window-chrome-end {
+  display: flex;
+  align-items: center;
   height: 100%;
 }
-
-/* The library's file-search toolbar mounts here, centered in the titlebar
-   (like a macOS toolbar search field) in place of a window title. The toolbar
-   is driven entirely by `--ezco-mde-toolbar-*` custom properties (which
-   inherit), so we retheme it into a slim, titlebar-native search field by
-   overriding those; only the hardcoded position/width need an element-level
-   override (below). */
-.titlebar-toolbar {
-  /* Centred with auto margins, not a translate(-50%): a half-pixel transform
-     put the field's text (and its results) between device pixels, which
-     rendered blurry once the field was focused and composited on its own. */
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  height: 28px;
-  /* Its own stacking context, lifted above the editor body so the results
-     dropdown (and embedded codeblocks' own positive z-indexes) never occlude
-     it. */
-  z-index: 50;
-  width: min(380px, calc(100% - 220px));
-  display: flex;
-  align-items: center;
-  --ezco-mde-toolbar-bg: rgba(127, 127, 127, 0.14);
-  --ezco-mde-toolbar-fg: var(--ezco-mde-fg, currentColor);
-  --ezco-mde-toolbar-muted: rgba(127, 127, 127, 0.95);
-  --ezco-mde-toolbar-border: 1px solid transparent;
-  --ezco-mde-toolbar-radius: 7px;
-  --ezco-mde-toolbar-shadow: none;
-  --ezco-mde-toolbar-pad-y: 3px;
-  --ezco-mde-toolbar-pad-x: 8px;
-  --ezco-mde-toolbar-min-width: 0;
-  --ezco-mde-toolbar-margin: 0;
-  --ezco-mde-toolbar-font-size: 13px;
+.window-chrome-start > *,
+.window-chrome-end > * {
+  pointer-events: auto;
 }
-
-/* The toolbar root defaults to `position: sticky; width: fit-content` (its
-   floating-pill behavior). In the titlebar it's a static, full-width field —
-   `position: relative` keeps it the positioning context for the results
-   dropdown that drops beneath it. */
-.cm-toolbar-panel.ezco-mde-toolbar.mac-titlebar-search {
-  position: relative;
-  top: auto;
-  width: 100%;
-  max-width: none;
-  /* Match the theme toggle's height so the two titlebar controls line up. */
-  height: 28px;
-  box-sizing: border-box;
+/* The end: the toggle, 14px from the window's edge and 4px (with the
+   head's own 8px, 12px) clear of the strip's end. */
+.window-chrome-end {
+  padding: 0 14px 0 4px;
 }
-
-/* Constrain the results dropdown to the field's width and anchor both sides. */
-.cm-toolbar-panel.ezco-mde-toolbar.mac-titlebar-search .cm-search-results {
-  left: 0;
-  right: 0;
-  width: auto;
-  min-width: 0;
-  max-width: none;
+/* Clearance for the native traffic-light buttons (top-left on macOS),
+   drawn by the OS over the page (titleBarStyle: Overlay). Where they are
+   drawn is `trafficLightPosition` (tauri.conf.json), but its `y` is not
+   the discs' top edge: tao (`inset_traffic_lights`) makes the native
+   title bar `y` taller than the close button's frame and leaves the
+   button where AppKit put it in that frame, so on macOS 26 the discs'
+   centre is `y - 2` from the window's top: `y: 22` centres them on the
+   row's 20px line. `x` is the close button's left edge: 14px in, then
+   20px per button, the last ending at 66px; 14px clear makes 80, of which
+   the head's own padding is 8. */
+.window-chrome-lights {
+  flex: none;
+  width: 72px;
+  height: 100%;
+  pointer-events: none !important;
 }
 
 /* ──────────────────────────────────────────────────────────────
@@ -155,7 +121,7 @@ body {
 .theme-toggle {
   position: relative;
   z-index: 1;
-  margin-left: auto;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;

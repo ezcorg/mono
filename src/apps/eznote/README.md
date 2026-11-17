@@ -3,10 +3,24 @@
 A fast Markdown scratch pad built on [`@joinezco/markdown-editor`](../../typescript/markdown-editor),
 Tauri, and Solid.
 
-The editor fills the window; the search toolbar (⌘P: files by name, notes
-by what they say, and the editor's commands) and a light/system/dark theme
-toggle live in the titlebar, and the notes folder shows as a tree beside the
-note. Notes are real files on disk, in `~/Documents/eznote/` unless the
+The editor fills the window. Its top row is the title bar: the top
+panes' heads of tabs (the markdown editor's workspace with
+`chrome: 'window'`, as in its demo), the shown tab being the search field
+(⌘P: files by name, notes by what they say, and the editor's commands),
+with the light/system/dark theme toggle at its end and, on macOS, the
+system's traffic lights at its start (`src/lib/window-chrome.tsx`). The
+room those take is given to the heads as the library's insets
+(`--ezco-mde-head-inset-start/-end`, measured), so tabs shrink, then
+scroll, before they would stand under either. A press on the row where
+there is no control (the heads' insets, the strip's and the bar's empty
+part) moves the window and a double press maximizes it; a tab, the field,
+"+" and the toggle are never handles. The notes folder shows as a tree
+beside the note.
+
+`pnpm exec vitest run --config vitest.browser.config.ts` lays the row out
+in Chromium (`src/title-row.browser.tsx`: no overlap, the toggle's line,
+the insets, the handles, at 900, 700 and 480 px); `pnpm test` runs the
+unit tests. Notes are real files on disk, in `~/Documents/eznote/` unless the
 command line names another folder (below), autosaved as you type, and the folder is a vault (`@joinezco/vault`): `[[wikilinks]]`
 resolve and create notes, what links to a note is listed under it, renaming
 a note rewrites every link to it, and each note is given a stable `id:` in

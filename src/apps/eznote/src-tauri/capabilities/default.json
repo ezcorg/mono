@@ -10,6 +10,7 @@
     "allow-note-shown",
     "opener:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",

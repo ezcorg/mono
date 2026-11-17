@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * eznote's title row, laid out in Chromium as the window lays it out (m8
+ * D2): the top panes' heads are the title bar, the row's own parts (the
+ * macOS lights' room, the theme toggle) over the heads' insets. C6's
+ * rules hold (no overlap, "+" never over a tab, the shown tab wholly in
+ * view, nothing in the reserved room) and C2's (the tabs' names on the
+ * toggle's centre line), at 900, 700 and 480 (the window's minimum).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { render } from "solid-js/web";
+import { memoryVfs } from "@joinezco/storage";
+import { Vault } from "@joinezco/vault";
+import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
+import { ThemeToggle, WindowChrome, windowHandles } from "./lib/window-chrome";
+import "./App.css";
+
+const LONG = "the quarterly planning notes for the editor team, with every decision we took and why we took it.md";
+const EIGHT = ["alpha.md", "beta notes.md", "gamma.ts", "delta.md", "epsilon readme.md", "zeta.css", "eta.md", "theta.md"];
+
+let cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+/** eznote's window at `width`: the row's parts as App.tsx draws them
+ *  (`mac`: the lights' room at the start), a workspace with `tabs` open in
+ *  one pane, or two side by side. */
+async function windowWith(width: number, panes: string[][], mac: boolean) {
+  const files: Record<string, string> = {};
+  for (const set of panes) for (const name of set) files[name] = `# ${name}\n`;
+  const vault = await Vault.open(memoryVfs(files), { watch: false });
+  const app = document.createElement("div");
+  app.className = "app";
+  Object.assign(app.style, { width: `${width}px`, height: "500px", position: "relative" });
+  document.body.appendChild(app);
+  const dispose = render(
+    () => (
+      <WindowChrome
+        root={() => app}
+        start={mac ? <span class="window-chrome-lights" aria-hidden="true" /> : undefined}
+        end={<ThemeToggle mode="system" onChange={() => {}} />}
+      />
+    ),
+    app,
+  );
+  const host = document.createElement("div");
+  host.className = "body workspace-host";
+  app.appendChild(host);
+  const workspace: Workspace = createWorkspace({
+    element: host,
+    chrome: "window",
+    open: panes[0][0],
+    editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, settings: false }),
+  });
+  cleanups.push(() => {
+    workspace.destroy();
+    dispose();
+    app.remove();
+    vault.close();
+  });
+  for (const name of panes[0].slice(1)) workspace.open(name, { newTab: true });
+  for (const set of panes.slice(1)) {
+    const pane = workspace.split("row", workspace.panes()[workspace.panes().length - 1]);
+    pane.tabs.open(set[0]);
+    for (const name of set.slice(1)) pane.tabs.open(name, { newTab: true });
+  }
+  await until(() => workspace.panes().every((pane) => !!bar(pane.element)?.querySelector(".cm-toolbar-input")), 10000);
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  await still(app);
+  return { app, workspace };
+}
+
+const bar = (pane: HTMLElement) => pane.querySelector<HTMLElement>(".ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden])");
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+async function until(condition: () => boolean, timeout: number) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeout) throw new Error("not in time");
+    await frame();
+  }
+}
+
+/** Laid out and still: the strips' scroll and the tabs' boxes the same
+ *  over two looks a few frames and the strip's 80 ms second look apart. */
+async function still(app: HTMLElement) {
+  const look = () =>
+    JSON.stringify(
+      [...app.querySelectorAll<HTMLElement>(".ezco-mde-pane-bar:not([hidden]) .cm-toolbar-strip")].map((strip) => [
+        strip.scrollLeft,
+        [...strip.parentElement!.querySelectorAll(".cm-toolbar-tab, .cm-toolbar-input-container")].map((e) => e.getBoundingClientRect().left),
+      ]),
+    );
+  let last = "";
+  const start = Date.now();
+  for (;;) {
+    for (let i = 0; i < 4; i++) await frame();
+    await new Promise((r) => setTimeout(r, 100));
+    const now = look();
+    if (now === last) return;
+    last = now;
+    if (Date.now() - start > 30000) throw new Error("the row never settled");
+  }
+}
+
+type Box = { left: number; right: number; top: number; bottom: number };
+const EPS = 0.5;
+const boxOf = (e: Element): Box => {
+  const r = e.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+};
+const meets = (a: Box, b: Box) => a.left < b.right - EPS && b.left < a.right - EPS && a.top < b.bottom - EPS && b.top < a.bottom - EPS;
+const clip = (a: Box, b: Box): Box | null => {
+  const c = { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) };
+  return c.right - c.left > EPS && c.bottom - c.top > EPS ? c : null;
+};
+const inside = (a: Box, b: Box) => a.left >= b.left - EPS && a.right <= b.right + EPS;
+const mid = (r: { top: number; height: number }) => r.top + r.height / 2;
+
+/** What is wrong with the row of `app`. */
+function problems(app: HTMLElement, where: string): string[] {
+  const out: string[] = [];
+  const say = (what: string) => out.push(`${where}: ${what}`);
+  const toggle = app.querySelector<HTMLElement>(".theme-toggle")!;
+  const start = app.querySelector<HTMLElement>(".window-chrome-start")!;
+  const end = app.querySelector<HTMLElement>(".window-chrome-end")!;
+  // The insets are the row's parts' widths, measured.
+  const inset = (name: string) => parseFloat(getComputedStyle(app).getPropertyValue(name)) || 0;
+  if (Math.abs(inset("--ezco-mde-head-inset-start") - Math.ceil(start.getBoundingClientRect().width)) > EPS) say("the start inset is not the start's width");
+  if (Math.abs(inset("--ezco-mde-head-inset-end") - Math.ceil(end.getBoundingClientRect().width)) > EPS) say("the end inset is not the end's width");
+  const line = mid(toggle.getBoundingClientRect());
+  const reserved = [boxOf(start), boxOf(end)].filter((b) => b.right - b.left > EPS);
+  for (const pane of app.querySelectorAll<HTMLElement>(".ezco-mde-pane")) {
+    const b = bar(pane)!;
+    const head = pane.querySelector<HTMLElement>(":scope > .ezco-mde-pane-head")!;
+    const strip = b.querySelector<HTMLElement>(".cm-toolbar-strip")!;
+    const add = b.querySelector<HTMLElement>(".cm-toolbar-tab-add")!;
+    const field = b.querySelector<HTMLElement>(".cm-toolbar-input-container")!;
+    const visible = boxOf(strip);
+    const parts = [...strip.querySelectorAll<HTMLElement>(".cm-toolbar-tab:not(.cm-toolbar-tab-add)"), field].map((el) => ({ el, box: boxOf(el) }));
+    for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (meets(parts[i].box, parts[j].box)) say(`tabs ${i} and ${j} overlap`);
+    const a = boxOf(add);
+    if (!inside(a, boxOf(head))) say('"+" outside the bar');
+    for (const r of reserved) {
+      if (meets(r, a)) say('"+" under the row\'s own parts');
+      if (meets(r, visible)) say("the strip under the row's own parts");
+    }
+    for (const part of parts) {
+      const seen = clip(part.box, visible);
+      if (seen && meets(seen, a)) say('"+" over a tab');
+      if (seen) for (const r of reserved) if (meets(r, seen)) say("a tab under the row's own parts");
+    }
+    if (!inside(boxOf(field), visible)) say("the shown tab not wholly in view");
+    // C2: the names on the toggle's line.
+    for (const label of b.querySelectorAll<HTMLElement>(".cm-toolbar-tab:not(.cm-toolbar-tab-add) > .cm-toolbar-tab-label")) {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const r = range.getBoundingClientRect();
+      if (r.width > 0 && Math.abs(mid(r) - line) > EPS) say(`a name off the toggle's line (${mid(r).toFixed(2)} vs ${line.toFixed(2)})`);
+    }
+    const input = field.querySelector<HTMLInputElement>(".cm-toolbar-input")!;
+    const ir = input.getBoundingClientRect();
+    const cs = getComputedStyle(input);
+    const fieldLine = (ir.top + parseFloat(cs.paddingTop) + ir.bottom - parseFloat(cs.paddingBottom)) / 2;
+    if (Math.abs(fieldLine - line) > EPS) say(`the field's text off the toggle's line (${fieldLine.toFixed(2)} vs ${line.toFixed(2)})`);
+  }
+  return out;
+}
+
+describe("eznote's title row", () => {
+  for (const mac of [false, true]) {
+    it(`is the top panes' heads, the toggle at the end${mac ? ", the lights' room at the start (macOS)" : ""}: 900, 700 and 480`, async () => {
+      const found: string[] = [];
+      for (const set of [EIGHT, [LONG], ["a.md", "b.md"]]) {
+        const { app } = await windowWith(900, [set], mac);
+        for (const width of [900, 700, 480]) {
+          app.style.width = `${width}px`;
+          await still(app);
+          found.push(...problems(app, `${width}px, ${set.length} tab(s)`));
+        }
+        cleanups.pop()!();
+      }
+      expect(found).toEqual([]);
+    });
+  }
+
+  it("gives the start inset to the start pane and the end inset to the end pane, two panes side by side", async () => {
+    const { app } = await windowWith(900, [EIGHT.slice(0, 3), EIGHT.slice(3)], true);
+    expect(problems(app, "two panes")).toEqual([]);
+    const panes = [...app.querySelectorAll<HTMLElement>(".ezco-mde-pane")];
+    expect(panes).toHaveLength(2);
+    const pad = (pane: HTMLElement) => getComputedStyle(pane.querySelector(":scope > .ezco-mde-pane-head")!);
+    // Start pane: the lights' room at its start, its own 8px at its end;
+    // the end pane: its own 8px at its start, the toggle's room at its end.
+    expect(parseFloat(pad(panes[0]).paddingLeft)).toBe(8 + 72);
+    expect(parseFloat(pad(panes[0]).paddingRight)).toBe(8);
+    expect(parseFloat(pad(panes[1]).paddingLeft)).toBe(8);
+    const end = Math.ceil(app.querySelector(".window-chrome-end")!.getBoundingClientRect().width);
+    expect(parseFloat(pad(panes[1]).paddingRight)).toBe(8 + end);
+  });
+
+  it("moves the window from the row's empty parts only: never from a tab, the field, \"+\" or the toggle; a double press maximizes", async () => {
+    const { app, workspace } = await windowWith(900, [["a.md", "b.md"]], false);
+    const calls: string[] = [];
+    cleanups.push(windowHandles(app, { move: () => calls.push("move"), toggle: () => calls.push("toggle") }));
+    const b = bar(workspace.panes()[0].element)!;
+    const press = (el: Element, detail = 1) => {
+      calls.length = 0;
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail }));
+      return [...calls];
+    };
+    // Not handles: a tab (and its label), the field, "+", the toggle.
+    expect(press(b.querySelector(".cm-toolbar-tab:not(.cm-toolbar-tab-add)")!)).toEqual([]);
+    expect(press(b.querySelector(".cm-toolbar-tab-label")!)).toEqual([]);
+    expect(press(b.querySelector(".cm-toolbar-input")!)).toEqual([]);
+    expect(press(b.querySelector(".cm-toolbar-tab-add")!)).toEqual([]);
+    expect(press(app.querySelector(".theme-toggle button")!)).toEqual([]);
+    // Handles: the head (its insets), the bar's and the strip's empty part.
+    const head = workspace.panes()[0].element.querySelector(".ezco-mde-pane-head")!;
+    expect(press(head)).toEqual(["move"]);
+    expect(press(b.querySelector(".cm-toolbar-strip")!)).toEqual(["move"]);
+    expect(press(b.querySelector(".cm-toolbar-panel")!)).toEqual(["move"]);
+    expect(press(head, 2)).toEqual(["toggle"]);
+    // What a press at the row's empty middle hits is a handle: the panel
+    // after "+" (nothing over it takes the press).
+    const add = b.querySelector(".cm-toolbar-tab-add")!.getBoundingClientRect();
+    const hit = document.elementFromPoint(add.right + 40, add.top + add.height / 2)!;
+    expect(press(hit)).toEqual(["move"]);
+    // And over the toggle's room, beside the toggle: the head under it.
+    const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
+    const beside = document.elementFromPoint(toggle.left - 2, toggle.top + toggle.height / 2)!;
+    expect(press(beside)).toEqual(["move"]);
+  });
+});

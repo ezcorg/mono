@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { For, createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, onCleanup, onMount } from "solid-js";
 import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,12 +14,11 @@ import { localHandle } from "./lib/identity";
 import { tauriTerminal } from "./lib/terminal";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
+import { ThemeToggle, WindowChrome, isMac, windowHandles, type ThemeMode } from "./lib/window-chrome";
 import "./App.css";
 
 /** System-wide hotkey that summons the window and opens a fresh scratch note. */
 const SCRATCH_SHORTCUT = "CommandOrControl+Alt+N";
-
-type ThemeMode = "light" | "system" | "dark";
 
 /** What this window shows, from the command line (src-tauri/src/cli.rs):
  *  the vault's folder, the note to open first (vault-relative; null for
@@ -37,12 +36,6 @@ type Launch = {
  *  (src-tauri/src/windows.rs, `OPEN_NOTE`). */
 const OPEN_NOTE = "eznote://open-note";
 
-const THEME_OPTIONS: { mode: ThemeMode; glyph: string; label: string }[] = [
-  { mode: "light", glyph: "☀", label: "Light" },
-  { mode: "system", glyph: "◐", label: "System" },
-  { mode: "dark", glyph: "☾", label: "Dark" },
-];
-
 /** Whether `mode` should render dark right now. */
 function isDark(mode: ThemeMode): boolean {
   if (mode === "system") {
@@ -51,34 +44,10 @@ function isDark(mode: ThemeMode): boolean {
   return mode === "dark";
 }
 
-/** Light / system / dark segmented control for the titlebar. */
-function ThemeToggle(props: {
-  mode: ThemeMode;
-  onChange: (mode: ThemeMode) => void;
-}) {
-  return (
-    <div class="theme-toggle" role="radiogroup" aria-label="Color theme">
-      <For each={THEME_OPTIONS}>
-        {(opt) => (
-          <button
-            type="button"
-            role="radio"
-            aria-checked={props.mode === opt.mode}
-            aria-label={opt.label}
-            title={opt.label}
-            classList={{ "is-active": props.mode === opt.mode }}
-            onClick={() => props.onChange(opt.mode)}
-          >
-            <span aria-hidden="true">{opt.glyph}</span>
-          </button>
-        )}
-      </For>
-    </div>
-  );
-}
-
 function App() {
+  let app!: HTMLDivElement;
   let workspaceHost!: HTMLDivElement;
+  let stopHandles: (() => void) | null = null;
   // The panes: editors with tabs, split side by side or stacked, each its
   // own head of tabs (the markdown editor's workspace, with its defaults).
   let workspace: Workspace | null = null;
@@ -146,6 +115,12 @@ function App() {
   onMount(async () => {
     // Apply the persisted theme immediately so first paint is correct.
     applyTheme(themeMode());
+    // The row moves the window where no control is (window-chrome.tsx).
+    const win = getCurrentWindow();
+    stopHandles = windowHandles(app, {
+      move: () => void win.startDragging().catch(() => {}),
+      toggle: () => void win.toggleMaximize().catch(() => {}),
+    });
 
     // Notes a later `eznote <note>` sends here open in a new tab. Listened
     // to before asking for the launch: the Rust side holds what arrives
@@ -176,6 +151,10 @@ function App() {
     const shared = vault;
     workspace = createWorkspace({
       element: workspaceHost,
+      // The top panes' heads are the window's title bar (m8 D2, as the
+      // demo's): `window-chrome.tsx` lays the lights' room and the toggle
+      // over their insets.
+      chrome: "window",
       open: filepath,
       // A native window: ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ reach the page here.
       keys: "native",
@@ -262,6 +241,7 @@ function App() {
   });
 
   onCleanup(() => {
+    stopHandles?.();
     unlisten?.();
     unregister(SCRATCH_SHORTCUT).catch(() => {});
     workspace?.destroy();
@@ -272,16 +252,16 @@ function App() {
   });
 
   return (
-    <div class="app">
-      <div class="titlebar" data-tauri-drag-region>
-        {/* Reserve room for the native macOS traffic lights (drawn by the OS
-            over the webview via titleBarStyle: Overlay). */}
-        <span class="titlebar-lights-spacer" data-tauri-drag-region aria-hidden="true" />
-        <ThemeToggle mode={themeMode()} onChange={changeTheme} />
-      </div>
-
-      {/* The panes take all remaining vertical space; each scrolls on its
-          own, under its head of tabs. */}
+    <div class="app" ref={app} classList={{ "is-mac": isMac() }}>
+      {/* The title row: the top panes' heads (the workspace's), with the
+          lights' room and the theme toggle laid over their insets. */}
+      <WindowChrome
+        root={() => app}
+        start={isMac() ? <span class="window-chrome-lights" aria-hidden="true" /> : undefined}
+        end={<ThemeToggle mode={themeMode()} onChange={changeTheme} />}
+      />
+      {/* The panes take the whole window; each scrolls on its own, under
+          its head of tabs. */}
       <div class="body workspace-host" ref={workspaceHost} />
     </div>
   );
