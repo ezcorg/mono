@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createSignal, createMemo, onMount, onCleanup, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, on, onMount, onCleanup, For, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -206,6 +206,8 @@ export function App() {
   const [ttl, setTtl] = createSignal(defaultTtl());
   const [tab, setTab] = createSignal<Tab>("grants");
   const [page, setPage] = createSignal<Page>({ view: "list" });
+  // A page opens at its top, not where the last one was scrolled to.
+  createEffect(on(page, () => window.scrollTo(0, 0), { defer: true }));
   const [newHost, setNewHost] = createSignal("");
 
   const capIcon = (id: string) => caps().find((c) => c.id === id)?.icon ?? "🔑";
@@ -412,7 +414,7 @@ export function App() {
                 </div>
               </div>
               <div class="section-label">interfaces</div>
-              <p class="dim small">// what a page or component talks to when it holds a {c().id} grant</p>
+              <p class="dim small">// what a page or component talks to when it holds a {c().granted_as ?? c().id} grant</p>
               <For each={c().interfaces} fallback={<p class="empty small">No component in the store serves this kind yet.</p>}>
                 {(i) => <div class="row sub"><code class="grow">{i}</code></div>}
               </For>

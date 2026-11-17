@@ -498,7 +498,15 @@ impl ComponentStore {
     /// it under a name only this run knows).
     pub fn described(&self, mut info: ComponentInfo) -> ComponentInfo {
         let shipped = self.shipped_name(&info.hash);
-        info.shipped = shipped.is_some();
+        // The six native providers are registered by interface
+        // (`register_shipped`), annotate by name (`register_shipped_provider`).
+        info.shipped = shipped.is_some()
+            || self
+                .shipped
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .any(|h| *h == info.hash);
         info.title = title_of(&info, shipped.as_deref());
         info.provides = capabilities_provided(&info);
         info.wraps = capabilities_wrapped(&info);
